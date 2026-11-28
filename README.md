@@ -89,6 +89,24 @@ Dev lock-step, Docker images, NAS self-deploy: [INSTALL.md](INSTALL.md).
 All captures are the real `klanker serve` dashboard — no mockups. The
 Tauri desktop app (`apps/desktop/`) is a thin shell over the same `apps/web/` UI.
 
+Build the desktop app from the repo root. Root `package.json` pins
+`pnpm@11.15.1` in `packageManager`. Corepack downloads that exact pnpm
+into `COREPACK_HOME` (on Linux, `~/.cache/node/corepack` unless you set
+the variable). The directory has to be writable; otherwise Corepack
+stops with `EACCES` before `pnpm install` runs.
+
+```bash
+corepack enable
+export COREPACK_HOME="${COREPACK_HOME:-$HOME/.cache/node/corepack}"
+mkdir -p "$COREPACK_HOME"
+pnpm install
+pnpm desktop:dev      # Tauri dev
+pnpm desktop:build    # Tauri build
+```
+
+`pnpm web:dev` and `pnpm web:build` use the same pin. The install
+write-up is in [INSTALL.md](INSTALL.md).
+
 ## Architecture
 
 ```

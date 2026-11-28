@@ -85,6 +85,9 @@ interface KlankerListProps {
   onOpenPalette?: () => void;
   onOpenSettings?: () => void;
   focusSession?: SessionFocusTarget | null;
+  /** Replaces the empty-workspace line. Used when the relay is up but too
+   * old to list workspaces, so the sidebar does not say "no workspaces yet". */
+  emptyNote?: string;
 }
 
 const badgeClass = (kind: WsBadgeKind): string => {
@@ -115,7 +118,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     width, collapsed, onResize, onToggleCollapse, onExpandWs, onExpandPersona, onSelectChat,
     onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopySessionId,
     onNewWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
-    onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, focusSession,
+    onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, focusSession, emptyNote,
   } = props;
   const [openWs, setOpenWs] = useState<ReadonlySet<string>>(() => new Set(selWs ? [selWs] : []));
   const [openPersona, setOpenPersona] = useState<ReadonlySet<string>>(() => new Set(selWs && selPersona ? [`${selWs} ${selPersona}`] : []));
@@ -345,7 +348,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
               <Plus className="w-3 h-3" />
             </button>
           </div>
-          {visibleWorkspaces.length === 0 && <p className="px-3 py-2 text-ink-dim font-mono text-[11px]">{q ? "no matches" : "no workspaces yet — create one."}</p>}
+          {visibleWorkspaces.length === 0 && <p className={`px-3 py-2 font-mono text-[11px] ${!q && emptyNote ? "text-red-400" : "text-ink-dim"}`}>{q ? "no matches" : emptyNote || "no workspaces yet — create one."}</p>}
           {visibleWorkspaces.map((w) => {
             const wsOpen = q ? true : openWs.has(w.id);
             const allPersonas = personasOf(w.id);

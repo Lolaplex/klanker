@@ -31,11 +31,16 @@ pub struct DiscoveredPeer {
     pub version: Option<String>,
 }
 
+#[cfg(windows)]
 fn silent_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
-    #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd
+}
+
+#[cfg(not(windows))]
+fn silent_command(program: &str) -> Command {
+    Command::new(program)
 }
 
 /// (hostname, ip, fqdn) for every tailnet peer — online or not.

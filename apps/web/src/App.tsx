@@ -44,7 +44,7 @@ import {
   providerScope,
   runHostSwitch,
 } from "./hostPicker";
-import { filterVisibleProviders } from "./services/providerCatalog";
+import { filterVisibleProviders, localProviderEnvActive, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
 import { Kicker, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
@@ -743,7 +743,9 @@ export function App() {
     const remoteDevice = scope.kind === "remote" ? scope.deviceId : "";
     const cacheKey = providerRowsKey(inst.id, remoteDevice);
     const applyRows = (r: { rows: ProviderRow[]; stale: boolean }) => {
-      setChatProviders(filterVisibleProviders(r.rows));
+      setChatProviders(filterVisibleProviders(r.rows, false, {
+        envActive: scope.kind !== "remote" && localProviderEnvActive(),
+      }));
       setProvidersStale(r.stale);
     };
     const cached = peekSWR<{ rows: ProviderRow[]; stale: boolean }>(cacheKey);
@@ -761,6 +763,8 @@ export function App() {
     refreshProviders();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeInstance?.id, providerScopeKey]);
+
+  useEffect(() => subscribeProviderEnv(() => refreshProviders()), [refreshProviders]);
 
   const handleSaveSettings = async (next: DesktopSettings) => {
     try {
@@ -996,9 +1000,13 @@ export function App() {
       // Provider = raw host manifest name (acp.devin, lmstudio.local, …);
       // "" = host default. The relay resolves session pick > ws pick > env.
       const pick = chatPicks[pickKey];
-      const instProvider = inst0.provider.trim();
-      const provider = pick?.provider.trim() || (instProvider !== "inherit" ? instProvider : "");
-      const model = (pick && (pick.provider || pick.model) ? pick.model : inst0.model).trim();
+      const resolved = resolveTurnProvider({
+        providers: chatProviders,
+        pick,
+        instanceProvider: inst0.provider,
+      });
+      const provider = resolved.provider;
+      const model = (pick && (pick.provider || pick.model) ? pick.model : resolved.model || inst0.model).trim();
       const providerIsAcp = provider.toLowerCase().startsWith("acp.");
       const acpPref = providerIsAcp ? readAcpPref(provider) : {};
       const acpProviderRow = providerIsAcp ? chatProviders.find((row) => row.name === provider) : undefined;
@@ -1528,6 +1536,7 @@ export function App() {
       >
         <KlankerList
           key={activeInstance?.id ?? "none"}
+          emptyNote={herdStatus?.state === "incompatible" ? herdStatus.detail || "incompatible relay" : undefined}
           workspaces={tree.workspaces}
           wsHostsOf={tree.wsHostsOf}
           personasOf={(ws) =>
@@ -1697,7 +1706,16 @@ export function App() {
                     sessionLabel={openChat?.session || "new"}
                     sendHold={sendHold}
                     providers={chatProviders}
-                    pick={chatPicks[pickKey]}
+                    pick={(() => {
+                      const stored = chatPicks[pickKey];
+                      if (stored?.provider || stored?.model) return stored;
+                      const resolved = resolveTurnProvider({
+                        providers: chatProviders,
+                        pick: stored,
+                        instanceProvider: activeInstance.provider,
+                      });
+                      return resolved.provider ? { provider: resolved.provider, model: resolved.model } : stored;
+                    })()}
                     acpMode={selectedAcpMode}
                     favorites={chatFavorites}
                     providersStale={providersStale}

@@ -18,6 +18,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   "lmstudio.local": "LM Studio",
   ollama: "Ollama",
   "ollama.local": "Ollama",
+  echo: "Echo",
   "acp.devin": "Devin",
   "acp.claude": "Claude Code",
   "acp.codex": "Codex",

@@ -38,6 +38,26 @@ SUITE_REF=main python scripts/dev-suite.py   # dev script, but pin released refs
 <NAME>_REF=v0.4 python scripts/dev-suite.py  # per-package override (dashes → underscores)
 ```
 
+## Desktop app
+
+The Tauri shell (`apps/desktop`) is a thin window over `apps/web`.
+Root `package.json` sets `"packageManager": "pnpm@11.15.1"`. Corepack
+reads that pin and downloads pnpm into `COREPACK_HOME`. On Linux the
+default is `~/.cache/node/corepack`. If that path is not writable,
+Corepack exits with `EACCES` and never reaches `pnpm install`.
+
+```bash
+corepack enable
+export COREPACK_HOME="${COREPACK_HOME:-$HOME/.cache/node/corepack}"
+mkdir -p "$COREPACK_HOME"
+pnpm install
+pnpm desktop:dev      # apps/desktop tauri dev
+pnpm desktop:build    # apps/desktop tauri build
+```
+
+`pnpm web:dev` and `pnpm web:build` use the same pin. Point
+`COREPACK_HOME` at any directory your user can write.
+
 ## Docker image
 
 ```bash

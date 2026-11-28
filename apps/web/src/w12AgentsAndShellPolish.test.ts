@@ -4,7 +4,7 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { readFileSync } from "node:fs";
-import { filterVisibleProviders } from "./services/providerCatalog.ts";
+import { filterVisibleProviders, resolveTurnProvider } from "./services/providerCatalog.ts";
 import { clearSWRCache } from "./services/swrCache.ts";
 import { ProvidersPanel } from "./components/ProvidersPanel.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
@@ -87,6 +87,38 @@ describe("W12D catalog hard filtering", () => {
     assert.deepEqual(echoOnly, ["echo"]);
     const scriptedOnly = filterVisibleProviders([{ name: "scripted.tool", kind: "scripted.tool", source: "env" }], false);
     assert.deepEqual(scriptedOnly, []);
+  });
+
+  it("defaults a fresh host to Echo and lets a configured provider or env win", () => {
+    const fresh: ProviderRow[] = [
+      { name: "echo", kind: "echo", source: "env" },
+      { name: "scripted.tool", kind: "scripted.tool", source: "env" },
+      { name: "openai.default", kind: "openai_compat", source: "env", url_env: "LLM_BASE_URL", key_configured: false },
+    ];
+    const echoed = filterVisibleProviders(fresh);
+    assert.deepEqual(echoed.map((r) => r.name), ["echo"]);
+    assert.equal(resolveTurnProvider({ providers: echoed, instanceProvider: "" }).provider, "echo");
+    assert.equal(resolveTurnProvider({ providers: echoed, instanceProvider: "inherit" }).provider, "echo");
+    assert.equal(resolveTurnProvider({ providers: echoed, instanceProvider: "openrouter" }).provider, "openrouter");
+
+    assert.deepEqual(filterVisibleProviders([]).map((r) => r.name), ["echo"]);
+
+    const keyed = filterVisibleProviders([
+      { name: "echo", kind: "echo", source: "env" },
+      { name: "openai.default", kind: "openai_compat", source: "env", key_configured: true },
+    ]);
+    assert.deepEqual(keyed.map((r) => r.name), ["openai.default"]);
+
+    const fromEnv = filterVisibleProviders(fresh, false, { envActive: true });
+    assert.deepEqual(fromEnv.map((r) => r.name), ["openai.default"]);
+    assert.equal(resolveTurnProvider({ providers: fromEnv, instanceProvider: "" }).provider, "openai.default");
+
+    const configured = filterVisibleProviders([
+      ...fresh,
+      { name: "openrouter", kind: "openai_compat", source: "file", url: "https://openrouter.ai/api/v1" },
+    ]);
+    assert.deepEqual(configured.map((r) => r.name), ["openai.default", "openrouter"]);
+    assert.equal(resolveTurnProvider({ providers: configured, instanceProvider: "" }).provider, "");
   });
 });
 
@@ -208,6 +240,76 @@ describe("W12D fixed dialogs and shell cleanup", () => {
     assert.ok(src("src/components/WorkspaceModal.tsx").includes("wide fixedHeight"), "WorkspaceModal does not pass fixedHeight");
     assert.ok(src("src/components/SettingsPanel.tsx").includes("flex-1 min-h-0 overflow-y-auto"), "Settings tab scroll contract missing");
     assert.ok(src("src/components/WorkspaceModal.tsx").includes("flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-y-auto"), "Workspace tab scroll contract missing");
+  });
+
+  it("names an incompatible relay instead of online, in the badge and the empty sidebar", async () => {
+    const detail = "incompatible relay 0.1.0: /v1/workspaces is not a current klanker route (HTTP 404).";
+    const header = await renderInDom(React.createElement(Header, {
+      activeInstance: inst,
+      selWs: "alpha",
+      status: { is_running: false, port: 8787, state: "incompatible", detail },
+      onOpenDevices: () => {},
+      onOpenSettings: () => {},
+      onOpenWorkspace: () => {},
+      onOpenNav: () => {},
+      onOpenPalette: () => {},
+      onToggleWorkbench: () => {},
+    }));
+    try {
+      const devices = document.querySelector('button[aria-label="Devices"]') as HTMLButtonElement;
+      assert.ok(devices, "devices badge missing");
+      assert.match(devices.textContent || "", /incompatible relay/);
+      assert.match(devices.title, /HTTP 404/);
+    } finally {
+      header.unmount();
+    }
+    const list = await renderInDom(React.createElement(ContextMenuProvider, null, React.createElement(KlankerList, {
+      workspaces: [],
+      wsHostsOf: () => undefined,
+      personasOf: () => [],
+      sessionRowsOf: () => [],
+      selWs: "",
+      selPersona: "",
+      openChatId: null,
+      width: 260,
+      collapsed: false,
+      onResize: () => {},
+      onToggleCollapse: () => {},
+      onExpandWs: () => {},
+      onExpandPersona: () => {},
+      onSelectChat: () => {},
+      onNewChat: () => {},
+      onDeleteChat: () => {},
+      onNewWorkspace: () => {},
+      onDeleteWorkspace: () => {},
+      onWorkspaceSettings: () => {},
+      onNewPersona: () => {},
+      onDeletePersona: () => {},
+      emptyNote: detail,
+    })));
+    try {
+      assert.match(document.body.textContent || "", /incompatible relay 0\.1\.0/);
+      assert.equal((document.body.textContent || "").includes("no workspaces yet"), false);
+    } finally {
+      list.unmount();
+    }
+  });
+
+  it("shows Echo on the picker when that is the active provider", async () => {
+    const r = await renderInDom(React.createElement(ProviderModelPicker, {
+      providers: [{ name: "echo", kind: "echo", label: "Echo", source: "builtin" }],
+      favorites: [],
+      pick: { provider: "echo", model: "" },
+      onPick: () => {},
+      onStar: () => {},
+    }));
+    try {
+      const button = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
+      assert.ok(button, "provider button missing");
+      assert.match(button.textContent || "", /Echo/);
+    } finally {
+      r.unmount();
+    }
   });
 
   it("keeps Header free of logo, expand-sidebar, and theme controls", async () => {

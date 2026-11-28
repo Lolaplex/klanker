@@ -15,11 +15,9 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
-    "@pierre/diffs": "^1.7.2",
     "clsx": "^2.1.1",
     "katex": "^0.19.1",
     "lucide-react": "^1.16.0",
-    "mermaid": "^12.4.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",

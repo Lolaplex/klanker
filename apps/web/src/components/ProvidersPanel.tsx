@@ -9,6 +9,7 @@ import {
   CURATED_PROVIDER_PRESETS,
   filterVisibleProviders,
   isAcpProviderRow,
+  localProviderEnvActive,
   mergeCodingAgentCatalog,
   readHiddenProviders,
   type CodingAgentEntry,
@@ -409,7 +410,9 @@ export function ProvidersPanel({
     }
   };
 
-  const visibleRows = filterVisibleProviders(rows, false);
+  const visibleRows = filterVisibleProviders(rows, false, {
+    envActive: instance.kind === "local" && localProviderEnvActive(),
+  });
   const llmRows = visibleRows.filter((row) => !isAcpProviderRow(row));
   const agents = mergeCodingAgentCatalog(agentRows, agentRows !== null, visibleRows);
   const hiddenCount = hiddenProviders.length;
