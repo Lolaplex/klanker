@@ -32,8 +32,9 @@ import type {
   WsInvite,
 } from "../types/klanker";
 import { parseSseChunk, parseStoreListResponse } from "../relayEvents.ts";
+import { incompatibleRelayDetail } from "../relayCompat.ts";
 import { remoteMountId } from "../hostPicker.ts";
-import { mergeHiddenProviders, readHiddenProviders, writeHiddenProviders } from "./providerCatalog.ts";
+import { mergeHiddenProviders, readHiddenProviders, setLocalProviderEnvActive, writeHiddenProviders } from "./providerCatalog.ts";
 
 const DEFAULT_SETTINGS: DesktopSettings = { workspace: "", autostart: false, hub_mode: false };
 
@@ -786,15 +787,27 @@ export const api = {
     try {
       const res = await fetch(base(inst) + "/health", { headers: headers(inst) });
       if (!res.ok) throw new Error(String(res.status));
+      const health = await res.json().catch(() => null);
+      const version = health && typeof health === "object" && typeof (health as { version?: unknown }).version === "string"
+        ? (health as { version: string }).version
+        : undefined;
       // Auth probe: a stale/missing secret must surface as "unauthorized",
       // not look like an empty instance. Probe a protected route —
       // /v1/auth/status is public and answers 200 for everyone.
+      // A 404/501 here is an old relay (PyPI klanker + agents-relay 0.1.0):
+      // /health is 200, so this must not report "running".
+      let workspacesStatus: number | undefined;
       try {
         const a = await authedFetch(inst, base(inst) + "/v1/workspaces", { headers: headers(inst) });
+        workspacesStatus = a.status;
         if (a.status === 401 || a.status === 403) {
+          const stale = incompatibleRelayDetail(version, a.status);
+          if (stale) return { is_running: false, port: 0, state: "incompatible", detail: stale };
           return { is_running: true, port: 0, state: "running", detail: "unauthorized" };
         }
       } catch {}
+      const stale = incompatibleRelayDetail(version, workspacesStatus);
+      if (stale) return { is_running: false, port: 0, state: "incompatible", detail: stale };
       return { is_running: true, port: 0, state: "running" };
     } catch {
       return { is_running: false, port: 0, state: "stopped", detail: "unreachable" };
@@ -1823,6 +1836,7 @@ export const api = {
 
   async serveStatus(): Promise<ServeStatus> {
     const st = await invoke<ServeStatus>("serve_status");
+    noteProviderEnv(st);
     if (st.port) localServePort = st.port;
     return st;
   },
@@ -1830,11 +1844,13 @@ export const api = {
    *  settings toggle. Passed per call; the serve env is the only sink. */
   async serveEnsureLocal(hubMode?: boolean): Promise<ServeStatus> {
     const st = await invoke<ServeStatus>("serve_ensure_local", { hubMode });
+    noteProviderEnv(st);
     if (st.port) localServePort = st.port;
     return st;
   },
   async serveRestart(hubMode?: boolean): Promise<ServeStatus> {
     const st = await invoke<ServeStatus>("serve_restart", { hubMode });
+    noteProviderEnv(st);
     if (st.port) localServePort = st.port;
     return st;
   },
@@ -2223,7 +2239,7 @@ export async function apiFetch(inst: KlankerInstance, path: string, init: Reques
 }
 
 export interface ServeStatus {
-  state: "running" | "starting" | "stopped" | "lost" | "not_found" | string;
+  state: "running" | "starting" | "stopped" | "lost" | "not_found" | "incompatible" | string;
   pid?: number;
   owned: boolean;
   port: number;
@@ -2231,6 +2247,14 @@ export interface ServeStatus {
   host?: string;
   klanker_version?: string | null;
   detail?: string | null;
+  /** True when the desktop process has provider env (URL, API key, or an
+   * explicit LOOP_PROVIDER). Echo stays the fallback only when this is false
+   * and no provider manifest is configured. */
+  provider_env?: boolean;
+}
+
+function noteProviderEnv(st: ServeStatus): void {
+  if (typeof st.provider_env === "boolean") setLocalProviderEnvActive(st.provider_env);
 }
 
 export interface ProvisionStatus {
@@ -2258,7 +2282,9 @@ export function serveToProcess(ss: ServeStatus): ProcessStatus {
           ? "not_found"
           : ss.state === "lost"
             ? "lost"
-            : "stopped";
+            : ss.state === "incompatible"
+              ? "incompatible"
+              : "stopped";
   return {
     is_running: ss.state === "running",
     pid: ss.pid,

@@ -114,8 +114,8 @@ describe("W8 provider filtering", () => {
   it("uses one canonical filter in picker and providers panel", () => {
     const app = readFileSync("src/App.tsx", "utf8");
     const panel = readFileSync("src/components/ProvidersPanel.tsx", "utf8");
-    assert.ok(app.includes("filterVisibleProviders(r.rows)"));
-    assert.ok(panel.includes("filterVisibleProviders(rows, false)"));
+    assert.ok(app.includes("filterVisibleProviders(r.rows"));
+    assert.ok(panel.includes("filterVisibleProviders(rows, false"));
     assert.ok(!panel.includes('writeShowTestProviders(value)'), "fixture toggle write path remains");
   });
 });
