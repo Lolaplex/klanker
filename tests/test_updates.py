@@ -49,6 +49,8 @@ def test_newer_prints_stderr(monkeypatch):
     _write_cache("1.2.0")
     buf = io.StringIO()
     monkeypatch.setattr(u.sys, "stderr", buf)
+    # These cases are the PyPI install. An editable checkout is covered below.
+    monkeypatch.setattr(u, "install_kind", lambda _name: "index")
     with mock.patch.object(u.urllib.request, "urlopen") as urlopen:
         u.check_for_updates(PKG, CUR)
         urlopen.assert_not_called()
@@ -102,6 +104,7 @@ def test_fetches_and_caches(monkeypatch):
     resp.__exit__.return_value = None
     buf = io.StringIO()
     monkeypatch.setattr(u.sys, "stderr", buf)
+    monkeypatch.setattr(u, "install_kind", lambda _name: "index")
     with mock.patch.object(u.urllib.request, "urlopen", return_value=resp) as urlopen:
         u.check_for_updates(PKG, CUR)
         urlopen.assert_called_once()
@@ -110,8 +113,9 @@ def test_fetches_and_caches(monkeypatch):
     assert cached["latest_version"] == "2.0.0"
 
 
-def test_mcp_notice_once():
+def test_mcp_notice_once(monkeypatch):
     _write_cache("3.0.0")
+    monkeypatch.setattr(u, "install_kind", lambda _name: "index")
     first = u.mcp_update_notice(PKG, CUR)
     second = u.mcp_update_notice(PKG, CUR)
     assert first == f"{PKG} 3.0.0 available (you have {CUR}): uv tool upgrade {PKG}"
