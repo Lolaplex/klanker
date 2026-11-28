@@ -31,7 +31,7 @@ import {
 import type { KlankerInstance } from "./types/klanker.ts";
 
 // U12 oracle (klanker#167): right-rail workbench over the U14 routes —
-// Changes/@pierre diff, Files browse/read/grep, Traces+doctor, BG logs/kill,
+// Changes/UnifiedDiffView, Files browse/read/grep, Traces+doctor, BG logs/kill,
 // memory+skills editors, approval allowlist, detail slot. Wire shapes must
 // match the backend exactly.
 
@@ -72,15 +72,6 @@ async function renderInDom(el: React.ReactElement): Promise<{ html: () => string
   };
 }
 
-function deepText(node: Element | null): string {
-  if (!node) return "";
-  let out = node.textContent || "";
-  for (const el of Array.from(node.querySelectorAll("*"))) {
-    const sr = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
-    if (sr) out += String.fromCharCode(10) + (sr.textContent || "");
-  }
-  return out;
-}
 
 const flush = async (ms = 30) => act(async () => new Promise((res) => setTimeout(res, ms)));
 
@@ -185,7 +176,7 @@ describe("workbench rail shell", () => {
 });
 
 describe("changes and detail slot", () => {
-  it("renders dirty files, opens the selected file diff in Detail via @pierre/diffs", async () => {
+  it("renders dirty files, opens the selected file diff in Detail via UnifiedDiffView", async () => {
     const patch = "diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
     const fx = stubFetch((url) => {
       if (url.includes("file=")) return { ok: true, is_git: true, branch: "feat/x", repo: "repo", worktree: "wt", dirty_files: [], wip_unpushed: false, diff: patch, diff_truncated: false };
@@ -203,7 +194,8 @@ describe("changes and detail slot", () => {
       await flush(350);
       const html = r.html();
       assert.ok(html.includes("workbench-diff"), "detail diff renderer missing");
-      assert.ok(deepText(document.body as unknown as Element).includes("new"), "diff content missing");
+      assert.ok(html.includes('data-testid="unified-diff"'), "unified diff test id missing");
+      assert.ok((document.body.textContent || "").includes("new"), "diff content missing");
     } finally {
       r.unmount();
       fx.restore();
@@ -266,7 +258,7 @@ describe("data and memory tab", () => {
 });
 
 describe("monochrome and primitive reuse", () => {
-  it("workbench files use semantic surfaces and reuse ui/Tabs + @pierre/diffs", () => {
+  it("workbench files use semantic surfaces and reuse ui/Tabs + UnifiedDiffView", () => {
     const dir = "src/components/workbench";
     for (const f of readdirSync(dir).filter((f) => f.endsWith(".tsx"))) {
       const src = readFileSync(`${dir}/${f}`, "utf-8");
@@ -275,6 +267,6 @@ describe("monochrome and primitive reuse", () => {
     }
     const rail = readFileSync(`${dir}/WorkbenchRail.tsx`, "utf-8");
     assert.ok(rail.includes('from "../ui/Tabs"'), "ui/Tabs not reused");
-    assert.ok(rail.includes("@pierre/diffs/react"), "@pierre/diffs not reused for detail diffs");
+    assert.ok(rail.includes('from "../UnifiedDiffView"'), "UnifiedDiffView not reused for detail diffs");
   });
 });

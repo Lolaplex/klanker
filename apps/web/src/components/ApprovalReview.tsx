@@ -1,8 +1,5 @@
-import { useMemo } from "react";
-import { parseDiffFromFile } from "@pierre/diffs";
-import { useThemeMode } from "../theme";
-import { FileDiff, PatchDiff } from "@pierre/diffs/react";
 import type { PendingApproval } from "../types/klanker";
+import { UnifiedDiffView } from "./UnifiedDiffView";
 
 /**
  * IDE-grade approval review card (klanker#164 U09): rich U02 preview
@@ -65,31 +62,6 @@ function DiffPreview({
   binary?: boolean;
   error?: string;
 }) {
-  // Diff colors follow the app theme (klanker#170 U16): github-dark in
-  // dark mode, github-light in inverted white mode.
-  const { resolvedMode } = useThemeMode();
-  const diffOptions = useMemo(
-    () => ({
-      theme: (resolvedMode === "light" ? "github-light" : "github-dark") as "github-light" | "github-dark",
-      diffStyle: "unified" as const,
-      lineDiffType: "none" as const,
-      overflow: "scroll" as const,
-    }),
-    [resolvedMode]
-  );
-  // Diff computation is expensive — memoize per content pair, never
-  // recompute on approval-poll re-renders.
-  const fileDiff = useMemo(
-    () =>
-      oldText !== undefined || newText !== undefined
-        ? parseDiffFromFile(
-            { name: path, contents: oldText ?? "" },
-            { name: path, contents: newText ?? "" }
-          )
-        : null,
-    [path, oldText, newText]
-  );
-
   return (
     <div className="mt-2 overflow-hidden rounded-md border border-strong bg-main">
       <div className="flex items-center justify-between gap-2 border-b border-strong px-2.5 py-1.5">
@@ -105,16 +77,12 @@ function DiffPreview({
       ) : binary ? (
         <div className="p-3 text-[11px] text-ink-muted">binary file — no text diff</div>
       ) : unified ? (
-        <div className="approval-diff max-h-72 overflow-y-auto text-[12px] [&_pre]:!bg-transparent">
-          <PatchDiff patch={unified} options={diffOptions} disableWorkerPool />
+        <div className="approval-diff max-h-72 overflow-y-auto text-[12px]">
+          <UnifiedDiffView patch={unified} className="border-0" />
         </div>
       ) : oldText !== undefined || newText !== undefined ? (
-        <div className="approval-diff max-h-72 overflow-y-auto text-[12px] [&_pre]:!bg-transparent">
-          <FileDiff
-            fileDiff={fileDiff!}
-            options={diffOptions}
-            disableWorkerPool
-          />
+        <div className="approval-diff max-h-72 overflow-y-auto text-[12px]">
+          <UnifiedDiffView oldText={oldText} newText={newText} path={path} className="border-0" />
         </div>
       ) : (
         <div className="p-3 text-[11px] text-ink-muted">no diff content</div>

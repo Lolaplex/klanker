@@ -12,7 +12,7 @@ import { ChatConsole } from "./components/ChatConsole.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
 
 // U08 oracle (klanker#163): think extraction, thinking accordion,
-// regenerate control, mermaid lazy shell, math/prism pipeline.
+// regenerate control, inert mermaid code fences, math/prism pipeline.
 
 async function renderInDom(el: React.ReactElement): Promise<{ html: () => string; unmount: () => void }> {
   const host = document.createElement("div");
@@ -84,13 +84,16 @@ describe("ThinkingAccordion", () => {
 });
 
 describe("MarkdownMessage rich pipeline", () => {
-  it("renders mermaid fences as a lazy diagram shell, never raw svg/html", () => {
+  it("renders mermaid fences as inert monospace code with the copy control", () => {
     const html = renderToStaticMarkup(
       React.createElement(MarkdownMessage, { text: "```mermaid\ngraph TD\n  A-->B\n```" })
     );
-    assert.ok(html.includes("mermaid"), "mermaid badge missing");
-    assert.ok(!html.includes("A--&gt;B") || html.includes("rendering diagram"), "diagram source must not render as text");
+    assert.ok(html.includes("mermaid"), "mermaid language badge missing");
+    assert.ok(html.includes("Copy code"), "copy control missing");
+    assert.ok(html.includes("A--&gt;B") || html.includes("A-->B"), "diagram source must render as plain text");
+    assert.ok(!html.includes("rendering diagram"), "lazy diagram shell remains");
     assert.equal(/<script\b/i.test(html), false);
+    assert.ok(!html.includes("mermaid-diagram"), "diagram renderer output remains");
   });
 
   it("keeps language badge and copy control on plain code fences", () => {

@@ -27,16 +27,8 @@ async function renderInDom(el: React.ReactElement): Promise<{ html: () => string
   };
 }
 
-/** @pierre/diffs renders into shadow DOM — innerHTML never sees the
- *  lines. Collect visible text incl. every shadow root. */
-function deepText(node: Element | null): string {
-  if (!node) return "";
-  let out = node.textContent || "";
-  for (const el of Array.from(node.querySelectorAll("*"))) {
-    const sr = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
-    if (sr) out += "\n" + (sr.textContent || "");
-  }
-  return out;
+function visibleText(): string {
+  return document.body.textContent || "";
 }
 
 const base: PendingApproval = {
@@ -70,9 +62,11 @@ describe("ApprovalReview diff preview", () => {
       const html = r.html();
       assert.ok(html.includes("src/app.ts"), "file path header missing");
       assert.ok(html.includes("truncated"), "truncated hint missing");
-      const text = deepText(document.body as unknown as Element);
-      assert.ok(text.includes("const x = 2"), `diff content missing in shadow text: ${text.slice(0, 200)}`);
+      const text = visibleText();
+      assert.ok(html.includes('data-testid="unified-diff"'), "unified diff test id missing");
+      assert.ok(text.includes("const x = 2"), `diff content missing: ${text.slice(0, 200)}`);
       assert.ok(text.includes("const x = 1"), "removed line missing");
+      assert.ok(html.includes("bg-emerald-500/10"), "added-line tint missing");
       assert.ok(!html.includes("<script"), "no script injection");
     } finally {
       r.unmount();
@@ -97,7 +91,9 @@ describe("ApprovalReview diff preview", () => {
     try {
       const html = r.html();
       assert.ok(html.includes("a.txt"), "path missing");
-      assert.ok(deepText(document.body as unknown as Element).includes("after"), "new text missing");
+      assert.ok(html.includes('aria-label="Diff for a.txt"'), "diff path aria label missing");
+      assert.ok(visibleText().includes("after"), "new text missing");
+      assert.ok(visibleText().includes("before"), "old text missing");
     } finally {
       r.unmount();
     }

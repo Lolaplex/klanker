@@ -1,0 +1,151 @@
+name: Docker Image
+
+on:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+    inputs:
+      suite_ref:
+        description: Override SUITE_REF (defaults to dev on dev branch, main on main)
+        required: false
+        default: ""
+        type: string
+      install_devin:
+        description: Bake devin CLI into image
+        required: false
+        default: true
+        type: boolean
+      deploy_vps:
+        description: Trigger Coolify VPS deploy after push (dev only)
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: docker-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: Build and push GHCR image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VPS_DEPLOY_SECRETS_READY: ${{ secrets.VPS_SSH_KEY != '' && secrets.COOLIFY_TOKEN != '' && secrets.COOLIFY_APP_UUID != '' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve image inputs
+        id: meta
+        env:
+          INPUT_SUITE_REF: ${{ inputs.suite_ref }}
+          INPUT_INSTALL_DEVIN: ${{ inputs.install_devin }}
+        run: |
+          if [ -n "$INPUT_SUITE_REF" ]; then
+            suite_ref="$INPUT_SUITE_REF"
+          elif [ "${{ github.ref_name }}" = "main" ]; then
+            suite_ref="main"
+          else
+            suite_ref="dev"
+          fi
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "$INPUT_INSTALL_DEVIN" = "true" ]; then install_devin=1; else install_devin=0; fi
+          elif [ "${{ github.ref_name }}" = "main" ]; then
+            install_devin=0
+          else
+            install_devin=1
+          fi
+
+          short="${GITHUB_SHA:0:7}"
+          if [ "${{ github.ref_name }}" = "main" ]; then primary="latest"; else primary="dev"; fi
+          {
+            echo "suite_ref=$suite_ref"
+            echo "install_devin=$install_devin"
+            echo "tags=ghcr.io/lolaplex/klanker:${primary},ghcr.io/lolaplex/klanker:sha-${short}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            SUITE_REF=${{ steps.meta.outputs.suite_ref }}
+            INSTALL_DEVIN=${{ steps.meta.outputs.install_devin }}
+            CACHE_BUST=${{ github.run_id }}
+          secrets: |
+            github_token=${{ secrets.READ_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Deploy dev image on Coolify VPS
+        if: >-
+          github.ref == 'refs/heads/dev' &&
+          (github.event_name != 'workflow_dispatch' || inputs.deploy_vps == true) &&
+          env.VPS_DEPLOY_SECRETS_READY == 'true'
+        uses: appleboy/ssh-action@v1.2.2
+        env:
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          COOLIFY_APP_UUID: ${{ secrets.COOLIFY_APP_UUID }}
+        with:
+          host: 213.160.75.186
+          username: root
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 10m
+          envs: COOLIFY_TOKEN,COOLIFY_APP_UUID
+          script: |
+            set -eu
+
+            echo "pulling public image ghcr.io/lolaplex/klanker:dev"
+            docker pull ghcr.io/lolaplex/klanker:dev
+
+            echo "triggering Coolify deployment"
+            DEPLOY_JSON=$(curl -fsS -X POST \
+              -H "Authorization: Bearer ${COOLIFY_TOKEN}" \
+              "http://127.0.0.1:8000/api/v1/deploy?uuid=${COOLIFY_APP_UUID}&force=true")
+            echo "$DEPLOY_JSON"
+            DEPLOY_UUID=$(printf '%s' "$DEPLOY_JSON" | python3 -c 'import json,sys; data=json.load(sys.stdin); items=data.get("deployments") or []; print(items[0].get("deployment_uuid", "") if items else "")')
+            if [ -z "$DEPLOY_UUID" ]; then
+              echo "Coolify deploy response did not contain deployments[0].deployment_uuid" >&2
+              exit 1
+            fi
+
+            echo "waiting for deployment $DEPLOY_UUID"
+            for attempt in $(seq 1 60); do
+              STATUS_JSON=$(curl -fsS \
+                -H "Authorization: Bearer ${COOLIFY_TOKEN}" \
+                "http://127.0.0.1:8000/api/v1/deployments/${DEPLOY_UUID}")
+              STATUS=$(printf '%s' "$STATUS_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status", ""))')
+              echo "deployment status ${attempt}/60: ${STATUS:-unknown}"
+              case "$STATUS" in
+                finished)
+                  echo "Coolify deployment finished"
+                  exit 0
+                  ;;
+                failed|cancelled|error)
+                  echo "Coolify deployment ended with status: $STATUS" >&2
+                  echo "$STATUS_JSON" >&2
+                  exit 1
+                  ;;
+              esac
+              sleep 5
+            done
+
+            echo "Coolify deployment timed out after 300s" >&2
+            exit 1

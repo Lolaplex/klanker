@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { X } from "lucide-react";
-import { PatchDiff } from "@pierre/diffs/react";
 import type { KlankerInstance } from "../../types/klanker";
-import { useThemeMode } from "../../theme";
 import { shortId } from "../../wsShare";
 import { Tabs } from "../ui/Tabs";
+import { UnifiedDiffView } from "../UnifiedDiffView";
 import type { WorkbenchDetail, WorkbenchTabId } from "./types";
 import { BgTab, ChangesTab, DataTab, FilesTab, TracesTab } from "./tabs";
 
@@ -165,13 +164,6 @@ export function WorkbenchRail({
 }
 
 function DetailTab({ detail }: { detail: WorkbenchDetail | null }) {
-  const { resolvedMode } = useThemeMode();
-  const options = useMemo(() => ({
-    theme: (resolvedMode === "light" ? "github-light" : "github-dark") as "github-light" | "github-dark",
-    diffStyle: "unified" as const,
-    lineDiffType: "none" as const,
-    overflow: "scroll" as const,
-  }), [resolvedMode]);
   if (!detail) return <div className="p-4 text-ink-dim">select a file, diff, log, memory document or skill to inspect it here</div>;
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -181,8 +173,8 @@ function DetailTab({ detail }: { detail: WorkbenchDetail | null }) {
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-2">
         {detail.diff ? (
-          <div className="workbench-diff text-[12px] [&_pre]:!bg-transparent">
-            <PatchDiff patch={detail.diff} options={options} disableWorkerPool />
+          <div className="workbench-diff text-[12px]">
+            <UnifiedDiffView patch={detail.diff} />
           </div>
         ) : (
           <pre className="whitespace-pre-wrap break-words text-[11px] leading-relaxed text-ink-secondary">{detail.body || "(empty)"}</pre>
