@@ -86,17 +86,19 @@ describe("theme switching propagates", () => {
 });
 
 describe("dynamic renderer wiring (source-checked)", () => {
-  it("MermaidBlock renders neutral in light, dark in dark — no static singleton theme", () => {
-    const src = readFileSync("src/components/MermaidBlock.tsx", "utf-8");
-    assert.ok(src.includes('resolvedMode === "light" ? "neutral" : "dark"') || src.includes('mode === "light" ? "neutral" : "dark"'), "mermaid theme not mode-driven");
-    assert.ok(src.includes("useThemeMode"), "MermaidBlock does not consume useThemeMode");
+  it("MarkdownMessage routes mermaid fences through the normal code fence", () => {
+    const src = readFileSync("src/components/MarkdownMessage.tsx", "utf-8");
+    assert.ok(!src.includes('lang === "mermaid"'), "special mermaid branch remains");
   });
 
-  it("ApprovalReview binds @pierre/diffs to github-light/github-dark by mode", () => {
-    const src = readFileSync("src/components/ApprovalReview.tsx", "utf-8");
-    assert.ok(src.includes('"github-light"'), "github-light missing");
-    assert.ok(src.includes('"github-dark"'), "github-dark missing");
-    assert.ok(src.includes("useThemeMode"), "ApprovalReview does not consume useThemeMode");
+  it("ApprovalReview and the diff renderer use theme-safe UnifiedDiffView tints", () => {
+    const approval = readFileSync("src/components/ApprovalReview.tsx", "utf-8");
+    const diff = readFileSync("src/components/UnifiedDiffView.tsx", "utf-8");
+    assert.ok(approval.includes("UnifiedDiffView"), "UnifiedDiffView missing");
+    assert.ok(!approval.includes("useThemeMode"), "stale useThemeMode wiring remains");
+    assert.ok(diff.includes("bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"), "added-line theme tint missing");
+    assert.ok(diff.includes("bg-red-500/10 text-red-600 dark:text-red-400"), "removed-line theme tint missing");
+    assert.ok(diff.includes("bg-main") && diff.includes("text-ink-primary") && diff.includes("border-subtle"), "semantic surface classes missing");
   });
 
   it("KlankerMark uses css variables, zero hardcoded fills", () => {

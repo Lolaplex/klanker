@@ -3,7 +3,7 @@ import type { Components, Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import rehypePrismPlus from "rehype-prism-plus";
+import rehypePrismPlus from "rehype-prism-plus/common";
 import { safeUrl, visibleImageSrc } from "./chatUi.ts";
 
 let cachedOptions: Pick<Options, "remarkPlugins" | "rehypePlugins" | "urlTransform"> | null = null;

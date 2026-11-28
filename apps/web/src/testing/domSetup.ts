@@ -25,7 +25,7 @@ for (const key of KEYS) {
     writable: true,
   });
 }
-// jsdom lacks ResizeObserver entirely — @pierre/diffs constructs one.
+// jsdom lacks ResizeObserver entirely — Base UI/floating layouts can construct one.
 class ResizeObserverPolyfill {
   observe() {}
   unobserve() {}

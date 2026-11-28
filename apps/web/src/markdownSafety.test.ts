@@ -4,7 +4,6 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Markdown from "react-markdown";
 import { assistantMarkdownComponents, assistantMarkdownOptions } from "./assistantMarkdown.ts";
-import { sanitizeSvg, looksMalicious } from "./mermaidSafe.ts";
 
 function render(markdown: string): string {
   return renderToStaticMarkup(
@@ -56,46 +55,20 @@ describe("markdown math + code highlighting pipeline", () => {
   });
 });
 
-describe("mermaid svg sanitization", () => {
-  it("strips script elements", () => {
-    const dirty = '<svg><script>alert(1)</script><g/></svg>';
-    const clean = sanitizeSvg(dirty);
-    assert.equal(/<script/i.test(clean), false);
-    assert.ok(clean.includes("<g/>"), "benign content must survive");
-  });
-
-  it("strips foreignObject and iframes", () => {
-    const dirty = '<svg><foreignObject><body xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></body></foreignObject><rect/></svg>';
-    const clean = sanitizeSvg(dirty);
-    assert.equal(/foreignObject/i.test(clean), false);
-    assert.equal(/<script/i.test(clean), false);
-    assert.ok(clean.includes("<rect/>"));
-  });
-
-  it("strips event handler attributes", () => {
-    const dirty = '<svg onload="alert(1)"><rect onclick=alert(1) width="3"/></svg>';
-    const clean = sanitizeSvg(dirty);
-    assert.equal(/onload|onclick/i.test(clean), false);
-  });
-
-  it("neutralizes javascript: and data: hrefs", () => {
-    const dirty = '<svg><a xlink:href="javascript:alert(1)"><text>x</text></a><a href="data:text/html,x">y</a></svg>';
-    const clean = sanitizeSvg(dirty);
-    assert.equal(/javascript:/i.test(clean), false);
-    assert.equal(/data:text\/html/i.test(clean), false);
-  });
-
-  it("detects malicious mermaid click payloads in source", () => {
-    assert.ok(looksMalicious("graph TD\n  click A call alert(1)"));
-    assert.ok(looksMalicious('graph TD\n  A["<script>alert(1)</script>"]'));
-    assert.ok(!looksMalicious("graph TD\n  A-->B"));
-  });
-
-  it("mermaid fence source never reaches the DOM as html in ssr output", () => {
-    // The SSR shell only renders the lazy-loading placeholder — the
-    // diagram source must not be innerHTML'ed anywhere.
+describe("mermaid fence safety", () => {
+  it("renders click payloads as inert text in a normal code block", () => {
     const html = render("```mermaid\ngraph TD\n  click A call alert(1)\n```");
+    assert.ok(html.includes("language-mermaid") || html.includes("mermaid"), "mermaid code fence class missing");
+    assert.ok(html.includes("click A call alert(1)"), "mermaid source must remain visible as plain text");
     assert.equal(/<script\b/i.test(html), false);
     assert.equal(/onclick/i.test(html), false);
+    assert.equal(/<svg\b/i.test(html), false);
+  });
+
+  it("escapes html-like labels instead of injecting them", () => {
+    const html = render("```mermaid\ngraph TD\n  A[\"<script>alert(1)</script>\"]\n```");
+    assert.equal(/<script\b/i.test(html), false);
+    assert.match(html, /&lt;script&gt;/);
+    assert.equal(/<svg\b/i.test(html), false);
   });
 });
