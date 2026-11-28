@@ -63,6 +63,10 @@ ARG KEYS_REF=${SUITE_REF}
 ARG VOICE_REF=${SUITE_REF}
 ARG STORE_REF=${SUITE_REF}
 
+# The suite dep list is generated from pyproject.toml — adding an agents-*
+# dep there reaches the image automatically; the *_REF ARGs stay the
+# per-package override surface. One resolver pass also orders the
+# workspace contract before its dependents.
 # CACHE_BUST invalidates only the suite-package layer when a branch tip moved
 # but the ref name did not. Frontend and klanker source COPYs deliberately
 # happen after this layer, so their edits reuse all twelve agents-* installs.
@@ -82,9 +86,12 @@ RUN --mount=type=secret,id=github_token \
 # set AGENTS_BROWSER_BIN when a browser binary is required. The vendored
 # dashboard copy stays immediately before the cheap klanker-only install:
 # frontend-only changes never force the suite-package layer above to rerun.
+# SUITE_REF=main stamps klanker at [project].version (KLANKER_RELEASE=1).
+# Any other ref is a dev build: its local version sorts above that release.
 COPY src ./src
 COPY --from=web /web/dist ./src/klanker/_web
-RUN pip install --no-cache-dir --no-deps .
+RUN if [ "$SUITE_REF" = "main" ]; then export KLANKER_RELEASE=1; fi; \
+    pip install --no-cache-dir --no-deps .
 
 RUN useradd -m -d /data klanker && mkdir -p /data/.agents/workspaces /data/.agents/run /data/.agents/cache /data/.agents/keys /data/.agents/logs && chown -R klanker:klanker /data
 
