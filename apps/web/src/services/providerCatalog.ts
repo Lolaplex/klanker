@@ -130,17 +130,107 @@ function isEchoProviderRow(row: ProviderRow): boolean {
   return (row.kind || "").toLowerCase() === "echo" || row.name.toLowerCase() === "echo";
 }
 
+/** The packaged `openai.default` manifest has no URL. It only works when
+ * the operator sets `LLM_BASE_URL` / a key, or replaces it with a file.
+ * Until then it is not a configured provider and must not hide Echo.
+ * Any other non-fixture row is a real choice, even when a fixture omits
+ * `url` / `source`. */
+function isUnusableDefaultStub(row: ProviderRow): boolean {
+  if (row.name.toLowerCase() !== "openai.default") return false;
+  if ((row.url || "").trim()) return false;
+  if (row.source === "file") return false;
+  if (row.key_configured === true) return false;
+  return true;
+}
+
+/** Echo row injected when the catalog has no usable provider and the host
+ * did not advertise provider env. The relay accepts `provider=echo` with no
+ * manifest URL. */
+export const ECHO_PROVIDER: ProviderRow = {
+  name: "echo",
+  kind: "echo",
+  label: "Echo",
+  source: "builtin",
+  key_configured: true,
+};
+
+let providerEnvActive = false;
+const providerEnvListeners = new Set<(active: boolean) => void>();
+
+/** Desktop serve status: true when provider env (LLM_BASE_URL, an API key,
+ * or an explicit LOOP_PROVIDER other than echo/openai.default) is set on the
+ * host. A configured file manifest is visible on the provider row itself. */
+export function localProviderEnvActive(): boolean {
+  return providerEnvActive;
+}
+
+export function setLocalProviderEnvActive(active: boolean): void {
+  if (providerEnvActive === active) return;
+  providerEnvActive = active;
+  for (const fn of providerEnvListeners) fn(active);
+}
+
+export function subscribeProviderEnv(fn: (active: boolean) => void): () => void {
+  providerEnvListeners.add(fn);
+  return () => {
+    providerEnvListeners.delete(fn);
+  };
+}
+
+export type ProviderFilterOptions = {
+  /** Host has provider env. The packaged stub stays visible so env wins
+   * over the Echo fallback. */
+  envActive?: boolean;
+};
+
 /** Central visibility rule for picker and settings. Test fixtures are dev
  * scaffolding, never end-user choices: a stale showTestProviders flag must not
  * leak echo/scripted rows into the picker. `showTest` remains only as a legacy
- * signature for older callers and is intentionally ignored. */
-export function filterVisibleProviders(rows: ProviderRow[], _showTest = false): ProviderRow[] {
+ * signature for older callers and is intentionally ignored.
+ *
+ * When nothing is configured and no provider env is active, Echo is the
+ * default — including a fresh host whose only rows are the packaged stub
+ * and scripted fixtures. A ready provider, or `envActive`, keeps Echo hidden. */
+export function filterVisibleProviders(
+  rows: ProviderRow[],
+  _showTest = false,
+  opts?: ProviderFilterOptions,
+): ProviderRow[] {
   void _showTest;
   const hidden = new Set(readHiddenProviders());
   const visible = rows.filter((row) => !hidden.has(row.name));
-  const realRows = visible.filter((row) => !isTestProviderRow(row));
-  if (realRows.length > 0) return realRows;
-  return visible.filter(isEchoProviderRow);
+  const realRows = visible.filter((row) => !isTestProviderRow(row) && !isUnusableDefaultStub(row));
+  if (realRows.length > 0) return visible.filter((row) => !isTestProviderRow(row));
+  if (opts?.envActive) {
+    const stubs = visible.filter((row) => !isTestProviderRow(row));
+    if (stubs.length > 0) return stubs;
+  }
+  const echo = visible.filter(isEchoProviderRow);
+  if (echo.length > 0) return echo;
+  const scriptedOnly = visible.length > 0 && visible.every((row) => isTestProviderRow(row) && !isEchoProviderRow(row));
+  if (scriptedOnly || opts?.envActive) return [];
+  return [{ ...ECHO_PROVIDER }];
+}
+
+/** Provider name to send on a turn. An explicit chat or instance pick wins.
+ * A single visible provider (Echo on an empty host, or the one configured
+ * provider) is the active choice so the picker can name it. Several ready
+ * providers leave the pick empty and the relay chooses. */
+export function resolveTurnProvider(args: {
+  providers: ProviderRow[];
+  pick?: { provider?: string; model?: string };
+  instanceProvider?: string;
+}): { provider: string; model: string } {
+  const picked = (args.pick?.provider || "").trim();
+  const model = (args.pick?.model || "").trim();
+  if (picked || model) return { provider: picked, model };
+  const inst = (args.instanceProvider || "").trim();
+  if (inst && inst !== "inherit") return { provider: inst, model: "" };
+  if (args.providers.length === 1) {
+    const only = args.providers[0];
+    return { provider: only.name, model: (only.model || "").trim() };
+  }
+  return { provider: "", model: "" };
 }
 
 export function readShowTestProviders(): boolean {

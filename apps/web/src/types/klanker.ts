@@ -93,7 +93,7 @@ export interface ProcessStatus {
   is_running: boolean;
   pid?: number;
   port: number;
-  state: "running" | "stopped" | "port_busy" | "not_owned" | "starting" | "lost" | "not_found";
+  state: "running" | "stopped" | "port_busy" | "not_owned" | "starting" | "lost" | "not_found" | "incompatible";
   detail?: string;
 }
 

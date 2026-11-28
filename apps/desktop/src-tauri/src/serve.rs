@@ -38,7 +38,7 @@ const RESPAWN_WINDOW_SECS: u64 = 300;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ServeStatus {
-    /// running | starting | stopped | lost | not_found
+    /// running | starting | stopped | lost | not_found | incompatible
     pub state: String,
     pub pid: Option<u32>,
     pub owned: bool,
@@ -48,6 +48,10 @@ pub struct ServeStatus {
     pub host: String,
     pub klanker_version: Option<String>,
     pub detail: Option<String>,
+    /// Provider env is set on this process (URL, API key, or an explicit
+    /// LOOP_PROVIDER). The web keeps that host default and does not fall
+    /// back to Echo.
+    pub provider_env: bool,
 }
 
 impl ServeStatus {
@@ -60,6 +64,7 @@ impl ServeStatus {
             host: state.host.clone(),
             klanker_version: state.klanker_version.clone(),
             detail: state.detail.clone(),
+            provider_env: provider_env_active(),
         }
     }
 }
@@ -208,18 +213,122 @@ pub(crate) fn can_reclaim_by_port(health: &HealthProbe, expected_host_id: Option
         .is_some_and(|actual| actual == expected)
 }
 
+pub(crate) fn http_status_code(raw: &str) -> Option<u16> {
+    let line = raw.lines().next()?.trim();
+    let mut parts = line.split_whitespace();
+    let version = parts.next()?;
+    if !version.starts_with("HTTP/") {
+        return None;
+    }
+    parts.next()?.parse().ok()
+}
+
+fn workspaces_request(token: &str) -> String {
+    format!(
+        "GET /v1/workspaces HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\r\n"
+    )
+}
+
+fn probe_workspaces_status(port: u16, token: &str) -> Option<u16> {
+    probe(port, &workspaces_request(token))
+        .as_deref()
+        .and_then(http_status_code)
+}
+
 fn auth_ok(port: u16, token: &str) -> bool {
     if token.trim().is_empty() {
         return false;
     }
     // Probe `/v1/workspaces` (bearer-protected) rather than `/v1/auth/status`,
     // which returns 200 even without a valid bearer token.
-    let req = format!(
-        "GET /v1/workspaces HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\r\n"
-    );
-    probe(port, &req)
-        .and_then(|raw| raw.lines().next().map(|l| l.starts_with("HTTP/") && l.contains(" 200")))
-        .unwrap_or(false)
+    probe_workspaces_status(port, token) == Some(200)
+}
+
+/// agents-relay 0.2 is the first line that serves `/v1/workspaces` and
+/// `/v1/stream`. PyPI klanker 0.2.1 installs 0.1.0, whose `/health` is 200.
+pub(crate) const RELAY_API_FLOOR: (u64, u64, u64) = (0, 2, 0);
+
+pub(crate) fn semver_tuple(version: &str) -> Option<(u64, u64, u64)> {
+    let core = version.split(['+', '-']).next()?.trim();
+    if core.is_empty() {
+        return None;
+    }
+    let mut parts = core.split('.');
+    let major: u64 = parts.next()?.parse().ok()?;
+    let minor: u64 = parts.next().unwrap_or("0").parse().unwrap_or(0);
+    let patch: u64 = parts.next().unwrap_or("0").parse().unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+/// `Some` when this serve must not be reported online. A `/health` version
+/// below 0.2.0, or HTTP 404/405/501 on `/v1/workspaces`, is an old relay.
+/// 200 and 401 mean the route exists. No status and a new-enough (or absent)
+/// version is left for the caller to treat as still starting.
+pub(crate) fn incompatible_relay_detail(
+    version: Option<&str>,
+    workspaces_status: Option<u16>,
+) -> Option<String> {
+    let ver = version.map(str::trim).filter(|s| !s.is_empty());
+    let old = ver
+        .and_then(semver_tuple)
+        .is_some_and(|t| t < RELAY_API_FLOOR);
+    let missing = matches!(workspaces_status, Some(404 | 405 | 501));
+    if !old && !missing {
+        return None;
+    }
+    let ver_txt = ver.unwrap_or("unknown");
+    let status_txt = match workspaces_status {
+        Some(code) => code.to_string(),
+        None => "missing".to_string(),
+    };
+    Some(format!(
+        "incompatible relay {ver_txt}: /v1/workspaces is not a current klanker route (HTTP {status_txt}). This desktop needs agents-relay 0.2 or newer; PyPI klanker 0.2.1 installs agents-relay 0.1.0, which answers /health but not /v1."
+    ))
+}
+
+fn relay_incompatibility(port: u16, token: &str, version: Option<&str>) -> Option<String> {
+    incompatible_relay_detail(version, probe_workspaces_status(port, token))
+}
+
+const PROVIDER_ENV_KEYS: &[&str] = &[
+    "LLM_BASE_URL",
+    "OPENAI_BASE_URL",
+    "LLM_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "MISTRAL_API_KEY",
+    "GROQ_API_KEY",
+    "XAI_API_KEY",
+    "AGENTS_ACP_API_KEY",
+    "AGENTS_ACP_CMD",
+];
+
+/// True when env already selects a provider. `LOOP_PROVIDER=echo` and the
+/// packaged `openai.default` stub do not count — those are the empty-host
+/// defaults. A URL or API key does.
+pub(crate) fn provider_env_wins(get: impl Fn(&str) -> Option<String>) -> bool {
+    if let Some(loop_provider) = get("LOOP_PROVIDER") {
+        let v = loop_provider.trim();
+        if !v.is_empty()
+            && !v.eq_ignore_ascii_case("echo")
+            && !v.eq_ignore_ascii_case("openai.default")
+        {
+            return true;
+        }
+    }
+    PROVIDER_ENV_KEYS.iter().any(|key| {
+        get(key)
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false)
+    })
+}
+
+fn provider_env_active() -> bool {
+    provider_env_wins(|key| std::env::var(key).ok())
 }
 
 #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
@@ -277,7 +386,9 @@ fn pid_on_port(port: u16) -> Option<u32> {
 /// Exact-match PID column in `tasklist /FO CSV` output. Every field is
 /// `"..."`-quoted; image names can never contain `"` on Windows, so
 /// splitting on `","` is safe — column 2 is the bare PID. A substring
-/// match would alias 123 onto 1234/9123.
+/// match would alias 123 onto 1234/9123. The helper is Windows-only at
+/// runtime and is compiled on every host so the column parser stays tested.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) fn tasklist_csv_has_pid(text: &str, pid: u32) -> bool {
     let quoted = format!("\"{pid}\"");
     text.lines().any(|line| {
@@ -596,20 +707,34 @@ fn try_probe(argv: &[&str]) -> Option<Option<String>> {
     None
 }
 
+/// Interpreter argv prefixes, then the `klanker` entry point. `uv tool run`
+/// is last: on a python3-only host it would otherwise install PyPI klanker
+/// 0.2.1 (agents-relay 0.1.0, no `/v1`). `python3 -m klanker` is the import
+/// check — a bare `python3 --help` succeeds even when the module is missing.
+/// Unix only; Windows uses `py` / `python`.
+pub(crate) fn module_probe_prefixes() -> Vec<Vec<&'static str>> {
+    let mut prefixes = vec![
+        vec!["py", "-m", "klanker"],
+        vec!["python", "-m", "klanker"],
+    ];
+    #[cfg(unix)]
+    prefixes.push(vec!["python3", "-m", "klanker"]);
+    prefixes.push(vec!["klanker"]);
+    prefixes
+}
+
 /// Resolve how to run `klanker`. Probe order: `py -m klanker`,
-/// `python -m klanker`, `klanker` on PATH, `uv tool run klanker`.
+/// `python -m klanker`, `python3 -m klanker` (Unix), `klanker` on PATH,
+/// then `uv tool run klanker`.
 /// Interpreter forms come first: the `klanker.exe` entry-point shim is a
 /// console launcher that dies silently (exit 0, no output) when spawned
 /// from a console-less GUI parent under CREATE_NO_WINDOW.
 /// Returns (argv_prefix, version).
 fn find_klanker(app: &AppHandle) -> Option<(Vec<String>, Option<String>)> {
-    for prog in ["py", "python"] {
-        if let Some(v) = try_probe(&[prog, "-m", "klanker"]) {
-            return Some((vec![prog.into(), "-m".into(), "klanker".into()], v));
+    for prefix in module_probe_prefixes() {
+        if let Some(v) = try_probe(&prefix) {
+            return Some((prefix.iter().map(|s| (*s).to_string()).collect(), v));
         }
-    }
-    if let Some(v) = try_probe(&["klanker"]) {
-        return Some((vec!["klanker".into()], v));
     }
     if let Some(uv) = crate::provision::uv_bin(app) {
         if let Some(v) = try_probe(&[&uv.to_string_lossy(), "tool", "run", "klanker"]) {
@@ -929,6 +1054,22 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
             }
         }
         let (token, vault_tok, keyring_tok) = resolved_token();
+        if let Some(detail) = relay_incompatibility(port, &token, health.version.as_deref()) {
+            let owned_pid = read_pid_file(app)
+                .filter(|(pid, fport)| *fport == port && pid_alive(*pid) && pid_is_ours(*pid))
+                .map(|(pid, _)| pid);
+            let st = {
+                let mut s = serve_lock(&serve_state)?;
+                s.state = "incompatible".into();
+                s.port = port;
+                s.pid = owned_pid;
+                s.owned = owned_pid.is_some();
+                s.detail = Some(detail);
+                ServeStatus::of(&s)
+            };
+            emit_serve_state(app, &st);
+            return Ok(st);
+        }
         if !force_own && auth_ok(port, &token) {
             persist_token(&token, vault_tok.as_deref(), keyring_tok.as_deref())?;
             let bind = port_bind_addr(port);
@@ -1080,18 +1221,29 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
                 return Err(e);
             }
             write_pid_file(app, pid, port, expected_host_id.as_deref());
-            let healthy = probe_health(port).is_some();
+            let health = probe_health(port);
+            let compat = health.as_ref().and_then(|h| {
+                relay_incompatibility(port, &token, h.version.as_deref())
+            });
             let st = {
                 let mut s = serve_lock(&serve_state)?;
                 s.klanker_version = version;
                 s.failed_spawns += 1;
                 s.last_spawn = Some(Instant::now());
-                s.state = if healthy { "running".into() } else { "starting".into() };
                 s.pid = Some(pid);
                 s.port = port;
                 s.host = relay_host.into();
                 s.owned = true;
-                s.detail = None;
+                if let Some(detail) = compat {
+                    s.state = "incompatible".into();
+                    s.detail = Some(detail);
+                } else if health.is_some() {
+                    s.state = "running".into();
+                    s.detail = None;
+                } else {
+                    s.state = "starting".into();
+                    s.detail = None;
+                }
                 ServeStatus::of(&s)
             };
             emit_serve_state(app, &st);
@@ -1130,6 +1282,7 @@ static LIFECYCLE: Mutex<()> = Mutex::new(());
 enum ProbeOutcome {
     Adopt(u16, Option<String>),
     AuthLost(u16),
+    Incompatible(u16, String),
 }
 
 fn status(app: &AppHandle) -> Result<(ServeStatus, bool), String> {
@@ -1158,7 +1311,9 @@ fn status(app: &AppHandle) -> Result<(ServeStatus, bool), String> {
         }
         handled = true;
         let (token, vault_tok, keyring_tok) = resolved_token();
-        if auth_ok(port, &token) {
+        if let Some(detail) = relay_incompatibility(port, &token, health.version.as_deref()) {
+            outcome = Some(ProbeOutcome::Incompatible(port, detail));
+        } else if auth_ok(port, &token) {
             persist_token(&token, vault_tok.as_deref(), keyring_tok.as_deref())?;
             outcome = Some(ProbeOutcome::Adopt(port, port_bind_addr(port)));
         } else {
@@ -1197,6 +1352,11 @@ fn status(app: &AppHandle) -> Result<(ServeStatus, bool), String> {
             s.port = port;
             s.detail =
                 Some("auth token mismatch — restart respawns a serve we can reach".into());
+        }
+        Some(ProbeOutcome::Incompatible(port, detail)) => {
+            s.state = "incompatible".into();
+            s.port = port;
+            s.detail = Some(detail);
         }
         None => {}
     }
@@ -1370,15 +1530,29 @@ pub fn init(app: &AppHandle) {
         .ok()
         .and_then(|d| crate::desktop_host_id_at(&d).ok());
     if let Some((pid, port)) = read_pid_file(app) {
-        let host_ok = probe_health(port)
-            .map(|h| {
-                expected_host_id
-                    .as_deref()
-                    .map(|id| host_id_matches(&h, id))
-                    .unwrap_or(true)
-            })
-            .unwrap_or(false);
+        let health = probe_health(port).filter(|h| {
+            expected_host_id
+                .as_deref()
+                .map(|id| host_id_matches(h, id))
+                .unwrap_or(true)
+        });
+        let host_ok = health.is_some();
         let (token, vault_tok, keyring_tok) = resolved_token();
+        if let Some(health) = health.as_ref() {
+            if let Some(detail) =
+                relay_incompatibility(port, &token, health.version.as_deref())
+            {
+                let state = app.state::<ServeState>();
+                if let Ok(mut s) = state.0.lock() {
+                    s.state = "incompatible".into();
+                    s.pid = Some(pid);
+                    s.port = port;
+                    s.owned = pid_is_ours(pid);
+                    s.detail = Some(detail);
+                }
+                return;
+            }
+        }
         if pid_is_ours(pid) && host_ok && auth_ok(port, &token) {
             log_persist_err(app, persist_token(&token, vault_tok.as_deref(), keyring_tok.as_deref()));
             let bind = port_bind_addr(port);
@@ -1402,6 +1576,19 @@ pub fn init(app: &AppHandle) {
             .map(|id| host_id_matches(&health, id))
             .unwrap_or(true);
         let (token, vault_tok, keyring_tok) = resolved_token();
+        if host_ok {
+            if let Some(detail) =
+                relay_incompatibility(DEFAULT_PORT, &token, health.version.as_deref())
+            {
+                let state = app.state::<ServeState>();
+                if let Ok(mut s) = state.0.lock() {
+                    s.state = "incompatible".into();
+                    s.port = DEFAULT_PORT;
+                    s.detail = Some(detail);
+                }
+                return;
+            }
+        }
         if host_ok && auth_ok(DEFAULT_PORT, &token) {
             log_persist_err(app, persist_token(&token, vault_tok.as_deref(), keyring_tok.as_deref()));
             let bind = port_bind_addr(DEFAULT_PORT);
@@ -1665,5 +1852,61 @@ Aktive Verbindungen
         assert!(!resolve_restart_hub_mode(None, ""));
         assert!(!resolve_restart_hub_mode(Some(false), "0.0.0.0"));
         assert!(resolve_restart_hub_mode(Some(true), "127.0.0.1"));
+    }
+
+    #[test]
+    fn http_status_code_reads_the_status_token() {
+        assert_eq!(http_status_code("HTTP/1.0 200 OK\r\n\r\n{}"), Some(200));
+        assert_eq!(http_status_code("HTTP/1.1 404 Not Found\r\n\r\n"), Some(404));
+        assert_eq!(http_status_code("HTTP/1.1 501 Unsupported\r\n"), Some(501));
+        assert_eq!(http_status_code("not http"), None);
+    }
+
+    #[test]
+    fn old_relay_version_or_missing_v1_is_incompatible() {
+        let old = incompatible_relay_detail(Some("0.1.0"), Some(404)).unwrap();
+        assert!(old.contains("incompatible relay 0.1.0"));
+        assert!(old.contains("HTTP 404"));
+        assert!(old.contains("agents-relay 0.2"));
+        let missing = incompatible_relay_detail(None, Some(501)).unwrap();
+        assert!(missing.contains("incompatible relay unknown"));
+        assert!(missing.contains("HTTP 501"));
+        assert!(incompatible_relay_detail(Some("0.1.0"), Some(200)).is_some());
+        assert!(incompatible_relay_detail(Some("0.2.0"), Some(200)).is_none());
+        assert!(incompatible_relay_detail(Some("0.2.0"), Some(401)).is_none());
+        assert!(incompatible_relay_detail(Some("0.2.1+gabcdef"), Some(200)).is_none());
+        assert!(incompatible_relay_detail(None, Some(200)).is_none());
+        assert!(incompatible_relay_detail(None, None).is_none());
+    }
+
+    #[test]
+    fn unix_probe_order_tries_python3_module_before_the_uv_fallback() {
+        let prefixes = module_probe_prefixes();
+        assert_eq!(prefixes[0], vec!["py", "-m", "klanker"]);
+        assert_eq!(prefixes[1], vec!["python", "-m", "klanker"]);
+        #[cfg(unix)]
+        {
+            assert_eq!(prefixes[2], vec!["python3", "-m", "klanker"]);
+            assert_eq!(prefixes.last().map(|p| p.as_slice()), Some(["klanker"].as_slice()));
+            assert!(prefixes.iter().all(|p| p.as_slice() != ["uv", "tool", "run", "klanker"]));
+        }
+        #[cfg(not(unix))]
+        assert!(prefixes.iter().all(|p| p[0] != "python3"));
+    }
+
+    #[test]
+    fn provider_env_wins_over_echo_only_when_set() {
+        let empty = provider_env_wins(|_| None);
+        assert!(!empty);
+        let echo = provider_env_wins(|key| (key == "LOOP_PROVIDER").then(|| "echo".into()));
+        assert!(!echo);
+        let stub = provider_env_wins(|key| (key == "LOOP_PROVIDER").then(|| "openai.default".into()));
+        assert!(!stub);
+        let url = provider_env_wins(|key| (key == "LLM_BASE_URL").then(|| "http://127.0.0.1:1234/v1".into()));
+        assert!(url);
+        let named = provider_env_wins(|key| (key == "LOOP_PROVIDER").then(|| "openrouter".into()));
+        assert!(named);
+        let blank = provider_env_wins(|key| (key == "LLM_API_KEY").then(|| "  ".into()));
+        assert!(!blank);
     }
 }

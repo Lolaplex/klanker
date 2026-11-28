@@ -135,16 +135,18 @@ export function useInstances(args: {
         }
       };
       await add("klanker:serve-state", (ev) => {
-        const payload = ev.payload as { port?: number; pid?: number; state?: string } | undefined;
+        const payload = ev.payload as { port?: number; pid?: number; state?: string; detail?: string | null } | undefined;
         const p = payload?.port;
         if (p) setLocalServePort(p);
+        const state = (payload?.state as ProcessStatus["state"]) || "running";
         setHerd((prev) => ({
           ...prev,
           local: {
-            is_running: true,
+            is_running: state !== "incompatible",
             pid: payload?.pid,
             port: p || 0,
-            state: (payload?.state as ProcessStatus["state"]) || "running",
+            state,
+            detail: typeof payload?.detail === "string" ? payload.detail : undefined,
           },
         }));
       });

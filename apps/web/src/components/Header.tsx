@@ -33,6 +33,7 @@ function tauriWindow(): TauriWindow | null {
 }
 
 function statusMeta(status: ProcessStatus | null | undefined): { label: string; dot: string } {
+  if (status?.state === "incompatible") return { label: "incompatible relay", dot: "bg-red-500" };
   if (status?.detail === "unauthorized") return { label: "auth", dot: "bg-red-500" };
   switch (status?.state) {
     case "running":
@@ -135,9 +136,9 @@ export const Header: React.FC<HeaderProps> = ({
             <kbd className="hidden lg:inline font-mono text-[10px] text-ink-dim">{isMac ? "⌘K" : "Ctrl K"}</kbd>
           </button>
           {activeInstance && onOpenDevices && (
-            <button type="button" onClick={onOpenDevices} aria-label="Devices" title={`Devices · ${pill.label}`} className={iconBtn}>
+            <button type="button" onClick={onOpenDevices} aria-label="Devices" title={status?.detail ? `${pill.label}: ${status.detail}` : `Devices · ${pill.label}`} className={iconBtn}>
               <span className={`h-1.5 w-1.5 rounded-full ${pill.dot}`} />
-              <span className="hidden xl:inline">{pill.label}</span>
+              <span className={status?.state === "incompatible" ? "max-w-40 truncate" : "hidden xl:inline"}>{pill.label}</span>
             </button>
           )}
           <button
