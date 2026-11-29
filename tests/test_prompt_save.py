@@ -69,12 +69,12 @@ def test_system_prompt_cache_hit_skips_probe_and_invalidates_on_user_memory(tmp_
 
     user_md = ws.dir / "memory" / "USER.md"
     user_md.parent.mkdir(parents=True, exist_ok=True)
-    user_md.write_text("# User\nname: Felix\n", encoding="utf-8")
+    user_md.write_text("# User\nname: Sam\n", encoding="utf-8")
     assert system_prompt_file(ws, probe=probe) == first
     assert calls == 2
     assert system_prompt_file(ws, probe=forbidden_probe) == first
 
-    user_md.write_text("# User\nname: Felix\npreference: terse\n", encoding="utf-8")
+    user_md.write_text("# User\nname: Sam\npreference: terse\n", encoding="utf-8")
     assert system_prompt_file(ws, probe=probe) == first
     assert calls == 3
 
