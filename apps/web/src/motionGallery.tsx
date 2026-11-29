@@ -35,14 +35,24 @@ export function MotionGallery() {
         ))}
       </div>
       <div className="flex items-end gap-4 mb-8">
-        {([14, 16, 64] as const).map((size) => (
+        {([14, 16, 48, 96] as const).map((size) => (
           <PersonaAvatar
-            key={size}
+            key={`image-${size}`}
             state={size === 14 ? "thinking" : size === 16 ? "waiting-for-user" : "error"}
             look={LOOK}
             size={size}
             animate={false}
             manifest={{ type: "persona-animation/v1", renderer: "image", image: { src: STILL } }}
+          />
+        ))}
+        {([14, 16, 48, 96] as const).map((size) => (
+          <PersonaAvatar
+            key={`sprite-${size}`}
+            state={size === 96 ? "error" : "thinking"}
+            look={LOOK}
+            size={size}
+            animate={false}
+            manifest={{ type: "persona-animation/v1", renderer: "sprite", sprite: { src: STILL, cols: 2, rows: 2 } }}
           />
         ))}
       </div>

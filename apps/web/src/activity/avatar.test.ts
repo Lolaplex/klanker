@@ -9,6 +9,7 @@ import { AVATAR_BYTE_LIMIT, blocksManifest, pictureFromBytes, type BlockLook } f
 import { visualFor } from "./mood.ts";
 import { PersonaAvatar } from "../components/PersonaAvatar.tsx";
 import { ActivityDot } from "../components/ActivityDot.tsx";
+import { MARK_FRAME, markMaskImage, markMaskSvg } from "./markMask.ts";
 import { MARK_CELLS } from "../klanker/geometry.ts";
 import { INTRO_DURATION, INTRO_TILE_IDS, sampleIntro } from "../klanker/intro.ts";
 import { BlockEngine } from "../klanker/behavior.ts";
@@ -89,25 +90,47 @@ describe("block avatar", () => {
     assert.ok(html.includes('data-overlay="sleep"'));
   });
 
-  it("keeps every mark inside the square", () => {
-    for (const size of [12, 14, 16, 28, 64]) {
-      const html = markup("thinking", LOOK, { size, quiet: false });
-      const open = html.slice(0, html.indexOf(">"));
-      assert.ok(open.includes('data-avatar-box="true"'), String(size));
-      assert.match(open, new RegExp(`width:${size}px`), String(size));
-      assert.match(open, new RegExp(`height:${size}px`), String(size));
-      assert.ok(open.includes("overflow-hidden"), String(size));
-      const box = html.indexOf('data-avatar-box="true"');
-      const mark = html.indexOf('data-overlay="dots"');
-      const close = html.lastIndexOf("</span>");
-      assert.ok(box >= 0 && mark > box && mark < close, String(size));
-      const markSize = Number(html.match(/data-mark-size="(\d+)"/)?.[1]);
-      const inset = Number(html.match(/style="top:(\d+)px;right:(\d+)px"/)?.[1]);
-      assert.ok(markSize > 0 && inset >= 0 && markSize + inset <= size, `${size} mark ${markSize} inset ${inset}`);
-      assert.ok(html.includes('class="pointer-events-none absolute"'), String(size));
+  it("cuts the mark out of the square for every renderer", () => {
+    assert.ok(MARK_FRAME.x >= 0 && MARK_FRAME.y >= 0);
+    assert.ok(MARK_FRAME.x + MARK_FRAME.size <= 1);
+    assert.ok(MARK_FRAME.y + MARK_FRAME.size <= 1);
+    assert.ok(MARK_FRAME.x >= 0.35 && MARK_FRAME.y < 0.25, "the cutout sits in the top-right");
+    const svg = markMaskSvg("dots");
+    assert.ok(svg && svg.includes('fill-rule="evenodd"'));
+    assert.equal(markMaskImage("none"), null);
+    const plates = [
+      { draw: "blocks", manifest: blocksManifest(LOOK) },
+      {
+        draw: "image",
+        manifest: { type: "persona-animation/v1" as const, renderer: "image" as const, image: { src: "data:image/png;base64,aa" } },
+      },
+      {
+        draw: "sprite",
+        manifest: {
+          type: "persona-animation/v1" as const,
+          renderer: "sprite" as const,
+          sprite: { src: "sheet", cols: 2, rows: 2 },
+        },
+      },
+    ];
+    for (const size of [14, 16, 28, 48, 96]) {
+      for (const plate of plates) {
+        const html = markup("thinking", LOOK, { size, quiet: false, manifest: plate.manifest });
+        const open = html.slice(0, html.indexOf(">"));
+        assert.ok(open.includes('data-avatar-box="true"'), `${plate.draw} ${size}`);
+        assert.ok(open.includes('data-mark-mask="dots"'), `${plate.draw} ${size}`);
+        assert.ok(open.includes('data-overlay="dots"'), `${plate.draw} ${size}`);
+        assert.ok(open.includes("mask-image:url("), `${plate.draw} ${size}`);
+        assert.match(open, new RegExp(`width:${size}px`), `${plate.draw} ${size}`);
+        assert.match(open, new RegExp(`height:${size}px`), `${plate.draw} ${size}`);
+        assert.ok(open.includes("overflow-hidden"), `${plate.draw} ${size}`);
+        assert.equal(html.includes('class="pointer-events-none absolute"'), false, `${plate.draw} ${size}`);
+        assert.ok(html.includes(`data-draw="${plate.draw}"`), `${plate.draw} ${size}`);
+      }
     }
     const dot = renderToStaticMarkup(React.createElement(ActivityDot, { state: "thinking" }));
     assert.equal(dot.includes("data-overlay"), false);
+    assert.equal(dot.includes("mask-image"), false);
     assert.ok(dot.includes("h-1.5"));
     assert.ok(dot.includes("w-1.5"));
   });

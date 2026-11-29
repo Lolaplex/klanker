@@ -1,10 +1,13 @@
-"""Persona look and picture, stored on the instance.
+"""Persona look and picture, stored once per instance.
 
 The relay keeps the persona manifest. It does not learn ``appearance``
-or ``avatar``. Those live on the workspace store as one ``persona:face``
-value, on the entity ``persona:<id>``. The same value syncs with the
-workspace, so another instance sees it. A rename writes the manifest
-name and leaves this value in place.
+or ``avatar``. Those live on the host store as one ``persona:face``
+value, on the entity ``persona:<id>``. Every workspace of this instance
+reads that one record. A value left on a workspace store is copied up
+on the first read and is not removed. The write is also mirrored into
+the workspace store: ``persona:face`` stays in the sync domain, so
+another instance receives it. A rename writes the manifest name and
+leaves this value in place.
 
 ``install_persona_face`` wraps the persona list and update the shell
 already calls. The relay field set is not changed.
@@ -105,66 +108,32 @@ def attach_face(workspace, row: dict) -> dict:
 
 
 def read_face(workspace, persona_id: str) -> dict:
-    conn = _open(workspace, create=False)
-    if conn is None or not persona_id:
+    """The instance face. A workspace-only value is adopted, not removed."""
+    if not persona_id:
         return {}
-    try:
-        from agents_store.store import Store
-
-        raw = Store(conn, "face").view(f"persona:{persona_id}").get(FACE_ATTR)
-    finally:
-        conn.close()
-    if not isinstance(raw, str) or not raw:
+    host = _host_file(workspace)
+    host_face = _read_one(host, persona_id)
+    if host_face:
+        return host_face
+    ws_face = _read_one(_ws_file(workspace), persona_id)
+    if not ws_face:
         return {}
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    return data if isinstance(data, dict) else {}
+    if host is not None:
+        _write_raw(host, persona_id, ws_face)
+    return ws_face
 
 
 def write_face(workspace, persona_id: str, face: dict | None) -> None:
-    conn = _open(workspace, create=True)
-    if conn is None:
+    """Store the face on the host, and mirror it so the sync domain ships it."""
+    if not persona_id:
         raise FaceError("The persona store is not available.")
-    try:
-        from agents_store.contracts import Change
-        from agents_store.store import Store
-
-        store = Store(conn, "face")
-        eid = f"persona:{persona_id}"
-        if not _entity_exists(conn, eid):
-            minted = store.transact(
-                [Change(e=None, a="persona:id", v=persona_id)],
-                wrapper="store",
-                entity=eid,
-                note="persona face",
-            )
-            if minted.refusals:
-                raise FaceError("The persona store did not accept the record.")
-        current = store.view(eid).get(FACE_ATTR)
-        if not face:
-            if isinstance(current, str) and current:
-                cleared = store.transact(
-                    [Change(e=eid, a=FACE_ATTR, v=current, added=False)],
-                    wrapper="store",
-                    note="clear persona face",
-                )
-                if cleared.refusals:
-                    raise FaceError("The persona store did not clear the record.")
-            return
-        payload = json.dumps(face, sort_keys=True, separators=(",", ":"))
-        if payload == current:
-            return
-        saved = store.transact(
-            [Change(e=eid, a=FACE_ATTR, v=payload)],
-            wrapper="store",
-            note="persona face",
-        )
-        if saved.refusals:
-            raise FaceError("The persona store did not accept the record.")
-    finally:
-        conn.close()
+    host = _host_file(workspace)
+    if host is None:
+        raise FaceError("The persona store is not available.")
+    _write_raw(host, persona_id, face)
+    mirror = _ws_file(workspace)
+    if mirror is not None:
+        _write_raw(mirror, persona_id, face)
 
 
 def checked_patch(workspace, persona_id, look, picture, has_look: bool, has_picture: bool) -> dict | None:
@@ -245,22 +214,101 @@ def _magic_matches(mime: str, raw: bytes) -> bool:
     return False
 
 
-def _open(workspace, create: bool):
+def _host_file(workspace):
+    """``<host>/store.db``. One file for every workspace of this instance."""
+    host = getattr(workspace, "host", None)
+    root = getattr(host, "dir", None)
+    if root is None:
+        return None
+    from pathlib import Path
+
+    return Path(root) / "store.db"
+
+
+def _ws_file(workspace):
     path = getattr(workspace, "store_db", None)
     if path is None:
         return None
     from pathlib import Path
 
-    file = Path(path)
-    if not create and not file.is_file():
+    return Path(path)
+
+
+def _connect(path, create: bool):
+    if path is None:
+        return None
+    if not create and not path.is_file():
         return None
     from agents_store.db import connect
 
     from .store_domains import ensure_domains
 
-    conn = connect(file)
+    conn = connect(path)
     ensure_domains(conn)
     return conn
+
+
+def _read_one(path, persona_id: str) -> dict:
+    conn = _connect(path, create=False)
+    if conn is None or not persona_id:
+        return {}
+    try:
+        from agents_store.store import Store
+
+        raw = Store(conn, "face").view(f"persona:{persona_id}").get(FACE_ATTR)
+    finally:
+        conn.close()
+    if not isinstance(raw, str) or not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_raw(path, persona_id: str, face: dict | None) -> None:
+    conn = _connect(path, create=True)
+    if conn is None:
+        raise FaceError("The persona store is not available.")
+    try:
+        from agents_store.contracts import Change
+        from agents_store.store import Store
+
+        store = Store(conn, "face")
+        eid = f"persona:{persona_id}"
+        if not _entity_exists(conn, eid):
+            minted = store.transact(
+                [Change(e=None, a="persona:id", v=persona_id)],
+                wrapper="store",
+                entity=eid,
+                note="persona face",
+            )
+            if minted.refusals:
+                raise FaceError("The persona store did not accept the record.")
+        current = store.view(eid).get(FACE_ATTR)
+        if not face:
+            if isinstance(current, str) and current:
+                cleared = store.transact(
+                    [Change(e=eid, a=FACE_ATTR, v=current, added=False)],
+                    wrapper="store",
+                    note="clear persona face",
+                )
+                if cleared.refusals:
+                    raise FaceError("The persona store did not clear the record.")
+            return
+        payload = json.dumps(face, sort_keys=True, separators=(",", ":"))
+        if payload == current:
+            return
+        saved = store.transact(
+            [Change(e=eid, a=FACE_ATTR, v=payload)],
+            wrapper="store",
+            note="persona face",
+        )
+        if saved.refusals:
+            raise FaceError("The persona store did not accept the record.")
+    finally:
+        conn.close()
 
 
 def _entity_exists(conn, eid: str) -> bool:

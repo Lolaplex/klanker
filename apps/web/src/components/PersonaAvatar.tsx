@@ -3,16 +3,18 @@ import { activityLabel } from "../activity/copy.ts";
 import { blocksManifest, drawnRenderer, type BlockLook } from "../activity/appearance.ts";
 import { QUIET_SLEEP_MS, visualFor } from "../activity/mood.ts";
 import { ANIMATION_MANIFEST_TYPE, type ActivityState, type AnimationManifest } from "../activity/types.ts";
-import { ActivityMark } from "./ActivityMark.tsx";
+import { markMaskImage } from "../activity/markMask.ts";
 import { Klanker, type BlockHandle } from "./Klanker.tsx";
 
 /**
- * One persona as a block, plus a small mark for the shown activity.
+ * One persona as a block. The shown activity is a hole in the top-right
+ * of the square: the mark shape is cut out of whatever is drawn, so the
+ * background shows through. The same mask covers a generated block, a
+ * still image, and a sprite sheet.
  *
  * The look (hue, eye size, motion seed) is chosen and saved. The name is
- * not an input. A sprite sheet or a still image keeps its manifest value.
- * A still image does not draw the block: the mark and a small motion show
- * the state. Reduced motion keeps the still pose.
+ * not an input. A still image does not draw the block. A small motion
+ * shows the state. Reduced motion keeps the still pose.
  */
 
 export interface PersonaAvatarProps {
@@ -70,11 +72,10 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
   }, [state, visual.action, visual.mood, animate]);
 
   const motion = plateMotion(state, visual.mood === "sleeping");
-  const markSize = Math.min(Math.max(Math.round(size * 0.42), 4), Math.max(1, size - 2));
-  const markInset = Math.max(0, Math.min(1, size - markSize - 1));
   const motionClass =
     animate && motion === "bob" ? "motion-bob" : animate && motion === "shake" ? "motion-shake" : "";
   const picture = draw === "image" ? manifest?.image?.src : draw === "sprite" ? manifest?.sprite?.src : "";
+  const mask = markMaskImage(visual.mark);
 
   return (
     <span
@@ -89,8 +90,23 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
       data-hue={look.hue}
       data-seed={look.seed}
       data-motion={animate ? motion : "still"}
+      {...(visual.mark !== "none" ? { "data-overlay": visual.mark, "data-mark-mask": visual.mark } : {})}
       className="relative inline-block shrink-0 overflow-hidden rounded-md"
-      style={{ width: size, height: size, color: ink }}
+      style={{
+        width: size,
+        height: size,
+        color: ink,
+        ...(mask
+          ? {
+              maskImage: mask,
+              WebkitMaskImage: mask,
+              maskRepeat: "no-repeat",
+              WebkitMaskRepeat: "no-repeat",
+              maskSize: "100% 100%",
+              WebkitMaskSize: "100% 100%",
+            }
+          : {}),
+      }}
     >
       {draw === "blocks" ? (
         <Klanker
@@ -133,7 +149,6 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
           className={`block h-full w-full bg-current ${motion === "dim" ? "opacity-40" : ""} ${motionClass}`}
         />
       )}
-      <ActivityMark mark={visual.mark} size={markSize} inset={markInset} />
     </span>
   );
 });

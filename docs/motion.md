@@ -61,14 +61,14 @@ The activity machine picks the shown state. The block maps it:
 | offline | offline | none |
 | incompatible | alert | a drop |
 
-A sprite sheet or a still image is a manifest value (`persona-animation/v1`). The name card and the editor can upload either, or return to the generated blocks. A still image and a sheet show the mark and a small motion (bob, shake, or dim). They do not draw the block. The mark sits in the upper-right of the square. The square does not grow.
+A sprite sheet or a still image is a manifest value (`persona-animation/v1`). The name card and the editor can upload either, or return to the generated blocks. A still image and a sheet show a small motion (bob, shake, or dim). They do not draw the block. The mark is a hole in the top-right of the square. The same mask cuts a generated block, a still image, and a sprite sheet. The square does not grow.
 
 ## Look
 
-The look is chosen once (`appearance`: seed, hue, eye) and saved with the picture on the instance persona store (`persona:face`). The relay manifest does not carry it. A re-roll and an upload are on the name card and in the editor. A rename does not change the look. The browser does not keep a copy.
+The look is chosen once (`appearance`: seed, hue, eye) and saved with the picture once per persona, on the instance host store (`<host>/store.db`, entity `persona:<id>`, attribute `persona:face`). Every workspace of that instance reads the same value. A value that still sits on a workspace store is copied up on the first read and is left in place. The same attribute stays in the sync domain, and the write is mirrored into the workspace store so another instance can receive it. The relay manifest does not carry it. A re-roll and an upload are on the name card and in the editor. A rename does not change the look. The browser keeps only a cache.
 
 ## Where it is used
 
-- Name card, chat header, and the thinking line: the square for the open persona. The mark is inside that square.
+- Name card, chat header, and the thinking line: the square for the open persona. The mark is a cutout inside that square.
 - Session rows: a 1:1 status dot from the same machine. The row does not draw the block or the mark.
 - Dev gallery: `#motion`.

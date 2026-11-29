@@ -18,7 +18,8 @@ MIGRATE_ATTRS = {
     "persona:name": ("text", "one"),
     "persona:json": ("text", "one"),
     # Chosen look and uploaded picture. The relay manifest does not
-    # carry these. One text value so a peer receives them together.
+    # carry these. The record lives on the host store; a mirror in the
+    # workspace store lets a peer receive the same text value.
     "persona:face": ("text", "one"),
     "cfg:key": ("text", "one"),
     "cfg:value": ("text", "one"),

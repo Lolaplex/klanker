@@ -71,6 +71,23 @@ class PersonaAppearance(unittest.TestCase):
                 cleared = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
                 self.assertEqual(cleared["appearance"], look)
                 self.assertNotIn("avatar", cleared)
+                host_face = _stored_face(host.dir / "store.db", "nova")
+                self.assertEqual(host_face["appearance"], look)
+                self.assertIsNone(host_face["avatar"])
+                self.assertNotEqual(ws.store_db, host.dir / "store.db")
+                host.create("beta")
+                other = host.workspace("beta")
+                wsmod.create_persona(other, "nova", {"name": "N"})
+                shared = next(item for item in wsmod.list_personas(other) if item["id"] == "nova")
+                self.assertEqual(shared["appearance"], look)
+                self.assertNotIn("avatar", shared)
+                wsmod.create_persona(other, "nova", {"name": "Pax"})
+                renamed_b = next(item for item in wsmod.list_personas(other) if item["id"] == "nova")
+                self.assertEqual(renamed_b["name"], "Pax")
+                self.assertEqual(renamed_b["appearance"], look)
+                still = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
+                self.assertEqual(still["name"], "Rex")
+                self.assertEqual(still["appearance"], look)
 
     def test_rejects_a_file_that_is_not_an_image(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -88,3 +105,70 @@ class PersonaAppearance(unittest.TestCase):
                             "data": base64.b64encode(b"not an image!!").decode("ascii"),
                         },
                     })
+
+    def test_a_workspace_value_is_adopted_and_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"AGENTS_HOST_DIR": str(Path(tmp) / "host")}
+            with patch.dict(os.environ, env, clear=False):
+                host = Host.from_env()
+                host.create("alpha")
+                ws = host.workspace("alpha")
+                wsmod.create_persona(ws, "nova", {"name": "Nova"})
+                look = {"seed": 4, "hue": 12, "eye": 1}
+                payload = json.dumps(
+                    {"appearance": look, "avatar": None},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                _seed_workspace_face(ws.store_db, "nova", payload)
+                self.assertFalse((host.dir / "store.db").is_file())
+                row = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
+                self.assertEqual(row["appearance"], look)
+                self.assertEqual(_stored_face(host.dir / "store.db", "nova")["appearance"], look)
+                self.assertEqual(_stored_face(ws.store_db, "nova")["appearance"], look)
+                host.create("beta")
+                other = host.workspace("beta")
+                wsmod.create_persona(other, "nova", {"name": "Nova"})
+                shared = next(item for item in wsmod.list_personas(other) if item["id"] == "nova")
+                self.assertEqual(shared["appearance"], look)
+
+
+def _seed_workspace_face(path, persona_id: str, payload: str) -> None:
+    from agents_store.contracts import Change
+    from agents_store.db import connect
+    from agents_store.store import Store
+
+    from klanker.store_domains import ensure_domains
+
+    conn = connect(path)
+    try:
+        ensure_domains(conn)
+        store = Store(conn, "face")
+        eid = f"persona:{persona_id}"
+        minted = store.transact(
+            [Change(e=None, a="persona:id", v=persona_id)],
+            wrapper="store",
+            entity=eid,
+            note="seed",
+        )
+        assert not minted.refusals
+        saved = store.transact(
+            [Change(e=eid, a="persona:face", v=payload)],
+            wrapper="store",
+            note="seed",
+        )
+        assert not saved.refusals
+    finally:
+        conn.close()
+
+
+def _stored_face(path, persona_id: str) -> dict:
+    from agents_store.db import connect
+    from agents_store.store import Store
+
+    conn = connect(path)
+    try:
+        raw = Store(conn, "face").view(f"persona:{persona_id}").get("persona:face")
+    finally:
+        conn.close()
+    return json.loads(raw)

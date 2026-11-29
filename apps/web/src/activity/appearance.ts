@@ -43,8 +43,9 @@ function publish() {
   for (const listener of listeners) listener();
 }
 
+/** One face per persona on this instance. The workspace does not split the cache. */
 export function faceKey(workspace: string, personaId: string): string {
-  return `${workspace}\u0000${personaId}`;
+  return workspace ? personaId : personaId;
 }
 
 export function rollLook(rng: () => number = Math.random): BlockLook {
