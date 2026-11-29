@@ -792,8 +792,8 @@ class TestGatingAndDocs(unittest.TestCase):
                 os.environ["AGENTS_APPROVAL_MODE"] = "ask"
                 apply_approval_env(telegram=False)
                 self.assertEqual(
-                    os.environ.get("AGENTS_APPROVAL_ALLOWLIST"),
-                    str(host_dir / "approval-allowlist.json"),
+                    os.path.normcase(os.environ.get("AGENTS_APPROVAL_ALLOWLIST") or ""),
+                    os.path.normcase(str(host_dir / "approval-allowlist.json")),
                 )
 
                 self.assertFalse(approval_http_configured())
