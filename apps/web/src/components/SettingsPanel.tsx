@@ -6,6 +6,7 @@ import { api, caps } from "../services/api";
 import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type QuickAskConfig } from "../services/desktopApi";
 import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 import { ProvidersPanel } from "./ProvidersPanel";
+import { DevicesPanel, type DevicesPanelProps } from "./DevicesPanel";
 import { Dialog } from "./ui/Dialog";
 import { Tabs } from "./ui/Tabs";
 import { Switch } from "./ui/Switch";
@@ -19,22 +20,33 @@ interface SettingsPanelProps {
    *  (klanker#160 U05). */
   voiceEnabled?: boolean;
   onToggleVoice?: () => void;
+  /** Device/pairing management surface (klanker#188 W15-06) — the former
+   *  header devices sheet embedded as a tab. Absent only when no instance
+   *  exists at all. */
+  devices?: DevicesPanelProps;
+  /** Open directly on a tab (the degraded header indicator deep-links to
+   *  the devices tab). */
+  initialTab?: SettingsTab;
   onClose: () => void;
   onSave: (settings: DesktopSettings) => void;
   onProvidersChanged?: () => void;
 }
 
-type Tab = "providers" | "host" | "notifications";
+export type SettingsTab = "providers" | "host" | "devices" | "notifications";
+
+type Tab = SettingsTab;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "providers", label: "Providers & Agents" },
   { id: "host", label: "Host & Desktop" },
+  { id: "devices", label: "Devices" },
   { id: "notifications", label: "Notifications" },
 ];
 
 /** Tabbed host settings (klanker#160 U05): providers & agents, host/desktop
- *  surface, notifications. The legacy INSTANCES list is gone — ops remotes
- *  live under DevicesPanel → Advanced / Ops remotes only. */
+ *  surface, devices & pairing (klanker#188 W15-06), notifications. The
+ *  legacy INSTANCES list is gone — ops remotes live under Devices →
+ *  Advanced / Ops remotes only. */
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   settings,
   instance,
@@ -42,11 +54,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   persona,
   voiceEnabled,
   onToggleVoice,
+  devices,
+  initialTab,
   onClose,
   onSave,
   onProvidersChanged,
 }) => {
-  const [tab, setTab] = useState<Tab>("providers");
+  const [tab, setTab] = useState<Tab>(initialTab ?? "providers");
+  // A deep-link landing while the dialog is already open (palette → "Open
+  // devices and presence") never remounts — follow the prop instead.
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
   const [draft, setDraft] = useState<DesktopSettings>({ ...settings });
   const [pushBusy, setPushBusy] = useState(false);
   const [pushOn, setPushOn] = useState<boolean | null>(null);
@@ -402,6 +421,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </button>
             </div>
           </form>
+        )}
+
+        {tab === "devices" && (
+          devices ? (
+            <DevicesPanel {...devices} />
+          ) : (
+            <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
+          )
         )}
 
         {tab === "notifications" && (

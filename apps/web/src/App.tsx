@@ -3,9 +3,8 @@ import { Header } from "./components/Header";
 import { KlankerList } from "./components/KlankerList";
 import { ChatConsole, type ChatPick } from "./components/ChatConsole";
 import { InstanceSheet } from "./components/InstanceSheet";
-import { DevicesPanel } from "./components/DevicesPanel";
 import { NewKlankerModal } from "./components/NewKlankerModal";
-import { SettingsPanel } from "./components/SettingsPanel";
+import { SettingsPanel, type SettingsTab } from "./components/SettingsPanel";
 import {
   DesktopSettings,
   KlankerInstance,
@@ -126,8 +125,10 @@ export function App() {
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [settings, setSettings] = useState<DesktopSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Deep-link target for the next settings open (klanker#188 W15-06): the
+  // degraded header indicator lands directly on the devices tab.
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("providers");
   const [instanceSheetInst, setInstanceSheetInst] = useState<KlankerInstance | null>(null);
-  const [devicesOpen, setDevicesOpen] = useState(false);
   const [selWs, setSelWs] = useState(() => readWsSel().ws);
   // Per-chat provider+model override, keyed by "<inst> <ws> <persona>"; absent = instance default.
   const [chatPicks, setChatPicks] = useState<Record<string, ChatPick>>({});
@@ -742,7 +743,8 @@ export function App() {
     }
   };
 
-  const openSettings = () => {
+  const openSettings = (tab: SettingsTab = "providers") => {
+    setSettingsInitialTab(tab);
     setSettingsOpen(true);
   };
 
@@ -1488,8 +1490,8 @@ export function App() {
       { id: "toggle-sidebar", section: "shell", label: effectiveSidebarCollapsed ? "Show sidebar" : "Hide sidebar", shortcut: "⌘B", run: () => toggleSidebar() },
       { id: "toggle-workbench", section: "shell", label: workbenchOpen ? "Hide workbench" : "Show workbench", shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
       { id: "toggle-theme", section: "shell", label: "Toggle dark / white theme", keywords: "light inverted mode", run: toggleTheme },
-      { id: "settings", section: "shell", label: "Open settings", run: openSettings },
-      { id: "devices", section: "shell", label: "Open devices and presence", run: () => setDevicesOpen(true) },
+      { id: "settings", section: "shell", label: "Open settings", run: () => openSettings() },
+      { id: "devices", section: "shell", label: "Open devices and presence", run: () => openSettings("devices") },
       { id: "shortcuts", section: "shell", label: "Keyboard shortcuts", shortcut: "?", run: () => setShortcutsOpen(true) },
     ];
     for (const w of tree.workspaces) {
@@ -1716,8 +1718,9 @@ export function App() {
           personaLabel={personaLabel || undefined}
           chatTitle={headerChatTitle}
           status={herdStatus}
-          onOpenDevices={() => setDevicesOpen(true)}
-          onOpenSettings={openSettings}
+          hubOffline={Boolean(wsHosts?.hub_offline)}
+          onOpenDevices={() => openSettings("devices")}
+          onOpenSettings={() => openSettings()}
           onOpenWorkspace={() => selWs && setWsModal({ id: selWs })}
           workspaceUnread={Object.values(tree.personaCounts[selWs] || {}).reduce((n, c) => n + (c.open ?? 0), 0)}
           onOpenNav={() => setNavOpen(true)}
@@ -1964,26 +1967,6 @@ export function App() {
         onSave={handleCreate}
         onConnected={() => void inst.refreshInstances()}
       />
-      {devicesOpen && devicesInst && (
-        <DevicesPanel
-          instance={devicesInst}
-          status={inst.herd.local ?? null}
-          instances={inst.instances}
-          onEditInstance={(i) => {
-            setDevicesOpen(false);
-            setInstanceSheetInst(i);
-          }}
-          onConnect={() => {
-            setDevicesOpen(false);
-            setIsNewModalOpen(true);
-          }}
-          onPair={() => {
-            setDevicesOpen(false);
-            setPairOpen(true);
-          }}
-          onClose={() => setDevicesOpen(false)}
-        />
-      )}
       {instanceSheetInst && (
         <InstanceSheet
           instance={inst.instances.find((i) => i.id === instanceSheetInst.id) ?? instanceSheetInst}
@@ -2004,6 +1987,26 @@ export function App() {
           persona={selPersona}
           voiceEnabled={voiceEnabled}
           onToggleVoice={voiceSupported ? toggleVoice : undefined}
+          initialTab={settingsInitialTab}
+          devices={devicesInst ? {
+            instance: devicesInst,
+            status: inst.herd.local ?? null,
+            instances: inst.instances,
+            // The target surfaces are own modals — the settings dialog
+            // yields exactly like the retired devices sheet did.
+            onEditInstance: (i) => {
+              setSettingsOpen(false);
+              setInstanceSheetInst(i);
+            },
+            onConnect: () => {
+              setSettingsOpen(false);
+              setIsNewModalOpen(true);
+            },
+            onPair: () => {
+              setSettingsOpen(false);
+              setPairOpen(true);
+            },
+          } : undefined}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveSettings}
           onProvidersChanged={refreshProviders}

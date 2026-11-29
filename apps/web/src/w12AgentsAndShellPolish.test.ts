@@ -256,10 +256,14 @@ describe("W12D fixed dialogs and shell cleanup", () => {
       onToggleWorkbench: () => {},
     }));
     try {
-      const devices = document.querySelector('button[aria-label="Devices"]') as HTMLButtonElement;
-      assert.ok(devices, "devices badge missing");
-      assert.match(devices.textContent || "", /incompatible relay/);
-      assert.match(devices.title, /HTTP 404/);
+      // klanker#188 W15-06: the permanent devices pill is gone — an
+      // incompatible relay surfaces through the degraded-only indicator,
+      // which carries the reason in its title.
+      assert.equal(document.querySelector('button[aria-label="Devices"]'), null, "permanent devices pill remains");
+      const degraded = document.querySelector('button[aria-label="Connection degraded"]') as HTMLButtonElement;
+      assert.ok(degraded, "degraded indicator missing for incompatible relay");
+      assert.match(degraded.title, /incompatible relay/);
+      assert.match(degraded.title, /HTTP 404/);
     } finally {
       header.unmount();
     }
