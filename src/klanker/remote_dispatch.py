@@ -606,13 +606,30 @@ def turn_lease_release(body: dict, ctx: dict) -> None:
     session = str(body.get("session") or "").strip()
     ws_id = str(body.get("workspace") or "").strip()
     _release(ws_id, session)
+    _notify_sync(ws_id)
 
 
 def run_done_release(run_id: str, entry: dict) -> None:
     """web.run_done_hook: async run finished -> drop its lease."""
     meta = entry.get("meta") or {}
-    _release(str(meta.get("workspace") or ""),
-             str(meta.get("session") or ""))
+    ws_id = str(meta.get("workspace") or "")
+    _release(ws_id, str(meta.get("session") or ""))
+    _notify_sync(ws_id)
+
+
+def _notify_sync(ws_id: str = "") -> None:
+    """A turn just finished — its trace messages sit unprojected until
+    the next 60s tick otherwise. Kick the running SyncRuntime so
+    project_traces() + drain() land inside the debounce window
+    (klanker#184); never break lease release on a sync failure."""
+    try:
+        from .wssync import _runtime
+
+        rt = _runtime()
+        if rt is not None and ws_id:
+            rt.notify(ws_id)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _release(ws_id: str, session: str) -> None:
