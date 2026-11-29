@@ -548,6 +548,7 @@ export function wireSwrInvalidations(): void {
   invalidationWired = true;
   window.addEventListener("klanker:turn-event", (event) => {
     const ev = ((event as CustomEvent<Record<string, unknown>>).detail || {}) as Record<string, unknown>;
+    if (ev.activityOnly === true) return;
     const type = typeof ev.type === "string" ? ev.type : "";
     if (type === "tool_end") {
       const tool = typeof ev.tool === "string" ? ev.tool.toLowerCase() : "";

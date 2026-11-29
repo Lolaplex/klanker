@@ -23,6 +23,8 @@ interface HeaderProps {
   pendingApprovals?: number;
   /** Host/provider pickers and turn controls moved out of the chat stream. */
   controls?: React.ReactNode;
+  /** Persona cube for the open chat. The shell owns the state. */
+  personaMark?: React.ReactNode;
 }
 
 type TauriWindow = { minimize(): Promise<void>; toggleMaximize(): Promise<void>; close(): Promise<void> };
@@ -74,6 +76,7 @@ export const Header: React.FC<HeaderProps> = ({
   workspaceUnread = 0,
   pendingApprovals = 0,
   controls,
+  personaMark,
 }) => {
   const win = tauriWindow();
   const run = (fn: (w: TauriWindow) => Promise<void>) => () => {
@@ -109,7 +112,10 @@ export const Header: React.FC<HeaderProps> = ({
               {selPersona && (
                 <>
                   <span className="text-ink-dim">/</span>
-                  <span className="max-w-24 truncate text-ink-secondary">{personaLabel || selPersona}</span>
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    {personaMark}
+                    <span className="max-w-24 truncate text-ink-secondary">{personaLabel || selPersona}</span>
+                  </span>
                 </>
               )}
               {chatTitle && (

@@ -19,6 +19,9 @@ export function useApprovals(args: {
   deviceRef?: MutableRefObject<string>;
 }): {
   pending: PendingApproval | null;
+  /** Every row from the last poll. The avatar uses these to decide
+   *  which session is waiting. */
+  pendingRows: PendingApproval[];
   pendingCount: number;
   deciding: boolean;
   decideError: string | null;
@@ -28,6 +31,7 @@ export function useApprovals(args: {
 } {
   const { activeInstance, status, workspaceId = "", sessionRef, deviceRef } = args;
   const [pending, setPending] = useState<PendingApproval | null>(null);
+  const [pendingRows, setPendingRows] = useState<PendingApproval[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
   const [deciding, setDeciding] = useState(false);
   const [decideError, setDecideError] = useState<string | null>(null);
@@ -44,6 +48,7 @@ export function useApprovals(args: {
 
   const reset = () => {
     setPending(null);
+    setPendingRows([]);
     setPendingCount(0);
     setDecideError(null);
     setDeciding(false);
@@ -69,11 +74,13 @@ export function useApprovals(args: {
             void notifyWhenUnfocused("Klanker needs approval", `${workspaceId ? `${workspaceId} — ` : ""}${tool}`);
           }
           setPending(next);
+          setPendingRows(rows);
           setPendingCount(rows.length);
         }
       } catch {
         if (!stop && mine === pollSeq.current) {
           setPending(null);
+          setPendingRows([]);
           setPendingCount(0);
         }
       }
@@ -98,6 +105,7 @@ export function useApprovals(args: {
       pollSeq.current += 1;
       if (activeIdRef.current === inst.id) {
         setPending(null);
+        setPendingRows((rows) => rows.filter((row) => row.id !== approvalId));
         setPendingCount((n) => Math.max(0, n - 1));
       }
     } catch (e: unknown) {
@@ -109,5 +117,5 @@ export function useApprovals(args: {
     }
   };
 
-  return { pending, pendingCount, deciding, decideError, handleDecide, refresh, reset };
+  return { pending, pendingRows, pendingCount, deciding, decideError, handleDecide, refresh, reset };
 }

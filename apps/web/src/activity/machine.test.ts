@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { incompatibleRelayDetail } from "../relayCompat.ts";
+import { activityLabel } from "./copy.ts";
+import { linkFromStatus } from "./link.ts";
+import {
+  applyTurnEvent,
+  createActivityMachine,
+  DEFAULT_TIMING,
+  manualScheduler,
+  noticeIsReattach,
+  targetFromFacts,
+  type ActivityFacts,
+} from "./machine.ts";
+import { proceduralManifest, traitsFor } from "./traits.ts";
+import { ACTIVITY_STATES, type ActivityState } from "./types.ts";
+import { sessionAwaitsUser } from "./wait.ts";
+
+function facts(over: Partial<ActivityFacts> = {}): ActivityFacts {
+  return {
+    link: "online",
+    phase: "quiet",
+    openTools: [],
+    sawDelta: false,
+    awaitingUser: false,
+    reattaching: false,
+    ...over,
+  };
+}
+
+function machine() {
+  const clock = manualScheduler(0);
+  const m = createActivityMachine(clock);
+  m.push({ type: "link", link: "online" });
+  return { clock, m };
+}
+
+describe("target from facts", () => {
+  it("ranks the link above a live turn", () => {
+    assert.equal(targetFromFacts(facts({ link: "incompatible", phase: "streaming" })), "incompatible");
+    assert.equal(targetFromFacts(facts({ link: "offline", phase: "error" })), "offline");
+    assert.equal(targetFromFacts(facts({ link: "connecting", phase: "quiet" })), "connecting");
+  });
+
+  it("ranks a turn error above tools, and a user wait above a running tool", () => {
+    assert.equal(targetFromFacts(facts({ phase: "error", openTools: ["t"] })), "error");
+    assert.equal(targetFromFacts(facts({ awaitingUser: true, phase: "tool", openTools: ["t"] })), "waiting-for-user");
+    assert.equal(targetFromFacts(facts({ phase: "tool", openTools: ["t"] })), "tool-running");
+    assert.equal(targetFromFacts(facts({ phase: "streaming", sawDelta: true })), "streaming");
+    assert.equal(targetFromFacts(facts({ phase: "thinking" })), "thinking");
+    assert.equal(targetFromFacts(facts({ phase: "started" })), "thinking");
+    assert.equal(targetFromFacts(facts({ phase: "done" })), "done");
+    assert.equal(targetFromFacts(facts()), "idle");
+  });
+
+  it("treats an unknown link with no turn as connecting", () => {
+    assert.equal(targetFromFacts(facts({ link: "unknown" })), "connecting");
+    assert.equal(targetFromFacts(facts({ link: "unknown", phase: "streaming", sawDelta: true })), "streaming");
+  });
+
+  it("lets a reattach notice beat a stream", () => {
+    assert.equal(noticeIsReattach("connection lost — reattaching…"), true);
+    assert.equal(noticeIsReattach("searching the repo"), false);
+    assert.equal(targetFromFacts(facts({ phase: "streaming", reattaching: true, sawDelta: true })), "connecting");
+  });
+});
+
+describe("turn frames", () => {
+  const seq = { n: 1 };
+
+  it("walks start, thought, delta, tool, trailer, and ignores ping", () => {
+    let f = facts();
+    f = applyTurnEvent(f, { type: "start" }, seq);
+    assert.equal(f.phase, "started");
+    f = applyTurnEvent(f, { type: "thought", text: "hmm" }, seq);
+    assert.equal(f.phase, "thinking");
+    f = applyTurnEvent(f, { type: "ping" }, seq);
+    assert.equal(f.phase, "thinking");
+    f = applyTurnEvent(f, { type: "delta", text: "Hi" }, seq);
+    assert.equal(f.phase, "streaming");
+    assert.equal(f.sawDelta, true);
+    f = applyTurnEvent(f, { type: "tool_start", id: "a", tool: "grep" }, seq);
+    assert.equal(f.phase, "tool");
+    assert.deepEqual(f.openTools, ["a"]);
+    f = applyTurnEvent(f, { type: "tool_start", id: "a", tool: "grep" }, seq);
+    assert.deepEqual(f.openTools, ["a"], "the same tool id does not stack");
+    f = applyTurnEvent(f, { type: "tool_end", id: "a", ok: true }, seq);
+    assert.equal(f.phase, "streaming");
+    assert.deepEqual(f.openTools, []);
+    f = applyTurnEvent(f, { type: "trailer" }, seq);
+    assert.equal(f.phase, "done");
+  });
+
+  it("treats a failed trailer as an error", () => {
+    const failed = applyTurnEvent(facts({ phase: "streaming", sawDelta: true }), { type: "trailer", returncode: 1 }, seq);
+    assert.equal(failed.phase, "error");
+    const noted = applyTurnEvent(facts({ phase: "streaming" }), { type: "trailer", error: "no" }, seq);
+    assert.equal(noted.phase, "error");
+    const boom = applyTurnEvent(facts({ phase: "thinking" }), { type: "error", text: "turn failed" }, seq);
+    assert.equal(boom.phase, "error");
+  });
+
+  it("keeps thinking when a tool ends before any text", () => {
+    let f = applyTurnEvent(facts(), { type: "tool_start", id: "a" }, seq);
+    f = applyTurnEvent(f, { type: "tool_end", id: "a", ok: true }, seq);
+    assert.equal(f.phase, "thinking");
+  });
+});
+
+describe("dwell, tool debounce, and decay", () => {
+  it("shows a live turn at once, and holds thinking before streaming", () => {
+    const { clock, m } = machine();
+    m.push({ type: "live", live: true });
+    assert.equal(m.snapshot().shown, "thinking");
+    m.push({ type: "turn", event: { type: "delta", text: "a" } });
+    assert.equal(m.snapshot().target, "streaming");
+    assert.equal(m.snapshot().shown, "thinking");
+    clock.advance(DEFAULT_TIMING.minDwellMs - 1);
+    assert.equal(m.snapshot().shown, "thinking");
+    clock.advance(1);
+    assert.equal(m.snapshot().shown, "streaming");
+  });
+
+  it("does not show a tool call that ends before the hold", () => {
+    const { clock, m } = machine();
+    m.push({ type: "turn", event: { type: "start" } });
+    assert.equal(m.snapshot().shown, "thinking");
+    m.push({ type: "turn", event: { type: "tool_start", id: "fast", tool: "grep" } });
+    clock.advance(DEFAULT_TIMING.toolHoldMs - 1);
+    m.push({ type: "turn", event: { type: "tool_end", id: "fast", ok: true } });
+    clock.advance(DEFAULT_TIMING.minDwellMs + 50);
+    assert.notEqual(m.snapshot().shown, "tool-running");
+    assert.equal(m.snapshot().shown, "thinking");
+  });
+
+  it("shows a tool call after the hold and the thinking dwell", () => {
+    const { clock, m } = machine();
+    m.push({ type: "turn", event: { type: "start" } });
+    m.push({ type: "turn", event: { type: "tool_start", id: "slow", tool: "grep" } });
+    clock.advance(DEFAULT_TIMING.minDwellMs - 1);
+    assert.equal(m.snapshot().shown, "thinking");
+    clock.advance(1);
+    assert.equal(m.snapshot().shown, "tool-running");
+  });
+
+  it("decays done and error back to idle", () => {
+    const done = machine();
+    done.m.push({ type: "turn", event: { type: "trailer" } });
+    assert.equal(done.m.snapshot().shown, "done");
+    done.clock.advance(DEFAULT_TIMING.doneDecayMs - 1);
+    assert.equal(done.m.snapshot().shown, "done");
+    done.clock.advance(1);
+    assert.equal(done.m.snapshot().shown, "idle");
+
+    const bad = machine();
+    bad.m.push({ type: "turn", event: { type: "error", text: "no" } });
+    assert.equal(bad.m.snapshot().shown, "error");
+    bad.clock.advance(DEFAULT_TIMING.errorDecayMs - 1);
+    assert.equal(bad.m.snapshot().shown, "error");
+    bad.clock.advance(1);
+    assert.equal(bad.m.snapshot().shown, "idle");
+  });
+
+  it("lets a new turn replace done without waiting", () => {
+    const { m } = machine();
+    m.push({ type: "turn", event: { type: "trailer" } });
+    assert.equal(m.snapshot().shown, "done");
+    m.push({ type: "turn", event: { type: "start" } });
+    assert.equal(m.snapshot().shown, "thinking");
+  });
+
+  it("returns to idle at once when the shell stops the turn", () => {
+    const { m } = machine();
+    m.push({ type: "live", live: true });
+    assert.equal(m.snapshot().shown, "thinking");
+    m.push({ type: "live", live: false });
+    assert.equal(m.snapshot().shown, "idle");
+  });
+
+  it("starts the next turn from done, and does not clear an error while the turn stays live", () => {
+    const { m } = machine();
+    m.push({ type: "live", live: true });
+    m.push({ type: "turn", event: { type: "error", text: "no" } });
+    assert.equal(m.snapshot().shown, "error");
+    m.push({ type: "sync", link: "online", awaiting: false, live: true, notice: null });
+    assert.equal(m.snapshot().shown, "error");
+    m.push({ type: "live", live: false });
+    m.push({ type: "live", live: true });
+    assert.equal(m.snapshot().shown, "thinking");
+  });
+
+  it("keeps done when the shell clears the live flag after the trailer", () => {
+    const { m } = machine();
+    m.push({ type: "turn", event: { type: "trailer" } });
+    m.push({ type: "live", live: false });
+    assert.equal(m.snapshot().shown, "done");
+  });
+});
+
+describe("link and labels", () => {
+  it("uses the incompatible-relay check", () => {
+    assert.equal(linkFromStatus({ is_running: true, port: 1, state: "running" }, { version: "0.1.0", workspacesStatus: 200 }), "incompatible");
+    assert.match(incompatibleRelayDetail("0.1.0", 200) || "", /incompatible relay/);
+    assert.equal(linkFromStatus({ is_running: true, port: 1, state: "running" }), "online");
+    assert.equal(linkFromStatus({ is_running: false, port: 1, state: "starting" }), "connecting");
+    assert.equal(linkFromStatus({ is_running: false, port: 1, state: "lost" }), "offline");
+    assert.equal(linkFromStatus(null), "unknown");
+    assert.equal(linkFromStatus({ is_running: false, port: 1, state: "incompatible" }), "incompatible");
+  });
+
+  it("gives every state one short sentence", () => {
+    for (const state of ACTIVITY_STATES) {
+      const label = activityLabel(state as ActivityState);
+      assert.match(label, /^The .+[.]$/);
+      assert.ok(label.length < 48, label);
+      assert.equal(label.toLowerCase().includes("klanker"), false);
+    }
+  });
+});
+
+describe("persona variation and the manifest seam", () => {
+  it("is stable and differs per persona", () => {
+    const a = traitsFor("default", "Nova");
+    const b = traitsFor("default", "Nova");
+    const c = traitsFor("reviewer", "Nova");
+    assert.deepEqual(a, b);
+    assert.notEqual(a.hue, c.hue);
+    assert.ok(a.hue >= 0 && a.hue < 360);
+    assert.ok(a.softness >= 0 && a.softness <= 1);
+    assert.ok(a.spin > 0);
+  });
+
+  it("names the procedural manifest", () => {
+    const manifest = proceduralManifest("default", "Nova");
+    assert.equal(manifest.type, "persona-animation/v1");
+    assert.equal(manifest.renderer, "procedural");
+    assert.equal(manifest.procedural?.base, "cube");
+  });
+});
+
+describe("waiting for the user", () => {
+  const row = { id: "1", tool: "run", summary: "Run a command", workspace: "alpha", session: "ses-1" };
+
+  it("matches the session named on the approval", () => {
+    assert.equal(sessionAwaitsUser([row], "alpha", "ses-1", false), true);
+    assert.equal(sessionAwaitsUser([row], "alpha", "ses-2", true), false);
+    assert.equal(sessionAwaitsUser([row], "beta", "ses-1", true), false);
+  });
+
+  it("uses a session-less row only for the open chat", () => {
+    const bare = { id: "2", tool: "run", summary: "Run a command" };
+    assert.equal(sessionAwaitsUser([bare], "alpha", "ses-1", true), true);
+    assert.equal(sessionAwaitsUser([bare], "alpha", "ses-1", false), false);
+    assert.equal(sessionAwaitsUser([], "alpha", "ses-1", true), false);
+  });
+});

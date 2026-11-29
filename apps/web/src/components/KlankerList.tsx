@@ -89,6 +89,9 @@ interface KlankerListProps {
   /** Replaces the empty-workspace line. Used when the relay is up but too
    * old to list workspaces, so the sidebar does not say "no workspaces yet". */
   emptyNote?: string;
+  /** Small status dot for one session row. Absent in tests that do not
+   *  mount the activity provider. */
+  sessionActivity?: (row: { workspace: string; personaId: string; personaName: string; session: string }) => React.ReactNode;
 }
 
 const badgeClass = (kind: WsBadgeKind): string => {
@@ -120,6 +123,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopySessionId,
     onNewWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
     onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, focusSession, emptyNote,
+    sessionActivity,
   } = props;
   const [openWs, setOpenWs] = useState<ReadonlySet<string>>(() => new Set(selWs ? [selWs] : []));
   const [openPersona, setOpenPersona] = useState<ReadonlySet<string>>(() => new Set(selWs && selPersona ? [`${selWs} ${selPersona}`] : []));
@@ -424,6 +428,12 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                                         className={`flex-1 min-w-0 min-h-11 md:min-h-8 text-left pl-9 pr-1 py-1.5 font-mono text-[11px] flex flex-col justify-center gap-0.5 ${chatSelected ? "text-ink-primary" : "text-ink-secondary"}`}
                                       >
                                         <span className="flex min-w-0 items-center gap-1">
+                                          {sessionActivity && s.session ? sessionActivity({
+                                            workspace: w.id,
+                                            personaId: p.id,
+                                            personaName: personaVisibleLabel(p),
+                                            session: s.session,
+                                          }) : null}
                                           <span className="sidebar-label-choreo truncate">{s.label}</span>
                                           {s.host && <span className="shrink-0 max-w-[72px] truncate px-1 py-0.5 rounded-full border border-subtle text-[8px] uppercase tracking-wider text-ink-muted" title={`bound host: ${s.host}`}>@{s.host}</span>}
                                           {s.wip_unpushed && <span className="shrink-0 rounded-full bg-accent px-1 text-[8px] uppercase text-accent-ink" title="unpushed work">wip</span>}

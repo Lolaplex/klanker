@@ -84,6 +84,8 @@ interface ChatConsoleProps {
   emptyState?: React.ReactNode;
   /** FIFO approval queue position (`1/N`) for the visible row. */
   approvalQueue?: { index: number; total: number };
+  /** Small persona mark for the thinking line. The shell owns the state. */
+  thinkingMark?: React.ReactNode;
 }
 
 export const ChatConsole: React.FC<ChatConsoleProps> = ({
@@ -119,6 +121,7 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
   onDecide,
   emptyState,
   approvalQueue,
+  thinkingMark,
 }) => {
   const [files, setFiles] = useState<OutAttachment[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -199,7 +202,8 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
     const flush = () => {
       liveRafRef.current = 0;
       const batch = liveQueueRef.current.splice(0);
-      for (const ev of batch) {
+        for (const ev of batch) {
+        if (ev.activityOnly) continue;
         const steerEv = asSteerEvent(ev);
         if (steerEv) {
           const evSession = String(steerEv.session || "");
@@ -475,6 +479,7 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
                 streaming={streamingBubble && m.id === last?.id}
                 streamStatus={streamingBubble && m.id === last?.id ? streamStatus : undefined}
                 liveThought={streamingBubble && m.id === last?.id ? liveThought : ""}
+                thinkingMark={streamingBubble && m.id === last?.id ? thinkingMark : undefined}
                 imageFor={(name) => imageCacheRef.current.get(name) || null}
                 onRegenerate={i === lastAssistantIdx && !isLoading ? regenerate : undefined}
                 onFork={forkFrom(m)}
@@ -487,13 +492,13 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
         {(isLoading || (remoteActive && last?.role === "user")) && !streamingBubble && (
           <div className="flex flex-col items-start">
             <div className="flex items-center space-x-1.5 mb-1 text-[10px] text-ink-dim px-1">
-              <Bot className="w-3 h-3 text-ink-primary" />
+              {thinkingMark ?? <Bot className="w-3 h-3 text-ink-primary" />}
               <span className="text-ink-primary font-semibold">{displaySpeaker}</span>
               <span>•</span>
               <span className="animate-pulse text-ink-primary">thinking...</span>
             </div>
             <div className="bg-surface border border-subtle rounded-md p-3 text-ink-muted">
-              <TurnStatusInline status={streamStatus} />
+              <TurnStatusInline status={streamStatus} mark={thinkingMark} />
             </div>
           </div>
         )}
@@ -545,10 +550,10 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
   );
 };
 
-export function TurnStatusInline({ status }: { status?: string | null }) {
+export function TurnStatusInline({ status, mark }: { status?: string | null; mark?: React.ReactNode }) {
   return (
     <div className="flex min-w-0 items-center gap-2 text-[11px] text-ink-secondary" data-testid="turn-start-status">
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ink-muted animate-pulse" />
+      {mark ?? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ink-muted animate-pulse" />}
       <span className="shrink-0 text-ink-muted">{status || "Thinking…"}</span>
     </div>
   );
@@ -562,6 +567,7 @@ const MessageBubble = React.memo(function MessageBubble({
   streaming = false,
   streamStatus = null,
   liveThought = "",
+  thinkingMark,
   imageFor,
   onRegenerate,
   onFork,
@@ -578,6 +584,7 @@ const MessageBubble = React.memo(function MessageBubble({
    *  U15 — the empty-bubble gate used to hide this entirely). */
   streamStatus?: string | null;
   liveThought?: string;
+  thinkingMark?: React.ReactNode;
   imageFor?: (name: string) => string | null;
   /** Latest assistant answer only: hover control resends the preceding
    *  user message (klanker#163 U08). */
@@ -717,7 +724,7 @@ const MessageBubble = React.memo(function MessageBubble({
               {message.content}
             </div>
           ) : streaming && !message.content ? (
-            <TurnStatusInline status={streamStatus} />
+            <TurnStatusInline status={streamStatus} mark={thinkingMark} />
           ) : message.role === "klanker" && message.content ? (
             thinkSplit?.thinking && !thinkSplit.body && thinkSplit.thinkingOpen ? null : (
               <MarkdownMessage text={thinkSplit ? thinkSplit.body : message.content} />

@@ -68,6 +68,10 @@ import { ShortcutsModal, isEditableTarget } from "./components/ShortcutsModal";
 import { ToastStack, type ToastItem } from "./components/ToastStack";
 import { OnboardingEmpty } from "./components/OnboardingEmpty";
 import { FirstPersonaCard } from "./components/FirstPersonaCard";
+import { ActivityProvider, type ActivityEnv } from "./activity/context";
+import { activityKey } from "./activity/registry";
+import { linkFromStatus } from "./activity/link";
+import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
 import {
   applyPersonaName,
   browserSessionStore,
@@ -1519,6 +1523,37 @@ export function App() {
     needsFirstPersonaName(tree.personasOf(selWs)) &&
     !(isFirstPersonaSkipped(selWs, browserSessionStore()) || personaSkipNonce < 0)
   );
+  const activityLink = linkFromStatus(herdStatus);
+  const openBusy = openChat ? busyForChat(turnBusy, openChat.id) : null;
+  const openSession = openBusy?.session || openChat?.session || "";
+  const activityLiveKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const busy of Object.values(turnBusy)) {
+      if (busy.wsId && busy.persona && busy.session) keys.add(activityKey(busy.wsId, busy.persona, busy.session));
+    }
+    if ((remoteActive || isLoadingTurn) && selWs && selPersona && openSession) {
+      keys.add(activityKey(selWs, selPersona, openSession));
+    }
+    return keys;
+  }, [turnBusy, remoteActive, isLoadingTurn, selWs, selPersona, openSession]);
+  const activityEnv = useMemo<ActivityEnv>(() => ({
+    link: activityLink,
+    liveKeys: activityLiveKeys,
+    notices: streamStatus,
+    approvals: approvals.pendingRows,
+  }), [activityLink, activityLiveKeys, streamStatus, approvals.pendingRows]);
+  const openAvatar = (slot: "header" | "thinking" | "orb", personaId: string, personaName: string, session: string, size: number, forceLive: boolean) => (
+    <PersonaActivityAvatar
+      workspace={selWs}
+      personaId={personaId}
+      personaName={personaName}
+      session={session}
+      size={size}
+      slot={slot}
+      forceLive={forceLive}
+    />
+  );
+
   const onFirstPersonaNamed = (result: { personaId: string; name: string; instruction: string }) => {
     const inst0 = activeInstance;
     if (!inst0 || !selWs) return;
@@ -1541,7 +1576,22 @@ export function App() {
     return <AuthGate auth={inst.auth} />;
   }
 
+  const liveOpen = isLoadingTurn || remoteActive;
+  const headerMark = selPersona ? openAvatar("header", selPersona, personaLabel || selPersona, openSession, 16, liveOpen) : null;
+  const thinkingMark = selPersona ? openAvatar("thinking", selPersona, personaLabel || selPersona, openSession, 14, liveOpen) : null;
+  const firstMark = firstPersonaRow
+    ? openAvatar(
+        "orb",
+        firstPersonaRow.id,
+        personaVisibleLabel(firstPersonaRow),
+        selPersona === firstPersonaRow.id ? openSession : "",
+        64,
+        selPersona === firstPersonaRow.id && liveOpen,
+      )
+    : null;
+
   return (
+    <ActivityProvider value={activityEnv}>
     <div
       data-kb={kbBox ? "open" : undefined}
       style={
@@ -1651,6 +1701,15 @@ export function App() {
               .then((rows) => tree.setTreePersonas((prev) => ({ ...prev, [ws]: rows })))
               .catch((e) => setWsNote(`persona: ${e instanceof Error ? e.message : e}`));
           }}
+          sessionActivity={(row) => (
+            <SessionActivityDot
+              workspace={row.workspace}
+              personaId={row.personaId}
+              personaName={row.personaName}
+              session={row.session}
+              forceLive={liveOpen && row.workspace === selWs && row.personaId === selPersona && row.session === openSession}
+            />
+          )}
           onNewWorkspace={async () => {
             if (!activeInstance) return;
             const id = await dialogs.prompt("new workspace id");
@@ -1686,6 +1745,7 @@ export function App() {
           sidebarCollapsed={effectiveSidebarCollapsed}
           onToggleSidebar={() => toggleSidebar()}
           pendingApprovals={approvals.pendingCount}
+          personaMark={headerMark}
           controls={activeInstance && wsHosts && hostPickerVisible(wsHosts) ? (
             <HostPicker
               rows={hostPickerRows(wsHosts)}
@@ -1731,6 +1791,7 @@ export function App() {
                         instance={activeInstance}
                         workspaceId={selWs}
                         personaId={firstPersonaRow.id}
+                        mark={firstMark}
                         onNamed={onFirstPersonaNamed}
                         onSkip={() => {
                           markFirstPersonaSkipped(selWs, browserSessionStore());
@@ -1756,6 +1817,7 @@ export function App() {
                     streamStatus={
                       openChat ? streamStatus[busyKey(selWs || "default", openChat.session || "")] || null : null
                     }
+                    thinkingMark={thinkingMark}
                     sessionLabel={openChat?.session || "new"}
                     sendHold={sendHold}
                     providers={chatProviders}
@@ -1825,6 +1887,7 @@ export function App() {
                           instance={activeInstance}
                           workspaceId={selWs}
                           personaId={firstPersonaRow.id}
+                          mark={firstMark}
                           onNamed={onFirstPersonaNamed}
                           onSkip={() => {
                             markFirstPersonaSkipped(selWs, browserSessionStore());
@@ -1979,6 +2042,7 @@ export function App() {
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
       <DialogHost />
     </div>
+    </ActivityProvider>
   );
 }
 export default App;

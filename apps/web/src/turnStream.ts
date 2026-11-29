@@ -31,6 +31,9 @@ export type TurnEvent = {
   model?: string;
   tier?: "fast" | "agent" | "deep" | string;
   mode?: string;
+  /** Set when a frame is published again for the activity machine.
+   *  The chat and the cache already applied the original frame. */
+  activityOnly?: boolean;
 };
 
 export const TURN_EVENT_NAME = "klanker:turn-event";
