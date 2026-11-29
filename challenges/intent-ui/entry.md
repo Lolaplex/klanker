@@ -29,7 +29,7 @@ there and still live.
 
 ## Notes
 
-- Felix's dashboard surfaces are the substrate — intent-ui is the
+- The dashboard surfaces are the substrate — intent-ui is the
   agent-generated layer on top, not a rewrite.
 - "so with hermes, mit halt nen apps/ ordner oder so?" — the storage shape
   (a user-facing apps/ or views/ collection) is undecided; pin down before

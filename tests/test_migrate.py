@@ -253,7 +253,7 @@ def test_memory_nested_md_and_yaml_read_and_scrubbed(tmp_path):
         "  url: postgres://app:hunter2pass@db:5432/x\n"
         "  password: hunter2\n"
         "  api_key: OPENAI_API_KEY\n"
-        "  author: Felix\n"
+        "  author: Sam\n"
         "  private_key: |\n"
         "    MIIEvQIBADANBgkq\n"
         "    AbCdEf\n"
@@ -271,7 +271,7 @@ def test_memory_nested_md_and_yaml_read_and_scrubbed(tmp_path):
     assert "MIIEvQIBADANBgkq" not in y and "AbCdEf" not in y
     assert "postgres://app:[REDACTED]@db:5432/x" in y
     assert "api_key: OPENAI_API_KEY" in y       # env indirection kept
-    assert "author: Felix" in y                 # harmless key kept
+    assert "author: Sam" in y                 # harmless key kept
     assert "model: k2" in y                     # block ended correctly
     s = _view(store, "mem:settings.yml")["mem:text"]
     assert FAKE_ENTROPY not in s
@@ -311,7 +311,7 @@ def test_secret_keys_detected(key):
 
 
 def test_harmless_keys_survive_scrub():
-    doc = {"author": "Felix", "tokenizer": "cl100k", "max_tokens": 4096,
+    doc = {"author": "Sam", "tokenizer": "cl100k", "max_tokens": 4096,
            "hotkey": "ctrl+k", "authority": "relay"}
     clean, refs, dropped = scrub_secrets(doc)
     assert clean == doc and refs == [] and dropped == 0

@@ -257,7 +257,7 @@ export const NewKlankerModal: React.FC<NewKlankerModalProps> = ({ isOpen, onClos
             type="text"
             autoFocus
             aria-label="Hub address"
-            placeholder="klanker.lolax.dev"
+            placeholder="klanker.example.com"
             value={hubAddress}
             onChange={(e) => smartPaste(e.target.value, "host")}
             className="w-full bg-elevated border border-strong focus:border-accent rounded-md px-2.5 py-1.5 text-ink-primary outline-none"

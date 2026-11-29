@@ -4,7 +4,7 @@ subject: "Desktop app and web UI"
 kind: receipt
 date: 2026-11-19
 version: 1
-summary: "Felix (@Klix927) added a Tauri 2 desktop app and a shared web UI to klanker on dev. The work is not on main and is not a release."
+summary: "@Klix927 added a Tauri 2 desktop app and a shared web UI to klanker on dev. The work is not on main and is not a release."
 tags: [klanker, desktop, tauri, pwa]
 ai_authored: mostly
 refs:
@@ -29,13 +29,13 @@ refs:
 This work is on the <code>dev</code> branch. The work is not on <code>main</code>. The work is not a release. <code>main</code> stays at commit <a href="https://github.com/Lolaplex/klanker/commit/698c9d51dd2228686ffc1bcbf8beb644a3d2b0f4">698c9d5</a> (2026-11-06).
 </lx-callout>
 
-This receipt records the desktop app and the web UI that Felix ([@Klix927](https://github.com/Klix927)) added to klanker between 2026-11-10 and 2026-11-18 (Europe/Berlin).
+This receipt records the desktop app and the web UI that [@Klix927](https://github.com/Klix927) added to klanker between 2026-11-10 and 2026-11-18 (Europe/Berlin).
 
 The shared UI lives in `web/`. The desktop app wraps that UI in a Tauri 2 shell under `src-tauri/`. The same UI is a PWA that `klanker serve` can serve.
 
 ## What landed
 
-Felix added a Tauri 2 desktop app. The crate name is `klanker_desktop` in `src-tauri/`. The product name is Klanker. The identifier is `org.lolaplex.klanker`. Root scripts in `package.json` start and build the app: `pnpm desktop:dev` and `pnpm desktop:build`.
+A Tauri 2 desktop app was added. The crate name is `klanker_desktop` in `src-tauri/`. The product name is Klanker. The identifier is `org.lolaplex.klanker`. Root scripts in `package.json` start and build the app: `pnpm desktop:dev` and `pnpm desktop:build`.
 
 [PR #44](https://github.com/Lolaplex/klanker/pull/44) (2026-11-11) put the React UI in `web/` and served it as a PWA. `klanker serve` sets `AGENTS_RELAY_WEB_DIR` to vendored files in `src/klanker/_web` when that variable is unset. `scripts/vendor-web.py` copies `web/dist` into that folder. The Docker image builds `web/` in a Node stage and copies the result into the Python image. The runtime image has no Node.
 
@@ -58,13 +58,13 @@ Instance kinds in `web/src/types/klanker.ts` are `local` and `remote` only.
 
 ## Web and PWA polish
 
-Felix also improved the phone and browser surface. Chat replies render as Markdown. Messages and code blocks have a copy control. Touch targets are at least 44px. The composer uses a 16px font on small screens so iOS Safari does not zoom the page. Further commits fix the iOS PWA viewport, keyboard overlap, and safe-area layout.
+The phone and browser surface was improved. Chat replies render as Markdown. Messages and code blocks have a copy control. Touch targets are at least 44px. The composer uses a 16px font on small screens so iOS Safari does not zoom the page. Further commits fix the iOS PWA viewport, keyboard overlap, and safe-area layout.
 
 The Markdown chat work landed on `dev` as commit [09c6eaf](https://github.com/Lolaplex/klanker/commit/09c6eaf) (2026-11-14), which cites PR #47. GitHub shows that pull request as closed, not merged. The zoom fix from the closed PR #46 is in later commits, including [PR #49](https://github.com/Lolaplex/klanker/pull/49).
 
 ## Other notable work in the same window
 
-Between 2026-11-10 and 2026-11-12 Felix also landed the workspace and persona CLI (PRs [#26](https://github.com/Lolaplex/klanker/pull/26) through [#41](https://github.com/Lolaplex/klanker/pull/41)): `klanker workspace create|list`, `klanker persona list|add|inbox|task|handoff`, and a stricter host layout. `klanker serve` now refuses a legacy host layout until the operator runs `agents-workspace migrate`.
+Between 2026-11-10 and 2026-11-12 The workspace and persona CLI landed (PRs [#26](https://github.com/Lolaplex/klanker/pull/26) through [#41](https://github.com/Lolaplex/klanker/pull/41)): `klanker workspace create|list`, `klanker persona list|add|inbox|task|handoff`, and a stricter host layout. `klanker serve` now refuses a legacy host layout until the operator runs `agents-workspace migrate`.
 
 A later commit, [8eb756b](https://github.com/Lolaplex/klanker/commit/8eb756b), moved `agents-keys`, `agents-voice`, `agents-store`, and `agents-browser` to core dependencies and added the `mcp.browser.read-url` module.
 
@@ -121,7 +121,7 @@ A managed desktop serve uses `~/.klanker/instances/default` as `AGENTS_HOST_DIR`
 - The desktop app does not provision Docker, VPS, or NAS instances yet. Instance kinds are `local` and `remote` only.
 - A managed local serve uses `~/.klanker/instances/default` as the host root. A CLI `klanker serve` uses `~/.agents` by default. These are two different host roots.
 - The shared `client-repl`, `client-overlay`, and `client-host` layers are not in this repository. The CLI REPL stays in `src/klanker/shell/`. The GUI is the `web/` UI in a Tauri webview.
-- There is no CI job that builds `web/` or the Tauri app. Felix's PRs targeted `dev`, so they did not get a passing pytest job on GitHub Actions.
+- There is no CI job that builds `web/` or the Tauri app. The PRs targeted `dev`, so they did not get a passing pytest job on GitHub Actions.
 - The updater public key in `src-tauri/tauri.conf.json` is still the placeholder `REPLACE_WITH_KLANKER_MINISIGN_PUBKEY`.
 - `.github/workflows/publish.yml` publishes the Python package only. That workflow does not vendor `web/` and does not ship desktop artifacts or `latest.json`.
 - `agents-store>=0.0.1` is a new core dependency. That package is not on PyPI (HTTP 404 on 2026-11-19).
@@ -136,7 +136,7 @@ A managed desktop serve uses `~/.klanker/instances/default` as `AGENTS_HOST_DIR`
 | Web dashboard | [PR #44](https://github.com/Lolaplex/klanker/pull/44), commit [c670b39](https://github.com/Lolaplex/klanker/commit/c670b39) |
 | First `src-tauri/` drop | commit [1b03968](https://github.com/Lolaplex/klanker/commit/1b03968f78b3b2d6f74afe7eb0853bbcdeee3bf1) |
 | Thin desktop shell | [PR #48](https://github.com/Lolaplex/klanker/pull/48), commit [6cb7300](https://github.com/Lolaplex/klanker/commit/6cb7300) |
-| Last Felix commit on `dev` in this window | [690f4b6](https://github.com/Lolaplex/klanker/commit/690f4b6) (PR #75) |
+| Last commit on `dev` in this window | [690f4b6](https://github.com/Lolaplex/klanker/commit/690f4b6) (PR #75) |
 | `main` tip (unchanged) | [698c9d5](https://github.com/Lolaplex/klanker/commit/698c9d51dd2228686ffc1bcbf8beb644a3d2b0f4) |
 
 <lx-pr repo="Lolaplex/klanker" number="48"></lx-pr>
