@@ -1,7 +1,7 @@
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import { activityKey } from "../activity/registry.ts";
 import { sessionAwaitsUser } from "../activity/wait.ts";
-import { proceduralManifest } from "../activity/traits.ts";
+import { blocksManifest, ensureLook, subscribeLooks } from "../activity/appearance.ts";
 import { useActivityEnv } from "../activity/context.tsx";
 import { useActivity } from "../hooks/useActivity.ts";
 import { busyKey } from "../chatBuckets.ts";
@@ -34,17 +34,25 @@ function useBound(props: BoundProps) {
   });
 }
 
-/** Cube for one persona session. Several of these share one machine. */
+function useLook(workspace: string, personaId: string) {
+  return useSyncExternalStore(
+    subscribeLooks,
+    () => ensureLook(workspace, personaId),
+    () => ensureLook(workspace, personaId),
+  );
+}
+
+/** Block for one persona session. Several of these share one machine. */
 export const PersonaActivityAvatar: React.FC<BoundProps & Pick<PersonaAvatarProps, "size" | "slot">> = (props) => {
   const snap = useBound(props);
+  const look = useLook(props.workspace, props.personaId);
   return (
     <PersonaAvatar
-      personaId={props.personaId}
-      personaName={props.personaName}
       state={snap.shown}
+      look={look}
       size={props.size}
       slot={props.slot}
-      manifest={proceduralManifest(props.personaId, props.personaName)}
+      manifest={blocksManifest(look)}
     />
   );
 };

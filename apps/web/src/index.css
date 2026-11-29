@@ -590,3 +590,18 @@ input[type="checkbox"]:disabled {
   opacity: 0.4;
   cursor: default;
 }
+
+@keyframes avatar-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+@keyframes avatar-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-2px); }
+  75% { transform: translateX(2px); }
+}
+.motion-bob { animation: avatar-bob 2.4s ease-in-out infinite; }
+.motion-shake { animation: avatar-shake 0.45s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .motion-bob, .motion-shake { animation: none; }
+}

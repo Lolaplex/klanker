@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import type { KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
+import { ensureLook } from "../activity/appearance";
 import {
   PERSONA_GOAL_MAX,
   PERSONA_NAME_MAX,
@@ -34,9 +35,11 @@ export const FirstPersonaCard: React.FC<{
   personaId: string;
   /** Swap this for the animated avatar. The default is the orb placeholder. */
   mark?: React.ReactNode;
+  /** Roll a new saved look. The name does not change the look. */
+  onReroll?: () => void;
   onNamed: (result: NamedPersona) => void;
   onSkip: () => void;
-}> = ({ instance, workspaceId, personaId, mark, onNamed, onSkip }) => {
+}> = ({ instance, workspaceId, personaId, mark, onReroll, onNamed, onSkip }) => {
   const [name, setName] = useState("");
   const [instruction, setInstruction] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,7 +62,10 @@ export const FirstPersonaCard: React.FC<{
       const rows = await api.listPersonas(instance, workspaceId);
       const current = rows.find((row) => row.id === personaId) || firstPersona(rows);
       if (!current) throw new Error("The persona is not available.");
-      const fields = personaSaveFields({ name, instruction }, current);
+      const fields = personaSaveFields(
+        { name, instruction },
+        { ...current, appearance: current.appearance || ensureLook(workspaceId, current.id) },
+      );
       await api.savePersona(instance, workspaceId, current.id, fields);
       onNamed({
         personaId: current.id,
@@ -79,7 +85,14 @@ export const FirstPersonaCard: React.FC<{
       className="mx-auto flex w-full max-w-md flex-col gap-4 rounded-lg border border-strong bg-surface p-4 font-mono"
     >
       <div className="flex items-start gap-3">
-        {mark ?? <PersonaOrb />}
+        <div className="flex flex-col items-start gap-2">
+          {mark ?? <PersonaOrb />}
+          {onReroll && (
+            <button type="button" onClick={onReroll} disabled={busy} className={secondaryBtn}>
+              Try another look.
+            </button>
+          )}
+        </div>
         <div className="min-w-0">
           <h2 id="first-persona-title" className="text-sm font-semibold text-ink-primary">
             Name your first persona

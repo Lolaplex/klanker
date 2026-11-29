@@ -123,7 +123,8 @@ describe("useActivity", () => {
     try {
       assert.ok(bound.innerHTML.includes('data-state="offline"'));
       assert.ok(bound.innerHTML.includes('data-avatar-slot="header"'));
-      assert.ok(bound.innerHTML.includes('data-renderer="procedural"'));
+      assert.ok(bound.innerHTML.includes('data-renderer="blocks"'));
+      assert.ok(bound.innerHTML.includes('data-mood="offline"'));
     } finally {
       act(() => boundRoot.unmount());
       bound.remove();

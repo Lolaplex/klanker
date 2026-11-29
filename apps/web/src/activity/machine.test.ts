@@ -12,7 +12,7 @@ import {
   targetFromFacts,
   type ActivityFacts,
 } from "./machine.ts";
-import { proceduralManifest, traitsFor } from "./traits.ts";
+import { blocksManifest, ensureLook, parseLook, rerollLook, rollLook, type LookStore } from "./appearance.ts";
 import { ACTIVITY_STATES, type ActivityState } from "./types.ts";
 import { sessionAwaitsUser } from "./wait.ts";
 
@@ -219,22 +219,35 @@ describe("link and labels", () => {
 });
 
 describe("persona variation and the manifest seam", () => {
-  it("is stable and differs per persona", () => {
-    const a = traitsFor("default", "Nova");
-    const b = traitsFor("default", "Nova");
-    const c = traitsFor("reviewer", "Nova");
-    assert.deepEqual(a, b);
-    assert.notEqual(a.hue, c.hue);
-    assert.ok(a.hue >= 0 && a.hue < 360);
-    assert.ok(a.softness >= 0 && a.softness <= 1);
-    assert.ok(a.spin > 0);
+  it("keeps a chosen look when the name changes, and changes it on a re-roll", () => {
+    const saved = new Map<string, string>();
+    const store: LookStore = {
+      getItem: (key) => saved.get(key) ?? null,
+      setItem: (key, value) => {
+        saved.set(key, value);
+      },
+    };
+    let n = 0;
+    const rng = () => {
+      n += 1;
+      return (n * 0.17) % 1;
+    };
+    const first = rollLook(rng);
+    const again = parseLook(JSON.parse(JSON.stringify(first)));
+    assert.deepEqual(again, first);
+    const kept = ensureLook("alpha", "default", store, rng);
+    const renamed = ensureLook("alpha", "default", store, rng);
+    assert.deepEqual(renamed, kept);
+    const next = rerollLook("alpha", "default", store, rng);
+    assert.notEqual(next.hue, kept.hue);
+    assert.notEqual(next.seed, kept.seed);
   });
 
-  it("names the procedural manifest", () => {
-    const manifest = proceduralManifest("default", "Nova");
+  it("names the blocks manifest", () => {
+    const manifest = blocksManifest({ seed: 4, hue: 20, eye: 1 });
     assert.equal(manifest.type, "persona-animation/v1");
-    assert.equal(manifest.renderer, "procedural");
-    assert.equal(manifest.procedural?.base, "cube");
+    assert.equal(manifest.renderer, "blocks");
+    assert.equal(manifest.blocks?.seed, 4);
   });
 });
 

@@ -72,6 +72,8 @@ import { ActivityProvider, type ActivityEnv } from "./activity/context";
 import { activityKey } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
 import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
+import { LaunchOverlay, shouldPlayLaunch } from "./components/KlankerIntro";
+import { rerollLook } from "./activity/appearance";
 import {
   applyPersonaName,
   browserSessionStore,
@@ -149,6 +151,7 @@ export function App() {
   const [sseHealthy, setSseHealthy] = useState(false);
   const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string } | null>(null);
   const [personaSkipNonce, setPersonaSkipNonce] = useState(0);
+  const [launchOn, setLaunchOn] = useState(() => shouldPlayLaunch());
   const [pairOpen, setPairOpen] = useState(false);
   const [storeSupported, setStoreSupported] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
@@ -1592,6 +1595,7 @@ export function App() {
 
   return (
     <ActivityProvider value={activityEnv}>
+    {launchOn && <LaunchOverlay onDone={() => setLaunchOn(false)} />}
     <div
       data-kb={kbBox ? "open" : undefined}
       style={
@@ -1792,6 +1796,7 @@ export function App() {
                         workspaceId={selWs}
                         personaId={firstPersonaRow.id}
                         mark={firstMark}
+                        onReroll={() => rerollLook(selWs, firstPersonaRow.id)}
                         onNamed={onFirstPersonaNamed}
                         onSkip={() => {
                           markFirstPersonaSkipped(selWs, browserSessionStore());
@@ -1887,8 +1892,9 @@ export function App() {
                           instance={activeInstance}
                           workspaceId={selWs}
                           personaId={firstPersonaRow.id}
-                          mark={firstMark}
-                          onNamed={onFirstPersonaNamed}
+                        mark={firstMark}
+                        onReroll={() => rerollLook(selWs, firstPersonaRow.id)}
+                        onNamed={onFirstPersonaNamed}
                           onSkip={() => {
                             markFirstPersonaSkipped(selWs, browserSessionStore());
                             setPersonaSkipNonce((n) => n + 1);

@@ -2,7 +2,7 @@
  * Shown activity for one persona session.
  *
  * The names are the states the shell can draw. They are not stored on the
- * server. A later card can replace the drawing. The manifest type stays.
+ * server. The manifest type stays so a later card can swap the drawing.
  */
 
 export const ACTIVITY_STATES = [
@@ -25,33 +25,21 @@ export type LinkKind = "unknown" | "connecting" | "online" | "offline" | "incomp
 
 export const ANIMATION_MANIFEST_TYPE = "persona-animation/v1" as const;
 
-/** `procedural` is the only renderer this build draws. The other values
- *  are the seam for a sprite sheet or an uploaded clip. */
-export type AnimationRenderer = "procedural" | "sprite" | "upload";
+/** `blocks` is the renderer this build draws. `sprite` and `image` are the
+ *  seam for a later sheet or a single still picture. */
+export type AnimationRenderer = "blocks" | "sprite" | "image";
 
 export interface AnimationManifest {
   type: typeof ANIMATION_MANIFEST_TYPE;
   renderer: AnimationRenderer;
-  procedural?: {
-    base: "cube";
-    personaId?: string;
-    personaName?: string;
+  blocks?: {
+    seed: number;
+    hue: number;
+    eye: number;
   };
   /** Unused in this build. A later card reads a sheet from here. */
   sprite?: { src: string; cols: number; rows: number };
-  /** Unused in this build. A later card reads an uploaded clip from here. */
-  upload?: { id: string };
-}
-
-export interface PersonaTraits {
-  /** 0..359. Stable for one id and name. */
-  hue: number;
-  /** Radians per second of the base spin. States scale it. */
-  spin: number;
-  /** 0..1. 0 is a sharp cube. 1 is a soft cube. */
-  softness: number;
-  /** 0..1. How far the idle motion moves. */
-  wobble: number;
-  /** 0..1. Which face leads, and where a tool facet starts. */
-  facet: number;
+  /** Unused in this build. A later card reads one still image from here.
+   *  State then shows as the overlay mark plus a small motion. */
+  image?: { src: string };
 }

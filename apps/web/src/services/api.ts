@@ -1,3 +1,4 @@
+import { parseLook } from "../activity/appearance.ts";
 import type {
   DesktopBootstrap,
   DesktopSettings,
@@ -952,7 +953,7 @@ export const api = {
   async listPersonas(
     inst: KlankerInstance,
     workspace: string
-  ): Promise<{ id: string; name?: string; role?: string; system_append?: string; notes?: string; accepts_messages?: boolean; allow_peers?: boolean }[]> {
+  ): Promise<{ id: string; name?: string; role?: string; system_append?: string; notes?: string; accepts_messages?: boolean; allow_peers?: boolean; appearance?: { seed: number; hue: number; eye: number } }[]> {
     const q = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     const r = await req<{ personas?: (WireRow | string)[] }>(inst, `/v1/personas${q}`, { headers: headers(inst) });
     return (r.personas || []).map((p) => {
@@ -966,6 +967,7 @@ export const api = {
         notes: wstr(o.notes),
         accepts_messages: o.accepts_messages === undefined ? undefined : wbool(o.accepts_messages),
         allow_peers: o.allow_peers === undefined ? undefined : wbool(o.allow_peers),
+        appearance: parseLook(o.appearance) ?? undefined,
       };
     });
   },
@@ -986,6 +988,7 @@ export const api = {
       notes?: string;
       accepts_messages?: boolean;
       allow_peers?: boolean;
+      appearance?: { seed: number; hue: number; eye: number };
     }
   ): Promise<{ id: string; name?: string; role?: string; system_append?: string }> {
     await jsonReq(inst, `/v1/workspaces/${encodeURIComponent(workspace)}/personas`, {
@@ -996,6 +999,7 @@ export const api = {
       notes: fields.notes || "",
       accepts_messages: fields.accepts_messages !== false,
       allow_peers: fields.allow_peers !== false,
+      ...(fields.appearance ? { appearance: fields.appearance } : {}),
     });
     const rows = await this.listPersonas(inst, workspace);
     const row = rows.find((r) => r.id === id);

@@ -16,6 +16,8 @@
  * State here is plain data. The card component only renders it.
  */
 
+import type { BlockLook } from "./activity/appearance.ts";
+
 export const FIRST_PERSONA_ID = "default";
 
 /** The label the shell must not show once a user-given name exists. */
@@ -37,6 +39,8 @@ export interface PersonaRecord {
   notes?: string;
   accepts_messages?: boolean;
   allow_peers?: boolean;
+  /** Chosen look. A relay that does not know this field omits it. */
+  appearance?: BlockLook;
 }
 
 export interface FirstPersonaDraft {
@@ -52,6 +56,7 @@ export interface PersonaSaveFields {
   notes: string;
   accepts_messages: boolean;
   allow_peers: boolean;
+  appearance?: BlockLook;
 }
 
 export interface KeyValueStore {
@@ -145,6 +150,7 @@ export function personaSaveFields(
     notes: current.notes || "",
     accepts_messages: current.accepts_messages !== false,
     allow_peers: current.allow_peers !== false,
+    ...(current.appearance ? { appearance: current.appearance } : {}),
   };
 }
 

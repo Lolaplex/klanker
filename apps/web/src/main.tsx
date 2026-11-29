@@ -39,6 +39,17 @@ function SplashCloser() {
 }
 
 const quickAskView = new URLSearchParams(window.location.search).get("view") === "quick-ask";
+const motionGallery = import.meta.env.DEV && window.location.hash === "#motion";
+
+if (motionGallery) {
+  void import("./motionGallery").then(({ MotionGallery }) => {
+    ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+      <React.StrictMode>
+        <MotionGallery />
+      </React.StrictMode>,
+    );
+  });
+} else {
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
@@ -56,6 +67,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     </ThemeRoot>
   </React.StrictMode>
 );
+}
 
 // ?kbdebug=1 keyboard forensics overlay — dynamic import keeps it out of the
 // default bundle path entirely; it mounts its own root so the app is untouched.
