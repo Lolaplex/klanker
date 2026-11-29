@@ -45,6 +45,33 @@ class TestKlanker(unittest.TestCase):
         self.assertIsNone(args.command)
         self.assertEqual(direct_prompt, "")
 
+    def test_drift_parser_is_read_only(self):
+        from klanker.__main__ import parse_cli_args
+
+        args, _ = parse_cli_args(["drift", "--ref", "dev"])
+        self.assertEqual(args.command, "drift")
+        self.assertEqual(args.ref, "dev")
+        self.assertFalse(hasattr(args, "deploy"))
+
+    def test_drift_reports_without_deploying(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+
+        from klanker import drift
+
+        old_sha = "a" * 40
+        new_sha = "b" * 40
+        buf = io.StringIO()
+        with patch.object(drift, "_installed", return_value={"agents-relay": ("https://example.invalid/agents-relay.git", old_sha)}), \
+             patch.object(drift, "_remote_sha", return_value=new_sha), \
+             redirect_stdout(buf):
+            rc = drift.main(["--ref", "dev"])
+
+        self.assertEqual(rc, 2)
+        self.assertIn(f"drift agents-relay: {old_sha[:8]} -> {new_sha[:8]}", buf.getvalue())
+        self.assertIn("drift detected; report only", buf.getvalue())
+
     def test_serve_no_auth_flag_and_token_autogen(self):
         import os
         import tempfile
