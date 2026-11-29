@@ -9,6 +9,10 @@
  * Skip hides the card for this browser session only. A later visit asks
  * again, because the persona still has no user-given name.
  *
+ * A new persona uses the same card. The shell does not save that persona
+ * until the user gives a name. Skip does not save it, and the skip lasts
+ * for this browser session.
+ *
  * Board #88 (the first-contact interview that collects user knowledge)
  * is a later step. `contactFollowOn` is the hook. This step returns no
  * follow-on, so the shell continues into the chat.
@@ -154,7 +158,138 @@ export function applyPersonaName<T extends { id: string; name?: string }>(
   name: string
 ): T[] {
   const given = normalizePersonaText(name, PERSONA_NAME_MAX);
-  return rows.map((row) => (row.id === personaId ? { ...row, name: given } : row));
+  const index = rows.findIndex((row) => row.id === personaId);
+  if (index < 0) return [...rows, { id: personaId, name: given } as T];
+  return rows.map((row, i) => (i === index ? { ...row, name: given } : row));
+}
+
+export interface PersonaNameTarget {
+  workspaceId: string;
+  personaId: string;
+}
+
+export type PersonaCreatePlan =
+  | { action: "name"; workspaceId: string; personaId: string }
+  | { action: "exists"; workspaceId: string; personaId: string }
+  | { action: "reject"; reason: "empty" };
+
+/**
+ * Creating a persona opens the name step. This plan does not save a
+ * persona. An empty id is refused. An id that already exists is refused,
+ * so the name step cannot replace that persona.
+ */
+export function planPersonaCreate(
+  workspaceId: string,
+  rawId: string,
+  existing: readonly { id: string }[] | null | undefined
+): PersonaCreatePlan {
+  const personaId = rawId.trim();
+  const ws = workspaceId.trim();
+  if (!personaId || !ws) return { action: "reject", reason: "empty" };
+  if ((existing || []).some((row) => row.id === personaId)) {
+    return { action: "exists", workspaceId: ws, personaId };
+  }
+  return { action: "name", workspaceId: ws, personaId };
+}
+
+const PERSONA_SKIP_PREFIX = "klanker.personaName.skip:";
+const PERSONA_PENDING_PREFIX = "klanker.personaName.pending:";
+
+export function personaNameSkipKey(workspaceId: string, personaId: string): string {
+  return `${PERSONA_SKIP_PREFIX}${workspaceId.trim()}:${personaId.trim()}`;
+}
+
+export function isPersonaNameSkipped(
+  workspaceId: string,
+  personaId: string,
+  store: KeyValueStore | null | undefined
+): boolean {
+  if (!store) return false;
+  try {
+    return store.getItem(personaNameSkipKey(workspaceId, personaId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function markPersonaNameSkipped(
+  workspaceId: string,
+  personaId: string,
+  store: KeyValueStore | null | undefined
+): void {
+  if (!store) return;
+  try {
+    store.setItem(personaNameSkipKey(workspaceId, personaId), "1");
+  } catch {
+    /* A store that refuses the write leaves the card up. That is safe. */
+  }
+}
+
+export function clearPersonaNameSkipped(
+  workspaceId: string,
+  personaId: string,
+  store: KeyValueStore | null | undefined
+): void {
+  if (!store) return;
+  try {
+    store.setItem(personaNameSkipKey(workspaceId, personaId), "");
+  } catch {
+    /* The next visit reads an empty store. */
+  }
+}
+
+function pendingPersonaNameKey(workspaceId: string): string {
+  return `${PERSONA_PENDING_PREFIX}${workspaceId.trim()}`;
+}
+
+/** The name step that is still open for this workspace, if Skip did not close it. */
+export function readPendingPersonaName(
+  workspaceId: string,
+  store: KeyValueStore | null | undefined
+): PersonaNameTarget | null {
+  if (!store) return null;
+  const ws = workspaceId.trim();
+  if (!ws) return null;
+  try {
+    const raw = store.getItem(pendingPersonaNameKey(ws));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { personaId?: unknown };
+    const personaId = typeof parsed.personaId === "string" ? parsed.personaId.trim() : "";
+    if (!personaId) return null;
+    if (isPersonaNameSkipped(ws, personaId, store)) return null;
+    return { workspaceId: ws, personaId };
+  } catch {
+    return null;
+  }
+}
+
+export function writePendingPersonaName(
+  target: PersonaNameTarget,
+  store: KeyValueStore | null | undefined
+): void {
+  if (!store) return;
+  const ws = target.workspaceId.trim();
+  const personaId = target.personaId.trim();
+  if (!ws || !personaId) return;
+  try {
+    store.setItem(pendingPersonaNameKey(ws), JSON.stringify({ personaId }));
+  } catch {
+    /* The open card still lives in component state. */
+  }
+}
+
+export function clearPendingPersonaName(
+  workspaceId: string,
+  store: KeyValueStore | null | undefined
+): void {
+  if (!store) return;
+  const ws = workspaceId.trim();
+  if (!ws) return;
+  try {
+    store.setItem(pendingPersonaNameKey(ws), "");
+  } catch {
+    /* The caller also clears component state. */
+  }
 }
 
 export function skipKey(workspaceId: string): string {

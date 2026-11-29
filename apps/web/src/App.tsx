@@ -71,12 +71,19 @@ import { FirstPersonaCard } from "./components/FirstPersonaCard";
 import {
   applyPersonaName,
   browserSessionStore,
+  clearPendingPersonaName,
+  clearPersonaNameSkipped,
   contactFollowOn,
   firstPersona,
   isFirstPersonaSkipped,
   markFirstPersonaSkipped,
+  markPersonaNameSkipped,
   needsFirstPersonaName,
+  planPersonaCreate,
+  readPendingPersonaName,
+  writePendingPersonaName,
   personaVisibleLabel,
+  type PersonaNameTarget,
 } from "./firstPersona";
 import { chatToJson, chatToMarkdown, downloadText, exportStem } from "./chatExport";
 import { forkSession } from "./services/workbenchApi";
@@ -145,6 +152,7 @@ export function App() {
   const [sseHealthy, setSseHealthy] = useState(false);
   const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string } | null>(null);
   const [personaSkipNonce, setPersonaSkipNonce] = useState(0);
+  const [namingPersona, setNamingPersona] = useState<PersonaNameTarget | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
   const [storeSupported, setStoreSupported] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
@@ -1511,30 +1519,77 @@ export function App() {
   const selectedPersonaRow = tree.personasOf(selWs)?.find((p) => p.id === selPersona);
   const personaLabel = personaVisibleLabel(selectedPersonaRow, selPersona);
   const firstPersonaRow = firstPersona(tree.personasOf(selWs));
+  useEffect(() => {
+    if (!selWs) {
+      setNamingPersona(null);
+      return;
+    }
+    setNamingPersona(readPendingPersonaName(selWs, browserSessionStore()));
+  }, [selWs, personaSkipNonce]);
+  const pendingName = namingPersona && namingPersona.workspaceId === selWs ? namingPersona : null;
   // personaSkipNonce forces a re-read of the session skip flag.
+  const showCreateNameCard = Boolean(activeInstance && pendingName);
   const showFirstPersonaCard = Boolean(
     activeInstance &&
     selWs &&
+    !showCreateNameCard &&
     firstPersonaRow &&
     needsFirstPersonaName(tree.personasOf(selWs)) &&
     !(isFirstPersonaSkipped(selWs, browserSessionStore()) || personaSkipNonce < 0)
   );
-  const onFirstPersonaNamed = (result: { personaId: string; name: string; instruction: string }) => {
+  const onPersonaNamed = (result: { personaId: string; name: string; instruction: string }) => {
     const inst0 = activeInstance;
-    if (!inst0 || !selWs) return;
+    const ws = pendingName?.workspaceId || selWs;
+    if (!inst0 || !ws) return;
+    const store = browserSessionStore();
+    clearPendingPersonaName(ws, store);
+    clearPersonaNameSkipped(ws, result.personaId, store);
+    setNamingPersona(null);
+    setSelPersona(result.personaId);
     tree.setTreePersonas((prev) => {
-      const rows = applyPersonaName(prev[selWs] || [], result.personaId, result.name);
-      writeSWR(swrKey(inst0.id, selWs, "personas"), rows, { persist: "session" });
-      return { ...prev, [selWs]: rows };
+      const rows = applyPersonaName(prev[ws] || [], result.personaId, result.name);
+      writeSWR(swrKey(inst0.id, ws, "personas"), rows, { persist: "session" });
+      return { ...prev, [ws]: rows };
     });
-    tree.refreshPersonas(selWs, { force: true });
-    // Board #88 attaches the first-contact interview at contactFollowOn.
-    void contactFollowOn({
-      workspaceId: selWs,
-      personaId: result.personaId,
-      name: result.name,
-      instruction: result.instruction,
-    });
+    tree.refreshPersonas(ws, { force: true });
+    const firstId = firstPersona(tree.personasOf(ws))?.id;
+    if (!firstId || result.personaId === firstId) {
+      // Board #88 attaches the first-contact interview at contactFollowOn.
+      void contactFollowOn({
+        workspaceId: ws,
+        personaId: result.personaId,
+        name: result.name,
+        instruction: result.instruction,
+      });
+    }
+  };
+  const openPersonaNameStep = async (ws: string, rawId?: string) => {
+    const inst0 = activeInstance;
+    if (!inst0 || !ws) return;
+    const typed = rawId ?? (await dialogs.prompt("Enter an id for the new persona."));
+    if (typed == null) return;
+    let existing = tree.personasOf(ws) || [];
+    try {
+      existing = await api.listPersonas(inst0, ws);
+    } catch {
+      /* Use the rows already on screen. */
+    }
+    const plan = planPersonaCreate(ws, typed, existing);
+    if (plan.action === "reject") {
+      setWsNote("Enter an id.");
+      return;
+    }
+    if (plan.action === "exists") {
+      setWsNote("This persona already exists.");
+      return;
+    }
+    const store = browserSessionStore();
+    clearPersonaNameSkipped(plan.workspaceId, plan.personaId, store);
+    writePendingPersonaName(plan, store);
+    setSelWs(plan.workspaceId);
+    setNamingPersona(plan);
+    setNavOpen(false);
+    setWsModal(null);
   };
 
   if (inst.auth !== "ok") {
@@ -1631,16 +1686,7 @@ export function App() {
               })
               .catch((e) => setWsNote(`workspace: ${e instanceof Error ? e.message : e}`));
           }}
-          onNewPersona={async (ws) => {
-            const inst0 = activeInstance;
-            const id = await dialogs.prompt(`new persona id in ${ws}`);
-            if (!inst0 || !id?.trim()) return;
-            void api
-              .createPersona(inst0, ws, id.trim())
-              .then(() => api.listPersonas(inst0, ws))
-              .then((rows) => tree.setTreePersonas((prev) => ({ ...prev, [ws]: rows })))
-              .catch((e) => setWsNote(`persona: ${e instanceof Error ? e.message : e}`));
-          }}
+          onNewPersona={(ws) => void openPersonaNameStep(ws)}
           onEditPersona={(ws, persona) => setPersonaEditor({ ws, persona })}
           onDeletePersona={async (ws, persona) => {
             const inst0 = activeInstance;
@@ -1725,18 +1771,34 @@ export function App() {
               )}
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
-                  {showFirstPersonaCard && firstPersonaRow && messages.length > 0 && (
+                  {messages.length > 0 && (showCreateNameCard || showFirstPersonaCard) && (
                     <div className="shrink-0 border-b border-subtle bg-main px-4 py-4">
-                      <FirstPersonaCard
-                        instance={activeInstance}
-                        workspaceId={selWs}
-                        personaId={firstPersonaRow.id}
-                        onNamed={onFirstPersonaNamed}
-                        onSkip={() => {
-                          markFirstPersonaSkipped(selWs, browserSessionStore());
-                          setPersonaSkipNonce((n) => n + 1);
-                        }}
-                      />
+                      {showCreateNameCard && pendingName ? (
+                        <FirstPersonaCard
+                          mode="create"
+                          instance={activeInstance}
+                          workspaceId={pendingName.workspaceId}
+                          personaId={pendingName.personaId}
+                          onNamed={onPersonaNamed}
+                          onSkip={() => {
+                            markPersonaNameSkipped(pendingName.workspaceId, pendingName.personaId, browserSessionStore());
+                            clearPendingPersonaName(pendingName.workspaceId, browserSessionStore());
+                            setNamingPersona(null);
+                            setPersonaSkipNonce((n) => n + 1);
+                          }}
+                        />
+                      ) : firstPersonaRow ? (
+                        <FirstPersonaCard
+                          instance={activeInstance}
+                          workspaceId={selWs}
+                          personaId={firstPersonaRow.id}
+                          onNamed={onPersonaNamed}
+                          onSkip={() => {
+                            markFirstPersonaSkipped(selWs, browserSessionStore());
+                            setPersonaSkipNonce((n) => n + 1);
+                          }}
+                        />
+                      ) : null}
                     </div>
                   )}
                   <ChatConsole
@@ -1819,18 +1881,34 @@ export function App() {
                           .catch(() => {});
                       }
                     }}
-                    emptyState={showFirstPersonaCard && firstPersonaRow ? (
+                    emptyState={(showCreateNameCard && pendingName) || (showFirstPersonaCard && firstPersonaRow) ? (
                       <div className="flex min-h-[24rem] items-center justify-center py-6">
-                        <FirstPersonaCard
-                          instance={activeInstance}
-                          workspaceId={selWs}
-                          personaId={firstPersonaRow.id}
-                          onNamed={onFirstPersonaNamed}
-                          onSkip={() => {
-                            markFirstPersonaSkipped(selWs, browserSessionStore());
-                            setPersonaSkipNonce((n) => n + 1);
-                          }}
-                        />
+                        {showCreateNameCard && pendingName ? (
+                          <FirstPersonaCard
+                            mode="create"
+                            instance={activeInstance}
+                            workspaceId={pendingName.workspaceId}
+                            personaId={pendingName.personaId}
+                            onNamed={onPersonaNamed}
+                            onSkip={() => {
+                              markPersonaNameSkipped(pendingName.workspaceId, pendingName.personaId, browserSessionStore());
+                              clearPendingPersonaName(pendingName.workspaceId, browserSessionStore());
+                              setNamingPersona(null);
+                              setPersonaSkipNonce((n) => n + 1);
+                            }}
+                          />
+                        ) : firstPersonaRow ? (
+                          <FirstPersonaCard
+                            instance={activeInstance}
+                            workspaceId={selWs}
+                            personaId={firstPersonaRow.id}
+                            onNamed={onPersonaNamed}
+                            onSkip={() => {
+                              markFirstPersonaSkipped(selWs, browserSessionStore());
+                              setPersonaSkipNonce((n) => n + 1);
+                            }}
+                          />
+                        ) : null}
                       </div>
                     ) : (
                       <OnboardingEmpty
@@ -1960,6 +2038,7 @@ export function App() {
             tree.refreshHosts(row.id);
           }}
           onClose={() => setWsModal(null)}
+          onNamePersona={(workspaceId, rawId) => void openPersonaNameStep(workspaceId, rawId)}
         />
       )}
       {personaEditor && activeInstance && (

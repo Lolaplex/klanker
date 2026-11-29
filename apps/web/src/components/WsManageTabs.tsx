@@ -272,7 +272,9 @@ export const WsJobsTracesTab: React.FC<{
   instance: KlankerInstance;
   workspace: string;
   onOpenSession?: (ws: string, persona: string, session: string) => void;
-}> = ({ instance, workspace, onOpenSession }) => {
+  /** Open the shared name step. This tab does not save an unnamed persona. */
+  onNamePersona?: (workspaceId: string, rawId: string) => void;
+}> = ({ instance, workspace, onOpenSession, onNamePersona }) => {
   const [jobPersona, setJobPersona] = useState("");
   const [jobGoal, setJobGoal] = useState("");
   const [jobList, setJobList] = useState<JobRow[]>([]);
@@ -350,26 +352,21 @@ export const WsJobsTracesTab: React.FC<{
             <input
               value={newPersona}
               onChange={(e) => setNewPersona(e.target.value)}
-              placeholder="new persona id"
+              placeholder="A short id"
+              aria-label="Persona id"
               className={inputClass}
             />
             <button
               type="button"
+              disabled={!newPersona.trim() || !onNamePersona}
               onClick={() => {
-                const id = newPersona.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-");
-                if (!id) return;
-                void api
-                  .createPersona(instance, workspace, id)
-                  .then(() => {
-                    setNewPersona("");
-                    setJobPersona(id);
-                    return api.listPersonas(instance, workspace).then(setPersonas);
-                  })
-                  .catch((e) => setJobNote(e instanceof Error ? e.message : String(e)));
+                const id = newPersona.trim();
+                if (!id || !onNamePersona) return;
+                onNamePersona(workspace, id);
               }}
-              className="px-3 py-1.5 bg-accent text-accent-ink rounded-md text-[11px] shrink-0"
+              className="px-3 py-1.5 bg-accent text-accent-ink rounded-md text-[11px] shrink-0 transition-opacity disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
-              create
+              Next
             </button>
           </div>
         )}
