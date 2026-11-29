@@ -23,6 +23,7 @@ import {
 import { WorkspaceHosts, WorkspaceRow } from "../types/klanker";
 import { KlankerMark } from "./KlankerMark";
 import { wsSyncBadge, type WsBadge, type WsBadgeKind } from "../wsTree";
+import { personaVisibleLabel } from "../firstPersona";
 import { inputClass } from "./ui/inputClass";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 
@@ -378,12 +379,12 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                         <div key={p.id} className="group/persona" onContextMenu={(e) => openMenu(e, personaMenuItems(w.id, p))}>
                           <div className="relative flex items-center hover:bg-hover transition-colors">
                             <button type="button" onClick={() => togglePersona(w.id, p.id)} className={`flex-1 min-w-0 min-h-11 md:min-h-8 text-left pl-6 pr-2 py-1.5 flex items-center gap-1 font-mono text-[11px] ${selPersona === p.id && selWs === w.id ? "text-ink-primary" : "text-ink-secondary"}`}>
-                              {chevron(pOpen)}<span className="sidebar-label-choreo truncate">{p.name || p.id}</span>
+                              {chevron(pOpen)}<span className="sidebar-label-choreo truncate">{personaVisibleLabel(p)}</span>
                               {p.role && <span className="sidebar-label-choreo shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">{p.role}</span>}
                             </button>
                             {(p.unread ?? 0) > 0 && <span className="shrink-0 min-w-4 px-1 text-center rounded-full bg-accent text-accent-ink text-[9px] font-mono" title="open/running handoffs">{p.unread}</span>}
                             <div className={overlay.replace("group-hover", "group-hover/persona").replace("group-focus-within", "group-focus-within/persona")}>
-                              {onEditPersona && <button type="button" onClick={() => onEditPersona(w.id, p.id)} title="Edit persona" aria-label={`Edit persona ${p.name || p.id}`} className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><Pencil className="w-3 h-3" /></button>}
+                              {onEditPersona && <button type="button" onClick={() => onEditPersona(w.id, p.id)} title="Edit persona" aria-label={`Edit persona ${personaVisibleLabel(p)}`} className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><Pencil className="w-3 h-3" /></button>}
                               <button type="button" onClick={() => onDeletePersona(w.id, p.id)} title="Archive persona" aria-label="Archive persona" className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><X className="w-3 h-3" /></button>
                             </div>
                           </div>
