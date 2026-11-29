@@ -12,7 +12,8 @@ Live SVG. There is no animation runtime. The math is in
 | `apps/web/src/klanker/ease.ts` | easing used by the timeline and the clips |
 | `apps/web/src/components/KlankerIntro.tsx` | `<KlankerIntro>`, `<LaunchOverlay>` |
 | `apps/web/src/components/Klanker.tsx` | `<Klanker>` one block in place of an icon |
-| `apps/web/src/activity/` | shown activity, saved look, mood map |
+| `apps/web/src/components/PolygonFace.tsx` | polygon base, eyes, and the mark, one transform |
+| `apps/web/src/activity/` | shown activity, saved look, layers, mood marks |
 | `apps/web/src/motionGallery.tsx` | dev gallery: `pnpm dev` then open `#motion` |
 
 ## Launch
@@ -44,31 +45,65 @@ Actions: `blink doubleBlink winkLeft winkRight lookLeft lookRight lookUp lookDow
 
 `animate={false}` renders the still mood pose. Colour is `currentColor`. Eyes are holes.
 
+## Layers
+
+The activity avatar is three layers inside a 1:1 box. The box does not grow.
+
+1. Base. A polygon, a still image, or a sprite sheet.
+2. Eyes. Only for a polygon. They blink and look. Each outline has its own eye position.
+3. Mood marks. Drawn on top, on the upper right of that base's silhouette. A halo in the background colour keeps the mark readable. The mark is not a hole in the square, and it is not clipped to the square. The mark, halo included, stays inside the box.
+
+Motion (squash, stretch, bounce, hop, shake, nod) moves the whole stack. A polygon carries the mark in the same transform as the outline. An image or a sprite sheet uses the same bob, shake, or hop on the stack. A sprite sheet may set `motion: false` when its frames already animate each state. Then the stack stays still.
+
+`persona-animation/v1` records the layers:
+
+```ts
+{
+  type: "persona-animation/v1",
+  renderer: "blocks", // or "image" or "sprite"
+  layers: { base: "polygon", shape: "star", eyes: true, marks: true, motion: true },
+  blocks: { seed, hue, eye, shape: "star" },
+}
+```
+
+A sheet that already moves:
+
+```ts
+layers: { base: "sprite", eyes: false, marks: true, motion: false }
+sprite: { src, cols, rows, motion: false }
+```
+
+## Polygon shapes
+
+The base polygon is a triangle, a star, or the rounded square. The hue comes from the saved look. The shape is chosen once, with the hue and the eye size, and stored on the look. A look with no shape draws as the rounded square. A rename does not change the shape.
+
 ## Activity
 
-The activity machine picks the shown state. The block maps it:
+The activity machine picks the shown state. The avatar maps it:
 
 | state | mood | mark |
 |---|---|---|
-| idle | idle, then sleeping after a long quiet | sleep mark once asleep |
-| connecting | sleeping | wake, once |
-| thinking | thinking | three dots |
+| idle | idle, then sleeping after a long quiet | Zzz once asleep |
+| connecting | sleeping | none, and wake once |
+| thinking | thinking | ellipsis dots |
 | tool-running | working | none |
 | streaming | listening | none |
-| waiting-for-user | alert | bang, and surprise once |
-| done | happy | spark, and one hop |
-| error | alert | anger mark, and a shake |
+| waiting-for-user | alert | exclamation, and surprise once |
+| done | happy | sparkle, and one hop |
+| error | alert | anger vein, and a shake |
 | offline | offline | none |
-| incompatible | alert | a drop |
+| incompatible | alert | sweat drop |
 
-A sprite sheet or a still image is a manifest value (`persona-animation/v1`). The name card and the editor can upload either, or return to the generated blocks. A still image and a sheet show a small motion (bob, shake, or dim). They do not draw the block. The mark is a hole in the top-right of the square. The same mask cuts a generated block, a still image, and a sprite sheet. The square does not grow.
+The full mark catalog stays available for a later map. The gallery draws every mark. The names are: joy lines, sparkle, hearts, dollar sign, flame, closed eyes, anger vein, steam, shock lines, sweat drop, panic lines, blush lines, attention lines, light bulb, scribble cloud, gloom lines, ghost, Zzz, question mark, exclamation, ellipsis dots.
+
+A sprite sheet or a still image is a manifest value. The name card and the editor can upload either, or return to the generated polygon. They do not draw the polygon. The mark sits on the picture's upper right. The box stays 1:1.
 
 ## Look
 
-The look is chosen once (`appearance`: seed, hue, eye) and saved with the picture once per persona, on the instance host store (`<host>/store.db`, entity `persona:<id>`, attribute `persona:face`). Every workspace of that instance reads the same value. A value that still sits on a workspace store is copied up on the first read and is left in place. The same attribute stays in the sync domain, and the write is mirrored into the workspace store so another instance can receive it. The relay manifest does not carry it. A re-roll and an upload are on the name card and in the editor. A rename does not change the look. The browser keeps only a cache.
+The look is chosen once (`appearance`: seed, hue, eye, and shape when one was chosen) and saved with the picture once per persona, on the instance host store (`<host>/store.db`, entity `persona:<id>`, attribute `persona:face`). Every workspace of that instance reads the same value. A value that still sits on a workspace store is copied up on the first read and is left in place. The same attribute stays in the sync domain, and the write is mirrored into the workspace store so another instance can receive it. The relay manifest does not carry it. A re-roll and an upload are on the name card and in the editor. A rename does not change the look. The browser keeps only a cache.
 
 ## Where it is used
 
-- Name card, chat header, and the thinking line: the square for the open persona. The mark is a cutout inside that square.
-- Session rows: a 1:1 status dot from the same machine. The row does not draw the block or the mark.
-- Dev gallery: `#motion`.
+- Name card, chat header, and the thinking line: the 1:1 box for the open persona. The mark sits on the silhouette.
+- Session rows: a 1:1 status dot from the same machine. The row does not draw the polygon or the mark.
+- Dev gallery: `#motion`. Each row is one base. Each column is one state. A size ladder shows 14, 16, 28, 48, and 96 px.

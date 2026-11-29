@@ -1,0 +1,117 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { S } from "../klanker/geometry.ts";
+import { BlockEngine, poseTransform, type Mood } from "../klanker/behavior.ts";
+import { prefersReducedMotion, subscribe } from "../klanker/ticker.ts";
+import type { OverlayMark } from "../activity/mood.ts";
+import { MarkGlyph, markGroupTransform, type MarkPlace } from "../activity/marks.tsx";
+import { placedEyes, shapePath } from "../activity/shapes.ts";
+import type { PolygonShape } from "../activity/types.ts";
+import type { BlockHandle } from "./Klanker.tsx";
+
+interface FaceProps {
+  shape: PolygonShape;
+  size: number;
+  mood: Mood;
+  seed: number;
+  eye: number;
+  animate: boolean;
+  entryActions: boolean;
+  mark: OverlayMark;
+  place: MarkPlace;
+}
+
+/**
+ * Polygon base, then the eyes, then the mood mark.
+ * One transform moves all three, so a hop or a shake carries the mark.
+ */
+export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFace(
+  { shape, size, mood, seed, eye, animate, entryActions, mark, place },
+  ref,
+) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const groupRef = useRef<SVGGElement>(null);
+  const engineRef = useRef<BlockEngine | null>(null);
+  if (!engineRef.current) engineRef.current = new BlockEngine(mood, seed);
+  const eyeScale = (size <= 14 ? 1.45 : size <= 20 ? 1.25 : 1) * eye;
+  const still = BlockEngine.still(mood);
+  const eyes = placedEyes(shape, still, eyeScale);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      play: (...actions) => engineRef.current!.play(actions),
+      clear: () => engineRef.current!.clear(),
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    engineRef.current!.setMood(mood, typeof performance !== "undefined" ? performance.now() / 1000 : 0, entryActions);
+  }, [mood, entryActions]);
+
+  useEffect(() => {
+    const group = groupRef.current;
+    const svg = svgRef.current;
+    if (!group || !svg) return;
+    const engine = engineRef.current!;
+    const paint = (now: number, frozen = false) => {
+      const pose = frozen ? BlockEngine.still(engine.mood) : engine.sample(now);
+      group.setAttribute("transform", poseTransform(pose));
+      group.setAttribute("opacity", pose.alpha.toFixed(3));
+      const next = placedEyes(shape, pose, eyeScale);
+      svg.querySelectorAll("[data-eye]").forEach((node, index) => {
+        const spot = next[index];
+        if (!spot) return;
+        node.setAttribute("cx", spot.ex.toFixed(4));
+        node.setAttribute("cy", spot.ey.toFixed(4));
+        node.setAttribute("rx", spot.rx.toFixed(4));
+        node.setAttribute("ry", (spot.open <= 0 ? 0 : spot.ry).toFixed(4));
+      });
+    };
+    if (!animate || prefersReducedMotion()) {
+      paint(0, true);
+      return;
+    }
+    return subscribe((now) => paint(now));
+  }, [animate, eyeScale, mood, shape]);
+
+  return (
+    <svg
+      ref={svgRef}
+      width="100%"
+      height="100%"
+      viewBox={`${-S / 2} ${-S / 2} ${S} ${S}`}
+      overflow="visible"
+      aria-hidden="true"
+      data-shape={shape}
+    >
+      <g ref={groupRef} transform={poseTransform(still)} opacity={still.alpha}>
+        <path data-layer="base" data-block="true" d={shapePath(shape)} fill="currentColor" />
+        <g data-layer="eyes">
+          {eyes.map((spot, index) => (
+            <ellipse
+              key={index}
+              data-eye={index === 0 ? "l" : "r"}
+              cx={spot.ex}
+              cy={spot.ey}
+              rx={spot.rx}
+              ry={spot.open <= 0 ? 0 : spot.ry}
+              fill="var(--bg-surface)"
+            />
+          ))}
+        </g>
+        {mark !== "none" ? (
+          <g
+            data-layer="marks"
+            data-mark-x={place.x.toFixed(3)}
+            data-mark-y={place.y.toFixed(3)}
+            data-mark-size={place.s.toFixed(3)}
+            transform={markGroupTransform(place)}
+          >
+            <MarkGlyph mark={mark} />
+          </g>
+        ) : null}
+      </g>
+    </svg>
+  );
+});

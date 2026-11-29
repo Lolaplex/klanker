@@ -43,7 +43,7 @@ class PersonaAppearance(unittest.TestCase):
                 host = Host.from_env()
                 host.create("default")
                 ws = host.select_workspace()
-                look = {"seed": 9, "hue": 40, "eye": 1.1}
+                look = {"seed": 9, "hue": 40, "eye": 1.1, "shape": "star"}
                 picture = {
                     "renderer": "image",
                     "mime": "image/png",
@@ -97,6 +97,10 @@ class PersonaAppearance(unittest.TestCase):
                 host.create("default")
                 ws = host.select_workspace()
                 wsmod.create_persona(ws, "nova", {"name": "Nova"})
+                with self.assertRaises(FaceError):
+                    wsmod.create_persona(ws, "nova", {
+                        "appearance": {"seed": 3, "hue": 10, "eye": 1, "shape": "circle"},
+                    })
                 with self.assertRaises(FaceError):
                     wsmod.create_persona(ws, "nova", {
                         "avatar": {

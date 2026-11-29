@@ -5,11 +5,11 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ACTIVITY_STATES, type ActivityState } from "./types.ts";
 import { activityLabel } from "./copy.ts";
-import { AVATAR_BYTE_LIMIT, blocksManifest, pictureFromBytes, type BlockLook } from "./appearance.ts";
-import { visualFor } from "./mood.ts";
+import { AVATAR_BYTE_LIMIT, blocksManifest, parseLook, pictureFromBytes, rollLook, stackMoves, type BlockLook } from "./appearance.ts";
+import { MARK_CATALOG, visualFor } from "./mood.ts";
+import { markPaths, markPlace } from "./marks.tsx";
 import { PersonaAvatar } from "../components/PersonaAvatar.tsx";
 import { ActivityDot } from "../components/ActivityDot.tsx";
-import { MARK_FRAME, markMaskImage, markMaskSvg } from "./markMask.ts";
 import { MARK_CELLS } from "../klanker/geometry.ts";
 import { INTRO_DURATION, INTRO_TILE_IDS, sampleIntro } from "../klanker/intro.ts";
 import { BlockEngine } from "../klanker/behavior.ts";
@@ -90,22 +90,17 @@ describe("block avatar", () => {
     assert.ok(html.includes('data-overlay="sleep"'));
   });
 
-  it("cuts the mark out of the square for every renderer", () => {
-    assert.ok(MARK_FRAME.x >= 0 && MARK_FRAME.y >= 0);
-    assert.ok(MARK_FRAME.x + MARK_FRAME.size <= 1);
-    assert.ok(MARK_FRAME.y + MARK_FRAME.size <= 1);
-    assert.ok(MARK_FRAME.x >= 0.35 && MARK_FRAME.y < 0.25, "the cutout sits in the top-right");
-    const svg = markMaskSvg("dots");
-    assert.ok(svg && svg.includes('fill-rule="evenodd"'));
-    assert.equal(markMaskImage("none"), null);
+  it("draws base, then eyes, then the mark, and keeps the mark inside the box", () => {
     const plates = [
-      { draw: "blocks", manifest: blocksManifest(LOOK) },
+      { draw: "blocks", base: "polygon", manifest: blocksManifest(LOOK) },
       {
         draw: "image",
+        base: "image",
         manifest: { type: "persona-animation/v1" as const, renderer: "image" as const, image: { src: "data:image/png;base64,aa" } },
       },
       {
         draw: "sprite",
+        base: "sprite",
         manifest: {
           type: "persona-animation/v1" as const,
           renderer: "sprite" as const,
@@ -117,15 +112,31 @@ describe("block avatar", () => {
       for (const plate of plates) {
         const html = markup("thinking", LOOK, { size, quiet: false, manifest: plate.manifest });
         const open = html.slice(0, html.indexOf(">"));
-        assert.ok(open.includes('data-avatar-box="true"'), `${plate.draw} ${size}`);
-        assert.ok(open.includes('data-mark-mask="dots"'), `${plate.draw} ${size}`);
-        assert.ok(open.includes('data-overlay="dots"'), `${plate.draw} ${size}`);
-        assert.ok(open.includes("mask-image:url("), `${plate.draw} ${size}`);
-        assert.match(open, new RegExp(`width:${size}px`), `${plate.draw} ${size}`);
-        assert.match(open, new RegExp(`height:${size}px`), `${plate.draw} ${size}`);
-        assert.ok(open.includes("overflow-hidden"), `${plate.draw} ${size}`);
-        assert.equal(html.includes('class="pointer-events-none absolute"'), false, `${plate.draw} ${size}`);
-        assert.ok(html.includes(`data-draw="${plate.draw}"`), `${plate.draw} ${size}`);
+        const name = `${plate.draw} ${size}`;
+        assert.ok(open.includes('data-avatar-box="true"'), name);
+        assert.ok(open.includes(`data-base="${plate.base}"`), name);
+        assert.ok(open.includes('data-overlay="dots"'), name);
+        assert.equal(open.includes("mask-image"), false, name);
+        assert.equal(html.includes("data-mark-mask"), false, name);
+        assert.equal(html.includes("clip-path"), false, name);
+        assert.match(open, new RegExp(`width:${size}px`), name);
+        assert.match(open, new RegExp(`height:${size}px`), name);
+        assert.ok(open.includes("overflow-hidden"), name);
+        const baseAt = html.indexOf('data-layer="base"');
+        const eyesAt = html.indexOf('data-layer="eyes"');
+        const marksAt = html.indexOf('data-layer="marks"');
+        assert.ok(baseAt >= 0 && marksAt > baseAt, name);
+        if (plate.draw === "blocks") assert.ok(eyesAt > baseAt && marksAt > eyesAt, name);
+        else assert.equal(eyesAt, -1, name);
+        const x = Number(/data-mark-x="([^"]+)"/.exec(html)?.[1]);
+        const y = Number(/data-mark-y="([^"]+)"/.exec(html)?.[1]);
+        const s = Number(/data-mark-size="([^"]+)"/.exec(html)?.[1]);
+        const halo = (2.5 / 24) * s;
+        assert.ok(x >= 0 && y >= 0, name);
+        assert.ok(x + s + halo <= 1.001, name);
+        assert.ok(y + s + halo <= 1.001, name);
+        assert.ok(x - halo >= -0.001 && y - halo >= -0.001, name);
+        assert.ok(html.includes(`data-draw="${plate.draw}"`), name);
       }
     }
     const dot = renderToStaticMarkup(React.createElement(ActivityDot, { state: "thinking" }));
@@ -133,6 +144,79 @@ describe("block avatar", () => {
     assert.equal(dot.includes("mask-image"), false);
     assert.ok(dot.includes("h-1.5"));
     assert.ok(dot.includes("w-1.5"));
+  });
+
+  it("turns stack motion off when a sprite sheet says so", () => {
+    const off = renderToStaticMarkup(
+      React.createElement(PersonaAvatar, {
+        state: "error",
+        look: LOOK,
+        animate: true,
+        manifest: {
+          type: "persona-animation/v1",
+          renderer: "sprite",
+          sprite: { src: "sheet", cols: 4, rows: 1, motion: false },
+          layers: { base: "sprite", eyes: false, marks: true, motion: false },
+        },
+      }),
+    );
+    assert.ok(off.includes('data-motion="off"'));
+    assert.equal(off.includes("motion-shake"), false);
+    assert.equal(off.includes("motion-bob"), false);
+    assert.equal(off.includes("motion-hop"), false);
+    assert.equal(off.includes('data-layer="eyes"'), false);
+    assert.ok(off.includes('data-overlay="anger"'));
+    const on = renderToStaticMarkup(
+      React.createElement(PersonaAvatar, {
+        state: "error",
+        look: LOOK,
+        animate: true,
+        manifest: { type: "persona-animation/v1", renderer: "sprite", sprite: { src: "sheet", cols: 4, rows: 1 } },
+      }),
+    );
+    assert.ok(on.includes("motion-shake"));
+    assert.equal(
+      stackMoves({ type: "persona-animation/v1", renderer: "sprite", sprite: { src: "sheet", cols: 4, rows: 1, motion: false } }),
+      false,
+    );
+    assert.equal(stackMoves(blocksManifest(LOOK)), true);
+  });
+
+  it("places eyes on each polygon and keeps a chosen shape", () => {
+    for (const shape of ["triangle", "star", "square"] as const) {
+      const html = markup("thinking", { ...LOOK, shape });
+      assert.ok(html.includes(`data-shape="${shape}"`), shape);
+      assert.ok(html.includes('data-layer="eyes"'), shape);
+      assert.ok(html.includes('data-block="true"'), shape);
+      assert.ok(html.includes('data-base="polygon"'), shape);
+      const place = markPlace(shape, 48);
+      assert.ok(place.x + place.s < 1, shape);
+    }
+    const rolled = rollLook(() => 0.42);
+    assert.ok(rolled.shape === "triangle" || rolled.shape === "star" || rolled.shape === "square");
+    assert.equal(parseLook(JSON.parse(JSON.stringify(rolled)))?.shape, rolled.shape);
+    assert.equal(parseLook({ seed: 4, hue: 20, eye: 1 })?.shape, "square");
+    const manifest = blocksManifest({ seed: 4, hue: 20, eye: 1, shape: "star" });
+    assert.equal(manifest.layers?.base, "polygon");
+    assert.equal(manifest.layers?.shape, "star");
+    assert.equal(manifest.layers?.eyes, true);
+    assert.equal(manifest.layers?.marks, true);
+    assert.equal(manifest.layers?.motion, true);
+  });
+
+  it("keeps a drawing for every mark, and maps the states", () => {
+    for (const mark of MARK_CATALOG) {
+      if (mark === "none") assert.equal(markPaths(mark), "");
+      else assert.ok(markPaths(mark).length > 8, mark);
+    }
+    assert.equal(visualFor("idle", true).mark, "sleep");
+    assert.equal(visualFor("thinking").mark, "dots");
+    assert.equal(visualFor("waiting-for-user").mark, "bang");
+    assert.equal(visualFor("done").mark, "sparkle");
+    assert.equal(visualFor("error").mark, "anger");
+    assert.equal(visualFor("incompatible").mark, "sweat");
+    assert.equal(visualFor("tool-running").mark, "none");
+    assert.equal(visualFor("streaming").mark, "none");
   });
 
   it("rejects a file that is not a small image", () => {

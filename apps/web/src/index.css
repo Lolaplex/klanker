@@ -600,8 +600,13 @@ input[type="checkbox"]:disabled {
   25% { transform: translateX(-2px); }
   75% { transform: translateX(2px); }
 }
+@keyframes avatar-hop {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  40% { transform: translateY(-3px) scale(0.96, 1.06); }
+}
 .motion-bob { animation: avatar-bob 2.4s ease-in-out infinite; }
 .motion-shake { animation: avatar-shake 0.45s linear infinite; }
+.motion-hop { animation: avatar-hop 0.7s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .motion-bob, .motion-shake { animation: none; }
+  .motion-bob, .motion-shake, .motion-hop { animation: none; }
 }

@@ -163,7 +163,15 @@ def _check_look(value: Any) -> dict:
         raise FaceError("The look is not valid.") from exc
     if seed == 0 or hue < 0 or hue > 359 or eye < 0.7 or eye > 1.6:
         raise FaceError("The look is not valid.")
-    return {"seed": seed, "hue": hue, "eye": eye}
+    out = {"seed": seed, "hue": hue, "eye": eye}
+    # A missing shape stays absent so an older face still compares equal.
+    # The client draws that face as the rounded square.
+    if "shape" in value and value.get("shape") is not None:
+        shape = value.get("shape")
+        if shape not in ("triangle", "star", "square"):
+            raise FaceError("The look is not valid.")
+        out["shape"] = shape
+    return out
 
 
 def _check_picture(value: Any) -> dict:

@@ -1,10 +1,17 @@
 import { mulberry32 } from "../klanker/behavior.ts";
-import { ANIMATION_MANIFEST_TYPE, type AnimationManifest, type AnimationRenderer } from "./types.ts";
+import {
+  ANIMATION_MANIFEST_TYPE,
+  POLYGON_SHAPES,
+  type AnimationManifest,
+  type AnimationRenderer,
+  type PolygonShape,
+} from "./types.ts";
 
 /**
  * Chosen look for one persona. Generated once, then stored on the
  * instance. A rename does not roll it again. The seed drives ambient
- * motion. Hue and eye size are the visible parameters.
+ * motion. Hue, eye size, and the polygon shape are the visible parameters.
+ * A stored look with no shape draws as the rounded square.
  */
 export interface BlockLook {
   seed: number;
@@ -12,6 +19,7 @@ export interface BlockLook {
   hue: number;
   /** Eye-size multiplier, about 0.9..1.25 */
   eye: number;
+  shape?: PolygonShape;
 }
 
 /** One uploaded picture. `data` is base64, without a data: prefix. */
@@ -21,6 +29,8 @@ export interface PersonaPicture {
   data: string;
   cols?: number;
   rows?: number;
+  /** Sprite only. False when the frames already move. */
+  motion?: boolean;
 }
 
 export interface PersonaFace {
@@ -51,28 +61,31 @@ export function faceKey(workspace: string, personaId: string): string {
 export function rollLook(rng: () => number = Math.random): BlockLook {
   const seed = Math.floor(rng() * 0x7fffffff) || 1;
   const roll = mulberry32(seed);
+  const shape = POLYGON_SHAPES[Math.floor(roll() * POLYGON_SHAPES.length)] ?? "square";
   return {
     seed,
     hue: Math.floor(roll() * 360),
     eye: 0.9 + roll() * 0.35,
+    shape,
   };
 }
 
 export function parseLook(value: unknown): BlockLook | null {
   if (!value || typeof value !== "object") return null;
-  const row = value as { seed?: unknown; hue?: unknown; eye?: unknown };
+  const row = value as { seed?: unknown; hue?: unknown; eye?: unknown; shape?: unknown };
   const seed = typeof row.seed === "number" ? row.seed : Number(row.seed);
   const hue = typeof row.hue === "number" ? row.hue : Number(row.hue);
   const eye = typeof row.eye === "number" ? row.eye : Number(row.eye);
   if (!Number.isFinite(seed) || !Number.isFinite(hue) || !Number.isFinite(eye)) return null;
   const hueN = ((Math.floor(hue) % 360) + 360) % 360;
   const eyeN = Math.min(1.6, Math.max(0.7, eye));
-  return { seed: Math.floor(seed) || 1, hue: hueN, eye: eyeN };
+  const shape = POLYGON_SHAPES.find((item) => item === row.shape) ?? "square";
+  return { seed: Math.floor(seed) || 1, hue: hueN, eye: eyeN, shape };
 }
 
 export function parsePicture(value: unknown): PersonaPicture | null {
   if (!value || typeof value !== "object") return null;
-  const row = value as { renderer?: unknown; mime?: unknown; data?: unknown; cols?: unknown; rows?: unknown };
+  const row = value as { renderer?: unknown; mime?: unknown; data?: unknown; cols?: unknown; rows?: unknown; motion?: unknown };
   if (row.renderer !== "image" && row.renderer !== "sprite") return null;
   if (typeof row.mime !== "string" || !AVATAR_MIMES.includes(row.mime as (typeof AVATAR_MIMES)[number])) return null;
   if (typeof row.data !== "string" || !row.data) return null;
@@ -83,6 +96,7 @@ export function parsePicture(value: unknown): PersonaPicture | null {
     if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || cols > 12 || rows < 1 || rows > 12) return null;
     picture.cols = cols;
     picture.rows = rows;
+    if (row.motion === false) picture.motion = false;
   }
   return picture;
 }
@@ -112,10 +126,15 @@ export function noteServerFace(workspace: string, personaId: string, appearance:
 }
 
 export function blocksManifest(look?: BlockLook): AnimationManifest {
+  const shape = look?.shape ?? "square";
+  const blocks = look
+    ? { seed: look.seed, hue: look.hue, eye: look.eye, shape }
+    : { seed: 1, hue: 0, eye: 1, shape };
   return {
     type: ANIMATION_MANIFEST_TYPE,
     renderer: "blocks",
-    blocks: look ? { seed: look.seed, hue: look.hue, eye: look.eye } : { seed: 1, hue: 0, eye: 1 },
+    blocks,
+    layers: { base: "polygon", shape, eyes: true, marks: true, motion: true },
   };
 }
 
@@ -127,23 +146,42 @@ export function manifestFor(face: PersonaFace | null, fallback?: BlockLook): Ani
       renderer: "image",
       image: { src: pictureSrc(face.avatar) },
       blocks: look,
+      layers: { base: "image", eyes: false, marks: true, motion: true },
     };
   }
   if (face?.avatar?.renderer === "sprite" && face.avatar.cols && face.avatar.rows) {
+    const motion = face.avatar.motion !== false;
     return {
       type: ANIMATION_MANIFEST_TYPE,
       renderer: "sprite",
-      sprite: { src: pictureSrc(face.avatar), cols: face.avatar.cols, rows: face.avatar.rows },
+      sprite: {
+        src: pictureSrc(face.avatar),
+        cols: face.avatar.cols,
+        rows: face.avatar.rows,
+        ...(motion ? {} : { motion: false }),
+      },
       blocks: look,
+      layers: { base: "sprite", eyes: false, marks: true, motion },
     };
   }
   return blocksManifest(look);
 }
 
-/** This build draws blocks unless the manifest names a sprite sheet or a still image. */
+/** This build draws a polygon unless the manifest names a sprite sheet or a still image. */
 export function drawnRenderer(manifest: AnimationManifest | undefined): AnimationRenderer {
   if (manifest?.renderer === "sprite" || manifest?.renderer === "image") return manifest.renderer;
   return "blocks";
+}
+
+/** A sprite sheet can turn stack motion off. Every other base moves. */
+export function stackMoves(manifest: AnimationManifest | undefined): boolean {
+  if (manifest?.layers?.motion === false) return false;
+  if (manifest?.sprite?.motion === false) return false;
+  return true;
+}
+
+export function polygonShape(look: BlockLook | undefined, manifest?: AnimationManifest): PolygonShape {
+  return look?.shape || manifest?.blocks?.shape || manifest?.layers?.shape || "square";
 }
 
 function magicOk(mime: string, bytes: Uint8Array): boolean {

@@ -39,9 +39,8 @@ function SplashCloser() {
 }
 
 const quickAskView = new URLSearchParams(window.location.search).get("view") === "quick-ask";
-const motionGallery = import.meta.env.DEV && window.location.hash === "#motion";
 
-if (motionGallery) {
+if (import.meta.env.DEV && window.location.hash === "#motion") {
   void import("./motionGallery").then(({ MotionGallery }) => {
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>

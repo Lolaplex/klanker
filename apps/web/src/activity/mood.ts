@@ -4,7 +4,33 @@ import type { ActivityState } from "./types.ts";
 /** How long an idle persona stays awake before the block sleeps. */
 export const QUIET_SLEEP_MS = 45_000;
 
-export type OverlayMark = "none" | "sleep" | "dots" | "bang" | "spark" | "anger" | "sweat";
+/** Every mark the avatar can draw. The activity map uses a subset. */
+export const MARK_CATALOG = [
+  "none",
+  "joy",
+  "sparkle",
+  "hearts",
+  "dollar",
+  "flame",
+  "closed",
+  "anger",
+  "steam",
+  "shock",
+  "sweat",
+  "panic",
+  "blush",
+  "attention",
+  "bulb",
+  "scribble",
+  "gloom",
+  "ghost",
+  "sleep",
+  "question",
+  "bang",
+  "dots",
+] as const;
+
+export type OverlayMark = (typeof MARK_CATALOG)[number];
 
 export interface ActivityVisual {
   mood: Mood;
@@ -36,7 +62,7 @@ export function visualFor(state: ActivityState, quiet = false): ActivityVisual {
     case "waiting-for-user":
       return { mood: "alert", mark: "bang", action: "surprise" };
     case "done":
-      return { mood: "happy", mark: "spark", action: "hop" };
+      return { mood: "happy", mark: "sparkle", action: "hop" };
     case "error":
       return { mood: "alert", mark: "anger", action: "shake" };
     case "offline":
