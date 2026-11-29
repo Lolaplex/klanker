@@ -1,0 +1,6 @@
+name: policy-evolution
+kind: inferred
+shape: categorical
+face: in
+membrane: false
+note: a process or rule we enforce just moved from convention to membrane (or the reverse)

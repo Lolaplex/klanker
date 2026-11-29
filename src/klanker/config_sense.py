@@ -13,6 +13,8 @@ from typing import Any, Callable
 
 from agents_workspace import Host, Workspace
 
+from .outbound import outbound_headers
+
 # Same ${ENV_VAR} form as runner.mcp_client.interpolate. Unset names become empty.
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
@@ -109,7 +111,8 @@ def _probe_url(url: str, *, open_url: Callable[[str], Any] | None) -> str:
         except Exception:
             return "unreachable"
     try:
-        req = urllib.request.Request(url, method="GET")
+        req = urllib.request.Request(url, headers=outbound_headers(),
+                                     method="GET")
         with urllib.request.urlopen(req, timeout=2) as resp:
             return "ok" if int(resp.status) < 500 else "unreachable"
     except urllib.error.HTTPError as exc:
