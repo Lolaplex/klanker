@@ -32,6 +32,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .outbound import outbound_headers
+
 log = logging.getLogger(__name__)
 
 _MAX_HOPS = 2
@@ -325,6 +327,7 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
             "Authorization": f"Bearer {token}",
             "X-Device-Id": str(row.get("device_id") or ""),
             "X-Klanker-Hop": str(hop),
+            **outbound_headers(),
         },
         method=method)
     resp = None
@@ -446,7 +449,8 @@ def _hub_lease_call(action: str, ws: str, session: str, **extra) -> dict:
                              "session": session, **extra}).encode(),
             headers={"Content-Type": "application/json",
                      "Authorization": f"Bearer {token}",
-                     "X-Device-Id": str(row.get("device_id") or "")},
+                     "X-Device-Id": str(row.get("device_id") or ""),
+                     **outbound_headers()},
             method="POST")
         try:
             return json.loads(
