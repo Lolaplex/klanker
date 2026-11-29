@@ -50,6 +50,18 @@ portable self-deploy path for every host (a repo webhook per suite repo
 does not scale to thirteen). Where a webhook *does* cover the main repo
 (VPS), `KLANKER_DEPLOY_WEBHOOK` tells the agent not to double the build.
 
+**The public repo never carries deployment wiring.** Measured 2026-11-29:
+the GHCR pipeline briefly embedded a personal VPS deploy step (SSH as
+root, Coolify app UUID env, host address) in the public repository's
+`docker.yml`. That is the same violation class as devin-cli in the public
+image — one layer up. The public workflow ends at `docker push`; the
+host-side watcher (pull timer + digest comparison + Coolify API on
+localhost) owns the rollout, exactly the split this concept established
+for self-deploy. A public repo is read by the world: even with every
+secret value hidden, the workflow body itself is infrastructure
+fingerprinting. Deployment wiring lives with the deployment — host cron,
+host scripts, private ops repos — never in product CI.
+
 Open: whether the drift watch should be a harness schedule (`klanker
 cron` manifest per host) or a routine — a bare scheduled verb fits the
 manifest shape already used for briefings.
