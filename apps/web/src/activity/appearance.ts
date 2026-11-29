@@ -2,9 +2,9 @@ import { mulberry32 } from "../klanker/behavior.ts";
 import { ANIMATION_MANIFEST_TYPE, type AnimationManifest, type AnimationRenderer } from "./types.ts";
 
 /**
- * Chosen look for one persona. Generated once, then stored. A rename does
- * not roll it again. The seed drives ambient motion. Hue and eye size are
- * the visible parameters.
+ * Chosen look for one persona. Generated once, then stored on the
+ * instance. A rename does not roll it again. The seed drives ambient
+ * motion. Hue and eye size are the visible parameters.
  */
 export interface BlockLook {
   seed: number;
@@ -14,13 +14,25 @@ export interface BlockLook {
   eye: number;
 }
 
-export interface LookStore {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
+/** One uploaded picture. `data` is base64, without a data: prefix. */
+export interface PersonaPicture {
+  renderer: "image" | "sprite";
+  mime: string;
+  data: string;
+  cols?: number;
+  rows?: number;
 }
 
+export interface PersonaFace {
+  appearance: BlockLook;
+  avatar: PersonaPicture | null;
+}
+
+export const AVATAR_BYTE_LIMIT = 512 * 1024;
+export const AVATAR_MIMES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+
 const listeners = new Set<() => void>();
-const memory = new Map<string, BlockLook>();
+const memory = new Map<string, PersonaFace>();
 
 export function subscribeLooks(listener: () => void): () => void {
   listeners.add(listener);
@@ -31,8 +43,8 @@ function publish() {
   for (const listener of listeners) listener();
 }
 
-export function lookKey(workspace: string, personaId: string): string {
-  return `persona.look:${workspace}\u0000${personaId}`;
+export function faceKey(workspace: string, personaId: string): string {
+  return `${workspace}\u0000${personaId}`;
 }
 
 export function rollLook(rng: () => number = Math.random): BlockLook {
@@ -52,88 +64,50 @@ export function parseLook(value: unknown): BlockLook | null {
   const hue = typeof row.hue === "number" ? row.hue : Number(row.hue);
   const eye = typeof row.eye === "number" ? row.eye : Number(row.eye);
   if (!Number.isFinite(seed) || !Number.isFinite(hue) || !Number.isFinite(eye)) return null;
-  return {
-    seed: Math.floor(seed) || 1,
-    hue: ((Math.floor(hue) % 360) + 360) % 360,
-    eye: Math.min(1.6, Math.max(0.7, eye)),
-  };
+  const hueN = ((Math.floor(hue) % 360) + 360) % 360;
+  const eyeN = Math.min(1.6, Math.max(0.7, eye));
+  return { seed: Math.floor(seed) || 1, hue: hueN, eye: eyeN };
 }
 
-export function readLook(store: LookStore | null | undefined, workspace: string, personaId: string): BlockLook | null {
-  if (!store || !personaId) return null;
-  try {
-    const raw = store.getItem(lookKey(workspace, personaId));
-    if (!raw) return null;
-    return parseLook(JSON.parse(raw));
-  } catch {
-    return null;
+export function parsePicture(value: unknown): PersonaPicture | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as { renderer?: unknown; mime?: unknown; data?: unknown; cols?: unknown; rows?: unknown };
+  if (row.renderer !== "image" && row.renderer !== "sprite") return null;
+  if (typeof row.mime !== "string" || !AVATAR_MIMES.includes(row.mime as (typeof AVATAR_MIMES)[number])) return null;
+  if (typeof row.data !== "string" || !row.data) return null;
+  const picture: PersonaPicture = { renderer: row.renderer, mime: row.mime, data: row.data };
+  if (row.renderer === "sprite") {
+    const cols = Number(row.cols);
+    const rows = Number(row.rows);
+    if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || cols > 12 || rows < 1 || rows > 12) return null;
+    picture.cols = cols;
+    picture.rows = rows;
   }
+  return picture;
 }
 
-export function writeLook(store: LookStore | null | undefined, workspace: string, personaId: string, look: BlockLook): void {
+export function pictureSrc(picture: PersonaPicture): string {
+  return `data:${picture.mime};base64,${picture.data}`;
+}
+
+/** Remember a face for this session. The instance store is the record. */
+export function rememberFace(workspace: string, personaId: string, face: PersonaFace): void {
   if (!personaId) return;
-  memory.set(lookKey(workspace, personaId), look);
-  if (store) {
-    try {
-      store.setItem(lookKey(workspace, personaId), JSON.stringify(look));
-    } catch {
-      /* The in-memory copy still paints this session. */
-    }
-  }
+  memory.set(faceKey(workspace, personaId), face);
   publish();
 }
 
-export function browserLookStore(): LookStore | null {
-  try {
-    if (typeof localStorage === "undefined") return null;
-    return localStorage;
-  } catch {
-    return null;
-  }
+export function currentFace(workspace: string, personaId: string): PersonaFace | null {
+  return memory.get(faceKey(workspace, personaId)) ?? null;
 }
 
-/** Return the saved look, or roll one and save it. A later call with the same id returns the same look. */
-export function ensureLook(
-  workspace: string,
-  personaId: string,
-  store: LookStore | null | undefined = browserLookStore(),
-  rng?: () => number,
-): BlockLook {
-  const key = lookKey(workspace, personaId);
-  const cached = memory.get(key);
-  if (cached) return cached;
-  const saved = readLook(store, workspace, personaId);
-  if (saved) {
-    memory.set(key, saved);
-    return saved;
-  }
-  const look = rollLook(rng);
-  writeLook(store, workspace, personaId, look);
-  return look;
-}
-
-export function rerollLook(
-  workspace: string,
-  personaId: string,
-  store: LookStore | null | undefined = browserLookStore(),
-  rng?: () => number,
-): BlockLook {
-  const look = rollLook(rng);
-  writeLook(store, workspace, personaId, look);
-  return look;
-}
-
-/** A server copy wins when the relay kept the field. Otherwise the local look stays. */
-export function adoptServerLook(
-  workspace: string,
-  personaId: string,
-  value: unknown,
-  store: LookStore | null | undefined = browserLookStore(),
-): BlockLook | null {
-  const parsed = parseLook(value);
-  if (!parsed) return readLook(store, workspace, personaId);
-  writeLook(store, workspace, personaId, parsed);
-  return parsed;
+/** Take a server row. A missing look does not invent a stored one. */
+export function noteServerFace(workspace: string, personaId: string, appearance: unknown, avatar: unknown): PersonaFace | null {
+  const look = parseLook(appearance);
+  if (!look) return null;
+  const face = { appearance: look, avatar: parsePicture(avatar) };
+  rememberFace(workspace, personaId, face);
+  return face;
 }
 
 export function blocksManifest(look?: BlockLook): AnimationManifest {
@@ -144,8 +118,69 @@ export function blocksManifest(look?: BlockLook): AnimationManifest {
   };
 }
 
+export function manifestFor(face: PersonaFace | null, fallback?: BlockLook): AnimationManifest {
+  const look = face?.appearance || fallback;
+  if (face?.avatar?.renderer === "image") {
+    return {
+      type: ANIMATION_MANIFEST_TYPE,
+      renderer: "image",
+      image: { src: pictureSrc(face.avatar) },
+      blocks: look,
+    };
+  }
+  if (face?.avatar?.renderer === "sprite" && face.avatar.cols && face.avatar.rows) {
+    return {
+      type: ANIMATION_MANIFEST_TYPE,
+      renderer: "sprite",
+      sprite: { src: pictureSrc(face.avatar), cols: face.avatar.cols, rows: face.avatar.rows },
+      blocks: look,
+    };
+  }
+  return blocksManifest(look);
+}
+
 /** This build draws blocks unless the manifest names a sprite sheet or a still image. */
 export function drawnRenderer(manifest: AnimationManifest | undefined): AnimationRenderer {
   if (manifest?.renderer === "sprite" || manifest?.renderer === "image") return manifest.renderer;
   return "blocks";
+}
+
+function magicOk(mime: string, bytes: Uint8Array): boolean {
+  if (bytes.length < 12) return false;
+  if (mime === "image/png") return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  if (mime === "image/jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (mime === "image/gif") return bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46;
+  if (mime === "image/webp") {
+    return bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+  }
+  return false;
+}
+
+export function pictureFromBytes(
+  bytes: Uint8Array,
+  mime: string,
+  kind: "image" | "sprite",
+  cols = 1,
+  rows = 1,
+): PersonaPicture {
+  if (!AVATAR_MIMES.includes(mime as (typeof AVATAR_MIMES)[number]) || !magicOk(mime, bytes)) {
+    throw new Error("Use a PNG, JPEG, WebP, or GIF file.");
+  }
+  if (bytes.byteLength > AVATAR_BYTE_LIMIT) {
+    throw new Error("The file is too large. The limit is 512 KB.");
+  }
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  const picture: PersonaPicture = { renderer: kind, mime, data: btoa(binary) };
+  if (kind === "sprite") {
+    if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || cols > 12 || rows < 1 || rows > 12) {
+      throw new Error("Set the columns and the rows.");
+    }
+    picture.cols = cols;
+    picture.rows = rows;
+  }
+  return picture;
 }

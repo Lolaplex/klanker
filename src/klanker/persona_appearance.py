@@ -1,25 +1,268 @@
-"""Let a persona manifest keep a chosen look.
+"""Persona look and picture, stored on the instance.
 
-agents-relay writes only a fixed field set. ``appearance`` is the saved
-look (seed, hue, eye). Widening the set here makes ``create_persona``
-keep the object in ``persona.json``. ``list_personas`` already returns
-the whole file, so a relay that learned the field sends it back.
+The relay keeps the persona manifest. It does not learn ``appearance``
+or ``avatar``. Those live on the workspace store as one ``persona:face``
+value, on the entity ``persona:<id>``. The same value syncs with the
+workspace, so another instance sees it. A rename writes the manifest
+name and leaves this value in place.
 
-A relay that has not been widened drops the field. The shell keeps a
-local copy keyed by persona id, so a rename still does not change the look.
+``install_persona_face`` wraps the persona list and update the shell
+already calls. The relay field set is not changed.
 """
 
 from __future__ import annotations
 
+import base64
+import json
+from typing import Any
 
-def allow_persona_appearance() -> bool:
-    """Return true when the running relay will store ``appearance``."""
-    try:
-        from agents_relay import workspaces as ws
-    except Exception:  # noqa: BLE001
-        return False
-    fields = set(ws.WS_PERSONA_FIELDS)
-    if "appearance" in fields:
+FACE_ATTR = "persona:face"
+AVATAR_BYTE_LIMIT = 512 * 1024
+AVATAR_MIMES = ("image/png", "image/jpeg", "image/webp", "image/gif")
+
+_installed = False
+_orig_list = None
+_orig_create = None
+_orig_post = None
+
+
+class FaceError(ValueError):
+    """The picture or the look cannot be stored."""
+
+
+def install_persona_face() -> bool:
+    """Wrap persona read and update. Safe to call more than once."""
+    global _installed, _orig_list, _orig_create, _orig_post
+    if _installed:
         return True
-    ws.WS_PERSONA_FIELDS = frozenset(fields | {"appearance"})
-    return "appearance" in ws.WS_PERSONA_FIELDS
+    import agents_relay.http_adapter as http
+    import agents_relay.workspaces as ws
+
+    _orig_list = ws.list_personas
+    _orig_create = ws.create_persona
+    _orig_post = http.TurnHandler._handle_persona_post
+
+    def list_personas(workspace):
+        rows = _orig_list(workspace)
+        return [attach_face(workspace, row) for row in rows]
+
+    def create_persona(workspace, persona_id, body=None):
+        raw = dict(body) if isinstance(body, dict) else {}
+        has_look = "appearance" in raw
+        has_picture = "avatar" in raw
+        look = raw.pop("appearance", None)
+        picture = raw.pop("avatar", None)
+        patch = None
+        if has_look or has_picture:
+            patch = checked_patch(
+                workspace, persona_id, look, picture, has_look, has_picture)
+        row = _orig_create(workspace, persona_id, raw)
+        if patch is not None:
+            write_face(workspace, persona_id, patch)
+        if isinstance(row, dict):
+            return attach_face(workspace, row)
+        return row
+
+    def handle_post(self, parts, query_params):
+        try:
+            return _orig_post(self, parts, query_params)
+        except FaceError as exc:
+            self.send_error(400, str(exc))
+            return None
+
+    ws.list_personas = list_personas
+    ws.create_persona = create_persona
+    http.TurnHandler._handle_persona_post = handle_post
+    _installed = True
+    return True
+
+
+def uninstall_persona_face() -> None:
+    """Restore the relay functions. Tests use this."""
+    global _installed, _orig_list, _orig_create, _orig_post
+    if not _installed:
+        return
+    import agents_relay.http_adapter as http
+    import agents_relay.workspaces as ws
+
+    ws.list_personas = _orig_list
+    ws.create_persona = _orig_create
+    http.TurnHandler._handle_persona_post = _orig_post
+    _installed = False
+
+
+def attach_face(workspace, row: dict) -> dict:
+    """Copy ``row`` and add the stored look and picture, when present."""
+    out = dict(row)
+    face = read_face(workspace, str(out.get("id") or ""))
+    look = face.get("appearance")
+    picture = face.get("avatar")
+    if isinstance(look, dict):
+        out["appearance"] = look
+    if isinstance(picture, dict):
+        out["avatar"] = picture
+    return out
+
+
+def read_face(workspace, persona_id: str) -> dict:
+    conn = _open(workspace, create=False)
+    if conn is None or not persona_id:
+        return {}
+    try:
+        from agents_store.store import Store
+
+        raw = Store(conn, "face").view(f"persona:{persona_id}").get(FACE_ATTR)
+    finally:
+        conn.close()
+    if not isinstance(raw, str) or not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_face(workspace, persona_id: str, face: dict | None) -> None:
+    conn = _open(workspace, create=True)
+    if conn is None:
+        raise FaceError("The persona store is not available.")
+    try:
+        from agents_store.contracts import Change
+        from agents_store.store import Store
+
+        store = Store(conn, "face")
+        eid = f"persona:{persona_id}"
+        if not _entity_exists(conn, eid):
+            minted = store.transact(
+                [Change(e=None, a="persona:id", v=persona_id)],
+                wrapper="store",
+                entity=eid,
+                note="persona face",
+            )
+            if minted.refusals:
+                raise FaceError("The persona store did not accept the record.")
+        current = store.view(eid).get(FACE_ATTR)
+        if not face:
+            if isinstance(current, str) and current:
+                cleared = store.transact(
+                    [Change(e=eid, a=FACE_ATTR, v=current, added=False)],
+                    wrapper="store",
+                    note="clear persona face",
+                )
+                if cleared.refusals:
+                    raise FaceError("The persona store did not clear the record.")
+            return
+        payload = json.dumps(face, sort_keys=True, separators=(",", ":"))
+        if payload == current:
+            return
+        saved = store.transact(
+            [Change(e=eid, a=FACE_ATTR, v=payload)],
+            wrapper="store",
+            note="persona face",
+        )
+        if saved.refusals:
+            raise FaceError("The persona store did not accept the record.")
+    finally:
+        conn.close()
+
+
+def checked_patch(workspace, persona_id, look, picture, has_look: bool, has_picture: bool) -> dict | None:
+    """Merge a write onto the stored face. ``None`` clears the record."""
+    current = read_face(workspace, persona_id)
+    if has_look:
+        appearance = _check_look(look)
+    else:
+        appearance = current.get("appearance") if isinstance(current.get("appearance"), dict) else None
+    if has_picture:
+        avatar = None if picture is None else _check_picture(picture)
+    else:
+        avatar = current.get("avatar") if isinstance(current.get("avatar"), dict) else None
+    if not appearance and not avatar:
+        return None
+    return {"appearance": appearance, "avatar": avatar}
+
+
+def _check_look(value: Any) -> dict:
+    if not isinstance(value, dict):
+        raise FaceError("The look is not valid.")
+    try:
+        seed = int(value.get("seed"))
+        hue = int(value.get("hue"))
+        eye = float(value.get("eye"))
+    except (TypeError, ValueError) as exc:
+        raise FaceError("The look is not valid.") from exc
+    if seed == 0 or hue < 0 or hue > 359 or eye < 0.7 or eye > 1.6:
+        raise FaceError("The look is not valid.")
+    return {"seed": seed, "hue": hue, "eye": eye}
+
+
+def _check_picture(value: Any) -> dict:
+    if not isinstance(value, dict):
+        raise FaceError("The picture is not valid.")
+    renderer = value.get("renderer")
+    mime = str(value.get("mime") or "")
+    data = value.get("data")
+    if renderer not in ("image", "sprite"):
+        raise FaceError("The picture is not valid.")
+    if mime not in AVATAR_MIMES:
+        raise FaceError("Use a PNG, JPEG, WebP, or GIF file.")
+    if not isinstance(data, str) or not data:
+        raise FaceError("The picture is not valid.")
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (ValueError, TypeError) as exc:
+        raise FaceError("The picture is not valid.") from exc
+    if len(raw) > AVATAR_BYTE_LIMIT:
+        raise FaceError("The file is too large. The limit is 512 KB.")
+    if not _magic_matches(mime, raw):
+        raise FaceError("Use a PNG, JPEG, WebP, or GIF file.")
+    out = {"renderer": renderer, "mime": mime, "data": data}
+    if renderer == "sprite":
+        try:
+            cols = int(value.get("cols"))
+            rows = int(value.get("rows"))
+        except (TypeError, ValueError) as exc:
+            raise FaceError("Set the columns and the rows.") from exc
+        if cols < 1 or cols > 12 or rows < 1 or rows > 12:
+            raise FaceError("Set the columns and the rows.")
+        out["cols"] = cols
+        out["rows"] = rows
+    return out
+
+
+def _magic_matches(mime: str, raw: bytes) -> bool:
+    if len(raw) < 12:
+        return False
+    if mime == "image/png":
+        return raw.startswith(b"\x89PNG\r\n\x1a\n")
+    if mime == "image/jpeg":
+        return raw.startswith(b"\xff\xd8\xff")
+    if mime == "image/gif":
+        return raw.startswith((b"GIF87a", b"GIF89a"))
+    if mime == "image/webp":
+        return raw.startswith(b"RIFF") and raw[8:12] == b"WEBP"
+    return False
+
+
+def _open(workspace, create: bool):
+    path = getattr(workspace, "store_db", None)
+    if path is None:
+        return None
+    from pathlib import Path
+
+    file = Path(path)
+    if not create and not file.is_file():
+        return None
+    from agents_store.db import connect
+
+    from .store_domains import ensure_domains
+
+    conn = connect(file)
+    ensure_domains(conn)
+    return conn
+
+
+def _entity_exists(conn, eid: str) -> bool:
+    row = conn.execute("SELECT 1 FROM entity WHERE id = ? LIMIT 1", (eid,)).fetchone()
+    return row is not None

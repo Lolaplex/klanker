@@ -17,6 +17,9 @@ MIGRATE_ATTRS = {
     "persona:id": ("text", "one"),
     "persona:name": ("text", "one"),
     "persona:json": ("text", "one"),
+    # Chosen look and uploaded picture. The relay manifest does not
+    # carry these. One text value so a peer receives them together.
+    "persona:face": ("text", "one"),
     "cfg:key": ("text", "one"),
     "cfg:value": ("text", "one"),
     "cfg:key_env": ("text", "one"),

@@ -12,7 +12,7 @@ import {
   targetFromFacts,
   type ActivityFacts,
 } from "./machine.ts";
-import { blocksManifest, ensureLook, parseLook, rerollLook, rollLook, type LookStore } from "./appearance.ts";
+import { blocksManifest, currentFace, parseLook, rememberFace, rollLook } from "./appearance.ts";
 import { ACTIVITY_STATES, type ActivityState } from "./types.ts";
 import { sessionAwaitsUser } from "./wait.ts";
 
@@ -220,13 +220,6 @@ describe("link and labels", () => {
 
 describe("persona variation and the manifest seam", () => {
   it("keeps a chosen look when the name changes, and changes it on a re-roll", () => {
-    const saved = new Map<string, string>();
-    const store: LookStore = {
-      getItem: (key) => saved.get(key) ?? null,
-      setItem: (key, value) => {
-        saved.set(key, value);
-      },
-    };
     let n = 0;
     const rng = () => {
       n += 1;
@@ -235,12 +228,15 @@ describe("persona variation and the manifest seam", () => {
     const first = rollLook(rng);
     const again = parseLook(JSON.parse(JSON.stringify(first)));
     assert.deepEqual(again, first);
-    const kept = ensureLook("alpha", "default", store, rng);
-    const renamed = ensureLook("alpha", "default", store, rng);
-    assert.deepEqual(renamed, kept);
-    const next = rerollLook("alpha", "default", store, rng);
-    assert.notEqual(next.hue, kept.hue);
-    assert.notEqual(next.seed, kept.seed);
+    rememberFace("alpha", "default", { appearance: first, avatar: null });
+    const kept = currentFace("alpha", "default");
+    rememberFace("alpha", "renamed-only", { appearance: first, avatar: null });
+    assert.deepEqual(currentFace("alpha", "default")?.appearance, kept?.appearance);
+    const next = rollLook(rng);
+    assert.notEqual(next.hue, first.hue);
+    assert.notEqual(next.seed, first.seed);
+    rememberFace("alpha", "default", { appearance: next, avatar: null });
+    assert.equal(currentFace("alpha", "default")?.appearance.hue, next.hue);
   });
 
   it("names the blocks manifest", () => {

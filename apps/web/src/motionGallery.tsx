@@ -6,6 +6,7 @@ import { PersonaAvatar } from "./components/PersonaAvatar.tsx";
 import type { BlockLook } from "./activity/appearance.ts";
 
 const LOOK: BlockLook = { seed: 11, hue: 210, eye: 1.05 };
+const STILL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 /** Dev-only stills. Open `#motion` while `pnpm dev` is running. */
 export function MotionGallery() {
@@ -23,9 +24,26 @@ export function MotionGallery() {
       <div className="flex flex-wrap gap-4 mb-8">
         {ACTIVITY_STATES.map((state) => (
           <div key={state} className="flex flex-col items-center gap-1 text-[10px] text-ink-secondary">
-            <PersonaAvatar state={state} look={LOOK} size={48} animate={false} />
+            <PersonaAvatar state={state} look={LOOK} size={48} animate={false} quiet={state === "idle" ? true : undefined} />
             <span>{state}</span>
           </div>
+        ))}
+      </div>
+      <div className="flex items-end gap-4 mb-8">
+        {[14, 16, 28, 48, 96].map((size) => (
+          <PersonaAvatar key={size} state="error" look={LOOK} size={size} animate={false} />
+        ))}
+      </div>
+      <div className="flex items-end gap-4 mb-8">
+        {([14, 16, 64] as const).map((size) => (
+          <PersonaAvatar
+            key={size}
+            state={size === 14 ? "thinking" : size === 16 ? "waiting-for-user" : "error"}
+            look={LOOK}
+            size={size}
+            animate={false}
+            manifest={{ type: "persona-animation/v1", renderer: "image", image: { src: STILL } }}
+          />
         ))}
       </div>
       <KlankerIntro size={280} at={7.2} />

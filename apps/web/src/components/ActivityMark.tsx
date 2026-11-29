@@ -1,16 +1,18 @@
 import React from "react";
 import type { OverlayMark } from "../activity/mood.ts";
 
-/** Small vector mark drawn beside the block. Glyph fonts are not used. */
-export const ActivityMark: React.FC<{ mark: OverlayMark; size?: number }> = ({ mark, size = 14 }) => {
+/** Small vector mark in the upper-right of the avatar box. Glyph fonts are not used. */
+export const ActivityMark: React.FC<{ mark: OverlayMark; size?: number; inset?: number }> = ({ mark, size = 14, inset = 1 }) => {
   if (mark === "none") return null;
   const common = {
     width: size,
     height: size,
     viewBox: "0 0 16 16",
     "data-overlay": mark,
+    "data-mark-size": size,
     "aria-hidden": true as const,
-    className: "shrink-0",
+    className: "pointer-events-none absolute",
+    style: { top: inset, right: inset },
   };
   if (mark === "sleep") {
     return (

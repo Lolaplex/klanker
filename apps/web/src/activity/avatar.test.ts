@@ -5,7 +5,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ACTIVITY_STATES, type ActivityState } from "./types.ts";
 import { activityLabel } from "./copy.ts";
-import { blocksManifest, type BlockLook } from "./appearance.ts";
+import { AVATAR_BYTE_LIMIT, blocksManifest, pictureFromBytes, type BlockLook } from "./appearance.ts";
 import { visualFor } from "./mood.ts";
 import { PersonaAvatar } from "../components/PersonaAvatar.tsx";
 import { ActivityDot } from "../components/ActivityDot.tsx";
@@ -87,6 +87,41 @@ describe("block avatar", () => {
     const html = markup("idle", LOOK, { quiet: true });
     assert.ok(html.includes('data-mood="sleeping"'));
     assert.ok(html.includes('data-overlay="sleep"'));
+  });
+
+  it("keeps every mark inside the square", () => {
+    for (const size of [12, 14, 16, 28, 64]) {
+      const html = markup("thinking", LOOK, { size, quiet: false });
+      const open = html.slice(0, html.indexOf(">"));
+      assert.ok(open.includes('data-avatar-box="true"'), String(size));
+      assert.match(open, new RegExp(`width:${size}px`), String(size));
+      assert.match(open, new RegExp(`height:${size}px`), String(size));
+      assert.ok(open.includes("overflow-hidden"), String(size));
+      const box = html.indexOf('data-avatar-box="true"');
+      const mark = html.indexOf('data-overlay="dots"');
+      const close = html.lastIndexOf("</span>");
+      assert.ok(box >= 0 && mark > box && mark < close, String(size));
+      const markSize = Number(html.match(/data-mark-size="(\d+)"/)?.[1]);
+      const inset = Number(html.match(/style="top:(\d+)px;right:(\d+)px"/)?.[1]);
+      assert.ok(markSize > 0 && inset >= 0 && markSize + inset <= size, `${size} mark ${markSize} inset ${inset}`);
+      assert.ok(html.includes('class="pointer-events-none absolute"'), String(size));
+    }
+    const dot = renderToStaticMarkup(React.createElement(ActivityDot, { state: "thinking" }));
+    assert.equal(dot.includes("data-overlay"), false);
+    assert.ok(dot.includes("h-1.5"));
+    assert.ok(dot.includes("w-1.5"));
+  });
+
+  it("rejects a file that is not a small image", () => {
+    const png = Uint8Array.from(atob(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    ), (c) => c.charCodeAt(0));
+    const picture = pictureFromBytes(png, "image/png", "image");
+    assert.equal(picture.renderer, "image");
+    assert.throws(() => pictureFromBytes(png, "text/plain", "image"), /PNG, JPEG, WebP, or GIF/);
+    const huge = new Uint8Array(AVATAR_BYTE_LIMIT + 1);
+    huge.set(png);
+    assert.throws(() => pictureFromBytes(huge, "image/png", "image"), /512 KB/);
   });
 
   it("plays surprise once for a wait, and shake for an error", () => {

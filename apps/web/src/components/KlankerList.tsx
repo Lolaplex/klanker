@@ -44,6 +44,8 @@ export interface PersonaRow {
   name?: string;
   role?: string;
   unread?: number;
+  appearance?: { seed: number; hue: number; eye: number };
+  avatar?: { renderer: "image" | "sprite"; mime: string; data: string; cols?: number; rows?: number } | null;
 }
 
 export interface SessionFocusTarget {

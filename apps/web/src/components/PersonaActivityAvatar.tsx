@@ -1,7 +1,7 @@
 import React, { useSyncExternalStore } from "react";
 import { activityKey } from "../activity/registry.ts";
 import { sessionAwaitsUser } from "../activity/wait.ts";
-import { blocksManifest, ensureLook, subscribeLooks } from "../activity/appearance.ts";
+import { currentFace, manifestFor, subscribeLooks } from "../activity/appearance.ts";
 import { useActivityEnv } from "../activity/context.tsx";
 import { useActivity } from "../hooks/useActivity.ts";
 import { busyKey } from "../chatBuckets.ts";
@@ -34,25 +34,28 @@ function useBound(props: BoundProps) {
   });
 }
 
-function useLook(workspace: string, personaId: string) {
+const QUIET_LOOK = { seed: 1, hue: 0, eye: 1 };
+
+function useFace(workspace: string, personaId: string) {
   return useSyncExternalStore(
     subscribeLooks,
-    () => ensureLook(workspace, personaId),
-    () => ensureLook(workspace, personaId),
+    () => currentFace(workspace, personaId),
+    () => currentFace(workspace, personaId),
   );
 }
 
 /** Block for one persona session. Several of these share one machine. */
 export const PersonaActivityAvatar: React.FC<BoundProps & Pick<PersonaAvatarProps, "size" | "slot">> = (props) => {
   const snap = useBound(props);
-  const look = useLook(props.workspace, props.personaId);
+  const face = useFace(props.workspace, props.personaId);
+  const look = face?.appearance ?? QUIET_LOOK;
   return (
     <PersonaAvatar
       state={snap.shown}
       look={look}
       size={props.size}
       slot={props.slot}
-      manifest={blocksManifest(look)}
+      manifest={manifestFor(face, look)}
     />
   );
 };

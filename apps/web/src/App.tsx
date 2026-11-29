@@ -73,7 +73,7 @@ import { activityKey } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
 import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
 import { LaunchOverlay, shouldPlayLaunch } from "./components/KlankerIntro";
-import { rerollLook } from "./activity/appearance";
+import { currentFace, rememberFace, rollLook } from "./activity/appearance";
 import {
   applyPersonaName,
   browserSessionStore,
@@ -1526,6 +1526,16 @@ export function App() {
     needsFirstPersonaName(tree.personasOf(selWs)) &&
     !(isFirstPersonaSkipped(selWs, browserSessionStore()) || personaSkipNonce < 0)
   );
+  const rolledFace = useRef(new Set<string>());
+  useEffect(() => {
+    if (!showFirstPersonaCard || !activeInstance || !selWs || !firstPersonaRow || firstPersonaRow.appearance) return;
+    const key = `${selWs}\u0000${firstPersonaRow.id}`;
+    if (rolledFace.current.has(key) || currentFace(selWs, firstPersonaRow.id)) return;
+    rolledFace.current.add(key);
+    const appearance = rollLook();
+    rememberFace(selWs, firstPersonaRow.id, { appearance, avatar: null });
+    void api.saveFace(activeInstance, selWs, firstPersonaRow.id, { appearance }).catch(() => {});
+  }, [showFirstPersonaCard, activeInstance, selWs, firstPersonaRow]);
   const activityLink = linkFromStatus(herdStatus);
   const openBusy = openChat ? busyForChat(turnBusy, openChat.id) : null;
   const openSession = openBusy?.session || openChat?.session || "";
@@ -1691,6 +1701,7 @@ export function App() {
             if (!inst0 || !id?.trim()) return;
             void api
               .createPersona(inst0, ws, id.trim())
+              .then(() => api.saveFace(inst0, ws, id.trim(), { appearance: rollLook() }))
               .then(() => api.listPersonas(inst0, ws))
               .then((rows) => tree.setTreePersonas((prev) => ({ ...prev, [ws]: rows })))
               .catch((e) => setWsNote(`persona: ${e instanceof Error ? e.message : e}`));
@@ -1796,7 +1807,6 @@ export function App() {
                         workspaceId={selWs}
                         personaId={firstPersonaRow.id}
                         mark={firstMark}
-                        onReroll={() => rerollLook(selWs, firstPersonaRow.id)}
                         onNamed={onFirstPersonaNamed}
                         onSkip={() => {
                           markFirstPersonaSkipped(selWs, browserSessionStore());
@@ -1893,7 +1903,6 @@ export function App() {
                           workspaceId={selWs}
                           personaId={firstPersonaRow.id}
                         mark={firstMark}
-                        onReroll={() => rerollLook(selWs, firstPersonaRow.id)}
                         onNamed={onFirstPersonaNamed}
                           onSkip={() => {
                             markFirstPersonaSkipped(selWs, browserSessionStore());

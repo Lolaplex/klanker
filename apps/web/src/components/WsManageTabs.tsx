@@ -3,7 +3,7 @@ import { Select } from "./ui/Select";
 import { Pause, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { JobRow, KlankerInstance, RoutineRow } from "../types/klanker";
 import { api } from "../services/api";
-import { ensureLook } from "../activity/appearance";
+import { rollLook } from "../activity/appearance";
 import { dialogs } from "../services/dialogs";
 import { TracesPanel } from "./TracesPanel";
 import { inputClass } from "./ui/inputClass";
@@ -361,8 +361,8 @@ export const WsJobsTracesTab: React.FC<{
                 if (!id) return;
                 void api
                   .createPersona(instance, workspace, id)
+                  .then(() => api.saveFace(instance, workspace, id, { appearance: rollLook() }))
                   .then(() => {
-                    ensureLook(workspace, id);
                     setNewPersona("");
                     setJobPersona(id);
                     return api.listPersonas(instance, workspace).then(setPersonas);

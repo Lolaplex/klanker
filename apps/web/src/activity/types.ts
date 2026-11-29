@@ -25,8 +25,7 @@ export type LinkKind = "unknown" | "connecting" | "online" | "offline" | "incomp
 
 export const ANIMATION_MANIFEST_TYPE = "persona-animation/v1" as const;
 
-/** `blocks` is the renderer this build draws. `sprite` and `image` are the
- *  seam for a later sheet or a single still picture. */
+/** `blocks` is the generated renderer. `sprite` and `image` are an uploaded picture. */
 export type AnimationRenderer = "blocks" | "sprite" | "image";
 
 export interface AnimationManifest {
@@ -37,9 +36,8 @@ export interface AnimationManifest {
     hue: number;
     eye: number;
   };
-  /** Unused in this build. A later card reads a sheet from here. */
+  /** Uploaded sheet. The first cell fills the box. The mark shows the state. */
   sprite?: { src: string; cols: number; rows: number };
-  /** Unused in this build. A later card reads one still image from here.
-   *  State then shows as the overlay mark plus a small motion. */
+  /** Uploaded still image. The mark and a small motion show the state. */
   image?: { src: string };
 }

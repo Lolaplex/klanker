@@ -70,11 +70,17 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
   }, [state, visual.action, visual.mood, animate]);
 
   const motion = plateMotion(state, visual.mood === "sleeping");
+  const markSize = Math.min(Math.max(Math.round(size * 0.42), 4), Math.max(1, size - 2));
+  const markInset = Math.max(0, Math.min(1, size - markSize - 1));
+  const motionClass =
+    animate && motion === "bob" ? "motion-bob" : animate && motion === "shake" ? "motion-shake" : "";
+  const picture = draw === "image" ? manifest?.image?.src : draw === "sprite" ? manifest?.sprite?.src : "";
 
   return (
     <span
       data-state={state}
       data-avatar-slot={slot}
+      data-avatar-box="true"
       data-renderer={manifest?.renderer ?? "blocks"}
       data-draw={draw}
       data-manifest-type={manifest?.type ?? ANIMATION_MANIFEST_TYPE}
@@ -83,8 +89,8 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
       data-hue={look.hue}
       data-seed={look.seed}
       data-motion={animate ? motion : "still"}
-      className="inline-flex items-end gap-0.5 shrink-0"
-      style={{ color: ink }}
+      className="relative inline-block shrink-0 overflow-hidden rounded-md"
+      style={{ width: size, height: size, color: ink }}
     >
       {draw === "blocks" ? (
         <Klanker
@@ -97,18 +103,37 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
           entryActions={false}
           title={text}
         />
+      ) : picture ? (
+        <span
+          role="img"
+          aria-label={text}
+          data-plate={draw}
+          className={`block h-full w-full bg-current ${motion === "dim" ? "opacity-40" : ""} ${motionClass}`}
+          style={
+            draw === "sprite"
+              ? {
+                  backgroundImage: `url("${picture}")`,
+                  backgroundSize: `${(manifest?.sprite?.cols || 1) * 100}% ${(manifest?.sprite?.rows || 1) * 100}%`,
+                  backgroundPosition: "0 0",
+                  backgroundRepeat: "no-repeat",
+                }
+              : {
+                  backgroundImage: `url("${picture}")`,
+                  backgroundSize: "cover",
+                  backgroundPosition: "center",
+                  backgroundRepeat: "no-repeat",
+                }
+          }
+        />
       ) : (
         <span
           role="img"
           aria-label={text}
           data-plate={draw}
-          className={`inline-block rounded-md bg-current ${motion === "dim" ? "opacity-40" : ""} ${
-            animate && motion === "bob" ? "motion-bob" : ""
-          } ${animate && motion === "shake" ? "motion-shake" : ""}`}
-          style={{ width: size, height: size }}
+          className={`block h-full w-full bg-current ${motion === "dim" ? "opacity-40" : ""} ${motionClass}`}
         />
       )}
-      <ActivityMark mark={visual.mark} size={Math.max(10, Math.round(size * 0.38))} />
+      <ActivityMark mark={visual.mark} size={markSize} inset={markInset} />
     </span>
   );
 });

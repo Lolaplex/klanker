@@ -1,11 +1,12 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import type { KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
-import { adoptServerLook, ensureLook, rerollLook, subscribeLooks } from "../activity/appearance";
+import { currentFace, manifestFor, noteServerFace, subscribeLooks, type BlockLook } from "../activity/appearance";
+import { PersonaFaceControls } from "./PersonaFaceControls";
 import { inputClass, labelClass } from "./ui/inputClass";
 import { Dialog } from "./ui/Dialog";
 import { Switch } from "./ui/Switch";
-import { Klanker } from "./Klanker";
+import { PersonaAvatar } from "./PersonaAvatar";
 
 
 interface Props {
@@ -31,11 +32,12 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
   const [notes, setNotes] = useState("");
   const [acceptsMessages, setAcceptsMessages] = useState(true);
   const [allowPeers, setAllowPeers] = useState(true);
-  const look = useSyncExternalStore(
+  const face = useSyncExternalStore(
     subscribeLooks,
-    () => ensureLook(workspace, persona),
-    () => ensureLook(workspace, persona),
+    () => currentFace(workspace, persona),
+    () => currentFace(workspace, persona),
   );
+  const look: BlockLook = face?.appearance ?? { seed: 1, hue: 0, eye: 1 };
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -52,7 +54,7 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
           setNotes(row.notes || "");
           if (row.accepts_messages !== undefined) setAcceptsMessages(row.accepts_messages);
           if (row.allow_peers !== undefined) setAllowPeers(row.allow_peers);
-          if (row.appearance) adoptServerLook(workspace, persona, row.appearance);
+          if (row.appearance) noteServerFace(workspace, persona, row.appearance, row.avatar);
         }
         setLoaded(true);
       })
@@ -71,7 +73,7 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
         notes: notes.trim(),
         accepts_messages: acceptsMessages,
         allow_peers: allowPeers,
-        appearance: look,
+        ...(face ? { appearance: face.appearance, avatar: face.avatar } : {}),
       });
       onSaved();
       onClose();
@@ -95,17 +97,9 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
               aria-label="persona name"
             />
           </label>
-          <div className="flex items-center gap-3">
-            <span style={{ color: `hsl(${look.hue} 12% 92%)` }}>
-              <Klanker size={28} mood="idle" seed={look.seed} eye={look.eye} animate={false} title="The persona is idle." />
-            </span>
-            <button
-              type="button"
-              className="inline-flex h-8 items-center rounded-md border border-strong bg-transparent px-2 text-[11px] text-ink-secondary"
-              onClick={() => rerollLook(workspace, persona)}
-            >
-              Try another look.
-            </button>
+          <div className="flex items-start gap-3">
+            <PersonaAvatar state="idle" look={look} size={40} manifest={manifestFor(face, look)} animate={false} />
+            <PersonaFaceControls instance={instance} workspace={workspace} personaId={persona} disabled={busy || !loaded} />
           </div>
           <p className="text-[10px] leading-relaxed text-ink-dim">The look stays when you rename this persona.</p>
           <label className="flex flex-col gap-1">

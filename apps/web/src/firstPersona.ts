@@ -16,7 +16,7 @@
  * State here is plain data. The card component only renders it.
  */
 
-import type { BlockLook } from "./activity/appearance.ts";
+import type { BlockLook, PersonaPicture } from "./activity/appearance.ts";
 
 export const FIRST_PERSONA_ID = "default";
 
@@ -39,8 +39,10 @@ export interface PersonaRecord {
   notes?: string;
   accepts_messages?: boolean;
   allow_peers?: boolean;
-  /** Chosen look. A relay that does not know this field omits it. */
+  /** Chosen look. The instance store keeps this. The relay does not. */
   appearance?: BlockLook;
+  /** Uploaded picture. Null on a reset. Omit to leave the stored picture. */
+  avatar?: PersonaPicture | null;
 }
 
 export interface FirstPersonaDraft {
@@ -57,6 +59,7 @@ export interface PersonaSaveFields {
   accepts_messages: boolean;
   allow_peers: boolean;
   appearance?: BlockLook;
+  avatar?: PersonaPicture | null;
 }
 
 export interface KeyValueStore {
@@ -151,6 +154,7 @@ export function personaSaveFields(
     accepts_messages: current.accepts_messages !== false,
     allow_peers: current.allow_peers !== false,
     ...(current.appearance ? { appearance: current.appearance } : {}),
+    ...(current.avatar !== undefined ? { avatar: current.avatar } : {}),
   };
 }
 
