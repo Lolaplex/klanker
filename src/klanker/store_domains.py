@@ -17,6 +17,10 @@ MIGRATE_ATTRS = {
     "persona:id": ("text", "one"),
     "persona:name": ("text", "one"),
     "persona:json": ("text", "one"),
+    # Chosen look and uploaded picture. The relay manifest does not
+    # carry these. The record lives on the host store; a mirror in the
+    # workspace store lets a peer receive the same text value.
+    "persona:face": ("text", "one"),
     # live persona projection (W15-03): canonical non-secret fields
     # synced between hosts; persona:deleted is the tombstone.
     "persona:role": ("text", "one"),
