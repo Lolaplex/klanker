@@ -1,5 +1,5 @@
 import React from "react";
-import { Menu, Minus, PanelRight, Search, Settings, Square, X } from "lucide-react";
+import { Menu, Minus, PanelRight, Search, Settings, Square, WifiOff, X } from "lucide-react";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 
 interface HeaderProps {
@@ -10,6 +10,11 @@ interface HeaderProps {
   personaLabel?: string;
   chatTitle?: string;
   status?: ProcessStatus | null;
+  /** Selected workspace's hub link dropped (klanker#188 W15-06) — same
+   *  /v1/workspaces/<ws>/hosts payload the sidebar badges read. */
+  hubOffline?: boolean;
+  /** Open the devices surface (Settings → Devices) — wired to the degraded
+   *  indicator's click. */
   onOpenDevices?: () => void;
   onOpenSettings: () => void;
   onOpenWorkspace: () => void;
@@ -32,20 +37,31 @@ function tauriWindow(): TauriWindow | null {
   return w.__TAURI__?.window?.getCurrentWindow?.() ?? null;
 }
 
-function statusMeta(status: ProcessStatus | null | undefined): { label: string; dot: string } {
-  if (status?.state === "incompatible") return { label: "incompatible relay", dot: "bg-red-500" };
-  if (status?.detail === "unauthorized") return { label: "auth", dot: "bg-red-500" };
+function statusLabel(status: ProcessStatus | null | undefined): string {
+  if (status?.state === "incompatible") return "incompatible relay";
+  if (status?.detail === "unauthorized") return "auth";
   switch (status?.state) {
     case "running":
     case "not_owned":
-      return { label: "online", dot: "bg-success animate-pulse" };
+      return "online";
     case "starting":
-      return { label: "starting", dot: "bg-accent animate-pulse" };
+      return "starting";
     case "port_busy":
-      return { label: "port busy", dot: "bg-ink-secondary" };
+      return "port busy";
     default:
-      return { label: status?.state === "lost" ? "lost" : "offline", dot: "bg-ink-dim" };
+      return status?.state === "lost" ? "lost" : "offline";
   }
+}
+
+/** Inverse of the retired green "online" pill (klanker#188 W15-06): the
+ *  link is healthy exactly when the pill would have glowed green. An
+ *  unknown status (first poll still in flight) counts as healthy — the
+ *  degraded indicator must never flash on boot. */
+export function linkDegraded(status: ProcessStatus | null | undefined): boolean {
+  if (!status) return false;
+  if (status.state === "incompatible") return true;
+  if (status.detail === "unauthorized") return true;
+  return status.state !== "running" && status.state !== "not_owned";
 }
 
 const iconBtn =
@@ -64,6 +80,7 @@ export const Header: React.FC<HeaderProps> = ({
   personaLabel,
   chatTitle,
   status,
+  hubOffline = false,
   onOpenDevices,
   onOpenSettings,
   onOpenWorkspace,
@@ -79,8 +96,15 @@ export const Header: React.FC<HeaderProps> = ({
   const run = (fn: (w: TauriWindow) => Promise<void>) => () => {
     if (win) void fn(win).catch(() => undefined);
   };
-  const pill = statusMeta(status);
+  const label = statusLabel(status);
   const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || "");
+  // Degraded-only sync indicator: renders nothing while the relay link and
+  // the workspace hub link are healthy (klanker#188 W15-06).
+  const relayDown = linkDegraded(status);
+  const degradedReasons: string[] = [];
+  if (relayDown) degradedReasons.push(status?.detail ? `${label}: ${status.detail}` : label);
+  if (hubOffline) degradedReasons.push("hub offline — synced members unreachable");
+  const degraded = Boolean(activeInstance) && degradedReasons.length > 0;
 
   return (
     <header
@@ -139,10 +163,15 @@ export const Header: React.FC<HeaderProps> = ({
             <Search className="h-3.5 w-3.5" />
             <kbd className="hidden lg:inline font-mono text-[10px] text-ink-dim">{isMac ? "⌘K" : "Ctrl K"}</kbd>
           </button>
-          {activeInstance && onOpenDevices && (
-            <button type="button" onClick={onOpenDevices} aria-label="Devices" title={status?.detail ? `${pill.label}: ${status.detail}` : `Devices · ${pill.label}`} className={iconBtn}>
-              <span className={`h-1.5 w-1.5 rounded-full ${pill.dot}`} />
-              <span className={status?.state === "incompatible" ? "max-w-40 truncate" : "hidden xl:inline"}>{pill.label}</span>
+          {degraded && (
+            <button
+              type="button"
+              onClick={onOpenDevices}
+              aria-label="Connection degraded"
+              title={`${degradedReasons.join(" · ")} — open Settings → Devices`}
+              className={`${iconBtn} text-ink-muted`}
+            >
+              <WifiOff className="h-3.5 w-3.5" />
             </button>
           )}
           <button

@@ -28,6 +28,7 @@ describe("Header topbar trim", () => {
     React.createElement(Header, {
       activeInstance: inst,
       selWs: "alpha",
+      status: { is_running: true, port: 8787, state: "running" },
       onOpenSettings: () => {},
       onOpenWorkspace: () => {},
       onOpenNav: () => {},
@@ -35,8 +36,9 @@ describe("Header topbar trim", () => {
     } as never)
   );
 
-  it("renders exactly Devices, Workspace, Settings", () => {
-    assert.ok(html.includes("Devices"), "devices pill missing");
+  it("renders Workspace and Settings but no permanent devices pill (klanker#188 W15-06)", () => {
+    assert.ok(!html.includes('aria-label="Devices"'), "permanent devices pill must be retired — devices live in settings now");
+    assert.ok(!html.includes('aria-label="Connection degraded"'), "degraded indicator must not render in the healthy state");
     assert.ok(html.includes("Workspace"), "workspace button missing");
     assert.ok(html.includes("Settings"), "settings button missing");
   });
