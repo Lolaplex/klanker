@@ -858,7 +858,44 @@ def _load_config(ws) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _onboarding_fail(h: Any, exc: Exception) -> None:
+    from .onboarding import OnboardingError
+
+    if not isinstance(exc, OnboardingError):
+        raise exc
+    msg = str(exc)
+    code = 404 if msg == "The workspace is not on this host." else 400
+    h.send_error(code, msg)
+
+
+def _onboarding_get(h: Any, q: dict[str, str]) -> None:
+    from .onboarding import OnboardingError, read_progress
+
+    try:
+        h._write_json(read_progress(workspace=q.get("workspace", ""), user=q.get("user", "")), 200)
+    except OnboardingError as exc:
+        _onboarding_fail(h, exc)
+
+
+def _onboarding_post(h: Any, q: dict[str, str], body: dict) -> None:
+    from .onboarding import OnboardingError, apply_progress
+
+    if not isinstance(body, dict):
+        h.send_error(400, "The action is not valid.")
+        return
+    action = str(body.get("action") or "")
+    workspace = str(body.get("workspace") or q.get("workspace") or "")
+    user = str(body.get("user") or q.get("user") or "")
+    try:
+        h._write_json(apply_progress(action, workspace=workspace, user=user), 200)
+    except OnboardingError as exc:
+        _onboarding_fail(h, exc)
+
+
 def _get(h: Any, path: str, q: dict[str, str]) -> None:
+    if path == "/v1/onboarding":
+        _onboarding_get(h, q)
+        return
     if path == f"{_PREFIX}/skills":
         ws = _resolve_ws(q.get("workspace", ""))
         h._write_json({"ok": True, "skills": _skills_rows(ws)}, 200)
@@ -1143,6 +1180,9 @@ def _session_op(h: Any, body: dict, op: str) -> None:
 def _post(h: Any, path: str, q: dict[str, str]) -> None:
     body = h._read_json()
     if body is None:
+        return
+    if path == "/v1/onboarding":
+        _onboarding_post(h, q, body)
         return
     if path in (f"{_PREFIX}/sessions/checkpoint",
                 f"{_PREFIX}/sessions/prepare",
@@ -1464,7 +1504,7 @@ def _dispatch(h: Any, method: str) -> bool:
             and path.rstrip("/").endswith("/repo-paths"):
         _repo_paths(h, method, path.rstrip("/"), query)
         return True
-    if not path.startswith(_PREFIX):
+    if not (path.startswith(_PREFIX) or path == "/v1/onboarding"):
         return False
     if not _check_secret(h, h.relay_secret, query):
         h.send_error(401, "unauthorized")

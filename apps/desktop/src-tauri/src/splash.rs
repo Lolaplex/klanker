@@ -1,5 +1,10 @@
 //! Lightweight startup splash window.
 //!
+//! Desktop cold start always shows this static mark (Fabian, chat, 2026-11-30).
+//! A tray open does not build this window. The SVG intro is step 1 of the
+//! first-launch flow in the web shell, and it plays only while that flow is
+//! on the intro step.
+//!
 //! The splash is an embedded data URL: no frontend asset, no network wait, no
 //! JavaScript. React closes it after the main app mounts; a six-second native
 //! deadline closes it even when the webview never gets that far.

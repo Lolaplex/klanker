@@ -21,6 +21,11 @@ MIGRATE_ATTRS = {
     # carry these. The record lives on the host store; a mirror in the
     # workspace store lets a peer receive the same text value.
     "persona:face": ("text", "one"),
+    # First-launch progress for one user. The record lives on the host
+    # store; a mirror in each workspace store lets another device receive
+    # the same text value. Fabian, chat, 2026-11-30.
+    "user:id": ("text", "one"),
+    "user:onboarding": ("text", "one"),
     # live persona projection (W15-03): canonical non-secret fields
     # synced between hosts; persona:deleted is the tombstone.
     "persona:role": ("text", "one"),
