@@ -68,9 +68,27 @@ import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { ShortcutsModal, isEditableTarget } from "./components/ShortcutsModal";
 import { ToastStack, type ToastItem } from "./components/ToastStack";
 import { OnboardingEmpty } from "./components/OnboardingEmpty";
+import { FirstPersonaCard } from "./components/FirstPersonaCard";
+import {
+  applyPersonaName,
+  browserSessionStore,
+  clearPendingPersonaName,
+  clearPersonaNameSkipped,
+  contactFollowOn,
+  firstPersona,
+  isFirstPersonaSkipped,
+  markFirstPersonaSkipped,
+  markPersonaNameSkipped,
+  needsFirstPersonaName,
+  planPersonaCreate,
+  readPendingPersonaName,
+  writePendingPersonaName,
+  personaVisibleLabel,
+  type PersonaNameTarget,
+} from "./firstPersona";
 import { chatToJson, chatToMarkdown, downloadText, exportStem } from "./chatExport";
 import { forkSession } from "./services/workbenchApi";
-import { fetchSWR, invalidateSWRDomain, mutateSWR, peekSWR, removeSWR, wireSwrInvalidations } from "./services/swrCache";
+import { fetchSWR, invalidateSWRDomain, mutateSWR, peekSWR, removeSWR, swrKey, wireSwrInvalidations, writeSWR } from "./services/swrCache";
 import { providerRowsKey, sessionEventsKey, sessionListKey, type SidebarSession } from "./services/sessionCache";
 import { readAcpPref, readReasoningLevel, readTurnMode } from "./services/turnMode";
 import { readThemePreference, resolveMode, setThemePreference } from "./theme";
@@ -134,6 +152,8 @@ export function App() {
   const [wsModal, setWsModal] = useState<{ id: string; tab?: WorkspaceTab } | null>(null);
   const [sseHealthy, setSseHealthy] = useState(false);
   const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string } | null>(null);
+  const [personaSkipNonce, setPersonaSkipNonce] = useState(0);
+  const [namingPersona, setNamingPersona] = useState<PersonaNameTarget | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
   const [storeSupported, setStoreSupported] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
@@ -1257,7 +1277,7 @@ export function App() {
       pushToast("nothing to export yet", "info");
       return;
     }
-    const speaker = tree.personasOf(selWs)?.find((p) => p.id === selPersona)?.name || selPersona || activeInstance?.name || "klanker";
+    const speaker = personaVisibleLabel(tree.personasOf(selWs)?.find((p) => p.id === selPersona), selPersona) || activeInstance?.name || "klanker";
     const session = `${selWs || "default"} · ${selPersona || "default"} · ${openChat?.session || "new"}`;
     const doc = { agent: activeInstance?.name || "klanker", speaker, session, messages };
     const stem = exportStem(session || "chat");
@@ -1282,7 +1302,7 @@ export function App() {
         pushToast("nothing to export yet", "info");
         return;
       }
-      const speaker = tree.personasOf(ws)?.find((p) => p.id === persona)?.name || persona || inst0.name;
+      const speaker = personaVisibleLabel(tree.personasOf(ws)?.find((p) => p.id === persona), persona) || inst0.name;
       const session = `${ws || "default"} · ${persona || "default"} · ${row.session}`;
       const doc = { agent: inst0.name || "klanker", speaker, session, messages: restored };
       const stem = exportStem(session || "chat");
@@ -1480,7 +1500,7 @@ export function App() {
             id: `open-${w.id}-${persona.id}-${row.chatId}`,
             section: "chats",
             label: row.label,
-            hint: `${w.label || w.id} / ${persona.name || persona.id}`,
+            hint: `${w.label || w.id} / ${personaVisibleLabel(persona)}`,
             keywords: `${w.id} ${persona.id} ${row.session} ${row.branch || ""} ${row.repo || ""}`,
             run: () => selectChat(w.id, persona.id, row.chatId, true),
           });
@@ -1490,6 +1510,82 @@ export function App() {
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree.workspaces, tree.personasOf, tree.sessionRowsOf, openChat?.id, openChat?.session, messages.length, isLoadingTurn, effectiveSidebarCollapsed, workbenchOpen, selWs, selPersona, headerChatTitle, exportOpenChat, forkChat, toggleTheme, pushToast]);
+
+  const selectedPersonaRow = tree.personasOf(selWs)?.find((p) => p.id === selPersona);
+  const personaLabel = personaVisibleLabel(selectedPersonaRow, selPersona);
+  const firstPersonaRow = firstPersona(tree.personasOf(selWs));
+  useEffect(() => {
+    if (!selWs) {
+      setNamingPersona(null);
+      return;
+    }
+    setNamingPersona(readPendingPersonaName(selWs, browserSessionStore()));
+  }, [selWs, personaSkipNonce]);
+  const pendingName = namingPersona && namingPersona.workspaceId === selWs ? namingPersona : null;
+  // personaSkipNonce forces a re-read of the session skip flag.
+  const showCreateNameCard = Boolean(activeInstance && pendingName);
+  const showFirstPersonaCard = Boolean(
+    activeInstance &&
+    selWs &&
+    !showCreateNameCard &&
+    firstPersonaRow &&
+    needsFirstPersonaName(tree.personasOf(selWs)) &&
+    !(isFirstPersonaSkipped(selWs, browserSessionStore()) || personaSkipNonce < 0)
+  );
+  const onPersonaNamed = (result: { personaId: string; name: string; instruction: string }) => {
+    const inst0 = activeInstance;
+    const ws = pendingName?.workspaceId || selWs;
+    if (!inst0 || !ws) return;
+    const store = browserSessionStore();
+    clearPendingPersonaName(ws, store);
+    clearPersonaNameSkipped(ws, result.personaId, store);
+    setNamingPersona(null);
+    setSelPersona(result.personaId);
+    tree.setTreePersonas((prev) => {
+      const rows = applyPersonaName(prev[ws] || [], result.personaId, result.name);
+      writeSWR(swrKey(inst0.id, ws, "personas"), rows, { persist: "session" });
+      return { ...prev, [ws]: rows };
+    });
+    tree.refreshPersonas(ws, { force: true });
+    const firstId = firstPersona(tree.personasOf(ws))?.id;
+    if (!firstId || result.personaId === firstId) {
+      // Board #88 attaches the first-contact interview at contactFollowOn.
+      void contactFollowOn({
+        workspaceId: ws,
+        personaId: result.personaId,
+        name: result.name,
+        instruction: result.instruction,
+      });
+    }
+  };
+  const openPersonaNameStep = async (ws: string, rawId?: string) => {
+    const inst0 = activeInstance;
+    if (!inst0 || !ws) return;
+    const typed = rawId ?? (await dialogs.prompt("Enter an id for the new persona."));
+    if (typed == null) return;
+    let existing = tree.personasOf(ws) || [];
+    try {
+      existing = await api.listPersonas(inst0, ws);
+    } catch {
+      /* Use the rows already on screen. */
+    }
+    const plan = planPersonaCreate(ws, typed, existing);
+    if (plan.action === "reject") {
+      setWsNote("Enter an id.");
+      return;
+    }
+    if (plan.action === "exists") {
+      setWsNote("This persona already exists.");
+      return;
+    }
+    const store = browserSessionStore();
+    clearPersonaNameSkipped(plan.workspaceId, plan.personaId, store);
+    writePendingPersonaName(plan, store);
+    setSelWs(plan.workspaceId);
+    setNamingPersona(plan);
+    setNavOpen(false);
+    setWsModal(null);
+  };
 
   if (inst.auth !== "ok") {
     return <AuthGate auth={inst.auth} />;
@@ -1585,16 +1681,7 @@ export function App() {
               })
               .catch((e) => setWsNote(`workspace: ${e instanceof Error ? e.message : e}`));
           }}
-          onNewPersona={async (ws) => {
-            const inst0 = activeInstance;
-            const id = await dialogs.prompt(`new persona id in ${ws}`);
-            if (!inst0 || !id?.trim()) return;
-            void api
-              .createPersona(inst0, ws, id.trim())
-              .then(() => api.listPersonas(inst0, ws))
-              .then((rows) => tree.setTreePersonas((prev) => ({ ...prev, [ws]: rows })))
-              .catch((e) => setWsNote(`persona: ${e instanceof Error ? e.message : e}`));
-          }}
+          onNewPersona={(ws) => void openPersonaNameStep(ws)}
           onEditPersona={(ws, persona) => setPersonaEditor({ ws, persona })}
           onDeletePersona={async (ws, persona) => {
             const inst0 = activeInstance;
@@ -1626,9 +1713,7 @@ export function App() {
           selWs={selWs}
           workspaceLabel={tree.workspaces.find((w) => w.id === selWs)?.label || undefined}
           selPersona={selPersona}
-          personaLabel={
-            tree.personasOf(selWs)?.find((p) => p.id === selPersona)?.name || selPersona || undefined
-          }
+          personaLabel={personaLabel || undefined}
           chatTitle={headerChatTitle}
           status={herdStatus}
           onOpenDevices={() => setDevicesOpen(true)}
@@ -1681,10 +1766,40 @@ export function App() {
               )}
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
+                  {messages.length > 0 && (showCreateNameCard || showFirstPersonaCard) && (
+                    <div className="shrink-0 border-b border-subtle bg-main px-4 py-4">
+                      {showCreateNameCard && pendingName ? (
+                        <FirstPersonaCard
+                          mode="create"
+                          instance={activeInstance}
+                          workspaceId={pendingName.workspaceId}
+                          personaId={pendingName.personaId}
+                          onNamed={onPersonaNamed}
+                          onSkip={() => {
+                            markPersonaNameSkipped(pendingName.workspaceId, pendingName.personaId, browserSessionStore());
+                            clearPendingPersonaName(pendingName.workspaceId, browserSessionStore());
+                            setNamingPersona(null);
+                            setPersonaSkipNonce((n) => n + 1);
+                          }}
+                        />
+                      ) : firstPersonaRow ? (
+                        <FirstPersonaCard
+                          instance={activeInstance}
+                          workspaceId={selWs}
+                          personaId={firstPersonaRow.id}
+                          onNamed={onPersonaNamed}
+                          onSkip={() => {
+                            markFirstPersonaSkipped(selWs, browserSessionStore());
+                            setPersonaSkipNonce((n) => n + 1);
+                          }}
+                        />
+                      ) : null}
+                    </div>
+                  )}
                   <ChatConsole
                     key={`${activeInstance.id}:${openChat?.id ?? ""}`}
                     instance={activeInstance}
-                    speakerName={tree.personasOf(selWs)?.find((p) => p.id === selPersona)?.name || selPersona || activeInstance.name}
+                    speakerName={personaLabel || activeInstance.name}
                     messages={messages}
                     input={openChat?.input ?? ""}
                     onInput={setOpenChatInput}
@@ -1761,10 +1876,39 @@ export function App() {
                           .catch(() => {});
                       }
                     }}
-                    emptyState={(
+                    emptyState={(showCreateNameCard && pendingName) || (showFirstPersonaCard && firstPersonaRow) ? (
+                      <div className="flex min-h-[24rem] items-center justify-center py-6">
+                        {showCreateNameCard && pendingName ? (
+                          <FirstPersonaCard
+                            mode="create"
+                            instance={activeInstance}
+                            workspaceId={pendingName.workspaceId}
+                            personaId={pendingName.personaId}
+                            onNamed={onPersonaNamed}
+                            onSkip={() => {
+                              markPersonaNameSkipped(pendingName.workspaceId, pendingName.personaId, browserSessionStore());
+                              clearPendingPersonaName(pendingName.workspaceId, browserSessionStore());
+                              setNamingPersona(null);
+                              setPersonaSkipNonce((n) => n + 1);
+                            }}
+                          />
+                        ) : firstPersonaRow ? (
+                          <FirstPersonaCard
+                            instance={activeInstance}
+                            workspaceId={selWs}
+                            personaId={firstPersonaRow.id}
+                            onNamed={onPersonaNamed}
+                            onSkip={() => {
+                              markFirstPersonaSkipped(selWs, browserSessionStore());
+                              setPersonaSkipNonce((n) => n + 1);
+                            }}
+                          />
+                        ) : null}
+                      </div>
+                    ) : (
                       <OnboardingEmpty
-                        workspace={selWs}
-                        persona={selPersona}
+                        workspace={tree.workspaces.find((w) => w.id === selWs)?.label || selWs}
+                        persona={personaLabel || selPersona}
                         hasWorkspace={Boolean(selWs)}
                         hasPersona={Boolean(selPersona)}
                         onPrompt={(text) => {
@@ -1889,6 +2033,7 @@ export function App() {
             tree.refreshHosts(row.id);
           }}
           onClose={() => setWsModal(null)}
+          onNamePersona={(workspaceId, rawId) => void openPersonaNameStep(workspaceId, rawId)}
         />
       )}
       {personaEditor && activeInstance && (
@@ -1896,7 +2041,7 @@ export function App() {
           instance={activeInstance}
           workspace={personaEditor.ws}
           persona={personaEditor.persona}
-          onSaved={() => tree.refreshPersonas(personaEditor.ws)}
+          onSaved={() => tree.refreshPersonas(personaEditor.ws, { force: true })}
           onClose={() => setPersonaEditor(null)}
         />
       )}

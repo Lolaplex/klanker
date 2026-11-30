@@ -38,6 +38,8 @@ interface Props {
   onOpenSession?: (ws: string, persona: string, session: string) => void;
   onSaved: (row: WorkspaceRow) => void;
   onClose: () => void;
+  /** Open the name step for a new persona. The shell saves it after a name. */
+  onNamePersona?: (workspaceId: string, rawId: string) => void;
 }
 
 const blankRepo = (): RepoEditRow => ({ slug: "", url: "", checkout_mode: "worktree", path: "" });
@@ -57,6 +59,7 @@ export const WorkspaceModal: React.FC<Props> = ({
   onOpenSession,
   onSaved,
   onClose,
+  onNamePersona,
 }) => {
   const [tab, setTab] = useState<WorkspaceTab>(initialTab);
   const [label, setLabel] = useState(workspace.label || "");
@@ -514,7 +517,14 @@ export const WorkspaceModal: React.FC<Props> = ({
 
           {tab === "skills" && <WsSkillsRoutinesTab instance={instance} workspace={workspace.id} />}
           {tab === "memory" && <WsMemoryTab instance={instance} workspace={workspace.id} />}
-          {tab === "jobs" && <WsJobsTracesTab instance={instance} workspace={workspace.id} onOpenSession={onOpenSession} />}
+          {tab === "jobs" && (
+            <WsJobsTracesTab
+              instance={instance}
+              workspace={workspace.id}
+              onOpenSession={onOpenSession}
+              onNamePersona={onNamePersona}
+            />
+          )}
           {tab === "inbox" && (
             <WsInboxTab
               instance={instance}
