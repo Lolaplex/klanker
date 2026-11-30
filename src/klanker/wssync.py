@@ -399,6 +399,10 @@ class WsSync:
                               ("msg:", "session:")):
                 _emit_local_event("session.changed", {"source": "sync"},
                                   workspace=self.ws_id)
+            if _batch_touches(payload.get("envelopes") or [],
+                              ("persona:",)):
+                _emit_local_event("persona.changed", {"source": "sync"},
+                                  workspace=self.ws_id)
             _emit_local_event(
                 "store.changed",
                 {"source": "sync", "applied": stats["applied"]},
@@ -1102,8 +1106,8 @@ class SyncRuntime:
             return
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
-        # event-driven sync: a store.changed event (any in-process write
-        # that went through the serve HTTP surface) wakes the tick —
+        # event-driven sync: store.changed/persona.changed events (local
+        # in-process writes through the serve HTTP surface) wake the tick —
         # debounced inside _run (klanker#146).
         try:
             from agents_relay import events as _ev
@@ -1124,7 +1128,8 @@ class SyncRuntime:
                 continue
             if item is None:
                 return
-            if str(item.get("kind") or "") == "store.changed":
+            kind = str(item.get("kind") or "")
+            if kind in ("store.changed", "persona.changed"):
                 # Sync-originated echoes (on_op fan-out, klanker#184) must
                 # NOT wake the tick — the ingest needs no re-drain, and
                 # waking on our own echo would drain-loop every batch.
@@ -1400,15 +1405,19 @@ class SyncRuntime:
 
     def _project_msgs(self, w: WsSync) -> None:
         """Fold trace message lines appended since the last tick into
-        msg:* datoms (incremental byte cursor, no full rescan), and live
-        memory writes into mem:* datoms (files -> store leg; the generated
-        memory/projection tree never feeds back)."""
-        from .migrate import project_memory, render_memory_projection
+        msg:* datoms (incremental byte cursor, no full rescan), live memory
+        writes into mem:* datoms, and persona manifests into persona:*
+        datoms (files -> store legs; generated projections never feed
+        back)."""
+        from .migrate import (
+            project_memory, project_personas, render_memory_projection,
+        )
         from .msgsync import project_traces
 
         with w._db:
             project_traces(w.conn, w.ws_dir, node=w.local_node)
             project_memory(w.conn, w.ws_dir, node=w.local_node)
+            project_personas(w.conn, w.ws_dir, node=w.local_node)
             # store -> files leg: materialize synced mem:* datoms (incl.
             # retractions from peers' deleted files) under
             # memory/projection/ every tick (klanker#155)

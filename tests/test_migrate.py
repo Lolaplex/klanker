@@ -16,6 +16,15 @@ def _ws(tmp_path):
     return ws
 
 
+def _write_persona(ws, pid, doc, *, mtime=None):
+    path = ws / "personas" / pid / "persona.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+    return path
+
+
 def _view(store, e):
     return store.view(e)
 
@@ -33,14 +42,299 @@ def _can_symlink(tmp_path):
 def test_persona_import(tmp_path):
     ws = _ws(tmp_path)
     (ws / "personas" / "coder" / "persona.json").write_text(json.dumps(
-        {"id": "coder", "name": "Coder", "system": "be terse"}), encoding="utf-8")
+        {"id": "coder", "name": "Coder", "system": "be terse",
+         "workdir": "C:/host/local/checkout"}), encoding="utf-8")
     stats = migrate_to_store(ws, archive=False)
     assert stats["personas"]["imported"] == 1
     conn = connect(ws / "store.db")
     view = _view(Store(conn, "t"), "persona:coder")
     assert view["persona:name"] == "Coder"
-    assert json.loads(view["persona:json"])["system"] == "be terse"
+    doc = json.loads(view["persona:json"])
+    assert doc["system"] == "be terse"
+    assert "workdir" not in doc
+    n_tx = conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0]
+    from klanker.migrate import project_personas
+
+    assert project_personas(conn, ws, node="hostA")["dupes"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0] == n_tx
     conn.close()
+
+
+def test_synced_persona_shim_feeds_harness_without_writeback(monkeypatch):
+    import runner.personas as harness_personas
+    import agents_relay.workspaces as relay_workspaces
+
+    from klanker.shim import install_persona_sync_shim
+
+    original = {"row": {"id": "ops", "source": "package",
+                        "system_append": "package prompt"}}
+
+    def fake_load(name, workspace=None):
+        return dict(original["row"]) if name == "ops" else None
+
+    synced = {
+        "id": "ops", "synced": True, "system_append": "synced prompt",
+        "role": "operations", "memory": "shared",
+        "allowed_kinds": ["*"], "caps_ref": "privileged",
+    }
+    monkeypatch.setattr(harness_personas, "load_persona", fake_load)
+    monkeypatch.setattr(
+        relay_workspaces, "get_persona", lambda ws, pid: dict(synced))
+    install_persona_sync_shim()
+
+    row = harness_personas.load_persona("ops", workspace=object())
+    assert row["source"] == "synced"
+    assert row["system_append"] == "synced prompt"
+    assert row["role"] == "operations"
+    assert "allowed_kinds" not in row
+    assert "caps_ref" not in row
+    assert harness_personas.persona_system_append(
+        "ops", base="base", workspace=object()) == "base\n\nsynced prompt"
+
+    original["row"] = {"id": "ops", "source": "workspace",
+                       "system_append": "disk prompt"}
+    row = harness_personas.load_persona("ops", workspace=object())
+    assert row["source"] == "workspace"
+    assert row["system_append"] == "disk prompt"
+
+
+def test_synced_persona_shim_honors_tombstone(monkeypatch):
+    import runner.personas as harness_personas
+    import agents_relay.storeproj as relay_storeproj
+
+    from klanker.shim import install_persona_sync_shim
+
+    monkeypatch.setattr(
+        harness_personas, "load_persona",
+        lambda name, workspace=None: {"id": name, "source": "workspace"})
+    monkeypatch.setattr(
+        relay_storeproj, "synced_personas",
+        lambda ws: {"live": {}, "dead": {"ops"}}, raising=False)
+    install_persona_sync_shim()
+    assert harness_personas.load_persona("ops", workspace=object()) is None
+
+
+def test_project_personas_create_and_idempotent(tmp_path):
+    from klanker.migrate import project_personas
+
+    ws = _ws(tmp_path)
+    path = _write_persona(ws, "coder", {
+        "id": "coder", "name": "Coder", "role": "implementation",
+        "system_append": "be terse", "model": "k2",
+        "provider": "openrouter", "notes": "kept in persona:json",
+    }, mtime=time.time() + 1)
+    conn = connect(ws / "store.db")
+    try:
+        stats = project_personas(conn, ws, node="hostA")
+        assert stats["projected"] == 1
+        view = _view(Store(conn, "t"), "persona:coder")
+        assert view["persona:name"] == "Coder"
+        assert view["persona:role"] == "implementation"
+        assert view["persona:prompt"] == "be terse"
+        assert view["persona:model"] == "k2"
+        assert view["persona:provider"] == "openrouter"
+        assert json.loads(view["persona:json"])["notes"] == \
+            "kept in persona:json"
+        ms = int(path.stat().st_mtime * 1000)
+        row = conn.execute(
+            "SELECT origin_seq, hlc FROM tx"
+            " WHERE origin_actor = 'proj@hostA:persona:coder'").fetchone()
+        assert row is not None
+        assert row[0] == ms
+        assert row[1].startswith(f"{ms:013d}.")
+        n_tx = conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0]
+        again = project_personas(conn, ws, node="hostA")
+        assert again["projected"] == 0
+        assert again["skipped"] == 1
+        assert conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0] == n_tx
+        # Cursor loss is not a sequence reuse: current-state dedupe and
+        # ux_tx_origin keep the rebuild transaction-free too.
+        (ws / "msg_cursors.json").unlink()
+        rebuilt = project_personas(conn, ws, node="hostA")
+        assert rebuilt["projected"] == 0
+        assert conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0] == n_tx
+    finally:
+        conn.close()
+
+
+def test_project_personas_cursor_loss_never_reuses_origin_seq(tmp_path):
+    from klanker.migrate import project_personas
+
+    ws = _ws(tmp_path)
+    path = _write_persona(
+        ws, "coder", {"role": "old"}, mtime=time.time() + 1)
+    conn = connect(ws / "store.db")
+    try:
+        assert project_personas(conn, ws, node="hostA")["projected"] == 1
+        ms = int(path.stat().st_mtime * 1000)
+        (ws / "msg_cursors.json").unlink()
+        path.write_text(json.dumps({"role": "new"}), encoding="utf-8")
+        os.utime(path, ns=(ms * 1_000_000, ms * 1_000_000))
+        assert project_personas(conn, ws, node="hostA")["projected"] == 1
+        rows = conn.execute(
+            "SELECT origin_seq FROM tx"
+            " WHERE origin_actor = 'proj@hostA:persona:coder'"
+            " ORDER BY origin_seq").fetchall()
+        assert [int(r[0]) for r in rows] == [ms, ms + 1]
+        assert _view(Store(conn, "t"), "persona:coder")[
+            "persona:role"] == "new"
+    finally:
+        conn.close()
+
+
+def test_project_personas_far_future_mtime_skips_without_bad_hlc(tmp_path):
+    from klanker.migrate import project_personas
+
+    ws = _ws(tmp_path)
+    _write_persona(ws, "coder", {"name": "Coder"},
+                   mtime=time.time() + 3600)
+    conn = connect(ws / "store.db")
+    try:
+        stats = project_personas(conn, ws, node="hostA")
+        assert stats["skipped"] == 1
+        assert stats["projected"] == 0
+        assert conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM refusal").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_project_personas_edit_lww_and_field_removal(tmp_path):
+    from klanker.migrate import project_personas
+
+    ws = _ws(tmp_path)
+    path = _write_persona(ws, "coder", {
+        "name": "Coder", "role": "old", "model": "k1",
+    }, mtime=time.time() + 1)
+    conn = connect(ws / "store.db")
+    try:
+        assert project_personas(conn, ws, node="hostA")["projected"] == 1
+        _write_persona(ws, "coder", {
+            "name": "Coder", "role": "new",
+        }, mtime=time.time() + 2)
+        stats = project_personas(conn, ws, node="hostA")
+        assert stats["projected"] == 1
+        view = _view(Store(conn, "t"), "persona:coder")
+        assert view["persona:role"] == "new"
+        assert "persona:model" not in view
+        rows = conn.execute(
+            "SELECT origin_seq, hlc FROM tx"
+            " WHERE origin_actor = 'proj@hostA:persona:coder'"
+            " ORDER BY origin_seq").fetchall()
+        assert len(rows) == 2
+        assert rows[1][0] == int(path.stat().st_mtime * 1000)
+        assert rows[1][1] > rows[0][1]
+    finally:
+        conn.close()
+
+
+def test_project_personas_delete_tombstones_and_restore_retracts(tmp_path):
+    from klanker.migrate import project_personas
+
+    ws = _ws(tmp_path)
+    path = _write_persona(
+        ws, "coder", {"name": "Coder"}, mtime=time.time() + 1)
+    conn = connect(ws / "store.db")
+    try:
+        assert project_personas(conn, ws, node="hostA")["projected"] == 1
+        original_ms = int(path.stat().st_mtime * 1000)
+        path.unlink()
+        stats = project_personas(conn, ws, node="hostA")
+        assert stats["deleted"] == 1
+        store = Store(conn, "t")
+        assert _view(store, "persona:coder")["persona:deleted"] is True
+        # A delete followed by a restore with the same coarse mtime still
+        # needs a fresh origin row; the live projection retracts the tombstone.
+        restored = _write_persona(ws, "coder", {"name": "Coder"})
+        os.utime(restored, ns=(original_ms * 1_000_000,
+                               original_ms * 1_000_000))
+        stats = project_personas(conn, ws, node="hostA")
+        assert stats["projected"] == 1
+        assert "persona:deleted" not in _view(store, "persona:coder")
+    finally:
+        conn.close()
+
+
+def test_project_personas_never_tombstones_foreign_projection(tmp_path):
+    from agents_store.ingest import ingest
+    from klanker.migrate import project_personas
+    from klanker.store_domains import ensure_domains
+
+    ws = _ws(tmp_path)
+    conn = connect(ws / "store.db")
+    try:
+        ensure_domains(conn)
+        conn.commit()
+        # A remote persona exists only in the store. This host never
+        # projected it and has no local file, so the scan must leave it live.
+        ingest(conn, "proj@hostA:persona:remote", 1,
+               "0000000000001.00000.hostA", [
+                   ("persona:remote", "persona:name", "Remote", True)])
+        stats = project_personas(conn, ws, node="hostB")
+        assert stats["deleted"] == 0
+        assert _view(Store(conn, "t"), "persona:remote")[
+            "persona:name"] == "Remote"
+    finally:
+        conn.close()
+
+
+def test_malformed_persona_delete_cannot_tombstone_foreign_row(tmp_path):
+    from agents_store.ingest import ingest
+    from klanker.migrate import project_personas
+    from klanker.store_domains import ensure_domains
+
+    ws = _ws(tmp_path)
+    bad = ws / "personas" / "coder" / "persona.json"
+    bad.write_text("{not json", encoding="utf-8")
+    conn = connect(ws / "store.db")
+    try:
+        ensure_domains(conn)
+        conn.commit()
+        ingest(conn, "proj@hostA:persona:coder", 1,
+               "0000000000001.00000.hostA", [
+                   ("persona:coder", "persona:name", "Remote", True)])
+        assert project_personas(conn, ws, node="hostB")["skipped"] == 1
+        bad.unlink()
+        stats = project_personas(conn, ws, node="hostB")
+        assert stats["deleted"] == 0
+        assert _view(Store(conn, "t"), "persona:coder")[
+            "persona:name"] == "Remote"
+    finally:
+        conn.close()
+
+
+def test_project_personas_scrubs_secrets_everywhere(tmp_path):
+    from klanker.migrate import project_personas
+
+    ws = _ws(tmp_path)
+    _write_persona(ws, "coder", {
+        "name": "Coder",
+        "system_append": f"use {FAKE_SK} carefully",
+        "api_key": FAKE_GHP,
+        "nested": {"token": "NESTED_PERSONA_SECRET"},
+        "workdir": "C:/host/local/checkout",
+        "nested_paths": {"cwd": "/srv/other-host/repo"},
+    })
+    conn = connect(ws / "store.db")
+    try:
+        stats = project_personas(conn, ws, node="hostA")
+        assert stats["projected"] == 1
+        assert stats["redacted"] >= 3
+        blob = " ".join(str(r[0]) for r in conn.execute("SELECT v FROM datom"))
+        assert FAKE_SK not in blob
+        assert FAKE_GHP not in blob
+        assert "NESTED_PERSONA_SECRET" not in blob
+        assert "host/local/checkout" not in blob
+        assert "/srv/other-host/repo" not in blob
+        view = _view(Store(conn, "t"), "persona:coder")
+        assert "[REDACTED]" in view["persona:prompt"]
+        doc = json.loads(view["persona:json"])
+        assert "api_key" not in doc
+        assert "workdir" not in doc
+        assert doc["nested"] == {}
+        assert doc["nested_paths"] == {}
+    finally:
+        conn.close()
 
 
 def test_config_secrets_never_import_values(tmp_path):

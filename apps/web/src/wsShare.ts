@@ -2,14 +2,17 @@
  * Workspace share-sheet + devices-panel pure logic (klanker#151).
  *
  * The PATCH /v1/workspaces/<ws> policy keys are validated strictly
- * server-side (agents-workspace Host.update_workspace): sync_policy in
- * local|synced|shared, sync_hosts peer ids, default_host host id,
- * execution {owner|failover|lease_sec} with failover standby|none, and
- * repos[] {slug,url,checkout_mode} where a host-local `path` key is
- * REFUSED — checkout paths live in host_paths.json and never travel in
- * the synced workspace.json. Builders below mirror that contract so the
- * UI never emits a patch the wire would reject. Pure functions: no DOM,
- * no fetch — runs under node --test.
+ * server-side (agents-workspace Host.update_workspace): sync_hosts peer
+ * ids, default_host host id, execution {owner|failover|lease_sec} with
+ * failover standby|none, and repos[] {slug,url,checkout_mode} where a
+ * host-local `path` key is REFUSED — checkout paths live in
+ * host_paths.json and never travel in the synced workspace.json.
+ * sync_policy accepts local|synced|shared server-side, but `shared` is
+ * enforced identically to `synced` (fail-closed member allowlist, no
+ * open-join mode) — the UI writes local|synced only and folds a legacy
+ * `shared` row into `synced` (klanker#187). Builders below mirror that
+ * contract so the UI never emits a patch the wire would reject. Pure
+ * functions: no DOM, no fetch — runs under node --test.
  */
 import type {
   HubDevice,
@@ -28,7 +31,16 @@ import { canonicalWorkspaceHostRows } from "./hostPicker.ts";
 const PEER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/;
 const HOST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const REPO_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
-const POLICIES = new Set(["local", "synced", "shared"]);
+const POLICIES = new Set(["local", "synced"]);
+
+/** Honest 2-tier display policy (klanker#187 W15-05): the backend enforces
+ *  `shared` identically to `synced` (fail-closed member allowlist — there
+ *  is no open-join mode), so a legacy `shared` row read from disk is
+ *  normalized to `synced` everywhere in the UI and never written back. */
+export function normalizeSyncPolicy(policy: string | null | undefined): string {
+  const p = String(policy || "local").trim().toLowerCase();
+  return p === "shared" ? "synced" : p;
+}
 
 /** Editable repo row: `path` is host-local only — buildPolicyPatch must
  *  never let it reach the wire (server rejects `path` keys outright). */
@@ -64,9 +76,9 @@ export function buildPolicyPatch(
   draft: PolicyDraft,
   existing?: { execution?: Record<string, unknown> }
 ): PolicyPatchResult {
-  const policy = (draft.sync_policy || "local").trim().toLowerCase();
+  const policy = normalizeSyncPolicy(draft.sync_policy);
   if (!POLICIES.has(policy)) {
-    return { ok: false, error: `sync_policy must be local|synced|shared` };
+    return { ok: false, error: `sync_policy must be local|synced` };
   }
   const patch: WorkspacePolicyPatch = { sync_policy: policy };
 
@@ -120,9 +132,20 @@ export interface DeviceCheckRow {
   label: string;
   /** owner|default|member from the ws view, else the hub device role. */
   role: string;
+  /** Transport the ws hosts payload reported (local|channel|hub) — ""
+   *  for rows that only exist in /v1/hub/devices. */
+  via: string;
   online: boolean;
   self: boolean;
   member: boolean;
+}
+
+/** Hub rows are synthesized infrastructure rows (role or via = "hub") —
+ *  the hub is the automatic sync destination on a spoke, never a
+ *  toggleable member device (klanker#187). */
+export function isHubRow(row: { role?: string; via?: string } | null | undefined): boolean {
+  if (!row) return false;
+  return String(row.role || "").toLowerCase() === "hub" || String(row.via || "").toLowerCase() === "hub";
 }
 
 /** Merge /v1/workspaces/<ws>/hosts members with /v1/hub/devices so the
@@ -138,6 +161,7 @@ export function mergeDeviceRows(
       device_id: d.id,
       label: d.label || d.id,
       role: d.role || "member",
+      via: "",
       online: !!d.connected,
       self: false,
       member: false,
@@ -149,6 +173,7 @@ export function mergeDeviceRows(
       device_id: h.device_id,
       label: h.label || prev?.label || h.device_id,
       role: h.role || prev?.role || "member",
+      via: h.via || prev?.via || "",
       online: !!h.online || !!prev?.online,
       self: !!h.self,
       member: true,

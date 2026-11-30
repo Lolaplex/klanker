@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen, Plus, QrCode, X } from "lucide-react";
 import type { HubDevice, KlankerInstance, WorkspaceHosts, WorkspaceRow } from "../types/klanker";
 import { api, caps } from "../services/api";
-import { buildPolicyPatch, deviceRoleBadge, mergeDeviceRows, shortId, type RepoEditRow } from "../wsShare";
+import { buildPolicyPatch, deviceRoleBadge, isHubRow, mergeDeviceRows, normalizeSyncPolicy, shortId, type RepoEditRow } from "../wsShare";
 import { Select } from "./ui/Select";
 import { WsInviteCard } from "./WsInviteCard";
 import { WsSkillsRoutinesTab, WsMemoryTab, WsJobsTracesTab } from "./WsManageTabs";
@@ -71,7 +71,9 @@ export const WorkspaceModal: React.FC<Props> = ({
   const [note, setNote] = useState<string | null>(null);
 
   const showSharing = instance.kind === "local" || instance.id === "local";
-  const [syncPolicy, setSyncPolicy] = useState(workspace.sync_policy || "local");
+  // Legacy rows may read `shared` from disk — the backend enforces it
+  // identically to `synced`, so the UI normalizes it away (klanker#187).
+  const [syncPolicy, setSyncPolicy] = useState(normalizeSyncPolicy(workspace.sync_policy));
   const [checkedHosts, setCheckedHosts] = useState<ReadonlySet<string>>(
     () => new Set(workspace.sync_hosts || [])
   );
@@ -95,7 +97,7 @@ export const WorkspaceModal: React.FC<Props> = ({
   const [recallOn, setRecallOn] = useState<boolean | null>(null);
   const [recallNote, setRecallNote] = useState<string | null>(null);
 
-  const wasSynced = (workspace.sync_policy || "local") !== "local";
+  const wasSynced = normalizeSyncPolicy(workspace.sync_policy) !== "local";
   const freezeWarning = wasSynced && syncPolicy === "local";
   const policyDirty = useRef(false);
   const pathsLoaded = useRef(false);
@@ -133,8 +135,9 @@ export const WorkspaceModal: React.FC<Props> = ({
           }
           return prev;
         });
-        if (!policyDirty.current && h.sync_policy && h.sync_policy !== syncPolicy) {
-          setSyncPolicy(h.sync_policy);
+        if (!policyDirty.current && h.sync_policy) {
+          const relayed = normalizeSyncPolicy(h.sync_policy);
+          if (relayed !== syncPolicy) setSyncPolicy(relayed);
         }
         if (!defaultHost && h.default_host) setDefaultHost(h.default_host);
       })
@@ -156,6 +159,10 @@ export const WorkspaceModal: React.FC<Props> = ({
 
   const deviceRows = useMemo(() => mergeDeviceRows(wsHosts, hubDevices), [wsHosts, hubDevices]);
   const owner = wsHosts?.owner || "";
+  /** The hub is infrastructure, not a peer — peer rows are the toggleable
+   *  member devices besides the hub and this device itself. */
+  const hubRowPresent = deviceRows.some(isHubRow);
+  const peerRows = deviceRows.filter((d) => !isHubRow(d) && !d.self);
 
   const toggleHost = (deviceId: string) => {
     setCheckedHosts((prev) => {
@@ -329,9 +336,8 @@ export const WorkspaceModal: React.FC<Props> = ({
                   }}
                   ariaLabel="sync policy"
                   options={[
-                    { value: "local", label: "local only — never leaves this host" },
-                    { value: "synced", label: "synced — members below receive updates" },
-                    { value: "shared", label: "shared — synced + open member join" },
+                    { value: "local", label: "local only — stays on this device" },
+                    { value: "synced", label: "synced — two-way sync across selected devices & hub" },
                   ]}
                 />
               </label>
@@ -348,17 +354,58 @@ export const WorkspaceModal: React.FC<Props> = ({
               {wsHosts?.hub_offline && (
                 <p className="text-[10px] text-amber-500">hub offline — member devices are unreachable right now.</p>
               )}
+              {!wsHosts?.hub_offline && wsHosts?.peers_degraded && (
+                <p className="text-[10px] text-amber-500">
+                  peer list unavailable — hub link is live; showing only this device and the hub.
+                </p>
+              )}
 
               {syncPolicy !== "local" && (
                 <>
                   <div className="flex flex-col gap-1">
                     <span className={labelClass}>Shared devices</span>
                     {hostsNote && <p className="text-[10px] text-red-500">{hostsNote}</p>}
-                    {deviceRows.length === 0 && !hostsNote && (
+                    {!hostsNote && deviceRows.length === 0 && (
                       <p className="text-[10px] text-ink-dim">no paired devices — pair one from the Devices panel first.</p>
                     )}
+                    {!hostsNote && deviceRows.length > 0 && peerRows.length === 0 && (
+                      hubRowPresent ? (
+                        <p className="text-[10px] text-ink-dim">
+                          syncs with your hub — share with more devices by pairing them first.
+                        </p>
+                      ) : (
+                        <p className="text-[10px] text-ink-dim">
+                          no other paired devices — pair one from the Devices panel first.
+                        </p>
+                      )
+                    )}
                     <div className="flex flex-col gap-1">
-                      {deviceRows.map((d) => (
+                      {deviceRows.map((d) =>
+                        isHubRow(d) ? (
+                          // The hub is the automatic sync destination of a
+                          // synced workspace — infrastructure, never a
+                          // toggleable member row (klanker#187).
+                          <div
+                            key={d.device_id}
+                            className="flex items-center gap-2 px-2 py-1.5 border border-subtle rounded-md"
+                          >
+                            <span className="text-ink-primary truncate">{d.label || shortId(d.device_id)}</span>
+                            {d.label && d.label !== d.device_id && (
+                              <span className="text-ink-dim truncate text-[10px]">{shortId(d.device_id)}</span>
+                            )}
+                            <span className="text-ink-dim text-[10px] truncate">automatic sync destination</span>
+                            <span
+                              className={`ml-auto shrink-0 px-1.5 py-0.5 rounded-full border text-[9px] uppercase tracking-wider ${
+                                d.online ? "border-accent text-ink-primary" : "border-subtle text-ink-muted"
+                              }`}
+                            >
+                              {d.online ? "online" : "offline"}
+                            </span>
+                            <span className="shrink-0 px-1.5 py-0.5 rounded-full border border-accent bg-accent text-[9px] uppercase tracking-wider text-accent-ink">
+                              hub
+                            </span>
+                          </div>
+                        ) : (
                         <label
                           key={d.device_id}
                           className="flex items-center gap-2 px-2 py-1.5 border border-subtle rounded-md hover:border-strong"
@@ -386,7 +433,8 @@ export const WorkspaceModal: React.FC<Props> = ({
                             {deviceRoleBadge(d.role)}
                           </span>
                         </label>
-                      ))}
+                        )
+                      )}
                     </div>
                   </div>
 
@@ -492,6 +540,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                     <div>
                       <div className="text-[10px] uppercase tracking-wider text-ink-muted">Guest invite (this workspace only)</div>
                       <p className="text-[10px] text-ink-dim">
+                        For external devices or guests only — your own paired machines sync via the devices list above, no invite needed.
                         Restricted access — guests can only see and sync this workspace, never your other workspaces, devices, or secrets.
                       </p>
                     </div>

@@ -188,9 +188,10 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         log.warning("harness hooks were not registered", exc_info=True)
     try:
-        from .shim import install_argv_shim
+        from .shim import install_argv_shim, install_persona_sync_shim
 
         install_argv_shim()
+        install_persona_sync_shim()
     except Exception:
         pass
     return loop_main(args)

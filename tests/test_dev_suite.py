@@ -2,6 +2,7 @@ import importlib.util
 import io
 import os
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -70,6 +71,90 @@ class DevSuiteRefTests(unittest.TestCase):
         self.assertNotIn(str(dev_suite.REPO), text)
         self.assertNotIn("klanker:", text)
         self.assertTrue(all("@dev" in line for line in text.splitlines() if line.strip()))
+
+
+def _write_pkg(root: Path, name: str, version: str, deps: list[str] | None = None) -> Path:
+    path = root / name
+    path.mkdir()
+    dep_text = ", ".join(f'"{dep}"' for dep in (deps or []))
+    (path / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\nversion = "{version}"\ndependencies = [{dep_text}]\n',
+        encoding="utf-8",
+    )
+    return path
+
+
+class DevSuiteRefreshTests(unittest.TestCase):
+    def test_refresh_local_cli_mode(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with patch.object(sys, "argv", ["dev-suite.py", "--refresh-local", str(root), "--force"]), \
+                 patch.object(dev_suite, "refresh_local", return_value=0) as refresh:
+                rc = dev_suite.main()
+            self.assertEqual(rc, 0)
+            refresh.assert_called_once_with(root, force=True)
+
+    def test_refresh_local_reinstalls_only_stale_in_topo_order(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_pkg(root, "agents-workspace", "0.2.0")
+            _write_pkg(root, "agents-relay", "0.2.0", ["agents-workspace>=0.2.0"])
+            _write_pkg(root, "klanker", "0.3.0", ["agents-relay>=0.2.0"])
+            versions = {
+                "agents-workspace": "0.2.0",
+                "agents-relay": "0.1.1",
+                "klanker": "0.3.0",
+            }
+            calls: list[list[str]] = []
+
+            def fake_version(dist: str) -> str:
+                return versions[dist]
+
+            def fake_install(args: list[str], *, dry_run: bool) -> int:
+                calls.append(args)
+                return 0
+
+            buf = io.StringIO()
+            with patch.object(dev_suite.metadata, "version", new=fake_version), \
+                 patch.object(dev_suite, "_pip_install", new=fake_install), \
+                 redirect_stdout(buf):
+                rc = dev_suite.refresh_local(root)
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(calls, [["-e", str(root / "agents-relay"), "--no-deps"]])
+            lines = buf.getvalue().splitlines()
+            self.assertIn("agents-workspace: current 0.2.0", lines)
+            self.assertIn("agents-relay: refreshed 0.1.1 -> 0.2.0", lines)
+            self.assertIn("klanker: current 0.3.0", lines)
+            self.assertLess(lines.index("agents-workspace: current 0.2.0"), lines.index("agents-relay: refreshed 0.1.1 -> 0.2.0"))
+            self.assertLess(lines.index("agents-relay: refreshed 0.1.1 -> 0.2.0"), lines.index("klanker: current 0.3.0"))
+
+    def test_refresh_local_force_reinstalls_and_failure_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_pkg(root, "agents-workspace", "0.2.0")
+            _write_pkg(root, "agents-relay", "0.2.0", ["agents-workspace>=0.2.0"])
+            _write_pkg(root, "klanker", "0.3.0", ["agents-relay>=0.2.0"])
+            calls: list[list[str]] = []
+
+            def fake_version(dist: str) -> str:
+                return {"agents-workspace": "0.2.0", "agents-relay": "0.2.0", "klanker": "0.3.0"}[dist]
+
+            def fake_install(args: list[str], *, dry_run: bool) -> int:
+                calls.append(args)
+                return 1 if Path(args[1]).name == "agents-relay" else 0
+
+            buf = io.StringIO()
+            with patch.object(dev_suite.metadata, "version", new=fake_version), \
+                 patch.object(dev_suite, "_pip_install", new=fake_install), \
+                 redirect_stdout(buf):
+                rc = dev_suite.refresh_local(root, force=True)
+
+            self.assertEqual(rc, 1)
+            self.assertEqual([Path(args[1]).name for args in calls], ["agents-workspace", "agents-relay", "klanker"])
+            text = buf.getvalue()
+            self.assertIn("agents-relay: refresh failed (pip exit 1)", text)
+            self.assertIn("agents-workspace: refreshed 0.2.0 (forced)", text)
 
 
 if __name__ == "__main__":
