@@ -5,15 +5,15 @@ import { QUIET_SLEEP_MS, visualFor, type OverlayMark } from "../activity/mood.ts
 import { MarkGlyph, markPlace } from "../activity/marks.tsx";
 import { ANIMATION_MANIFEST_TYPE, type ActivityState, type AnimationManifest } from "../activity/types.ts";
 import { PolygonFace } from "./PolygonFace.tsx";
+import { PicturePlate } from "./PicturePlate.tsx";
 import type { BlockHandle } from "./Klanker.tsx";
 
 /**
  * One persona in a 1:1 box.
  *
  * The base is a polygon, a still image, or a sprite sheet. Eyes sit on a
- * polygon only. The mood mark is drawn on the silhouette, with a halo in
- * the background colour. The mark is not cut out of the square. The box
- * does not grow.
+ * polygon only. Asleep and happy close those eyes. The mood mark sits
+ * on the upper right and may leave the box. The body box stays 1:1.
  *
  * Motion moves the whole stack. A sprite sheet can set `motion: false`
  * when its frames already animate the state. The look is chosen and saved.
@@ -113,13 +113,13 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
       data-shape={draw === "blocks" ? shape : undefined}
       data-motion={!moves ? "off" : animate ? motion : "still"}
       {...(mark !== "none" ? { "data-overlay": mark } : {})}
-      className="relative inline-block shrink-0 overflow-hidden"
-      style={{ width: size, height: size, color: ink }}
+      className="relative inline-block shrink-0 overflow-visible"
+      style={{ width: size, height: size, color: ink, overflow: "visible" }}
     >
       <span
         data-stack="true"
         className={`block h-full w-full ${motionClass}`}
-        style={{ position: "relative", opacity: motion === "dim" && draw !== "blocks" ? 0.4 : 1 }}
+        style={{ position: "relative", overflow: "visible", opacity: motion === "dim" && draw !== "blocks" ? 0.4 : 1 }}
       >
         {draw === "blocks" ? (
           <PolygonFace
@@ -136,30 +136,17 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
           />
         ) : (
           <>
-            {picture ? (
-              <span
-                data-layer="base"
-                data-plate={draw}
-                className="block h-full w-full bg-current"
-                style={
-                  draw === "sprite"
-                    ? {
-                        backgroundImage: `url("${picture}")`,
-                        backgroundSize: `${(manifest?.sprite?.cols || 1) * 100}% ${(manifest?.sprite?.rows || 1) * 100}%`,
-                        backgroundPosition: "0 0",
-                        backgroundRepeat: "no-repeat",
-                      }
-                    : {
-                        backgroundImage: `url("${picture}")`,
-                        backgroundSize: "cover",
-                        backgroundPosition: "center",
-                        backgroundRepeat: "no-repeat",
-                      }
-                }
+            <span data-clip="true" className="absolute inset-0 block overflow-hidden">
+              <PicturePlate
+                kind={draw}
+                src={picture || ""}
+                cols={manifest?.sprite?.cols}
+                rows={manifest?.sprite?.rows}
+                frames={manifest?.sprite?.frames}
+                fps={manifest?.sprite?.fps}
+                animate={animate}
               />
-            ) : (
-              <span data-layer="base" data-plate={draw} className="block h-full w-full bg-current" />
-            )}
+            </span>
             {mark !== "none" ? (
               <svg
                 data-layer="marks"

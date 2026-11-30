@@ -31,17 +31,17 @@ export type AnimationRenderer = "blocks" | "sprite" | "image";
 /** What the base layer draws. Eyes exist only for a polygon. */
 export type BaseKind = "polygon" | "image" | "sprite";
 
-/** Polygon outlines. `square` is the rounded block. */
-export type PolygonShape = "triangle" | "star" | "square";
+/** Soft polygon outlines. `square` is the rounded block. */
+export type PolygonShape = "circle" | "triangle" | "star" | "square" | "pill" | "blob";
 
-export const POLYGON_SHAPES = ["triangle", "star", "square"] as const satisfies readonly PolygonShape[];
+export const POLYGON_SHAPES = ["circle", "triangle", "star", "square", "pill", "blob"] as const satisfies readonly PolygonShape[];
 
 /**
  * Three layers, bottom to top.
  *
  * 1. Base: a polygon, a still image, or a sprite sheet.
  * 2. Eyes: only when the base is a polygon. They blink and look.
- * 3. Mood marks: drawn on the base silhouette, inside the layout box.
+ * 3. Mood marks: drawn on the silhouette and allowed to leave the layout box.
  *
  * Motion moves the whole stack. A sprite sheet sets `motion` false when
  * its frames already animate each state.
@@ -64,8 +64,11 @@ export interface AnimationManifest {
     eye: number;
     shape?: PolygonShape;
   };
-  /** Uploaded sheet. The first cell fills the box. `motion: false` leaves the frames to move. */
-  sprite?: { src: string; cols: number; rows: number; motion?: boolean };
+  /**
+   * Uploaded sheet. Cells play in order at `fps`.
+   * `motion: false` leaves shared squash and stretch off.
+   */
+  sprite?: { src: string; cols: number; rows: number; motion?: boolean; fps?: number; frames?: number };
   /** Uploaded still image. Marks and the stack motion show the state. */
   image?: { src: string };
 }

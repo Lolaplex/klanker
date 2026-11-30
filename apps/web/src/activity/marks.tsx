@@ -3,14 +3,17 @@ import type { OverlayMark } from "./mood.ts";
 import type { PolygonShape } from "./types.ts";
 
 /**
- * Where a mark sits on the silhouette, as fractions of the 1:1 box.
- * The mark stays inside the box. It is not a hole in the square.
+ * Top-left of the mark, as a fraction of the 1:1 body.
+ * A negative y puts the mark above the body. The body box does not grow.
  */
 const ANCHOR: Record<PolygonShape | "image", { x: number; y: number; s: number }> = {
-  triangle: { x: 0.58, y: 0.04, s: 0.34 },
-  star: { x: 0.6, y: 0.02, s: 0.34 },
-  square: { x: 0.62, y: 0.02, s: 0.34 },
-  image: { x: 0.62, y: 0.04, s: 0.32 },
+  circle: { x: 0.64, y: -0.26, s: 0.52 },
+  triangle: { x: 0.62, y: -0.22, s: 0.52 },
+  star: { x: 0.66, y: -0.24, s: 0.5 },
+  square: { x: 0.64, y: -0.24, s: 0.52 },
+  pill: { x: 0.58, y: -0.22, s: 0.5 },
+  blob: { x: 0.64, y: -0.24, s: 0.52 },
+  image: { x: 0.62, y: -0.22, s: 0.5 },
 };
 
 export interface MarkPlace {
@@ -19,19 +22,11 @@ export interface MarkPlace {
   s: number;
 }
 
-/** Upper right of this base, grown a little at the smallest sizes, still inside the box. */
+/** Upper right of this base. The mark may leave the layout box. */
 export function markPlace(base: PolygonShape | "image" | "sprite", box: number): MarkPlace {
   const anchor = ANCHOR[base === "sprite" ? "image" : base];
-  let s = anchor.s;
-  if (box > 0 && s * box < 7) s = Math.min(0.4, 7 / box);
-  // The halo stroke sits outside the glyph. Keep that stroke inside the box.
-  const halo = (2.5 / 24) * s;
-  const margin = Math.max(halo, box > 0 ? 1 / box : 0.02);
-  let x = Math.min(anchor.x, 1 - s - margin);
-  let y = Math.min(anchor.y, 1 - s - margin);
-  if (x < margin) x = margin;
-  if (y < margin) y = margin;
-  return { x, y, s };
+  if (box > 0 && anchor.s * box < 8) return { ...anchor, s: Math.min(0.62, 8 / box) };
+  return anchor;
 }
 
 interface MarkDraw {

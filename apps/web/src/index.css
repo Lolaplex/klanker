@@ -601,8 +601,8 @@ input[type="checkbox"]:disabled {
   75% { transform: translateX(2px); }
 }
 @keyframes avatar-hop {
-  0%, 100% { transform: translateY(0) scale(1, 1); }
-  40% { transform: translateY(-3px) scale(0.96, 1.06); }
+  0%, 100% { transform: translateY(0); }
+  40% { transform: translateY(-4px); }
 }
 .motion-bob { animation: avatar-bob 2.4s ease-in-out infinite; }
 .motion-shake { animation: avatar-shake 0.45s linear infinite; }

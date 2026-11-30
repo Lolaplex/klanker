@@ -4,7 +4,7 @@ import { BlockEngine, poseTransform, type Mood } from "../klanker/behavior.ts";
 import { prefersReducedMotion, subscribe } from "../klanker/ticker.ts";
 import type { OverlayMark } from "../activity/mood.ts";
 import { MarkGlyph, markGroupTransform, type MarkPlace } from "../activity/marks.tsx";
-import { placedEyes, shapePath } from "../activity/shapes.ts";
+import { EYE_INK, EYE_STROKE, placedEyes, shapePath } from "../activity/shapes.ts";
 import type { PolygonShape } from "../activity/types.ts";
 import type { BlockHandle } from "./Klanker.tsx";
 
@@ -34,7 +34,7 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
   if (!engineRef.current) engineRef.current = new BlockEngine(mood, seed);
   const eyeScale = (size <= 14 ? 1.45 : size <= 20 ? 1.25 : 1) * eye;
   const still = BlockEngine.still(mood);
-  const eyes = placedEyes(shape, still, eyeScale);
+  const eyes = placedEyes(shape, still, eyeScale, mood);
 
   useImperativeHandle(
     ref,
@@ -58,14 +58,14 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
       const pose = frozen ? BlockEngine.still(engine.mood) : engine.sample(now);
       group.setAttribute("transform", poseTransform(pose));
       group.setAttribute("opacity", pose.alpha.toFixed(3));
-      const next = placedEyes(shape, pose, eyeScale);
+      const next = placedEyes(shape, pose, eyeScale, mood);
       svg.querySelectorAll("[data-eye]").forEach((node, index) => {
         const spot = next[index];
         if (!spot) return;
-        node.setAttribute("cx", spot.ex.toFixed(4));
-        node.setAttribute("cy", spot.ey.toFixed(4));
-        node.setAttribute("rx", spot.rx.toFixed(4));
-        node.setAttribute("ry", (spot.open <= 0 ? 0 : spot.ry).toFixed(4));
+        node.setAttribute("d", spot.d);
+        node.setAttribute("data-eye-style", spot.style);
+        node.setAttribute("fill", spot.style === "oval" ? EYE_INK : "none");
+        node.setAttribute("stroke", spot.style === "oval" ? "none" : EYE_INK);
       });
     };
     if (!animate || prefersReducedMotion()) {
@@ -89,14 +89,15 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
         <path data-layer="base" data-block="true" d={shapePath(shape)} fill="currentColor" />
         <g data-layer="eyes">
           {eyes.map((spot, index) => (
-            <ellipse
+            <path
               key={index}
               data-eye={index === 0 ? "l" : "r"}
-              cx={spot.ex}
-              cy={spot.ey}
-              rx={spot.rx}
-              ry={spot.open <= 0 ? 0 : spot.ry}
-              fill="var(--bg-surface)"
+              data-eye-style={spot.style}
+              d={spot.d}
+              fill={spot.style === "oval" ? EYE_INK : "none"}
+              stroke={spot.style === "oval" ? "none" : EYE_INK}
+              strokeWidth={EYE_STROKE}
+              strokeLinecap="round"
             />
           ))}
         </g>

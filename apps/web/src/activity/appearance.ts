@@ -29,8 +29,12 @@ export interface PersonaPicture {
   data: string;
   cols?: number;
   rows?: number;
-  /** Sprite only. False when the frames already move. */
+  /** False when shared squash and stretch should stay off. */
   motion?: boolean;
+  /** Sprite only. Cells per second. */
+  fps?: number;
+  /** Sprite only. How many cells to play. Defaults to the whole grid. */
+  frames?: number;
 }
 
 export interface PersonaFace {
@@ -85,18 +89,31 @@ export function parseLook(value: unknown): BlockLook | null {
 
 export function parsePicture(value: unknown): PersonaPicture | null {
   if (!value || typeof value !== "object") return null;
-  const row = value as { renderer?: unknown; mime?: unknown; data?: unknown; cols?: unknown; rows?: unknown; motion?: unknown };
+  const row = value as {
+    renderer?: unknown;
+    mime?: unknown;
+    data?: unknown;
+    cols?: unknown;
+    rows?: unknown;
+    motion?: unknown;
+    fps?: unknown;
+    frames?: unknown;
+  };
   if (row.renderer !== "image" && row.renderer !== "sprite") return null;
   if (typeof row.mime !== "string" || !AVATAR_MIMES.includes(row.mime as (typeof AVATAR_MIMES)[number])) return null;
   if (typeof row.data !== "string" || !row.data) return null;
   const picture: PersonaPicture = { renderer: row.renderer, mime: row.mime, data: row.data };
+  if (row.motion === false) picture.motion = false;
   if (row.renderer === "sprite") {
     const cols = Number(row.cols);
     const rows = Number(row.rows);
     if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || cols > 12 || rows < 1 || rows > 12) return null;
     picture.cols = cols;
     picture.rows = rows;
-    if (row.motion === false) picture.motion = false;
+    const fps = Number(row.fps);
+    if (Number.isInteger(fps) && fps >= 1 && fps <= 24) picture.fps = fps;
+    const frames = Number(row.frames);
+    if (Number.isInteger(frames) && frames >= 1 && frames <= cols * rows) picture.frames = frames;
   }
   return picture;
 }
@@ -141,12 +158,13 @@ export function blocksManifest(look?: BlockLook): AnimationManifest {
 export function manifestFor(face: PersonaFace | null, fallback?: BlockLook): AnimationManifest {
   const look = face?.appearance || fallback;
   if (face?.avatar?.renderer === "image") {
+    const motion = face.avatar.motion !== false;
     return {
       type: ANIMATION_MANIFEST_TYPE,
       renderer: "image",
       image: { src: pictureSrc(face.avatar) },
       blocks: look,
-      layers: { base: "image", eyes: false, marks: true, motion: true },
+      layers: { base: "image", eyes: false, marks: true, motion },
     };
   }
   if (face?.avatar?.renderer === "sprite" && face.avatar.cols && face.avatar.rows) {
@@ -159,6 +177,8 @@ export function manifestFor(face: PersonaFace | null, fallback?: BlockLook): Ani
         cols: face.avatar.cols,
         rows: face.avatar.rows,
         ...(motion ? {} : { motion: false }),
+        ...(face.avatar.fps ? { fps: face.avatar.fps } : {}),
+        ...(face.avatar.frames ? { frames: face.avatar.frames } : {}),
       },
       blocks: look,
       layers: { base: "sprite", eyes: false, marks: true, motion },

@@ -168,7 +168,7 @@ def _check_look(value: Any) -> dict:
     # The client draws that face as the rounded square.
     if "shape" in value and value.get("shape") is not None:
         shape = value.get("shape")
-        if shape not in ("triangle", "star", "square"):
+        if shape not in ("circle", "triangle", "star", "square", "pill", "blob"):
             raise FaceError("The look is not valid.")
         out["shape"] = shape
     return out
@@ -195,6 +195,8 @@ def _check_picture(value: Any) -> dict:
     if not _magic_matches(mime, raw):
         raise FaceError("Use a PNG, JPEG, WebP, or GIF file.")
     out = {"renderer": renderer, "mime": mime, "data": data}
+    if value.get("motion") is False:
+        out["motion"] = False
     if renderer == "sprite":
         try:
             cols = int(value.get("cols"))
@@ -205,6 +207,16 @@ def _check_picture(value: Any) -> dict:
             raise FaceError("Set the columns and the rows.")
         out["cols"] = cols
         out["rows"] = rows
+        fps = value.get("fps")
+        if fps is not None:
+            if isinstance(fps, bool) or not isinstance(fps, int) or fps < 1 or fps > 24:
+                raise FaceError("The picture is not valid.")
+            out["fps"] = fps
+        frames = value.get("frames")
+        if frames is not None:
+            if isinstance(frames, bool) or not isinstance(frames, int) or frames < 1 or frames > cols * rows:
+                raise FaceError("The picture is not valid.")
+            out["frames"] = frames
     return out
 
 

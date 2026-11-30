@@ -99,7 +99,7 @@ class PersonaAppearance(unittest.TestCase):
                 wsmod.create_persona(ws, "nova", {"name": "Nova"})
                 with self.assertRaises(FaceError):
                     wsmod.create_persona(ws, "nova", {
-                        "appearance": {"seed": 3, "hue": 10, "eye": 1, "shape": "circle"},
+                        "appearance": {"seed": 3, "hue": 10, "eye": 1, "shape": "spike"},
                     })
                 with self.assertRaises(FaceError):
                     wsmod.create_persona(ws, "nova", {
@@ -109,6 +109,43 @@ class PersonaAppearance(unittest.TestCase):
                             "data": base64.b64encode(b"not an image!!").decode("ascii"),
                         },
                     })
+
+    def test_a_sprite_keeps_its_motion_and_frame_grid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"AGENTS_HOST_DIR": str(Path(tmp) / "host")}
+            with patch.dict(os.environ, env, clear=False):
+                host = Host.from_env()
+                host.create("default")
+                ws = host.select_workspace()
+                look = {"seed": 5, "hue": 80, "eye": 1, "shape": "circle"}
+                picture = {
+                    "renderer": "sprite",
+                    "mime": "image/png",
+                    "data": base64.b64encode(PNG).decode("ascii"),
+                    "cols": 4,
+                    "rows": 1,
+                    "motion": False,
+                    "fps": 6,
+                    "frames": 4,
+                }
+                wsmod.create_persona(ws, "nova", {"name": "Nova", "appearance": look, "avatar": picture})
+                row = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
+                self.assertEqual(row["appearance"], look)
+                self.assertEqual(row["avatar"]["motion"], False)
+                self.assertEqual(row["avatar"]["fps"], 6)
+                self.assertEqual(row["avatar"]["frames"], 4)
+                self.assertEqual(row["avatar"]["cols"], 4)
+                wsmod.create_persona(ws, "nova", {"name": "Rex"})
+                again = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
+                self.assertEqual(again["appearance"]["shape"], "circle")
+                self.assertEqual(again["avatar"]["motion"], False)
+                self.assertEqual(again["avatar"]["fps"], 6)
+                host.create("beta")
+                other = host.workspace("beta")
+                wsmod.create_persona(other, "nova", {"name": "N"})
+                shared = next(item for item in wsmod.list_personas(other) if item["id"] == "nova")
+                self.assertEqual(shared["avatar"]["frames"], 4)
+                self.assertEqual(shared["avatar"]["data"], picture["data"])
 
     def test_a_workspace_value_is_adopted_and_kept(self):
         with tempfile.TemporaryDirectory() as tmp:

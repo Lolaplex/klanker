@@ -51,9 +51,9 @@ The activity avatar is three layers inside a 1:1 box. The box does not grow.
 
 1. Base. A polygon, a still image, or a sprite sheet.
 2. Eyes. Only for a polygon. They blink and look. Each outline has its own eye position.
-3. Mood marks. Drawn on top, on the upper right of that base's silhouette. A halo in the background colour keeps the mark readable. The mark is not a hole in the square, and it is not clipped to the square. The mark, halo included, stays inside the box.
+3. Mood marks. Drawn on the upper right of that base's silhouette, and allowed to leave the box. A halo in the background colour keeps the mark readable. The mark is not a hole in the square. The body box stays 1:1, so a row of avatars still lines up. A hop is not clipped.
 
-Motion (squash, stretch, bounce, hop, shake, nod) moves the whole stack. A polygon carries the mark in the same transform as the outline. An image or a sprite sheet uses the same bob, shake, or hop on the stack. A sprite sheet may set `motion: false` when its frames already animate each state. Then the stack stays still.
+Motion (squash, stretch, bounce, hop, shake, nod) moves the whole stack, including a mark that sits outside the box. A polygon carries the mark in the same transform as the outline. An image or a sprite sheet uses the same bob, shake, or hop on the stack. The picture has no fill behind it, and it is drawn a little larger than its clip so the edge does not show a line. A sprite sheet plays its cells at `fps` (8 when omitted). It may set `motion: false` when its frames already squash and stretch. The cells still play.
 
 `persona-animation/v1` records the layers:
 
@@ -70,12 +70,12 @@ A sheet that already moves:
 
 ```ts
 layers: { base: "sprite", eyes: false, marks: true, motion: false }
-sprite: { src, cols, rows, motion: false }
+sprite: { src, cols, rows, fps: 6, frames: 4, motion: false }
 ```
 
 ## Polygon shapes
 
-The base polygon is a triangle, a star, or the rounded square. The hue comes from the saved look. The shape is chosen once, with the hue and the eye size, and stored on the look. A look with no shape draws as the rounded square. A rename does not change the shape.
+The base is a soft blob: circle, triangle, star, rounded square, pill, or blob. Corners are round. A star keeps a large body and shallow points. Most outlines tilt a little. Eyes are small dark vertical ovals. Asleep closes them into a flat arc. Happy closes them into an upward arc. The hue comes from the saved look. The shape is chosen once, with the hue and the eye size, and stored on the look. A look with no shape draws as the rounded square. A rename does not change the shape.
 
 ## Activity
 
@@ -96,7 +96,7 @@ The activity machine picks the shown state. The avatar maps it:
 
 The full mark catalog stays available for a later map. The gallery draws every mark. The names are: joy lines, sparkle, hearts, dollar sign, flame, closed eyes, anger vein, steam, shock lines, sweat drop, panic lines, blush lines, attention lines, light bulb, scribble cloud, gloom lines, ghost, Zzz, question mark, exclamation, ellipsis dots.
 
-A sprite sheet or a still image is a manifest value. The name card and the editor can upload either, or return to the generated polygon. They do not draw the polygon. The mark sits on the picture's upper right. The box stays 1:1.
+A sprite sheet or a still image is part of the same face record as the look. The record holds the shape, the hue, the eye size, the motion flag, the frame grid and the frame rate, and the picture bytes. Another instance can draw the face from that record alone. The relay does not see it. The name card and the editor can upload a picture, or return to the generated polygon. They do not draw the polygon. The mark sits above the picture. The body box stays 1:1.
 
 ## Look
 
@@ -104,6 +104,6 @@ The look is chosen once (`appearance`: seed, hue, eye, and shape when one was ch
 
 ## Where it is used
 
-- Name card, chat header, and the thinking line: the 1:1 box for the open persona. The mark sits on the silhouette.
+- Name card, chat header, and the thinking line: the 1:1 body for the open persona. The mark may sit above that body.
 - Session rows: a 1:1 status dot from the same machine. The row does not draw the polygon or the mark.
 - Dev gallery: `#motion`. Each row is one base. Each column is one state. A size ladder shows 14, 16, 28, 48, and 96 px.
