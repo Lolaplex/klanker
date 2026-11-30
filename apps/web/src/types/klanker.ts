@@ -424,6 +424,13 @@ export interface WorkspaceHosts {
   hub_offline: boolean;
   self_device_id?: string;
   hosts: WorkspaceHost[];
+  /** Spoke-side (klanker#183/W15-01): /v1/hub/peers was refused or
+   *  unreachable while the hub link itself is live — the rows below are
+   *  the synthesized self+hub subset, not the real peer list. Distinct
+   *  from hub_offline (the hub link itself is down). */
+  peers_degraded?: boolean;
+  /** Rows were synthesized locally (self+hub) instead of relayed. */
+  peers_synthesized?: boolean;
 }
 
 export interface WorkspaceHost {

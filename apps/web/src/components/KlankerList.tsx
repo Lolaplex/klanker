@@ -24,7 +24,6 @@ import { WorkspaceHosts, WorkspaceRow } from "../types/klanker";
 import { KlankerMark } from "./KlankerMark";
 import { wsSyncBadge, type WsBadge, type WsBadgeKind } from "../wsTree";
 import { personaVisibleLabel } from "../firstPersona";
-import { inputClass } from "./ui/inputClass";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 
 export interface SessionRow {
@@ -135,11 +134,20 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   const [isDragging, setIsDragging] = useState(false);
   const [highlightRow, setHighlightRow] = useState("");
   const resizing = useRef(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [desktopViewport, setDesktopViewport] = useState(() => typeof window === "undefined" || window.innerWidth >= 768);
   const expandWsRef = useRef(onExpandWs);
   const expandPersonaRef = useRef(onExpandPersona);
   expandWsRef.current = onExpandWs;
   expandPersonaRef.current = onExpandPersona;
   const { openMenu } = useContextMenu();
+
+  useEffect(() => {
+    const syncViewport = () => setDesktopViewport(window.innerWidth >= 768);
+    syncViewport();
+    window.addEventListener("resize", syncViewport);
+    return () => window.removeEventListener("resize", syncViewport);
+  }, []);
 
   useEffect(() => {
     if (selWs) {
@@ -304,7 +312,8 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   const widthClasses = collapsed
     ? "md:w-[52px] md:min-w-[52px] md:max-w-[52px]"
     : "md:w-[var(--sidebar-width)] md:min-w-[208px] md:max-w-[420px]";
-  const railButton = "inline-flex h-9 w-9 items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary";
+  const iconMode = collapsed && desktopViewport;
+  const actionIconCell = "flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary md:h-9 md:w-9";
 
   return (
     <aside
@@ -329,33 +338,75 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
         className={`absolute -right-1 top-0 z-20 hidden h-full w-2 cursor-col-resize md:block hover:bg-strong ${collapsed ? "md:hidden" : ""}`}
       />
 
-      <div className="sidebar-expanded-choreo flex h-full min-h-0 flex-col">
-        <div className="h-11 shrink-0 flex items-center px-3 border-b border-subtle font-mono text-xs font-semibold tracking-wider text-ink-primary">
-          <button type="button" onClick={onToggleCollapse} title="Collapse sidebar (Ctrl/⌘ B)" aria-label="Collapse sidebar" className="flex min-w-0 items-center rounded-md px-1.5 py-1 -ml-1.5 transition-colors hover:bg-hover hover:opacity-80">
-            <KlankerMark size={18} className="mr-2 shrink-0" /><span className="sidebar-label-choreo">KLANKER</span>
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="h-11 shrink-0 border-b border-subtle">
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            title={iconMode ? "Expand sidebar (Ctrl/⌘ B)" : "Collapse sidebar (Ctrl/⌘ B)"}
+            aria-label={iconMode ? "Expand sidebar" : "Collapse sidebar"}
+            className="flex h-11 w-full items-center outline-none transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
+          >
+            <span className="flex h-11 w-[52px] shrink-0 items-center justify-center">
+              <KlankerMark size={20} className="shrink-0" />
+            </span>
           </button>
         </div>
 
-        <div className="border-b border-subtle p-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-ink-dim" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter workspaces and chats" aria-label="Filter sidebar" className={`${inputClass} pl-7 text-[11px]`} />
+        <div className="border-b border-subtle py-2">
+          <div className="px-2">
+            <div className="sidebar-action-surface flex h-11 w-full items-center rounded-md border border-subtle bg-elevated md:h-9">
+              <button
+                type="button"
+                onClick={() => {
+                  if (iconMode) onOpenPalette?.();
+                  else searchInputRef.current?.focus();
+                }}
+                title={iconMode ? "Search (⌘K)" : "Filter sidebar"}
+                aria-label={iconMode ? "Search" : "Focus sidebar filter"}
+                className={`${actionIconCell} rounded-l-md transition-colors hover:text-ink-primary`}
+              >
+                <Search className="h-4 w-4" />
+              </button>
+              <div className="sidebar-reveal-choreo min-w-0 flex-1 pr-2">
+                <input
+                  ref={searchInputRef}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Filter workspaces and chats"
+                  aria-label="Filter sidebar"
+                  className="h-11 w-full min-w-0 border-0 bg-transparent px-0 py-0 font-mono text-[11px] text-ink-primary outline-none placeholder-ink-dim md:h-9"
+                />
+              </div>
+            </div>
           </div>
           {firstWs && firstPersona && !q && (
-            <button type="button" onClick={() => onNewChat(firstWs, firstPersona)} className="mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-subtle bg-elevated px-2 font-mono text-xs text-ink-primary transition-colors hover:border-strong hover:bg-hover">
-              <Plus className="h-3 w-3" /> new chat
-            </button>
+            <div className="px-2 pt-2">
+              <button
+                type="button"
+                onClick={() => onNewChat(firstWs, firstPersona)}
+                title="New chat"
+                aria-label="New chat"
+                className="sidebar-action-surface flex h-11 w-full items-center rounded-md border border-subtle bg-elevated font-mono text-xs text-ink-primary transition-colors hover:border-strong hover:bg-hover md:h-9"
+              >
+                <span className={actionIconCell}><Plus className="h-4 w-4" /></span>
+                <span className="sidebar-reveal-choreo min-w-0 flex-1 pr-2 text-left">new chat</span>
+              </button>
+            </div>
           )}
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain">
-          <div className="px-3 pt-3 pb-1 flex items-center justify-between">
-            <span className="font-mono text-[10px] uppercase tracking-wider text-ink-dim">workspaces</span>
-            <button type="button" onClick={onNewWorkspace} title="New workspace" aria-label="New workspace" className="inline-flex h-6 w-6 items-center justify-center text-ink-dim hover:text-ink-primary">
-              <Plus className="w-3 h-3" />
-            </button>
+          <div className="flex min-h-11 items-center px-2 md:h-6 md:min-h-6">
+            <span className="h-8 w-9 shrink-0" aria-hidden="true" />
+            <div className="sidebar-reveal-choreo ml-2 min-w-0 flex-1 items-center justify-between">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-ink-dim">workspaces</span>
+              <button type="button" onClick={onNewWorkspace} title="New workspace" aria-label="New workspace" className="inline-flex h-10 w-10 items-center justify-center text-ink-dim hover:text-ink-primary md:h-6 md:w-6">
+                <Plus className="w-3 h-3" />
+              </button>
+            </div>
           </div>
-          {visibleWorkspaces.length === 0 && <p className={`px-3 py-2 font-mono text-[11px] ${!q && emptyNote ? "text-red-400" : "text-ink-dim"}`}>{q ? "no matches" : emptyNote || "no workspaces yet — create one."}</p>}
+          {visibleWorkspaces.length === 0 && !iconMode && <p className={`px-3 py-2 font-mono text-[11px] ${!q && emptyNote ? "text-red-400" : "text-ink-dim"}`}>{q ? "no matches" : emptyNote || "no workspaces yet — create one."}</p>}
           {visibleWorkspaces.map((w) => {
             const wsOpen = q ? true : openWs.has(w.id);
             const allPersonas = personasOf(w.id);
@@ -363,18 +414,36 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
               !q || match(q, w.label, w.id, p.name, p.id, p.role) || (sessionRowsOf(w.id, p.id) || []).some((s) => match(q, s.label, s.session, s.branch, s.repo, s.host))
             );
             const badge = wsSyncBadge(w, wsHostsOf(w.id));
+            const wsLabel = w.label || w.id;
+            const active = selWs === w.id;
             return (
               <div key={w.id} className="group" onContextMenu={(e) => openMenu(e, workspaceMenuItems(w))}>
                 <div className="relative flex items-center hover:bg-hover transition-colors">
-                  <button type="button" onClick={() => toggleWs(w.id)} className={`flex-1 min-w-0 min-h-11 md:min-h-8 text-left pl-3 pr-2 py-1.5 flex items-center gap-1 font-mono text-[11px] ${selWs === w.id ? "text-ink-primary" : "text-ink-secondary"}`}>
-                    {chevron(wsOpen)}<span className="sidebar-label-choreo truncate">{w.label || w.id}</span><SyncBadge badge={badge} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (iconMode) onSelectWorkspace?.(w.id);
+                      else toggleWs(w.id);
+                    }}
+                    title={wsLabel}
+                    aria-label={iconMode ? `Workspace ${wsLabel}` : undefined}
+                    className={`flex min-h-11 w-full min-w-0 items-center px-2 py-1 text-left font-mono text-[11px] md:min-h-9 ${active ? "text-ink-primary" : "text-ink-secondary"}`}
+                  >
+                    <span className="flex h-8 w-9 shrink-0 items-center justify-center">
+                      <span className={`inline-flex h-8 w-8 items-center justify-center rounded-md border font-mono text-[11px] font-semibold transition-colors ${active ? "border-accent bg-accent text-accent-ink" : "border-subtle bg-surface text-ink-secondary group-hover:border-strong group-hover:bg-hover group-hover:text-ink-primary"}`}>
+                        {(wsLabel.trim()[0] || "?").toUpperCase()}
+                      </span>
+                    </span>
+                    <span className="sidebar-reveal-choreo ml-2 flex min-w-0 flex-1 items-center gap-1">
+                      {chevron(wsOpen)}<span className="truncate">{wsLabel}</span><SyncBadge badge={badge} />
+                    </span>
                   </button>
-                  <div className={overlay}>
+                  {!iconMode && <div className={overlay}>
                     <button type="button" onClick={() => onWorkspaceSettings(w.id)} title="Workspace settings" aria-label="Workspace settings" className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><Settings2 className="w-3 h-3" /></button>
                     <button type="button" onClick={() => onDeleteWorkspace(w.id)} title="Archive workspace" aria-label="Archive workspace" className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><X className="w-3 h-3" /></button>
-                  </div>
+                  </div>}
                 </div>
-                {wsOpen && (
+                {wsOpen && !iconMode && (
                   <div>
                     {personas.map((p) => {
                       const pKey = `${w.id} ${p.id}`;
@@ -461,40 +530,6 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                   </div>
                 )}
               </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="sidebar-icon-rail absolute inset-0 z-10 hidden md:flex flex-col items-center bg-main py-2" data-testid="sidebar-icon-rail" aria-label="Collapsed workspace navigation">
-        <div className="flex flex-col items-center gap-2">
-          <button type="button" onClick={onToggleCollapse} title="Expand sidebar (Ctrl/⌘ B)" aria-label="Expand sidebar" className={railButton}>
-            <KlankerMark size={20} />
-          </button>
-          <button type="button" onClick={() => onOpenPalette?.()} title="Search (⌘K)" aria-label="Search" className={railButton}>
-            <Search className="h-4 w-4" />
-          </button>
-          <button type="button" onClick={() => firstWs && firstPersona && onNewChat(firstWs, firstPersona)} title="New chat (+)" aria-label="New chat" className={railButton}>
-            <Plus className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="my-2.5 h-px w-6 bg-subtle" />
-        <div className="flex min-h-0 flex-1 flex-col items-center gap-2.5 overflow-y-auto no-scrollbar">
-          {workspaces.map((w) => {
-            const label = w.label || w.id;
-            const active = selWs === w.id;
-            return (
-              <button
-                key={w.id}
-                type="button"
-                onClick={() => onSelectWorkspace?.(w.id)}
-                onContextMenu={(e) => openMenu(e, workspaceMenuItems(w))}
-                title={label}
-                aria-label={`Workspace ${label}`}
-                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border font-mono text-[11px] font-semibold transition-colors ${active ? "border-accent bg-accent text-accent-ink" : "border-subtle bg-surface text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary"}`}
-              >
-                {(label.trim()[0] || "?").toUpperCase()}
-              </button>
             );
           })}
         </div>

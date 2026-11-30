@@ -113,6 +113,19 @@ describe("unified 44px shell header", () => {
     assert.ok(!src.includes("Console Top Toolbar"), "duplicate chat toolbar remains");
     assert.ok(readFileSync("src/components/PowerComposer.tsx", "utf-8").includes("ProviderModelPicker"), "ProviderModelPicker must live in the composer");
   });
+
+  it("grows the opaque header shell by the iOS safe-area inset while the inner row stays 44px", () => {
+    const src = readFileSync("src/components/Header.tsx", "utf-8");
+    assert.ok(
+      src.includes('calc(2.75rem + env(safe-area-inset-top, 0px))'),
+      "header shell height must be 44px + safe-area inset, otherwise the 44px row bleeds into the chat in the PWA"
+    );
+    assert.ok(src.includes("bg-main"), "header must stay opaque — no transparent overlay over chat text");
+    assert.ok(src.includes("max-w-[48vw]"), "mobile right rail needs a width cap so breadcrumb keeps room");
+    assert.ok(src.includes("h-10 w-10"), "mobile nav trigger must be a 40px thumb target");
+    const css = readFileSync("src/index.css", "utf-8");
+    assert.ok(/header\s*\{[^}]*padding-top:\s*env\(safe-area-inset-top/.test(css), "header safe-area padding missing in index.css");
+  });
 });
 
 describe("sidebar navigation", () => {
@@ -127,6 +140,19 @@ describe("sidebar navigation", () => {
       assert.ok(html.includes("wip"), "unpushed WIP badge missing");
       assert.ok(html.includes("Rename chat"), "inline rename control missing");
       assert.ok(html.includes("Fork chat"), "fork control missing");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("uses thumb-height search and new-chat controls on mobile while keeping desktop density", async () => {
+    const r = await renderInDom(React.createElement(KlankerList, listProps));
+    try {
+      const html = r.html();
+      assert.ok(html.includes("flex h-11 w-full items-center rounded-md border border-subtle bg-elevated md:h-9"), "sidebar action rows must be 44px on mobile, 36px on desktop");
+      assert.ok(html.includes("md:h-9 md:w-9"), "action icon cells must return to desktop density at md:");
+      const input = document.querySelector('input[aria-label="Filter sidebar"]') as HTMLInputElement;
+      assert.ok(input.className.includes("h-11") && input.className.includes("md:h-9"), "filter input must be thumb-height on mobile");
     } finally {
       r.unmount();
     }
@@ -150,7 +176,8 @@ describe("sidebar navigation", () => {
     const collapsed = await renderInDom(React.createElement(KlankerList, { ...listProps, collapsed: true }));
     try {
       assert.ok(collapsed.html().includes("sidebar-collapsed"), "collapsed marker missing");
-      assert.ok(collapsed.html().includes("sidebar-icon-rail"), "collapsed icon rail missing");
+      assert.ok(collapsed.html().includes("sidebar-reveal-choreo"), "continuous reveal choreography missing");
+      assert.ok(!collapsed.html().includes("sidebar-icon-rail"), "overlay icon rail remains");
       assert.ok(collapsed.html().includes("md:w-[52px]"), "52px rail width missing");
     } finally {
       collapsed.unmount();

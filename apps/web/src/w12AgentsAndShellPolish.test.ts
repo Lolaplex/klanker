@@ -256,10 +256,14 @@ describe("W12D fixed dialogs and shell cleanup", () => {
       onToggleWorkbench: () => {},
     }));
     try {
-      const devices = document.querySelector('button[aria-label="Devices"]') as HTMLButtonElement;
-      assert.ok(devices, "devices badge missing");
-      assert.match(devices.textContent || "", /incompatible relay/);
-      assert.match(devices.title, /HTTP 404/);
+      // klanker#188 W15-06: the permanent devices pill is gone — an
+      // incompatible relay surfaces through the degraded-only indicator,
+      // which carries the reason in its title.
+      assert.equal(document.querySelector('button[aria-label="Devices"]'), null, "permanent devices pill remains");
+      const degraded = document.querySelector('button[aria-label="Connection degraded"]') as HTMLButtonElement;
+      assert.ok(degraded, "degraded indicator missing for incompatible relay");
+      assert.match(degraded.title, /incompatible relay/);
+      assert.match(degraded.title, /HTTP 404/);
     } finally {
       header.unmount();
     }
@@ -334,7 +338,7 @@ describe("W12D fixed dialogs and shell cleanup", () => {
     assert.ok(!header.includes("useThemeMode"), "Header still owns theme state");
   });
 
-  it("uses the expanded logo as collapse control and removes bottom rail duplicates", async () => {
+  it("uses one persistent logo control and removes the separate collapsed rail UI", async () => {
     let toggles = 0;
     const listProps = {
       workspaces: [{ id: "alpha", label: "Alpha", kind: "local" }],
@@ -363,7 +367,9 @@ describe("W12D fixed dialogs and shell cleanup", () => {
     const expanded = await renderList({ collapsed: false });
     try {
       const collapse = document.querySelector('button[aria-label="Collapse sidebar"]') as HTMLButtonElement;
-      assert.ok(collapse?.textContent?.includes("KLANKER"), "expanded logo is not the collapse button");
+      assert.ok(collapse, "logo collapse button missing");
+      assert.ok(collapse.querySelector('svg[aria-label="Klanker"]'), "Klanker mark missing from collapse button");
+      assert.equal(collapse.textContent?.includes("KLANKER"), false, "KLANKER wordmark remains in the sidebar header");
       click(collapse);
       assert.equal(toggles, 1);
       assert.equal(document.querySelector('button[aria-label="Collapse sidebar"] svg.lucide-panel-left-close'), null, "separate close icon remains");
@@ -372,13 +378,17 @@ describe("W12D fixed dialogs and shell cleanup", () => {
     }
     const collapsed = await renderList({ collapsed: true });
     try {
-      const rail = document.querySelector('[data-testid="sidebar-icon-rail"]') as HTMLElement;
-      assert.ok(rail.querySelector('button[aria-label="Expand sidebar"]'), "top rail expander missing");
-      assert.equal(rail.querySelector('button[aria-label="Settings"]'), null, "bottom rail Settings duplicate remains");
-      assert.equal([...rail.querySelectorAll('button[aria-label="Expand sidebar"]')].length, 1, "duplicate bottom rail expander remains");
-      const wsContainer = [...rail.querySelectorAll("div")].find((d) => d.querySelector('button[aria-label="Workspace Alpha"]')) as HTMLElement;
-      assert.ok(wsContainer?.className.includes("gap-2.5"), "workspace monograms lack gap-2.5");
-      assert.ok(src("src/components/KlankerList.tsx").includes("my-2.5 h-px"), "rail divider my-2.5 missing");
+      const aside = document.querySelector("aside") as HTMLElement;
+      assert.ok(aside.querySelector('button[aria-label="Expand sidebar"]'), "persistent expander missing");
+      assert.equal(aside.querySelector('[data-testid="sidebar-icon-rail"]'), null, "overlay icon rail remains");
+      assert.equal(aside.querySelector('button[aria-label="Settings"]'), null, "bottom rail Settings duplicate remains");
+      assert.equal([...aside.querySelectorAll('button[aria-label="Expand sidebar"]')].length, 1, "duplicate rail expander remains");
+      const monogram = aside.querySelector('button[aria-label="Workspace Alpha"]') as HTMLElement;
+      assert.ok(monogram?.textContent?.includes("A"), "workspace monogram missing from persistent tree row");
+      const listSrc = src("src/components/KlankerList.tsx");
+      assert.ok(listSrc.includes("sidebar-reveal-choreo"), "continuous reveal choreography missing");
+      assert.ok(!listSrc.includes("sidebar-icon-rail"), "separate rail implementation remains");
+      assert.ok(!listSrc.includes(">KLANKER<"), "KLANKER wordmark remains in source");
     } finally {
       collapsed.unmount();
     }

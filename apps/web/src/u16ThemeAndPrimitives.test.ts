@@ -101,10 +101,12 @@ describe("dynamic renderer wiring (source-checked)", () => {
     assert.ok(diff.includes("bg-main") && diff.includes("text-ink-primary") && diff.includes("border-subtle"), "semantic surface classes missing");
   });
 
-  it("KlankerMark uses css variables, zero hardcoded fills", () => {
+  it("KlankerMark uses fixed inverted brand variables, zero hardcoded fills", () => {
     const src = readFileSync("src/components/KlankerMark.tsx", "utf-8");
+    const css = readFileSync("src/index.css", "utf-8");
     assert.ok(!src.includes('fill="#ffffff"') && !src.includes('fill="#000000"'), "hardcoded fills remain");
-    assert.ok(src.includes("var(--accent)"), "accent var missing");
+    assert.ok(src.includes("var(--brand-tile)") && src.includes("var(--brand-ink)"), "brand vars missing");
+    assert.ok(css.includes("--brand-tile: #000000") && css.includes("--brand-ink: #ffffff"), "inverted brand tokens missing");
   });
 });
 

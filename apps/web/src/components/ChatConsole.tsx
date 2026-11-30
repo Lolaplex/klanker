@@ -293,11 +293,12 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if ((!input.trim() && files.length === 0) || sendHold) return;
+    if (!input.trim() && files.length === 0) return;
     if (isLoading) {
       if (input.trim()) void steer();
       return;
     }
+    if (sendHold) return;
     stickRef.current = true;
     scrollToBottom();
     const typed = input.trim();

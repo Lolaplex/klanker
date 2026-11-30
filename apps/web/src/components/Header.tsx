@@ -1,5 +1,5 @@
 import React from "react";
-import { Menu, Minus, PanelRight, Search, Settings, Square, X } from "lucide-react";
+import { Menu, Minus, PanelRight, Search, Settings, Square, WifiOff, X } from "lucide-react";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 
 interface HeaderProps {
@@ -10,6 +10,11 @@ interface HeaderProps {
   personaLabel?: string;
   chatTitle?: string;
   status?: ProcessStatus | null;
+  /** Selected workspace's hub link dropped (klanker#188 W15-06) — same
+   *  /v1/workspaces/<ws>/hosts payload the sidebar badges read. */
+  hubOffline?: boolean;
+  /** Open the devices surface (Settings → Devices) — wired to the degraded
+   *  indicator's click. */
   onOpenDevices?: () => void;
   onOpenSettings: () => void;
   onOpenWorkspace: () => void;
@@ -34,27 +39,38 @@ function tauriWindow(): TauriWindow | null {
   return w.__TAURI__?.window?.getCurrentWindow?.() ?? null;
 }
 
-function statusMeta(status: ProcessStatus | null | undefined): { label: string; dot: string } {
-  if (status?.state === "incompatible") return { label: "incompatible relay", dot: "bg-red-500" };
-  if (status?.detail === "unauthorized") return { label: "auth", dot: "bg-red-500" };
+function statusLabel(status: ProcessStatus | null | undefined): string {
+  if (status?.state === "incompatible") return "incompatible relay";
+  if (status?.detail === "unauthorized") return "auth";
   switch (status?.state) {
     case "running":
     case "not_owned":
-      return { label: "online", dot: "bg-success animate-pulse" };
+      return "online";
     case "starting":
-      return { label: "starting", dot: "bg-accent animate-pulse" };
+      return "starting";
     case "port_busy":
-      return { label: "port busy", dot: "bg-ink-secondary" };
+      return "port busy";
     default:
-      return { label: status?.state === "lost" ? "lost" : "offline", dot: "bg-ink-dim" };
+      return status?.state === "lost" ? "lost" : "offline";
   }
 }
 
+/** Inverse of the retired green "online" pill (klanker#188 W15-06): the
+ *  link is healthy exactly when the pill would have glowed green. An
+ *  unknown status (first poll still in flight) counts as healthy — the
+ *  degraded indicator must never flash on boot. */
+export function linkDegraded(status: ProcessStatus | null | undefined): boolean {
+  if (!status) return false;
+  if (status.state === "incompatible") return true;
+  if (status.detail === "unauthorized") return true;
+  return status.state !== "running" && status.state !== "not_owned";
+}
+
 const iconBtn =
-  "inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md border border-subtle bg-transparent px-2 text-[11px] font-mono text-ink-secondary transition-colors hover:bg-hover hover:border-strong hover:text-ink-primary";
+  "inline-flex h-10 min-w-10 items-center justify-center gap-1 rounded-md border border-subtle bg-transparent px-2 text-[11px] font-mono text-ink-secondary transition-colors hover:bg-hover hover:border-strong hover:text-ink-primary md:h-8 md:min-w-8";
 
 const ghostBtn =
-  "inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent bg-transparent text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary";
+  "inline-flex h-10 w-10 items-center justify-center rounded-md border border-transparent bg-transparent text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8";
 
 /** Unified 44px shell header (klanker#171): one navigation row, breadcrumb
  *  context in the center, chat/host controls and shell commands on the right. */
@@ -66,6 +82,7 @@ export const Header: React.FC<HeaderProps> = ({
   personaLabel,
   chatTitle,
   status,
+  hubOffline = false,
   onOpenDevices,
   onOpenSettings,
   onOpenWorkspace,
@@ -82,16 +99,27 @@ export const Header: React.FC<HeaderProps> = ({
   const run = (fn: (w: TauriWindow) => Promise<void>) => () => {
     if (win) void fn(win).catch(() => undefined);
   };
-  const pill = statusMeta(status);
+  const label = statusLabel(status);
   const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || "");
+  // Degraded-only sync indicator: renders nothing while the relay link and
+  // the workspace hub link are healthy (klanker#188 W15-06).
+  const relayDown = linkDegraded(status);
+  const degradedReasons: string[] = [];
+  if (relayDown) degradedReasons.push(status?.detail ? `${label}: ${status.detail}` : label);
+  if (hubOffline) degradedReasons.push("hub offline — synced members unreachable");
+  const degraded = Boolean(activeInstance) && degradedReasons.length > 0;
 
   return (
-    <header data-tauri-drag-region className="h-11 shrink-0 select-none border-b border-subtle bg-main z-30 touch-none">
-      <div className="grid h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-2" data-tauri-drag-region>
+    <header
+      data-tauri-drag-region
+      className="h-11 shrink-0 select-none border-b border-subtle bg-main z-30 touch-none"
+      style={{ height: "calc(2.75rem + env(safe-area-inset-top, 0px))" }}
+    >
+      <div className="grid h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 md:gap-2" data-tauri-drag-region>
         <div className="flex min-w-0 items-center gap-1">
           <button
             onClick={onOpenNav}
-            className="md:hidden inline-flex h-9 w-9 items-center justify-center text-ink-secondary hover:text-ink-primary"
+            className="md:hidden inline-flex h-10 w-10 items-center justify-center text-ink-secondary hover:text-ink-primary"
             aria-label="Open navigation"
           >
             <Menu className="w-4 h-4" />
@@ -130,7 +158,7 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </nav>
 
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex max-w-[48vw] items-center gap-1 overflow-x-auto no-scrollbar md:max-w-none">
           {pendingApprovals > 0 && (
             <span className="rounded-full border border-strong bg-accent px-1.5 py-0.5 font-mono text-[9px] text-accent-ink" title="Pending approvals">
               {pendingApprovals}
@@ -141,10 +169,15 @@ export const Header: React.FC<HeaderProps> = ({
             <Search className="h-3.5 w-3.5" />
             <kbd className="hidden lg:inline font-mono text-[10px] text-ink-dim">{isMac ? "⌘K" : "Ctrl K"}</kbd>
           </button>
-          {activeInstance && onOpenDevices && (
-            <button type="button" onClick={onOpenDevices} aria-label="Devices" title={status?.detail ? `${pill.label}: ${status.detail}` : `Devices · ${pill.label}`} className={iconBtn}>
-              <span className={`h-1.5 w-1.5 rounded-full ${pill.dot}`} />
-              <span className={status?.state === "incompatible" ? "max-w-40 truncate" : "hidden xl:inline"}>{pill.label}</span>
+          {degraded && (
+            <button
+              type="button"
+              onClick={onOpenDevices}
+              aria-label="Connection degraded"
+              title={`${degradedReasons.join(" · ")} — open Settings → Devices`}
+              className={`${iconBtn} text-ink-muted`}
+            >
+              <WifiOff className="h-3.5 w-3.5" />
             </button>
           )}
           <button

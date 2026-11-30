@@ -36,7 +36,9 @@ move file timestamps, so any poll keyed on file mtimes is blind to them.
 Cache lanes react to invalidation events; open views revalidate on
 domain invalidation, not on their own schedule.
 
-Open: whether persona:* ingest should additionally emit persona.changed
-(needs the W15-03 persona projection to settle first), and whether
-bursts of store.changed should coalesce into one session refresh per
-workspace per debounce window rather than one per batch.
+Settled (W15-03): persona:* ingest emits persona.changed with
+source: "sync", and local non-sync persona.changed events are wake
+sources for the projection tick — same echo discipline as every other
+domain. Open: whether bursts of store.changed should coalesce into one
+session refresh per workspace per debounce window rather than one per
+batch.

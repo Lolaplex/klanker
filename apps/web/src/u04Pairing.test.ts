@@ -1,6 +1,7 @@
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
@@ -30,7 +31,7 @@ import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
 import { NewKlankerModal } from "./components/NewKlankerModal.tsx";
 import { fullInviteUrl, pairLinkView, relayMountError, deviceConnectLabel, parsePairInput } from "./pairLink.ts";
 import { api } from "./services/api.ts";
-import type { KlankerInstance, WorkspaceRow } from "./types/klanker.ts";
+import type { KlankerInstance, WorkspaceHosts, WorkspaceRow } from "./types/klanker.ts";
 
 // U04 two-layer pairing oracle (klanker#159): layer-1 device pairing in
 // the Devices drawer only, layer-2 ws sharing in workspace settings only.
@@ -181,7 +182,6 @@ describe("DevicesPanel action bar", () => {
         onEditInstance: () => {},
         onConnect: () => {},
         onPair: () => {},
-        onClose: () => {},
       } as never)
     );
     assert.ok(html.includes("Link a device"), "pair button missing");
@@ -189,14 +189,32 @@ describe("DevicesPanel action bar", () => {
     assert.ok(!html.includes("hub on LAN"), "duplicate hub checkbox must be gone");
     assert.ok(!html.includes("PROVIDERS"), "read-only providers card must be gone");
   });
+
+  it("is embedded inline content — no sheet overlay, no close button (klanker#188 W15-06)", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(DevicesPanel, {
+        instance: inst,
+        status: null,
+        instances: [inst],
+        onEditInstance: () => {},
+        onConnect: () => {},
+        onPair: () => {},
+      } as never)
+    );
+    assert.ok(!html.includes("fixed inset-0"), "sheet overlay chrome must be gone");
+    assert.ok(!html.includes("bg-black/70"), "sheet backdrop must be gone");
+    // The manual refresh affordance survives the move into settings.
+    assert.ok(html.includes("Refresh devices"), "refresh button missing");
+  });
 });
 
 describe("Header devices pill", () => {
-  it("has no standalone Pair button and labels the status pill Devices", () => {
+  it("has no standalone Pair button and no permanent devices pill in the healthy state (klanker#188 W15-06)", () => {
     const html = renderToStaticMarkup(
       React.createElement(Header, {
         activeInstance: inst,
         selWs: "alpha",
+        status: { is_running: true, port: 8787, state: "running" },
         onOpenSettings: () => {},
         onOpenManage: () => {},
         onOpenNav: () => {},
@@ -204,7 +222,8 @@ describe("Header devices pill", () => {
       } as never)
     );
     assert.ok(!/>Pair</.test(html), "standalone Pair button must be retired");
-    assert.ok(html.includes("Devices"), "devices pill missing");
+    assert.ok(!html.includes('aria-label="Devices"'), "permanent devices pill must be retired");
+    assert.ok(!html.includes(">online<"), "green online pill must not render in the healthy state");
   });
 });
 
@@ -269,6 +288,182 @@ describe("WorkspaceModal sharing tab layer-2 gating", () => {
       } finally {
         r.unmount();
       }
+    }
+  });
+});
+
+// klanker#187 (W15-05): honest 2-tier sync policy, hub-row clarity and
+// external-only guest invite copy. The backend enforces `shared`
+// identically to `synced` — the UI must not invent a third tier.
+describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
+  const ws = (policy: string): WorkspaceRow =>
+    ({
+      id: "alpha",
+      label: "alpha",
+      sync_policy: policy,
+      sync_hosts: [],
+      repos: [],
+      execution: { failover: "none" },
+    }) as unknown as WorkspaceRow;
+
+  const hostsPayload = (over: Partial<WorkspaceHosts> = {}): WorkspaceHosts => ({
+    workspace: "alpha",
+    sync_policy: "synced",
+    owner: "dev-me",
+    default_host: "dev-me",
+    hub_offline: false,
+    self_device_id: "dev-me",
+    hosts: [
+      { device_id: "dev-me", label: "devbox", role: "owner", self: true, online: true, via: "local", last_seen: 0, status: "online", leases: [] },
+      { device_id: "hub1", label: "klanker-vps", role: "hub", self: false, online: true, via: "hub", last_seen: 0, status: "online", leases: [] },
+    ],
+    ...over,
+  });
+
+  const jsonResponse = (body: unknown) =>
+    new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+
+  const mockRelayFetch = (hosts: WorkspaceHosts): (() => void) => {
+    const orig = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async (input: unknown) => {
+      const url = typeof input === "string" ? input : ((input as { url?: string })?.url || "");
+      if (url.includes("/v1/workspaces/alpha/hosts")) return jsonResponse(hosts);
+      if (url.includes("/v1/hub/devices")) return jsonResponse({ devices: [] });
+      return jsonResponse({});
+    };
+    return () => {
+      (globalThis as { fetch: unknown }).fetch = orig;
+    };
+  };
+
+  const renderSharing = async (policy: string) => {
+    const r = await renderInDom(
+      React.createElement(WorkspaceModal, {
+        instance: inst,
+        workspace: ws(policy),
+        initialTab: "sharing",
+        onSaved: () => {},
+        onClose: () => {},
+      } as never)
+    );
+    // Flush the hosts/devices fetch chains into state.
+    await act(async () => {
+      await new Promise((res) => setTimeout(res, 0));
+    });
+    await act(async () => {
+      await new Promise((res) => setTimeout(res, 0));
+    });
+    return r;
+  };
+
+  it("policy select source offers exactly the two honest tiers", () => {
+    const s = readFileSync("src/components/WorkspaceModal.tsx", "utf-8");
+    assert.match(s, /local only — stays on this device/);
+    assert.match(s, /synced — two-way sync across selected devices & hub/);
+    assert.ok(!s.includes("open member join"), "dishonest open-join copy must be gone");
+    // Exactly two options in the sync-policy select (the repo checkout-mode
+    // select legitimately carries its own `shared` value — scope to the
+    // policy options array).
+    const m = s.match(/ariaLabel="sync policy"\s*\n?\s*options=\{([\s\S]*?)\]\}/);
+    assert.ok(m, "sync policy select options block not found");
+    const values = [...m[1].matchAll(/value: "(\w+)"/g)].map((v) => v[1]);
+    assert.deepEqual(values, ["local", "synced"], "sync policy must offer exactly local + synced");
+  });
+
+  it("legacy shared input displays as synced without throwing", async () => {
+    const restore = mockRelayFetch(hostsPayload());
+    try {
+      const r = await renderSharing("shared");
+      try {
+        const html = r.html();
+        assert.ok(
+          html.includes("synced — two-way sync across selected devices"),
+          "legacy shared must display the synced tier label"
+        );
+        assert.ok(!html.includes("open member join"), "open-join lie rendered");
+      } finally {
+        r.unmount();
+      }
+    } finally {
+      restore();
+    }
+  });
+
+  it("renders the hub row with a HUB badge and automatic-destination copy, never a checkbox", async () => {
+    const restore = mockRelayFetch(hostsPayload());
+    try {
+      const r = await renderSharing("synced");
+      try {
+        const html = r.html();
+        assert.ok(html.includes("automatic sync destination"), "hub auto-destination copy missing");
+        assert.ok(html.includes(">hub</span>"), "HUB badge missing on the hub row");
+        assert.ok(
+          !html.includes('aria-label="sync member klanker-vps"'),
+          "hub row must not render as a toggleable member checkbox"
+        );
+        // No peer devices beyond the hub — the copy must not imply nothing syncs.
+        assert.ok(
+          html.includes("syncs with your hub — share with more devices by pairing them first"),
+          "hub-is-a-sync-destination empty state missing"
+        );
+        assert.ok(!html.includes("no paired devices — pair one"), "misleading nothing-syncs empty state");
+      } finally {
+        r.unmount();
+      }
+    } finally {
+      restore();
+    }
+  });
+
+  it("peers_degraded and hub_offline render distinct accurate copy", async () => {
+    const restore = mockRelayFetch(hostsPayload({ peers_degraded: true }));
+    try {
+      const r = await renderSharing("synced");
+      try {
+        const html = r.html();
+        assert.ok(html.includes("peer list unavailable — hub link is live"), "peers_degraded copy missing");
+        assert.ok(!html.includes("hub offline — member devices are unreachable"), "degraded must not read as offline");
+      } finally {
+        r.unmount();
+      }
+    } finally {
+      restore();
+    }
+
+    const restore2 = mockRelayFetch(hostsPayload({ hub_offline: true }));
+    try {
+      const r = await renderSharing("synced");
+      try {
+        const html = r.html();
+        assert.ok(html.includes("hub offline — member devices are unreachable"), "hub_offline copy missing");
+        assert.ok(!html.includes("peer list unavailable — hub link is live"), "offline must not read as degraded");
+      } finally {
+        r.unmount();
+      }
+    } finally {
+      restore2();
+    }
+  });
+
+  it("guest invite copy scopes itself to external devices and guests", async () => {
+    const restore = mockRelayFetch(hostsPayload());
+    try {
+      const r = await renderSharing("synced");
+      try {
+        const html = r.html();
+        assert.ok(
+          html.includes("your own paired machines sync via the devices list above, no invite needed"),
+          "external-only guest invite clarification missing"
+        );
+        assert.ok(
+          html.includes("Restricted access — guests can only see and sync this workspace"),
+          "workspace-scoped restriction copy missing"
+        );
+      } finally {
+        r.unmount();
+      }
+    } finally {
+      restore();
     }
   });
 });

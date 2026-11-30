@@ -21,6 +21,13 @@ MIGRATE_ATTRS = {
     # carry these. The record lives on the host store; a mirror in the
     # workspace store lets a peer receive the same text value.
     "persona:face": ("text", "one"),
+    # live persona projection (W15-03): canonical non-secret fields
+    # synced between hosts; persona:deleted is the tombstone.
+    "persona:role": ("text", "one"),
+    "persona:prompt": ("text", "one"),
+    "persona:model": ("text", "one"),
+    "persona:provider": ("text", "one"),
+    "persona:deleted": ("bool", "one"),
     "cfg:key": ("text", "one"),
     "cfg:value": ("text", "one"),
     "cfg:key_env": ("text", "one"),
