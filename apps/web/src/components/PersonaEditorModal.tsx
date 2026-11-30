@@ -88,6 +88,7 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
         <div className="p-4 flex flex-col gap-3 overflow-y-auto">
           {!loaded && !note && <p className="text-[10px] text-ink-dim">loading manifest…</p>}
           <label className="flex flex-col gap-1">
+            {/* The reserved label stays allowed here. The name step refuses it. */}
             <span className={labelClass}>name</span>
             <input
               className={inputClass}

@@ -1,12 +1,11 @@
 import React, { useState } from "react";
 import type { KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
-import { currentFace } from "../activity/appearance";
+import { currentFace, rollLook } from "../activity/appearance";
 import { PersonaFaceControls } from "./PersonaFaceControls";
 import {
   PERSONA_GOAL_MAX,
   PERSONA_NAME_MAX,
-  firstPersona,
   nameRejection,
   personaSaveFields,
 } from "../firstPersona";
@@ -26,19 +25,21 @@ export interface NamedPersona {
 }
 
 /**
- * Asks for a name for the first persona, and for an optional short goal.
- * The goal is the actor instruction. Skip keeps the shell usable and
- * asks again on a later visit.
+ * Asks for a name, and for an optional short goal. The goal is the actor
+ * instruction. `first` is the workspace's first persona. `create` is a
+ * new persona that is not saved until Start. Skip is handled by the shell.
  */
 export const FirstPersonaCard: React.FC<{
   instance: KlankerInstance;
   workspaceId: string;
   personaId: string;
+  /** `create` names a persona that does not exist yet. */
+  mode?: "first" | "create";
   /** Swap this for the animated avatar. The default is the orb placeholder. */
   mark?: React.ReactNode;
   onNamed: (result: NamedPersona) => void;
   onSkip: () => void;
-}> = ({ instance, workspaceId, personaId, mark, onNamed, onSkip }) => {
+}> = ({ instance, workspaceId, personaId, mode = "first", mark, onNamed, onSkip }) => {
   const [name, setName] = useState("");
   const [instruction, setInstruction] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,20 +60,21 @@ export const FirstPersonaCard: React.FC<{
     setNote(null);
     try {
       const rows = await api.listPersonas(instance, workspaceId);
-      const current = rows.find((row) => row.id === personaId) || firstPersona(rows);
-      if (!current) throw new Error("The persona is not available.");
-      const stored = currentFace(workspaceId, current.id);
+      const current = rows.find((row) => row.id === personaId);
+      const stored = currentFace(workspaceId, personaId);
+      const appearance = stored?.appearance || current?.appearance || rollLook();
+      const avatar = stored ? stored.avatar : current?.avatar;
       const fields = personaSaveFields(
         { name, instruction },
         {
-          ...current,
-          appearance: stored?.appearance || current.appearance,
-          avatar: stored ? stored.avatar : current.avatar,
+          ...(current ?? {}),
+          appearance,
+          ...(avatar !== undefined ? { avatar } : {}),
         },
       );
-      await api.savePersona(instance, workspaceId, current.id, fields);
+      await api.savePersona(instance, workspaceId, personaId, fields);
       onNamed({
-        personaId: current.id,
+        personaId,
         name: fields.name,
         instruction: fields.system_append,
       });
@@ -91,11 +93,17 @@ export const FirstPersonaCard: React.FC<{
       <div className="flex items-start gap-3">
         <div className="flex flex-col items-start gap-2">
           {mark ?? <PersonaOrb />}
-          <PersonaFaceControls instance={instance} workspace={workspaceId} personaId={personaId} disabled={busy} />
+          <PersonaFaceControls
+            instance={instance}
+            workspace={workspaceId}
+            personaId={personaId}
+            disabled={busy}
+            persist={mode !== "create"}
+          />
         </div>
         <div className="min-w-0">
           <h2 id="first-persona-title" className="text-sm font-semibold text-ink-primary">
-            Name your first persona
+            {mode === "create" ? "Name this persona" : "Name your first persona"}
           </h2>
           <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">
             This persona helps you with your work. Give it a name. You can also write a short goal.
@@ -152,7 +160,9 @@ export const FirstPersonaCard: React.FC<{
             Start
           </button>
         </div>
-        <p className="text-[10px] leading-relaxed text-ink-dim">You can name this persona later.</p>
+        <p className="text-[10px] leading-relaxed text-ink-dim">
+          {mode === "create" ? "Skip does not save this persona." : "You can name this persona later."}
+        </p>
       </form>
     </section>
   );

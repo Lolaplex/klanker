@@ -7,16 +7,24 @@ import { act } from "react";
 import {
   UNNAMED_PERSONA_LABEL,
   applyPersonaName,
+  clearPendingPersonaName,
+  clearPersonaNameSkipped,
   contactFollowOn,
   firstPersona,
   isFirstPersonaSkipped,
+  isPersonaNameSkipped,
   markFirstPersonaSkipped,
+  markPersonaNameSkipped,
   nameRejection,
   needsFirstPersonaName,
+  personaNameSkipKey,
   personaSaveFields,
   personaVisibleLabel,
+  planPersonaCreate,
+  readPendingPersonaName,
   skipKey,
   userGivenName,
+  writePendingPersonaName,
 } from "./firstPersona.ts";
 import { FirstPersonaCard } from "./components/FirstPersonaCard.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
@@ -319,6 +327,156 @@ describe("FirstPersonaCard save flow", () => {
       });
       assert.equal(stub.calls.length, 0);
       assert.ok(r.html().includes("Enter a name."));
+    } finally {
+      stub.restore();
+      r.unmount();
+    }
+  });
+});
+
+describe("new persona name step", () => {
+  it("opens the name step and does not save an unnamed persona", () => {
+    const plan = planPersonaCreate("alpha", "  scout  ", [{ id: "default", name: "Nova" }]);
+    assert.deepEqual(plan, { action: "name", workspaceId: "alpha", personaId: "scout" });
+    assert.equal(Object.hasOwn(plan, "system_append"), false);
+    assert.deepEqual(planPersonaCreate("alpha", "default", [{ id: "default" }]), {
+      action: "exists",
+      workspaceId: "alpha",
+      personaId: "default",
+    });
+    assert.deepEqual(planPersonaCreate("alpha", "   ", []), { action: "reject", reason: "empty" });
+    assert.deepEqual(planPersonaCreate("  ", "scout", []), { action: "reject", reason: "empty" });
+  });
+
+  it("keeps a skipped new persona closed for this session only", () => {
+    const store = new MemoryStore();
+    const target = { workspaceId: "alpha", personaId: "scout" };
+    writePendingPersonaName(target, store);
+    assert.deepEqual(readPendingPersonaName("alpha", store), target);
+    assert.equal(isFirstPersonaSkipped("alpha", store), false);
+    markPersonaNameSkipped("alpha", "scout", store);
+    clearPendingPersonaName("alpha", store);
+    assert.equal(store.getItem(personaNameSkipKey("alpha", "scout")), "1");
+    assert.equal(isPersonaNameSkipped("alpha", "scout", store), true);
+    assert.equal(isPersonaNameSkipped("alpha", "guide", store), false);
+    assert.equal(readPendingPersonaName("alpha", store), null);
+    assert.equal(isFirstPersonaSkipped("alpha", store), false);
+    clearPersonaNameSkipped("alpha", "scout", store);
+    writePendingPersonaName(target, store);
+    assert.deepEqual(readPendingPersonaName("alpha", store), target);
+  });
+
+  it("adds the named persona when the row is not in the list yet", () => {
+    const rows = applyPersonaName([{ id: "default", name: "Nova" }], "scout", "Scout");
+    assert.deepEqual(rows, [
+      { id: "default", name: "Nova" },
+      { id: "scout", name: "Scout" },
+    ]);
+    assert.equal(needsFirstPersonaName(rows), false);
+  });
+
+  it("renders the same card for a new persona", async () => {
+    const r = await renderInDom(
+      React.createElement(FirstPersonaCard, {
+        instance: inst,
+        workspaceId: "alpha",
+        personaId: "scout",
+        mode: "create",
+        onNamed: () => {},
+        onSkip: () => {},
+      })
+    );
+    try {
+      const html = r.html().toLowerCase();
+      assert.ok(html.includes("name this persona"));
+      assert.ok(html.includes('aria-label="name"'));
+      assert.ok(html.includes('aria-label="goal"'));
+      assert.ok(html.includes('data-avatar-slot="orb"'));
+      assert.ok(html.includes(">start<"));
+      assert.ok(html.includes(">skip<"));
+      assert.ok(html.includes("skip does not save this persona."));
+      assert.ok(!html.includes("default"));
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("Skip does not save the new persona", async () => {
+    let skipped = 0;
+    const stub = stubFetch(() => jsonRes({ personas: [] }));
+    const r = await renderInDom(
+      React.createElement(FirstPersonaCard, {
+        instance: inst,
+        workspaceId: "alpha",
+        personaId: "scout",
+        mode: "create",
+        onNamed: () => {},
+        onSkip: () => {
+          skipped += 1;
+        },
+      })
+    );
+    try {
+      const button = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "Skip");
+      assert.ok(button);
+      await act(async () => {
+        button.click();
+      });
+      assert.equal(skipped, 1);
+      assert.equal(stub.calls.length, 0);
+    } finally {
+      stub.restore();
+      r.unmount();
+    }
+  });
+
+  it("Start saves the new persona with the name and the goal", async () => {
+    let named: { personaId: string; name: string; instruction: string } | null = null;
+    let gets = 0;
+    const stub = stubFetch((_url, init) => {
+      const method = (init?.method || "GET").toUpperCase();
+      if (method === "POST") return jsonRes({ ok: true }, 201);
+      gets += 1;
+      if (gets === 1) return jsonRes({ personas: [{ id: "default", name: "Nova" }] });
+      return jsonRes({
+        personas: [
+          { id: "default", name: "Nova" },
+          { id: "scout", name: "Scout", role: "", system_append: "Watch the repo", notes: "", accepts_messages: true, allow_peers: true },
+        ],
+      });
+    });
+    const r = await renderInDom(
+      React.createElement(FirstPersonaCard, {
+        instance: inst,
+        workspaceId: "alpha",
+        personaId: "scout",
+        mode: "create",
+        onNamed: (result) => {
+          named = result;
+        },
+        onSkip: () => {},
+      })
+    );
+    try {
+      await act(async () => {
+        setInput('input[aria-label="Name"]', "Scout");
+        setInput('input[aria-label="Goal"]', "Watch the repo");
+      });
+      const button = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "Start");
+      assert.ok(button);
+      await act(async () => {
+        button.click();
+        await new Promise((res) => setTimeout(res, 20));
+      });
+      const post = stub.calls.find((call) => (call.init?.method || "").toUpperCase() === "POST");
+      assert.ok(post, "no save request");
+      assert.equal(stub.calls.filter((call) => (call.init?.method || "GET").toUpperCase() === "POST").length, 1);
+      assert.ok(post.url.includes("/v1/workspaces/alpha/personas"), post.url);
+      const body = JSON.parse(String(post.init?.body || "{}"));
+      assert.equal(body.id, "scout");
+      assert.equal(body.name, "Scout");
+      assert.equal(body.system_append, "Watch the repo");
+      assert.deepEqual(named, { personaId: "scout", name: "Scout", instruction: "Watch the repo" });
     } finally {
       stub.restore();
       r.unmount();

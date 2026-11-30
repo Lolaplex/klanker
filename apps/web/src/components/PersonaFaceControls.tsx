@@ -4,6 +4,7 @@ import { api } from "../services/api";
 import {
   currentFace,
   pictureFromBytes,
+  rememberFace,
   rollLook,
   type BlockLook,
   type PersonaPicture,
@@ -22,7 +23,9 @@ export const PersonaFaceControls: React.FC<{
   workspace: string;
   personaId: string;
   disabled?: boolean;
-}> = ({ instance, workspace, personaId, disabled }) => {
+  /** False holds the look locally until the name step saves the persona. */
+  persist?: boolean;
+}> = ({ instance, workspace, personaId, disabled, persist = true }) => {
   const imageRef = useRef<HTMLInputElement>(null);
   const sheetRef = useRef<HTMLInputElement>(null);
   const [cols, setCols] = useState(4);
@@ -36,6 +39,8 @@ export const PersonaFaceControls: React.FC<{
   };
 
   const save = async (appearance: BlockLook, avatar: PersonaPicture | null) => {
+    rememberFace(workspace, personaId, { appearance, avatar });
+    if (!persist) return;
     setBusy(true);
     setNote(null);
     try {
