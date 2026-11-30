@@ -105,6 +105,22 @@ export interface DesktopBootstrap {
   status: ProcessStatus;
 }
 
+/** Observed chat actor attribution. `id` is the provider-stable subject; the
+ *  other fields are presentation claims and must never be conflated with it. */
+export interface ChatActor {
+  kind?: string;
+  id: string;
+  displayName?: string;
+  username?: string;
+}
+
+/** Feedback-only reaction summary folded onto its target message. */
+export interface ChatMessageReaction {
+  emoji: string;
+  count?: number;
+  actors?: string[];
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "klanker" | "system" | "tool";
@@ -121,6 +137,14 @@ export interface ChatMessage {
   tier?: string;
   /** Requested/resolved turn mode accompanying the tier frame. */
   turn_mode?: string;
+  /** First-party trace event id, when the relay exposes one. */
+  eventId?: string;
+  /** Canonical conversation key for multi-user rooms/threads. */
+  conversation?: string;
+  /** Sender attribution for multi-author rooms. */
+  actor?: ChatActor;
+  /** Folded feedback reactions; never interactive or authoritative. */
+  reactions?: ChatMessageReaction[];
 }
 
 export interface TurnResponse {

@@ -1,18 +1,18 @@
-import React, { useState, useRef, useEffect } from "react";
-import { Bot, Copy, User, Paperclip, RotateCcw, GitFork, Volume2 } from "lucide-react";
-import { shouldSubmitOnEnter, focusWithoutScroll } from "../chatUi";
-import { splitThinking } from "../thinkingParse";
-import { ChatMessage, KlankerInstance, ModelPick, PendingApproval, ProviderRow } from "../types/klanker";
-import { CopyButton } from "./CopyButton";
-import { ThinkingAccordion } from "./ThinkingAccordion";
-import { ApprovalReview } from "./ApprovalReview";
-import { MarkdownMessage } from "./MarkdownMessage";
+import { Bot, Copy, GitFork, Paperclip, RotateCcw, User, Volume2 } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { focusWithoutScroll, shouldSubmitOnEnter } from "../chatUi";
 import type { HostBinding, HostRow } from "../hostPicker";
 import { api } from "../services/api";
 import { injectSteer, speakText } from "../services/streamExtrasApi";
-import { asSteerEvent, TURN_EVENT_NAME, type TurnEvent } from "../turnStream";
+import { splitThinking } from "../thinkingParse";
+import { TURN_EVENT_NAME, asSteerEvent, type TurnEvent } from "../turnStream";
+import { ChatMessage, KlankerInstance, ModelPick, PendingApproval, ProviderRow } from "../types/klanker";
+import { ApprovalReview } from "./ApprovalReview";
+import { CopyButton } from "./CopyButton";
+import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
-import { applyLiveTurnEvent, stepsFromSessionEvents, ToolTimeline, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
+import { ThinkingAccordion } from "./ThinkingAccordion";
+import { ToolTimeline, applyLiveTurnEvent, stepsFromSessionEvents, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
 import { useContextMenu } from "./ui/ContextMenu";
 
 export interface OutAttachment {
@@ -592,6 +592,9 @@ const MessageBubble = React.memo(function MessageBubble({
   onFork?: () => void;
 }) {
   const mine = message.role === "user";
+  const speakerLabel = mine
+    ? (message.actor?.displayName || message.actor?.username || "USER")
+    : name;
   const [speaking, setSpeaking] = useState(false);
   const { openMenu } = useContextMenu();
   // <think> extraction: reasoning sits in a collapsible accordion above
@@ -624,7 +627,7 @@ const MessageBubble = React.memo(function MessageBubble({
         <div className="mb-1 flex select-none items-center space-x-1.5 px-1 text-[10px] text-ink-dim">
           {mine ? (
             <>
-              <span>USER</span>
+              <span>{speakerLabel}</span>
               <User className="h-3 w-3" />
             </>
           ) : (
@@ -741,6 +744,20 @@ const MessageBubble = React.memo(function MessageBubble({
             </div>
           ) : null}
         </div>
+        {message.reactions?.length ? (
+          <div className="mt-1 flex flex-wrap gap-1 px-1" data-testid="message-reactions">
+            {message.reactions.map((reaction, index) => (
+              <span
+                key={`${reaction.emoji}-${index}`}
+                title={reaction.actors?.length ? reaction.actors.join(", ") : "aggregate reaction count"}
+                className="inline-flex select-none items-center gap-1 rounded-full border border-subtle bg-surface px-1.5 py-px text-[10px] text-ink-secondary"
+              >
+                <span>{reaction.emoji}</span>
+                {typeof reaction.count === "number" ? <span>{reaction.count}</span> : null}
+              </span>
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );
