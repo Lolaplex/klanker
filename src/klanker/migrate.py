@@ -17,7 +17,9 @@ recursively (secret-named keys at any depth, matched on word tokens;
 credential-shaped values; credentials inside other strings redacted);
 memory text (markdown and YAML) is redacted line by line and by value
 pattern. Only env-indirection names (``"OPENAI_API_KEY"``) may be
-recorded.
+recorded. Persona copies also drop host-local filesystem location keys
+(``workdir``/``cwd``/path roots); personas are portable roles, not machine
+layout.
 
 Only the store copy is scrubbed: the source files on disk keep any raw
 tokens -- ``--archive`` moves the originals unchanged into the archive,
@@ -38,12 +40,16 @@ import math
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 
 from agents_store.db import connect
+from agents_store.hlc import MAX_DRIFT_MS
 from agents_store.ingest import ingest
 
-from .msgsync import actor, local_node_id, next_seq
+from .msgsync import (
+    _load_cursors, _node_part, _save_cursors, actor, local_node_id, next_seq,
+)
 from .store_domains import MIGRATE_ATTRS, ensure_domains
 
 log = logging.getLogger(__name__)
@@ -468,15 +474,11 @@ def _migrate_personas(conn, ws_dir: Path, imp: _Importer):
             continue
         if not isinstance(doc, dict):
             continue
-        doc, refs, dropped = scrub_secrets(doc)
-        stats["skipped_secret"] += dropped + len(refs)
+        attrs, redacted = _persona_sync_values(pid, doc)
+        stats["skipped_secret"] += redacted
         e = f"persona:{pid}"
-        datoms = [(e, "persona:id", pid, True),
-                  (e, "persona:json",
-                   json.dumps(doc, sort_keys=True), True)]
-        name = doc.get("name") or doc.get("label")
-        if name:
-            datoms.append((e, "persona:name", str(name), True))
+        ordered = ("persona:id", "persona:json", *PERSONA_SYNC_FIELDS)
+        datoms = [(e, a, attrs[a], True) for a in ordered if a in attrs]
         u = imp.submit("personas",
                        manifest.relative_to(ws_dir).as_posix(), pid, datoms)
         pending.append((u, manifest))
@@ -489,6 +491,275 @@ def migrate_personas(conn, ws_dir: Path, archive: bool,
     stats, pending = _migrate_personas(conn, ws_dir, imp)
     imp.flush()
     return _settle(stats, pending, archive, ws_dir)
+
+
+# Live persona projection (W15-03). Unlike the one-shot migration
+# importer, each persona gets its own origin actor and uses the manifest
+# mtime in milliseconds as its origin_seq: replaying the same file state is
+# idempotent, while a newer edit naturally wins card-one LWW.
+PERSONA_SYNC_FIELDS = {
+    "persona:name": ("name", "label"),
+    "persona:role": ("role",),
+    # Current manifests call this system_append; prompt is accepted for
+    # hand-written manifests using the sync vocabulary directly.
+    "persona:prompt": ("system_append", "prompt"),
+    "persona:model": ("model",),
+    "persona:provider": ("provider",),
+}
+PERSONA_LIVE_ATTRS = frozenset(
+    ("persona:id", "persona:json", *PERSONA_SYNC_FIELDS))
+PERSONA_DELETED_ATTR = "persona:deleted"
+
+
+def _projection_text(v) -> str:
+    if isinstance(v, (dict, list)):
+        return json.dumps(v, sort_keys=True)
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    return str(v)
+
+
+_PERSONA_HOST_LOCAL_TOKEN_KEYS = frozenset({
+    ("cwd",), ("workdir",), ("worktree",),
+    ("work", "dir"), ("work", "dir", "path"),
+    ("working", "dir"), ("working", "directory"),
+    ("workdir", "path"), ("root", "dir"), ("host", "dir"),
+    ("local", "dir"), ("local", "path"), ("base", "dir"),
+    ("base", "path"), ("home", "dir"),
+})
+
+
+def _persona_host_local_key(key) -> bool:
+    return tuple(_key_tokens(str(key))) in _PERSONA_HOST_LOCAL_TOKEN_KEYS
+
+
+def _drop_persona_host_local(obj):
+    """Remove host-local filesystem location keys from a persona copy.
+
+    Personas are portable roles/prompts, not machine layout. Unknown extra
+    manifest metadata may ride inside ``persona:json``; execution paths may
+    not (W15-03 non-goal)."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if _persona_host_local_key(k):
+                continue
+            out[k] = _drop_persona_host_local(v)
+        return out
+    if isinstance(obj, list):
+        return [_drop_persona_host_local(v) for v in obj]
+    return obj
+
+
+def _persona_sync_values(pid: str, doc: dict):
+    """(attrs, secret-count) projected from one raw persona manifest."""
+    clean, refs, dropped = scrub_secrets(doc)
+    if not isinstance(clean, dict):
+        clean = {}
+    clean = _drop_persona_host_local(clean)
+    attrs = {
+        "persona:id": pid,
+        "persona:json": json.dumps(clean, sort_keys=True),
+    }
+    for attr, keys in PERSONA_SYNC_FIELDS.items():
+        for key in keys:
+            value = clean.get(key)
+            if value not in (None, ""):
+                attrs[attr] = _projection_text(value)
+                break
+    return attrs, dropped + len(refs)
+
+
+def _persona_current(conn, pid: str) -> dict:
+    return {a: v for a, v in conn.execute(
+        "SELECT a, v FROM v_current WHERE e = ? AND a LIKE 'persona:%'",
+        (f"persona:{pid}",))}
+
+
+def _persona_live_datoms(conn, pid: str, desired: dict):
+    """Live-state datoms, including removal of an older tombstone."""
+    current = _persona_current(conn, pid)
+    if all(current.get(a) == desired.get(a) for a in PERSONA_LIVE_ATTRS) \
+            and current.get(PERSONA_DELETED_ATTR) is None:
+        return []
+    e = f"persona:{pid}"
+    datoms = []
+    for attr in sorted(PERSONA_LIVE_ATTRS):
+        wanted = desired.get(attr)
+        have = current.get(attr)
+        if wanted is not None and wanted != have:
+            datoms.append((e, attr, wanted, True))
+        elif wanted is None and have is not None:
+            datoms.append((e, attr, have, False))
+    tombstone = current.get(PERSONA_DELETED_ATTR)
+    if tombstone is not None:
+        datoms.append((e, PERSONA_DELETED_ATTR, tombstone, False))
+    return datoms
+
+
+def _persona_tombstone_datoms(conn, pid: str):
+    current = _persona_current(conn, pid)
+    if current.get(PERSONA_DELETED_ATTR) == "true":
+        return []
+    return [(f"persona:{pid}", PERSONA_DELETED_ATTR, "true", True)]
+
+
+def _persona_hlc(ms: int, node: str) -> str:
+    return f"{max(0, int(ms)):013d}.00000.{_node_part(node)}"
+
+
+def _ingest_persona_projection(conn, pid: str, ms: int, node: str,
+                               datoms) -> int:
+    if not datoms:
+        return 0
+    res = ingest(conn, actor("proj", node, f"persona:{pid}"), int(ms),
+                 _persona_hlc(ms, node), datoms)
+    if res.refused:
+        raise RuntimeError(
+            f"persona projection refused for {pid}: {res.refused} datoms")
+    return int(res.applied)
+
+
+def _persona_cursor_state(value) -> tuple[int, int, bool]:
+    """(file mtime ms, projection seq ms, deleted) from a cursor row."""
+    if isinstance(value, dict):
+        try:
+            mtime = int(value.get("mtime") or 0)
+            seq = int(value.get("seq") or mtime)
+            return mtime, seq, bool(value.get("deleted"))
+        except (TypeError, ValueError):
+            return 0, 0, False
+    try:
+        mtime = int(value or 0)
+        return mtime, mtime, False
+    except (TypeError, ValueError):
+        return 0, 0, False
+
+
+def _local_persona_projection_ids(conn, node: str) -> set[str]:
+    """Persona ids this node has previously projected through proj actors."""
+    prefix = actor("proj", node, "persona:")
+    ids = set()
+    for (origin,) in conn.execute(
+            "SELECT DISTINCT origin_actor FROM tx"
+            " WHERE origin_actor >= ? AND origin_actor < ?",
+            (prefix, prefix + chr(0x10FFFF))):
+        if isinstance(origin, str) and origin.startswith(prefix):
+            ids.add(origin[len(prefix):])
+    return ids
+
+
+def _persona_projection_highwater(conn, pid: str, node: str) -> int:
+    """Highest origin_seq already used by this node's actor for ``pid``."""
+    return max(0, next_seq(
+        conn, actor("proj", node, f"persona:{pid}")) - 1)
+
+
+def project_personas(conn, ws_dir: Path, node: str = "") -> dict:
+    """Incrementally project ``personas/*/persona.json`` into store.db.
+
+    Files are the local write surface; the store projection is the sync
+    surface. Secret-shaped keys/values are scrubbed before either flattened
+    attrs or the full ``persona:json`` copy is written. Deleting a local
+    manifest tombstones only personas this node previously projected —
+    cursor state is local, so one host cannot erase another host's persona.
+    """
+    ensure_domains(conn)
+    node = node or local_node_id()
+    ws_dir = Path(ws_dir)
+    root = ws_dir / "personas"
+    stats = {"projected": 0, "deleted": 0, "dupes": 0, "skipped": 0,
+             "files": 0, "redacted": 0}
+    cursors = _load_cursors(ws_dir)
+    old_states = cursors.get("personas")
+    states = dict(old_states) if isinstance(old_states, dict) else {}
+    changed = False
+    seen: set[str] = set()
+
+    if root.is_dir():
+        for manifest in sorted(root.glob("*/persona.json")):
+            pid = manifest.parent.name
+            try:
+                ms = int(manifest.stat().st_mtime * 1000)
+            except OSError:
+                stats["skipped"] += 1
+                continue
+            seen.add(pid)
+            stats["files"] += 1
+            if ms > int(time.time() * 1000) + MAX_DRIFT_MS:
+                # agents-store refuses far-future HLCs because they would
+                # pin LWW forever. Leave the cursor untouched so the file
+                # becomes projectable when clock drift no longer applies.
+                log.warning("persona %s mtime is beyond sync clock drift", pid)
+                stats["skipped"] += 1
+                continue
+            old_ms, old_seq, old_deleted = _persona_cursor_state(
+                states.get(pid))
+            if not old_deleted and old_ms == ms:
+                stats["skipped"] += 1
+                continue
+            # origin_seq is the file mtime in the normal monotonic case.
+            # Delete-then-restore within one clock tick, a preserved mtime,
+            # or cursor loss must still mint a new origin row, so the
+            # sequence is clamped forward only when the raw mtime would
+            # collide with local cursor/store high-water.
+            highwater = max(
+                old_seq, _persona_projection_highwater(conn, pid, node))
+            proj_ms = max(ms, highwater + 1) if highwater else ms
+            try:
+                doc = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                stats["skipped"] += 1
+                continue
+            if not isinstance(doc, dict):
+                stats["skipped"] += 1
+                continue
+            # Mark only a parseable persona as locally projected. A malformed
+            # file must not become a deletion cursor that can tombstone a
+            # peer's same-id persona later.
+            states[pid] = {"mtime": ms, "seq": proj_ms, "deleted": False}
+            changed = True
+            desired, redacted = _persona_sync_values(pid, doc)
+            stats["redacted"] += redacted
+            datoms = _persona_live_datoms(conn, pid, desired)
+            if not datoms:
+                stats["dupes"] += 1
+                continue
+            applied = _ingest_persona_projection(
+                conn, pid, proj_ms, node, datoms)
+            if applied:
+                stats["projected"] += 1
+            else:
+                stats["dupes"] += 1
+
+    known = set(states) | _local_persona_projection_ids(conn, node)
+    now_ms = int(time.time() * 1000)
+    for pid in sorted(known - seen):
+        old_ms, old_seq, old_deleted = _persona_cursor_state(
+            states.get(pid))
+        if old_deleted:
+            continue
+        # The delete event is newer than the file state it replaces. This
+        # also keeps origin_seq distinct when both happen in one ms.
+        highwater = max(
+            old_seq, _persona_projection_highwater(conn, pid, node))
+        ms = max(now_ms, highwater + 1)
+        datoms = _persona_tombstone_datoms(conn, pid)
+        states[pid] = {"mtime": old_ms, "seq": ms, "deleted": True}
+        changed = True
+        if not datoms:
+            stats["dupes"] += 1
+            continue
+        applied = _ingest_persona_projection(conn, pid, ms, node, datoms)
+        if applied:
+            stats["deleted"] += 1
+        else:
+            stats["dupes"] += 1
+
+    if changed:
+        cursors["personas"] = states
+        _save_cursors(ws_dir, cursors)
+    return stats
 
 
 def _migrate_config(conn, ws_dir: Path, imp: _Importer):
