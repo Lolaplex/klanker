@@ -44,7 +44,12 @@ const DRAWS: Record<Exclude<OverlayMark, "none">, readonly MarkDraw[]> = {
   dollar: [{ d: "M15 4 V20 M16.5 7.2 C16.5 5.2 7.5 5.2 7.5 8.8 C7.5 12.2 16.5 11 16.5 14.6 C16.5 18.2 7.5 18.2 7.5 16.2" }],
   flame: [{ d: "M12 3 C14 7 18 10 18 15 C18 19 15.4 21 12 21 C8.6 21 6 19 6 15 C6 11 9 8 10 6 C10.6 8 11 8 12 3 Z", fill: true }],
   closed: [{ d: "M4 7 L10 12 L4 17 M20 7 L14 12 L20 17" }],
-  anger: [{ d: "M12 3 L14.2 9.8 L21 12 L14.2 14.2 L12 21 L9.8 14.2 L3 12 L9.8 9.8 Z", fill: true }],
+  anger: [
+    { d: "M12.5 12.7 L12.8 13.3 L13.2 13.9 L13.5 14.6 L14.0 15.1 L14.6 15.7 L15.3 16.1 L16.1 16.3 L16.9 16.3 L17.8 16.2 L18.6 16.0 L19.3 15.8 L20.0 15.6 L20.7 15.0 L21.0 14.3 L21.1 13.4 L20.8 12.6 L20.2 12.0 L19.5 11.6 L18.6 11.6 L17.8 11.9 L17.4 12.4 L16.9 12.8 L16.6 13.1 L16.3 13.3 L16.1 13.5 L15.9 13.6 L15.6 13.7 L15.3 13.6 L14.9 13.3 L14.5 13.0 L14.1 12.5 L13.7 11.9 L13.5 11.7 L13.3 11.6 L13.0 11.6 L12.7 11.7 L12.5 11.9 L12.4 12.1 L12.4 12.4 Z", fill: true },
+    { d: "M11.3 12.5 L10.7 12.8 L10.1 13.2 L9.4 13.5 L8.9 14.0 L8.3 14.6 L7.9 15.3 L7.7 16.1 L7.7 16.9 L7.8 17.8 L8.0 18.6 L8.2 19.3 L8.4 20.0 L9.0 20.7 L9.7 21.0 L10.6 21.1 L11.4 20.8 L12.0 20.2 L12.4 19.5 L12.4 18.6 L12.1 17.8 L11.6 17.4 L11.2 16.9 L10.9 16.6 L10.7 16.3 L10.5 16.1 L10.4 15.9 L10.3 15.6 L10.4 15.3 L10.7 14.9 L11.0 14.5 L11.5 14.1 L12.1 13.7 L12.3 13.5 L12.4 13.3 L12.4 13.0 L12.3 12.7 L12.1 12.5 L11.9 12.4 L11.6 12.4 Z", fill: true },
+    { d: "M11.5 11.3 L11.2 10.7 L10.8 10.1 L10.5 9.4 L10.0 8.9 L9.4 8.3 L8.7 7.9 L7.9 7.7 L7.1 7.7 L6.2 7.8 L5.4 8.0 L4.7 8.2 L4.0 8.4 L3.3 9.0 L3.0 9.7 L2.9 10.6 L3.2 11.4 L3.8 12.0 L4.5 12.4 L5.4 12.4 L6.2 12.1 L6.6 11.6 L7.1 11.2 L7.4 10.9 L7.7 10.7 L7.9 10.5 L8.1 10.4 L8.4 10.3 L8.7 10.4 L9.1 10.7 L9.5 11.0 L9.9 11.5 L10.3 12.1 L10.5 12.3 L10.7 12.4 L11.0 12.4 L11.3 12.3 L11.5 12.1 L11.6 11.9 L11.6 11.6 Z", fill: true },
+    { d: "M12.7 11.5 L13.3 11.2 L13.9 10.8 L14.6 10.5 L15.1 10.0 L15.7 9.4 L16.1 8.7 L16.3 7.9 L16.3 7.1 L16.2 6.2 L16.0 5.4 L15.8 4.7 L15.6 4.0 L15.0 3.3 L14.3 3.0 L13.4 2.9 L12.6 3.2 L12.0 3.8 L11.6 4.5 L11.6 5.4 L11.9 6.2 L12.4 6.6 L12.8 7.1 L13.1 7.4 L13.3 7.7 L13.5 7.9 L13.6 8.1 L13.7 8.4 L13.6 8.7 L13.3 9.1 L13.0 9.5 L12.5 9.9 L11.9 10.3 L11.7 10.5 L11.6 10.7 L11.6 11.0 L11.7 11.3 L11.9 11.5 L12.1 11.6 L12.4 11.6 Z", fill: true },
+  ],
   steam: [
     { d: "M6 16 m-2.3 0 a2.3 2.3 0 1 0 4.6 0 a2.3 2.3 0 1 0 -4.6 0", fill: true },
     { d: "M12 9 m-2.5 0 a2.5 2.5 0 1 0 5 0 a2.5 2.5 0 1 0 -5 0", fill: true },
@@ -65,7 +70,11 @@ const DRAWS: Record<Exclude<OverlayMark, "none">, readonly MarkDraw[]> = {
     { d: "M7 12 C7 7 17 7 17 12 V20 L15 18 L12 20 L9 18 L7 20 Z", fill: true },
     { d: "M10 12.5 H10.8 M13.6 12.5 H14.4" },
   ],
-  sleep: [{ d: "M3 8 H11 L3 13 H11 M13 4 H19 L13 8 H19 M15 11 H21 L15 15 H21" }],
+  sleep: [
+    { d: "M3 8 H11 L3 13 H11" },
+    { d: "M13 4 H19 L13 8 H19" },
+    { d: "M15 11 H21 L15 15 H21" },
+  ],
   question: [{ d: "M8 9 C8 5 17 5 17 9.5 C17 13 12 12.5 12 16 M12 19.5 V20.5" }],
   bang: [
     { d: "M11 3 H13 L12.4 15 H11.6 Z", fill: true },
@@ -78,19 +87,50 @@ const DRAWS: Record<Exclude<OverlayMark, "none">, readonly MarkDraw[]> = {
   ],
 };
 
+/** Idle loop for one mark. The body does not drive it. */
+const MARK_MOTION: Record<Exclude<OverlayMark, "none">, string> = {
+  joy: "flicker",
+  sparkle: "twinkle",
+  hearts: "float",
+  dollar: "bob",
+  flame: "flicker",
+  closed: "deny",
+  anger: "throb",
+  steam: "puff",
+  shock: "radiate",
+  sweat: "drip",
+  panic: "flicker",
+  blush: "pulse",
+  attention: "radiate",
+  bulb: "flash",
+  scribble: "jitter",
+  gloom: "droop",
+  ghost: "sway",
+  sleep: "rise",
+  question: "rock",
+  bang: "pop",
+  dots: "wave",
+};
+
+export function markMotion(mark: OverlayMark): string {
+  return mark === "none" ? "still" : MARK_MOTION[mark];
+}
+
 export function markPaths(mark: OverlayMark): string {
   if (mark === "none") return "";
   return DRAWS[mark].map((part) => part.d).join(" ");
 }
 
-export function MarkGlyph({ mark }: { mark: OverlayMark }) {
+export function MarkGlyph({ mark, animate = false }: { mark: OverlayMark; animate?: boolean }) {
   if (mark === "none") return null;
+  const motion = animate ? markMotion(mark) : "still";
   return (
-    <g strokeLinejoin="round" strokeLinecap="round">
+    <g strokeLinejoin="round" strokeLinecap="round" data-mark-motion={motion}>
       {DRAWS[mark].map((part, index) =>
         part.fill ? (
           <path
             key={index}
+            data-part={index}
             d={part.d}
             fill="var(--ink-primary)"
             stroke="var(--bg-surface)"
@@ -98,7 +138,7 @@ export function MarkGlyph({ mark }: { mark: OverlayMark }) {
             paintOrder="stroke fill"
           />
         ) : (
-          <g key={index}>
+          <g key={index} data-part={index}>
             <path d={part.d} fill="none" stroke="var(--bg-surface)" strokeWidth={5} />
             <path d={part.d} fill="none" stroke="var(--ink-primary)" strokeWidth={2.2} />
           </g>

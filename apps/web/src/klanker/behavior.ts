@@ -413,6 +413,11 @@ export function poseTransform(p: Pose): string {
   );
 }
 
+/** Translation only. A mark rides the hop, the bob, and the shake, and keeps its shape. */
+export function poseCarry(p: Pose): string {
+  return `translate(${n4(p.tx)} ${n4(p.ty)})`;
+}
+
 export function posePath(p: Pose, eyeScale = 1): string {
   return tilePath({ l: p.l, r: p.r, gx: p.gx, gy: p.gy, size: p.size * eyeScale });
 }

@@ -107,6 +107,13 @@ export function MotionGallery() {
       <h1 className="text-sm mb-2">Motion</h1>
       <p className="text-[11px] text-ink-secondary mb-4">Each row is one base. Each column is one state.</p>
       <p className="text-[11px] text-ink-secondary mb-2">The body sits on the line. The mark sits above it.</p>
+      <p className="text-[11px] text-ink-secondary mb-2">The mark follows the hop and the shake. It keeps its own shape.</p>
+      <div className="mb-8 flex items-end gap-10 pt-8">
+        <PersonaAvatar state="done" look={SQUARE} size={96} animate />
+        <PersonaAvatar state="error" look={SQUARE} size={96} animate />
+        <PersonaAvatar state="thinking" look={SQUARE} size={96} animate />
+        <PersonaAvatar state="idle" look={SQUARE} size={96} animate quiet />
+      </div>
       <div className="mb-8 flex items-end gap-8 border-b border-neutral-700 px-2 pb-1 pt-10">
         {LINEUP.map((look) => (
           <PersonaAvatar key={`${look.body?.n}-${look.body?.round}-${look.body?.depth}-${look.hue}`} state="done" look={look} size={56} animate={false} />
@@ -160,7 +167,7 @@ export function MotionGallery() {
           />
         ))}
       </div>
-      <p className="text-[11px] text-ink-secondary mb-3">Every mark, on the rounded square.</p>
+      <p className="text-[11px] text-ink-secondary mb-3">Each mark plays its own motion.</p>
       <div className="flex flex-wrap gap-4 mb-8">
         {MARK_CATALOG.filter((mark) => mark !== "none").map((mark) => (
           <div key={mark} className="flex flex-col items-center gap-1 text-[10px] text-ink-secondary">

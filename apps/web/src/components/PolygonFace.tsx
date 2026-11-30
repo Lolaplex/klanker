@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { S } from "../klanker/geometry.ts";
-import { BlockEngine, poseTransform, type Mood } from "../klanker/behavior.ts";
+import { BlockEngine, poseCarry, poseTransform, type Mood } from "../klanker/behavior.ts";
 import { prefersReducedMotion, subscribe } from "../klanker/ticker.ts";
 import type { OverlayMark } from "../activity/mood.ts";
 import { MarkGlyph, markGroupTransform, type MarkPlace } from "../activity/marks.tsx";
@@ -22,14 +22,16 @@ interface FaceProps {
 
 /**
  * Polygon base, then the eyes, then the mood mark.
- * One transform moves all three, so a hop or a shake carries the mark.
+ * The body squashes. The mark only takes the same translation, and plays its own loop.
  */
 export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFace(
   { body, size, mood, seed, eye, animate, entryActions, mark, place },
   ref,
 ) {
   const svgRef = useRef<SVGSVGElement>(null);
-  const groupRef = useRef<SVGGElement>(null);
+  const bodyRef = useRef<SVGGElement>(null);
+  const carryRef = useRef<SVGGElement>(null);
+  const fadeRef = useRef<SVGGElement>(null);
   const engineRef = useRef<BlockEngine | null>(null);
   if (!engineRef.current) engineRef.current = new BlockEngine(mood, seed);
   const eyeScale = (size <= 14 ? 1.45 : size <= 20 ? 1.25 : 1) * eye;
@@ -51,14 +53,17 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
   }, [mood, entryActions]);
 
   useEffect(() => {
-    const group = groupRef.current;
+    const poseGroup = bodyRef.current;
+    const carry = carryRef.current;
+    const fade = fadeRef.current;
     const svg = svgRef.current;
-    if (!group || !svg) return;
+    if (!poseGroup || !fade || !svg) return;
     const engine = engineRef.current!;
     const paint = (now: number, frozen = false) => {
       const pose = frozen ? BlockEngine.still(engine.mood) : engine.sample(now);
-      group.setAttribute("transform", poseTransform(pose));
-      group.setAttribute("opacity", pose.alpha.toFixed(3));
+      poseGroup.setAttribute("transform", poseTransform(pose));
+      carry?.setAttribute("transform", poseCarry(pose));
+      fade.setAttribute("opacity", pose.alpha.toFixed(3));
       const next = placedEyes(drawBody(body).eyes, pose, eyeScale, mood);
       svg.querySelectorAll("[data-eye]").forEach((node, index) => {
         const spot = next[index];
@@ -74,7 +79,7 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
       return;
     }
     return subscribe((now) => paint(now));
-  }, [animate, body, eyeScale, mood]);
+  }, [animate, body, eyeScale, mark, mood]);
 
   return (
     <svg
@@ -91,31 +96,35 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
       data-aspect={body.aspect}
       data-wobble={body.wobble}
     >
-      <g ref={groupRef} transform={poseTransform(still)} opacity={still.alpha}>
-        <path data-layer="base" data-block="true" d={drawn.d} fill="currentColor" />
-        <g data-layer="eyes">
-          {eyes.map((spot, index) => (
-            <path
-              key={index}
-              data-eye={index === 0 ? "l" : "r"}
-              data-eye-style={spot.style}
-              d={spot.d}
-              fill={spot.style === "oval" ? EYE_INK : "none"}
-              stroke={spot.style === "oval" ? "none" : EYE_INK}
-              strokeWidth={EYE_STROKE}
-              strokeLinecap="round"
-            />
-          ))}
+      <g ref={fadeRef} opacity={still.alpha}>
+        <g ref={bodyRef} data-body-pose="true" transform={poseTransform(still)}>
+          <path data-layer="base" data-block="true" d={drawn.d} fill="currentColor" />
+          <g data-layer="eyes">
+            {eyes.map((spot, index) => (
+              <path
+                key={index}
+                data-eye={index === 0 ? "l" : "r"}
+                data-eye-style={spot.style}
+                d={spot.d}
+                fill={spot.style === "oval" ? EYE_INK : "none"}
+                stroke={spot.style === "oval" ? "none" : EYE_INK}
+                strokeWidth={EYE_STROKE}
+                strokeLinecap="round"
+              />
+            ))}
+          </g>
         </g>
         {mark !== "none" ? (
-          <g
-            data-layer="marks"
-            data-mark-x={place.x.toFixed(3)}
-            data-mark-y={place.y.toFixed(3)}
-            data-mark-size={place.s.toFixed(3)}
-            transform={markGroupTransform(place)}
-          >
-            <MarkGlyph mark={mark} />
+          <g ref={carryRef} data-mark-carry="true" transform={poseCarry(still)}>
+            <g
+              data-layer="marks"
+              data-mark-x={place.x.toFixed(3)}
+              data-mark-y={place.y.toFixed(3)}
+              data-mark-size={place.s.toFixed(3)}
+              transform={markGroupTransform(place)}
+            >
+              <MarkGlyph mark={mark} animate={animate && !prefersReducedMotion()} />
+            </g>
           </g>
         ) : null}
       </g>

@@ -12,7 +12,7 @@ Live SVG. There is no animation runtime. The math is in
 | `apps/web/src/klanker/ease.ts` | easing used by the timeline and the clips |
 | `apps/web/src/components/KlankerIntro.tsx` | `<KlankerIntro>`, `<LaunchOverlay>` |
 | `apps/web/src/components/Klanker.tsx` | `<Klanker>` one block in place of an icon |
-| `apps/web/src/components/PolygonFace.tsx` | polygon base, eyes, and the mark, one transform |
+| `apps/web/src/components/PolygonFace.tsx` | polygon base, eyes, and the mark |
 | `apps/web/src/activity/` | shown activity, saved look, layers, mood marks |
 | `apps/web/src/motionGallery.tsx` | dev gallery: `pnpm dev` then open `#motion` |
 
@@ -53,7 +53,7 @@ The activity avatar is three layers inside a 1:1 box. The box does not grow.
 2. Eyes. Only for a polygon. They blink and look. Each outline has its own eye position.
 3. Mood marks. Drawn on the upper right of that base's silhouette, and allowed to leave the box. A halo in the background colour keeps the mark readable. The mark is not a hole in the square. The body box stays 1:1, so a row of avatars still lines up. A hop is not clipped.
 
-Motion (squash, stretch, bounce, hop, shake, nod) moves the whole stack, including a mark that sits outside the box. A polygon carries the mark in the same transform as the outline. An image or a sprite sheet uses the same bob, shake, or hop on the stack. The picture has no fill behind it, and it is drawn a little larger than its clip so the edge does not show a line. A sprite sheet plays one row per state. `tracks` names the row, the frame count, and the rate. A state with no track uses row 0. It may set `motion: false` when its frames already squash and stretch. The cells still play.
+Motion moves the body. A hop, a bob, or a shake also moves the mark by the same translation. The mark does not take the body's squash, stretch, or scale. Each mark then plays its own short loop: the dots rise in a wave, the anger vein throbs, the Zzz letters drift up, the sweat drop slides down, the sparkle twinkles, and the other marks float, flicker, or rock. `prefers-reduced-motion` holds every mark still. An image or a sprite sheet uses the same bob, shake, or hop on the stack, as translation only. A sprite sheet with `motion: false` does not move the stack, and the mark loop still plays. The picture has no fill behind it, and it is drawn a little larger than its clip so the edge does not show a line. A sprite sheet plays one row per state. `tracks` names the row, the frame count, and the rate. A state with no track uses row 0. It may set `motion: false` when its frames already squash and stretch. The cells still play.
 
 `persona-animation/v1` records the layers:
 

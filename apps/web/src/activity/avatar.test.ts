@@ -8,13 +8,13 @@ import { BODY_PRESETS, DEFAULT_BODY, drawBody } from "./body.ts";
 import { activityLabel } from "./copy.ts";
 import { AVATAR_BYTE_LIMIT, blocksManifest, parseLook, parsePicture, pictureFromBytes, rollLook, stackMoves, type BlockLook } from "./appearance.ts";
 import { MARK_CATALOG, visualFor } from "./mood.ts";
-import { markPaths, markPlace } from "./marks.tsx";
+import { markMotion, markPaths, markPlace } from "./marks.tsx";
 import { nextSpriteFrame, resolveTrack, spriteCell, spriteFrames, spriteOrigin } from "./sprite.ts";
 import { PersonaAvatar } from "../components/PersonaAvatar.tsx";
 import { ActivityDot } from "../components/ActivityDot.tsx";
 import { MARK_CELLS } from "../klanker/geometry.ts";
 import { INTRO_DURATION, INTRO_TILE_IDS, sampleIntro } from "../klanker/intro.ts";
-import { BlockEngine } from "../klanker/behavior.ts";
+import { BlockEngine, poseCarry, poseTransform } from "../klanker/behavior.ts";
 import { markLaunchPlayed, shouldPlayLaunch, type LaunchStore } from "../components/KlankerIntro.tsx";
 
 const LOOK: BlockLook = { seed: 7, hue: 200, eye: 1.05 };
@@ -172,6 +172,7 @@ describe("block avatar", () => {
     assert.equal(off.includes("motion-hop"), false);
     assert.equal(off.includes('data-layer="eyes"'), false);
     assert.ok(off.includes('data-overlay="anger"'));
+    assert.ok(off.includes('data-mark-motion="throb"'));
     const on = renderToStaticMarkup(
       React.createElement(PersonaAvatar, {
         state: "error",
@@ -273,9 +274,42 @@ describe("block avatar", () => {
 
   it("keeps a drawing for every mark, and maps the states", () => {
     for (const mark of MARK_CATALOG) {
-      if (mark === "none") assert.equal(markPaths(mark), "");
-      else assert.ok(markPaths(mark).length > 8, mark);
+      if (mark === "none") {
+        assert.equal(markPaths(mark), "");
+        assert.equal(markMotion(mark), "still");
+      } else {
+        assert.ok(markPaths(mark).length > 8, mark);
+        assert.notEqual(markMotion(mark), "still", mark);
+      }
     }
+    const anger = markPaths("anger");
+    assert.equal((anger.match(/Z/g) ?? []).length, 4);
+    assert.equal(anger.includes("M12 3 L14.2"), false);
+    assert.equal(anger.includes("L21 12"), false);
+    const vein = markup("error");
+    const bodyPose = /data-body-pose="true" transform="([^"]+)"/.exec(vein)?.[1] ?? "";
+    const carry = /data-mark-carry="true" transform="([^"]+)"/.exec(vein)?.[1] ?? "";
+    assert.ok(bodyPose.includes("scale"), bodyPose);
+    assert.equal(carry.includes("scale"), false);
+    assert.match(carry, /^translate\(/);
+    assert.ok(vein.includes('data-mark-motion="still"'));
+    const live = renderToStaticMarkup(
+      React.createElement(PersonaAvatar, { state: "error", look: LOOK, animate: true }),
+    );
+    assert.ok(live.includes('data-mark-motion="throb"'));
+    const engine = new BlockEngine("happy", 1);
+    engine.setMood("happy", 0, false);
+    engine.play(["hop"]);
+    engine.sample(0);
+    const pose = engine.sample(0.27);
+    assert.ok(Math.abs(pose.ty) > 0.01);
+    assert.ok(Math.abs(pose.sy - 1) > 0.01);
+    const carried = poseCarry(pose);
+    const shaped = poseTransform(pose);
+    assert.equal(carried.includes("scale"), false);
+    assert.ok(shaped.includes("scale"));
+    assert.ok(carried.includes(pose.ty.toFixed(4)));
+    assert.equal(carried.includes("rotate"), false);
     assert.equal(visualFor("idle", true).mark, "sleep");
     assert.equal(visualFor("thinking").mark, "dots");
     assert.equal(visualFor("waiting-for-user").mark, "bang");

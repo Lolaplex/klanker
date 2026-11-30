@@ -3,6 +3,7 @@ import { activityLabel } from "../activity/copy.ts";
 import { blocksManifest, drawnRenderer, resolveBody, stackMoves, type BlockLook } from "../activity/appearance.ts";
 import { QUIET_SLEEP_MS, visualFor, type OverlayMark } from "../activity/mood.ts";
 import { MarkGlyph, markPlace } from "../activity/marks.tsx";
+import { prefersReducedMotion } from "../klanker/ticker.ts";
 import { ANIMATION_MANIFEST_TYPE, type ActivityState, type AnimationManifest } from "../activity/types.ts";
 import { PolygonFace } from "./PolygonFace.tsx";
 import { PicturePlate } from "./PicturePlate.tsx";
@@ -15,8 +16,10 @@ import type { BlockHandle } from "./Klanker.tsx";
  * polygon only. Asleep and happy close those eyes. The mood mark sits
  * on the upper right and may leave the box. The body box stays 1:1.
  *
- * Motion moves the whole stack. A sprite sheet can set `motion: false`
- * when its frames already animate the state. The look is chosen and saved.
+ * A hop, a bob, or a shake moves the mark with the body. The mark does not
+ * take the squash. Each mark plays its own loop. A sprite sheet can set
+ * `motion: false` when its frames already animate the state. The mark loop
+ * still plays. The look is chosen and saved.
  * The name is not an input.
  */
 
@@ -168,7 +171,7 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
                   overflow: "visible",
                 }}
               >
-                <MarkGlyph mark={mark} />
+                <MarkGlyph mark={mark} animate={animate && !prefersReducedMotion()} />
               </svg>
             ) : null}
           </>
