@@ -1,9 +1,8 @@
 import React from "react";
 
 /**
- * Klanker mark: the "D crew" — ten bots in a D silhouette, black on white,
- * rotated 45°. Same geometry as concepts/icon-workshop.html, tightened so it
- * still reads at 20px.
+ * Klanker mark: the "D crew" — ten white bots in a D silhouette on black,
+ * rotated 45°. Fixed brand inversion across light and dark shell themes.
  */
 const CELLS: Array<[number, number]> = [
   [0, 0],
@@ -41,7 +40,7 @@ export const KlankerMark: React.FC<KlankerMarkProps> = ({ size = 20, className }
       role="img"
       aria-label="Klanker"
     >
-      <rect width="24" height="24" rx="5" style={{ fill: "var(--accent)" }} />
+      <rect width="24" height="24" rx="5" style={{ fill: "var(--brand-tile)", stroke: "var(--brand-edge)", strokeWidth: 0.7 }} />
       <g transform="rotate(45 12 12)">
         {CELLS.map(([col, row]) => {
           const x = ox + col * pitch;
@@ -55,10 +54,10 @@ export const KlankerMark: React.FC<KlankerMarkProps> = ({ size = 20, className }
                 width={unit}
                 height={unit}
                 rx={unit * 0.3}
-                style={{ fill: "var(--accent-ink)" }}
+                style={{ fill: "var(--brand-ink)" }}
               />
-              <circle cx={x + unit * 0.32} cy={cy} r={eye} style={{ fill: "var(--accent)" }} />
-              <circle cx={x + unit * 0.68} cy={cy} r={eye} style={{ fill: "var(--accent)" }} />
+              <circle cx={x + unit * 0.32} cy={cy} r={eye} style={{ fill: "var(--brand-tile)" }} />
+              <circle cx={x + unit * 0.68} cy={cy} r={eye} style={{ fill: "var(--brand-tile)" }} />
             </g>
           );
         })}

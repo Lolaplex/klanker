@@ -181,20 +181,20 @@ describe("W9A universal context menu", () => {
 });
 
 describe("W9A sidebar rail, row menus, rename and focus", () => {
-  it("renders the animated 52px monochrome icon rail with required actions and monograms", async () => {
+  it("renders the continuous 52px monochrome icon state with required actions and monograms", async () => {
     const r = await renderList({ collapsed: true });
     try {
       const aside = document.querySelector("aside") as HTMLElement;
       assert.equal(aside.dataset.collapsed, "true");
       assert.ok(aside.className.includes("md:w-[52px]"), "52px collapsed width missing");
       assert.ok(aside.className.includes("transition") || aside.style.transition.includes("0.34s"), "340ms width transition missing");
-      const rail = document.querySelector('[data-testid="sidebar-icon-rail"]') as HTMLElement;
-      assert.ok(rail, "icon rail missing");
-      for (const title of ["Expand sidebar (Ctrl/⌘ B)", "Search (⌘K)", "New chat (+)"]) {
-        assert.ok(rail.querySelector(`[title="${title}"]`), `${title} rail action missing`);
+      assert.equal(aside.querySelector('[data-testid="sidebar-icon-rail"]'), null, "overlay icon rail remains");
+      for (const title of ["Expand sidebar (Ctrl/⌘ B)", "Search (⌘K)", "New chat"]) {
+        assert.ok(aside.querySelector(`[title="${title}"]`), `${title} icon action missing`);
       }
-      assert.equal(rail.querySelector('[title="Settings"]'), null, "bottom rail Settings duplicate remains");
-      assert.ok(rail.querySelector('[aria-label="Workspace Alpha"]'), "workspace monogram missing");
+      assert.equal(aside.querySelector('[title="Settings"]'), null, "bottom rail Settings duplicate remains");
+      assert.ok(aside.querySelector('[aria-label="Workspace Alpha"]'), "workspace monogram missing");
+      assert.ok(aside.querySelector(".sidebar-reveal-choreo"), "continuous reveal choreography missing");
     } finally {
       r.unmount();
     }
@@ -203,7 +203,7 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
   it("opens context-sensitive workspace, persona and session menus; session rename is inline", async () => {
     const r = await renderList();
     try {
-      const expanded = document.querySelector(".sidebar-expanded-choreo") as HTMLElement;
+      const expanded = document.querySelector("aside") as HTMLElement;
       assert.ok(expanded, "expanded sidebar missing");
 
       await act(async () => {

@@ -444,6 +444,24 @@ describe("W11 mainstream composer", () => {
       filled.unmount();
     }
   });
+
+  it("uses two thumb-sized control rows on mobile while keeping compact desktop density", () => {
+    const src = (p: string) => readFileSync(p, "utf-8");
+    const s = src("src/components/PowerComposer.tsx");
+    assert.match(s, /flex flex-wrap items-center gap-2 border-t border-subtle/, "composer control strip must wrap instead of overlapping on narrow viewports");
+    assert.match(s, /order-3 flex min-w-0 basis-full flex-wrap/, "tuning row must drop to its own full-width row on mobile");
+    assert.match(s, /md:order-2 md:basis-auto md:flex-nowrap/, "desktop must keep the single-line tuning order");
+    assert.match(s, /h-11 w-11 shrink-0 items-center justify-center rounded-md[^"]*md:h-7 md:w-7/, "attach must be 44px on mobile, 28px on desktop");
+    assert.match(s, /md:h-8 md:w-8/, "send/voice desktop compact sizing missing");
+    assert.match(s, /inline-flex h-11 shrink-0 items-center rounded-full[^"]*md:h-7/, "turn-mode pills must be thumb-height on mobile");
+    assert.match(s, /h-11 min-h-11 w-32 shrink-0[^"]*md:h-7/, "reasoning select must be 44px on mobile");
+    const picker = src("src/components/ProviderModelPicker.tsx");
+    assert.match(picker, /h-11 min-w-0 max-w-none flex-1 md:h-8/, "composer provider trigger must stretch thumb-height on mobile and stay compact on desktop");
+    assert.match(picker, /min-h-11/, "picker rows must be thumb-height on mobile");
+    const select = src("src/components/ui/Select.tsx");
+    assert.match(select, /min-h-11/, "select items must be thumb-height on mobile");
+    assert.match(select, /md:min-h-8/, "select items must stay compact on desktop");
+  });
 });
 
 describe("W11 header command trigger", () => {

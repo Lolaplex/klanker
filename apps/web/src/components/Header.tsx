@@ -49,10 +49,10 @@ function statusMeta(status: ProcessStatus | null | undefined): { label: string; 
 }
 
 const iconBtn =
-  "inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md border border-subtle bg-transparent px-2 text-[11px] font-mono text-ink-secondary transition-colors hover:bg-hover hover:border-strong hover:text-ink-primary";
+  "inline-flex h-10 min-w-10 items-center justify-center gap-1 rounded-md border border-subtle bg-transparent px-2 text-[11px] font-mono text-ink-secondary transition-colors hover:bg-hover hover:border-strong hover:text-ink-primary md:h-8 md:min-w-8";
 
 const ghostBtn =
-  "inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent bg-transparent text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary";
+  "inline-flex h-10 w-10 items-center justify-center rounded-md border border-transparent bg-transparent text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8";
 
 /** Unified 44px shell header (klanker#171): one navigation row, breadcrumb
  *  context in the center, chat/host controls and shell commands on the right. */
@@ -83,12 +83,16 @@ export const Header: React.FC<HeaderProps> = ({
   const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || "");
 
   return (
-    <header data-tauri-drag-region className="h-11 shrink-0 select-none border-b border-subtle bg-main z-30 touch-none">
-      <div className="grid h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-2" data-tauri-drag-region>
+    <header
+      data-tauri-drag-region
+      className="h-11 shrink-0 select-none border-b border-subtle bg-main z-30 touch-none"
+      style={{ height: "calc(2.75rem + env(safe-area-inset-top, 0px))" }}
+    >
+      <div className="grid h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 md:gap-2" data-tauri-drag-region>
         <div className="flex min-w-0 items-center gap-1">
           <button
             onClick={onOpenNav}
-            className="md:hidden inline-flex h-9 w-9 items-center justify-center text-ink-secondary hover:text-ink-primary"
+            className="md:hidden inline-flex h-10 w-10 items-center justify-center text-ink-secondary hover:text-ink-primary"
             aria-label="Open navigation"
           >
             <Menu className="w-4 h-4" />
@@ -124,7 +128,7 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </nav>
 
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex max-w-[48vw] items-center gap-1 overflow-x-auto no-scrollbar md:max-w-none">
           {pendingApprovals > 0 && (
             <span className="rounded-full border border-strong bg-accent px-1.5 py-0.5 font-mono text-[9px] text-accent-ink" title="Pending approvals">
               {pendingApprovals}

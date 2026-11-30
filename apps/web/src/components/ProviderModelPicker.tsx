@@ -109,7 +109,7 @@ export function ProviderModelPicker({
           onClick={() => commit({ provider: row.provider, model: row.model })}
           disabled={disabled}
           title={disabled ? "Host offline — model switching is read-only" : rawId}
-          className={`flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
+          className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
               ? "bg-elevated text-ink-primary"
               : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
@@ -130,7 +130,7 @@ export function ProviderModelPicker({
           aria-label={starred ? `Unstar ${rawId}` : `Star ${rawId}`}
           disabled={disabled}
           onClick={() => onStar({ provider: row.provider, model: row.model }, !starred)}
-          className={`inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-md ${
+          className={`inline-flex h-10 w-9 shrink-0 md:h-8 md:w-7 items-center justify-center rounded-md ${
             starred ? "text-ink-primary" : "text-ink-dim opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:text-ink-primary"
           } ${disabled ? "cursor-not-allowed opacity-40 hover:text-ink-dim" : ""}`}
         >
@@ -180,7 +180,7 @@ export function ProviderModelPicker({
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpandedAgents((cur) => ({ ...cur, [provider.name]: !(expandedAgents[provider.name] ?? activeAgent) }))}
-            className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-ink-secondary hover:bg-hover hover:text-ink-primary"
+            className="flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-ink-secondary hover:bg-hover hover:text-ink-primary"
           >
             <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
             <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink-primary">{label}</span>
@@ -214,7 +214,11 @@ export function ProviderModelPicker({
           aria-disabled={disabled || undefined}
           aria-label="Choose provider and model"
           title={disabled ? `Host offline — ${fullLabel} (read-only)` : fullLabel}
-          className={`inline-flex h-8 max-w-[220px] items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
+          className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
+            placement === "composer"
+              ? "h-11 min-w-0 max-w-none flex-1 md:h-8 md:max-w-[220px] md:flex-none"
+              : "h-8 max-w-[220px]"
+          } ${
             disabled
               ? "border-subtle text-ink-dim cursor-pointer"
               : active
@@ -280,7 +284,7 @@ export function ProviderModelPicker({
             onClick={() => commit({ provider: "", model: "" })}
             disabled={disabled}
             title={disabled ? "Host offline — model switching is read-only" : "workspace default"}
-            className={`flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left ${
+            className={`flex min-h-11 w-full md:min-h-9 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
               !active ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
             } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
           >
@@ -348,7 +352,7 @@ export function ProviderModelPicker({
             setOpen(false);
             onOpenSettings?.();
           }}
-          className="flex min-h-8 w-full items-center rounded-md px-2 text-left text-[11px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
+          className="flex min-h-10 w-full items-center rounded-md px-2 text-left text-[11px] md:min-h-8 text-ink-secondary hover:bg-hover hover:text-ink-primary"
         >
           + Manage providers & agents
         </button>
