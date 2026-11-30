@@ -164,14 +164,64 @@ def _check_look(value: Any) -> dict:
     if seed == 0 or hue < 0 or hue > 359 or eye < 0.7 or eye > 1.6:
         raise FaceError("The look is not valid.")
     out = {"seed": seed, "hue": hue, "eye": eye}
-    # A missing shape stays absent so an older face still compares equal.
-    # The client draws that face as the rounded square.
-    if "shape" in value and value.get("shape") is not None:
-        shape = value.get("shape")
-        if shape not in ("circle", "triangle", "star", "square", "pill", "blob"):
+    # A body record is the wire form. An old shape name becomes its preset.
+    # A look with neither stays without a body, and the client draws the square.
+    if "body" in value and value.get("body") is not None:
+        out["body"] = _clamp_body(value.get("body"))
+    elif "shape" in value and value.get("shape") is not None:
+        preset = _LEGACY_SHAPE.get(value.get("shape"))
+        if preset is None:
             raise FaceError("The look is not valid.")
-        out["shape"] = shape
+        out["body"] = dict(_BODY_PRESETS[preset])
     return out
+
+
+_BODY_PRESETS = {
+    "square": {"v": 1, "n": 4, "depth": 255, "round": 158, "turn": 32, "aspect": 128, "wobble": 0},
+    "circle": {"v": 1, "n": 4, "depth": 255, "round": 255, "turn": 32, "aspect": 128, "wobble": 0},
+    "tilt": {"v": 1, "n": 4, "depth": 255, "round": 158, "turn": 44, "aspect": 128, "wobble": 0},
+    "triangle": {"v": 1, "n": 3, "depth": 255, "round": 150, "turn": 6, "aspect": 128, "wobble": 0},
+    "pentagon": {"v": 1, "n": 5, "depth": 255, "round": 150, "turn": 0, "aspect": 128, "wobble": 0},
+    "hexagon": {"v": 1, "n": 6, "depth": 255, "round": 140, "turn": 0, "aspect": 128, "wobble": 0},
+    "star4": {"v": 1, "n": 4, "depth": 95, "round": 185, "turn": 8, "aspect": 128, "wobble": 0},
+    "star5": {"v": 1, "n": 5, "depth": 80, "round": 170, "turn": 0, "aspect": 128, "wobble": 0},
+    "star6": {"v": 1, "n": 6, "depth": 80, "round": 165, "turn": 0, "aspect": 128, "wobble": 0},
+    "star8": {"v": 1, "n": 8, "depth": 100, "round": 175, "turn": 0, "aspect": 128, "wobble": 0},
+    "clover": {"v": 1, "n": 4, "depth": 18, "round": 240, "turn": 0, "aspect": 128, "wobble": 0},
+    "pill": {"v": 1, "n": 4, "depth": 255, "round": 255, "turn": 32, "aspect": 76, "wobble": 0},
+    "blob": {"v": 1, "n": 6, "depth": 255, "round": 155, "turn": 6, "aspect": 148, "wobble": 220},
+    "bean": {"v": 1, "n": 3, "depth": 255, "round": 200, "turn": 18, "aspect": 96, "wobble": 140},
+}
+
+_LEGACY_SHAPE = {
+    "circle": "circle",
+    "triangle": "triangle",
+    "star": "star5",
+    "square": "square",
+    "pill": "pill",
+    "blob": "blob",
+}
+
+
+def _clamp_body(value: Any) -> dict:
+    if not isinstance(value, dict) or value.get("v") != 1:
+        raise FaceError("The look is not valid.")
+
+    def field(name: str, lo: int, hi: int) -> int:
+        raw = value.get(name)
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            raise FaceError("The look is not valid.")
+        return max(lo, min(hi, raw))
+
+    return {
+        "v": 1,
+        "n": field("n", 3, 8),
+        "depth": field("depth", 0, 255),
+        "round": field("round", 0, 255),
+        "turn": field("turn", 0, 255),
+        "aspect": field("aspect", 64, 192),
+        "wobble": field("wobble", 0, 255),
+    }
 
 
 def _check_picture(value: Any) -> dict:
@@ -217,6 +267,44 @@ def _check_picture(value: Any) -> dict:
             if isinstance(frames, bool) or not isinstance(frames, int) or frames < 1 or frames > cols * rows:
                 raise FaceError("The picture is not valid.")
             out["frames"] = frames
+        tracks = value.get("tracks")
+        if tracks is not None:
+            out["tracks"] = _check_tracks(tracks, cols, rows)
+    return out
+
+
+_SPRITE_CUES = (
+    "idle",
+    "asleep",
+    "connecting",
+    "thinking",
+    "tool-running",
+    "streaming",
+    "waiting-for-user",
+    "done",
+    "error",
+    "offline",
+    "incompatible",
+)
+
+
+def _check_tracks(value: Any, cols: int, row_count: int) -> dict:
+    if not isinstance(value, dict):
+        raise FaceError("The picture is not valid.")
+    out = {}
+    for key, item in value.items():
+        if key not in _SPRITE_CUES or not isinstance(item, dict):
+            raise FaceError("The picture is not valid.")
+        row = item.get("row")
+        frames = item.get("frames")
+        fps = item.get("fps")
+        if isinstance(row, bool) or not isinstance(row, int) or row < 0 or row >= row_count:
+            raise FaceError("The picture is not valid.")
+        if isinstance(frames, bool) or not isinstance(frames, int) or frames < 1 or frames > cols:
+            raise FaceError("The picture is not valid.")
+        if isinstance(fps, bool) or not isinstance(fps, int) or fps < 1 or fps > 24:
+            raise FaceError("The picture is not valid.")
+        out[key] = {"row": row, "frames": frames, "fps": fps}
     return out
 
 

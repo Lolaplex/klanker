@@ -4,12 +4,12 @@ import { BlockEngine, poseTransform, type Mood } from "../klanker/behavior.ts";
 import { prefersReducedMotion, subscribe } from "../klanker/ticker.ts";
 import type { OverlayMark } from "../activity/mood.ts";
 import { MarkGlyph, markGroupTransform, type MarkPlace } from "../activity/marks.tsx";
-import { EYE_INK, EYE_STROKE, placedEyes, shapePath } from "../activity/shapes.ts";
-import type { PolygonShape } from "../activity/types.ts";
+import { drawBody, type BodyRecord } from "../activity/body.ts";
+import { EYE_INK, EYE_STROKE, placedEyes } from "../activity/shapes.ts";
 import type { BlockHandle } from "./Klanker.tsx";
 
 interface FaceProps {
-  shape: PolygonShape;
+  body: BodyRecord;
   size: number;
   mood: Mood;
   seed: number;
@@ -25,7 +25,7 @@ interface FaceProps {
  * One transform moves all three, so a hop or a shake carries the mark.
  */
 export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFace(
-  { shape, size, mood, seed, eye, animate, entryActions, mark, place },
+  { body, size, mood, seed, eye, animate, entryActions, mark, place },
   ref,
 ) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -34,7 +34,8 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
   if (!engineRef.current) engineRef.current = new BlockEngine(mood, seed);
   const eyeScale = (size <= 14 ? 1.45 : size <= 20 ? 1.25 : 1) * eye;
   const still = BlockEngine.still(mood);
-  const eyes = placedEyes(shape, still, eyeScale, mood);
+  const drawn = drawBody(body);
+  const eyes = placedEyes(drawn.eyes, still, eyeScale, mood);
 
   useImperativeHandle(
     ref,
@@ -58,7 +59,7 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
       const pose = frozen ? BlockEngine.still(engine.mood) : engine.sample(now);
       group.setAttribute("transform", poseTransform(pose));
       group.setAttribute("opacity", pose.alpha.toFixed(3));
-      const next = placedEyes(shape, pose, eyeScale, mood);
+      const next = placedEyes(drawBody(body).eyes, pose, eyeScale, mood);
       svg.querySelectorAll("[data-eye]").forEach((node, index) => {
         const spot = next[index];
         if (!spot) return;
@@ -73,7 +74,7 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
       return;
     }
     return subscribe((now) => paint(now));
-  }, [animate, eyeScale, mood, shape]);
+  }, [animate, body, eyeScale, mood]);
 
   return (
     <svg
@@ -83,10 +84,15 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
       viewBox={`${-S / 2} ${-S / 2} ${S} ${S}`}
       overflow="visible"
       aria-hidden="true"
-      data-shape={shape}
+      data-n={body.n}
+      data-depth={body.depth}
+      data-round={body.round}
+      data-turn={body.turn}
+      data-aspect={body.aspect}
+      data-wobble={body.wobble}
     >
       <g ref={groupRef} transform={poseTransform(still)} opacity={still.alpha}>
-        <path data-layer="base" data-block="true" d={shapePath(shape)} fill="currentColor" />
+        <path data-layer="base" data-block="true" d={drawn.d} fill="currentColor" />
         <g data-layer="eyes">
           {eyes.map((spot, index) => (
             <path

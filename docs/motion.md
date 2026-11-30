@@ -53,7 +53,7 @@ The activity avatar is three layers inside a 1:1 box. The box does not grow.
 2. Eyes. Only for a polygon. They blink and look. Each outline has its own eye position.
 3. Mood marks. Drawn on the upper right of that base's silhouette, and allowed to leave the box. A halo in the background colour keeps the mark readable. The mark is not a hole in the square. The body box stays 1:1, so a row of avatars still lines up. A hop is not clipped.
 
-Motion (squash, stretch, bounce, hop, shake, nod) moves the whole stack, including a mark that sits outside the box. A polygon carries the mark in the same transform as the outline. An image or a sprite sheet uses the same bob, shake, or hop on the stack. The picture has no fill behind it, and it is drawn a little larger than its clip so the edge does not show a line. A sprite sheet plays its cells at `fps` (8 when omitted). It may set `motion: false` when its frames already squash and stretch. The cells still play.
+Motion (squash, stretch, bounce, hop, shake, nod) moves the whole stack, including a mark that sits outside the box. A polygon carries the mark in the same transform as the outline. An image or a sprite sheet uses the same bob, shake, or hop on the stack. The picture has no fill behind it, and it is drawn a little larger than its clip so the edge does not show a line. A sprite sheet plays one row per state. `tracks` names the row, the frame count, and the rate. A state with no track uses row 0. It may set `motion: false` when its frames already squash and stretch. The cells still play.
 
 `persona-animation/v1` records the layers:
 
@@ -61,8 +61,8 @@ Motion (squash, stretch, bounce, hop, shake, nod) moves the whole stack, includi
 {
   type: "persona-animation/v1",
   renderer: "blocks", // or "image" or "sprite"
-  layers: { base: "polygon", shape: "star", eyes: true, marks: true, motion: true },
-  blocks: { seed, hue, eye, shape: "star" },
+  layers: { base: "polygon", eyes: true, marks: true, motion: true },
+  blocks: { seed, hue, eye, body: { v: 1, n: 5, depth: 80, round: 170, turn: 0, aspect: 128, wobble: 0 } },
 }
 ```
 
@@ -70,12 +70,16 @@ A sheet that already moves:
 
 ```ts
 layers: { base: "sprite", eyes: false, marks: true, motion: false }
-sprite: { src, cols, rows, fps: 6, frames: 4, motion: false }
+sprite: { src, cols, rows, tracks: { idle: { row: 0, frames: 4, fps: 6 }, error: { row: 5, frames: 4, fps: 8 } }, motion: false }
 ```
 
-## Polygon shapes
+## Polygon body
 
-The base is a soft blob: circle, triangle, star, rounded square, pill, or blob. Corners are round. A star keeps a large body and shallow points. Most outlines tilt a little. Eyes are small dark vertical ovals. Asleep closes them into a flat arc. Happy closes them into an upward arc. The hue comes from the saved look. The shape is chosen once, with the hue and the eye size, and stored on the look. A look with no shape draws as the rounded square. A rename does not change the shape.
+The base is a versioned integer record, not a path. Schema 1 fields are `v`, `n` (3..8 corners), `depth` (0..255, point depth), `round` (0..255, corner radius), `turn` (0..255), `aspect` (64..192), and `wobble` (0..255). The same numbers draw the same outline on every instance. Values outside the range are clamped. An unknown `v` is rejected.
+
+A square with `round` at 255 is a circle. The default is the flat rounded square (`turn` 32, `round` 158), the same family as the logo block. Presets cover a circle, a tilted square, a triangle, a pentagon, a hexagon, soft 4-, 5-, 6-, and 8-point stars, a clover, a pill, a blob, and a bean. An old `shape` name becomes the matching preset. `star` becomes the 5-point star. A look with no body draws as the rounded square. A rename does not change the body.
+
+Eyes are small dark vertical ovals. Asleep closes them into a flat arc. Happy closes them into an upward arc. Every preset is fitted to the same box, so a rounded square and a circle have the same width and height.
 
 ## Activity
 
@@ -96,11 +100,11 @@ The activity machine picks the shown state. The avatar maps it:
 
 The full mark catalog stays available for a later map. The gallery draws every mark. The names are: joy lines, sparkle, hearts, dollar sign, flame, closed eyes, anger vein, steam, shock lines, sweat drop, panic lines, blush lines, attention lines, light bulb, scribble cloud, gloom lines, ghost, Zzz, question mark, exclamation, ellipsis dots.
 
-A sprite sheet or a still image is part of the same face record as the look. The record holds the shape, the hue, the eye size, the motion flag, the frame grid and the frame rate, and the picture bytes. Another instance can draw the face from that record alone. The relay does not see it. The name card and the editor can upload a picture, or return to the generated polygon. They do not draw the polygon. The mark sits above the picture. The body box stays 1:1.
+A sprite sheet or a still image is part of the same face record as the look. The record holds the body parameters, the hue, the eye size, the motion flag, the frame grid, the per-state row map, and the picture bytes. Another instance can draw the face from that record alone. The relay does not see it. The name card and the editor can upload a picture, or return to the generated polygon. They do not draw the polygon. The mark sits above the picture. The body box stays 1:1.
 
 ## Look
 
-The look is chosen once (`appearance`: seed, hue, eye, and shape when one was chosen) and saved with the picture once per persona, on the instance host store (`<host>/store.db`, entity `persona:<id>`, attribute `persona:face`). Every workspace of that instance reads the same value. A value that still sits on a workspace store is copied up on the first read and is left in place. The same attribute stays in the sync domain, and the write is mirrored into the workspace store so another instance can receive it. The relay manifest does not carry it. A re-roll and an upload are on the name card and in the editor. A rename does not change the look. The browser keeps only a cache.
+The look is chosen once (`appearance`: seed, hue, eye, and `body` when one was chosen) and saved with the picture once per persona, on the instance host store (`<host>/store.db`, entity `persona:<id>`, attribute `persona:face`). Every workspace of that instance reads the same value. A value that still sits on a workspace store is copied up on the first read and is left in place. The same attribute stays in the sync domain, and the write is mirrored into the workspace store so another instance can receive it. The relay manifest does not carry it. A re-roll and an upload are on the name card and in the editor. A rename does not change the look. The browser keeps only a cache.
 
 ## Where it is used
 

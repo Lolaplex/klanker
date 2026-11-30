@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { activityLabel } from "../activity/copy.ts";
-import { blocksManifest, drawnRenderer, polygonShape, stackMoves, type BlockLook } from "../activity/appearance.ts";
+import { blocksManifest, drawnRenderer, resolveBody, stackMoves, type BlockLook } from "../activity/appearance.ts";
 import { QUIET_SLEEP_MS, visualFor, type OverlayMark } from "../activity/mood.ts";
 import { MarkGlyph, markPlace } from "../activity/marks.tsx";
 import { ANIMATION_MANIFEST_TYPE, type ActivityState, type AnimationManifest } from "../activity/types.ts";
@@ -59,11 +59,12 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
   const visual = visualFor(state, quiet ?? (state === "idle" && asleep));
   const mark = markOverride ?? visual.mark;
   const draw = drawnRenderer(manifest);
-  const shape = polygonShape(look, manifest);
+  const body = resolveBody(look, manifest);
   const text = label || activityLabel(state);
   const ink = `hsl(${look.hue} 12% 92%)`;
   const moves = stackMoves(manifest);
-  const place = markPlace(draw === "blocks" ? shape : draw, size);
+  const place = markPlace(draw === "blocks" ? "polygon" : draw, size);
+  const cue = state === "idle" && visual.mood === "sleeping" ? "asleep" : state;
 
   useEffect(() => {
     if (quiet !== undefined || state !== "idle") {
@@ -110,7 +111,8 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
       data-mark={mark}
       data-hue={look.hue}
       data-seed={look.seed}
-      data-shape={draw === "blocks" ? shape : undefined}
+      data-n={draw === "blocks" ? body.n : undefined}
+      data-round={draw === "blocks" ? body.round : undefined}
       data-motion={!moves ? "off" : animate ? motion : "still"}
       {...(mark !== "none" ? { "data-overlay": mark } : {})}
       className="relative inline-block shrink-0 overflow-visible"
@@ -124,7 +126,7 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
         {draw === "blocks" ? (
           <PolygonFace
             ref={handle}
-            shape={shape}
+            body={body}
             size={size}
             mood={visual.mood}
             seed={look.seed}
@@ -144,6 +146,8 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
                 rows={manifest?.sprite?.rows}
                 frames={manifest?.sprite?.frames}
                 fps={manifest?.sprite?.fps}
+                tracks={manifest?.sprite?.tracks}
+                cue={cue}
                 animate={animate}
               />
             </span>

@@ -1,18 +1,12 @@
 import { S } from "../klanker/geometry.ts";
 import type { OverlayMark } from "./mood.ts";
-import type { PolygonShape } from "./types.ts";
 
 /**
  * Top-left of the mark, as a fraction of the 1:1 body.
  * A negative y puts the mark above the body. The body box does not grow.
  */
-const ANCHOR: Record<PolygonShape | "image", { x: number; y: number; s: number }> = {
-  circle: { x: 0.64, y: -0.26, s: 0.52 },
-  triangle: { x: 0.62, y: -0.22, s: 0.52 },
-  star: { x: 0.66, y: -0.24, s: 0.5 },
-  square: { x: 0.64, y: -0.24, s: 0.52 },
-  pill: { x: 0.58, y: -0.22, s: 0.5 },
-  blob: { x: 0.64, y: -0.24, s: 0.52 },
+const ANCHOR: Record<"polygon" | "image", { x: number; y: number; s: number }> = {
+  polygon: { x: 0.64, y: -0.24, s: 0.52 },
   image: { x: 0.62, y: -0.22, s: 0.5 },
 };
 
@@ -23,8 +17,8 @@ export interface MarkPlace {
 }
 
 /** Upper right of this base. The mark may leave the layout box. */
-export function markPlace(base: PolygonShape | "image" | "sprite", box: number): MarkPlace {
-  const anchor = ANCHOR[base === "sprite" ? "image" : base];
+export function markPlace(base: "polygon" | "image" | "sprite", box: number): MarkPlace {
+  const anchor = ANCHOR[base === "polygon" ? "polygon" : "image"];
   if (box > 0 && anchor.s * box < 8) return { ...anchor, s: Math.min(0.62, 8 / box) };
   return anchor;
 }

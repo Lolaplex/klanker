@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ACTIVITY_STATES, POLYGON_SHAPES, type ActivityState } from "./types.ts";
+import { ACTIVITY_STATES, type ActivityState } from "./types.ts";
+import { BODY_PRESETS, DEFAULT_BODY, drawBody } from "./body.ts";
 import { activityLabel } from "./copy.ts";
 import { AVATAR_BYTE_LIMIT, blocksManifest, parseLook, parsePicture, pictureFromBytes, rollLook, stackMoves, type BlockLook } from "./appearance.ts";
 import { MARK_CATALOG, visualFor } from "./mood.ts";
 import { markPaths, markPlace } from "./marks.tsx";
-import { nextSpriteFrame, spriteFrames, spriteOrigin } from "./sprite.ts";
+import { nextSpriteFrame, resolveTrack, spriteCell, spriteFrames, spriteOrigin } from "./sprite.ts";
 import { PersonaAvatar } from "../components/PersonaAvatar.tsx";
 import { ActivityDot } from "../components/ActivityDot.tsx";
 import { MARK_CELLS } from "../klanker/geometry.ts";
@@ -183,6 +184,29 @@ describe("block avatar", () => {
     assert.ok(on.includes('data-fps="8"'));
     assert.ok(on.includes('data-frames="4"'));
     assert.ok(on.includes('data-frame="0"'));
+    assert.ok(on.includes('data-row="0"'));
+    const tracked = renderToStaticMarkup(
+      React.createElement(PersonaAvatar, {
+        state: "error",
+        look: LOOK,
+        animate: false,
+        manifest: {
+          type: "persona-animation/v1",
+          renderer: "sprite",
+          sprite: {
+            src: "sheet",
+            cols: 4,
+            rows: 7,
+            tracks: { error: { row: 5, frames: 3, fps: 7 }, done: { row: 4, frames: 4, fps: 6 } },
+          },
+        },
+      }),
+    );
+    assert.ok(tracked.includes('data-row="5"'));
+    assert.ok(tracked.includes('data-frames="3"'));
+    assert.ok(tracked.includes('data-fps="7"'));
+    assert.equal(resolveTrack("idle", { error: { row: 5, frames: 3, fps: 7 } }, 4, 7).row, 0);
+    assert.equal(spriteCell(1, 5, 4, 7).y, (5 / 6) * 100);
     assert.equal(spriteFrames(4, 1), 4);
     assert.equal(spriteFrames(4, 1, 3), 3);
     assert.ok(Math.abs(spriteOrigin(1, 4, 1).x - 100 / 3) < 0.001);
@@ -208,30 +232,40 @@ describe("block avatar", () => {
     assert.equal(stackMoves(blocksManifest(LOOK)), true);
   });
 
-  it("places eyes on each polygon and keeps a chosen shape", () => {
-    for (const shape of POLYGON_SHAPES) {
-      const html = markup("thinking", { ...LOOK, shape });
-      assert.ok(html.includes(`data-shape="${shape}"`), shape);
-      assert.ok(html.includes('data-layer="eyes"'), shape);
-      assert.ok(html.includes('data-eye-style="oval"'), shape);
-      assert.ok(html.includes('data-block="true"'), shape);
-      assert.ok(html.includes('data-base="polygon"'), shape);
-      assert.ok(html.includes("A"), shape);
-      const place = markPlace(shape, 48);
-      assert.ok(place.y < 0, shape);
-      assert.ok(place.s >= 0.48, shape);
+  it("places eyes on each preset and keeps a chosen body", () => {
+    const width = (samples: { x: number }[]) => Math.max(...samples.map((p) => p.x)) - Math.min(...samples.map((p) => p.x));
+    const square = drawBody(BODY_PRESETS.square).samples;
+    const circle = drawBody(BODY_PRESETS.circle).samples;
+    assert.ok(Math.abs(width(square) - width(circle)) < 0.02);
+    const topSpan = (samples: { x: number; y: number }[]) => {
+      const minY = Math.min(...samples.map((p) => p.y));
+      const band = samples.filter((p) => p.y < minY + 0.04);
+      return Math.max(...band.map((p) => p.x)) - Math.min(...band.map((p) => p.x));
+    };
+    assert.ok(topSpan(square) > topSpan(drawBody(BODY_PRESETS.star5).samples));
+    for (const [name, body] of Object.entries(BODY_PRESETS)) {
+      const html = markup("thinking", { ...LOOK, body });
+      assert.ok(html.includes(`data-n="${body.n}"`), name);
+      assert.ok(html.includes(`data-round="${body.round}"`), name);
+      assert.ok(html.includes('data-layer="eyes"'), name);
+      assert.ok(html.includes('data-eye-style="oval"'), name);
+      assert.ok(html.includes('data-block="true"'), name);
+      assert.ok(html.includes("A"), name);
+      const place = markPlace("polygon", 48);
+      assert.ok(place.y < 0, name);
+      assert.ok(place.s >= 0.48, name);
     }
     const asleep = markup("idle", LOOK, { quiet: true });
     assert.ok(asleep.includes('data-eye-style="shut"'));
     const happy = markup("done");
     assert.ok(happy.includes('data-eye-style="smile"'));
     const rolled = rollLook(() => 0.42);
-    assert.ok(POLYGON_SHAPES.includes(rolled.shape ?? "square"));
-    assert.equal(parseLook(JSON.parse(JSON.stringify(rolled)))?.shape, rolled.shape);
-    assert.equal(parseLook({ seed: 4, hue: 20, eye: 1 })?.shape, "square");
-    const manifest = blocksManifest({ seed: 4, hue: 20, eye: 1, shape: "star" });
+    assert.equal(parseLook(JSON.parse(JSON.stringify(rolled)))?.body?.n, rolled.body?.n);
+    assert.equal(parseLook({ seed: 4, hue: 20, eye: 1, shape: "star" })?.body?.n, 5);
+    assert.equal(parseLook({ seed: 4, hue: 20, eye: 1 })?.body?.round, DEFAULT_BODY.round);
+    const manifest = blocksManifest({ seed: 4, hue: 20, eye: 1, body: BODY_PRESETS.star5 });
     assert.equal(manifest.layers?.base, "polygon");
-    assert.equal(manifest.layers?.shape, "star");
+    assert.equal(manifest.blocks?.body?.n, 5);
     assert.equal(manifest.layers?.eyes, true);
     assert.equal(manifest.layers?.marks, true);
     assert.equal(manifest.layers?.motion, true);

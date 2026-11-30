@@ -44,6 +44,12 @@ class PersonaAppearance(unittest.TestCase):
                 host.create("default")
                 ws = host.select_workspace()
                 look = {"seed": 9, "hue": 40, "eye": 1.1, "shape": "star"}
+                stored = {
+                    "seed": 9,
+                    "hue": 40,
+                    "eye": 1.1,
+                    "body": {"v": 1, "n": 5, "depth": 80, "round": 170, "turn": 0, "aspect": 128, "wobble": 0},
+                }
                 picture = {
                     "renderer": "image",
                     "mime": "image/png",
@@ -55,7 +61,7 @@ class PersonaAppearance(unittest.TestCase):
                 self.assertNotIn("avatar", manifest)
                 self.assertEqual(manifest["name"], "Nova")
                 row = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
-                self.assertEqual(row["appearance"], look)
+                self.assertEqual(row["appearance"], stored)
                 self.assertEqual(row["avatar"]["mime"], "image/png")
                 self.assertEqual(row["avatar"]["renderer"], "image")
                 # A name-only write leaves the look and the picture in place.
@@ -64,30 +70,30 @@ class PersonaAppearance(unittest.TestCase):
                 self.assertEqual(renamed["name"], "Rex")
                 self.assertNotIn("appearance", renamed)
                 again = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
-                self.assertEqual(again["appearance"], look)
+                self.assertEqual(again["appearance"], stored)
                 self.assertEqual(again["avatar"]["data"], picture["data"])
                 # An explicit empty picture clears the upload and keeps the look.
                 wsmod.create_persona(ws, "nova", {"avatar": None})
                 cleared = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
-                self.assertEqual(cleared["appearance"], look)
+                self.assertEqual(cleared["appearance"], stored)
                 self.assertNotIn("avatar", cleared)
                 host_face = _stored_face(host.dir / "store.db", "nova")
-                self.assertEqual(host_face["appearance"], look)
+                self.assertEqual(host_face["appearance"], stored)
                 self.assertIsNone(host_face["avatar"])
                 self.assertNotEqual(ws.store_db, host.dir / "store.db")
                 host.create("beta")
                 other = host.workspace("beta")
                 wsmod.create_persona(other, "nova", {"name": "N"})
                 shared = next(item for item in wsmod.list_personas(other) if item["id"] == "nova")
-                self.assertEqual(shared["appearance"], look)
+                self.assertEqual(shared["appearance"], stored)
                 self.assertNotIn("avatar", shared)
                 wsmod.create_persona(other, "nova", {"name": "Pax"})
                 renamed_b = next(item for item in wsmod.list_personas(other) if item["id"] == "nova")
                 self.assertEqual(renamed_b["name"], "Pax")
-                self.assertEqual(renamed_b["appearance"], look)
+                self.assertEqual(renamed_b["appearance"], stored)
                 still = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
                 self.assertEqual(still["name"], "Rex")
-                self.assertEqual(still["appearance"], look)
+                self.assertEqual(still["appearance"], stored)
 
     def test_rejects_a_file_that_is_not_an_image(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -100,6 +106,23 @@ class PersonaAppearance(unittest.TestCase):
                 with self.assertRaises(FaceError):
                     wsmod.create_persona(ws, "nova", {
                         "appearance": {"seed": 3, "hue": 10, "eye": 1, "shape": "spike"},
+                    })
+                wsmod.create_persona(ws, "nova", {
+                    "appearance": {
+                        "seed": 3,
+                        "hue": 10,
+                        "eye": 1,
+                        "body": {"v": 1, "n": 9, "depth": 255, "round": 400, "turn": -4, "aspect": 10, "wobble": 0},
+                    },
+                })
+                clamped = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
+                self.assertEqual(clamped["appearance"]["body"]["n"], 8)
+                self.assertEqual(clamped["appearance"]["body"]["round"], 255)
+                self.assertEqual(clamped["appearance"]["body"]["turn"], 0)
+                self.assertEqual(clamped["appearance"]["body"]["aspect"], 64)
+                with self.assertRaises(FaceError):
+                    wsmod.create_persona(ws, "nova", {
+                        "appearance": {"seed": 3, "hue": 10, "eye": 1, "body": {"v": 2, "n": 4, "depth": 1, "round": 1, "turn": 1, "aspect": 128, "wobble": 0}},
                     })
                 with self.assertRaises(FaceError):
                     wsmod.create_persona(ws, "nova", {
@@ -123,21 +146,25 @@ class PersonaAppearance(unittest.TestCase):
                     "mime": "image/png",
                     "data": base64.b64encode(PNG).decode("ascii"),
                     "cols": 4,
-                    "rows": 1,
+                    "rows": 7,
                     "motion": False,
                     "fps": 6,
                     "frames": 4,
+                    "tracks": {"error": {"row": 5, "frames": 4, "fps": 8}, "done": {"row": 4, "frames": 4, "fps": 6}},
                 }
                 wsmod.create_persona(ws, "nova", {"name": "Nova", "appearance": look, "avatar": picture})
                 row = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
-                self.assertEqual(row["appearance"], look)
+                self.assertEqual(row["appearance"]["body"]["n"], 4)
+                self.assertEqual(row["appearance"]["body"]["round"], 255)
+                self.assertNotIn("shape", row["appearance"])
                 self.assertEqual(row["avatar"]["motion"], False)
                 self.assertEqual(row["avatar"]["fps"], 6)
                 self.assertEqual(row["avatar"]["frames"], 4)
                 self.assertEqual(row["avatar"]["cols"], 4)
+                self.assertEqual(row["avatar"]["tracks"]["error"]["row"], 5)
                 wsmod.create_persona(ws, "nova", {"name": "Rex"})
                 again = next(item for item in wsmod.list_personas(ws) if item["id"] == "nova")
-                self.assertEqual(again["appearance"]["shape"], "circle")
+                self.assertEqual(again["appearance"]["body"]["round"], 255)
                 self.assertEqual(again["avatar"]["motion"], False)
                 self.assertEqual(again["avatar"]["fps"], 6)
                 host.create("beta")
