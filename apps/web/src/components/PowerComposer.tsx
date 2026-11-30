@@ -264,7 +264,7 @@ export function PowerComposer(props: {
       disabled={!onStop}
       aria-label="Stop current turn"
       title="Stop (Ctrl/⌘ .)"
-      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover disabled:opacity-40"
+      className="inline-flex h-11 w-11 shrink-0 md:h-8 md:w-8 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover disabled:opacity-40"
     >
       <Square className="h-3 w-3 fill-current" />
     </button>
@@ -273,7 +273,7 @@ export function PowerComposer(props: {
       type="submit"
       aria-label="Steer turn"
       title="Steer turn"
-      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover"
+      className="inline-flex h-11 w-11 shrink-0 md:h-8 md:w-8 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover"
     >
       <ArrowUp className="h-4 w-4" />
     </button>
@@ -283,7 +283,7 @@ export function PowerComposer(props: {
       disabled={sendHold}
       aria-label="Send message"
       title="Send"
-      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover disabled:bg-hover disabled:text-ink-dim"
+      className="inline-flex h-11 w-11 shrink-0 md:h-8 md:w-8 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover disabled:bg-hover disabled:text-ink-dim"
     >
       <ArrowUp className="h-4 w-4" />
     </button>
@@ -293,7 +293,7 @@ export function PowerComposer(props: {
       disabled
       aria-label="Send message"
       title="Send"
-      className="inline-flex h-8 w-8 shrink-0 cursor-default items-center justify-center rounded-full border border-subtle bg-hover/70 text-ink-dim/60"
+      className="inline-flex h-11 w-11 shrink-0 md:h-8 md:w-8 cursor-default items-center justify-center rounded-full border border-subtle bg-hover/70 text-ink-dim/60"
     >
       <ArrowUp className="h-4 w-4" />
     </button>
@@ -332,7 +332,7 @@ export function PowerComposer(props: {
                 <span key={`${f.name}-${i}`} className="inline-flex items-center gap-1.5 pl-1.5 pr-1 py-1 bg-hover border border-subtle rounded-md text-[11px] text-ink-secondary">
                   {img ? <img src={img} alt={f.name || "image attachment"} className="h-9 w-9 rounded border border-subtle object-cover" /> : <Paperclip className="w-3.5 h-3.5 shrink-0" />}
                   <span className="max-w-[160px] truncate">{f.name || "file"}</span>
-                  <button type="button" onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))} className="inline-flex h-5 w-5 min-h-0 min-w-0 items-center justify-center rounded-md hover:bg-hover hover:text-ink-primary" aria-label={`Remove ${f.name || "attachment"}`}>
+                  <button type="button" onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))} className="inline-flex h-8 w-8 min-h-0 min-w-0 items-center justify-center rounded-md hover:bg-hover hover:text-ink-primary md:h-5 md:w-5" aria-label={`Remove ${f.name || "attachment"}`}>
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </span>
@@ -367,14 +367,14 @@ export function PowerComposer(props: {
             className="w-full min-w-0 flex-1 resize-none self-center overflow-hidden border-0 bg-transparent px-3.5 py-3 font-mono text-sm leading-snug text-ink-primary outline-none placeholder-ink-dim"
           />
         </div>
-        <div className="flex items-center justify-between gap-2 border-t border-subtle px-2.5 pb-2 pt-1 text-[10px] text-ink-muted">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <button type="button" onClick={() => fileRef.current?.click()} title="Attach files" aria-label="Attach files" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary">
-              <Paperclip className="h-3.5 w-3.5" />
-            </button>
+        <div className="flex flex-wrap items-center gap-2 border-t border-subtle px-2.5 pb-2 pt-1 text-[10px] text-ink-muted md:flex-nowrap md:gap-1.5">
+          <button type="button" onClick={() => fileRef.current?.click()} title="Attach files" aria-label="Attach files" className="order-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
+            <Paperclip className="h-3.5 w-3.5" />
+          </button>
+          <div className="order-3 flex min-w-0 basis-full flex-wrap items-center gap-2 md:order-2 md:basis-auto md:flex-nowrap md:gap-1.5">
             {!isAcp ? (
               <>
-              <div role="radiogroup" aria-label="Turn mode" data-testid="turn-mode-selector" className="inline-flex shrink-0 items-center rounded-full border border-subtle bg-surface p-0.5 font-mono leading-none">
+              <div role="radiogroup" aria-label="Turn mode" data-testid="turn-mode-selector" className="inline-flex h-11 shrink-0 items-center rounded-full border border-subtle bg-surface p-0.5 font-mono leading-none md:h-7">
                 {([
                   ["auto", "Auto", "Auto — fast-path smalltalk, full tools for tasks"],
                   ["fast", "Fast", "Fast — instant conversational reply, reasoning off"],
@@ -388,7 +388,7 @@ export function PowerComposer(props: {
                     title={title}
                     data-turn-mode={mode}
                     onClick={() => { writeTurnMode(mode); setTurnMode(mode); }}
-                    className={`rounded-full px-1.5 py-1 text-[9px] uppercase tracking-wide transition-colors ${turnMode === mode ? "bg-accent text-accent-ink" : "text-ink-dim hover:bg-hover hover:text-ink-primary"}`}
+                    className={`flex h-full items-center rounded-full px-2 text-[10px] uppercase tracking-wide transition-colors md:px-1.5 md:py-1 md:text-[9px] ${turnMode === mode ? "bg-accent text-accent-ink" : "text-ink-dim hover:bg-hover hover:text-ink-primary"}`}
                   >
                     {label}
                   </button>
@@ -398,7 +398,7 @@ export function PowerComposer(props: {
                 ariaLabel="Thinking effort"
                 testId="reasoning-selector"
                 value={reasoning}
-                className="h-7 min-h-7 w-28 shrink-0 whitespace-nowrap border-subtle bg-surface px-2 py-0.5 text-[10px] text-ink-secondary"
+                className="h-11 min-h-11 w-32 shrink-0 whitespace-nowrap border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary md:h-7 md:min-h-7 md:w-28 md:px-2 md:py-0.5 md:text-[10px]"
                 options={[
                   { value: "auto", label: "Think: Auto" },
                   { value: "off", label: "Think: Off" },
@@ -414,13 +414,13 @@ export function PowerComposer(props: {
               />
               </>
             ) : (
-              <div className="flex shrink-0 items-center gap-1" data-testid="acp-mode-controls">
-                <span className="inline-flex h-7 items-center rounded-full border border-subtle bg-surface px-2 text-[9px] uppercase tracking-wide text-ink-muted">ACP</span>
+              <div className="flex min-w-0 flex-wrap items-center gap-2 md:flex-nowrap md:gap-1" data-testid="acp-mode-controls">
+                <span className="inline-flex h-11 items-center rounded-full border border-subtle bg-surface px-2 text-[9px] uppercase tracking-wide text-ink-muted md:h-7">ACP</span>
                 {modes.length ? (
                   <Select
                     ariaLabel="ACP mode"
                     value={acpPref.mode || acpMode || modes[0] || ""}
-                    className="h-7 min-h-7 w-28 border-subtle bg-surface px-1.5 py-0.5 text-[10px] text-ink-secondary"
+                    className="h-11 min-h-11 w-32 border-subtle bg-surface px-2 py-1.5 text-[11px] text-ink-secondary md:h-7 md:min-h-7 md:w-28 md:px-1.5 md:py-0.5 md:text-[10px]"
                     options={modes.map((m) => ({ value: m, label: m }))}
                     onChange={(mode) => setAcpField("mode", mode)}
                   />
@@ -430,7 +430,7 @@ export function PowerComposer(props: {
                     ariaLabel="ACP thinking"
                     testId="acp-thought-select"
                     value={acpPref.thought_level || providerRow?.thought_level || thoughtLevels[0] || ""}
-                    className="h-7 min-h-7 w-24 border-subtle bg-surface px-1.5 py-0.5 text-[10px] text-ink-secondary"
+                    className="h-11 min-h-11 w-28 border-subtle bg-surface px-2 py-1.5 text-[11px] text-ink-secondary md:h-7 md:min-h-7 md:w-24 md:px-1.5 md:py-0.5 md:text-[10px]"
                     options={thoughtLevels.map((m) => ({ value: m, label: m }))}
                     onChange={(level) => setAcpField("thought_level", level)}
                   />
@@ -440,7 +440,7 @@ export function PowerComposer(props: {
                     ariaLabel="ACP speed"
                     testId="acp-speed-select"
                     value={acpPref.speed || providerRow?.speed || speeds[0] || ""}
-                    className="h-7 min-h-7 w-24 border-subtle bg-surface px-1.5 py-0.5 text-[10px] text-ink-secondary"
+                    className="h-11 min-h-11 w-28 border-subtle bg-surface px-2 py-1.5 text-[11px] text-ink-secondary md:h-7 md:min-h-7 md:w-24 md:px-1.5 md:py-0.5 md:text-[10px]"
                     options={speeds.map((m) => ({ value: m, label: m }))}
                     onChange={(speed) => setAcpField("speed", speed)}
                   />
@@ -448,7 +448,7 @@ export function PowerComposer(props: {
               </div>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="order-2 flex min-w-0 flex-1 items-center justify-end gap-2 md:order-3 md:ml-auto md:flex-none md:gap-1.5">
             {usage && (usage.tokensIn || usage.tokensOut) ? <span className="hidden text-[10px] text-ink-dim sm:inline">{usage.tokensIn + usage.tokensOut} tok{usage.costUsd ? ` · $${usage.costUsd.toFixed(6)}` : ""}</span> : null}
             {note || steerNote ? (
               <span className="hidden min-w-0 max-w-40 truncate text-[10px] text-ink-muted md:inline" title={note || steerNote}>{note || steerNote}</span>
@@ -465,7 +465,7 @@ export function PowerComposer(props: {
               onRefresh={onRefreshProviders}
               onOpenSettings={onOpenProviderSettings}
             />
-            <button type="button" onClick={recording ? stopRecording : () => void startRecording()} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary" aria-label="Voice input" title="Voice input">
+            <button type="button" onClick={recording ? stopRecording : () => void startRecording()} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8" aria-label="Voice input" title="Voice input">
               <Mic className={`h-3.5 w-3.5 ${recording ? "animate-pulse text-ink-primary" : ""}`} />
             </button>
             {sendButton}

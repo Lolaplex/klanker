@@ -59,7 +59,7 @@ export function Select({
                 key={o.value}
                 value={o.value}
                 disabled={o.disabled}
-                className="flex items-center gap-2 px-2 py-1.5 min-h-8 text-ink-secondary data-[highlighted]:bg-hover data-[highlighted]:text-ink-primary data-[selected]:text-ink-primary cursor-pointer outline-none data-[disabled]:opacity-40 data-[disabled]:cursor-not-allowed"
+                className="flex min-h-11 items-center gap-2 px-2 py-2 text-ink-secondary data-[highlighted]:bg-hover data-[highlighted]:text-ink-primary data-[selected]:text-ink-primary cursor-pointer outline-none data-[disabled]:opacity-40 data-[disabled]:cursor-not-allowed md:min-h-8 md:py-1.5"
               >
                 <BaseSelect.ItemIndicator className="w-4 shrink-0">
                   <Check className="w-3.5 h-3.5" />

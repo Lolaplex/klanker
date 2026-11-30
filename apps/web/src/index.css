@@ -115,6 +115,9 @@
     --accent-rgb: 255 255 255;
     --accent-ink-rgb: 0 0 0;
     --accent-hover-rgb: 229 229 229;
+    --brand-tile: #000000;
+    --brand-ink: #ffffff;
+    --brand-edge: #262626;
     --danger-rgb: 239 68 68;
     --warn-rgb: 245 158 11;
     --success-rgb: 16 185 129;
@@ -382,8 +385,9 @@
   transform: scale(0.98);
 }
 
-/* Hybrid sidebar choreography: labels fade/slide before the width finishes
-   collapsing, so text never clips harshly mid-frame. */
+/* Continuous sidebar choreography: one persistent 52px icon axis. Labels,
+   inputs, and section chrome collapse around the icons instead of swapping
+   to a separate rail overlay. */
 .sidebar-shell-motion {
   transition: width 0.34s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
     min-width 0.34s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
@@ -391,63 +395,42 @@
   will-change: width;
 }
 
-.sidebar-expanded-choreo,
-.sidebar-icon-rail {
-  transition: opacity 0.2s ease,
-    transform 0.28s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
-    visibility 0s linear 0s;
-}
-
-.sidebar-label-choreo {
-  transition: opacity 0.2s ease, transform 0.28s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1));
-}
-
-.sidebar-expanded-choreo {
-  opacity: 1;
-  transform: translateX(0);
-  visibility: visible;
-}
-
-.sidebar-icon-rail {
-  opacity: 0;
-  transform: translateX(6px);
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.sidebar-label-choreo {
-  display: inline-block;
-  max-width: 220px;
+.sidebar-reveal-choreo {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  max-width: 520px;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
+  opacity: 1;
+  transform: translateX(0);
   transition: max-width 0.34s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    margin-left 0.34s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    padding-left 0.34s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    padding-right 0.34s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
     opacity 0.2s ease,
     transform 0.28s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
+.sidebar-action-surface {
+  transition: background-color 0.28s ease, border-color 0.28s ease, color 0.28s ease;
+}
+
 @media (min-width: 768px) {
-  aside[data-collapsed="true"] .sidebar-expanded-choreo {
-    opacity: 0;
-    transform: translateX(-6px);
-    visibility: hidden;
-    pointer-events: none;
-    transition: opacity 0.2s ease,
-      transform 0.28s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
-      visibility 0s linear 0.2s;
-  }
-
-  aside[data-collapsed="true"] .sidebar-icon-rail {
-    opacity: 1;
-    transform: translateX(0);
-    visibility: visible;
-    pointer-events: auto;
-  }
-
-  aside[data-collapsed="true"] .sidebar-label-choreo {
+  aside[data-collapsed="true"] .sidebar-reveal-choreo {
     max-width: 0;
+    margin-left: 0;
+    padding-left: 0;
+    padding-right: 0;
     opacity: 0;
     transform: translateX(-6px);
     pointer-events: none;
+  }
+
+  aside[data-collapsed="true"] .sidebar-action-surface {
+    border-color: transparent;
+    background-color: transparent;
   }
 }
 
@@ -460,9 +443,8 @@
 
   .klanker-press,
   .sidebar-shell-motion,
-  .sidebar-expanded-choreo,
-  .sidebar-icon-rail,
-  .sidebar-label-choreo {
+  .sidebar-reveal-choreo,
+  .sidebar-action-surface {
     transition: none !important;
   }
 }
