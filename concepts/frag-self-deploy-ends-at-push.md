@@ -43,12 +43,12 @@ output, never to the registry tag.
 2026-11-22 on the Coolify deploy: the agent's emergent `POST
 /api/v1/deploy` calls queued up to three same-commit rebuilds in two
 minutes, and did not fire at all when merges landed outside an agent
-turn. `klanker drift` makes the watcher deterministic: installed
-`agents-*` SHAs vs `git ls-remote` tips, deploy only on real drift. On
-Coolify it calls the API from injected `COOLIFY_*` env — that is the
-portable self-deploy path for every host (a repo webhook per suite repo
-does not scale to thirteen). Where a webhook *does* cover the main repo
-(VPS), `KLANKER_DEPLOY_WEBHOOK` tells the agent not to double the build.
+turn. `klanker drift` makes detection deterministic: installed
+`agents-*` SHAs vs `git ls-remote` tips, reporting drift without
+deploying. The rollout trigger belongs to the host overlay, which can
+consume that signal and call whatever host-specific deploy API it owns.
+Where a webhook *does* cover the main repo (VPS), `KLANKER_DEPLOY_WEBHOOK`
+tells the agent not to double the build.
 
 **The public repo never carries deployment wiring.** Measured 2026-11-29:
 the GHCR pipeline briefly embedded a personal VPS deploy step (SSH as

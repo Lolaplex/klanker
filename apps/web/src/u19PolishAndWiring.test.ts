@@ -188,6 +188,47 @@ describe("U19 Enter-to-steer and exact /v1/inject wire", () => {
       (globalThis as { fetch: unknown }).fetch = orig;
     }
   });
+
+  it("Enter while loading with an empty draft stays a no-op", async () => {
+    let injects = 0;
+    let sent = false;
+    const orig = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async (input: unknown) => {
+      if (String(input).endsWith("/v1/inject")) injects += 1;
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const r = await renderInDom(React.createElement(ChatConsole, {
+      instance: inst,
+      speakerName: "Nova",
+      messages: [],
+      input: "",
+      onInput: () => {},
+      onSendMessage: () => { sent = true; },
+      onStop: () => {},
+      isLoading: true,
+      sendHold: false,
+      sessionLabel: "ses_1",
+      workspace: "alpha",
+      persona: "default",
+      pending: null,
+      deciding: false,
+      decideError: null,
+      onDecide: () => {},
+    }));
+    try {
+      const textarea = document.querySelector("textarea") as HTMLTextAreaElement;
+      assert.ok(textarea, "composer textarea missing");
+      await act(async () => {
+        textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      await act(async () => new Promise((res) => setTimeout(res, 30)));
+      assert.equal(injects, 0, "empty Enter reached /v1/inject");
+      assert.equal(sent, false, "empty Enter started a normal turn");
+    } finally {
+      r.unmount();
+      (globalThis as { fetch: unknown }).fetch = orig;
+    }
+  });
 });
 
 describe("U19 event wiring and ACP mode persistence", () => {

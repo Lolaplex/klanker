@@ -19,6 +19,7 @@ Usage:
     python scripts/dev-suite.py            # suite from source, then klanker editable
     python scripts/dev-suite.py --emit     # print git-ref requirement lines
     python scripts/dev-suite.py --dry-run  # show what would run
+    python scripts/dev-suite.py --refresh-local <parent_dir>  # refresh editable metadata
 
 Env:
 
@@ -41,6 +42,7 @@ import os
 import re
 import subprocess
 import sys
+from importlib import metadata
 from pathlib import Path
 
 try:
@@ -83,6 +85,25 @@ def _read_dependencies(text: str) -> list[str]:
                 collecting = False
                 break
     return deps
+
+
+def _read_version(text: str) -> str:
+    if tomllib is not None:
+        return str(tomllib.loads(text).get("project", {}).get("version", "")).strip()
+    in_project = False
+    for raw in text.splitlines():
+        line = re.sub(r'#(?=(?:[^"\']*["\'][^"\']*["\'])*[^"\']*$).*$', "", raw).strip()
+        if not line:
+            continue
+        if line.startswith("["):
+            in_project = line == "[project]"
+            continue
+        if not in_project:
+            continue
+        m = re.match(r"version\s*=\s*[\"']([^\"']+)[\"']", line)
+        if m:
+            return m.group(1).strip()
+    return ""
 
 
 def suite_deps() -> list[tuple[str, str]]:
@@ -190,11 +211,124 @@ def _install_self(*, dry_run: bool) -> int:
     return _pip_install(["--no-deps", "-e", str(REPO)], dry_run=False)
 
 
+def local_suite_checkouts(parent: Path) -> dict[str, Path]:
+    """Direct children of ``parent`` that are agents-* or klanker checkouts."""
+    found: dict[str, Path] = {}
+    if not parent.is_dir():
+        return found
+    for child in sorted(parent.iterdir(), key=lambda p: p.name.lower()):
+        if not child.is_dir():
+            continue
+        if child.name != "klanker" and not child.name.startswith("agents-"):
+            continue
+        if (child / "pyproject.toml").is_file():
+            found[child.name] = child
+    return found
+
+
+def refresh_order(checkouts: dict[str, Path]) -> list[str]:
+    """Topological install order, using pyproject order as the deterministic tie-break."""
+    preferred = [name for name, _extras in suite_deps()]
+    hint = {name: idx for idx, name in enumerate(preferred)}
+
+    def order_key(name: str) -> tuple[int, str]:
+        if name == "klanker":
+            return (len(preferred) + 1, name)
+        return (hint.get(name, len(preferred)), name)
+
+    deps: dict[str, set[str]] = {}
+    for name, path in checkouts.items():
+        text = (path / "pyproject.toml").read_text(encoding="utf-8")
+        internal: set[str] = set()
+        for dep in _read_dependencies(text):
+            m = DEP_RE.match(dep)
+            if m and m.group(1) in checkouts and m.group(1) != name:
+                internal.add(m.group(1))
+        deps[name] = internal
+
+    dependents = {name: set() for name in checkouts}
+    indegree = {name: len(requires) for name, requires in deps.items()}
+    for name, requires in deps.items():
+        for req in requires:
+            dependents[req].add(name)
+
+    ready = sorted((name for name, degree in indegree.items() if degree == 0), key=order_key)
+    ordered: list[str] = []
+    while ready:
+        name = ready.pop(0)
+        ordered.append(name)
+        for dependent in dependents[name]:
+            indegree[dependent] -= 1
+            if indegree[dependent] == 0:
+                ready.append(dependent)
+        ready.sort(key=order_key)
+
+    if len(ordered) != len(checkouts):
+        remaining = sorted((name for name in checkouts if name not in ordered), key=order_key)
+        raise ValueError("dependency cycle among local suite checkouts: " + ", ".join(remaining))
+    return ordered
+
+
+def refresh_local(parent: Path, *, force: bool = False) -> int:
+    """Refresh editable dist-info metadata for local suite checkouts."""
+    parent = parent.expanduser()
+    if not parent.is_dir():
+        print(f"dev-suite: refresh parent does not exist: {parent}")
+        return 2
+    checkouts = local_suite_checkouts(parent)
+    if not checkouts:
+        print(f"dev-suite: no local suite checkouts in {parent}")
+        return 0
+    try:
+        ordered = refresh_order(checkouts)
+    except ValueError as exc:
+        print(f"dev-suite: {exc}")
+        return 2
+
+    failed = False
+    for name in ordered:
+        path = checkouts[name]
+        source_version = _read_version((path / "pyproject.toml").read_text(encoding="utf-8"))
+        try:
+            installed_version = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            installed_version = ""
+        if not force and source_version and installed_version == source_version:
+            print(f"{name}: current {source_version}")
+            continue
+
+        try:
+            code = _pip_install(["-e", str(path), "--no-deps"], dry_run=False)
+        except OSError as exc:
+            failed = True
+            print(f"{name}: refresh failed ({exc})")
+            continue
+        if code != 0:
+            failed = True
+            print(f"{name}: refresh failed (pip exit {code})")
+            continue
+        if force and installed_version == source_version:
+            print(f"{name}: refreshed {source_version} (forced)")
+        else:
+            before = installed_version or "not installed"
+            print(f"{name}: refreshed {before} -> {source_version}")
+    return 1 if failed else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--emit", action="store_true", help="print git-ref requirements and exit")
     ap.add_argument("--dry-run", action="store_true", help="print the pip command and exit")
+    ap.add_argument("--refresh-local", metavar="PARENT_DIR", default="", help="refresh editable metadata for local suite checkouts")
+    ap.add_argument("--force", action="store_true", help="reinstall every local suite checkout with --refresh-local")
     args = ap.parse_args()
+
+    if args.refresh_local:
+        if args.emit or args.dry_run:
+            ap.error("--refresh-local cannot be combined with --emit or --dry-run")
+        return refresh_local(Path(args.refresh_local), force=args.force)
+    if args.force:
+        ap.error("--force requires --refresh-local")
 
     deps = suite_deps()
     if args.emit:
