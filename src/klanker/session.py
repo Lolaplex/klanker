@@ -582,6 +582,8 @@ def _lease_holder_for(ws_id: str, session_id: str) -> str:
     import json
     import urllib.request
 
+    from .outbound import outbound_headers
+
     try:
         from .remote_dispatch import _hub_rows
 
@@ -608,7 +610,8 @@ def _lease_holder_for(ws_id: str, session_id: str) -> str:
             req = urllib.request.Request(
                 row["hub_url"].rstrip("/") + "/v1/hub/leases",
                 headers={"Authorization": f"Bearer {token}",
-                         "X-Device-Id": str(row.get("device_id") or "")})
+                         "X-Device-Id": str(row.get("device_id") or ""),
+                         **outbound_headers()})
             data = json.loads(
                 urllib.request.urlopen(req, timeout=10).read())
             for s in data.get("leases") or []:

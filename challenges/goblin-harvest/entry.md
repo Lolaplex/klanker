@@ -22,7 +22,7 @@ reinventing them.
 ## Acceptance
 
 An `evidence/` checklist rows through all three areas: for each, what
-goblin does (file refs into `C:\Users\fabi0\repos\goblin`), adopt/skip
+goblin does (file refs into `<goblin-repo>`), adopt/skip
 with reason, and for adopted rows the landed klanker artifact. The launch
 icon/animation row stays open until the promised asset lands in the repo —
 the oracle is the packaged binary showing it, not the file existing.

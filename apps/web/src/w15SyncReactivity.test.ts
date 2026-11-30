@@ -1,0 +1,285 @@
+import "./testing/domSetup.ts";
+import assert from "node:assert/strict";
+import { beforeEach, describe, it } from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { applySyncReactivity, syncReactivityEffect, type SyncReactivityTree } from "./syncReactivity.ts";
+import {
+  clearSWRCache,
+  fetchSWR,
+  invalidateSWRDomain,
+  peekSWR,
+  swrKey,
+  writeSWR,
+} from "./services/swrCache.ts";
+import { sessionEventsKey, sessionListKey } from "./services/sessionCache.ts";
+import { useChatSync } from "./hooks/useChatSync.ts";
+import type { ChatBucket, TurnBusy } from "./chatBuckets.ts";
+import type { KlankerInstance, RelayEvent } from "./types/klanker.ts";
+
+// klanker#184 (W15-02): sync-originated SSE events — store.changed /
+// session.changed / workspace.changed — must invalidate the SWR cache and
+// refresh sidebar lanes live. Before the fix, store.changed was a literal
+// no-op in App.tsx and users pressed Ctrl+R after waiting out the 60s tick.
+
+const inst = {
+  id: "local",
+  kind: "local",
+  name: "klanker",
+  workspace: "",
+  endpoint: { base_url: "http://127.0.0.1:8787" },
+} as unknown as KlankerInstance;
+
+const ev = (kind: string, workspace = "", payload: Record<string, unknown> = {}): RelayEvent => ({
+  id: 1,
+  kind,
+  workspace,
+  ts: 1,
+  payload,
+});
+
+const jsonRes = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+function stubFetch(handler: (url: string, init?: RequestInit) => unknown) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const orig = globalThis.fetch;
+  (globalThis as { fetch: unknown }).fetch = async (input: unknown, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : (input as { url: string }).url;
+    calls.push({ url, init });
+    const out = handler(url, init);
+    if (out instanceof Response) return out;
+    return jsonRes(out ?? { ok: true });
+  };
+  return { calls, restore: () => void ((globalThis as { fetch: unknown }).fetch = orig) };
+}
+
+const flush = async (ms = 30) => act(async () => new Promise((res) => setTimeout(res, ms)));
+
+/** useSidebarTree double: records exactly which refreshes the executor fired. */
+function recordingTree() {
+  const tree = {
+    workspaces: 0,
+    sessions: [] as (readonly (string | undefined)[])[],
+    refreshWorkspaces() { tree.workspaces += 1; },
+    refreshSessions(ws?: string, persona?: string) { tree.sessions.push([ws, persona] as const); },
+  };
+  return tree as typeof tree & SyncReactivityTree;
+}
+
+beforeEach(() => {
+  clearSWRCache();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+});
+
+describe("syncReactivityEffect mapping (pure)", () => {
+  it("store.changed stales sessions+personas and refreshes session rows", () => {
+    const eff = syncReactivityEffect(ev("store.changed", "alpha", { source: "sync", applied: 4 }));
+    assert.ok(eff, "store.changed must map to an effect");
+    assert.deepEqual(eff.domains, ["sessions", "personas"]);
+    assert.equal(eff.refreshSessions, true);
+    assert.equal(eff.refreshWorkspaces, false);
+    assert.equal(eff.workspace, "alpha");
+  });
+
+  it("session.changed stales sessions and carries the persona scope", () => {
+    const eff = syncReactivityEffect(ev("session.changed", "alpha", { persona: "coder" }));
+    assert.ok(eff);
+    assert.deepEqual(eff.domains, ["sessions"]);
+    assert.equal(eff.refreshSessions, true);
+    assert.equal(eff.persona, "coder");
+    assert.equal(eff.workspace, "alpha");
+  });
+
+  it("workspace.changed stales all three lanes and refreshes the workspace list", () => {
+    const eff = syncReactivityEffect(ev("workspace.changed", "alpha", { action: "announce", source: "sync" }));
+    assert.ok(eff);
+    assert.deepEqual(eff.domains, ["workspaces", "personas", "sessions"]);
+    assert.equal(eff.refreshWorkspaces, true);
+    assert.equal(eff.refreshSessions, false);
+  });
+
+  it("unrelated kinds map to null", () => {
+    assert.equal(syncReactivityEffect(ev("device.connected", "")), null);
+    assert.equal(syncReactivityEffect(ev("approval.changed", "alpha")), null);
+    assert.equal(syncReactivityEffect(ev("", "alpha")), null);
+  });
+});
+
+describe("SWR invalidation mechanics behind the effect", () => {
+  it("store.changed domains stale the session list AND the open-chat events lane", async () => {
+    // Seed the two cache lanes the sync events must reach: the sidebar
+    // session list and the per-session events feed useChatSync reconciles.
+    const listKey = sessionListKey(inst.id, "alpha", "default");
+    const eventsKey = sessionEventsKey(inst.id, "alpha", "default", "s1");
+    writeSWR(listKey, [{ id: "s1" }], { persist: "session" });
+    writeSWR(eventsKey, [{ type: "message", ts: "2026-11-22T10:00:00Z", metadata: { role: "user", content: "hi" } }], { persist: "session" });
+
+    // Fresh cache: fetchers are never hit.
+    let listFetches = 0;
+    let eventsFetches = 0;
+    const listFetcher = async () => { listFetches++; return [{ id: "s1" }]; };
+    const eventsFetcher = async () => { eventsFetches++; return []; };
+    await fetchSWR(listKey, listFetcher, { ttlMs: 30_000 });
+    await fetchSWR(eventsKey, eventsFetcher, { ttlMs: 15_000 });
+    assert.equal(listFetches, 0);
+    assert.equal(eventsFetches, 0);
+
+    // Run the exact executor App.tsx wires into the SSE handler, with a
+    // recording tree double standing in for useSidebarTree.
+    const tree = recordingTree();
+    const handled = applySyncReactivity(ev("store.changed", "alpha", { source: "sync" }), tree);
+    assert.equal(handled, true);
+    assert.deepEqual(tree.sessions, [["alpha", undefined]], "sidebar session rows never refreshed");
+
+    // Stale now: both lanes revalidate on the next fetchSWR — cached data
+    // is served while the background revalidation fires the fetcher.
+    await fetchSWR(listKey, listFetcher, { ttlMs: 30_000 });
+    await fetchSWR(eventsKey, eventsFetcher, { ttlMs: 15_000 });
+    await new Promise((res) => setTimeout(res, 20));
+    assert.equal(listFetches, 1, "sidebar session list never revalidated");
+    assert.equal(eventsFetches, 1, "open-chat events lane never revalidated");
+    // The events lane is domain `sessions:events:<persona>:<session>` — the
+    // domain match must reach it through the `sessions` prefix exactly.
+    assert.ok(eventsKey.includes("sessions:events"), eventsKey);
+  });
+
+  it("workspace.changed domains also stale the workspaces root lane", async () => {
+    const wsKey = swrKey(inst.id, "_root", "workspaces");
+    writeSWR(wsKey, [{ id: "alpha" }], { persist: "session" });
+    let fetches = 0;
+    const fetcher = async () => { fetches++; return [{ id: "alpha" }]; };
+    await fetchSWR(wsKey, fetcher, { ttlMs: 30_000 });
+    assert.equal(fetches, 0);
+    const tree = recordingTree();
+    applySyncReactivity(ev("workspace.changed", "alpha", { action: "revoke", source: "sync" }), tree);
+    assert.equal(tree.workspaces, 1, "sidebar workspace list never refreshed");
+    await fetchSWR(wsKey, fetcher, { ttlMs: 30_000 });
+    await new Promise((res) => setTimeout(res, 20));
+    assert.equal(fetches, 1, "workspace list never revalidated after ws:revoke");
+  });
+
+  it("session.changed refreshes session rows scoped to the payload persona", () => {
+    const tree = recordingTree();
+    applySyncReactivity(ev("session.changed", "alpha", { persona: "coder" }), tree);
+    assert.deepEqual(tree.sessions, [["alpha", "coder"]]);
+    assert.equal(tree.workspaces, 0);
+  });
+});
+
+describe("useChatSync open-chat reconciliation on sync events", () => {
+  type HarnessProps = { chat: { id: string; session: string; messages: never[] } };
+  function harness(setChats: React.Dispatch<React.SetStateAction<Record<string, ChatBucket>>>) {
+    const chatsRef = { current: {} as Record<string, ChatBucket> };
+    const turnBusyRef = { current: {} as Record<string, TurnBusy> };
+    const evCache = { current: new Map() };
+    return function Probe({ chat }: HarnessProps) {
+      useChatSync({
+        activeInstance: inst,
+        openChat: chat,
+        selKey: "alpha default",
+        selWs: "alpha",
+        selPersona: "default",
+        setChats,
+        turnBusyRef,
+        evCache: evCache as never,
+        setSessionTitles: () => {},
+        setStreamStatus: () => {},
+      });
+      return null;
+    };
+  }
+
+  it("invalidateSWRDomain('sessions') revalidates the open chat's events without a reload", async () => {
+    const events = [
+      { type: "message", ts: "2026-11-22T10:00:00Z", metadata: { role: "user", content: "hi" } },
+      { type: "message", ts: "2026-11-22T10:00:05Z", metadata: { role: "assistant", content: "moin" } },
+    ];
+    const stub = stubFetch((url) => {
+      if (url.includes("/sessions/s1")) return { ok: true, events };
+      return { ok: true, lines: [] };
+    });
+    let chatState: Record<string, ChatBucket> = {
+      "alpha default": { openId: "c1", items: [{ id: "c1", session: "s1", messages: [] }] },
+    };
+    const setChats: React.Dispatch<React.SetStateAction<Record<string, ChatBucket>>> = (next) => {
+      chatState = typeof next === "function" ? next(chatState) : next;
+    };
+    try {
+      const Probe = harness(setChats);
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      await act(async () => {
+        root.render(React.createElement(Probe, { chat: { id: "c1", session: "s1", messages: [] } }));
+      });
+      await flush();
+      const eventsCalls = () => stub.calls.filter((c) => c.url.includes("/sessions/s1")).length;
+      assert.equal(eventsCalls(), 1, "initial mount must pull the session events once");
+
+      // A sync store.changed lands: App.tsx invalidates the sessions domain.
+      // The open chat must revalidate from the server — before the fix the
+      // subscriber only re-read the stale cache and nothing moved until the
+      // tail-ts poll (which never sees store-only sync writes at all).
+      act(() => {
+        invalidateSWRDomain("sessions");
+      });
+      await flush();
+      assert.ok(eventsCalls() >= 2, `sync invalidation never revalidated the open chat (calls=${eventsCalls()})`);
+
+      // Burst discipline: a rapid burst of invalidations must not multiply
+      // fetches — the in-flight revalidation promise is shared.
+      const before = eventsCalls();
+      act(() => {
+        invalidateSWRDomain("sessions");
+        invalidateSWRDomain("sessions");
+        invalidateSWRDomain("sessions");
+      });
+      await flush();
+      assert.ok(eventsCalls() - before <= 2, `burst spammed fetches: +${eventsCalls() - before}`);
+      act(() => root.unmount());
+      host.remove();
+    } finally {
+      stub.restore();
+    }
+  });
+
+  it("does not revalidate before any invalidation (baseline quiet)", async () => {
+    const events = [
+      { type: "message", ts: "2026-11-22T10:00:00Z", metadata: { role: "user", content: "hi" } },
+      { type: "message", ts: "2026-11-22T10:00:05Z", metadata: { role: "assistant", content: "moin" } },
+    ];
+    const stub = stubFetch((url) => {
+      if (url.includes("/sessions/s1")) return { ok: true, events };
+      return { ok: true, lines: [] };
+    });
+    let chatState: Record<string, ChatBucket> = {
+      "alpha default": { openId: "c1", items: [{ id: "c1", session: "s1", messages: [] }] },
+    };
+    const setChats: React.Dispatch<React.SetStateAction<Record<string, ChatBucket>>> = (next) => {
+      chatState = typeof next === "function" ? next(chatState) : next;
+    };
+    try {
+      const Probe = harness(setChats);
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      await act(async () => {
+        root.render(React.createElement(Probe, { chat: { id: "c1", session: "s1", messages: [] } }));
+      });
+      await flush();
+      const calls = stub.calls.filter((c) => c.url.includes("/sessions/s1")).length;
+      // settling into the idle state must not loop fetches — a writeSWR
+      // notify re-entering run() resolves against the fresh cache.
+      await flush(60);
+      const later = stub.calls.filter((c) => c.url.includes("/sessions/s1")).length;
+      assert.equal(later, calls, `fetch loop detected: ${calls} -> ${later}`);
+      assert.equal(calls, 1);
+      act(() => root.unmount());
+      host.remove();
+    } finally {
+      stub.restore();
+    }
+  });
+});
