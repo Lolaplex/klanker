@@ -669,8 +669,127 @@ def test_migrated_datoms_sync_across_hosts(link, tmp_path):
 
 def test_migrate_attrs_seed_on_wssync(link):
     names = {r[0] for r in link.a.conn.execute("SELECT name FROM attr")}
-    for a in ("persona:id", "cfg:key", "cfg:value", "mem:text"):
+    for a in ("persona:id", "persona:role", "persona:prompt",
+              "persona:model", "persona:provider", "persona:deleted",
+              "cfg:key", "cfg:value", "mem:text"):
         assert a in names
+
+
+def _synced_personas_supported() -> bool:
+    try:
+        from agents_relay.storeproj import synced_personas  # noqa: F401
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+@pytest.mark.skipif(
+    not _synced_personas_supported(),
+    reason="agents-relay without synced_personas (land Part A first)")
+def test_synced_persona_end_to_end_listing_and_delete(link):
+    """W15-03 acceptance: A's file crosses WsSync and is visible through
+    agents-relay's read union on B; A's delete removes it there."""
+    from types import SimpleNamespace
+
+    from agents_relay.workspaces import list_personas
+    from klanker.migrate import project_personas
+
+    path = link.a.ws_dir / "personas" / "ops" / "persona.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "name": "Ops", "role": "operations", "system_append": "be terse",
+    }), encoding="utf-8")
+    project_personas(link.a.conn, link.a.ws_dir, node="nodeA")
+    link.a.drain()
+    link.pump()
+    ws_b = SimpleNamespace(
+        id="ws1", dir=link.b.ws_dir, personas=link.b.ws_dir / "personas",
+        store_db=link.b.ws_dir / "store.db")
+    row = next((r for r in list_personas(ws_b) if r.get("id") == "ops"), None)
+    assert row is not None
+    assert row["synced"] is True
+    assert row["role"] == "operations"
+    assert row["prompt"] == "be terse"
+    assert row["system_append"] == "be terse"
+    assert not (link.b.ws_dir / "personas" / "ops" / "persona.json").exists()
+
+    # The peer write surface is a local override: a partial edit on B keeps
+    # the synced portable fields, projects under B's own actor, and wins
+    # newer-mtime LWW back on A without a file write-back loop.
+    from agents_relay.workspaces import create_persona
+
+    edited = create_persona(ws_b, "ops", {"role": "local ops"})
+    assert edited["name"] == "Ops"
+    assert edited["system_append"] == "be terse"
+    assert project_personas(
+        link.b.conn, link.b.ws_dir, node="nodeB")["projected"] == 1
+    link.b.drain()
+    link.pump()
+    view_a = _view(link.a.store, "persona:ops")
+    assert view_a["persona:role"] == "local ops"
+    assert view_a["persona:name"] == "Ops"
+    assert view_a["persona:prompt"] == "be terse"
+
+    path.unlink()
+    project_personas(link.a.conn, link.a.ws_dir, node="nodeA")
+    link.a.drain()
+    link.pump()
+    assert [r for r in list_personas(ws_b) if r.get("id") == "ops"] == []
+
+    # B's next live tick still sees the override file it wrote, but its
+    # cursor is unchanged — the tombstone must not re-project it back.
+    n_tx_b = link.b.conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0]
+    assert project_personas(
+        link.b.conn, link.b.ws_dir, node="nodeB")["projected"] == 0
+    link.b.drain()
+    link.pump()
+    assert link.b.conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0] == \
+        n_tx_b
+
+
+def test_persona_projection_spoke_to_hub_converges_without_echo_storm(link):
+    """A's persona file projects under proj@nodeA, crosses WsSync once,
+    and its delete tombstone converges on B without an op-frame storm."""
+    from klanker.migrate import project_personas
+
+    path = link.a.ws_dir / "personas" / "ops" / "persona.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "name": "Ops", "role": "operations", "system_append": "be terse",
+    }), encoding="utf-8")
+    assert project_personas(
+        link.a.conn, link.a.ws_dir, node="nodeA")["projected"] == 1
+    link.a.drain()
+    link.pump()
+    view = _view(link.b.store, "persona:ops")
+    assert view["persona:name"] == "Ops"
+    assert view["persona:role"] == "operations"
+    assert view["persona:prompt"] == "be terse"
+    n_tx_b = link.b.conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0]
+    link.b.drain()
+    link.pump()   # FakeLink.pump asserts before ten echo rounds
+    assert link.b.conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0] == \
+        n_tx_b
+
+    path.unlink()
+    assert project_personas(
+        link.a.conn, link.a.ws_dir, node="nodeA")["deleted"] == 1
+    link.a.drain()
+    link.pump()
+    assert _view(link.b.store, "persona:ops")[
+        "persona:deleted"] is True
+
+    # Restore after the tombstone: the newer live projection retracts it on
+    # the peer instead of leaving a permanent zombie suppression.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "name": "Ops", "role": "operations", "system_append": "be terse",
+    }), encoding="utf-8")
+    assert project_personas(
+        link.a.conn, link.a.ws_dir, node="nodeA")["projected"] == 1
+    link.a.drain()
+    link.pump()
+    assert "persona:deleted" not in _view(link.b.store, "persona:ops")
 
 
 # ---------- klanker#184: SSE reactivity on incoming sync -------------------
@@ -740,6 +859,32 @@ def test_on_op_msg_batch_emits_session_and_store_changed(link, tmp_path, open_bu
     assert store_evs[0]["payload"]["applied"] > 0
 
 
+def test_on_op_persona_batch_emits_persona_changed(link, open_bus):
+    """Incoming persona:* datoms invalidate the persona lane with exactly
+    the sync marker payload — UIs re-pull personas without Ctrl+R."""
+    from agents_relay import events as relay_events
+
+    from klanker.migrate import project_personas
+
+    path = link.a.ws_dir / "personas" / "ops" / "persona.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"name": "Ops"}), encoding="utf-8")
+    project_personas(link.a.conn, link.a.ws_dir, node="nodeA")
+    sub = relay_events.subscribe()
+    try:
+        link.a.drain()
+        link.pump()
+        bus = _drain_bus(sub)
+    finally:
+        relay_events.unsubscribe(sub)
+    persona_evs = [e for e in bus if e["kind"] == "persona.changed"]
+    assert persona_evs, "persona datoms ingested without persona.changed"
+    assert persona_evs[0]["workspace"] == "ws1"
+    assert persona_evs[0]["payload"] == {"source": "sync"}
+    assert [e for e in bus if e["kind"] == "session.changed"] == []
+    assert [e for e in bus if e["kind"] == "store.changed"]
+
+
 def test_on_op_non_msg_batch_emits_only_store_changed(link, open_bus):
     """A batch without msg:/session: attrs still invalidates the store
     lane but must not cry session.changed — the sidebar would re-pull
@@ -796,10 +941,10 @@ def test_batch_touches_defensive():
 
 
 def test_event_run_ignores_sync_echo(tmp_path, open_bus):
-    """Feedback-loop prevention (klanker#184): on_op emits store.changed
-    with source=sync — the runtime's own tick wake must ignore it or every
-    ingested batch would re-trigger a drain cycle. Foreign store.changed
-    events (no sync source) still wake the tick."""
+    """Feedback-loop prevention (klanker#184): on_op emits store/persona
+    change events with source=sync — the runtime's own tick wake must
+    ignore them or every ingested batch would re-trigger a drain cycle.
+    Foreign/local change events (no sync source) still wake the tick."""
     import threading
     import time
 
@@ -815,12 +960,22 @@ def test_event_run_ignores_sync_echo(tmp_path, open_bus):
         relay_events.emit_event(
             "store.changed", {"source": "sync", "applied": 3},
             workspace="w1")
+        relay_events.emit_event(
+            "persona.changed", {"source": "sync"}, workspace="w1")
         # negative assertion: give the consumer ample time to misbehave
         deadline = time.time() + 0.8
         while time.time() < deadline and not rt._dirty.is_set():
             time.sleep(0.02)
         assert not rt._dirty.is_set(), \
             "sync echo woke the tick — echo/drain feedback loop"
+        relay_events.emit_event(
+            "persona.changed", {"action": "update"}, workspace="w1")
+        deadline = time.time() + 2.0
+        while time.time() < deadline and not rt._dirty.is_set():
+            time.sleep(0.02)
+        assert rt._dirty.is_set(), \
+            "local persona.changed does not wake the projection tick"
+        rt._dirty.clear()
         relay_events.emit_event(
             "store.changed", {"action": "append"}, workspace="w1")
         deadline = time.time() + 2.0

@@ -108,6 +108,73 @@ def extend_schedule_argv(out: list[str], arguments: Any) -> list[str]:
     return out
 
 
+def install_persona_sync_shim() -> None:
+    """Let runner.loop resolve synced-only personas without file writeback.
+
+    Workspace disk manifests remain authoritative. A synced ``persona:*``
+    row fills the gap before the harness package fallback, and is filtered
+    through the same workspace-manifest allowlist so a peer cannot smuggle
+    package-only privileged keys (``allowed_kinds``/``caps_ref``)."""
+    try:
+        from runner import personas
+    except ImportError:
+        return
+    orig = personas.load_persona
+    if getattr(orig, "_klanker_persona_sync_shim", False):
+        return
+
+    def _ws(workspace):
+        if workspace is not None:
+            return workspace
+        from agents_workspace import Workspace
+
+        return Workspace.from_env()
+
+    def _synced_dead(name: str, workspace) -> bool:
+        try:
+            from agents_relay.storeproj import synced_personas
+
+            return name in ((synced_personas(_ws(workspace)).get("dead"))
+                            or set())
+        except Exception:  # noqa: BLE001 - absent projection means no tombstone
+            return False
+
+    def _synced_row(name: str, workspace) -> dict[str, Any] | None:
+        try:
+            from agents_relay.workspaces import get_persona
+
+            row = get_persona(_ws(workspace), name)
+        except Exception:  # noqa: BLE001 - persona lookup must stay total
+            return None
+        if not isinstance(row, dict) or row.get("synced") is not True:
+            return None
+        allowed = getattr(personas, "WS_PERSONA_FIELDS", frozenset({
+            "id", "name", "system_append", "notes", "role",
+            "accepts_messages", "allow_peers", "memory"}))
+        out = {k: v for k, v in row.items() if k in allowed}
+        out.setdefault("id", name)
+        out["source"] = "synced"
+        return out
+
+    def wrapped(name: str, workspace=None) -> dict[str, Any] | None:
+        pid = str(name or "")
+        if pid and _synced_dead(pid, workspace):
+            return None
+        row = orig(name, workspace)
+        # A real workspace manifest is the local override unless it is
+        # tombstoned (checked above). Otherwise a synced workspace persona
+        # outranks the harness package fallback.
+        if isinstance(row, dict) and row.get("source") == "workspace":
+            return row
+        synced = _synced_row(pid, workspace)
+        if synced is not None:
+            return synced
+        return row
+
+    wrapped._klanker_persona_sync_shim = True  # type: ignore[attr-defined]
+    personas.load_persona = wrapped
+
+
 def install_argv_shim() -> None:
     try:
         from runner import cordis_tools
