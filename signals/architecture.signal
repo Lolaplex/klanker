@@ -1,0 +1,7 @@
+name: architecture
+kind: inferred
+shape: categorical
+face: in
+membrane: false
+route:
+note: Architecture-class contract signal — identity, provenance, and delivery boundaries that change what components may assume.

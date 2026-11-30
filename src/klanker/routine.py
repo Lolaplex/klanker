@@ -248,10 +248,35 @@ def default_routine_user(explicit: str = "") -> str:
     return env or "local"
 
 
-def relay_can_deliver(channel: str, user: str) -> bool:
-    """Relay send is Telegram and needs a numeric chat id. Other channels stay local."""
-    if str(channel or "").strip().lower() != "telegram":
-        return False
+def default_routine_target(explicit: str = "") -> str:
+    """Canonical ChatTarget for a routine: explicit arg, then ``KLANKER_CHAT_TARGET``."""
+    chosen = str(explicit or "").strip()
+    if not chosen:
+        chosen = os.environ.get("KLANKER_CHAT_TARGET", "").strip()
+    if not chosen:
+        return ""
+    try:
+        from agents_relay.chat_types import ChatTarget
+
+        return ChatTarget.parse(chosen).key
+    except Exception:
+        return ""
+
+
+def relay_can_deliver(channel: str, user: str, chat_target: str = "") -> bool:
+    """Whether a routine reply can go through relay chat delivery.
+
+    A canonical `platform:space:channel[:thread]` target wins. Bare numeric
+    ids remain the legacy Telegram-only shape for old routines.
+    """
+    target = default_routine_target(chat_target)
+    if target:
+        try:
+            from agents_relay.chat_types import ChatTarget
+
+            return ChatTarget.parse(target).platform in {"telegram", "discord"}
+        except Exception:
+            return False
     text = str(user or "").strip()
     if not text:
         return False
@@ -259,7 +284,7 @@ def relay_can_deliver(channel: str, user: str) -> bool:
         int(text)
     except (TypeError, ValueError):
         return False
-    return True
+    return str(channel or "").strip().lower() in {"telegram", "discord"}
 
 
 def loop_supports_detached_session() -> bool:
@@ -338,6 +363,7 @@ def add_routine(
     timeout_sec: int | None = None,
     channel: str = "",
     workspace: str = "",
+    chat_target: str = "",
     ws: "Workspace | None" = None,
 ) -> dict[str, Any]:
     if not (prompt or "").strip():
@@ -371,6 +397,9 @@ def add_routine(
         manifest["workspace"] = ws.id
     elif (workspace or "").strip():
         manifest["workspace"] = workspace.strip()
+    target = default_routine_target(chat_target)
+    if target:
+        manifest["chat_target"] = target
     if at:
         manifest["at"] = _normalize_at(at, zone)
         manifest["cadence"] = "one_shot"
@@ -533,6 +562,9 @@ def default_turn(
     ]
     if loop_supports_detached_session():
         cmd.append("--detached-session")
+    target = default_routine_target(str(job.get("chat_target") or ""))
+    if target:
+        cmd.extend(["--chat-target", target])
     ws = workspace or _job_workspace(job)
     if ws is not None:
         from agents_workspace.runtime import (
@@ -567,24 +599,35 @@ def default_turn(
     return int(proc.returncode), extract_reply(proc.stdout or "")
 
 
-def deliver_reply(user: str, text: str, channel: str = "") -> None:
+def deliver_reply(user: str, text: str, channel: str = "", chat_target: str = "") -> None:
     """Send via relay when that channel can, else print the reply locally."""
-    target = str(user).strip()
+    target = default_routine_target(chat_target)
     ch = resolve_channel(channel)
-    if not relay_can_deliver(ch, target):
-        log.info("routine reply kept local (channel=%s user=%s)", ch, target or "-")
+    if not relay_can_deliver(ch, user, chat_target=target):
+        log.info("routine reply kept local (channel=%s user=%s)", ch, user or "-")
         print(text)
         return
-    chat_id = int(target)
+    if not target:
+        target = f"telegram:dm:{int(str(user).strip())}"
     try:
+        from agents_relay.chat_dispatch import send_text
         from agents_relay.config import RelayConfig
-        from agents_relay.telegram_adapter import send_to_user
     except ImportError:
         hidden: dict[str, Any] = {"stdin": subprocess.DEVNULL}
         if sys.platform == "win32":
             hidden["creationflags"] = subprocess.CREATE_NO_WINDOW
         proc = subprocess.run(
-            [sys.executable, "-m", "agents_relay", "send", "--user", target, "--text", text],
+            [
+                sys.executable,
+                "-m",
+                "agents_relay",
+                "chat",
+                "send",
+                "--target",
+                target,
+                "--text",
+                text,
+            ],
             capture_output=True,
             text=True,
             check=False,
@@ -594,8 +637,7 @@ def deliver_reply(user: str, text: str, channel: str = "") -> None:
             detail = (proc.stderr or proc.stdout or "send failed").strip()
             raise RuntimeError(detail)
         return
-    cfg = RelayConfig.from_env()
-    _send_to_user(send_to_user, cfg, chat_id, text)
+    send_text(target, text, RelayConfig.from_env())
 
 
 def _send_to_user(send_to_user: Callable[..., Any], cfg: Any, chat_id: int, text: str) -> None:
@@ -716,10 +758,11 @@ def perform_routine(
         return {"status": quiet, "reply": reply, "name": job.get("name"), "artifact": artifact}
     user = str(job.get("user") or "").strip()
     channel = resolve_channel(str(job.get("channel") or ""))
+    target = default_routine_target(str(job.get("chat_target") or ""))
     try:
         if deliver is None:
-            if user and relay_can_deliver(channel, user):
-                deliver_reply(user, reply, channel=channel)
+            if user and relay_can_deliver(channel, user, chat_target=target):
+                deliver_reply(user, reply, channel=channel, chat_target=target)
                 status = "delivered"
             else:
                 if user:
@@ -880,6 +923,7 @@ def dispatch(args: argparse.Namespace) -> int:
                 timeout_sec=args.timeout_sec,
                 channel=getattr(args, "channel", "") or "",
                 workspace=getattr(args, "workspace", "") or "",
+                chat_target=getattr(args, "chat_target", "") or "",
             )
             print(json.dumps(row, indent=2, ensure_ascii=False))
             return 0

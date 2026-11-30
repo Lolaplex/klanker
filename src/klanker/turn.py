@@ -77,6 +77,26 @@ def channel_from_argv(argv: list[str]) -> str:
     return ""
 
 
+def user_from_argv(argv: list[str]) -> str:
+    """Return the ``--user`` actor subject from a ``runner.loop`` argv."""
+    for index, arg in enumerate(argv):
+        if arg == "--user" and index + 1 < len(argv):
+            return argv[index + 1].strip()
+        if arg.startswith("--user="):
+            return arg.split("=", 1)[1].strip()
+    return ""
+
+
+def chat_target_from_argv(argv: list[str]) -> str:
+    """Return the host-bound ``--chat-target`` delivery target, if present."""
+    for index, arg in enumerate(argv):
+        if arg == "--chat-target" and index + 1 < len(argv):
+            return argv[index + 1].strip()
+        if arg.startswith("--chat-target="):
+            return arg.split("=", 1)[1].strip()
+    return ""
+
+
 def system_from_argv(argv: list[str]) -> str:
     """Return the ``--system`` value from a ``runner.loop`` argv, if present."""
     for index, arg in enumerate(argv):
@@ -95,6 +115,19 @@ def session_from_argv(argv: list[str]) -> str:
         if arg.startswith("--session="):
             return arg.split("=", 1)[1].strip()
     return ""
+
+
+def propagate_turn_context(args: list[str]) -> None:
+    """Expose the current turn's channel/user/chat target to routine children."""
+    channel = channel_from_argv(args)
+    if channel:
+        os.environ["KLANKER_CHANNEL"] = channel
+    user = user_from_argv(args)
+    if user:
+        os.environ["KLANKER_USER"] = user
+    chat_target = chat_target_from_argv(args)
+    if chat_target:
+        os.environ["KLANKER_CHAT_TARGET"] = chat_target
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -131,9 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     elif "\n" not in system and len(system) < 500 and not Path(system).is_file():
         print(f"Error: --system is not a readable file: {system}", file=sys.stderr)
         return 2
-    channel = channel_from_argv(args)
-    if channel:
-        os.environ["KLANKER_CHANNEL"] = channel
+    propagate_turn_context(args)
     # Gate env is armed unconditionally: the in-process hook covers this
     # process, and delegate/persona children read the env template — a
     # missing var runs their first host-local tool unbound (klanker#155).

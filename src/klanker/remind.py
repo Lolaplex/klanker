@@ -9,15 +9,18 @@ import sys
 from typing import Any
 
 
-def build_send_verb(user: str, text: str, channel: str = "") -> str:
-    """Relay send for Telegram chat ids. Every other channel prints locally."""
-    from .routine import relay_can_deliver, resolve_channel
+def build_send_verb(user: str, text: str, channel: str = "", chat_target: str = "") -> str:
+    """Relay chat send for canonical targets; legacy numeric ids stay Telegram."""
+    from .routine import default_routine_target, relay_can_deliver, resolve_channel
 
+    target = default_routine_target(chat_target)
     ch = resolve_channel(channel)
-    if relay_can_deliver(ch, user):
+    if relay_can_deliver(ch, user, chat_target=target):
+        if not target:
+            target = f"telegram:dm:{int(str(user).strip())}"
         return (
-            "python -m agents_relay send "
-            f"--user {shlex.quote(str(user))} --text {shlex.quote(str(text))}"
+            "python -m agents_relay chat send "
+            f"--target {shlex.quote(target)} --text {shlex.quote(str(text))}"
         )
     code = "import sys; print(sys.argv[1])"
     return f"python -c {shlex.quote(code)} {shlex.quote(str(text))}"
@@ -33,6 +36,7 @@ def add_reminder(
     timezone_name: str = "",
     one_shot: bool | None = None,
     channel: str = "",
+    chat_target: str = "",
 ) -> dict[str, Any]:
     if not (text or "").strip():
         raise ValueError("text is required")
@@ -51,7 +55,7 @@ def add_reminder(
         channel=ch,
         user=user,
         timezone_name=timezone_name,
-        verb=build_send_verb(user, text, channel=ch),
+        verb=build_send_verb(user, text, channel=ch, chat_target=chat_target),
         one_shot=shot,
     )
 
@@ -64,6 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_p.add_argument("--text", default="", help="Message body")
     add_p.add_argument("--user", default="", help="Target user on the channel")
     add_p.add_argument("--channel", default="", help="Target channel (http, telegram, local, …)")
+    add_p.add_argument("--chat-target", default="", help="Canonical chat target platform:space:channel[:thread]")
     add_p.add_argument("--name", default="", help="Optional slug")
     add_p.add_argument("--cron", default="", help="Optional 5-part cron")
     add_p.add_argument("--timezone", default="", dest="timezone_name")
@@ -95,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
                 timezone_name=args.timezone_name,
                 timeout_sec=args.timeout_sec,
                 channel=args.channel,
+                chat_target=args.chat_target,
             )
         else:
             row = add_reminder(
@@ -106,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
                 timezone_name=args.timezone_name,
                 one_shot=True if args.one_shot else None,
                 channel=args.channel,
+                chat_target=args.chat_target,
             )
     except Exception as exc:
         print(f"Error adding reminder: {exc}", file=sys.stderr)
