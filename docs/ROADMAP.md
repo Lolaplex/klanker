@@ -1,4 +1,4 @@
-# klanker roadmap (Felix direction, keep current)
+# klanker roadmap (maintainer direction, keep current)
 
 ## Direction (fixed)
 
@@ -34,7 +34,7 @@ Open now:
 - **Desktop rest**: #59 notification wiring (plugin + `notify()`
   helper exist, no callers — wire pending-approval + turn-done
   triggers), #61 OS autostart (tauri-plugin-autostart not yet added),
-  #94 backend checklist doc, #91 Windows verification (Felix manual).
+  #94 backend checklist doc, #91 Windows verification (manual).
 - **Web rest**: #53 auto-recall (needs harness recall provider +
   klanker serve wiring + web toggle), #92 cross-device turn streaming
   (relay SSE attach to running session), #37 VAPID web push (push
@@ -49,13 +49,13 @@ Open now:
   steal the interaction model, not the Rust codebase. Needs richer
   pending-approval payloads from `agents-relay` (diffs/argv/context
   beyond the current summary) before web can render it.
-- **Gated on Felix (Phase 4)**: E-track exec backends, P3 identity/PR
+- **Gated on maintainer (Phase 4)**: E-track exec backends, P3 identity/PR
   path, umbrella/spec cards (#21, #23, #24, #29, #30, #66, #67, #68,
   #88, #93, #84, #1, #2), memory cards, ops (workspace#13, board#4/#7).
 
 ## Working rules
 
-- `dev` only. NEVER push to `main` (release = Felix merge).
+- `dev` only. NEVER push to `main` (release = maintainer merge).
 - One commit per card, English, `CHANGELOG.md` [Unreleased] entry.
 - After each card: `POST /projects/klanker/issues/<n>` `verb=move`
   `status=done` — or a comment if partial/blocked.

@@ -16,6 +16,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from .outbound import outbound_headers
+
 _SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
@@ -159,7 +161,8 @@ def _cmd_remote_pair(args: Any) -> int:
     req = urllib.request.Request(
         f"{base_url.rstrip('/')}/v1/pair/redeem",
         data=req_body,
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json",
+                 **outbound_headers()},
         method="POST",
     )
     try:
@@ -263,6 +266,7 @@ def cmd_pair(args: Any) -> int:
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
+            **outbound_headers(),
         },
         method="POST",
     )

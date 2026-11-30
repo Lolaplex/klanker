@@ -32,4 +32,4 @@ registered app with klanker metadata.
   private key lives (agents-keys territory).
 - Commit-trailer etiquette raised in the thread: agent trailers should be
   configurable/suppressible, not hardcoded.
-- Felix volunteered then punted ("mach du das iwann") — slot is unowned.
+- Slot is unowned.

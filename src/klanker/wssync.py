@@ -73,6 +73,38 @@ def _write_json_atomic(path: Path, data: dict) -> None:
             pass
 
 
+def _emit_local_event(kind: str, payload: dict | None = None, *,
+                      workspace: str = "") -> None:
+    """Fan a sync-originated change onto the local relay SSE bus so
+    connected UIs react without Ctrl+R (klanker#184). Sync echoes carry
+    ``source: "sync"`` in the payload — SyncRuntime._event_run filters
+    them out of its own tick wake or every ingest would re-drain."""
+    try:
+        from agents_relay import events as _events
+
+        _events.emit_event(kind, payload or {}, workspace=workspace)
+    except Exception:  # noqa: BLE001 - no relay bus wired
+        pass
+
+
+def _batch_touches(envelopes, prefixes: tuple[str, ...]) -> bool:
+    """True when any datom attribute in the batch starts with one of the
+    prefixes — defensive against malformed frames (on_op never raises)."""
+    for env in envelopes:
+        if not isinstance(env, dict):
+            continue
+        datoms = env.get("datoms")
+        if not isinstance(datoms, list):
+            continue
+        for d in datoms:
+            if not isinstance(d, dict):
+                continue
+            a = d.get("a")
+            if isinstance(a, str) and a.startswith(prefixes):
+                return True
+    return False
+
+
 class WsSync:
     """One workspace's sync state on one peer link."""
 
@@ -359,6 +391,18 @@ class WsSync:
         if stats["applied"]:
             log.info("ws %s: +%d datoms from %s",
                      self.ws_id, stats["applied"], self.peer)
+            # Live UI reactivity (klanker#184): newly arrived messages /
+            # sessions must surface on connected browsers without waiting
+            # for a manual reload. The sync echo is source-tagged so the
+            # runtime's own tick wake ignores it (no echo loop).
+            if _batch_touches(payload.get("envelopes") or [],
+                              ("msg:", "session:")):
+                _emit_local_event("session.changed", {"source": "sync"},
+                                  workspace=self.ws_id)
+            _emit_local_event(
+                "store.changed",
+                {"source": "sync", "applied": stats["applied"]},
+                workspace=self.ws_id)
         if stats.get("refused") or stats.get("errors"):
             log.warning("ws %s: op batch from %s refused=%d errors=%d",
                         self.ws_id, self.peer,
@@ -677,6 +721,10 @@ class SyncRuntime:
             for w in evicted:
                 w.close()
             self._save_share_state()
+            _emit_local_event(
+                "workspace.changed",
+                {"action": "revoke", "source": "sync"},
+                workspace=ws_id)
             log.info("ws %s: revoked — frozen to local", ws_id)
             return
         if not host.workspace_exists(ws_id):
@@ -702,6 +750,10 @@ class SyncRuntime:
             self._share_state[("spoke", client.hub_id, ws_id)] = (
                 frozenset(members))
         self._save_share_state()
+        _emit_local_event(
+            "workspace.changed",
+            {"action": "announce", "source": "sync"},
+            workspace=ws_id)
         if not any(w.ws_id == ws_id for w in workers):
             peer = str(getattr(client, "hub_id", "") or "hub")
             w = WsSync(
@@ -1073,7 +1125,11 @@ class SyncRuntime:
             if item is None:
                 return
             if str(item.get("kind") or "") == "store.changed":
-                self._dirty.set()
+                # Sync-originated echoes (on_op fan-out, klanker#184) must
+                # NOT wake the tick — the ingest needs no re-drain, and
+                # waking on our own echo would drain-loop every batch.
+                if (item.get("payload") or {}).get("source") != "sync":
+                    self._dirty.set()
 
     def stop(self) -> None:
         self._stop.set()

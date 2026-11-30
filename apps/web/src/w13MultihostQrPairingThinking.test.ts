@@ -62,8 +62,8 @@ describe("W13C ISO-18004 QR encoder", () => {
       hub_offline: false,
       self_device_id: "dev-me",
       hosts: [
-        { device_id: "dev-me", host_id: "host-local", label: "FelixPC", role: "host", self: false, online: true, via: "local", last_seen: 0, status: "online", leases: [] },
-        { device_id: "host-local", label: "FelixPC", role: "host", self: true, online: true, via: "local", last_seen: 0, status: "online", leases: [] },
+        { device_id: "dev-me", host_id: "host-local", label: "devbox", role: "host", self: false, online: true, via: "local", last_seen: 0, status: "online", leases: [] },
+        { device_id: "host-local", label: "devbox", role: "host", self: true, online: true, via: "local", last_seen: 0, status: "online", leases: [] },
         { device_id: "hub1", label: "klanker-vps", role: "hub", self: false, online: true, via: "hub", last_seen: 0, status: "online", leases: [] },
       ],
     };

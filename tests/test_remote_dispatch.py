@@ -526,3 +526,58 @@ def test_inject_worktree_failure_is_loud(tmp_path, monkeypatch):
     assert out["error"] == "worktree_unavailable"
     assert out["status"] == 503
     assert "git refused" in out["detail"]
+
+
+# -- sync notify on turn completion (klanker#184) ----------------------------
+
+@pytest.fixture
+def sync_runtime():
+    """Install a real SyncRuntime as the process-global one; restore after."""
+    rt = wssync.SyncRuntime()
+    wssync._set_runtime(rt)
+    try:
+        yield rt
+    finally:
+        wssync._set_runtime(None)
+
+
+def test_run_done_release_wakes_sync_runtime(clean_held, sync_runtime):
+    """A finished turn must not wait 60s for projection + drain: releasing
+    its lease kicks the sync runtime inside the debounce window."""
+    rt = sync_runtime
+    assert not rt._dirty.is_set()
+    rd.run_done_release(
+        "run-1", {"meta": {"workspace": "w1", "session": "s1"}})
+    assert rt._dirty.is_set()
+
+
+def test_turn_lease_release_wakes_sync_runtime(clean_held, sync_runtime):
+    rt = sync_runtime
+    rd.turn_lease_release({"session": "s1", "workspace": "w1"}, {})
+    assert rt._dirty.is_set()
+
+
+def test_run_done_release_without_workspace_skips_notify(
+        clean_held, sync_runtime):
+    """The notify hook is workspace-scoped — an unscoped run completion
+    must not fabricate a drain wake (spec: `if rt is not None and ws_id`)."""
+    rt = sync_runtime
+    rd.run_done_release("run-2", {"meta": {"workspace": "", "session": "s1"}})
+    assert not rt._dirty.is_set()
+
+
+def test_run_done_release_survives_broken_runtime(
+        clean_held, monkeypatch):
+    """Lease release is never broken by a failing sync runtime."""
+
+    class _Exploding:
+        def notify(self, ws_id=""):
+            raise RuntimeError("sync exploded")
+
+    wssync._set_runtime(_Exploding())
+    try:
+        # must not raise even though notify blows up
+        rd.run_done_release(
+            "run-3", {"meta": {"workspace": "w1", "session": "s1"}})
+    finally:
+        wssync._set_runtime(None)
