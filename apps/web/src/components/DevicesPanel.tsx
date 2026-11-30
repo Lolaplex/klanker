@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Check, Pencil, RefreshCw, X } from "lucide-react";
+import { Check, Pencil, RefreshCw } from "lucide-react";
 import type {
   HostInfo,
   HubDevice,
@@ -14,7 +14,7 @@ import { deviceBadge, deviceLeases, deviceWsPills, deviceRoleBadge, linkBadge } 
 import { friendlyHostName } from "../hostPicker";
 import { isLoopbackOrigin } from "../pairLink";
 
-interface DevicesPanelProps {
+export interface DevicesPanelProps {
   instance: KlankerInstance;
   status: ProcessStatus | null;
   instances: KlankerInstance[];
@@ -25,7 +25,6 @@ interface DevicesPanelProps {
   onConnect: () => void;
   /** Open the mint sheet (PairModal — single-use device/browser invite). */
   onPair: () => void;
-  onClose: () => void;
 }
 
 const badgeClass = (on: boolean) =>
@@ -33,10 +32,12 @@ const badgeClass = (on: boolean) =>
     on ? "border-accent text-ink-primary" : "border-strong text-ink-muted"
   }`;
 
-/** Devices & presence panel (klanker#151): the operator view of THIS
- *  host's hub surface — self state, paired hub links (spoke side),
- *  paired devices (hub side), active leases. The legacy per-remote ops
- *  sheet stays reachable under "advanced / ops remotes". */
+/** Devices & presence surface (klanker#151, moved into Settings → Devices
+ *  by klanker#188 W15-06): the operator view of THIS host's hub surface —
+ *  self state, paired hub links (spoke side), paired devices (hub side),
+ *  active leases. The legacy per-remote ops sheet stays reachable under
+ *  "advanced / ops remotes". Rendered inline inside the settings dialog —
+ *  pairing/revoke flows are unchanged, only the placement moved. */
 export const DevicesPanel: React.FC<DevicesPanelProps> = ({
   instance,
   status,
@@ -44,7 +45,6 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
   onEditInstance,
   onConnect,
   onPair,
-  onClose,
 }) => {
   const [links, setLinks] = useState<HubLink[] | null>(null);
   const [devices, setDevices] = useState<HubDevice[] | null>(null);
@@ -135,52 +135,38 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
   const secondaryBtn = "flex-1 inline-flex items-center justify-center gap-1.5 min-h-9 px-3 py-1.5 border border-strong rounded-md bg-elevated hover:bg-hover text-ink-primary transition-colors";
 
   return (
-    <div className="fixed inset-0 z-[55] flex items-end md:items-stretch md:justify-end">
-      <div className="absolute inset-0 bg-black/70" onClick={onClose} />
-      <div className="sheet-card relative w-full md:w-[420px] md:max-h-none bg-surface rounded-t-2xl md:rounded-none border-t md:border-t-0 md:border-l border-strong flex flex-col font-mono text-xs shadow-2xl">
-        <div className="md:hidden shrink-0 pt-2 pb-1 flex justify-center">
-          <span className="w-10 h-1 rounded-full bg-hover" />
-        </div>
-        <div className="shrink-0 px-4 py-3 border-b border-strong flex items-center justify-between">
-          <span className="text-ink-primary font-semibold tracking-wider truncate">Devices</span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void load()}
-              className="inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center text-ink-muted hover:text-ink-primary transition-colors"
-              aria-label="Refresh devices"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
-            <button type="button" onClick={onClose} className="inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center text-ink-muted hover:text-ink-primary transition-colors">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+    <div className="flex-1 min-h-0 flex flex-col font-mono text-xs">
+      {/* Layer-1 pairing lives here exactly once: pair a device to this
+          host, or connect this host to a hub. Workspace access is never
+          implied — that is layer 2 in workspace settings (klanker#159). */}
+      <div className="shrink-0 px-4 py-2.5 border-b border-subtle flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onPair}
+          title="Generate a QR or code for a phone or another machine to connect here"
+          className={isLoopbackHost ? secondaryBtn : primaryBtn}
+        >
+          Link a device
+        </button>
+        <button
+          type="button"
+          onClick={onConnect}
+          title="Connect this machine to a hub such as your VPS"
+          className={isLoopbackHost ? primaryBtn : secondaryBtn}
+        >
+          Join a hub
+        </button>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="ml-auto inline-flex h-9 w-9 shrink-0 items-center justify-center text-ink-muted hover:text-ink-primary transition-colors"
+          aria-label="Refresh devices"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+        </button>
+      </div>
 
-        {/* Layer-1 pairing lives here exactly once: pair a device to this
-            host, or connect this host to a hub. Workspace access is never
-            implied — that is layer 2 in workspace settings (klanker#159). */}
-        <div className="shrink-0 px-4 py-2.5 border-b border-strong flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onPair}
-            title="Generate a QR or code for a phone or another machine to connect here"
-            className={isLoopbackHost ? secondaryBtn : primaryBtn}
-          >
-            Link a device
-          </button>
-          <button
-            type="button"
-            onClick={onConnect}
-            title="Connect this machine to a hub such as your VPS"
-            className={isLoopbackHost ? primaryBtn : secondaryBtn}
-          >
-            Join a hub
-          </button>
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 pb-[max(1rem,var(--sab))] md:pb-4 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 pb-[max(1rem,var(--sab))] md:pb-4 space-y-4">
           {note && <div className="text-[11px] text-red-500 break-words">{note}</div>}
 
           <section className="space-y-2">
@@ -356,7 +342,6 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
               </div>
             )}
           </section>
-        </div>
       </div>
     </div>
   );

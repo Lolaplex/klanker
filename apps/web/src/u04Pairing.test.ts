@@ -182,7 +182,6 @@ describe("DevicesPanel action bar", () => {
         onEditInstance: () => {},
         onConnect: () => {},
         onPair: () => {},
-        onClose: () => {},
       } as never)
     );
     assert.ok(html.includes("Link a device"), "pair button missing");
@@ -190,14 +189,32 @@ describe("DevicesPanel action bar", () => {
     assert.ok(!html.includes("hub on LAN"), "duplicate hub checkbox must be gone");
     assert.ok(!html.includes("PROVIDERS"), "read-only providers card must be gone");
   });
+
+  it("is embedded inline content — no sheet overlay, no close button (klanker#188 W15-06)", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(DevicesPanel, {
+        instance: inst,
+        status: null,
+        instances: [inst],
+        onEditInstance: () => {},
+        onConnect: () => {},
+        onPair: () => {},
+      } as never)
+    );
+    assert.ok(!html.includes("fixed inset-0"), "sheet overlay chrome must be gone");
+    assert.ok(!html.includes("bg-black/70"), "sheet backdrop must be gone");
+    // The manual refresh affordance survives the move into settings.
+    assert.ok(html.includes("Refresh devices"), "refresh button missing");
+  });
 });
 
 describe("Header devices pill", () => {
-  it("has no standalone Pair button and labels the status pill Devices", () => {
+  it("has no standalone Pair button and no permanent devices pill in the healthy state (klanker#188 W15-06)", () => {
     const html = renderToStaticMarkup(
       React.createElement(Header, {
         activeInstance: inst,
         selWs: "alpha",
+        status: { is_running: true, port: 8787, state: "running" },
         onOpenSettings: () => {},
         onOpenManage: () => {},
         onOpenNav: () => {},
@@ -205,7 +222,8 @@ describe("Header devices pill", () => {
       } as never)
     );
     assert.ok(!/>Pair</.test(html), "standalone Pair button must be retired");
-    assert.ok(html.includes("Devices"), "devices pill missing");
+    assert.ok(!html.includes('aria-label="Devices"'), "permanent devices pill must be retired");
+    assert.ok(!html.includes(">online<"), "green online pill must not render in the healthy state");
   });
 });
 
