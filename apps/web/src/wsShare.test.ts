@@ -6,8 +6,10 @@ import {
   deviceBadge,
   deviceLeases,
   deviceWsPills,
+  isHubRow,
   linkBadge,
   mergeDeviceRows,
+  normalizeSyncPolicy,
   wsInviteView,
   type RepoEditRow,
 } from "./wsShare.ts";
@@ -79,6 +81,36 @@ test("wsInviteView produces a dashed code + QR-encodable link for a mode=ws invi
   // QR payload actually encodes (what the card renders).
   const mat = encodeQrMatrix(view.qrText);
   assert.ok(mat.length >= 21);
+});
+
+// --- honest 2-tier policy normalization (klanker#187 W15-05) ----------
+// The backend enforces `shared` identically to `synced` (fail-closed
+// member allowlist — there is no open member join). Legacy rows read
+// from disk display and save as `synced`; the wire never carries a
+// third tier.
+
+test("normalizeSyncPolicy folds legacy shared into synced, passes honest tiers through", () => {
+  assert.equal(normalizeSyncPolicy("shared"), "synced");
+  assert.equal(normalizeSyncPolicy(" SHARED "), "synced");
+  assert.equal(normalizeSyncPolicy("synced"), "synced");
+  assert.equal(normalizeSyncPolicy("local"), "local");
+  assert.equal(normalizeSyncPolicy(""), "local");
+  assert.equal(normalizeSyncPolicy(undefined), "local");
+  assert.equal(normalizeSyncPolicy(null), "local");
+});
+
+test("buildPolicyPatch writes synced for a legacy shared draft — never a third tier", () => {
+  const res = buildPolicyPatch({
+    sync_policy: "shared",
+    sync_hosts: ["dev-a"],
+    default_host: "",
+    failover: "none",
+    repos: [],
+  });
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  assert.equal(res.patch.sync_policy, "synced");
+  assert.equal(JSON.stringify(res.patch).includes("shared"), false);
 });
 
 // --- Share sheet policy patch: strict, fail-closed, no host-local paths.
@@ -205,6 +237,32 @@ test("mergeDeviceRows marks ws members, self and owner; unpaired members stay li
   // A paired non-member appears unchecked.
   assert.equal(byId.get("dev-new")?.member, false);
   assert.equal(byId.get("dev-new")?.role, "ws_member");
+});
+
+test("mergeDeviceRows carries via and isHubRow flags hub rows by role or via", () => {
+  const wsHosts: WorkspaceHosts = {
+    workspace: "w1",
+    sync_policy: "synced",
+    owner: "dev-me",
+    default_host: "dev-me",
+    hub_offline: false,
+    self_device_id: "dev-me",
+    hosts: [
+      { device_id: "dev-me", label: "devbox", role: "owner", self: true, online: true, via: "local", last_seen: 0, status: "online", leases: [] },
+      { device_id: "hub1", label: "klanker-vps", role: "hub", self: false, online: true, via: "hub", last_seen: 0, status: "online", leases: [] },
+      { device_id: "dev-peer", label: "peer", role: "member", self: false, online: true, via: "channel", last_seen: 0, status: "online", leases: [] },
+    ],
+  };
+  const rows = mergeDeviceRows(wsHosts, []);
+  const byId = new Map(rows.map((r) => [r.device_id, r]));
+  assert.equal(byId.get("hub1")?.via, "hub");
+  assert.equal(isHubRow(byId.get("hub1")), true, "role=hub row must read as hub");
+  assert.equal(isHubRow(byId.get("dev-me")), false);
+  assert.equal(isHubRow(byId.get("dev-peer")), false);
+  // via=hub alone is enough even when the role passes through as member.
+  assert.equal(isHubRow({ role: "member", via: "hub" }), true);
+  assert.equal(isHubRow(null), false);
+  assert.equal(isHubRow(undefined), false);
 });
 
 // --- devices panel badges / ws pills / lease rows.
