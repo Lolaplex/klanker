@@ -27,7 +27,8 @@ from agents_store.db import connect
 from agents_store.ingest import (
     ResyncRequired, ingest, ops_since, cursor as store_cursor)
 from agents_store.store import Store
-from agents_sync.opdist import BoundedSeen, PeerBook, deliver, receive
+from agents_sync.opdist import (
+    BoundedSeen, PeerBook, deliver, pack_events, receive, receive_events)
 
 from .msgsync import local_origin_prefixes
 
@@ -35,6 +36,41 @@ log = logging.getLogger(__name__)
 
 TICK_SEC = max(1.0, float(
     os.environ.get("KLANKER_SYNC_TICK_SEC", "60") or 60))
+
+# Trace-event drain state is per workspace directory but can be touched by
+# several peer workers; one process-wide lock keeps seq/offset commits sane.
+_EVENT_STATE_LOCK = threading.Lock()
+
+
+def _event_state_dir(ws_dir: Path) -> Path:
+    return Path(ws_dir) / "sync_events"
+
+
+def _safe_peer(peer_id: str) -> str:
+    text = str(peer_id or "peer").strip() or "peer"
+    return "".join(c if c.isalnum() or c in "._-" else "_" for c in text)[:80] or "peer"
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_json_atomic(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n")
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 class WsSync:
@@ -91,6 +127,9 @@ class WsSync:
         # each other's acked state (klanker#146).
         self.book = book or PeerBook(Path(ws_dir) / "sync_peers.json")
         self.seen = BoundedSeen()
+        self.event_seen = BoundedSeen()
+        self._event_dir = _event_state_dir(ws_dir)
+        self._event_peer = _safe_peer(peer_id)
         self._send = send          # fn(kind, payload) -> channel frame
         self._origin_only = origin_only
         self._last_push = 0.0
@@ -159,11 +198,161 @@ class WsSync:
                     return -1
 
     def on_ack(self, payload: dict) -> None:
+        if str((payload or {}).get("kind") or "") == "event":
+            self._commit_event_ack(int(payload.get("cursor") or 0))
+            return
         self.book.ack(self.peer, int(payload.get("cursor") or 0))
+
+    # -- typed first-party trace events ---------------------------------
+
+    def _event_state_path(self) -> Path:
+        return self._event_dir / "state.json"
+
+    def _event_pending_path(self) -> Path:
+        return self._event_dir / f"{self._event_peer}.pending.json"
+
+    def _load_event_state(self) -> dict:
+        data = _read_json(self._event_state_path())
+        files = data.get("files")
+        return {
+            "next_seq": max(1, int(data.get("next_seq") or 1)),
+            "files": dict(files) if isinstance(files, dict) else {},
+        }
+
+    def _commit_event_ack(self, cursor: int) -> None:
+        if cursor <= 0:
+            return
+        pending_path = self._event_pending_path()
+        state_path = self._event_state_path()
+        with _EVENT_STATE_LOCK:
+            pending = _read_json(pending_path)
+            state = self._load_event_state()
+            if not pending or int(pending.get("seq") or 0) != cursor:
+                return
+            files = pending.get("files")
+            if isinstance(files, dict):
+                state["files"] = files
+            state["next_seq"] = max(state["next_seq"], cursor + 1)
+            _write_json_atomic(state_path, state)
+            try:
+                pending_path.unlink()
+            except OSError:
+                pass
+
+    def _scan_syncable_events(self, state: dict) -> tuple[list[dict], dict]:
+        from agents_traces.replication import syncable_event
+
+        rows: list[dict] = []
+        offsets: dict[str, int] = {}
+        traces = Path(self.ws_dir) / "traces"
+        files = sorted(traces.glob("*.jsonl")) if traces.is_dir() else []
+        committed = state.get("files") or {}
+        for path in files:
+            name = path.name
+            try:
+                offset = int(committed.get(name) or 0)
+            except (TypeError, ValueError):
+                offset = 0
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            if size <= offset:
+                offsets[name] = offset
+                continue
+            new_offset = offset
+            with path.open("rb") as fh:
+                fh.seek(offset)
+                blob = fh.read()
+            lines = blob.splitlines(keepends=True)
+            for line in lines:
+                if not line.endswith(b"\n"):
+                    break  # partial tail: leave it for the next tick
+                try:
+                    event = json.loads(line.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    new_offset += len(line)
+                    continue
+                new_offset += len(line)
+                safe = syncable_event(event)
+                if safe is not None:
+                    rows.append(safe)
+            offsets[name] = new_offset
+        return rows, offsets
+
+    def drain_events(self) -> int:
+        """Send one ack-gated batch of syncable first-party trace events."""
+        pending_path = self._event_pending_path()
+        with _EVENT_STATE_LOCK:
+            pending = _read_json(pending_path)
+            if not pending:
+                state = self._load_event_state()
+                rows, offsets = self._scan_syncable_events(state)
+                if not rows:
+                    if offsets != state.get("files"):
+                        state["files"] = offsets
+                        _write_json_atomic(self._event_state_path(), state)
+                    return 0
+                seq = state["next_seq"]
+                env = pack_events(
+                    rows,
+                    self.node_id,
+                    seq=seq,
+                    hlc=str(rows[-1].get("ts") or ""),
+                )
+                pending = {
+                    "seq": seq,
+                    "files": offsets,
+                    "envelopes": [env],
+                }
+                _write_json_atomic(pending_path, pending)
+        envelopes = pending.get("envelopes")
+        if not isinstance(envelopes, list) or not envelopes:
+            return 0
+        self._send("op", {
+            "v": 2,
+            "ws": self.ws_id,
+            "op": "events",
+            "batch_cursor": int(pending.get("seq") or 0),
+            "envelopes": envelopes,
+        })
+        return int(pending.get("seq") or 0)
+
+    def on_events(self, payload: dict) -> None:
+        envelopes = payload.get("envelopes") or []
+        with self._db:
+            stats = receive_events(envelopes, self._ingest_event, self.event_seen)
+        if stats.get("applied"):
+            log.info(
+                "ws %s: +%d replicated trace events from %s",
+                self.ws_id, stats["applied"], self.peer)
+        if stats.get("refused"):
+            log.warning(
+                "ws %s: trace-event batch from %s refused=%d",
+                self.ws_id, self.peer, stats["refused"])
+            return
+        bc = payload.get("batch_cursor")
+        if bc is not None:
+            self._send("ack", {
+                "ws": self.ws_id,
+                "kind": "event",
+                "cursor": bc,
+            })
+
+    def _ingest_event(self, row: dict) -> bool:
+        from agents_traces.replication import append_replicated_event
+        from agents_traces.store import TraceStore
+
+        append_replicated_event(row, TraceStore(Path(self.ws_dir) / "traces"))
+        return True
 
     # -- receive side ---------------------------------------------------
 
     def on_op(self, payload: dict) -> None:
+        if int((payload or {}).get("v") or 0) == 2 and \
+                str((payload or {}).get("op") or "") == "events":
+            self.on_events(payload)
+            return
         with self._db:
             stats = receive(
                 payload.get("envelopes") or [], self._ingest, self.seen)
@@ -938,6 +1127,11 @@ class SyncRuntime:
                 w.drain()
             except Exception as exc:  # noqa: BLE001
                 log.warning("ws %s: drain failed: %s", w.ws_id, exc)
+        for w in workers:
+            try:
+                w.drain_events()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("ws %s: trace-event drain failed: %s", w.ws_id, exc)
 
     def _reconcile_shares(self) -> None:
         """Diff the local ws registry against live sync state (klanker#145
@@ -1295,6 +1489,10 @@ def _try_drain(w: WsSync) -> None:
         w.drain()
     except Exception as exc:  # noqa: BLE001
         log.warning("ws %s: drain failed: %s", w.ws_id, exc)
+    try:
+        w.drain_events()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("ws %s: trace-event drain failed: %s", w.ws_id, exc)
 
 
 def _fanout(workers, payload: dict, method: str) -> None:

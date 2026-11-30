@@ -116,8 +116,81 @@ def test_lost_frame_redelivers_on_next_drain(link):
     assert _view(link.b.store, res.entity)["title"] == "retry"
 
 
+def _trace_event(event_id="evt_1", **overrides):
+    row = {
+        "ts": "2026-01-01T00:00:00Z",
+        "session": "ses_room",
+        "type": "chat_reaction",
+        "origin_class": "first_party",
+        "transport": "local",
+        "sync_scope": "room",
+        "event_id": event_id,
+        "metadata": {"action": "add"},
+    }
+    row.update(overrides)
+    return row
+
+
+def _append_trace(ws_dir, rows):
+    traces = ws_dir / "traces"
+    traces.mkdir(parents=True, exist_ok=True)
+    path = traces / "2026-01-01.jsonl"
+    with path.open("a", encoding="utf-8") as fh:
+        for row in rows:
+            fh.write(json.dumps(row) + "\n")
+    return path
+
+
+def _trace_rows(ws_dir):
+    out = []
+    for path in sorted((ws_dir / "traces").glob("*.jsonl")):
+        out.extend(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+    return out
+
+
+def test_syncable_trace_events_converge_and_ack(link):
+    _append_trace(link.a.ws_dir, [
+        _trace_event(),
+        _trace_event(event_id="evt_private", sync_scope="none"),
+    ])
+    seq = link.a.drain_events()
+    assert seq == 1
+    assert len(link.a2b) == 1
+    kind, payload = link.a2b[0]
+    assert kind == "op"
+    assert payload["v"] == 2
+    assert payload["op"] == "events"
+    assert len(payload["envelopes"][0]["events"]) == 1
+
+    link.pump()
+    rows = _trace_rows(link.b.ws_dir)
+    assert [row["event_id"] for row in rows] == ["evt_1"]
+    assert rows[0]["transport"] == "replicated"
+    assert link.a._event_pending_path().is_file() is False
+    state = json.loads(link.a._event_state_path().read_text(encoding="utf-8"))
+    assert state["next_seq"] == 2
+    assert state["files"]["2026-01-01.jsonl"] > 0
+
+    # A second drain has nothing new to send.
+    link.a2b.clear()
+    assert link.a.drain_events() == 0
+    assert link.a2b == []
+
+
+def test_trace_event_redelivery_dedupes_then_acks(link):
+    _append_trace(link.a.ws_dir, [_trace_event(event_id="evt_retry")])
+    assert link.a.drain_events() == 1
+    link.a2b.clear()  # lost before ingest/ack
+    assert link.a.drain_events() == 1
+    link.pump()
+    rows = _trace_rows(link.b.ws_dir)
+    assert [row["event_id"] for row in rows] == ["evt_retry"]
+    assert link.a._event_pending_path().is_file() is False
+
+
 def test_scrub_tombstone_propagates(link):
     from agents_store.scrub import scrub_entity
+
     res = link.a.store.transact(
         [Change(e=None, a="title", v="gone")], wrapper="test")
     e = res.entity

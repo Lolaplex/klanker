@@ -214,14 +214,19 @@ web bundle). `klanker serve` is where the layers join:
   `_attach_new_hubs` — no serve restart, no next-tick wait),
   `hub_disconnect`,
   `session_host_switch` (checkpoint → rebind → cleanup).
-- `msgsync.py` — projects trace message events into `msg:*` datoms:
-  entity `msg:<session>:<key>` where `key` is a content hash (never a
-  local ordinal), origin `proj@<node>:<session>` with per-actor
-  `origin_seq`, `msg:host`/`msg:ts` carry provenance. `session:*`
-  entities (`session:host`, `session:title`, `session:last_active`,
-  `session:branch`, `session:repo`, `session:wip_unpushed`) and
-  content-addressed `frame:*` entities maintained the same way.
-  Incremental: per-file byte offsets in `<ws>/msg_cursors.json`.
+- `msgsync.py` — derived read/index projection: folds trace message
+  events into `msg:*` datoms (`entity msg:<session>:<key>` where `key`
+  is a content hash, never a local ordinal; origin
+  `proj@<node>:<session>` with per-actor `origin_seq`; `msg:host`/
+  `msg:ts` carry provenance). `session:*` entities (`session:host`,
+  `session:title`, `session:last_active`, `session:branch`,
+  `session:repo`, `session:wip_unpushed`) and content-addressed
+  `frame:*` entities maintained the same way. Incremental: per-file
+  byte offsets in `<ws>/msg_cursors.json`. Demoted from canonical: the
+  authoritative record of first-party chat events stays in
+  `agents-traces` (`origin_class="first_party"`, replicated via opdist
+  v2 `op="events"` envelopes); these store rows are a queryable
+  overlay only — dropping or regenerating them loses nothing durable.
 - `migrate.py` — `klanker migrate --to-store`: folds `personas/`,
   `config.json`, `memory/` into `persona:<id>` / `cfg:<key>` /
   `mem:<slug>` datoms (`origin_actor="import@<host>:store"`). The store
