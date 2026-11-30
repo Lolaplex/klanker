@@ -304,13 +304,55 @@ class TestKlanker(unittest.TestCase):
         from klanker.remind import build_send_verb
 
         verb = build_send_verb("12345", 'hello "world"', channel="telegram")
-        self.assertTrue(verb.startswith("python -m agents_relay send"))
-        self.assertIn("--user", verb)
-        self.assertIn("12345", verb)
+        self.assertTrue(verb.startswith("python -m agents_relay chat send"))
+        self.assertIn("--target", verb)
+        self.assertIn("telegram:dm:12345", verb)
         self.assertNotIn("runner.loop", verb)
         local = build_send_verb("anonymous", "hello", channel="http")
         self.assertNotIn("agents_relay", local)
         self.assertIn("hello", local)
+
+    def test_send_verb_uses_canonical_discord_target(self):
+        from klanker.remind import build_send_verb
+
+        verb = build_send_verb(
+            "42",
+            "hello",
+            channel="discord",
+            chat_target="discord:777:123:456",
+        )
+        self.assertTrue(verb.startswith("python -m agents_relay chat send"))
+        self.assertIn("--target discord:777:123:456", verb)
+
+    def test_turn_context_propagates_user_and_chat_target(self):
+        import os
+        from unittest.mock import patch
+
+        from klanker.turn import propagate_turn_context
+
+        argv = ["--channel", "discord", "--user", "42", "--chat-target", "discord:777:123:456"]
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("KLANKER_CHANNEL", None)
+            os.environ.pop("KLANKER_USER", None)
+            os.environ.pop("KLANKER_CHAT_TARGET", None)
+            propagate_turn_context(argv)
+            self.assertEqual(os.environ["KLANKER_CHANNEL"], "discord")
+            self.assertEqual(os.environ["KLANKER_USER"], "42")
+            self.assertEqual(os.environ["KLANKER_CHAT_TARGET"], "discord:777:123:456")
+
+    def test_routine_delivery_accepts_canonical_chat_target(self):
+        import os
+        from unittest.mock import patch
+
+        from klanker.routine import deliver_reply, relay_can_deliver
+
+        target = "discord:777:123:456"
+        self.assertTrue(relay_can_deliver("discord", "42", chat_target=target))
+        self.assertTrue(relay_can_deliver("http", "42", chat_target=target))
+        with patch("agents_relay.chat_dispatch.send_text") as send:
+            deliver_reply("42", "hello", channel="discord", chat_target=target)
+        self.assertEqual(send.call_args.args[0], target)
+        self.assertEqual(send.call_args.args[1], "hello")
 
     def test_prompt_uses_clock_as_calendar(self):
         from klanker.prompt import build_system_prompt

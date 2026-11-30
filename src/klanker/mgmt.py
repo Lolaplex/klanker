@@ -24,6 +24,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .outbound import outbound_headers
+
 log = logging.getLogger(__name__)
 
 _INVITE_RE = re.compile(r"^#?pair=([A-Za-z0-9_-]{3,64})$")
@@ -55,7 +57,7 @@ def _http_json(url: str, *, token: str = "", device_id: str = "",
                method: str = "GET", body: dict | None = None,
                timeout: float = 5.0) -> tuple[int, dict]:
     """Authenticated JSON fetch; status 0 means transport failure."""
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json", **outbound_headers()}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if device_id:
@@ -104,6 +106,17 @@ def _connected_hub_row() -> tuple[str, dict] | tuple[None, None]:
                 pass
     hub_id = next(iter(rows))
     return hub_id, rows[hub_id]
+
+
+def _channel_connected(hub_id: str) -> bool:
+    """Live SSE channel to ``hub_id`` in this process' SyncRuntime."""
+    rt = _runtime()
+    if rt is None:
+        return False
+    try:
+        return bool(rt.client_connected(hub_id))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _host_row_clean(raw: dict, *, default_role: str = "host") -> dict:
@@ -170,12 +183,16 @@ def spoke_hosts(ws_id: str) -> dict | None:
     hub_url = str(row.get("hub_url") or "").rstrip("/")
     if not hub_url:
         return None
+    peers_degraded = False
     status, peers_payload = _http_json(
         f"{hub_url}/v1/hub/peers", token=token,
         device_id=own_device_id, timeout=5.0)
     if status == 0:
         return None
     synthesized = False
+    if status != 200:
+        log.warning("spoke_hosts %s: /v1/hub/peers returned %s",
+                    hub_id, status)
     if status == 404:
         health, _ = _http_json(
             f"{hub_url}/health", token=token,
@@ -185,7 +202,15 @@ def spoke_hosts(ws_id: str) -> dict | None:
         peers_payload = {}
         synthesized = True
     elif status != 200:
-        return None
+        # A live SSE channel proves the hub link is up — an edge-proxy
+        # refusal (403/502/503) on the management plane must not paint
+        # the workspace red. Degrade to the synthesized self+hub map
+        # instead of reporting hub-offline (klanker#183).
+        if not _channel_connected(hub_id):
+            return None
+        peers_payload = {}
+        synthesized = True
+        peers_degraded = True
 
     host = Host.from_env()
     local_host_id = str(host.host_id() or "")
@@ -267,7 +292,8 @@ def spoke_hosts(ws_id: str) -> dict | None:
             "owner": owner, "default_host": default_host,
             "hub_offline": False, "self_device_id": own_device_id,
             "hosts": [self_row, *rest],
-            "peers_synthesized": synthesized}
+            "peers_synthesized": synthesized,
+            "peers_degraded": peers_degraded}
 
 
 def hub_links() -> dict:

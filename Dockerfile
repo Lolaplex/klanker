@@ -43,6 +43,7 @@ WORKDIR /app
 # Private suite repos authenticate via BuildKit secret mount `id=github_token`
 # during pip install so no token ever enters ARG, ENV, .gitconfig, or image layers.
 COPY pyproject.toml README.md ./
+COPY _build ./_build
 COPY scripts/dev-suite.py ./scripts/dev-suite.py
 
 # SUITE_REF is the default git ref for every suite package. Default is

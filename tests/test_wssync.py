@@ -116,8 +116,81 @@ def test_lost_frame_redelivers_on_next_drain(link):
     assert _view(link.b.store, res.entity)["title"] == "retry"
 
 
+def _trace_event(event_id="evt_1", **overrides):
+    row = {
+        "ts": "2026-01-01T00:00:00Z",
+        "session": "ses_room",
+        "type": "chat_reaction",
+        "origin_class": "first_party",
+        "transport": "local",
+        "sync_scope": "room",
+        "event_id": event_id,
+        "metadata": {"action": "add"},
+    }
+    row.update(overrides)
+    return row
+
+
+def _append_trace(ws_dir, rows):
+    traces = ws_dir / "traces"
+    traces.mkdir(parents=True, exist_ok=True)
+    path = traces / "2026-01-01.jsonl"
+    with path.open("a", encoding="utf-8") as fh:
+        for row in rows:
+            fh.write(json.dumps(row) + "\n")
+    return path
+
+
+def _trace_rows(ws_dir):
+    out = []
+    for path in sorted((ws_dir / "traces").glob("*.jsonl")):
+        out.extend(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+    return out
+
+
+def test_syncable_trace_events_converge_and_ack(link):
+    _append_trace(link.a.ws_dir, [
+        _trace_event(),
+        _trace_event(event_id="evt_private", sync_scope="none"),
+    ])
+    seq = link.a.drain_events()
+    assert seq == 1
+    assert len(link.a2b) == 1
+    kind, payload = link.a2b[0]
+    assert kind == "op"
+    assert payload["v"] == 2
+    assert payload["op"] == "events"
+    assert len(payload["envelopes"][0]["events"]) == 1
+
+    link.pump()
+    rows = _trace_rows(link.b.ws_dir)
+    assert [row["event_id"] for row in rows] == ["evt_1"]
+    assert rows[0]["transport"] == "replicated"
+    assert link.a._event_pending_path().is_file() is False
+    state = json.loads(link.a._event_state_path().read_text(encoding="utf-8"))
+    assert state["next_seq"] == 2
+    assert state["files"]["2026-01-01.jsonl"] > 0
+
+    # A second drain has nothing new to send.
+    link.a2b.clear()
+    assert link.a.drain_events() == 0
+    assert link.a2b == []
+
+
+def test_trace_event_redelivery_dedupes_then_acks(link):
+    _append_trace(link.a.ws_dir, [_trace_event(event_id="evt_retry")])
+    assert link.a.drain_events() == 1
+    link.a2b.clear()  # lost before ingest/ack
+    assert link.a.drain_events() == 1
+    link.pump()
+    rows = _trace_rows(link.b.ws_dir)
+    assert [row["event_id"] for row in rows] == ["evt_retry"]
+    assert link.a._event_pending_path().is_file() is False
+
+
 def test_scrub_tombstone_propagates(link):
     from agents_store.scrub import scrub_entity
+
     res = link.a.store.transact(
         [Change(e=None, a="title", v="gone")], wrapper="test")
     e = res.entity
@@ -671,3 +744,215 @@ def test_migrate_attrs_seed_on_wssync(link):
     names = {r[0] for r in link.a.conn.execute("SELECT name FROM attr")}
     for a in ("persona:id", "cfg:key", "cfg:value", "mem:text"):
         assert a in names
+
+
+# ---------- klanker#184: SSE reactivity on incoming sync -------------------
+
+
+@pytest.fixture
+def open_bus():
+    """Re-open the relay event bus: serve shutdown tests close the
+    module-level singleton (shutdown_all), and suite ordering would
+    otherwise strand these tests on a dead bus. Production keeps the bus
+    open for the serve lifetime — reset restores that invariant."""
+    from agents_relay import events as relay_events
+
+    relay_events.reset_bus()
+    yield
+
+
+def _drain_bus(sub):
+    out = []
+    while True:
+        try:
+            item = sub.queue.get_nowait()
+        except Exception:  # noqa: BLE001 - empty queue
+            break
+        if item is None:
+            break
+        out.append(item)
+    return out
+
+
+@pytest.mark.skipif(
+    not _local_origins_supported(),
+    reason="agents-store without ops_since(local_origins) "
+           "(feat/ingest-local-origins)")
+def test_on_op_msg_batch_emits_session_and_store_changed(link, tmp_path, open_bus):
+    """Incoming msg:* datoms must fan out on the local SSE bus — connected
+    UIs re-render instead of waiting for Ctrl+R (klanker#184)."""
+    from agents_relay import events as relay_events
+
+    from klanker.msgsync import project_session
+
+    class Ev:
+        def __init__(self, ts, role, content):
+            self.ts, self.type, self.session = ts, "message", "s1"
+            self.metadata = {"role": role, "content": content}
+
+    ws_dir = tmp_path / "ws_a"
+    ws_dir.mkdir()
+    project_session(link.a.conn, ws_dir, "s1", [
+        Ev("2026-11-22T12:00:00Z", "user", "sync me"),
+    ], node=link.a.local_node)
+    sub = relay_events.subscribe()
+    try:
+        link.a.drain()
+        link.pump()
+        bus = _drain_bus(sub)
+    finally:
+        relay_events.unsubscribe(sub)
+    session_evs = [e for e in bus if e["kind"] == "session.changed"]
+    store_evs = [e for e in bus if e["kind"] == "store.changed"]
+    assert session_evs, "msg datoms ingested without session.changed"
+    assert store_evs, "op batch ingested without store.changed"
+    assert session_evs[0]["workspace"] == "ws1"
+    assert session_evs[0]["payload"]["source"] == "sync"
+    assert store_evs[0]["workspace"] == "ws1"
+    assert store_evs[0]["payload"]["source"] == "sync"
+    assert store_evs[0]["payload"]["applied"] > 0
+
+
+def test_on_op_non_msg_batch_emits_only_store_changed(link, open_bus):
+    """A batch without msg:/session: attrs still invalidates the store
+    lane but must not cry session.changed — the sidebar would re-pull
+    session rows on every persona/cfg/mem op (klanker#184)."""
+    from agents_relay import events as relay_events
+
+    sub = relay_events.subscribe()
+    try:
+        link.a.store.transact(
+            [Change(e=None, a="title", v="plain")], wrapper="test")
+        link.a.drain()
+        link.pump()
+        bus = _drain_bus(sub)
+    finally:
+        relay_events.unsubscribe(sub)
+    assert [e for e in bus if e["kind"] == "store.changed"]
+    assert [e for e in bus if e["kind"] == "session.changed"] == []
+
+
+def test_on_op_zero_applied_emits_nothing(tmp_path, open_bus):
+    """A fully-dupe/refused batch applies zero datoms — no SSE noise."""
+    from agents_relay import events as relay_events
+
+    w = WsSync("w1", tmp_path / "ws", "n", "peer", lambda k, p: None)
+    sub = relay_events.subscribe()
+    try:
+        w.on_op({"envelopes": [{"v": 1, "actor": "x", "seq": "bad",
+                                "datoms": "garbage"}]})
+        bus = _drain_bus(sub)
+    finally:
+        relay_events.unsubscribe(sub)
+        w.close()
+    assert [e for e in bus if e["kind"] in
+            ("store.changed", "session.changed")] == []
+
+
+def test_batch_touches_defensive():
+    from klanker.wssync import _batch_touches
+
+    assert _batch_touches(
+        [{"datoms": [{"e": "m", "a": "msg:text", "v": "hi"}]}],
+        ("msg:", "session:"))
+    assert _batch_touches(
+        [{"datoms": [{"e": "s", "a": "session:host", "v": "d"}]}],
+        ("msg:", "session:"))
+    assert not _batch_touches(
+        [{"datoms": [{"e": "x", "a": "title", "v": "t"}]}],
+        ("msg:", "session:"))
+    # malformed frames never raise and never match
+    assert not _batch_touches("notalist", ("msg:",))
+    assert not _batch_touches([{"datoms": "garbage"}], ("msg:",))
+    assert not _batch_touches([{"datoms": [{"a": 42}]}], ("msg:",))
+    assert not _batch_touches([], ("msg:",))
+
+
+def test_event_run_ignores_sync_echo(tmp_path, open_bus):
+    """Feedback-loop prevention (klanker#184): on_op emits store.changed
+    with source=sync — the runtime's own tick wake must ignore it or every
+    ingested batch would re-trigger a drain cycle. Foreign store.changed
+    events (no sync source) still wake the tick."""
+    import threading
+    import time
+
+    from agents_relay import events as relay_events
+
+    from klanker.wssync import SyncRuntime
+
+    rt = SyncRuntime()
+    rt._ev_sub = relay_events.subscribe(tag="wssync-test")
+    t = threading.Thread(target=rt._event_run, daemon=True)
+    t.start()
+    try:
+        relay_events.emit_event(
+            "store.changed", {"source": "sync", "applied": 3},
+            workspace="w1")
+        # negative assertion: give the consumer ample time to misbehave
+        deadline = time.time() + 0.8
+        while time.time() < deadline and not rt._dirty.is_set():
+            time.sleep(0.02)
+        assert not rt._dirty.is_set(), \
+            "sync echo woke the tick — echo/drain feedback loop"
+        relay_events.emit_event(
+            "store.changed", {"action": "append"}, workspace="w1")
+        deadline = time.time() + 2.0
+        while time.time() < deadline and not rt._dirty.is_set():
+            time.sleep(0.02)
+        assert rt._dirty.is_set(), \
+            "foreign store.changed no longer wakes the tick"
+    finally:
+        rt.stop()
+
+
+@_POLICY
+def test_spoke_ws_frames_emit_workspace_changed(tmp_path, monkeypatch, open_bus):
+    """ws:announce/ws:revoke applied on the spoke must hit the local SSE
+    bus — a newly shared workspace appears without Ctrl+R (klanker#184)."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_relay import events as relay_events
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    rt = SyncRuntime()
+
+    class FakeClient:
+        hub_id = "hub1"
+        device_id = "dev-b"
+
+        def __init__(self):
+            self.sent = []
+            self.on_ws = None
+            self.on_op = None
+            self.on_ack = None
+            self.on_hello = None
+
+        def send(self, kind, payload):
+            self.sent.append((kind, payload))
+
+    client = FakeClient()
+    rt.attach_client(client, [])
+    sub = relay_events.subscribe()
+    try:
+        client.on_ws("ws:announce", {
+            "ws": "w1", "label": "shared-ws", "owner": "dev-a",
+            "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+        bus = _drain_bus(sub)
+        announce = [e for e in bus if e["kind"] == "workspace.changed"]
+        assert announce, "ws:announce applied without workspace.changed"
+        assert announce[0]["workspace"] == "w1"
+        assert announce[0]["payload"]["action"] == "announce"
+        assert announce[0]["payload"]["source"] == "sync"
+        for w in rt._client_workers.get("hub1", []):
+            w.close()
+        client.on_ws("ws:revoke", {"ws": "w1", "seq": 2})
+        bus = _drain_bus(sub)
+        revoke = [e for e in bus if e["kind"] == "workspace.changed"]
+        assert revoke, "ws:revoke applied without workspace.changed"
+        assert revoke[0]["workspace"] == "w1"
+        assert revoke[0]["payload"]["action"] == "revoke"
+        assert revoke[0]["payload"]["source"] == "sync"
+    finally:
+        relay_events.unsubscribe(sub)

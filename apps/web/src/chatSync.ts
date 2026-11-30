@@ -1,15 +1,144 @@
-import type { ChatMessage, KlankerInstance, SessionEvent } from "./types/klanker";
 import { api } from "./services/api";
+import type { ChatActor, ChatMessage, ChatMessageReaction, KlankerInstance, SessionEvent } from "./types/klanker";
+
+function actorFrom(metadata: Record<string, unknown> | undefined): ChatActor | undefined {
+  const raw = metadata?.actor;
+  if (!raw || typeof raw !== "object") return undefined;
+  const row = raw as Record<string, unknown>;
+  const id = String(row.subject ?? row.id ?? "").trim();
+  if (!id) return undefined;
+  const displayName = String(row.display_name ?? row.displayName ?? "").trim();
+  const username = String(row.username ?? "").trim();
+  return {
+    kind: String(row.kind ?? "").trim() || undefined,
+    id,
+    displayName: displayName || undefined,
+    username: username || undefined,
+  };
+}
+
+function actorLabel(actor: ChatActor | undefined): string {
+  return actor?.displayName || actor?.username || actor?.id || "anonymous";
+}
+
+function emojiFrom(metadata: Record<string, unknown> | undefined): string {
+  const raw = metadata?.emoji;
+  if (!raw || typeof raw !== "object") return "";
+  const row = raw as Record<string, unknown>;
+  return String(row.unicode ?? row.name ?? row.id ?? "").trim();
+}
+
+function targetKeys(metadata: Record<string, unknown> | undefined): string[] {
+  const raw = metadata?.target;
+  if (!raw || typeof raw !== "object") return [];
+  const row = raw as Record<string, unknown>;
+  const conversation = String(metadata?.conversation ?? "").trim();
+  const platformMessageId = String(row.platform_message_id ?? "").trim();
+  const eventId = String(row.event_id ?? "").trim();
+  const keys: string[] = [];
+  if (platformMessageId) keys.push(`${conversation}\u0000${platformMessageId}`);
+  if (eventId) keys.push(`event\u0000${eventId}`);
+  return keys;
+}
+
+function foldReaction(message: ChatMessage, metadata: Record<string, unknown>): void {
+  const emoji = emojiFrom(metadata);
+  const action = String(metadata.action ?? "").trim().toLowerCase();
+  if (!emoji && action !== "remove_all") return;
+  const actor = actorFrom(metadata);
+  const actorKey = actorLabel(actor);
+  const rows: ChatMessageReaction[] = message.reactions ? [...message.reactions] : [];
+
+  if (action === "remove_all") {
+    message.reactions = [];
+    return;
+  }
+  const index = rows.findIndex((row) => row.emoji === emoji);
+  if (action === "remove_emoji") {
+    if (index >= 0) rows.splice(index, 1);
+  } else if (action === "count") {
+    const count = Number(metadata.count ?? 0);
+    if (index >= 0) rows[index] = { emoji, count: Number.isFinite(count) ? count : 0, actors: [] };
+    else rows.push({ emoji, count: Number.isFinite(count) ? count : 0, actors: [] });
+  } else if (action === "add") {
+    if (index < 0) rows.push({ emoji, actors: [actorKey] });
+    else {
+      const actors = rows[index].actors || [];
+      const count = rows[index].count;
+      rows[index] = {
+        emoji,
+        actors: actors.includes(actorKey) ? actors : [...actors, actorKey],
+        count: typeof count === "number" ? count + 1 : undefined,
+      };
+    }
+  } else if (action === "remove") {
+    if (index >= 0) {
+      const actors = (rows[index].actors || []).filter((key) => key !== actorKey);
+      const count = rows[index].count;
+      const nextCount = typeof count === "number" ? Math.max(0, count - 1) : undefined;
+      if (actors.length || typeof nextCount === "number" && nextCount > 0) {
+        rows[index] = { emoji, actors, count: nextCount };
+      } else {
+        rows.splice(index, 1);
+      }
+    }
+  }
+  message.reactions = rows;
+}
 
 export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
-  return events
-    .filter((e) => e?.type === "message" && e?.metadata?.content)
-    .map((e) => ({
-      id: crypto.randomUUID(),
-      role: e.metadata?.role === "user" ? "user" : "klanker",
-      content: String(e.metadata?.content ?? ""),
-      timestamp: e.ts || new Date().toISOString(),
-    }));
+  const messages: ChatMessage[] = [];
+  const targetIndex = new Map<string, number>();
+  for (const event of events || []) {
+    const metadata = (event.metadata && typeof event.metadata === "object")
+      ? event.metadata as Record<string, unknown>
+      : undefined;
+    const type = String(event.type ?? "").trim();
+    if (type === "message" && metadata?.content) {
+      const eventId = String((event as Record<string, unknown>).event_id ?? metadata.event_id ?? "").trim();
+      const actor = actorFrom(metadata);
+      const conversation = String(metadata.conversation ?? "").trim();
+      const platform = metadata.platform && typeof metadata.platform === "object"
+        ? metadata.platform as Record<string, unknown>
+        : undefined;
+      const platformMessageId = String(platform?.message_id ?? "").trim();
+      const message: ChatMessage = {
+        id: eventId || crypto.randomUUID(),
+        role: metadata.role === "user" ? "user" : "klanker",
+        content: String(metadata.content ?? ""),
+        timestamp: event.ts || new Date().toISOString(),
+        eventId: eventId || undefined,
+        conversation: conversation || undefined,
+        actor,
+        reactions: [],
+      };
+      if (platformMessageId) {
+        targetIndex.set(`${conversation}\u0000${platformMessageId}`, messages.length);
+      }
+      if (eventId) targetIndex.set(`event\u0000${eventId}`, messages.length);
+      messages.push(message);
+      continue;
+    }
+    if (type === "chat_reaction") {
+      for (const key of targetKeys(metadata)) {
+        const index = targetIndex.get(key);
+        if (index === undefined) continue;
+        foldReaction(messages[index], metadata || {});
+      }
+    }
+  }
+  return messages;
+}
+
+/** Stable merge identity. Event ids win; otherwise actor identity keeps two
+ *  humans who send the same text from colliding in multi-user rooms. */
+export function messageKey(message: ChatMessage): string {
+  return [
+    message.eventId || "",
+    message.role,
+    message.actor?.id || message.actor?.displayName || message.actor?.username || "",
+    message.content,
+  ].join("\u0000");
 }
 
 /**
@@ -23,13 +152,13 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
 export function mergeMessages(local: ChatMessage[], server: ChatMessage[]): ChatMessage[] {
   if (!server.length) return local;
   const lastTs = server[server.length - 1].timestamp;
-  const seen = new Set(server.map((m) => `${m.role}\n${m.content}`));
+  const seen = new Set(server.map(messageKey));
   const lastUserTs = server.reduce((acc, m) => (m.role === "user" ? m.timestamp : acc), "");
   const serverReplied = !lastUserTs || server.some((m) => m.role === "klanker" && m.timestamp >= lastUserTs);
   const extra = local.filter((m) => {
     if (!m.content) return false;
     if (m.timestamp > lastTs) return true;
-    if (seen.has(`${m.role}\n${m.content}`)) return false;
+    if (seen.has(messageKey(m))) return false;
     return m.role === "klanker" && (m.error || m.content.startsWith("Error") || m.content.startsWith("Turn failed:")) && !serverReplied;
   });
   return [...server, ...extra];

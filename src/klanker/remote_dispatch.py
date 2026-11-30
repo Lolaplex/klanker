@@ -32,6 +32,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .outbound import outbound_headers
+
 log = logging.getLogger(__name__)
 
 _MAX_HOPS = 2
@@ -325,6 +327,7 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
             "Authorization": f"Bearer {token}",
             "X-Device-Id": str(row.get("device_id") or ""),
             "X-Klanker-Hop": str(hop),
+            **outbound_headers(),
         },
         method=method)
     resp = None
@@ -446,7 +449,8 @@ def _hub_lease_call(action: str, ws: str, session: str, **extra) -> dict:
                              "session": session, **extra}).encode(),
             headers={"Content-Type": "application/json",
                      "Authorization": f"Bearer {token}",
-                     "X-Device-Id": str(row.get("device_id") or "")},
+                     "X-Device-Id": str(row.get("device_id") or ""),
+                     **outbound_headers()},
             method="POST")
         try:
             return json.loads(
@@ -602,13 +606,30 @@ def turn_lease_release(body: dict, ctx: dict) -> None:
     session = str(body.get("session") or "").strip()
     ws_id = str(body.get("workspace") or "").strip()
     _release(ws_id, session)
+    _notify_sync(ws_id)
 
 
 def run_done_release(run_id: str, entry: dict) -> None:
     """web.run_done_hook: async run finished -> drop its lease."""
     meta = entry.get("meta") or {}
-    _release(str(meta.get("workspace") or ""),
-             str(meta.get("session") or ""))
+    ws_id = str(meta.get("workspace") or "")
+    _release(ws_id, str(meta.get("session") or ""))
+    _notify_sync(ws_id)
+
+
+def _notify_sync(ws_id: str = "") -> None:
+    """A turn just finished — its trace messages sit unprojected until
+    the next 60s tick otherwise. Kick the running SyncRuntime so
+    project_traces() + drain() land inside the debounce window
+    (klanker#184); never break lease release on a sync failure."""
+    try:
+        from .wssync import _runtime
+
+        rt = _runtime()
+        if rt is not None and ws_id:
+            rt.notify(ws_id)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _release(ws_id: str, session: str) -> None:

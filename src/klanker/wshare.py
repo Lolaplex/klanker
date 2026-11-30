@@ -132,6 +132,8 @@ def _post_ws_announce(row: dict, device_id: str, token: str,
     """
     import urllib.request
 
+    from .outbound import outbound_headers
+
     envelope = {"v": 1, "ch": device_id, "kind": "ws:announce",
                 "id": "", "ts": time.time(), "payload": payload}
     req = urllib.request.Request(
@@ -139,7 +141,8 @@ def _post_ws_announce(row: dict, device_id: str, token: str,
         data=json.dumps({"ch": device_id, "msgs": [envelope]}).encode(),
         headers={"Content-Type": "application/json",
                  "Authorization": f"Bearer {token}",
-                 "X-Device-Id": device_id},
+                 "X-Device-Id": device_id,
+                 **outbound_headers()},
         method="POST")
     resp = None
     try:
@@ -175,6 +178,8 @@ def cmd_ws_invite(args) -> int:
     import urllib.request
 
     from agents_workspace import Host
+
+    from .outbound import outbound_headers
 
     want_json = bool(getattr(args, "json", False))
     if not want_json and not sys.stdout.isatty():
@@ -262,7 +267,8 @@ def cmd_ws_invite(args) -> int:
         url, data=json.dumps({"ws": ws_id}).encode(),
         headers={"Content-Type": "application/json",
                  "Authorization": f"Bearer {token}",
-                 "X-Device-Id": own},
+                 "X-Device-Id": own,
+                 **outbound_headers()},
         method="POST")
     try:
         res = json.loads(urllib.request.urlopen(req, timeout=15).read())
@@ -362,6 +368,8 @@ def _join_via_live_serve(hub_url: str, credential: str,
     import urllib.error
     import urllib.request
 
+    from .outbound import outbound_headers
+
     try:
         from agents_workspace import resolve_relay_token
 
@@ -378,7 +386,8 @@ def _join_via_live_serve(hub_url: str, credential: str,
         data=json.dumps({"url": hub_url, "code": credential,
                          "label": label}).encode(),
         headers={"Content-Type": "application/json",
-                 "Authorization": f"Bearer {token}"},
+                 "Authorization": f"Bearer {token}",
+                 **outbound_headers()},
         method="POST")
     resp = None
     try:
