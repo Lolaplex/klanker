@@ -13,8 +13,9 @@ import type { BlockHandle } from "./Klanker.tsx";
  * One persona in a 1:1 box.
  *
  * The base is a polygon, a still image, or a sprite sheet. Eyes sit on a
- * polygon only. Asleep and happy close those eyes. The mood mark sits
- * on the upper right and may leave the box. The body box stays 1:1.
+ * polygon only. Asleep uses a flat arc. Happy uses an upward arc. A
+ * squeezed shut turns the left eye into `>` and the right eye into `<`.
+ * A picture keeps that pose as a mark above the body. The body box stays 1:1.
  *
  * A hop, a bob, or a shake moves the mark with the body. The mark does not
  * take the squash. Each mark plays its own loop. A sprite sheet can set
@@ -62,6 +63,7 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
   const visual = visualFor(state, quiet ?? (state === "idle" && asleep));
   const mark = markOverride ?? visual.mark;
   const draw = drawnRenderer(manifest);
+  const eyesCarry = draw === "blocks" && mark === "closed";
   const body = resolveBody(look, manifest);
   const text = label || activityLabel(state);
   const ink = `hsl(${look.hue} 12% 92%)`;
@@ -117,7 +119,7 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
       data-n={draw === "blocks" ? body.n : undefined}
       data-round={draw === "blocks" ? body.round : undefined}
       data-motion={!moves ? "off" : animate ? motion : "still"}
-      {...(mark !== "none" ? { "data-overlay": mark } : {})}
+      {...(!eyesCarry && mark !== "none" ? { "data-overlay": mark } : {})}
       className="relative inline-block shrink-0 overflow-visible"
       style={{ width: size, height: size, color: ink, overflow: "visible" }}
     >

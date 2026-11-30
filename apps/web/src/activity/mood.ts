@@ -56,7 +56,7 @@ export function visualFor(state: ActivityState, quiet = false): ActivityVisual {
     case "thinking":
       return { mood: "thinking", mark: "dots", action: null };
     case "tool-running":
-      return { mood: "working", mark: "none", action: null };
+      return { mood: "working", mark: "closed", action: null };
     case "streaming":
       return { mood: "listening", mark: "none", action: null };
     case "waiting-for-user":

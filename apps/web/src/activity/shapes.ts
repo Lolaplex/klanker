@@ -9,11 +9,12 @@ export interface EyeSpot {
   r: number;
 }
 
-export type EyeStyle = "oval" | "shut" | "smile";
+export type EyeStyle = "oval" | "shut" | "smile" | "pinch";
 
 export interface PlacedEye {
   d: string;
   style: EyeStyle;
+  width: number;
 }
 
 function ellipsePath(cx: number, cy: number, rx: number, ry: number): string {
@@ -30,18 +31,32 @@ function arcPath(cx: number, cy: number, rx: number, up: boolean): string {
   return `M${f(cx - rx)} ${f(cy)}Q${f(cx)} ${f(cy + lift)} ${f(cx + rx)} ${f(cy)}`;
 }
 
-function eyeStyle(mood: Mood, open: number): EyeStyle {
+/** A thick chevron. The left eye points right (`>`). The right eye points left (`<`). */
+function chevronPath(cx: number, cy: number, rx: number, ry: number, pointRight: boolean): string {
+  if (pointRight) {
+    return `M${f(cx - rx)} ${f(cy - ry)}L${f(cx + rx)} ${f(cy)}L${f(cx - rx)} ${f(cy + ry)}`;
+  }
+  return `M${f(cx + rx)} ${f(cy - ry)}L${f(cx - rx)} ${f(cy)}L${f(cx + rx)} ${f(cy + ry)}`;
+}
+
+function eyeStyle(mood: Mood, open: number, pinch: boolean): EyeStyle {
+  if (pinch) return "pinch";
   if (mood === "happy") return "smile";
   if (mood === "sleeping" || mood === "offline" || open <= 0.22) return "shut";
   return "oval";
 }
 
-/** Small dark vertical ovals. Asleep and happy close them into arcs. */
+/**
+ * Small dark vertical ovals. Asleep closes them into a flat arc.
+ * Happy closes them into an upward arc. A squeezed shut replaces each eye
+ * with a chevron.
+ */
 export function placedEyes(
   spots: readonly EyeSpot[],
   pose: Pick<Pose, "l" | "r" | "gx" | "gy" | "size">,
   eyeScale: number,
   mood: Mood,
+  pinch = false,
 ): [PlacedEye, PlacedEye] {
   return spots.map((spot, index) => {
     const open = index === 0 ? pose.l : pose.r;
@@ -50,13 +65,20 @@ export function placedEyes(
     const ey = spot.y + pose.gy * LOOK * 0.8;
     if (sign * pose.gx > 0) ex += -pose.gx * LOOK * 0.15 * sign;
     const scale = spot.r * pose.size * eyeScale;
-    const style = eyeStyle(mood, open);
+    const style = eyeStyle(mood, open, pinch);
+    if (style === "pinch") {
+      return {
+        d: chevronPath(ex, ey, scale * 0.95, scale * 0.72, spot.x < 0),
+        style,
+        width: scale * 0.46,
+      };
+    }
     if (style === "oval") {
       const ry = scale * Math.max(open, 0.35);
       const rx = scale * 0.38;
-      return { d: ellipsePath(ex, ey, rx, ry), style };
+      return { d: ellipsePath(ex, ey, rx, ry), style, width: 0 };
     }
-    return { d: arcPath(ex, ey, scale * 0.72, style === "smile"), style };
+    return { d: arcPath(ex, ey, scale * 0.72, style === "smile"), style, width: EYE_STROKE };
   }) as [PlacedEye, PlacedEye];
 }
 

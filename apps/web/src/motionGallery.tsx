@@ -104,10 +104,7 @@ const SQUARE: BlockLook = face(11, 132, BODY_PRESETS.square);
 export function MotionGallery() {
   return (
     <div className="min-h-screen bg-black text-ink-primary p-6 font-sans">
-      <h1 className="text-sm mb-2">Motion</h1>
-      <p className="text-[11px] text-ink-secondary mb-4">Each row is one base. Each column is one state.</p>
-      <p className="text-[11px] text-ink-secondary mb-2">The body sits on the line. The mark sits above it.</p>
-      <p className="text-[11px] text-ink-secondary mb-2">The mark follows the hop and the shake. It keeps its own shape.</p>
+      <h1 className="text-sm mb-4">Motion</h1>
       <div className="mb-8 flex items-end gap-10 pt-8">
         <PersonaAvatar state="done" look={SQUARE} size={96} animate />
         <PersonaAvatar state="error" look={SQUARE} size={96} animate />
@@ -149,7 +146,7 @@ export function MotionGallery() {
           ))}
         </div>
       </div>
-      <p className="text-[11px] text-ink-secondary mb-3">Sizes for one polygon and for the image.</p>
+      <p className="text-[11px] text-ink-secondary mb-3">Sizes</p>
       <div className="flex items-end gap-4 mb-3">
         {[14, 16, 28, 48, 96].map((size) => (
           <PersonaAvatar key={`poly-${size}`} state="error" look={SQUARE} size={size} animate={false} />
@@ -167,7 +164,7 @@ export function MotionGallery() {
           />
         ))}
       </div>
-      <p className="text-[11px] text-ink-secondary mb-3">Each mark plays its own motion.</p>
+      <p className="text-[11px] text-ink-secondary mb-3">Marks</p>
       <div className="flex flex-wrap gap-4 mb-8">
         {MARK_CATALOG.filter((mark) => mark !== "none").map((mark) => (
           <div key={mark} className="flex flex-col items-center gap-1 text-[10px] text-ink-secondary">

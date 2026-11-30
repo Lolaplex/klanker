@@ -37,7 +37,9 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
   const eyeScale = (size <= 14 ? 1.45 : size <= 20 ? 1.25 : 1) * eye;
   const still = BlockEngine.still(mood);
   const drawn = drawBody(body);
-  const eyes = placedEyes(drawn.eyes, still, eyeScale, mood);
+  const pinch = mark === "closed";
+  const shown = pinch ? "none" : mark;
+  const eyes = placedEyes(drawn.eyes, still, eyeScale, mood, pinch);
 
   useImperativeHandle(
     ref,
@@ -64,7 +66,7 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
       poseGroup.setAttribute("transform", poseTransform(pose));
       carry?.setAttribute("transform", poseCarry(pose));
       fade.setAttribute("opacity", pose.alpha.toFixed(3));
-      const next = placedEyes(drawBody(body).eyes, pose, eyeScale, mood);
+      const next = placedEyes(drawBody(body).eyes, pose, eyeScale, mood, pinch);
       svg.querySelectorAll("[data-eye]").forEach((node, index) => {
         const spot = next[index];
         if (!spot) return;
@@ -72,6 +74,7 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
         node.setAttribute("data-eye-style", spot.style);
         node.setAttribute("fill", spot.style === "oval" ? EYE_INK : "none");
         node.setAttribute("stroke", spot.style === "oval" ? "none" : EYE_INK);
+        node.setAttribute("stroke-width", spot.width.toFixed(4));
       });
     };
     if (!animate || prefersReducedMotion()) {
@@ -79,7 +82,7 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
       return;
     }
     return subscribe((now) => paint(now));
-  }, [animate, body, eyeScale, mark, mood]);
+  }, [animate, body, eyeScale, mark, mood, pinch]);
 
   return (
     <svg
@@ -105,16 +108,17 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
                 key={index}
                 data-eye={index === 0 ? "l" : "r"}
                 data-eye-style={spot.style}
-                d={spot.d}
-                fill={spot.style === "oval" ? EYE_INK : "none"}
-                stroke={spot.style === "oval" ? "none" : EYE_INK}
-                strokeWidth={EYE_STROKE}
-                strokeLinecap="round"
-              />
+              d={spot.d}
+              fill={spot.style === "oval" ? EYE_INK : "none"}
+              stroke={spot.style === "oval" ? "none" : EYE_INK}
+              strokeWidth={spot.width || EYE_STROKE}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
             ))}
           </g>
         </g>
-        {mark !== "none" ? (
+        {shown !== "none" ? (
           <g ref={carryRef} data-mark-carry="true" transform={poseCarry(still)}>
             <g
               data-layer="marks"
@@ -123,7 +127,7 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
               data-mark-size={place.s.toFixed(3)}
               transform={markGroupTransform(place)}
             >
-              <MarkGlyph mark={mark} animate={animate && !prefersReducedMotion()} />
+              <MarkGlyph mark={shown} animate={animate && !prefersReducedMotion()} />
             </g>
           </g>
         ) : null}

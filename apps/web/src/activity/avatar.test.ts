@@ -46,8 +46,13 @@ describe("block avatar", () => {
       assert.ok(html.includes(`data-mood="${visual.mood}"`), state);
       assert.ok(html.includes(`aria-label="${activityLabel(state)}"`), state);
       assert.ok(html.includes('data-block="true"'), state);
-      if (visual.mark === "none") assert.equal(html.includes("data-overlay"), false, state);
-      else assert.ok(html.includes(`data-overlay="${visual.mark}"`), state);
+      if (visual.mark === "none" || visual.mark === "closed") {
+        assert.equal(html.includes("data-overlay"), false, state);
+        if (visual.mark === "closed") {
+          assert.ok(html.includes('data-eye-style="pinch"'), state);
+          assert.equal(html.includes('data-layer="marks"'), false, state);
+        }
+      } else assert.ok(html.includes(`data-overlay="${visual.mark}"`), state);
     }
   });
 
@@ -283,9 +288,9 @@ describe("block avatar", () => {
       }
     }
     const anger = markPaths("anger");
-    assert.equal((anger.match(/Z/g) ?? []).length, 4);
+    assert.equal((anger.match(/Q/g) ?? []).length, 4);
+    assert.equal(anger.includes("Z"), false);
     assert.equal(anger.includes("M12 3 L14.2"), false);
-    assert.equal(anger.includes("L21 12"), false);
     const vein = markup("error");
     const bodyPose = /data-body-pose="true" transform="([^"]+)"/.exec(vein)?.[1] ?? "";
     const carry = /data-mark-carry="true" transform="([^"]+)"/.exec(vein)?.[1] ?? "";
@@ -316,7 +321,30 @@ describe("block avatar", () => {
     assert.equal(visualFor("done").mark, "sparkle");
     assert.equal(visualFor("error").mark, "anger");
     assert.equal(visualFor("incompatible").mark, "sweat");
-    assert.equal(visualFor("tool-running").mark, "none");
+    assert.equal(visualFor("tool-running").mark, "closed");
+    const squeezed = markup("tool-running");
+    const left = /data-eye="l"[^>]*d="([^"]+)"/.exec(squeezed)?.[1] ?? "";
+    const right = /data-eye="r"[^>]*d="([^"]+)"/.exec(squeezed)?.[1] ?? "";
+    const points = (d: string) => [...d.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map((hit) => [Number(hit[1]), Number(hit[2])] as const);
+    const leftPts = points(left);
+    const rightPts = points(right);
+    assert.equal(leftPts.length, 3);
+    assert.equal(rightPts.length, 3);
+    assert.ok(leftPts[1][0] > leftPts[0][0] && leftPts[1][0] > leftPts[2][0]);
+    assert.ok(rightPts[1][0] < rightPts[0][0] && rightPts[1][0] < rightPts[2][0]);
+    assert.ok(squeezed.includes('data-eye-style="pinch"'));
+    assert.equal(squeezed.includes('data-layer="marks"'), false);
+    const picture = renderToStaticMarkup(
+      React.createElement(PersonaAvatar, {
+        state: "tool-running",
+        look: LOOK,
+        animate: false,
+        manifest: { type: "persona-animation/v1", renderer: "image", image: { src: "data:image/png;base64,aa" } },
+      }),
+    );
+    assert.ok(picture.includes('data-overlay="closed"'));
+    assert.ok(picture.includes('data-layer="marks"'));
+    assert.equal(picture.includes("data-eye"), false);
     assert.equal(visualFor("streaming").mark, "none");
   });
 
