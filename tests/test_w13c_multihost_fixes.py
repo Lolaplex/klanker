@@ -83,7 +83,7 @@ def test_spoke_hosts_hub_and_peers_despite_workspace_404(host, monkeypatch):
     def fake_http(url, **_kw):
         if url.endswith("/v1/hub/peers"):
             return 200, {"peers": [
-                {"device_id": "dev-me", "host_id": host.host_id(), "label": "FelixPC", "role": "host", "online": True},
+                {"device_id": "dev-me", "host_id": host.host_id(), "label": "devbox", "role": "host", "online": True},
                 {"device_id": "dev-other", "label": "OtherPC", "role": "host", "online": True},
                 {"device_id": "guest", "label": "Guest", "role": "ws_member", "online": True},
             ]}
@@ -152,7 +152,7 @@ def test_ws_invite_proxy_announces_then_mints_through_hub(host, monkeypatch):
         assert kw["method"] == "POST"
         assert kw["token"] == "tok"
         assert kw["device_id"] == "dev-me"
-        return 200, {"ok": True, "pair_url": "https://klanker.lolax.dev/#kind=ws&ws=w1&pair=CODE"}
+        return 200, {"ok": True, "pair_url": "https://klanker.example.com/#kind=ws&ws=w1&pair=CODE"}
 
     monkeypatch.setattr(mgmt, "_http_json", fake_http)
     out = mgmt.ws_invite_proxy("w1", ttl_sec=60)
@@ -187,11 +187,11 @@ def test_hub_connect_passes_spoke_and_hub_labels(host, monkeypatch):
 
     monkeypatch.setattr(cc, "connect_hub", fake_connect)
     out = mgmt.hub_connect({
-        "url": "https://hub/#pair=ABCD-1234", "label": "FelixPC",
+        "url": "https://hub/#pair=ABCD-1234", "label": "devbox",
         "hub_label": "klanker-vps"})
     assert out["ok"] is True
     assert seen == {"url": "https://hub", "cred": "ABCD-1234",
-                    "label": "FelixPC", "hub_label": "klanker-vps"}
+                    "label": "devbox", "hub_label": "klanker-vps"}
 
 
 class _InviteHandler:

@@ -30,6 +30,6 @@ both fail it.
 - Relay handoffs (`/inbox/<task>/handoff` + `?wake=1`) are the
   already-built coordination primitive — this slot is the leader logic
   that decides when to hand off, not new plumbing.
-- Session fork (Felix's recent work) is a candidate substrate.
+- Session fork (recent work) is a candidate substrate.
 - Trace shape matters for the oracle: parent/child linkage must be
   recorded, not implied.

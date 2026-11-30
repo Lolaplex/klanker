@@ -147,7 +147,7 @@ describe("NewKlankerModal redeem side", () => {
   });
 
   it("deviceConnectLabel prefers the typed device name, falls back to peer hostname, never empty-ip", () => {
-    assert.equal(deviceConnectLabel("felix-laptop", "peerhost"), "felix-laptop");
+    assert.equal(deviceConnectLabel("dev-laptop", "peerhost"), "dev-laptop");
     assert.equal(deviceConnectLabel("  ", "peerhost"), "peerhost");
     assert.equal(deviceConnectLabel("", null), "");
   });
@@ -280,19 +280,19 @@ describe("api.setHostLabel wire contract", () => {
     (globalThis as { fetch: unknown }).fetch = async (input: unknown, init?: RequestInit) => {
       const url = typeof input === "string" ? input : (input as { url: string }).url;
       calls.push({ url, init });
-      return new Response(JSON.stringify({ ok: true, host_id: "host_1", host_label: "felix-pc" }), {
+      return new Response(JSON.stringify({ ok: true, host_id: "host_1", host_label: "dev-pc" }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
     };
     try {
-      const res = await api.setHostLabel("felix-pc");
-      assert.equal(res.host_label, "felix-pc");
+      const res = await api.setHostLabel("dev-pc");
+      assert.equal(res.host_label, "dev-pc");
       assert.equal(calls.length, 1);
       assert.equal(calls[0].url, "/v1/host");
       assert.equal(calls[0].init?.method, "PATCH");
       const body = JSON.parse(String(calls[0].init?.body || "{}"));
-      assert.equal(body.label, "felix-pc");
+      assert.equal(body.label, "dev-pc");
       assert.ok(!("host_label" in body), "must not send deprecated/rejected host_label field");
     } finally {
       (globalThis as { fetch: unknown }).fetch = orig;

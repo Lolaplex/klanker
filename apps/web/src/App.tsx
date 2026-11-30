@@ -44,6 +44,7 @@ import {
   providerScope,
   runHostSwitch,
 } from "./hostPicker";
+import { applySyncReactivity } from "./syncReactivity";
 import { filterVisibleProviders, localProviderEnvActive, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
 import { Kicker, runResumableTurn } from "./turnStream";
@@ -515,11 +516,12 @@ export function App() {
     status: herdStatus,
     onHealth: setSseHealthy,
     onEvent: (ev) => {
-      if (ev.kind === "workspace.changed") {
-        invalidateSWRDomain("workspaces");
-        invalidateSWRDomain("personas");
-        invalidateSWRDomain("sessions");
-        tree.refreshWorkspaces();
+      if (ev.kind === "workspace.changed" || ev.kind === "session.changed" || ev.kind === "store.changed") {
+        // Sync reactivity (klanker#184): a store.changed echoes synced
+        // datoms (messages/sessions/personas) landing in the local store —
+        // stale the cache lanes and re-pull session rows instead of
+        // waiting for Ctrl+R.
+        applySyncReactivity(ev, tree);
       } else if (ev.kind === "provider.changed") {
         invalidateSWRDomain("providers");
         // Manifest/secret edits on any host — provider rows + badges
@@ -534,17 +536,10 @@ export function App() {
         invalidateSWRDomain("personas");
         invalidateSWRDomain("sessions");
         tree.refreshPersonas(ev.workspace || undefined);
-      } else if (ev.kind === "session.changed") {
-        invalidateSWRDomain("sessions");
-        tree.refreshSessions(
-          ev.workspace || undefined,
-          typeof ev.payload?.persona === "string" ? ev.payload.persona : undefined
-        );
       } else if (ev.kind === "remote.changed") {
         void inst.refreshInstances();
       } else if (ev.kind === "approval.changed") {
         approvals.refresh();
-      } else if (ev.kind === "store.changed") {
       } else {
         // Host/presence surface: device.* badges, member joins, lease locks,
         // session:host rebinds (klanker#152).

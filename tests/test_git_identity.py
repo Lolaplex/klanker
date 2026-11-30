@@ -57,7 +57,7 @@ class TestGitIdentity(unittest.TestCase):
     def test_token_configures_askpass_without_plaintext_credentials(self):
         mock_response = MagicMock()
         mock_response.status = 200
-        mock_response.read.return_value = b'{"login": "felixk", "id": 12345}'
+        mock_response.read.return_value = b'{"login": "octouser", "id": 12345}'
         mock_response.__enter__.return_value = mock_response
 
         cred_file = self.home / ".git-credentials"
@@ -70,8 +70,8 @@ class TestGitIdentity(unittest.TestCase):
         with patch.dict(os.environ, self._clean_env(extra), clear=True):
             with patch("urllib.request.urlopen", return_value=mock_response):
                 res = setup_git_identity(target_home=self.home)
-                self.assertEqual(res["name"], "felixk")
-                self.assertEqual(res["email"], "12345+felixk@users.noreply.github.com")
+                self.assertEqual(res["name"], "octouser")
+                self.assertEqual(res["email"], "12345+octouser@users.noreply.github.com")
 
                 self.assertFalse(cred_file.exists())
                 askpass_file = Path(res["askpass"])

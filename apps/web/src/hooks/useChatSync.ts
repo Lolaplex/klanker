@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
-import { ChatBucket, DeskChat, TurnBusy, busyForChat, clipTitle, mapChat } from "../chatBuckets";
+import type { ChatBucket, DeskChat, TurnBusy } from "../chatBuckets";
+import { busyForChat, clipTitle, mapChat } from "../chatBuckets";
 import { eventsToMessages, mergeMessages } from "../chatSync";
-import { fetchSWR, peekSWR, subscribeSWR } from "../services/swrCache";
+import { fetchSWR, onSWRInvalidation, peekSWR, subscribeSWR } from "../services/swrCache";
 import { sessionEventsKey } from "../services/sessionCache";
 import { publishTurnEvent } from "../turnStream";
 
@@ -99,6 +100,17 @@ export function useChatSync(args: {
     const onVisible = () => {
       if (document.visibilityState === "visible") void run();
     };
+    // klanker#184: a sync `store.changed` (or a turn trailer) invalidates
+    // the sessions domain — revalidate the open chat now instead of waiting
+    // for the tail-ts poll, which never sees store-only sync writes at all.
+    // Invalidation events fire only on invalidations (never on cache writes),
+    // so this cannot feed back into itself; bursts collapse onto the shared
+    // in-flight revalidation promise inside fetchSWR.
+    const offInvalidation = onSWRInvalidation((iev) => {
+      if (iev.target === "domain:sessions" || iev.target === eventsKey) {
+        void run();
+      }
+    });
     // klanker#92: while a foreign turn runs on this relay, attach its SSE fan-out
     // and stream deltas into a transient bubble; the trailer drops it and the
     // trace reconcile converges to server truth. A 404 (old relay, or the run
@@ -201,6 +213,7 @@ export function useChatSync(args: {
     tickPoll();
     return () => {
       offCache();
+      offInvalidation();
       document.removeEventListener("visibilitychange", onVisible);
       window.clearTimeout(pollTimer);
       remoteActiveRef.current = false;
