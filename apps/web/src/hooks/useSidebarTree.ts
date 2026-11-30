@@ -57,7 +57,7 @@ export function useSidebarTree(args: {
   expandWs: (ws: string) => void;
   expandPersona: (ws: string, persona: string) => void;
   refreshWorkspaces: () => void;
-  refreshPersonas: (ws?: string) => void;
+  refreshPersonas: (ws?: string, opts?: { force?: boolean }) => void;
   refreshSessions: (ws?: string, persona?: string) => void;
   refreshHosts: (ws?: string) => void;
   wsHostsOf: (ws: string) => WorkspaceHosts | undefined;
@@ -383,14 +383,14 @@ export function useSidebarTree(args: {
       .catch(() => {});
   };
 
-  const refreshPersonas = (wsId?: string) => {
+  const refreshPersonas = (wsId?: string, opts?: { force?: boolean }) => {
     const inst = activeInstance;
     if (!inst || status?.state !== "running") return;
     const targets = wsId ? [{ id: wsId }] : workspacesRef.current;
     for (const w of targets) {
       const personasKey = swrKey(inst.id, w.id, "personas");
       subscribeCache<PersonaRow[]>(personasKey, (rows) => setTreePersonas((prev) => ({ ...prev, [w.id]: rows })));
-      void fetchSWR(personasKey, () => api.listPersonas(inst, w.id), { ttlMs: 30_000, persist: "session" })
+      void fetchSWR(personasKey, () => api.listPersonas(inst, w.id), { ttlMs: 30_000, persist: "session", force: opts?.force })
         .then((rows) => setTreePersonas((prev) => ({ ...prev, [w.id]: rows })))
         .catch(() => {});
       void api
