@@ -87,6 +87,17 @@ def _emit_local_event(kind: str, payload: dict | None = None, *,
         pass
 
 
+def _fp_parts(value) -> tuple[frozenset, str]:
+    """Normalize an announce/share fingerprint to (hosts, label).
+
+    Current shape is ``(frozenset(hosts), label)``; a bare frozenset
+    (legacy in-memory rows) reads as label "" so it re-fires once and
+    re-marks in the new shape (klanker#186)."""
+    if isinstance(value, tuple) and len(value) == 2:
+        return frozenset(value[0] or ()), str(value[1] or "")
+    return frozenset(value or ()), ""
+
+
 def _batch_touches(envelopes, prefixes: tuple[str, ...]) -> bool:
     """True when any datom attribute in the batch starts with one of the
     prefixes — defensive against malformed frames (on_op never raises)."""
@@ -435,11 +446,13 @@ class SyncRuntime:
         self._stop = threading.Event()
         self._dirty = threading.Event()  # notify() wakes the tick early
         self._client_workers: dict[str, list[WsSync]] = {}   # hub_id -> [WsSync]
-        # hub role: ws:announce delivery is fire-once per (device, ws,
-        # member-set). Frames to offline devices drop silently, so the
-        # announce re-fires on the device's next upstream contact —
-        # membership survives disconnects (klanker#145).
-        self._announce_sent: dict[tuple[str, str], frozenset] = {}
+        # hub role: ws:announce delivery is fire-once per (device, ws)
+        # fingerprinted on (member-set, label) — a rename must re-fire
+        # or peers keep the frozen old label forever (klanker#186).
+        # Frames to offline devices drop silently, so the announce
+        # re-fires on the device's next upstream contact — membership
+        # survives disconnects (klanker#145).
+        self._announce_sent: dict[tuple[str, str], tuple] = {}
         self._hub_workers: dict[tuple[str, str], WsSync] = {}  # (ws, dev) -> WsSync
         self._ws_lookup: dict[str, dict] = {}                # hub-side ws dirs
         self._books: dict[str, PeerBook] = {}                # ws_dir -> PeerBook
@@ -452,7 +465,7 @@ class SyncRuntime:
         self._clients: dict[str, object] = {}            # hub_id -> client
         self._dead_hubs: set[str] = set()                # revoked links — never re-attach
         self._last_errors: dict[str, str] = {}           # hub_id -> last wire error
-        self._share_state: dict[tuple, frozenset] = {}
+        self._share_state: dict[tuple, tuple] = {}
         # durable share bookkeeping (klanker#155):
         # _policy_seq    ws -> last minted announce/revoke seq (monotonic
         #                per sender — wall clock can step backwards)
@@ -504,14 +517,17 @@ class SyncRuntime:
         for row in data.get("announce_sent") or []:
             try:
                 dev, ws = row["key"]
-                self._announce_sent[(dev, ws)] = frozenset(
-                    row.get("hosts") or ())
+                self._announce_sent[(dev, ws)] = (
+                    frozenset(row.get("hosts") or ()),
+                    str(row.get("label") or ""))
             except (KeyError, TypeError):
                 continue
         for row in data.get("share_state") or []:
             try:
                 key = tuple(row["key"])
-                self._share_state[key] = frozenset(row.get("hosts") or ())
+                self._share_state[key] = (
+                    frozenset(row.get("hosts") or ()),
+                    str(row.get("label") or ""))
             except (KeyError, TypeError):
                 continue
         for row in data.get("pending_revokes") or []:
@@ -542,10 +558,12 @@ class SyncRuntime:
         with self._lock:
             data = {
                 "announce_sent": [
-                    {"key": list(k), "hosts": sorted(v)}
+                    {"key": list(k), "hosts": sorted(_fp_parts(v)[0]),
+                     "label": _fp_parts(v)[1]}
                     for k, v in self._announce_sent.items()],
                 "share_state": [
-                    {"key": list(k), "hosts": sorted(v)}
+                    {"key": list(k), "hosts": sorted(_fp_parts(v)[0]),
+                     "label": _fp_parts(v)[1]}
                     for k, v in self._share_state.items()],
                 "pending_revokes": sorted(
                     list(k) for k in self._pending_revokes),
@@ -737,6 +755,29 @@ class SyncRuntime:
             log.info("ws %s: provisioned from share announce", ws_id)
         else:
             ws = host.workspace(ws_id)
+            if hasattr(ws, "sync_policy"):
+                # Spoke-side adopt guard, mirroring the hub (klanker#186):
+                # a ws that never joined a share — local policy, no
+                # member set, no recorded owner — must never be silently
+                # adopted into an inbound share just because the id
+                # matches. The user merges explicitly (share/join flows).
+                _policy = str(getattr(ws, "sync_policy", "local")
+                              or "local")
+                _hosts = getattr(ws, "sync_hosts", None) or ()
+                _owner = str((getattr(ws, "execution", None) or {})
+                             .get("owner") or "")
+                if _policy == "local" or (not _hosts and not _owner):
+                    log.warning(
+                        "ws %s: announce from %s collides with a "
+                        "local-only workspace — silent adoption refused; "
+                        "rename it or join/share explicitly to merge",
+                        ws_id, sender)
+                    _emit_local_event(
+                        "workspace.changed",
+                        {"action": "collision", "source": "sync",
+                         "hub": sender},
+                        workspace=ws_id)
+                    return
         members = list(payload.get("sync_hosts") or [])
         try:
             host.update_workspace(
@@ -752,7 +793,7 @@ class SyncRuntime:
         self._policy_mark_seen(sender, ws_id, payload)
         with self._lock:
             self._share_state[("spoke", client.hub_id, ws_id)] = (
-                frozenset(members))
+                frozenset(members), str(payload.get("label") or ""))
         self._save_share_state()
         _emit_local_event(
             "workspace.changed",
@@ -915,13 +956,11 @@ class SyncRuntime:
 
     def _hub_announce_to(self, hub, device_id: str, ws_id: str,
                          entry: dict) -> bool:
-        """Fire-once-per-member-set announce + backfill drain."""
+        """Fire-once-per-(member-set, label) announce + backfill drain."""
         hosts = frozenset(entry.get("hosts") or ())
         if device_id not in hosts:
             return False
         key = (device_id, ws_id)
-        if self._announce_sent.get(key) == hosts:
-            return False
         label, owner = "", ""
         try:
             ws = self._ws_live(ws_id)
@@ -931,13 +970,16 @@ class SyncRuntime:
                             .get("owner") or "")
         except Exception:  # noqa: BLE001
             pass
+        fp = (hosts, label)
+        if _fp_parts(self._announce_sent.get(key)) == fp:
+            return False
         rc = hub.publish(device_id, "ws:announce", {
             "ws": ws_id, "label": label, "owner": owner,
             "sync_hosts": sorted(hosts),
             "seq": self._next_policy_seq(ws_id)})
         if rc is not None and rc < 0:
             return False  # offline: stays unmarked, connect handler retries
-        self._announce_sent[key] = hosts
+        self._announce_sent[key] = fp
         self._save_share_state()
         w = self._hub_worker(device_id, ws_id)
         if w is not None:
@@ -1006,8 +1048,13 @@ class SyncRuntime:
         if owner:
             members.add(owner)
         try:
-            host.update_workspace(
-                ws_id, sync_hosts=sorted(members), sync_policy="synced")
+            # label rides the same desired-state frame: a rename on the
+            # owner re-announces through the hub instead of freezing the
+            # old label on every peer (klanker#186). Empty/missing labels
+            # never wipe — update_workspace only applies a non-empty one.
+            ws = host.update_workspace(
+                ws_id, label=str(payload.get("label") or "") or None,
+                sync_hosts=sorted(members), sync_policy="synced")
         except (TypeError, ValueError) as exc:
             log.warning("ws %s: announce member write failed: %s",
                         ws_id, exc)
@@ -1018,7 +1065,10 @@ class SyncRuntime:
                 "dir": ws.dir, "hosts": new_hosts,
                 "label": str(getattr(ws, "label", "") or "")}
         self._policy_mark_seen(device_id, ws_id, payload)
-        for dev in sorted(members - old_members):
+        # every member re-evaluates — _hub_announce_to self-gates on the
+        # (member-set, label) fingerprint, so unchanged members stay
+        # silent while renames/member diffs fan out immediately
+        for dev in sorted(members):
             entry = {"hosts": new_hosts}
             self._hub_announce_to(hub, dev, ws_id, entry)
         for dev in sorted(old_members - members):
@@ -1233,9 +1283,14 @@ class SyncRuntime:
                 w.close()
             for ws_id, entry in fresh.items():
                 hosts = frozenset(entry.get("hosts") or ())
+                label = str(entry.get("label") or "")
                 key = ("spoke", hub_id, ws_id)
                 prev = self._share_state.get(key)
-                changed = key not in self._share_state or prev != hosts
+                # fingerprint = (member-set, label): a local rename must
+                # upstream a fresh announce or the hub/peers never see
+                # the new label (klanker#186)
+                changed = key not in self._share_state or \
+                    _fp_parts(prev) != (hosts, label)
                 if changed:
                     state_changed = True
                     try:
@@ -1253,7 +1308,7 @@ class SyncRuntime:
                         log.warning(
                             "ws %s: announce send failed: %s", ws_id, exc)
                         continue
-                    self._share_state[key] = hosts
+                    self._share_state[key] = (hosts, label)
                 if ws_id not in known:
                     peer = str(getattr(client, "hub_id", "") or "hub")
                     w = WsSync(
@@ -1303,15 +1358,19 @@ class SyncRuntime:
                 state_changed = True
                 continue
             new = set(f.get("hosts") or ())
-            if old == new:
+            new_label = str(f.get("label") or "")
+            # member-set AND label are desired state — a rename alone
+            # must re-publish the announce or spokes keep the frozen
+            # old label (klanker#186)
+            if old == new and str(entry.get("label") or "") == new_label:
                 continue
             state_changed = True
             with self._lock:
                 self._ws_lookup[ws_id] = {
                     "dir": f["dir"], "hosts": frozenset(new),
-                    "label": str(f.get("label") or "")}
+                    "label": new_label}
             payload = {"ws": ws_id,
-                       "label": str(f.get("label") or ""),
+                       "label": new_label,
                        "owner": str(self._ws_owner(ws_id) or ""),
                        "sync_hosts": sorted(new),
                        "seq": self._next_policy_seq(ws_id)}
@@ -1322,7 +1381,8 @@ class SyncRuntime:
                     # offline: stays unmarked — the next contact replays
                     # the announce via _ensure_announced (klanker#155)
                     continue
-                self._announce_sent[(dev, ws_id)] = frozenset(new)
+                self._announce_sent[(dev, ws_id)] = (
+                    frozenset(new), new_label)
                 if dev not in old:
                     w = self._hub_worker(dev, ws_id)
                     if w is not None:

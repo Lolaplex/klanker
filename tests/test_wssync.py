@@ -447,7 +447,8 @@ def test_reconcile_announce_to_offline_member_retries(
     frames = [p for p in hub.published
               if p[0] == "dev-b" and p[1] == "ws:announce"]
     assert frames and frames[-1][2]["sync_hosts"] == ["dev-a", "dev-b"]
-    assert rt._announce_sent[("dev-b", "w1")] == {"dev-a", "dev-b"}
+    # fingerprint shape: (member-set, label) — klanker#186
+    assert rt._announce_sent[("dev-b", "w1")][0] == {"dev-a", "dev-b"}
 
 
 @_POLICY
@@ -681,12 +682,16 @@ def test_share_state_survives_restart(tmp_path, monkeypatch):
     host = Host.from_env()
     host.dir.mkdir(parents=True, exist_ok=True)
     rt = SyncRuntime()
-    rt._announce_sent[("dev-a", "w1")] = frozenset({"dev-a", "dev-b"})
-    rt._share_state[("spoke", "hub1", "w1")] = frozenset({"dev-a"})
+    rt._announce_sent[("dev-a", "w1")] = (
+        frozenset({"dev-a", "dev-b"}), "online")
+    rt._share_state[("spoke", "hub1", "w1")] = (
+        frozenset({"dev-a"}), "online")
     rt._save_share_state()
     rt2 = SyncRuntime()
-    assert rt2._announce_sent[("dev-a", "w1")] == {"dev-a", "dev-b"}
-    assert rt2._share_state[("spoke", "hub1", "w1")] == {"dev-a"}
+    assert rt2._announce_sent[("dev-a", "w1")] == (
+        frozenset({"dev-a", "dev-b"}), "online")
+    assert rt2._share_state[("spoke", "hub1", "w1")] == (
+        frozenset({"dev-a"}), "online")
 
 
 def test_tick_sec_clamped(monkeypatch):
@@ -1111,3 +1116,253 @@ def test_spoke_ws_frames_emit_workspace_changed(tmp_path, monkeypatch, open_bus)
         assert revoke[0]["payload"]["source"] == "sync"
     finally:
         relay_events.unsubscribe(sub)
+
+
+# ---------- klanker#186: rename propagation + spoke adopt guard -----------
+
+
+def _seed_devices(*device_ids):
+    """Register devices.json rows on the current AGENTS_HOST_DIR — the
+    reconcile sweep evicts workers/announce marks of unpaired devices,
+    which is correct in production but unrealistic in a bare test host."""
+    from agents_workspace import Host
+
+    host = Host.from_env()
+    host.clients.mkdir(parents=True, exist_ok=True)
+    rows = {d: {"label": d, "host_id": f"host-{d}", "role": "device",
+                "created_at": 0, "last_seen": 0} for d in device_ids}
+    (host.clients / "devices.json").write_text(
+        json.dumps({"devices": rows}), encoding="utf-8")
+
+
+class _SpokeClient:
+    """Channel-client double for spoke-side ws frames (mirror of the
+    FakeClient pattern in the klanker#184 tests)."""
+
+    hub_id = "hub1"
+    device_id = "dev-b"
+
+    def __init__(self):
+        self.sent = []
+        self.on_ws = None
+        self.on_op = None
+        self.on_ack = None
+        self.on_hello = None
+
+    def send(self, kind, payload):
+        self.sent.append((kind, payload))
+
+
+def _close_runtime(rt):
+    for w in rt._workers():
+        try:
+            w.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@_POLICY
+def test_rename_on_hub_propagates_to_spoke(tmp_path, monkeypatch):
+    """W15-04 acceptance: renaming the shared ws on the hub re-fires
+    ws:announce within the existing reconcile discipline, and the spoke
+    applies the new label in place — no other ws field is reset."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "hubhost"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    # -- hub side: shared ws labeled "default", initial announce -------
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    ws = host.create("w1", label="default")
+    host.update_workspace(
+        "w1", sync_policy="synced", sync_hosts=["dev-a", "dev-b"],
+        execution={"owner": "dev-a"})
+    _seed_devices("dev-a", "dev-b")
+    rt_hub = SyncRuntime()
+    hub = _FakeShareHub()
+    rt_hub.attach_hub(hub, {"w1": {"dir": ws.dir,
+                                   "hosts": frozenset({"dev-a", "dev-b"}),
+                                   "label": "default"}}, "hubNode")
+    rt_hub._ensure_announced(hub, "dev-b")
+    first = [p for p in hub.published
+             if p[0] == "dev-b" and p[1] == "ws:announce"]
+    assert len(first) == 1
+    assert first[0][2]["label"] == "default"
+
+    # -- spoke side: adopt the share ----------------------------------
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "spokehost"))
+    shost = Host.from_env()
+    shost.dir.mkdir(parents=True, exist_ok=True)
+    rt_spoke = SyncRuntime()
+    client = _SpokeClient()
+    rt_spoke.attach_client(client, [])
+    client.on_ws("ws:announce", dict(first[0][2]))
+    assert shost.workspace("w1").label == "default"
+
+    # -- rename on the hub: reconcile must re-emit exactly one frame --
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "hubhost"))
+    Host.from_env().update_workspace("w1", label="online")
+    hub.published.clear()
+    rt_hub._reconcile_shares()
+    reannounce = [p for p in hub.published
+                  if p[0] == "dev-b" and p[1] == "ws:announce"]
+    assert len(reannounce) == 1
+    assert reannounce[0][2]["label"] == "online"
+    assert reannounce[0][2]["sync_hosts"] == ["dev-a", "dev-b"]
+
+    # unchanged label: no duplicate frames on further reconciles/sweeps
+    hub.published.clear()
+    rt_hub._reconcile_shares()
+    rt_hub._ensure_announced(hub, "dev-b")
+    assert [p for p in hub.published if p[1] == "ws:announce"] == []
+
+    # -- spoke applies the rename in place; nothing else resets -------
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "spokehost"))
+    before = Host.from_env().workspace("w1")
+    client.on_ws("ws:announce", dict(reannounce[0][2]))
+    after = Host.from_env().workspace("w1")
+    assert after.label == "online"
+    assert after.sync_policy == "synced"
+    assert set(after.sync_hosts) == {"dev-a", "dev-b"}
+    assert (after.execution or {}).get("owner") == "dev-a"
+    assert str(getattr(after, "workdir", "") or "") == \
+        str(getattr(before, "workdir", "") or "")
+    # idempotent: one worker per ws, even after the re-announce
+    assert len([w for w in rt_spoke._client_workers["hub1"]
+                if w.ws_id == "w1"]) == 1
+    _close_runtime(rt_hub)
+    _close_runtime(rt_spoke)
+
+
+@_POLICY
+def test_announce_fingerprint_stable_no_duplicate_frames(
+        tmp_path, monkeypatch):
+    """Unchanged (member-set, label) never re-fires ws:announce — the
+    fire-once discipline holds across repeated ensure sweeps."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    ws = host.create("w1", label="stable")
+    host.update_workspace(
+        "w1", sync_policy="synced", sync_hosts=["dev-a"],
+        execution={"owner": "dev-a"})
+    _seed_devices("dev-a", "dev-b")
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {"w1": {"dir": ws.dir,
+                               "hosts": frozenset({"dev-a"}),
+                               "label": "stable"}}, "hubNode")
+    rt._ensure_announced(hub, "dev-a")
+    rt._ensure_announced(hub, "dev-a")
+    rt._reconcile_shares()
+    rt._ensure_announced(hub, "dev-a")
+    frames = [p for p in hub.published if p[1] == "ws:announce"]
+    assert len(frames) == 1
+    # a member-set change still re-fires (regression: fingerprint is not
+    # label-only)
+    host.update_workspace("w1", sync_hosts=["dev-a", "dev-b"])
+    hub.published.clear()
+    rt._reconcile_shares()
+    frames = [p for p in hub.published if p[1] == "ws:announce"]
+    assert len(frames) == 2  # dev-a (widened set) + dev-b (new member)
+    _close_runtime(rt)
+
+
+@_POLICY
+def test_spoke_announce_collision_local_ws_not_adopted(
+        tmp_path, monkeypatch, open_bus):
+    """Spoke adopt guard (klanker#186): ws:announce for an id that exists
+    locally with local policy / no share membership is NOT silently
+    adopted — loud log + a collision event the UI/CLI can surface."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_relay import events as relay_events
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    host.create("default", label="mine")   # local-only, never shared
+    rt = SyncRuntime()
+    client = _SpokeClient()
+    rt.attach_client(client, [])
+    sub = relay_events.subscribe()
+    try:
+        client.on_ws("ws:announce", {
+            "ws": "default", "label": "online", "owner": "dev-a",
+            "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+        bus = _drain_bus(sub)
+    finally:
+        relay_events.unsubscribe(sub)
+    ws = host.workspace("default")
+    assert ws.sync_policy == "local"          # NOT adopted
+    assert not (ws.sync_hosts or ())
+    assert ws.label == "mine"                 # label untouched
+    assert (ws.execution or {}).get("owner") in (None, "")
+    assert [w for w in rt._client_workers.get("hub1", [])
+            if w.ws_id == "default"] == []    # no sync worker spawned
+    collision = [e for e in bus
+                 if e["kind"] == "workspace.changed"
+                 and e["payload"].get("action") == "collision"]
+    assert collision, "silent adoption refused without a loud signal"
+    assert collision[0]["workspace"] == "default"
+    assert collision[0]["payload"]["source"] == "sync"
+
+
+@_POLICY
+def test_spoke_reannounce_idempotent_for_member(tmp_path, monkeypatch):
+    """A ws already in the share takes re-announces idempotently: same
+    member set, same label, still exactly one worker, policy intact."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    rt = SyncRuntime()
+    client = _SpokeClient()
+    rt.attach_client(client, [])
+    frame = {"ws": "w1", "label": "shared-ws", "owner": "dev-a",
+             "sync_hosts": ["dev-a", "dev-b"], "seq": 1}
+    client.on_ws("ws:announce", dict(frame))
+    client.on_ws("ws:announce", dict(frame, seq=2))
+    ws = host.workspace("w1")
+    assert ws.sync_policy == "synced"
+    assert set(ws.sync_hosts) == {"dev-a", "dev-b"}
+    assert ws.label == "shared-ws"
+    assert (ws.execution or {}).get("owner") == "dev-a"
+    assert len([w for w in rt._client_workers["hub1"]
+                if w.ws_id == "w1"]) == 1
+    _close_runtime(rt)
+
+
+@_POLICY
+def test_spoke_explicit_optin_after_collision(tmp_path, monkeypatch):
+    """Resolution path: once the user explicitly opts the local ws into
+    the share (synced policy, as share/join flows write), a re-announce
+    applies normally — the guard blocks only SILENT adoption."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    host.create("default", label="mine")
+    rt = SyncRuntime()
+    client = _SpokeClient()
+    rt.attach_client(client, [])
+    frame = {"ws": "default", "label": "online", "owner": "dev-a",
+             "sync_hosts": ["dev-a", "dev-b"], "seq": 1}
+    client.on_ws("ws:announce", dict(frame))
+    assert host.workspace("default").sync_policy == "local"
+    # explicit opt-in (what `workspace share` writes), then re-announce
+    host.update_workspace(
+        "default", sync_policy="synced", sync_hosts=["dev-b"])
+    client.on_ws("ws:announce", dict(frame, seq=2))
+    ws = host.workspace("default")
+    assert ws.label == "online"
+    assert set(ws.sync_hosts) == {"dev-a", "dev-b"}
+    assert (ws.execution or {}).get("owner") == "dev-a"
+    _close_runtime(rt)
