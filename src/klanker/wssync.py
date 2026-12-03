@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import tempfile
 import threading
 import time
@@ -85,6 +86,168 @@ def _emit_local_event(kind: str, payload: dict | None = None, *,
         _events.emit_event(kind, payload or {}, workspace=workspace)
     except Exception:  # noqa: BLE001 - no relay bus wired
         pass
+
+
+def _fp_parts(value) -> tuple[frozenset, str]:
+    """Normalize an announce/share fingerprint to (hosts, label).
+
+    Current shape is ``(frozenset(hosts), label)``; a bare frozenset
+    (legacy in-memory rows) reads as label "" so it re-fires once and
+    re-marks in the new shape (klanker#186)."""
+    if isinstance(value, tuple) and len(value) == 2:
+        return frozenset(value[0] or ()), str(value[1] or "")
+    return frozenset(value or ()), ""
+
+
+def _share_state_path() -> Path | None:
+    try:
+        from agents_workspace import Host
+
+        return Path(Host.from_env().clients) / "share_state.json"
+    except Exception:  # noqa: BLE001 - no host dir (bare tests)
+        return None
+
+
+def _norm_policy(ws) -> str:
+    return str(getattr(ws, "sync_policy", "local")
+               or "local").strip().lower()
+
+
+def _has_files(root: Path) -> bool:
+    """Any regular file under root; read failures fail closed as data."""
+    try:
+        return any(p.is_file() for p in Path(root).rglob("*"))
+    except (OSError, ValueError):
+        return True
+
+
+def _memory_has_custom_files(root: Path) -> bool:
+    """User memory files — generated projection/index output is not input."""
+    try:
+        root = Path(root)
+        for p in root.rglob("*"):
+            if not p.is_file():
+                continue
+            try:
+                first = p.relative_to(root).parts[0]
+            except (ValueError, IndexError):
+                first = ""
+            if first in ("projection", ".index"):
+                continue
+            return True
+    except (OSError, ValueError):
+        return True
+    return False
+
+
+def _stock_default_persona(path: Path, persona: str) -> bool:
+    """True only for the untouched manifest Host.create mints."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return isinstance(data, dict) \
+        and set(data) <= {"id", "created_at"} \
+        and str(data.get("id") or persona) == persona
+
+
+def _personas_have_custom_files(ws) -> bool:
+    root = Path(getattr(ws, "personas", Path(ws.dir) / "personas"))
+    default_rel = Path(str(getattr(ws, "default_persona", "default")
+                           or "default")) / "persona.json"
+    try:
+        for p in root.rglob("*"):
+            if not p.is_file():
+                continue
+            try:
+                rel = p.relative_to(root)
+            except ValueError:
+                rel = p
+            if rel == default_rel and _stock_default_persona(
+                    p, str(getattr(ws, "default_persona", "default")
+                           or "default")):
+                continue
+            return True
+    except (OSError, ValueError):
+        return True
+    return False
+
+
+def _store_has_datoms(path: Path) -> bool:
+    """True when store.db holds user/store assertions.
+
+    A missing or schema-only database is stock; an unreadable existing db is
+    conservatively treated as data rather than silently adoptable.
+    """
+    path = Path(path)
+    if not path.exists():
+        return False
+    conn = None
+    try:
+        conn = sqlite3.connect(str(path))
+        return conn.execute("SELECT 1 FROM datom LIMIT 1").fetchone() \
+            is not None
+    except sqlite3.Error:
+        return True
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _workspace_has_independent_data(ws) -> bool:
+    """Conservative local-data oracle for spoke adoption collisions.
+
+    Stock workspaces contain only workspace.json plus the default persona
+    manifest. Traces/sessions, custom memory/personas, or any store datom
+    mean the id may represent independent local work and must never be
+    silently merged because a hub announce happens to reuse it.
+    """
+    ws_dir = Path(ws.dir)
+    if _has_files(Path(getattr(ws, "traces", ws_dir / "traces"))):
+        return True
+    if _has_files(ws_dir / "sessions"):
+        return True
+    if _memory_has_custom_files(
+            Path(getattr(ws, "memory", ws_dir / "memory"))):
+        return True
+    if _personas_have_custom_files(ws):
+        return True
+    return _store_has_datoms(
+        Path(getattr(ws, "store_db", ws_dir / "store.db")))
+
+
+def _own_hub_device_ids() -> set[str]:
+    """Device ids that belong to THIS host: every paired-hub device_id in
+    hubs.json plus the local host id. A workspace 'owned' by one of these
+    is local data, not a foreign prior share owner."""
+    ids = set()
+    try:
+        from agents_workspace import Host
+
+        host = Host.from_env()
+        ids.add(str(host.host_id() or ""))
+        hubs_p = Path(host.clients) / "hubs.json"
+        rows = (json.loads(hubs_p.read_text(encoding="utf-8"))
+                if hubs_p.exists() else {}) or {}
+        for row in (rows.get("hubs") or {}).values():
+            ids.add(str((row or {}).get("device_id") or ""))
+    except Exception:  # noqa: BLE001
+        pass
+    ids.discard("")
+    return ids
+
+
+def _local_default_owner(host, owner: str) -> bool:
+    """Empty/local/self ownership markers are not foreign prior owners."""
+    owner = str(owner or "")
+    if owner in ("", "local"):
+        return True
+    try:
+        if owner and owner == str(host.host_id() or ""):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return bool(owner and owner in _own_hub_device_ids())
 
 
 def _batch_touches(envelopes, prefixes: tuple[str, ...]) -> bool:
@@ -435,11 +598,13 @@ class SyncRuntime:
         self._stop = threading.Event()
         self._dirty = threading.Event()  # notify() wakes the tick early
         self._client_workers: dict[str, list[WsSync]] = {}   # hub_id -> [WsSync]
-        # hub role: ws:announce delivery is fire-once per (device, ws,
-        # member-set). Frames to offline devices drop silently, so the
-        # announce re-fires on the device's next upstream contact —
-        # membership survives disconnects (klanker#145).
-        self._announce_sent: dict[tuple[str, str], frozenset] = {}
+        # hub role: ws:announce delivery is fire-once per (device, ws)
+        # fingerprinted on (member-set, label) — a rename must re-fire
+        # or peers keep the frozen old label forever (klanker#186).
+        # Frames to offline devices drop silently, so the announce
+        # re-fires on the device's next upstream contact — membership
+        # survives disconnects (klanker#145).
+        self._announce_sent: dict[tuple[str, str], tuple] = {}
         self._hub_workers: dict[tuple[str, str], WsSync] = {}  # (ws, dev) -> WsSync
         self._ws_lookup: dict[str, dict] = {}                # hub-side ws dirs
         self._books: dict[str, PeerBook] = {}                # ws_dir -> PeerBook
@@ -452,7 +617,7 @@ class SyncRuntime:
         self._clients: dict[str, object] = {}            # hub_id -> client
         self._dead_hubs: set[str] = set()                # revoked links — never re-attach
         self._last_errors: dict[str, str] = {}           # hub_id -> last wire error
-        self._share_state: dict[tuple, frozenset] = {}
+        self._share_state: dict[tuple, tuple] = {}
         # durable share bookkeeping (klanker#155):
         # _policy_seq    ws -> last minted announce/revoke seq (monotonic
         #                per sender — wall clock can step backwards)
@@ -463,6 +628,12 @@ class SyncRuntime:
         self._policy_seq: dict[str, int] = {}
         self._policy_seen: dict[tuple[str, str], int] = {}
         self._pending_revokes: set[tuple[str, str]] = set()
+        # Spoke-side adoption bookkeeping (klanker#186): explicit joins,
+        # revoked prior shares, and refused collision announces are durable
+        # so a re-share/user opt-in never depends on a second hub announce.
+        self._pending_adopts: dict[tuple[str, str], dict] = {}
+        self._revoked_shares: dict[tuple[str, str], dict] = {}
+        self._collisions: dict[tuple[str, str], dict] = {}
         self._load_share_state()
 
     def local_node(self) -> str:
@@ -486,12 +657,7 @@ class SyncRuntime:
             return book
 
     def _state_path(self) -> Path | None:
-        try:
-            from agents_workspace import Host
-
-            return Path(Host.from_env().clients) / "share_state.json"
-        except Exception:  # noqa: BLE001 - no host dir (bare tests)
-            return None
+        return _share_state_path()
 
     def _load_share_state(self) -> None:
         p = self._state_path()
@@ -504,14 +670,17 @@ class SyncRuntime:
         for row in data.get("announce_sent") or []:
             try:
                 dev, ws = row["key"]
-                self._announce_sent[(dev, ws)] = frozenset(
-                    row.get("hosts") or ())
+                self._announce_sent[(dev, ws)] = (
+                    frozenset(row.get("hosts") or ()),
+                    str(row.get("label") or ""))
             except (KeyError, TypeError):
                 continue
         for row in data.get("share_state") or []:
             try:
                 key = tuple(row["key"])
-                self._share_state[key] = frozenset(row.get("hosts") or ())
+                self._share_state[key] = (
+                    frozenset(row.get("hosts") or ()),
+                    str(row.get("label") or ""))
             except (KeyError, TypeError):
                 continue
         for row in data.get("pending_revokes") or []:
@@ -532,6 +701,25 @@ class SyncRuntime:
                     int(row.get("seq") or 0)
             except (KeyError, TypeError, ValueError):
                 continue
+        for row in data.get("pending_adopts") or []:
+            if not isinstance(row, dict):
+                continue
+            hub, ws = str(row.get("hub") or ""), str(row.get("ws") or "")
+            if hub and ws:
+                self._pending_adopts[(hub, ws)] = dict(row)
+        for row in data.get("revoked_shares") or []:
+            if not isinstance(row, dict):
+                continue
+            hub, ws = str(row.get("hub") or ""), str(row.get("ws") or "")
+            if hub and ws:
+                self._revoked_shares[(hub, ws)] = dict(row)
+        for row in data.get("collisions") or []:
+            if not isinstance(row, dict):
+                continue
+            hub, ws = str(row.get("hub") or ""), str(row.get("ws") or "")
+            frame = row.get("frame")
+            if hub and ws and isinstance(frame, dict):
+                self._collisions[(hub, ws)] = dict(row)
 
     def _save_share_state(self) -> None:
         """Persist pending announce/share state — offline devices get
@@ -542,10 +730,12 @@ class SyncRuntime:
         with self._lock:
             data = {
                 "announce_sent": [
-                    {"key": list(k), "hosts": sorted(v)}
+                    {"key": list(k), "hosts": sorted(_fp_parts(v)[0]),
+                     "label": _fp_parts(v)[1]}
                     for k, v in self._announce_sent.items()],
                 "share_state": [
-                    {"key": list(k), "hosts": sorted(v)}
+                    {"key": list(k), "hosts": sorted(_fp_parts(v)[0]),
+                     "label": _fp_parts(v)[1]}
                     for k, v in self._share_state.items()],
                 "pending_revokes": sorted(
                     list(k) for k in self._pending_revokes),
@@ -553,6 +743,15 @@ class SyncRuntime:
                 "policy_seen": [
                     {"key": list(k), "seq": v}
                     for k, v in self._policy_seen.items()],
+                "pending_adopts": [
+                    dict(self._pending_adopts[k], hub=k[0], ws=k[1])
+                    for k in sorted(self._pending_adopts)],
+                "revoked_shares": [
+                    dict(self._revoked_shares[k], hub=k[0], ws=k[1])
+                    for k in sorted(self._revoked_shares)],
+                "collisions": [
+                    dict(self._collisions[k], hub=k[0], ws=k[1])
+                    for k in sorted(self._collisions)],
             }
         try:
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -592,6 +791,131 @@ class SyncRuntime:
             key = (sender, ws_id)
             self._policy_seen[key] = max(seq,
                                          self._policy_seen.get(key, 0))
+
+    # -- spoke adoption/collision state ---------------------------------
+
+    def note_pending_adopt(self, hub_id: str, ws_id: str,
+                           *, owner: str = "") -> None:
+        """Record an explicit workspace invite redemption.
+
+        The announce may arrive seconds later on a freshly attached channel;
+        without this durable marker a same-id local workspace is ambiguous
+        until the user opts in again.
+        """
+        hub_id, ws_id = str(hub_id or ""), str(ws_id or "")
+        if not hub_id or not ws_id:
+            return
+        row = {"hub": hub_id, "ws": ws_id, "owner": str(owner or ""),
+               "at": int(time.time())}
+        with self._lock:
+            self._pending_adopts[(hub_id, ws_id)] = row
+        self._save_share_state()
+
+    @staticmethod
+    def _collision_frame(payload: dict) -> dict:
+        hosts = (payload or {}).get("sync_hosts") or []
+        if not isinstance(hosts, (list, tuple)):
+            hosts = []
+        try:
+            seq = int((payload or {}).get("seq") or 0)
+        except (TypeError, ValueError):
+            seq = 0
+        return {
+            "ws": str((payload or {}).get("ws") or ""),
+            "label": str((payload or {}).get("label") or ""),
+            "owner": str((payload or {}).get("owner") or ""),
+            "sync_hosts": [str(d) for d in hosts],
+            "seq": seq,
+        }
+
+    def _remember_collision(self, hub_id: str, ws_id: str,
+                            payload: dict) -> None:
+        frame = self._collision_frame(payload)
+        row = {"hub": hub_id, "ws": ws_id, "frame": frame,
+               "stored_at": int(time.time())}
+        with self._lock:
+            self._collisions[(hub_id, ws_id)] = row
+        self._save_share_state()
+
+    def _spoke_adoption_allowed(self, host, ws, hub_id: str,
+                                payload: dict) -> bool:
+        """True when a local-policy ws may safely adopt this announce.
+
+        Adoption is safe when the user explicitly joined this hub/ws, when
+        the same owner previously shared then revoked it, when the durable
+        owner already matches (legacy pre-marker re-shares), or when the
+        workspace is still stock/empty and carries no foreign owner. Real
+        independent local data without one of those links stays a collision.
+        """
+        key = (str(hub_id or ""), str(ws.id or ""))
+        owner = str((getattr(ws, "execution", None) or {})
+                    .get("owner") or "")
+        incoming = str((payload or {}).get("owner") or "")
+        if key in self._pending_adopts:
+            return True
+        revoked = self._revoked_shares.get(key)
+        if revoked is not None:
+            prior = str(revoked.get("owner") or "")
+            if not prior or not incoming or prior == incoming:
+                return True
+        if owner and incoming and owner == incoming:
+            return True
+        if not _workspace_has_independent_data(ws) and (
+                _local_default_owner(host, owner)
+                or (owner and owner == incoming)):
+            return True
+        return False
+
+    def pending_collisions(self, ws_id: str = "") -> list[dict]:
+        """Durable refused announces, optionally scoped to one workspace."""
+        with self._lock:
+            rows = [dict(row, hub=k[0], ws=k[1])
+                    for k, row in self._collisions.items()
+                    if not ws_id or k[1] == ws_id]
+        return sorted(rows, key=lambda r: (r["ws"], r["hub"]))
+
+    def adopt_pending_collision(self, ws_id: str,
+                                hub_id: str = "") -> bool:
+        """Explicitly apply a stored collision frame — no second announce.
+
+        Returns True only when a pending frame was actually applied. The
+        force path is operator/user driven; inbound frames still pass through
+        the collision oracle first.
+        """
+        ws_id = str(ws_id or "")
+        if not ws_id:
+            return False
+        with self._lock:
+            keys = [(str(hub_id or ""), ws_id)] if hub_id else [
+                k for k in self._collisions if k[1] == ws_id]
+            candidates = []
+            for key in keys:
+                row = self._collisions.get(key)
+                client = self._clients.get(key[0])
+                workers = self._client_workers.get(key[0])
+                if row and client is not None and workers is not None:
+                    candidates.append((row, client, workers))
+        for row, client, workers in candidates:
+            frame = dict(row.get("frame") or {})
+            if str(frame.get("ws") or "") != ws_id:
+                continue
+            if self._apply_spoke_announce(
+                    client, workers, frame, force=True):
+                return True
+        return False
+
+    def _adopt_ready_collisions(self) -> None:
+        """Apply collision frames after the user flipped a ws to synced."""
+        with self._lock:
+            rows = list(self._collisions)
+        for hub_id, ws_id in rows:
+            try:
+                ws = self._ws_live(ws_id)
+                if ws is not None and _norm_policy(ws) in ("synced", "shared"):
+                    self.adopt_pending_collision(ws_id, hub_id)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("ws %s: pending collision adopt failed: %s",
+                            ws_id, exc)
 
     def notify(self, ws_id: str = "") -> None:
         """A local write just landed — drain now instead of next tick.
@@ -706,7 +1030,13 @@ class SyncRuntime:
             return
         host = Host.from_env()
         if kind == "ws:revoke":
+            prior_owner = ""
             try:
+                if host.workspace_exists(ws_id):
+                    prior_ws = host.workspace(ws_id)
+                    prior_owner = str(
+                        (getattr(prior_ws, "execution", None) or {})
+                        .get("owner") or "")
                 # W05 invariant: local + non-empty sync_hosts raises —
                 # clear the member set in the same write.
                 host.update_workspace(
@@ -715,6 +1045,8 @@ class SyncRuntime:
                 log.warning("ws %s: revoke apply failed: %s", ws_id, exc)
                 return
             self._policy_mark_seen(sender, ws_id, payload)
+            key = (sender, ws_id)
+            owner = prior_owner or str(payload.get("owner") or "")
             evicted = []
             with self._lock:
                 evicted = [w for w in workers if w.ws_id == ws_id]
@@ -722,6 +1054,14 @@ class SyncRuntime:
                 lst = self._client_workers.get(client.hub_id, [])
                 lst[:] = [w for w in lst if w.ws_id != ws_id]
                 self._share_state.pop(("spoke", client.hub_id, ws_id), None)
+                self._pending_adopts.pop(key, None)
+                self._collisions.pop(key, None)
+                if owner:
+                    # A revoke freezes data locally; it must not erase the
+                    # provenance needed for a later same-owner re-share.
+                    self._revoked_shares[key] = {
+                        "hub": sender, "ws": ws_id, "owner": owner,
+                        "at": int(time.time())}
             for w in evicted:
                 w.close()
             self._save_share_state()
@@ -731,15 +1071,56 @@ class SyncRuntime:
                 workspace=ws_id)
             log.info("ws %s: revoked — frozen to local", ws_id)
             return
+        if kind == "ws:announce":
+            self._apply_spoke_announce(client, workers, payload)
+
+    def _apply_spoke_announce(self, client, workers, payload,
+                              *, force: bool = False) -> bool:
+        """Apply one desired-state ws:announce on the spoke.
+
+        Inbound frames (``force=False``) adopt only stock/explicitly linked
+        workspaces. A genuine independent local workspace is left untouched
+        and its desired frame is persisted as a collision, so an explicit
+        later adopt can apply exactly this state without waiting for the
+        hub to re-announce (klanker#186).
+        """
+        ws_id = str(payload.get("ws") or "")
+        if not ws_id:
+            return False
+        from agents_workspace import Host
+
+        sender = str(getattr(client, "hub_id", "") or "hub")
+        host = Host.from_env()
         if not host.workspace_exists(ws_id):
             ws = host.create(
                 ws_id, label=str(payload.get("label") or ws_id))
             log.info("ws %s: provisioned from share announce", ws_id)
         else:
             ws = host.workspace(ws_id)
+            policy = _norm_policy(ws)
+            explicitly_synced = policy in ("synced", "shared")
+            if not force and not explicitly_synced \
+                    and not self._spoke_adoption_allowed(
+                        host, ws, sender, payload):
+                label = str(payload.get("label") or "")
+                owner = str(payload.get("owner") or "")
+                log.warning(
+                    "ws %s: announce from %s collides with independent "
+                    "local data — silent adoption refused; inspect the "
+                    "pending collision or adopt it explicitly",
+                    ws_id, sender)
+                self._policy_mark_seen(sender, ws_id, payload)
+                self._remember_collision(sender, ws_id, payload)
+                _emit_local_event(
+                    "workspace.changed",
+                    {"action": "collision", "source": "sync",
+                     "ws": ws_id, "label": label, "hub": sender,
+                     "owner": owner},
+                    workspace=ws_id)
+                return False
         members = list(payload.get("sync_hosts") or [])
         try:
-            host.update_workspace(
+            ws = host.update_workspace(
                 ws_id,
                 label=str(payload.get("label") or "") or None,
                 sync_hosts=members,
@@ -750,9 +1131,13 @@ class SyncRuntime:
         except TypeError:
             pass  # older agents-workspace: ws exists, policy fields absent
         self._policy_mark_seen(sender, ws_id, payload)
+        key = (sender, ws_id)
         with self._lock:
             self._share_state[("spoke", client.hub_id, ws_id)] = (
-                frozenset(members))
+                frozenset(members), str(payload.get("label") or ""))
+            self._pending_adopts.pop(key, None)
+            self._revoked_shares.pop(key, None)
+            self._collisions.pop(key, None)
         self._save_share_state()
         _emit_local_event(
             "workspace.changed",
@@ -768,6 +1153,7 @@ class SyncRuntime:
             with self._lock:
                 workers.append(w)  # workers IS _client_workers[hub_id]
             _try_drain(w)
+        return True
 
     # -- hub role -------------------------------------------------------
 
@@ -915,13 +1301,11 @@ class SyncRuntime:
 
     def _hub_announce_to(self, hub, device_id: str, ws_id: str,
                          entry: dict) -> bool:
-        """Fire-once-per-member-set announce + backfill drain."""
+        """Fire-once-per-(member-set, label) announce + backfill drain."""
         hosts = frozenset(entry.get("hosts") or ())
         if device_id not in hosts:
             return False
         key = (device_id, ws_id)
-        if self._announce_sent.get(key) == hosts:
-            return False
         label, owner = "", ""
         try:
             ws = self._ws_live(ws_id)
@@ -931,13 +1315,16 @@ class SyncRuntime:
                             .get("owner") or "")
         except Exception:  # noqa: BLE001
             pass
+        fp = (hosts, label)
+        if _fp_parts(self._announce_sent.get(key)) == fp:
+            return False
         rc = hub.publish(device_id, "ws:announce", {
             "ws": ws_id, "label": label, "owner": owner,
             "sync_hosts": sorted(hosts),
             "seq": self._next_policy_seq(ws_id)})
         if rc is not None and rc < 0:
             return False  # offline: stays unmarked, connect handler retries
-        self._announce_sent[key] = hosts
+        self._announce_sent[key] = fp
         self._save_share_state()
         w = self._hub_worker(device_id, ws_id)
         if w is not None:
@@ -1006,20 +1393,46 @@ class SyncRuntime:
         if owner:
             members.add(owner)
         try:
-            host.update_workspace(
-                ws_id, sync_hosts=sorted(members), sync_policy="synced")
+            # label rides the same desired-state frame: a rename on the
+            # owner re-announces through the hub instead of freezing the
+            # old label on every peer (klanker#186). Empty/missing labels
+            # never wipe — update_workspace only applies a non-empty one.
+            ws = host.update_workspace(
+                ws_id, label=str(payload.get("label") or "") or None,
+                sync_hosts=sorted(members), sync_policy="synced")
         except (TypeError, ValueError) as exc:
             log.warning("ws %s: announce member write failed: %s",
                         ws_id, exc)
             return
         new_hosts = frozenset(members)
+        new_label = str(getattr(ws, "label", "") or "")
         with self._lock:
             self._ws_lookup[ws_id] = {
                 "dir": ws.dir, "hosts": new_hosts,
-                "label": str(getattr(ws, "label", "") or "")}
+                "label": new_label}
         self._policy_mark_seen(device_id, ws_id, payload)
-        for dev in sorted(members - old_members):
+        # The hub's own browser tabs are local consumers too: a spoke-owned
+        # rename/provisioning update must invalidate them immediately.
+        _emit_local_event(
+            "workspace.changed",
+            {"action": "announce", "source": "sync"},
+            workspace=ws_id)
+        offered_set = None if offered is None else {
+            str(d) for d in offered}
+        sender_exact = offered_set is not None and members == offered_set
+        # Never echo a pure owner-originated desired-state frame back to
+        # that owner when the hub added nothing. The echo used to carry a
+        # fresh seq, so rapid local renames could be reverted by the older
+        # in-flight label. The sender fingerprint still advances — without
+        # the ws:announce frame — while its worker drains real data ops.
+        for dev in sorted(members):
             entry = {"hosts": new_hosts}
+            if dev == device_id and sender_exact:
+                self._announce_sent[(dev, ws_id)] = (new_hosts, new_label)
+                w = self._hub_worker(dev, ws_id)
+                if w is not None:
+                    _try_drain(w)
+                continue
             self._hub_announce_to(hub, dev, ws_id, entry)
         for dev in sorted(old_members - members):
             self._announce_sent.pop((dev, ws_id), None)
@@ -1129,10 +1542,14 @@ class SyncRuntime:
             if item is None:
                 return
             kind = str(item.get("kind") or "")
-            if kind in ("store.changed", "persona.changed"):
-                # Sync-originated echoes (on_op fan-out, klanker#184) must
-                # NOT wake the tick — the ingest needs no re-drain, and
-                # waking on our own echo would drain-loop every batch.
+            if kind in ("store.changed", "persona.changed",
+                        "workspace.changed"):
+                # Sync-originated echoes (on_op/ws-frame fan-out,
+                # klanker#184/#186) must NOT wake the tick — the ingest
+                # needs no re-drain, and waking on our own echo would
+                # drain-loop every batch. Local workspace patches do wake:
+                # a pure label-only PATCH must re-announce within the
+                # debounce window instead of waiting out TICK_SEC.
                 if (item.get("payload") or {}).get("source") != "sync":
                     self._dirty.set()
 
@@ -1200,13 +1617,18 @@ class SyncRuntime:
         loop emits announce/revoke frames for member-set changes, spawns
         workers for newly synced ws, retires workers for ws that went
         local. Desired-state reconciliation; self-heals after disconnect."""
+        # Attach first, then apply any collision the user explicitly
+        # opted into. The registry scan must happen AFTER that mutation —
+        # scanning first would see the ws as still local and immediately
+        # retire the worker the adoption just spawned.
+        self._attach_new_hubs()
+        self._adopt_ready_collisions()
         try:
             fresh = sync_workspaces()
         except Exception as exc:  # noqa: BLE001
             log.warning("ws reconcile: registry scan failed: %s", exc)
             return
         state_changed = False
-        self._attach_new_hubs()
 
         # spoke role: announce member-set changes; retire gone-local ws
         with self._lock:
@@ -1233,9 +1655,14 @@ class SyncRuntime:
                 w.close()
             for ws_id, entry in fresh.items():
                 hosts = frozenset(entry.get("hosts") or ())
+                label = str(entry.get("label") or "")
                 key = ("spoke", hub_id, ws_id)
                 prev = self._share_state.get(key)
-                changed = key not in self._share_state or prev != hosts
+                # fingerprint = (member-set, label): a local rename must
+                # upstream a fresh announce or the hub/peers never see
+                # the new label (klanker#186)
+                changed = key not in self._share_state or \
+                    _fp_parts(prev) != (hosts, label)
                 if changed:
                     state_changed = True
                     try:
@@ -1253,7 +1680,7 @@ class SyncRuntime:
                         log.warning(
                             "ws %s: announce send failed: %s", ws_id, exc)
                         continue
-                    self._share_state[key] = hosts
+                    self._share_state[key] = (hosts, label)
                 if ws_id not in known:
                     peer = str(getattr(client, "hub_id", "") or "hub")
                     w = WsSync(
@@ -1303,15 +1730,19 @@ class SyncRuntime:
                 state_changed = True
                 continue
             new = set(f.get("hosts") or ())
-            if old == new:
+            new_label = str(f.get("label") or "")
+            # member-set AND label are desired state — a rename alone
+            # must re-publish the announce or spokes keep the frozen
+            # old label (klanker#186)
+            if old == new and str(entry.get("label") or "") == new_label:
                 continue
             state_changed = True
             with self._lock:
                 self._ws_lookup[ws_id] = {
                     "dir": f["dir"], "hosts": frozenset(new),
-                    "label": str(f.get("label") or "")}
+                    "label": new_label}
             payload = {"ws": ws_id,
-                       "label": str(f.get("label") or ""),
+                       "label": new_label,
                        "owner": str(self._ws_owner(ws_id) or ""),
                        "sync_hosts": sorted(new),
                        "seq": self._next_policy_seq(ws_id)}
@@ -1322,7 +1753,8 @@ class SyncRuntime:
                     # offline: stays unmarked — the next contact replays
                     # the announce via _ensure_announced (klanker#155)
                     continue
-                self._announce_sent[(dev, ws_id)] = frozenset(new)
+                self._announce_sent[(dev, ws_id)] = (
+                    frozenset(new), new_label)
                 if dev not in old:
                     w = self._hub_worker(dev, ws_id)
                     if w is not None:
@@ -1422,6 +1854,42 @@ class SyncRuntime:
             # retractions from peers' deleted files) under
             # memory/projection/ every tick (klanker#155)
             render_memory_projection(w.conn, w.ws_dir)
+
+
+def record_pending_adopt(hub_id: str, ws_id: str,
+                         *, owner: str = "") -> None:
+    """Persist an explicit join adoption grant for the sync runtime.
+
+    In-process serves update the live runtime directly. Short-lived CLI
+    fallback joins update ``share_state.json`` in place so the next serve
+    boot inherits the grant without overwriting unrelated sync state.
+    """
+    hub_id, ws_id = str(hub_id or ""), str(ws_id or "")
+    if not hub_id or not ws_id:
+        return
+    rt = _runtime()
+    if rt is not None:
+        rt.note_pending_adopt(hub_id, ws_id, owner=owner)
+        return
+    p = _share_state_path()
+    if p is None:
+        return
+    data = _read_json(p)
+    rows = data.get("pending_adopts")
+    if not isinstance(rows, list):
+        rows = []
+    row = {"hub": hub_id, "ws": ws_id, "owner": str(owner or ""),
+           "at": int(time.time())}
+    rows = [r for r in rows
+            if not (isinstance(r, dict)
+                    and str(r.get("hub") or "") == hub_id
+                    and str(r.get("ws") or "") == ws_id)]
+    rows.append(row)
+    data["pending_adopts"] = rows
+    try:
+        _write_json_atomic(p, data)
+    except OSError as exc:
+        log.warning("ws pending adopt persist failed: %s", exc)
 
 
 def sync_workspaces() -> dict:

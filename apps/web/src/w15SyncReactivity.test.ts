@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { applySyncReactivity, syncReactivityEffect, type SyncReactivityTree } from "./syncReactivity.ts";
+import { applySyncReactivity, syncReactivityEffect, workspaceCollisionNotice, type SyncReactivityTree } from "./syncReactivity.ts";
 import {
   clearSWRCache,
   fetchSWR,
@@ -281,5 +281,39 @@ describe("useChatSync open-chat reconciliation on sync events", () => {
     } finally {
       stub.restore();
     }
+  });
+});
+
+// klanker#186 (W15-04): a refused share adoption must never fail silently —
+// the pure notice mapper feeds the non-blocking Klanker toast in App.
+describe("workspaceCollisionNotice", () => {
+  it("maps collision events to a human notice with ws/label/hub", () => {
+    const msg = workspaceCollisionNotice(ev("workspace.changed", "default", {
+      action: "collision", source: "sync", ws: "default",
+      label: "online", hub: "hub1",
+    }));
+    assert.ok(msg);
+    assert.match(msg as string, /collision/i);
+    assert.match(msg as string, /online/);
+    assert.match(msg as string, /default/);
+    assert.match(msg as string, /hub1/);
+    assert.match(msg as string, /Nothing merged/);
+  });
+
+  it("ignores non-collision and non-workspace events", () => {
+    assert.equal(workspaceCollisionNotice(ev("workspace.changed", "w", {
+      action: "announce", source: "sync",
+    })), null);
+    assert.equal(workspaceCollisionNotice(ev("store.changed", "w", {
+      action: "collision",
+    })), null);
+  });
+
+  it("falls back to the event workspace when payload.ws missing", () => {
+    const msg = workspaceCollisionNotice(ev("workspace.changed", "w9", {
+      action: "collision", hub: "h2",
+    }));
+    assert.ok(msg?.includes("w9"));
+    assert.ok(msg?.includes("h2"));
   });
 });

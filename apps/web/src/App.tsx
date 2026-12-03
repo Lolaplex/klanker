@@ -43,7 +43,7 @@ import {
   providerScope,
   runHostSwitch,
 } from "./hostPicker";
-import { applySyncReactivity } from "./syncReactivity";
+import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
 import { filterVisibleProviders, localProviderEnvActive, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
 import { Kicker, runResumableTurn } from "./turnStream";
@@ -529,7 +529,10 @@ export function App() {
         // Sync reactivity (klanker#184): a store.changed echoes synced
         // datoms (messages/sessions/personas) landing in the local store —
         // stale the cache lanes and re-pull session rows instead of
-        // waiting for Ctrl+R.
+        // waiting for Ctrl+R. A share collision is non-blocking but must
+        // never fail silently (klanker#186).
+        const collision = workspaceCollisionNotice(ev);
+        if (collision) pushToast(collision, "error");
         applySyncReactivity(ev, tree);
       } else if (ev.kind === "provider.changed") {
         invalidateSWRDomain("providers");
