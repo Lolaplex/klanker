@@ -308,6 +308,27 @@
   }
 }
 
+/* Theme flips crossfade every themed surface in the same 200ms window.
+   Scoped to the explicit transition class so first paint/bootstrap stays instant. */
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition-property: background-color, color, border-color, fill, stroke, outline-color !important;
+  transition-duration: 200ms !important;
+  transition-timing-function: ease !important;
+  transition-delay: 0ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.theme-switching,
+  html.theme-switching *,
+  html.theme-switching *::before,
+  html.theme-switching *::after {
+    transition-duration: 0ms !important;
+  }
+}
+
 /* --vvh is published by the visualViewport sync in App.tsx; dvh does not
    shrink for the iOS software keyboard, so modals must consume --vvh. */
 .modal-card {

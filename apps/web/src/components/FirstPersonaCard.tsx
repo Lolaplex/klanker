@@ -37,9 +37,11 @@ export const FirstPersonaCard: React.FC<{
   mode?: "first" | "create";
   /** Swap this for the animated avatar. The default is the orb placeholder. */
   mark?: React.ReactNode;
+  /** True inside ui/Dialog: the dialog owns the title bar and shell chrome. */
+  inDialog?: boolean;
   onNamed: (result: NamedPersona) => void;
   onSkip: () => void;
-}> = ({ instance, workspaceId, personaId, mode = "first", mark, onNamed, onSkip }) => {
+}> = ({ instance, workspaceId, personaId, mode = "first", mark, inDialog = false, onNamed, onSkip }) => {
   const [name, setName] = useState("");
   const [instruction, setInstruction] = useState("");
   const [busy, setBusy] = useState(false);
@@ -87,28 +89,32 @@ export const FirstPersonaCard: React.FC<{
   return (
     <section
       data-testid="first-persona-card"
-      aria-labelledby="first-persona-title"
-      className="mx-auto flex w-full max-w-md flex-col gap-4 rounded-lg border border-strong bg-surface p-4 font-mono"
+      aria-labelledby={inDialog ? undefined : "first-persona-title"}
+      className={inDialog
+        ? "flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto p-4 font-mono"
+        : "mx-auto flex w-full max-w-md flex-col gap-4 rounded-lg border border-strong bg-surface p-4 font-mono"}
     >
-      <div className="flex items-start gap-3">
-        <div className="flex flex-col items-start gap-2">
-          {mark ?? <PersonaOrb />}
-          <PersonaFaceControls
-            instance={instance}
-            workspace={workspaceId}
-            personaId={personaId}
-            disabled={busy}
-            persist={mode !== "create"}
-          />
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center gap-3">
+          <div className="shrink-0">{mark ?? <PersonaOrb />}</div>
+          <div className="min-w-0">
+            {!inDialog && (
+              <h2 id="first-persona-title" className="text-sm font-semibold text-ink-primary">
+                {mode === "create" ? "Name this persona" : "Name your first persona"}
+              </h2>
+            )}
+            <p className={`${inDialog ? "" : "mt-1 "}text-[11px] leading-relaxed text-ink-secondary`}>
+              This persona helps you with your work. Give it a name. You can also write a short goal.
+            </p>
+          </div>
         </div>
-        <div className="min-w-0">
-          <h2 id="first-persona-title" className="text-sm font-semibold text-ink-primary">
-            {mode === "create" ? "Name this persona" : "Name your first persona"}
-          </h2>
-          <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">
-            This persona helps you with your work. Give it a name. You can also write a short goal.
-          </p>
-        </div>
+        <PersonaFaceControls
+          instance={instance}
+          workspace={workspaceId}
+          personaId={personaId}
+          disabled={busy}
+          persist={mode !== "create"}
+        />
       </div>
 
       <form

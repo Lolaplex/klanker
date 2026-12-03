@@ -387,6 +387,42 @@ test("hostPickerVisible hides the chip for a local single-host ws (klanker#158)"
   assert.equal(hostPickerVisible(synced1), true);
 });
 
+
+test("host_id aliases resolve labels, presence and self provider scope on spokes", () => {
+  const hostId = "host_11223344556677889900aabbccddeeff";
+  const spoke = wsHosts({
+    sync_policy: "local",
+    self_device_id: "dev-spoke-1",
+    hosts: [
+      { device_id: "dev-spoke-1", host_id: hostId, label: "Workstation", role: "owner", self: true, online: true, via: "channel", last_seen: 1, status: "online", leases: [] },
+    ],
+  });
+  assert.equal(hostLabelFor(spoke, hostId), "Workstation");
+  const bound = hostBinding({ sessionHost: hostId, session: "s1", hosts: spoke });
+  assert.equal(bound.label, "Workstation");
+  assert.equal(bound.online, true);
+  assert.deepEqual(providerScope(hostId, spoke), { kind: "local" });
+});
+
+test("hostPickerVisible stays hidden on local workspaces with only a synthesized hub row", () => {
+  const localHubOnly = wsHosts({
+    sync_policy: "local",
+    hosts: [
+      { device_id: "dev-a", label: "laptop", role: "owner", self: true, online: true, via: "local", last_seen: 1, status: "online", leases: [] },
+      { device_id: "hub-device", label: "hub", role: "hub", self: false, online: true, via: "hub", last_seen: 1, status: "online", leases: [] },
+    ],
+  });
+  assert.equal(hostPickerVisible(localHubOnly), false);
+  const localWithMember = wsHosts({
+    sync_policy: "local",
+    hosts: [
+      ...localHubOnly.hosts,
+      { device_id: "dev-b", label: "vps", role: "member", self: false, online: true, via: "channel", last_seen: 1, status: "online", leases: [] },
+    ],
+  });
+  assert.equal(hostPickerVisible(localWithMember), true);
+});
+
 test("friendlyHostName never leaks raw 37-char hex ids", () => {
   const raw = "host_f3a9c1e7b2d40596813ef7a2c4b6d8e0";
   assert.equal(raw.length, 37);

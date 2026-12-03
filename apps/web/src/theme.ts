@@ -47,12 +47,51 @@ export function applyResolvedMode(mode: ResolvedThemeMode): void {
 }
 
 const listeners = new Set<() => void>();
+const THEME_SWITCH_MS = 240;
+let themeSwitchTimer: number | undefined;
+
+function reducedMotion(): boolean {
+  try {
+    return !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
+
+function clearThemeSwitchTimer(): void {
+  if (themeSwitchTimer !== undefined) window.clearTimeout(themeSwitchTimer);
+  themeSwitchTimer = undefined;
+}
+
+/** Apply a user/system-initiated mode flip as one synchronized crossfade.
+ *  Bootstrap still calls applyResolvedMode directly and stays instant. */
+function transitionResolvedMode(mode: ResolvedThemeMode): void {
+  const root = document.documentElement;
+  const current = root.dataset.theme === "light" || root.dataset.theme === "dark" ? root.dataset.theme : "";
+  if (current === mode) {
+    applyResolvedMode(mode);
+    return;
+  }
+  clearThemeSwitchTimer();
+  if (reducedMotion()) {
+    root.classList.remove("theme-switching");
+    applyResolvedMode(mode);
+    return;
+  }
+  root.classList.add("theme-switching");
+  applyResolvedMode(mode);
+  themeSwitchTimer = window.setTimeout(() => {
+    root.classList.remove("theme-switching");
+    themeSwitchTimer = undefined;
+  }, THEME_SWITCH_MS);
+  (themeSwitchTimer as unknown as { unref?: () => void }).unref?.();
+}
 
 export function setThemePreference(pref: ThemeModePreference): void {
   try {
     localStorage.setItem(LS_KEY, pref);
   } catch {}
-  applyResolvedMode(resolveMode(pref));
+  transitionResolvedMode(resolveMode(pref));
   listeners.forEach((fn) => fn());
 }
 
@@ -75,7 +114,10 @@ export function useThemeMode(): {
     listeners.add(sync);
     const mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
     const onOs = () => {
-      if (readThemePreference() === "system") sync();
+      if (readThemePreference() === "system") {
+        transitionResolvedMode(systemMode());
+        sync();
+      }
     };
     mq?.addEventListener?.("change", onOs);
     return () => {

@@ -158,7 +158,6 @@ describe("NewKlankerModal redeem side", () => {
       React.createElement(NewKlankerModal, {
         isOpen: true,
         onClose: () => {},
-        onSave: () => {},
         onConnected: () => {},
       } as never)
     );
@@ -166,6 +165,10 @@ describe("NewKlankerModal redeem side", () => {
       const html = r.html();
       assert.ok(html.includes("Connecting as"), "automatic host identity missing");
       assert.ok(html.includes("Nearby Tailscale devices"), "tailscale discovery title missing");
+      assert.ok(!html.includes("advanced / ops remote"), "dead legacy ops toggle still renders");
+      assert.ok(!html.includes("RELAY_SECRET"), "manual relay secret form still renders");
+      assert.ok(!html.includes("Pair remote"), "legacy direct pair form still renders");
+      assert.ok(!html.includes("Add manually"), "manual remote form still renders");
     } finally {
       r.unmount();
     }

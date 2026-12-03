@@ -158,6 +158,26 @@ describe("sessionHostPill", () => {
     assert.equal(sessionHostPill(undefined, "ses_other", h), null);
   });
 
+
+  it("resolves a session host_id binding through the member row label", () => {
+    const hostId = "host_11223344556677889900aabbccddeeff";
+    const h = hosts({
+      hosts: [
+        { device_id: "dev-spoke-1", host_id: hostId, label: "Workstation", role: "owner", self: true, online: true, via: "", last_seen: 0, status: "", leases: [] },
+      ],
+    });
+    assert.equal(sessionHostPill(hostId, "ses_1", h), "Workstation");
+  });
+
+  it("suppresses pills for local or unknown-policy workspaces", () => {
+    const row = { device_id: "dev_box", label: "Workstation", role: "member", self: false, online: true, via: "", last_seen: 0, status: "", leases: [] };
+    assert.equal(sessionHostPill("dev_box", "ses_1", hosts({ sync_policy: "local", hosts: [row] })), null);
+    assert.equal(sessionHostPill("dev_box", "ses_1", hosts({ sync_policy: "", hosts: [row] })), null);
+    assert.equal(sessionHostPill("dev_box", "ses_1", undefined, "local"), null);
+    assert.equal(sessionHostPill("dev_box", "ses_1", undefined), null);
+    assert.equal(sessionHostPill("dev_box", "ses_1", undefined, "synced"), "dev_box");
+  });
+
   it("never renders a raw 37-char host_ hex id — short friendly fallback (klanker#158)", () => {
     const raw = "host_f3a9c1e7b2d40596813ef7a2c4b6d8e0";
     assert.equal(raw.length, 37);

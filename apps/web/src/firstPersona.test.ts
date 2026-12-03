@@ -27,6 +27,9 @@ import {
   writePendingPersonaName,
 } from "./firstPersona.ts";
 import { FirstPersonaCard } from "./components/FirstPersonaCard.tsx";
+import { PersonaFaceControls } from "./components/PersonaFaceControls.tsx";
+import { Dialog } from "./components/ui/Dialog.tsx";
+import { rememberFace, rollLook } from "./activity/appearance.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
 
 const inst = {
@@ -479,6 +482,102 @@ describe("new persona name step", () => {
       assert.deepEqual(named, { personaId: "scout", name: "Scout", instruction: "Watch the repo" });
     } finally {
       stub.restore();
+      r.unmount();
+    }
+  });
+});
+
+describe("FirstPersonaCard dialog shell", () => {
+  it("renders inside ui/Dialog without a duplicate internal title; close reports skip", async () => {
+    let skipped = 0;
+    const r = await renderInDom(
+      React.createElement(Dialog, {
+        open: true,
+        onClose: () => { skipped += 1; },
+        title: "Name your first persona",
+      },
+        React.createElement(FirstPersonaCard, {
+          inDialog: true,
+          instance: inst,
+          workspaceId: "alpha",
+          personaId: "dialog-first",
+          onNamed: () => {},
+          onSkip: () => { skipped += 1; },
+        })
+      )
+    );
+    try {
+      const html = r.html();
+      assert.ok(html.includes('role="dialog"'), "dialog role missing");
+      assert.ok(html.includes("bg-black/70"), "shared dark backdrop missing");
+      assert.ok(html.includes('data-testid="first-persona-card"'), "card test id missing");
+      assert.equal((html.match(/Name your first persona/g) || []).length, 1, "duplicate card title rendered");
+      assert.ok(!html.includes('id="first-persona-title"'), "internal standalone title leaked into dialog");
+      const close = document.querySelector('button[aria-label="Close"]') as HTMLButtonElement | null;
+      assert.ok(close, "dialog close button missing");
+      await act(async () => {
+        close.click();
+        await new Promise((res) => setTimeout(res, 20));
+      });
+      assert.equal(skipped, 1, "dialog close did not call the skip handler");
+    } finally {
+      r.unmount();
+    }
+  });
+});
+
+describe("PersonaFaceControls disclosure", () => {
+  it("keeps re-roll visible, collapses custom image controls by default, and expands them", async () => {
+    const r = await renderInDom(
+      React.createElement(PersonaFaceControls, {
+        instance: inst,
+        workspace: "alpha",
+        personaId: "face-collapsed-fresh",
+        persist: false,
+      })
+    );
+    try {
+      const before = r.html();
+      assert.ok(before.includes("Try another look."), "re-roll control missing");
+      assert.ok(before.includes("Custom image / sprite…"), "disclosure toggle missing");
+      assert.ok(before.includes('aria-expanded="false"'), "disclosure must default collapsed");
+      assert.ok(!before.includes("Upload one image."), "image upload visible while collapsed");
+      assert.ok(!before.includes("Upload a sprite sheet."), "sprite upload visible while collapsed");
+      const toggle = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "Custom image / sprite…");
+      assert.ok(toggle, "disclosure toggle button missing");
+      await act(async () => {
+        toggle.click();
+      });
+      const after = r.html();
+      assert.ok(after.includes('aria-expanded="true"'), "disclosure did not expand");
+      assert.ok(after.includes("Upload one image."), "image upload missing after expand");
+      assert.ok(after.includes("Upload a sprite sheet."), "sprite upload missing after expand");
+      assert.ok(after.includes('aria-label="Columns"'), "columns input missing after expand");
+      assert.ok(after.includes('aria-label="Rows"'), "rows input missing after expand");
+      assert.ok(after.includes("Use the generated look."), "generated-look reset missing after expand");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("defaults expanded when a custom avatar is already set", async () => {
+    rememberFace("alpha", "face-custom-expanded", {
+      appearance: rollLook(),
+      avatar: { renderer: "image", mime: "image/png", data: "aW1hZ2U" },
+    });
+    const r = await renderInDom(
+      React.createElement(PersonaFaceControls, {
+        instance: inst,
+        workspace: "alpha",
+        personaId: "face-custom-expanded",
+        persist: false,
+      })
+    );
+    try {
+      const html = r.html();
+      assert.ok(html.includes('aria-expanded="true"'), "custom avatar did not auto-expand disclosure");
+      assert.ok(html.includes("Upload one image."), "custom controls missing for custom avatar");
+    } finally {
       r.unmount();
     }
   });

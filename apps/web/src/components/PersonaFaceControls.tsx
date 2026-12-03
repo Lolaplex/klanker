@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import type { KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
 import {
@@ -6,13 +6,14 @@ import {
   pictureFromBytes,
   rememberFace,
   rollLook,
+  subscribeLooks,
   type BlockLook,
   type PersonaPicture,
 } from "../activity/appearance";
 import { inputClass } from "./ui/inputClass";
 
 const buttonClass =
-  "inline-flex h-8 items-center rounded-md border border-strong bg-transparent px-2 text-[11px] text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50";
+  "inline-flex min-h-8 items-center whitespace-nowrap rounded-md border border-strong bg-transparent px-2.5 py-1 text-[11px] text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50";
 
 /**
  * Re-roll, upload, and reset for one persona. The instance store keeps
@@ -32,6 +33,16 @@ export const PersonaFaceControls: React.FC<{
   const [rows, setRows] = useState(4);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const customId = useId();
+  const face = useSyncExternalStore(
+    subscribeLooks,
+    () => currentFace(workspace, personaId),
+    () => currentFace(workspace, personaId),
+  );
+  const [customOpen, setCustomOpen] = useState(() => Boolean(face?.avatar));
+  useEffect(() => {
+    if (face?.avatar) setCustomOpen(true);
+  }, [face?.avatar]);
 
   const faceNow = (): { appearance: BlockLook; avatar: PersonaPicture | null } => {
     const stored = currentFace(workspace, personaId);
@@ -67,54 +78,72 @@ export const PersonaFaceControls: React.FC<{
 
   return (
     <div className="flex flex-col items-start gap-2">
-      <button type="button" className={buttonClass} disabled={disabled || busy} onClick={() => void save(rollLook(), faceNow().avatar)}>
-        Try another look.
-      </button>
-      <button type="button" className={buttonClass} disabled={disabled || busy} onClick={() => imageRef.current?.click()}>
-        Upload one image.
-      </button>
-      <button type="button" className={buttonClass} disabled={disabled || busy} onClick={() => sheetRef.current?.click()}>
-        Upload a sprite sheet.
-      </button>
-      <div className="flex items-center gap-2">
-        <label className="flex items-center gap-1 text-[10px] text-ink-dim">
-          Columns
-          <input
-            type="number"
-            min={1}
-            max={12}
-            value={cols}
-            aria-label="Columns"
-            disabled={disabled || busy}
-            onChange={(e) => setCols(Number(e.target.value))}
-            className={`${inputClass} w-14 px-1.5 py-1`}
-          />
-        </label>
-        <label className="flex items-center gap-1 text-[10px] text-ink-dim">
-          Rows
-          <input
-            type="number"
-            min={1}
-            max={12}
-            value={rows}
-            aria-label="Rows"
-            disabled={disabled || busy}
-            onChange={(e) => setRows(Number(e.target.value))}
-            className={`${inputClass} w-14 px-1.5 py-1`}
-          />
-        </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={buttonClass} disabled={disabled || busy} onClick={() => void save(rollLook(), faceNow().avatar)}>
+          Try another look.
+        </button>
+        <button
+          type="button"
+          className={buttonClass}
+          disabled={disabled || busy}
+          aria-expanded={customOpen}
+          aria-controls={customId}
+          onClick={() => setCustomOpen((v) => !v)}
+        >
+          Custom image / sprite…
+        </button>
       </div>
-      <button
-        type="button"
-        className={buttonClass}
-        disabled={disabled || busy}
-        onClick={() => {
-          const current = faceNow();
-          void save(current.appearance, null);
-        }}
-      >
-        Use the generated look.
-      </button>
+      {customOpen && (
+        <div id={customId} className="flex w-full flex-col items-start gap-2 rounded-md border border-subtle bg-elevated/40 p-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={buttonClass} disabled={disabled || busy} onClick={() => imageRef.current?.click()}>
+              Upload one image.
+            </button>
+            <button type="button" className={buttonClass} disabled={disabled || busy} onClick={() => sheetRef.current?.click()}>
+              Upload a sprite sheet.
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1 text-[10px] text-ink-dim">
+              Columns
+              <input
+                type="number"
+                min={1}
+                max={12}
+                value={cols}
+                aria-label="Columns"
+                disabled={disabled || busy}
+                onChange={(e) => setCols(Number(e.target.value))}
+                className={`${inputClass} w-14 px-1.5 py-1`}
+              />
+            </label>
+            <label className="flex items-center gap-1 text-[10px] text-ink-dim">
+              Rows
+              <input
+                type="number"
+                min={1}
+                max={12}
+                value={rows}
+                aria-label="Rows"
+                disabled={disabled || busy}
+                onChange={(e) => setRows(Number(e.target.value))}
+                className={`${inputClass} w-14 px-1.5 py-1`}
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={disabled || busy}
+            onClick={() => {
+              const current = faceNow();
+              void save(current.appearance, null);
+            }}
+          >
+            Use the generated look.
+          </button>
+        </div>
+      )}
       <input
         ref={imageRef}
         type="file"

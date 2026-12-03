@@ -75,6 +75,38 @@ describe("theme switching propagates", () => {
     setThemePreference("dark");
   });
 
+
+  it("marks user theme flips with a temporary synchronized transition class", async () => {
+    await act(async () => {
+      setThemePreference("light");
+    });
+    assert.equal(document.documentElement.dataset.theme, "light");
+    assert.ok(document.documentElement.classList.contains("theme-switching"), "theme-switching missing during a user flip");
+    await act(async () => {
+      await new Promise((res) => setTimeout(res, 260));
+    });
+    assert.ok(!document.documentElement.classList.contains("theme-switching"), "theme-switching did not clear");
+    await act(async () => {
+      setThemePreference("dark");
+    });
+    assert.ok(document.documentElement.classList.contains("theme-switching"), "theme-switching missing on reverse flip");
+    await act(async () => {
+      await new Promise((res) => setTimeout(res, 260));
+    });
+    assert.ok(!document.documentElement.classList.contains("theme-switching"), "reverse theme-switching did not clear");
+  });
+
+  it("scopes one uniform crossfade to html.theme-switching with reduced-motion override", () => {
+    const css = readFileSync("src/index.css", "utf-8");
+    assert.ok(css.includes("html.theme-switching,"), "theme-switching root rule missing");
+    assert.ok(css.includes("html.theme-switching *::after"), "theme-switching descendants rule missing");
+    assert.ok(css.includes("transition-property: background-color, color, border-color, fill, stroke, outline-color"), "uniform transition properties missing");
+    assert.ok(css.includes("transition-duration: 200ms"), "200ms duration missing");
+    assert.ok(css.includes("transition-delay: 0ms"), "zero delay missing");
+    assert.ok(css.includes("@media (prefers-reduced-motion: reduce)"), "reduced-motion override missing");
+    assert.ok(css.includes("transition-duration: 0ms !important"), "reduced-motion zero duration missing");
+  });
+
   it("applyResolvedMode sets the html class in lockstep with the dataset", () => {
     applyResolvedMode("light");
     assert.ok(document.documentElement.classList.contains("light"));
@@ -149,6 +181,24 @@ describe("modal primitive consolidation", () => {
       assert.ok(src.includes('from "./ui/Dialog"'), `${m} does not use ui/Dialog`);
       assert.ok(!src.includes('fixed inset-0 z-'), `${m} still renders its own overlay shell`);
     }
+  });
+
+
+  it("Base-UI tabs style data-active with a persistent active tint", () => {
+    for (const path of ["src/components/ui/Tabs.tsx", "src/components/workbench/WorkbenchRail.tsx"]) {
+      const src = readFileSync(path, "utf-8");
+      assert.ok(src.includes("data-[active]:bg-hover/70"), `${path} active tint missing`);
+      assert.ok(src.includes("data-[active]:border-accent"), `${path} active border missing`);
+      assert.ok(!src.includes("data-[selected]:"), `${path} stale data-selected selector remains`);
+    }
+  });
+
+  it("App mounts exactly one Dialog-wrapped FirstPersonaCard", () => {
+    const src = readFileSync("src/App.tsx", "utf-8");
+    assert.equal((src.match(/<FirstPersonaCard/g) || []).length, 1, "inline duplicate FirstPersonaCard mounts remain");
+    assert.ok(src.includes("inDialog"), "FirstPersonaCard is not marked as dialog content");
+    assert.ok(src.includes('title={personaNameCard.mode === "create" ? "Name this persona" : "Name your first persona"}'), "persona dialog title wiring missing");
+    assert.ok(!src.includes("emptyState={(showCreateNameCard"), "FirstPersonaCard still lives in ChatConsole emptyState");
   });
 
   it("ui/Dialog closes on Escape", async () => {

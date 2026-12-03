@@ -1,35 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Radar } from "lucide-react";
-import { DiscoveredPeer, KlankerInstance } from "../types/klanker";
+import { DiscoveredPeer } from "../types/klanker";
 import { api } from "../services/api";
-import { guessScheme, normCode, parseBareCode, parsePairInput, relayMountError } from "../pairLink";
+import { guessScheme, normCode, parseBareCode, parsePairInput } from "../pairLink";
 import { Dialog } from "./ui/Dialog";
 
 interface NewKlankerModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (instance: KlankerInstance) => void | Promise<void>;
   onConnected?: () => void;
-}
-
-function blankInstance(name: string): KlankerInstance {
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return {
-    id: slug || crypto.randomUUID(),
-    name,
-    slug,
-    role: "remote",
-    provider: "",
-    model: "",
-    workspace: "",
-    lock_workspace: false,
-    port: 0,
-    system_prompt: "",
-    endpoint: { base_url: "" },
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-    kind: "remote",
-  };
 }
 
 function cleanHubInput(raw: string): string {
@@ -76,7 +55,7 @@ function writeRecentHub(host: string): void {
   } catch {}
 }
 
-export const NewKlankerModal: React.FC<NewKlankerModalProps> = ({ isOpen, onClose, onSave, onConnected }) => {
+export const NewKlankerModal: React.FC<NewKlankerModalProps> = ({ isOpen, onClose, onConnected }) => {
   const [hubAddress, setHubAddress] = useState("");
   const [pairCode, setPairCode] = useState("");
   const [hostLabel, setHostLabel] = useState("");
@@ -85,13 +64,7 @@ export const NewKlankerModal: React.FC<NewKlankerModalProps> = ({ isOpen, onClos
   const [recentHubs, setRecentHubs] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
   const [offers, setOffers] = useState<DiscoveredPeer[] | null>(null);
-  const [advanced, setAdvanced] = useState(false);
-  const [advPairInput, setAdvPairInput] = useState("");
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
-  const [secret, setSecret] = useState("");
   const codeRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -131,13 +104,7 @@ export const NewKlankerModal: React.FC<NewKlankerModalProps> = ({ isOpen, onClos
     setHubAddress("");
     setPairCode("");
     setError(null);
-    setNote(null);
     setOffers(null);
-    setAdvanced(false);
-    setAdvPairInput("");
-    setName("");
-    setUrl("");
-    setSecret("");
     setRenameOpen(false);
     setNameOverride("");
     onClose();
@@ -164,7 +131,6 @@ export const NewKlankerModal: React.FC<NewKlankerModalProps> = ({ isOpen, onClos
     e.preventDefault();
     if (busy) return;
     setError(null);
-    setNote(null);
     let origin = hubOrigin(hubAddress);
     let credential = parseBareCode(pairCode) || "";
     const combined = parsePairInput(pairCode) || parsePairInput(hubAddress);
@@ -188,55 +154,6 @@ export const NewKlankerModal: React.FC<NewKlankerModalProps> = ({ isOpen, onClos
       if (!res.ok) throw new Error(res.error || "hub connect failed");
       writeRecentHub(origin);
       onConnected?.();
-      close();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const connectDirect = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (busy) return;
-    setError(null);
-    const target = parsePairInput(advPairInput);
-    if (!target) {
-      setError("paste a pair link (https://host/#pair=…) or type CODE@host");
-      return;
-    }
-    setBusy(true);
-    try {
-      const probe = { ...blankInstance("pair-probe"), endpoint: { base_url: target.origin } };
-      const res = await api.redeemPairToken(probe, target.credential);
-      const mountError = relayMountError(String(res.mode || ""));
-      if (mountError) throw new Error(mountError);
-      if (!res.token) throw new Error("relay returned no token");
-      let instName = res.host_id || "";
-      try {
-        instName = instName || new URL(target.origin).hostname;
-      } catch {}
-      const inst = blankInstance(instName || "remote");
-      inst.endpoint = { base_url: target.origin, secret: res.token };
-      await onSave(inst);
-      close();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleManual = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed || busy) return;
-    const inst = blankInstance(trimmed);
-    inst.endpoint = { base_url: url.trim().replace(/\/+$/, ""), secret: secret.trim() || undefined };
-    setBusy(true);
-    setError(null);
-    try {
-      await onSave(inst);
       close();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -303,7 +220,6 @@ export const NewKlankerModal: React.FC<NewKlankerModalProps> = ({ isOpen, onClos
               className="w-full bg-elevated border border-strong focus:border-accent rounded-md px-2.5 py-1.5 text-ink-primary outline-none"
             />
           )}
-          {note && <p className="text-[11px] text-ink-secondary">{note}</p>}
           {error && <p className="text-[11px] text-red-500">{error}</p>}
           <button
             type="submit"
@@ -336,42 +252,6 @@ export const NewKlankerModal: React.FC<NewKlankerModalProps> = ({ isOpen, onClos
             </div>
           )}
         </div>
-
-        <button
-          type="button"
-          onClick={() => setAdvanced((v) => !v)}
-          className="text-[10px] text-ink-dim hover:text-ink-secondary uppercase tracking-wider"
-        >
-          {advanced ? "− hide ops remote" : "+ advanced / ops remote"}
-        </button>
-
-        {advanced && (
-          <div className="space-y-3 border border-strong rounded-md p-2.5">
-            <p className="text-[10px] text-ink-dim">
-              legacy direct mount — for relays without hub channel support. Pair links redeem straight into a stored remote;
-              the manual form mounts a url+secret.
-            </p>
-            <form onSubmit={(e) => void connectDirect(e)} className="space-y-2">
-              <label className="text-[11px] text-ink-muted uppercase tracking-wider block">remote pair link / code</label>
-              <input
-                type="text"
-                placeholder="https://host/#pair=… or CODE@host"
-                value={advPairInput}
-                onChange={(e) => setAdvPairInput(e.target.value)}
-                className="w-full bg-elevated border border-strong focus:border-accent rounded-md px-2.5 py-1.5 text-ink-primary outline-none"
-              />
-              <button type="submit" disabled={busy} className="w-full min-h-9 px-4 py-1.5 bg-hover text-ink-primary rounded-md disabled:opacity-50">
-                {busy ? "pairing…" : "Pair remote"}
-              </button>
-            </form>
-            <form onSubmit={handleManual} className="space-y-3 border-t border-strong pt-3">
-              <input type="text" required placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} className="w-full bg-elevated border border-strong rounded-md px-2.5 py-1.5 text-ink-primary outline-none" />
-              <input type="text" placeholder="https://relay.example.com" value={url} onChange={(e) => setUrl(e.target.value)} className="w-full bg-elevated border border-strong rounded-md px-2.5 py-1.5 text-ink-primary outline-none" />
-              <input type="password" placeholder="RELAY_SECRET of that instance" value={secret} onChange={(e) => setSecret(e.target.value)} className="w-full bg-elevated border border-strong rounded-md px-2.5 py-1.5 text-ink-primary outline-none" />
-              <button type="submit" className="w-full min-h-9 px-4 py-1.5 bg-hover text-ink-primary rounded-md">Add manually</button>
-            </form>
-          </div>
-        )}
       </div>
     </Dialog>
   );
