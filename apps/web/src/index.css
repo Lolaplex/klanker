@@ -312,25 +312,28 @@
   }
 }
 
-/* Theme flips crossfade every themed surface in the same 200ms window.
-   Scoped to the explicit transition class so first paint/bootstrap stays instant. */
-html.theme-switching,
-html.theme-switching *,
-html.theme-switching *::before,
-html.theme-switching *::after {
-  transition-property: background-color, color, border-color, fill, stroke, outline-color !important;
-  transition-duration: 200ms !important;
-  transition-timing-function: ease !important;
-  transition-delay: 0ms !important;
+/* Theme flips use one compositor snapshot crossfade. Per-element CSS
+   transitions are suppressed while the snapshots exist so borders cannot
+   phase-drift from backgrounds. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  mix-blend-mode: normal;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html.theme-switching,
-  html.theme-switching *,
-  html.theme-switching *::before,
-  html.theme-switching *::after {
-    transition-duration: 0ms !important;
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0ms;
   }
+}
+
+html.theme-view-transition,
+html.theme-view-transition *,
+html.theme-view-transition *::before,
+html.theme-view-transition *::after {
+  transition: none !important;
 }
 
 /* --vvh is published by the visualViewport sync in App.tsx; dvh does not

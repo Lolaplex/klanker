@@ -122,6 +122,8 @@ function readWsSel(): { ws: string; persona: string } {
   }
 }
 
+const LS_START_DISMISSED = "klanker.start.dismissed";
+
 export function App() {
   const [activeInstance, setActiveInstance] = useState<KlankerInstance | null>(null);
   const [chats, setChats] = useState<Record<string, ChatBucket>>({});
@@ -166,6 +168,14 @@ export function App() {
   const [startError, setStartError] = useState<string | null>(null);
   const [startErrorClosed, setStartErrorClosed] = useState(false);
   const [startBusy, setStartBusy] = useState(false);
+  const [startManualOpen, setStartManualOpen] = useState(false);
+  const [startDismissed, setStartDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(LS_START_DISMISSED) === "1";
+    } catch {
+      return false;
+    }
+  });
   const startGen = useRef(0);
   const [namingPersona, setNamingPersona] = useState<PersonaNameTarget | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
@@ -304,43 +314,6 @@ export function App() {
     setWsNote,
   });
 
-  const loadStart = useCallback(async () => {
-    if (inst.auth !== "ok") return;
-    const gen = ++startGen.current;
-    try {
-      const row = parseStartRecord(await api.readOnboarding(selWs));
-      if (gen !== startGen.current) return;
-      setStartRecord(row);
-      setStartError(null);
-      setStartErrorClosed(false);
-    } catch (e) {
-      if (gen !== startGen.current) return;
-      setStartError(e instanceof Error ? e.message : String(e));
-    }
-  }, [inst.auth, selWs]);
-
-  useEffect(() => {
-    void loadStart();
-  }, [loadStart]);
-
-  const changeStart = useCallback(async (action: "advance" | "back" | "restart") => {
-    const gen = ++startGen.current;
-    setStartBusy(true);
-    setStartError(null);
-    try {
-      const row = parseStartRecord(await api.updateOnboarding(action, selWs, startRecord?.user || ""));
-      if (gen !== startGen.current) return;
-      setStartRecord(row);
-      setStartErrorClosed(false);
-      if (action === "restart") setSettingsOpen(false);
-    } catch (e) {
-      if (gen !== startGen.current) return;
-      setStartError(e instanceof Error ? e.message : String(e));
-    } finally {
-      if (gen === startGen.current) setStartBusy(false);
-    }
-  }, [selWs, startRecord?.user]);
-
   const herdStatus = activeInstance ? inst.herd[activeInstance.id] ?? null : null;
   const devicesInst = inst.instances.find((i) => i.id === "local") ?? activeInstance ?? inst.instances[0] ?? null;
 
@@ -417,6 +390,67 @@ export function App() {
     sseHealthy,
     selWs,
   });
+
+  const activeIsLocal = activeInstance?.kind === "local" || activeInstance?.id === "local";
+  const onboardingInstanceReady = !!activeInstance && inst.auth === "ok" && (!activeIsLocal || herdStatus?.state === "running" || tree.workspacesLoaded);
+
+  const loadStart = useCallback(async () => {
+    if (!onboardingInstanceReady) return;
+    const gen = ++startGen.current;
+    try {
+      const row = parseStartRecord(await api.readOnboarding(selWs));
+      if (gen !== startGen.current) return;
+      setStartRecord(row);
+      setStartError(null);
+      setStartErrorClosed(false);
+    } catch (e) {
+      if (gen !== startGen.current) return;
+      const text = e instanceof Error ? e.message : String(e);
+      setStartError(text);
+      console.warn("onboarding probe failed", text);
+    }
+  }, [onboardingInstanceReady, selWs]);
+
+  useEffect(() => {
+    void loadStart();
+  }, [loadStart]);
+
+  const changeStart = useCallback(async (action: "advance" | "back" | "restart") => {
+    const gen = ++startGen.current;
+    setStartBusy(true);
+    setStartError(null);
+    try {
+      const row = parseStartRecord(await api.updateOnboarding(action, selWs, startRecord?.user || ""));
+      if (gen !== startGen.current) return;
+      setStartRecord(row);
+      setStartErrorClosed(false);
+      if (row.done) setStartManualOpen(false);
+      if (action === "restart") setSettingsOpen(false);
+    } catch (e) {
+      if (gen !== startGen.current) return;
+      setStartError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (gen === startGen.current) setStartBusy(false);
+    }
+  }, [selWs, startRecord?.user]);
+
+  const dismissStart = useCallback(() => {
+    try {
+      localStorage.setItem(LS_START_DISMISSED, "1");
+    } catch {}
+    setStartDismissed(true);
+    setStartManualOpen(false);
+    setStartErrorClosed(true);
+  }, []);
+
+  const restartStartFlow = useCallback(() => {
+    try {
+      localStorage.removeItem(LS_START_DISMISSED);
+    } catch {}
+    setStartDismissed(false);
+    setStartManualOpen(true);
+    void changeStart("restart");
+  }, [changeStart]);
 
   const { flushPersist } = usePersistChats({
     chats,
@@ -1737,17 +1771,32 @@ export function App() {
         }
       : null;
 
+  const onboardingWs = tree.workspaces.length === 1 ? tree.workspaces[0] : null;
+  const onboardingPersonas = onboardingWs ? tree.treePersonas[onboardingWs.id] : undefined;
+  const onboardingSessionsSettled = !!onboardingWs && onboardingPersonas !== undefined && onboardingPersonas.every((p) => tree.serverSessions[`${onboardingWs.id} ${p.id}`] !== undefined);
+  const totalServerSessions = (onboardingPersonas || []).reduce((n, p) => n + (tree.serverSessions[`${onboardingWs?.id || ""} ${p.id}`]?.length ?? 0), 0);
+  const hasNonDefaultNamedPersona = Object.values(tree.treePersonas).some((rows) => rows.some((p) => p.id !== "default"));
+  const isFreshEmptyHost = tree.workspacesLoaded && tree.workspaces.length <= 1 && (!onboardingWs || (onboardingSessionsSettled && totalServerSessions === 0)) && !hasNonDefaultNamedPersona;
+  const startAutoOpen = !startDismissed && !!startRecord && !startRecord.done && isFreshEmptyHost;
+  const startOpen = startManualOpen || startAutoOpen;
+  const onboardingPersonaIds = (onboardingPersonas || []).map((p) => p.id).join(",");
+
+  useEffect(() => {
+    if (!onboardingWs || !onboardingPersonas) return;
+    for (const persona of onboardingPersonas) tree.expandPersona(onboardingWs.id, persona.id);
+  }, [onboardingWs?.id, onboardingPersonaIds]);
+
   return (
     <ActivityProvider value={activityEnv}>
-    {((startError && !startErrorClosed) || (startRecord && !startRecord.done)) && (
+    {startOpen && (
       <OnboardingFrame
         record={startRecord}
-        error={startError && !startErrorClosed ? startError : null}
+        error={startManualOpen && startError && !startErrorClosed ? startError : null}
         busy={startBusy}
         onAdvance={() => void changeStart("advance")}
         onBack={() => void changeStart("back")}
         onRetry={() => void loadStart()}
-        onClose={() => setStartErrorClosed(true)}
+        onClose={dismissStart}
       />
     )}
     <div
@@ -2134,7 +2183,7 @@ export function App() {
           } : undefined}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveSettings}
-          onRestartStart={() => void changeStart("restart")}
+          onRestartStart={restartStartFlow}
           onProvidersChanged={refreshProviders}
         />
       )}

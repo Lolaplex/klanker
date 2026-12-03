@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { KlankerIntro } from "./KlankerIntro";
+import { Dialog } from "./ui/Dialog";
 import {
   SHELL_SETUP_CHECKS,
   START_STEPS,
@@ -68,6 +69,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
   useEffect(() => {
     if (step !== "intro") return;
     const skip = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && onClose) return;
       event.preventDefault();
       go();
     };
@@ -80,16 +82,13 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
   const title = error ? "Start" : ambiguous ? "Start" : step ? STEP_LABEL[step] : "Start";
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4"
-      data-start-frame="true"
-      data-start-step={step ?? (error ? "error" : ambiguous ? "ambiguous" : "done")}
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-      onClick={step === "intro" ? () => go() : undefined}
-    >
-      <div className="flex max-h-[90vh] min-h-[22rem] w-full max-w-3xl overflow-hidden rounded-lg border border-strong bg-surface font-mono text-xs text-ink-primary">
+    <Dialog open onClose={() => onClose?.()} title={title} maxWidth="max-w-3xl">
+      <div
+        className="flex min-h-[22rem] min-w-0 flex-1 overflow-hidden font-mono text-xs text-ink-primary"
+        data-start-frame="true"
+        data-start-step={step ?? (error ? "error" : ambiguous ? "ambiguous" : "done")}
+        onClick={step === "intro" ? () => go() : undefined}
+      >
         {step === "setup" && (
           <aside className="flex w-56 shrink-0 flex-col gap-3 border-r border-subtle p-4" data-setup-rail="true" aria-label="Checks">
             <div className="text-[10px] uppercase tracking-wider text-ink-dim">Checks</div>
@@ -123,8 +122,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
           </aside>
         )}
         <section className="flex min-w-0 flex-1 flex-col">
-          <header className="flex flex-wrap items-center gap-2 border-b border-subtle px-4 py-3">
-            <h2 className="text-[10px] uppercase tracking-wider text-ink-muted">{title}</h2>
+          <div className="flex flex-wrap items-center gap-2 border-b border-subtle px-4 py-3">
             {step && (
               <ol className="flex flex-wrap gap-1" aria-label="Steps">
                 {START_STEPS.map((name) => {
@@ -147,7 +145,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
                 })}
               </ol>
             )}
-          </header>
+          </div>
           <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-8 text-center">
             {error && <p data-start-error="true">{error}</p>}
             {ambiguous && <p data-start-ambiguous="true">This host has more than one start record. Name the user.</p>}
@@ -195,6 +193,6 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
           </footer>
         </section>
       </div>
-    </div>
+    </Dialog>
   );
 };

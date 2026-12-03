@@ -95,9 +95,11 @@ function cloneSanitized<T>(value: T): T {
   return sanitizeForCache(value);
 }
 
-export function swrKey(instanceId: string, workspace: string, domain: string): string {
+export function swrKey(instanceId: string, workspace: string, ...domainParts: string[]): string {
   const inst = encodeURIComponent((instanceId || "local").trim() || "local");
-  const ws = encodeURIComponent((workspace || "default").trim() || "default");
+  const hasWorkspace = domainParts.length > 0;
+  const ws = encodeURIComponent(((hasWorkspace ? workspace : "default") || "default").trim() || "default");
+  const domain = (hasWorkspace ? domainParts.filter((part) => part !== "").join(":") : workspace).trim();
   return `klanker:v1:inst:${inst}:ws:${ws}:${domain}`;
 }
 
@@ -524,7 +526,7 @@ export function useSWR<T>(
   useEffect(() => {
     if (!enabled || !opts.refreshIntervalMs) return undefined;
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void revalidate(false).catch(() => {});
+      if (document.visibilityState === "visible") void revalidate(true).catch(() => {});
     }, opts.refreshIntervalMs);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps

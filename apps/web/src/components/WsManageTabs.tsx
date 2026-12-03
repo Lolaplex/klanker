@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { Select } from "./ui/Select";
 import { Pause, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
-import type { JobRow, KlankerInstance, RoutineRow } from "../types/klanker";
-import { api } from "../services/api";
+import type { KlankerInstance, RoutineRow } from "../types/klanker";
+import { api, serializePersonaRowsForStorage } from "../services/api";
+import { invalidateSWRPrefix, swrKey, useSWR } from "../services/swrCache";
 import { dialogs } from "../services/dialogs";
 import { TracesPanel } from "./TracesPanel";
 import { inputClass } from "./ui/inputClass";
@@ -41,30 +42,33 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
   instance,
   workspace,
 }) => {
-  const [skills, setSkills] = useState<{ name: string; files: number; bytes: number }[]>([]);
-  const [routines, setRoutines] = useState<RoutineRow[]>([]);
   const [showAllWs, setShowAllWs] = useState(false);
   const [errorNote, setErrorNote] = useState("");
   const [statusNote, setStatusNote] = useState("");
   const [form, setForm] = useState({ name: "", prompt: "", at: "", cron: "" });
+  const skillsSwr = useSWR(
+    swrKey(instance.id, workspace, "skills"),
+    () => api.listSkills(instance, workspace),
+    { ttlMs: 30_000, persist: "session" }
+  );
+  const routinesSwr = useSWR(
+    swrKey(instance.id, "routines"),
+    () => api.listRoutines(instance),
+    { ttlMs: 30_000, persist: "session" }
+  );
+  const skills = skillsSwr.data ?? [];
+  const routines = routinesSwr.data ?? [];
+  const refreshSkills = skillsSwr.refresh;
+  const refreshRoutines = routinesSwr.refresh;
 
   const load = useCallback(async () => {
     setErrorNote("");
     try {
-      const [sk, ro] = await Promise.all([
-        api.listSkills(instance, workspace).catch(() => []),
-        api.listRoutines(instance).catch(() => []),
-      ]);
-      setSkills(sk);
-      setRoutines(ro);
+      await Promise.all([refreshSkills(), refreshRoutines()]);
     } catch (e) {
       setErrorNote(e instanceof Error ? e.message : String(e));
     }
-  }, [instance, workspace]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  }, [refreshSkills, refreshRoutines]);
 
   const delSkill = async (name: string) => {
     if (!(await dialogs.confirm(`Delete skill "${name}"?`, { danger: true }))) return;
@@ -109,10 +113,21 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
 
   return (
     <div className="flex flex-col gap-3">
-      <WsManageNotes error={errorNote} status={statusNote} />
+      <WsManageNotes error={errorNote || skillsSwr.error || routinesSwr.error} status={statusNote} />
 
       <div className="flex flex-col gap-1">
-        <span className="text-[10px] uppercase tracking-wider text-ink-dim">skills</span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] uppercase tracking-wider text-ink-dim">skills</span>
+          <button
+            type="button"
+            onClick={() => void load()}
+            title="Refresh skills and routines"
+            aria-label="Refresh skills and routines"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
+          >
+            <RefreshCw className="w-3 h-3" />
+          </button>
+        </div>
         <ul className="space-y-1.5">
           {skills.length === 0 && <li className="text-ink-dim">no skills in this workspace</li>}
           {skills.map((s) => (
@@ -189,22 +204,16 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
 /** Memory tab — list/filter/read/delete workspace memory files
  *  (absorbed from ManagePanel, klanker#160 U05). */
 export const WsMemoryTab: React.FC<{ instance: KlankerInstance; workspace: string }> = ({ instance, workspace }) => {
-  const [memFiles, setMemFiles] = useState<{ path: string; bytes: number }[]>([]);
   const [memQuery, setMemQuery] = useState("");
   const [memOpen, setMemOpen] = useState<{ path: string; content: string } | null>(null);
   const [note, setNote] = useState("");
-
-  const load = useCallback(async () => {
-    try {
-      setMemFiles(await api.listMemory(instance, workspace, memQuery));
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
-    }
-  }, [instance, workspace, memQuery]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const memoryKey = swrKey(instance.id, workspace, "memory", memQuery);
+  const memSwr = useSWR(
+    memoryKey,
+    () => api.listMemory(instance, workspace, memQuery),
+    { ttlMs: 30_000, persist: "session" }
+  );
+  const memFiles = memSwr.data ?? [];
 
   const openMem = async (path: string) => {
     try {
@@ -221,14 +230,15 @@ export const WsMemoryTab: React.FC<{ instance: KlankerInstance; workspace: strin
       .deleteMemory(instance, workspace, path)
       .then(() => {
         setMemOpen(null);
-        return load();
+        invalidateSWRPrefix(swrKey(instance.id, workspace, "memory"));
+        return memSwr.refresh();
       })
       .catch((e) => setNote(String(e)));
   };
 
   return (
     <div className="flex flex-col gap-2">
-      {note && <div className="text-[11px] text-red-400 break-words">{note}</div>}
+      {(note || memSwr.error) && <div className="text-[11px] text-red-400 break-words">{note || memSwr.error}</div>}
       {!memOpen ? (
         <>
           <input className={inputClass} placeholder="filter…" value={memQuery} onChange={(e) => setMemQuery(e.target.value)} />
@@ -277,38 +287,24 @@ export const WsJobsTracesTab: React.FC<{
 }> = ({ instance, workspace, onOpenSession, onNamePersona }) => {
   const [jobPersona, setJobPersona] = useState("");
   const [jobGoal, setJobGoal] = useState("");
-  const [jobList, setJobList] = useState<JobRow[]>([]);
   const [jobBusy, setJobBusy] = useState(false);
   const [jobNote, setJobNote] = useState<string | null>(null);
-  const [personas, setPersonas] = useState<{ id: string; name?: string }[]>([]);
   const [newPersona, setNewPersona] = useState("");
   const [tracesOpen, setTracesOpen] = useState(false);
+  const personasSwr = useSWR(
+    swrKey(instance.id, workspace, "personas"),
+    () => api.listPersonas(instance, workspace),
+    { ttlMs: 30_000, persist: "session", enabled: !!workspace, serialize: serializePersonaRowsForStorage }
+  );
+  const personas = personasSwr.data ?? [];
 
   const jobPersonaEff = jobPersona || personas[0]?.id || "";
-
-  useEffect(() => {
-    if (!workspace) {
-      setPersonas([]);
-      return;
-    }
-    void api.listPersonas(instance, workspace).then(setPersonas).catch(() => setPersonas([]));
-  }, [instance.id, workspace]);
-
-  useEffect(() => {
-    if (!workspace) return;
-    let alive = true;
-    const load = () =>
-      api
-        .listJobs(instance, workspace, jobPersonaEff)
-        .then((rows) => alive && setJobList(rows))
-        .catch(() => undefined);
-    void load();
-    const t = setInterval(load, 5000);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
-  }, [instance.id, workspace, jobPersonaEff]);
+  const jobsSwr = useSWR(
+    swrKey(instance.id, workspace, jobPersonaEff || "_", "jobs"),
+    () => api.listJobs(instance, workspace, jobPersonaEff),
+    { ttlMs: 15_000, persist: "session", enabled: !!workspace, refreshIntervalMs: 5000 }
+  );
+  const jobList = jobsSwr.data ?? [];
 
   const submitJob = async () => {
     const goal = jobGoal.trim();
@@ -323,7 +319,7 @@ export const WsJobsTracesTab: React.FC<{
       });
       setJobNote(`job ${job.id || ""} queued`);
       setJobGoal("");
-      setJobList(await api.listJobs(instance, workspace, jobPersonaEff));
+      await jobsSwr.refresh();
     } catch (e) {
       setJobNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -388,7 +384,7 @@ export const WsJobsTracesTab: React.FC<{
         >
           {jobBusy ? "queueing…" : "Run job"}
         </button>
-        {jobNote && <p className="mt-1 text-[11px] text-ink-muted">{jobNote}</p>}
+        {(jobNote || personasSwr.error || jobsSwr.error) && <p className="mt-1 text-[11px] text-ink-muted">{jobNote || personasSwr.error || jobsSwr.error}</p>}
       </div>
       <div className="border-t border-subtle pt-3 space-y-2">
         {jobList.length === 0 ? (

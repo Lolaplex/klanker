@@ -76,35 +76,31 @@ describe("theme switching propagates", () => {
   });
 
 
-  it("marks user theme flips with a temporary synchronized transition class", async () => {
+  it("falls back to an immediate synchronized flip when view transitions are unavailable", async () => {
     await act(async () => {
       setThemePreference("light");
     });
     assert.equal(document.documentElement.dataset.theme, "light");
-    assert.ok(document.documentElement.classList.contains("theme-switching"), "theme-switching missing during a user flip");
-    await act(async () => {
-      await new Promise((res) => setTimeout(res, 260));
-    });
-    assert.ok(!document.documentElement.classList.contains("theme-switching"), "theme-switching did not clear");
+    assert.ok(!document.documentElement.classList.contains("theme-view-transition"), "fallback must not leave snapshot suppression behind");
     await act(async () => {
       setThemePreference("dark");
     });
-    assert.ok(document.documentElement.classList.contains("theme-switching"), "theme-switching missing on reverse flip");
-    await act(async () => {
-      await new Promise((res) => setTimeout(res, 260));
-    });
-    assert.ok(!document.documentElement.classList.contains("theme-switching"), "reverse theme-switching did not clear");
+    assert.equal(document.documentElement.dataset.theme, "dark");
+    assert.ok(!document.documentElement.classList.contains("theme-view-transition"), "reverse fallback must not leave snapshot suppression behind");
   });
 
-  it("scopes one uniform crossfade to html.theme-switching with reduced-motion override", () => {
+  it("uses one root view-transition crossfade and suppresses per-element transitions only during capture", () => {
     const css = readFileSync("src/index.css", "utf-8");
-    assert.ok(css.includes("html.theme-switching,"), "theme-switching root rule missing");
-    assert.ok(css.includes("html.theme-switching *::after"), "theme-switching descendants rule missing");
-    assert.ok(css.includes("transition-property: background-color, color, border-color, fill, stroke, outline-color"), "uniform transition properties missing");
-    assert.ok(css.includes("transition-duration: 200ms"), "200ms duration missing");
-    assert.ok(css.includes("transition-delay: 0ms"), "zero delay missing");
+    assert.ok(css.includes("::view-transition-old(root),"), "old root snapshot rule missing");
+    assert.ok(css.includes("::view-transition-new(root)"), "new root snapshot rule missing");
+    assert.ok(css.includes("animation-duration: 180ms"), "180ms duration missing");
+    assert.ok(css.includes("cubic-bezier(0.22, 1, 0.36, 1)"), "crossfade easing missing");
+    assert.ok(css.includes("html.theme-view-transition,"), "capture suppression root rule missing");
+    assert.ok(css.includes("html.theme-view-transition *::after"), "capture suppression descendants rule missing");
+    assert.ok(css.includes("transition: none !important"), "capture transition suppression missing");
     assert.ok(css.includes("@media (prefers-reduced-motion: reduce)"), "reduced-motion override missing");
-    assert.ok(css.includes("transition-duration: 0ms !important"), "reduced-motion zero duration missing");
+    assert.ok(css.includes("animation-duration: 0ms"), "reduced-motion zero duration missing");
+    assert.ok(!css.includes("html.theme-switching"), "stale phase-drifting theme-switching rule remains");
   });
 
   it("applyResolvedMode sets the html class in lockstep with the dataset", () => {
@@ -197,11 +193,13 @@ describe("modal primitive consolidation", () => {
   });
 
 
-  it("Base-UI tabs style data-active with a persistent active tint", () => {
+  it("Base-UI tabs style the active word and underline without a filled box", () => {
     for (const path of ["src/components/ui/Tabs.tsx", "src/components/workbench/WorkbenchRail.tsx"]) {
       const src = readFileSync(path, "utf-8");
-      assert.ok(src.includes("data-[active]:bg-hover/70"), `${path} active tint missing`);
+      assert.ok(src.includes("data-[active]:text-ink-primary"), `${path} active word color missing`);
       assert.ok(src.includes("data-[active]:border-accent"), `${path} active border missing`);
+      assert.ok(!src.includes("data-[active]:bg-hover/70"), `${path} stale active fill remains`);
+      assert.ok(!src.includes("hover:bg-hover/40"), `${path} stale hover fill remains`);
       assert.ok(!src.includes("data-[selected]:"), `${path} stale data-selected selector remains`);
     }
   });

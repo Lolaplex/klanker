@@ -147,8 +147,6 @@ def resolve_user(host, explicit: str) -> str:
     if raw:
         return _check_user(raw)
     names = listed_users(host)
-    if len(names) > 1:
-        raise OnboardingError("Name the user.")
     if len(names) == 1:
         return names[0]
     return "local"

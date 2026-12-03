@@ -47,6 +47,23 @@ describe("ui/Select wrapper", () => {
     assert.ok(html.includes("ask"), "selected label missing");
     assert.ok(html.includes('aria-label="approval mode"'), "aria label missing");
   });
+
+  it("pill variant matches the composer provider pill and never forces form width", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(Select, {
+        value: "auto",
+        onChange: () => {},
+        ariaLabel: "thinking effort",
+        variant: "pill",
+        options: [{ value: "auto", label: "Think: Auto" }],
+      })
+    );
+    assert.ok(html.includes("rounded-full"), "pill rounding missing");
+    assert.ok(html.includes("bg-transparent"), "pill transparent surface missing");
+    assert.ok(html.includes("font-mono"), "pill mono type missing");
+    assert.ok(html.includes("h-11") && html.includes("md:h-8"), "pill responsive height missing");
+    assert.ok(!html.includes("w-full"), "pill was incorrectly forced to form width");
+  });
 });
 
 describe("ui/Dialog wrapper", () => {
