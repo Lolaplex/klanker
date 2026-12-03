@@ -77,9 +77,17 @@ def test_synced_persona_shim_feeds_harness_without_writeback(monkeypatch):
         "role": "operations", "memory": "shared",
         "allowed_kinds": ["*"], "caps_ref": "privileged",
     }
+    def fake_get_persona(ws, pid):
+        if original["row"].get("source") == "workspace":
+            merged = dict(synced)
+            merged.update(original["row"])
+            merged["source"] = "workspace"
+            merged.pop("synced", None)
+            return merged
+        return dict(synced)
+
     monkeypatch.setattr(harness_personas, "load_persona", fake_load)
-    monkeypatch.setattr(
-        relay_workspaces, "get_persona", lambda ws, pid: dict(synced))
+    monkeypatch.setattr(relay_workspaces, "get_persona", fake_get_persona)
     install_persona_sync_shim()
 
     row = harness_personas.load_persona("ops", workspace=object())
@@ -1023,3 +1031,60 @@ def test_memory_import_stamps_mem_host(tmp_path):
         assert v and v[0] == "h1"
     finally:
         conn.close()
+
+
+def test_synced_persona_shim_real_lww_newer_synced_wins_no_writeback(
+        tmp_path, monkeypatch):
+    """Real relay projection LWW: a synced persona whose datom timestamp is
+    strictly newer than persona.json mtime is served as source=synced; a
+    newer local edit takes its manifest back. Neither path writes back."""
+    import types
+
+    import runner.personas as harness_personas
+    from klanker.migrate import _ingest_persona_projection, _persona_sync_values
+    from klanker.shim import install_persona_sync_shim
+    from klanker.store_domains import ensure_domains
+
+    ws_dir = tmp_path / "ws"
+    pid = "ops"
+    old_ms = int((time.time() - 86400) * 1000)
+    path = _write_persona(
+        ws_dir, pid,
+        {"id": pid, "name": "Ops", "system_append": "disk old"},
+        mtime=old_ms / 1000)
+    conn = connect(ws_dir / "store.db")
+    ensure_domains(conn)
+    newer_ms = old_ms + 3600_000
+    attrs, _ = _persona_sync_values(pid, {
+        "id": pid, "name": "Ops", "system_append": "synced newer"})
+    datoms = [(f"persona:{pid}", a, v, True) for a, v in attrs.items()]
+    _ingest_persona_projection(conn, pid, newer_ms, "nodeB", datoms)
+    conn.close()
+
+    workspace = types.SimpleNamespace(
+        dir=ws_dir, personas=ws_dir / "personas",
+        store_db=ws_dir / "store.db")
+
+    def fake_load(name, workspace=None):
+        if name != pid:
+            return None
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["source"] = "workspace"
+        return doc
+
+    monkeypatch.setattr(harness_personas, "load_persona", fake_load)
+    install_persona_sync_shim()
+
+    row = harness_personas.load_persona(pid, workspace=workspace)
+    assert row["source"] == "synced"
+    assert row["system_append"] == "synced newer"
+    assert json.loads(path.read_text(encoding="utf-8"))["system_append"] == "disk old"
+
+    disk_newer_ms = newer_ms + 60_000
+    path.write_text(json.dumps(
+        {"id": pid, "name": "Ops", "system_append": "disk newest"}),
+        encoding="utf-8")
+    os.utime(path, (disk_newer_ms / 1000, disk_newer_ms / 1000))
+    row = harness_personas.load_persona(pid, workspace=workspace)
+    assert row["source"] == "workspace"
+    assert row["system_append"] == "disk newest"

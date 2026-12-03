@@ -294,3 +294,22 @@ def test_host_local_paths_redacted_from_synced_text(ws):
     text = session_messages(conn, "s1")[0]["text"]
     assert str(ws_dir) not in text
     assert "~" in text
+
+
+def test_project_traces_skips_replicated_rows(ws):
+    """Replicated trace rows are already projections of another host's
+    stream; re-projecting them here would duplicate msg:* entities under
+    the receiver's msg:host."""
+    ws_dir, conn = ws
+    tdir = ws_dir / "traces"
+    tdir.mkdir()
+    day = tdir / "2026-11-22.jsonl"
+    row = _line("2026-11-22T10:00:00Z", "user", "remote copy")
+    row["transport"] = "replicated"
+    _append(day, row)
+    stats = project_traces(conn, ws_dir, node="receiver")
+    assert stats["files"] == 1
+    assert stats["projected"] == 0
+    assert session_messages(conn, "s1") == []
+    offsets = json.loads((ws_dir / "msg_cursors.json").read_text())["files"]
+    assert offsets["2026-11-22.jsonl"] == day.stat().st_size

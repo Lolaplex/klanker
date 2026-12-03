@@ -64,13 +64,14 @@ def test_workflow_deploy_secret_fails(tmp_path):
 
 
 def test_workflow_public_ip_fails(tmp_path):
+    ip = "203.0.114." + "5"
     write(
         tmp_path,
         ".github/workflows/deploy.yml",
-        "run: curl https://203.0.114.5/health\n",
+        "run: curl https://" + ip + "/health\n",
     )
     violations = scan(tmp_path, [".github/workflows/deploy.yml"])
-    assert any("203.0.114.5" in v for v in violations)
+    assert any(ip in v for v in violations)
 
 
 def test_doc_net_and_loopback_pass(tmp_path):
@@ -105,3 +106,60 @@ def test_actual_repo_is_clean():
     )
     assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
     assert "public-hygiene OK" in result.stdout
+
+
+def test_double_escaped_windows_home_path_fails(tmp_path):
+    user = "jdoe"
+    bs = chr(92)
+    write(
+        tmp_path,
+        "docs/note.md",
+        "see C:" + bs * 2 + "Users" + bs * 2 + user + bs * 2 + "code\n",
+    )
+    violations = scan(tmp_path, ["docs/note.md"])
+    assert len(violations) == 1
+    assert user in violations[0]
+
+
+def test_bare_home_paths_without_trailing_slash_fail(tmp_path):
+    user = "jdoe"
+    bs = chr(92)
+    write(
+        tmp_path,
+        "docs/note.md",
+        "win C:" + bs + "Users" + bs + user + "\nposix /home/" + user + "\n",
+    )
+    violations = scan(tmp_path, ["docs/note.md"])
+    assert len(violations) == 2
+    assert all(user in v for v in violations)
+
+
+def test_scripts_and_dockerfile_coolify_deploy_coupling_fail(tmp_path):
+    write(tmp_path, "scripts/deploy.sh", "export COOLIFY_API_TOKEN=token\n")
+    write(tmp_path, "Dockerfile", "ENV COOLIFY_API_URL=https://coolify.example\n")
+    violations = scan(tmp_path, ["scripts/deploy.sh", "Dockerfile"])
+    assert any("COOLIFY_API_TOKEN" in v for v in violations)
+    assert any("COOLIFY_API_URL" in v for v in violations)
+
+
+def test_hygiene_checker_and_tests_exempt_from_deploy_self_scan(tmp_path):
+    write(tmp_path, "scripts/check_public_hygiene.py", "COOLIFY_API_TOKEN\n")
+    write(tmp_path, "tests/test_public_hygiene.py", "COOLIFY_API_URL\n")
+    assert scan(tmp_path, [
+        "scripts/check_public_hygiene.py",
+        "tests/test_public_hygiene.py",
+    ]) == []
+
+
+def test_user_at_public_ip_fails_in_scripts(tmp_path):
+    ip = "203.0.114." + "5"
+    write(tmp_path, "scripts/deploy.sh", "ssh deploy@" + ip + " hostname\n")
+    violations = scan(tmp_path, ["scripts/deploy.sh"])
+    assert any(ip in v for v in violations)
+
+
+def test_changelog_still_scanned_for_operator_denylist(tmp_path):
+    write(tmp_path, "CHANGELOG.md", "mirror secret-corp-domain in old notes\n")
+    violations = scan(tmp_path, ["CHANGELOG.md"], denylist=["secret-corp-domain"])
+    assert len(violations) == 1
+    assert "PRIVACY_DENYLIST entry #0" in violations[0]

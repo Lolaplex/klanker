@@ -231,6 +231,7 @@ class TestKlanker(unittest.TestCase):
                  patch("pathlib.Path.home", return_value=fake_home), \
                  patch("klanker.nucleus.probe_host", return_value=caps), \
                  patch("klanker.mgmt.install", return_value=True), \
+                 patch("klanker.persona_appearance.install_persona_face", return_value=True), \
                  patch.dict(sys.modules, {
                      "agents_relay": fake_relay_pkg,
                      "agents_relay.__main__": fake_relay_main_mod,
@@ -301,6 +302,7 @@ class TestKlanker(unittest.TestCase):
                  patch("pathlib.Path.home", return_value=fake_home), \
                  patch("klanker.nucleus.probe_host", return_value=caps), \
                  patch("klanker.mgmt.install", return_value=True), \
+                 patch("klanker.persona_appearance.install_persona_face", return_value=True), \
                  patch.dict(sys.modules, {
                      "agents_relay": fake_relay_pkg,
                      "agents_relay.__main__": fake_relay_main_mod,
@@ -318,6 +320,7 @@ class TestKlanker(unittest.TestCase):
                  patch("pathlib.Path.home", return_value=fake_home), \
                  patch("klanker.nucleus.probe_host", return_value=caps), \
                  patch("klanker.mgmt.install", return_value=True), \
+                 patch("klanker.persona_appearance.install_persona_face", return_value=True), \
                  patch.dict(sys.modules, {
                      "agents_relay": fake_relay_pkg,
                      "agents_relay.__main__": fake_relay_main_mod,
@@ -635,3 +638,45 @@ class TestQrEncoder(unittest.TestCase):
         self.assertTrue(mat[3][3])
         art = render_qr_unicode("hello")
         self.assertTrue(art.splitlines())
+
+
+def test_discord_numeric_user_never_becomes_telegram_dm():
+    import io
+    import os
+    from contextlib import redirect_stdout
+    from unittest.mock import patch
+
+    from klanker.remind import build_send_verb
+    from klanker.routine import deliver_reply, relay_can_deliver
+
+    assert not relay_can_deliver("discord", "42")
+    verb = build_send_verb("42", "hello", channel="discord")
+    assert "agents_relay" not in verb
+    assert "telegram:dm:42" not in verb
+
+    buf = io.StringIO()
+    with patch("agents_relay.chat_dispatch.send_text") as send, redirect_stdout(buf):
+        deliver_reply("42", "hello", channel="discord")
+    send.assert_not_called()
+    assert "hello" in buf.getvalue()
+
+    with patch.dict(os.environ, {"KLANKER_CHAT_TARGET": "discord:777:123:456"}):
+        verb = build_send_verb("42", "hello", channel="discord")
+        assert "agents_relay" not in verb
+        buf = io.StringIO()
+        with patch("agents_relay.chat_dispatch.send_text") as send, redirect_stdout(buf):
+            deliver_reply("42", "hello", channel="discord")
+        send.assert_not_called()
+        assert "hello" in buf.getvalue()
+
+
+def test_ambient_chat_target_only_defaults_new_routine_targets():
+    import os
+    from unittest.mock import patch
+
+    from klanker.routine import default_routine_target, explicit_routine_target
+
+    with patch.dict(os.environ, {"KLANKER_CHAT_TARGET": "discord:777:123:456"}):
+        assert default_routine_target("") == "discord:777:123:456"
+        assert explicit_routine_target("") == ""
+        assert explicit_routine_target("discord:777:123:456") == "discord:777:123:456"

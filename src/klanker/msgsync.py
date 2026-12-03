@@ -532,7 +532,7 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
             if b'"message"' not in raw and b'"frame"' not in raw:
                 continue  # cheap pre-filter: only message/frame events
             ev = TraceEvent.from_json(raw.decode("utf-8", errors="replace"))
-            if ev is None:
+            if ev is None or getattr(ev, "transport", None) == "replicated":
                 continue
             stats[project_event(conn, node, ev, traces_dir=tdir)] += 1
             sid = str(getattr(ev, "session", "") or "")

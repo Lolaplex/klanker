@@ -37,6 +37,10 @@ log = logging.getLogger(__name__)
 
 TICK_SEC = max(1.0, float(
     os.environ.get("KLANKER_SYNC_TICK_SEC", "60") or 60))
+EVENT_BATCH_MAX_ROWS = 100
+EVENT_BATCH_MAX_BYTES = 256 * 1024
+FORWARD_LOG_NAME = "forward.jsonl"
+FORWARD_LOG_KEY = "__forward__"
 
 # Trace-event drain state is per workspace directory but can be touched by
 # several peer workers; one process-wide lock keeps seq/offset commits sane.
@@ -283,6 +287,7 @@ class WsSync:
         local_node: str | None = None,
         book: PeerBook | None = None,
         peer_node: str = "",
+        forward_events: bool = False,
     ) -> None:
         self.ws_id = ws_id
         self.peer = peer_id
@@ -323,6 +328,7 @@ class WsSync:
         self.book = book or PeerBook(Path(ws_dir) / "sync_peers.json")
         self.seen = BoundedSeen()
         self.event_seen = BoundedSeen()
+        self._forward_events = forward_events
         self._event_dir = _event_state_dir(ws_dir)
         self._event_peer = _safe_peer(peer_id)
         self._send = send          # fn(kind, payload) -> channel frame
@@ -401,18 +407,63 @@ class WsSync:
     # -- typed first-party trace events ---------------------------------
 
     def _event_state_path(self) -> Path:
+        return self._event_dir / f"{self._event_peer}.state.json"
+
+    def _legacy_event_state_path(self) -> Path:
         return self._event_dir / "state.json"
+
+    def _forward_log_path(self) -> Path:
+        return self._event_dir / FORWARD_LOG_NAME
 
     def _event_pending_path(self) -> Path:
         return self._event_dir / f"{self._event_peer}.pending.json"
 
-    def _load_event_state(self) -> dict:
-        data = _read_json(self._event_state_path())
-        files = data.get("files")
+    def _legacy_event_pending_path(self) -> Path:
+        return self._event_dir / "pending.json"
+
+    def _migrate_legacy_event_pending(self) -> None:
+        path = self._event_pending_path()
+        legacy = self._legacy_event_pending_path()
+        if path.exists() or not legacy.is_file():
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            legacy.replace(path)
+        except OSError:
+            pass
+
+    def _event_quarantine_path(self) -> Path:
+        return self._event_dir / f"{self._event_peer}.quarantine.jsonl"
+
+    @staticmethod
+    def _normalise_event_state(data: dict) -> dict:
+        raw_files = data.get("files")
+        files = {}
+        if isinstance(raw_files, dict):
+            for name, value in raw_files.items():
+                try:
+                    files[str(name)] = max(0, int(value or 0))
+                except (TypeError, ValueError):
+                    continue
         return {
             "next_seq": max(1, int(data.get("next_seq") or 1)),
-            "files": dict(files) if isinstance(files, dict) else {},
+            "files": files,
         }
+
+    def _load_event_state(self) -> dict:
+        path = self._event_state_path()
+        data = _read_json(path)
+        if not data:
+            legacy_path = self._legacy_event_state_path()
+            legacy = _read_json(legacy_path)
+            if legacy:
+                data = self._normalise_event_state(legacy)
+                _write_json_atomic(path, data)
+                try:
+                    legacy_path.unlink()
+                except OSError:
+                    pass
+        return self._normalise_event_state(data)
 
     def _commit_event_ack(self, cursor: int) -> None:
         if cursor <= 0:
@@ -420,13 +471,20 @@ class WsSync:
         pending_path = self._event_pending_path()
         state_path = self._event_state_path()
         with _EVENT_STATE_LOCK:
+            self._migrate_legacy_event_pending()
             pending = _read_json(pending_path)
             state = self._load_event_state()
             if not pending or int(pending.get("seq") or 0) != cursor:
                 return
             files = pending.get("files")
             if isinstance(files, dict):
-                state["files"] = files
+                committed_files = {}
+                for name, value in files.items():
+                    try:
+                        committed_files[str(name)] = max(0, int(value or 0))
+                    except (TypeError, ValueError):
+                        continue
+                state["files"] = committed_files
             state["next_seq"] = max(state["next_seq"], cursor + 1)
             _write_json_atomic(state_path, state)
             try:
@@ -434,51 +492,133 @@ class WsSync:
             except OSError:
                 pass
 
+    @staticmethod
+    def _syncable_wire_event(event, syncable_event) -> dict | None:
+        if not isinstance(event, dict):
+            return None
+        if event.get("transport") == "replicated":
+            return None
+        for field in ("ts", "session", "type"):
+            if not isinstance(event.get(field), str) or not event[field].strip():
+                return None
+        return syncable_event(event)
+
+    def _scan_event_file(
+        self,
+        path: Path,
+        offset: int,
+        rows: list[dict],
+        batch_bytes: int,
+        *,
+        forward: bool,
+        syncable_event,
+    ) -> tuple[int, int, bool]:
+        new_offset = offset
+        capped = False
+        try:
+            fh = path.open("rb")
+        except OSError:
+            return new_offset, batch_bytes, False
+        with fh:
+            fh.seek(offset)
+            while True:
+                line = fh.readline()
+                if not line or not line.endswith(b"\n"):
+                    break
+                next_offset = new_offset + len(line)
+                try:
+                    obj = json.loads(line.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    new_offset = next_offset
+                    continue
+                event = obj
+                if forward:
+                    if not isinstance(obj, dict):
+                        new_offset = next_offset
+                        continue
+                    if str(obj.get("source") or "") == self.peer:
+                        new_offset = next_offset
+                        continue
+                    event = obj.get("row")
+                safe = self._syncable_wire_event(event, syncable_event)
+                if safe is None:
+                    new_offset = next_offset
+                    continue
+                try:
+                    encoded = json.dumps(
+                        safe, ensure_ascii=False,
+                        separators=(",", ":")).encode("utf-8")
+                except (TypeError, ValueError):
+                    new_offset = next_offset
+                    continue
+                row_bytes = len(encoded)
+                if row_bytes > EVENT_BATCH_MAX_BYTES:
+                    log.warning(
+                        "ws %s: skipping oversized trace event (%d bytes)",
+                        self.ws_id, row_bytes)
+                    new_offset = next_offset
+                    continue
+                if (len(rows) >= EVENT_BATCH_MAX_ROWS
+                        or batch_bytes + row_bytes > EVENT_BATCH_MAX_BYTES):
+                    capped = True
+                    break
+                rows.append(safe)
+                batch_bytes += row_bytes
+                new_offset = next_offset
+                if (len(rows) >= EVENT_BATCH_MAX_ROWS
+                        or batch_bytes >= EVENT_BATCH_MAX_BYTES):
+                    capped = True
+                    break
+        return new_offset, batch_bytes, capped
+
     def _scan_syncable_events(self, state: dict) -> tuple[list[dict], dict]:
         from agents_traces.replication import syncable_event
 
         rows: list[dict] = []
         offsets: dict[str, int] = {}
+        batch_bytes = 0
         traces = Path(self.ws_dir) / "traces"
-        files = sorted(traces.glob("*.jsonl")) if traces.is_dir() else []
+        sources = [
+            (path, path.name, False)
+            for path in (sorted(traces.glob("*.jsonl"))
+                         if traces.is_dir() else [])
+        ]
+        forward_path = self._forward_log_path()
+        if forward_path.is_file():
+            sources.append((forward_path, FORWARD_LOG_KEY, True))
         committed = state.get("files") or {}
-        for path in files:
-            name = path.name
+        source_keys = {key for _path, key, _forward in sources}
+        for name, value in (committed.items() if isinstance(committed, dict) else []):
+            if name not in source_keys:
+                continue
             try:
-                offset = int(committed.get(name) or 0)
+                offsets[str(name)] = max(0, int(value or 0))
             except (TypeError, ValueError):
-                offset = 0
+                continue
+        for path, key, forward in sources:
+            offset = offsets.get(key, 0)
             try:
                 size = path.stat().st_size
             except OSError:
                 continue
-            if size <= offset:
-                offsets[name] = offset
+            if size < offset:
+                offset = 0
+            if size == offset:
+                offsets[key] = offset
                 continue
-            new_offset = offset
-            with path.open("rb") as fh:
-                fh.seek(offset)
-                blob = fh.read()
-            lines = blob.splitlines(keepends=True)
-            for line in lines:
-                if not line.endswith(b"\n"):
-                    break  # partial tail: leave it for the next tick
-                try:
-                    event = json.loads(line.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    new_offset += len(line)
-                    continue
-                new_offset += len(line)
-                safe = syncable_event(event)
-                if safe is not None:
-                    rows.append(safe)
-            offsets[name] = new_offset
+            new_offset, batch_bytes, capped = self._scan_event_file(
+                path, offset, rows, batch_bytes,
+                forward=forward, syncable_event=syncable_event)
+            offsets[key] = new_offset
+            if capped:
+                break
         return rows, offsets
 
     def drain_events(self) -> int:
-        """Send one ack-gated batch of syncable first-party trace events."""
+        """Send one ack-gated bounded batch of syncable trace events."""
         pending_path = self._event_pending_path()
         with _EVENT_STATE_LOCK:
+            self._migrate_legacy_event_pending()
             pending = _read_json(pending_path)
             if not pending:
                 state = self._load_event_state()
@@ -513,19 +653,138 @@ class WsSync:
         })
         return int(pending.get("seq") or 0)
 
+    @staticmethod
+    def _valid_inbound_event_row(raw) -> bool:
+        if not isinstance(raw, dict):
+            return False
+        session = raw.get("session")
+        event_type = raw.get("type")
+        ts = raw.get("ts")
+        metadata = raw.get("metadata")
+        key = str(raw.get("event_id") or raw.get("natural_key") or "")
+        return bool(
+            isinstance(session, str) and session.strip()
+            and isinstance(event_type, str) and event_type.strip()
+            and isinstance(ts, str) and ts.strip()
+            and raw.get("sync_scope") in ("workspace", "room")
+            and raw.get("origin_class") == "first_party"
+            and (metadata is None or isinstance(metadata, dict))
+            and key.strip())
+
+    def _partition_event_envelopes(self, envelopes) -> tuple[list[dict], list[dict]]:
+        clean: list[dict] = []
+        bad: list[dict] = []
+        for env in envelopes or []:
+            events = env.get("events") if isinstance(env, dict) else None
+            if (not isinstance(env, dict) or env.get("v") != 2
+                    or not isinstance(env.get("actor"), str)
+                    or not env.get("actor")
+                    or not isinstance(env.get("seq"), int)
+                    or isinstance(env.get("seq"), bool)
+                    or not isinstance(env.get("hlc"), str)
+                    or env.get("op", "events") != "events"
+                    or not isinstance(events, list)):
+                bad.append({"error": "malformed event envelope", "envelope": env})
+                continue
+            valid = []
+            for raw in events:
+                if self._valid_inbound_event_row(raw):
+                    valid.append(raw)
+                else:
+                    bad.append({"error": "malformed event row", "row": raw})
+            if valid or not events:
+                env_clean = dict(env)
+                env_clean["events"] = valid
+                clean.append(env_clean)
+        return clean, bad
+
+    def _quarantine_event_rows(self, rows: list[dict]) -> None:
+        if not rows:
+            return
+        path = self._event_quarantine_path()
+        try:
+            with _EVENT_STATE_LOCK:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a", encoding="utf-8") as fh:
+                    for row in rows:
+                        fh.write(json.dumps(
+                            {"ts": time.time(), **row},
+                            ensure_ascii=False, default=str,
+                            separators=(",", ":")) + "\n")
+        except OSError as exc:
+            log.warning(
+                "ws %s: trace-event quarantine write failed: %s",
+                self.ws_id, exc)
+
+    def _append_replicated_rows(self, rows: list[dict]):
+        from agents_traces.replication import append_replicated_event
+        from agents_traces.store import TraceStore
+
+        store = TraceStore(Path(self.ws_dir) / "traces")
+        batch = getattr(store, "append_replicated_events", None)
+        if callable(batch):
+            return list(batch(rows) or [])
+        appended = []
+        for row in rows:
+            event = append_replicated_event(row, store)
+            if event is not None:
+                appended.append(event)
+        return appended
+
+    def _append_forwarded_events(self, rows: list[dict]) -> None:
+        if not self._forward_events or not rows:
+            return
+        path = self._forward_log_path()
+        try:
+            with _EVENT_STATE_LOCK:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a", encoding="utf-8") as fh:
+                    for row in rows:
+                        wire = dict(row)
+                        wire.pop("transport", None)
+                        fh.write(json.dumps(
+                            {"source": self.peer, "row": wire},
+                            ensure_ascii=False,
+                            separators=(",", ":")) + "\n")
+        except OSError as exc:
+            log.warning(
+                "ws %s: trace-event forward journal write failed: %s",
+                self.ws_id, exc)
+
     def on_events(self, payload: dict) -> None:
         envelopes = payload.get("envelopes") or []
-        with self._db:
-            stats = receive_events(envelopes, self._ingest_event, self.event_seen)
-        if stats.get("applied"):
-            log.info(
-                "ws %s: +%d replicated trace events from %s",
-                self.ws_id, stats["applied"], self.peer)
+        clean, bad = self._partition_event_envelopes(envelopes)
+        if bad:
+            self._quarantine_event_rows(bad)
+            log.warning(
+                "ws %s: quarantined %d malformed trace-event rows from %s",
+                self.ws_id, len(bad), self.peer)
+        rows: list[dict] = []
+
+        def _collect(row: dict) -> bool:
+            rows.append(row)
+            return True
+
+        stats = receive_events(clean, _collect, None)
         if stats.get("refused"):
             log.warning(
                 "ws %s: trace-event batch from %s refused=%d",
                 self.ws_id, self.peer, stats["refused"])
+        try:
+            appended = self._append_replicated_rows(rows)
+        except Exception as exc:  # noqa: BLE001 - retry the batch next delivery
+            log.warning(
+                "ws %s: replicated trace-event append from %s failed: %s",
+                self.ws_id, self.peer, exc)
             return
+        self._append_forwarded_events(rows)
+        if rows:
+            log.info(
+                "ws %s: +%d replicated trace events from %s (%d new)",
+                self.ws_id, len(rows), self.peer, len(appended))
+        if appended:
+            _emit_local_event("session.changed", {"source": "sync"},
+                              workspace=self.ws_id)
         bc = payload.get("batch_cursor")
         if bc is not None:
             self._send("ack", {
@@ -535,10 +794,7 @@ class WsSync:
             })
 
     def _ingest_event(self, row: dict) -> bool:
-        from agents_traces.replication import append_replicated_event
-        from agents_traces.store import TraceStore
-
-        append_replicated_event(row, TraceStore(Path(self.ws_dir) / "traces"))
+        self._append_replicated_rows([row])
         return True
 
     # -- receive side ---------------------------------------------------
@@ -1494,6 +1750,7 @@ class SyncRuntime:
                     local_node=self.local_node(),
                     book=self._book_for(ws_dir),
                     peer_node=self._device_host(device_id),
+                    forward_events=True,
                 )
                 self._hub_workers[key] = w
             return w

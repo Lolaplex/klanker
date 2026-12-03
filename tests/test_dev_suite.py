@@ -129,6 +129,27 @@ class DevSuiteRefreshTests(unittest.TestCase):
             self.assertLess(lines.index("agents-workspace: current 0.2.0"), lines.index("agents-relay: refreshed 0.1.1 -> 0.2.0"))
             self.assertLess(lines.index("agents-relay: refreshed 0.1.1 -> 0.2.0"), lines.index("klanker: current 0.3.0"))
 
+    def test_refresh_local_treats_local_build_metadata_as_current(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_pkg(root, "klanker", "0.3.0")
+            calls: list[list[str]] = []
+
+            def fake_version(dist: str) -> str:
+                return "0.3.0+g47d75bf"
+
+            def fake_install(args: list[str], *, dry_run: bool) -> int:
+                calls.append(args)
+                return 0
+
+            buf = io.StringIO()
+            with patch.object(dev_suite.metadata, "version", new=fake_version),                  patch.object(dev_suite, "_pip_install", new=fake_install),                  redirect_stdout(buf):
+                rc = dev_suite.refresh_local(root)
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(calls, [])
+            self.assertIn("klanker: current 0.3.0+g47d75bf", buf.getvalue())
+
     def test_refresh_local_force_reinstalls_and_failure_fails(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

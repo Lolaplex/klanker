@@ -1677,3 +1677,227 @@ def test_hub_echoes_to_sender_when_membership_widened(tmp_path, monkeypatch):
     assert len(owner_frames) == 1
     assert sorted(owner_frames[0][2]["sync_hosts"]) == ["dev-a", "dev-b"]
     _close_runtime(rt)
+
+
+# ---------- W16E trace-event sync hardening --------------------------------
+
+
+def test_trace_events_three_node_fanout_per_peer_and_zero_echo(tmp_path):
+    """A -> hub -> B+C: acking B advances only B's per-peer cursor; C can
+    still drain the same forwarded row. The origin peer A gets no echo."""
+    dir_a = tmp_path / "a"
+    dir_hub = tmp_path / "hub"
+    out_a, out_ha, out_hb, out_hc = [], [], [], []
+    a = WsSync("ws1", dir_a, "nodeA", "hub",
+               lambda k, p: out_a.append((k, p)), origin_only=True)
+    ha = WsSync("ws1", dir_hub, "nodeHub", "nodeA",
+                lambda k, p: out_ha.append((k, p)),
+                forward_events=True)
+    hb = WsSync("ws1", dir_hub, "nodeHub", "nodeB",
+                lambda k, p: out_hb.append((k, p)),
+                forward_events=True)
+    hc = WsSync("ws1", dir_hub, "nodeHub", "nodeC",
+                lambda k, p: out_hc.append((k, p)),
+                forward_events=True)
+    try:
+        _append_trace(dir_a, [_trace_event(event_id="evt_fanout")])
+        assert a.drain_events() == 1
+        payload = out_a[0][1]
+        ha.on_events(payload)
+        assert ("ack", {"ws": "ws1", "kind": "event", "cursor": 1}) in out_ha
+        out_ha.clear()
+
+        assert hb.drain_events() == 1
+        b_payload = out_hb[0][1]
+        assert [e["event_id"] for e in b_payload["envelopes"][0]["events"]] == ["evt_fanout"]
+        hb.on_ack({"kind": "event", "cursor": b_payload["batch_cursor"]})
+        assert not hb._event_pending_path().exists()
+
+        # The crucial multi-peer regression: B's ack must not consume C's
+        # cursor or drop the forward-journal row before C drains it.
+        assert hc.drain_events() == 1
+        c_payload = out_hc[0][1]
+        assert [e["event_id"] for e in c_payload["envelopes"][0]["events"]] == ["evt_fanout"]
+        assert hb._event_state_path().name != hc._event_state_path().name
+        assert hb._event_state_path().exists()
+        assert hc._event_pending_path().exists()
+
+        # A -> hub -> A is silent: the origin source is filtered out of the
+        # forward journal, and replicated rows in hub traces are not resynced.
+        assert ha.drain_events() == 0
+        assert [k for k, _ in out_ha if k == "op"] == []
+    finally:
+        for worker in (a, ha, hb, hc):
+            worker.close()
+
+
+def test_trace_event_batch_cap_and_shrunk_file_offset_reset(tmp_path):
+    from klanker.wssync import EVENT_BATCH_MAX_ROWS
+
+    ws_dir = tmp_path / "ws"
+    sent = []
+    w = WsSync("ws1", ws_dir, "nodeA", "hub",
+               lambda k, p: sent.append((k, p)))
+    try:
+        rows = [_trace_event(event_id=f"evt_cap_{i}") for i in range(EVENT_BATCH_MAX_ROWS + 5)]
+        path = _append_trace(ws_dir, rows)
+        assert w.drain_events() == 1
+        first = sent[-1][1]
+        assert len(first["envelopes"][0]["events"]) == EVENT_BATCH_MAX_ROWS
+        w.on_ack({"kind": "event", "cursor": first["batch_cursor"]})
+        assert w.drain_events() == 2
+        second = sent[-1][1]
+        assert len(second["envelopes"][0]["events"]) == 5
+        w.on_ack({"kind": "event", "cursor": second["batch_cursor"]})
+        state = json.loads(w._event_state_path().read_text(encoding="utf-8"))
+        assert state["files"][path.name] == path.stat().st_size
+
+        # Rewrite the file shorter than the committed cursor. The next scan
+        # must rewind instead of stalling forever at a dead offset.
+        padding = "x" * 4096
+        _append_trace(ws_dir, [_trace_event(event_id="evt_long", metadata={"pad": padding})])
+        assert w.drain_events() == 3
+        w.on_ack({"kind": "event", "cursor": 3})
+        before = json.loads(w._event_state_path().read_text(encoding="utf-8"))["files"][path.name]
+        short = json.dumps(_trace_event(event_id="evt_shrunk")) + "\n"
+        path.write_text(short, encoding="utf-8")
+        assert path.stat().st_size < before
+        sent.clear()
+        assert w.drain_events() == 4
+        assert sent and sent[-1][1]["envelopes"][0]["events"][0]["event_id"] == "evt_shrunk"
+    finally:
+        w.close()
+
+
+def test_trace_event_poison_row_quarantined_valid_row_acked(tmp_path):
+    from agents_sync.opdist import pack_events
+
+    ws_dir = tmp_path / "ws"
+    sent = []
+    w = WsSync("ws1", ws_dir, "nodeHub", "nodeA",
+               lambda k, p: sent.append((k, p)))
+    try:
+        valid = _trace_event(event_id="evt_valid")
+        env = pack_events([valid], "nodeA", seq=1, hlc=valid["ts"])
+        env["events"].append({"event_id": "evt_bad", "type": "chat_reaction"})
+        w.on_events({
+            "v": 2, "ws": "ws1", "op": "events", "batch_cursor": 7,
+            "envelopes": [env],
+        })
+        assert ("ack", {"ws": "ws1", "kind": "event", "cursor": 7}) in sent
+        rows = _trace_rows(ws_dir)
+        assert [r["event_id"] for r in rows] == ["evt_valid"]
+        quarantine = w._event_quarantine_path().read_text(encoding="utf-8")
+        assert "evt_bad" in quarantine
+        assert "malformed event row" in quarantine
+    finally:
+        w.close()
+
+
+def test_on_events_replicated_trace_emits_session_changed(tmp_path, open_bus):
+    from agents_relay import events as relay_events
+
+    src_dir = tmp_path / "src"
+    dst_dir = tmp_path / "dst"
+    out_src = []
+    src = WsSync("ws1", src_dir, "nodeA", "hub",
+                 lambda k, p: out_src.append((k, p)))
+    dst = WsSync("ws1", dst_dir, "nodeHub", "nodeA",
+                 lambda k, p: None)
+    try:
+        _append_trace(src_dir, [_trace_event(event_id="evt_sse")])
+        assert src.drain_events() == 1
+        payload = out_src[0][1]
+        sub = relay_events.subscribe()
+        try:
+            dst.on_events(payload)
+            bus = _drain_bus(sub)
+        finally:
+            relay_events.unsubscribe(sub)
+        events = [e for e in bus if e["kind"] == "session.changed"]
+        assert events
+        assert events[0]["workspace"] == "ws1"
+        assert events[0]["payload"] == {"source": "sync"}
+    finally:
+        src.close()
+        dst.close()
+
+
+def test_trace_event_legacy_state_and_pending_migrate_to_peer_files(tmp_path):
+    ws_dir = tmp_path / "ws"
+    state_dir = ws_dir / "sync_events"
+    state_dir.mkdir(parents=True)
+    legacy_state = {
+        "next_seq": 4,
+        "files": {"2026-01-01.jsonl": 123},
+    }
+    (state_dir / "state.json").write_text(json.dumps(legacy_state), encoding="utf-8")
+    legacy_pending = {"seq": 3, "files": {"2026-01-01.jsonl": 100}, "envelopes": []}
+    (state_dir / "pending.json").write_text(json.dumps(legacy_pending), encoding="utf-8")
+    w = WsSync("ws1", ws_dir, "nodeA", "peer/with separators",
+               lambda k, p: None)
+    try:
+        state = w._load_event_state()
+        assert state == legacy_state
+        assert not w._legacy_event_state_path().exists()
+        assert w._event_state_path().name == "peer_with_separators.state.json"
+        w._migrate_legacy_event_pending()
+        assert not w._legacy_event_pending_path().exists()
+        assert json.loads(w._event_pending_path().read_text(encoding="utf-8")) == legacy_pending
+    finally:
+        w.close()
+
+
+def test_trace_event_byte_cap_splits_before_large_row(tmp_path, monkeypatch):
+    import klanker.wssync as wssync_mod
+
+    monkeypatch.setattr(wssync_mod, "EVENT_BATCH_MAX_ROWS", 1000)
+    monkeypatch.setattr(wssync_mod, "EVENT_BATCH_MAX_BYTES", 700)
+    ws_dir = tmp_path / "ws"
+    sent = []
+    w = WsSync("ws1", ws_dir, "nodeA", "hub",
+               lambda k, p: sent.append((k, p)))
+    try:
+        pad = "x" * 260
+        rows = [
+            _trace_event(event_id=f"evt_bytes_{i}", metadata={"pad": pad})
+            for i in range(4)
+        ]
+        _append_trace(ws_dir, rows)
+        assert w.drain_events() == 1
+        events = sent[-1][1]["envelopes"][0]["events"]
+        assert 0 < len(events) < 4
+        wire_bytes = sum(len(json.dumps(e, separators=(",", ":")).encode("utf-8")) for e in events)
+        assert wire_bytes <= 700
+    finally:
+        w.close()
+
+
+def test_trace_event_capped_batch_preserves_unscanned_file_offsets(tmp_path):
+    ws_dir = tmp_path / "ws"
+    sent = []
+    w = WsSync("ws1", ws_dir, "nodeA", "hub",
+               lambda k, p: sent.append((k, p)))
+    try:
+        traces = ws_dir / "traces"
+        traces.mkdir(parents=True)
+        day1 = traces / "2026-01-01.jsonl"
+        day2 = traces / "2026-01-02.jsonl"
+        day2.write_text(json.dumps(_trace_event(event_id="evt_day2_first")) + "\n", encoding="utf-8")
+        assert w.drain_events() == 1
+        w.on_ack({"kind": "event", "cursor": 1})
+        day2_offset = json.loads(w._event_state_path().read_text(encoding="utf-8"))["files"][day2.name]
+
+        day1.write_text("".join(
+            json.dumps(_trace_event(event_id=f"evt_day1_{i}")) + "\n"
+            for i in range(100)), encoding="utf-8")
+        with day2.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(_trace_event(event_id="evt_day2_second")) + "\n")
+        sent.clear()
+        assert w.drain_events() == 2
+        assert len(sent[-1][1]["envelopes"][0]["events"]) == 100
+        w.on_ack({"kind": "event", "cursor": 2})
+        state = json.loads(w._event_state_path().read_text(encoding="utf-8"))
+        assert state["files"][day2.name] == day2_offset
+    finally:
+        w.close()
