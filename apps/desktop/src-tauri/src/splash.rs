@@ -17,8 +17,7 @@ const SPLASH_HTML: &str = r##"<!doctype html>
 <html><head><meta charset="utf-8"><style>
 html,body{margin:0;width:100%;height:100%;background:#000000;overflow:hidden}
 body{display:flex;align-items:center;justify-content:center}
-.mark{animation:pulse 1.35s ease-in-out infinite;opacity:.82;transform:scale(.985)}
-@keyframes pulse{0%,100%{opacity:.72;transform:scale(.985)}50%{opacity:1;transform:scale(1)}}
+.mark{opacity:1}
 </style></head><body>
 <svg class="mark" width="72" height="72" viewBox="0 0 24 24" role="img" aria-label="Klanker">
 <rect width="24" height="24" rx="5" fill="#ffffff"/>
@@ -117,7 +116,8 @@ mod tests {
     fn splash_payload_is_embedded_monochrome_and_scriptless() {
         assert!(SPLASH_HTML.contains("background:#000000"));
         assert!(SPLASH_HTML.contains("fill=\"#ffffff\""));
-        assert!(SPLASH_HTML.contains("@keyframes pulse"));
+        assert!(!SPLASH_HTML.contains("@keyframes"));
+        assert!(!SPLASH_HTML.contains("animation:"));
         assert!(SPLASH_HTML.contains("<svg"));
         assert!(!SPLASH_HTML.contains("<script"));
         assert!(!SPLASH_HTML.contains("http://") && !SPLASH_HTML.contains("https://"));

@@ -6,6 +6,7 @@ import { busyForChat, clipTitle, mapChat } from "../chatBuckets";
 import { eventsToMessages, mergeMessages } from "../chatSync";
 import { fetchSWR, onSWRInvalidation, peekSWR, subscribeSWR } from "../services/swrCache";
 import { sessionEventsKey } from "../services/sessionCache";
+import { publishTurnEvent } from "../turnStream";
 
 /**
  * Session history sync for the open chat: reconcile against server trace
@@ -132,6 +133,10 @@ export function useChatSync(args: {
         try {
           for await (const ev of api.attachRun(inst, { workspace: ws, persona, session })) {
             if (!remoteActiveRef.current) break;
+            // The local turn already publishes. This copy is for the
+            // activity machine on a turn this client is only watching.
+            // Chat and cache listeners skip activityOnly frames.
+            publishTurnEvent({ ...ev, session: ev.session || session, activityOnly: true });
             if (ev.type === "delta" && ev.text) {
               const text = ev.text;
               setChats((prev) =>

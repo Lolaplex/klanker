@@ -931,6 +931,9 @@ def main(argv: list[str] | None = None) -> int:
             log.warning("workspace sync unavailable: %s", exc)
 
         try:
+            from .persona_appearance import install_persona_face
+
+            install_persona_face()
             return relay_main(sub_argv)
         finally:
             if _sync_rt is not None:

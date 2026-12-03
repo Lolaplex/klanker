@@ -3,9 +3,8 @@ import { Header } from "./components/Header";
 import { KlankerList } from "./components/KlankerList";
 import { ChatConsole, type ChatPick } from "./components/ChatConsole";
 import { InstanceSheet } from "./components/InstanceSheet";
-import { DevicesPanel } from "./components/DevicesPanel";
 import { NewKlankerModal } from "./components/NewKlankerModal";
-import { SettingsPanel } from "./components/SettingsPanel";
+import { SettingsPanel, type SettingsTab } from "./components/SettingsPanel";
 import {
   DesktopSettings,
   KlankerInstance,
@@ -69,6 +68,12 @@ import { ShortcutsModal, isEditableTarget } from "./components/ShortcutsModal";
 import { ToastStack, type ToastItem } from "./components/ToastStack";
 import { OnboardingEmpty } from "./components/OnboardingEmpty";
 import { FirstPersonaCard } from "./components/FirstPersonaCard";
+import { ActivityProvider, type ActivityEnv } from "./activity/context";
+import { activityKey } from "./activity/registry";
+import { linkFromStatus } from "./activity/link";
+import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
+import { LaunchOverlay, shouldPlayLaunch } from "./components/KlankerIntro";
+import { currentFace, rememberFace, rollLook } from "./activity/appearance";
 import {
   applyPersonaName,
   browserSessionStore,
@@ -126,8 +131,10 @@ export function App() {
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [settings, setSettings] = useState<DesktopSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Deep-link target for the next settings open (klanker#188 W15-06): the
+  // degraded header indicator lands directly on the devices tab.
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("providers");
   const [instanceSheetInst, setInstanceSheetInst] = useState<KlankerInstance | null>(null);
-  const [devicesOpen, setDevicesOpen] = useState(false);
   const [selWs, setSelWs] = useState(() => readWsSel().ws);
   // Per-chat provider+model override, keyed by "<inst> <ws> <persona>"; absent = instance default.
   const [chatPicks, setChatPicks] = useState<Record<string, ChatPick>>({});
@@ -153,6 +160,7 @@ export function App() {
   const [sseHealthy, setSseHealthy] = useState(false);
   const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string } | null>(null);
   const [personaSkipNonce, setPersonaSkipNonce] = useState(0);
+  const [launchOn, setLaunchOn] = useState(() => shouldPlayLaunch());
   const [namingPersona, setNamingPersona] = useState<PersonaNameTarget | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
   const [storeSupported, setStoreSupported] = useState(false);
@@ -742,7 +750,8 @@ export function App() {
     }
   };
 
-  const openSettings = () => {
+  const openSettings = (tab: SettingsTab = "providers") => {
+    setSettingsInitialTab(tab);
     setSettingsOpen(true);
   };
 
@@ -1488,8 +1497,8 @@ export function App() {
       { id: "toggle-sidebar", section: "shell", label: effectiveSidebarCollapsed ? "Show sidebar" : "Hide sidebar", shortcut: "⌘B", run: () => toggleSidebar() },
       { id: "toggle-workbench", section: "shell", label: workbenchOpen ? "Hide workbench" : "Show workbench", shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
       { id: "toggle-theme", section: "shell", label: "Toggle dark / white theme", keywords: "light inverted mode", run: toggleTheme },
-      { id: "settings", section: "shell", label: "Open settings", run: openSettings },
-      { id: "devices", section: "shell", label: "Open devices and presence", run: () => setDevicesOpen(true) },
+      { id: "settings", section: "shell", label: "Open settings", run: () => openSettings() },
+      { id: "devices", section: "shell", label: "Open devices and presence", run: () => openSettings("devices") },
       { id: "shortcuts", section: "shell", label: "Keyboard shortcuts", shortcut: "?", run: () => setShortcutsOpen(true) },
     ];
     for (const w of tree.workspaces) {
@@ -1532,6 +1541,56 @@ export function App() {
     needsFirstPersonaName(tree.personasOf(selWs)) &&
     !(isFirstPersonaSkipped(selWs, browserSessionStore()) || personaSkipNonce < 0)
   );
+  const rolledFace = useRef(new Set<string>());
+  useEffect(() => {
+    if (!activeInstance) return;
+    const creating = showCreateNameCard && pendingName
+      ? { ws: pendingName.workspaceId, id: pendingName.personaId, post: false }
+      : null;
+    const first = !creating && showFirstPersonaCard && selWs && firstPersonaRow && !firstPersonaRow.appearance
+      ? { ws: selWs, id: firstPersonaRow.id, post: true }
+      : null;
+    const target = creating || first;
+    if (!target) return;
+    const key = `${target.ws}\u0000${target.id}`;
+    if (rolledFace.current.has(key) || currentFace(target.ws, target.id)) return;
+    rolledFace.current.add(key);
+    const appearance = rollLook();
+    rememberFace(target.ws, target.id, { appearance, avatar: null });
+    if (!target.post) return;
+    void api.saveFace(activeInstance, target.ws, target.id, { appearance }).catch(() => {});
+  }, [showCreateNameCard, pendingName, showFirstPersonaCard, activeInstance, selWs, firstPersonaRow]);
+  const activityLink = linkFromStatus(herdStatus);
+  const openBusy = openChat ? busyForChat(turnBusy, openChat.id) : null;
+  const openSession = openBusy?.session || openChat?.session || "";
+  const activityLiveKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const busy of Object.values(turnBusy)) {
+      if (busy.wsId && busy.persona && busy.session) keys.add(activityKey(busy.wsId, busy.persona, busy.session));
+    }
+    if ((remoteActive || isLoadingTurn) && selWs && selPersona && openSession) {
+      keys.add(activityKey(selWs, selPersona, openSession));
+    }
+    return keys;
+  }, [turnBusy, remoteActive, isLoadingTurn, selWs, selPersona, openSession]);
+  const activityEnv = useMemo<ActivityEnv>(() => ({
+    link: activityLink,
+    liveKeys: activityLiveKeys,
+    notices: streamStatus,
+    approvals: approvals.pendingRows,
+  }), [activityLink, activityLiveKeys, streamStatus, approvals.pendingRows]);
+  const openAvatar = (slot: "header" | "thinking" | "orb", personaId: string, personaName: string, session: string, size: number, forceLive: boolean) => (
+    <PersonaActivityAvatar
+      workspace={selWs}
+      personaId={personaId}
+      personaName={personaName}
+      session={session}
+      size={size}
+      slot={slot}
+      forceLive={forceLive}
+    />
+  );
+
   const onPersonaNamed = (result: { personaId: string; name: string; instruction: string }) => {
     const inst0 = activeInstance;
     const ws = pendingName?.workspaceId || selWs;
@@ -1591,7 +1650,26 @@ export function App() {
     return <AuthGate auth={inst.auth} />;
   }
 
+  const liveOpen = isLoadingTurn || remoteActive;
+  const headerMark = selPersona ? openAvatar("header", selPersona, personaLabel || selPersona, openSession, 16, liveOpen) : null;
+  const thinkingMark = selPersona ? openAvatar("thinking", selPersona, personaLabel || selPersona, openSession, 14, liveOpen) : null;
+  const firstMark = firstPersonaRow
+    ? openAvatar(
+        "orb",
+        firstPersonaRow.id,
+        personaVisibleLabel(firstPersonaRow),
+        selPersona === firstPersonaRow.id ? openSession : "",
+        64,
+        selPersona === firstPersonaRow.id && liveOpen,
+      )
+    : null;
+  const createMark = pendingName
+    ? openAvatar("orb", pendingName.personaId, pendingName.personaId, "", 64, false)
+    : null;
+
   return (
+    <ActivityProvider value={activityEnv}>
+    {launchOn && <LaunchOverlay onDone={() => setLaunchOn(false)} />}
     <div
       data-kb={kbBox ? "open" : undefined}
       style={
@@ -1692,6 +1770,15 @@ export function App() {
               .then((rows) => tree.setTreePersonas((prev) => ({ ...prev, [ws]: rows })))
               .catch((e) => setWsNote(`persona: ${e instanceof Error ? e.message : e}`));
           }}
+          sessionActivity={(row) => (
+            <SessionActivityDot
+              workspace={row.workspace}
+              personaId={row.personaId}
+              personaName={row.personaName}
+              session={row.session}
+              forceLive={liveOpen && row.workspace === selWs && row.personaId === selPersona && row.session === openSession}
+            />
+          )}
           onNewWorkspace={async () => {
             if (!activeInstance) return;
             const id = await dialogs.prompt("new workspace id");
@@ -1716,8 +1803,9 @@ export function App() {
           personaLabel={personaLabel || undefined}
           chatTitle={headerChatTitle}
           status={herdStatus}
-          onOpenDevices={() => setDevicesOpen(true)}
-          onOpenSettings={openSettings}
+          hubOffline={Boolean(wsHosts?.hub_offline)}
+          onOpenDevices={() => openSettings("devices")}
+          onOpenSettings={() => openSettings()}
           onOpenWorkspace={() => selWs && setWsModal({ id: selWs })}
           workspaceUnread={Object.values(tree.personaCounts[selWs] || {}).reduce((n, c) => n + (c.open ?? 0), 0)}
           onOpenNav={() => setNavOpen(true)}
@@ -1727,6 +1815,7 @@ export function App() {
           sidebarCollapsed={effectiveSidebarCollapsed}
           onToggleSidebar={() => toggleSidebar()}
           pendingApprovals={approvals.pendingCount}
+          personaMark={headerMark}
           controls={activeInstance && wsHosts && hostPickerVisible(wsHosts) ? (
             <HostPicker
               rows={hostPickerRows(wsHosts)}
@@ -1774,6 +1863,7 @@ export function App() {
                           instance={activeInstance}
                           workspaceId={pendingName.workspaceId}
                           personaId={pendingName.personaId}
+                          mark={createMark}
                           onNamed={onPersonaNamed}
                           onSkip={() => {
                             markPersonaNameSkipped(pendingName.workspaceId, pendingName.personaId, browserSessionStore());
@@ -1787,6 +1877,7 @@ export function App() {
                           instance={activeInstance}
                           workspaceId={selWs}
                           personaId={firstPersonaRow.id}
+                          mark={firstMark}
                           onNamed={onPersonaNamed}
                           onSkip={() => {
                             markFirstPersonaSkipped(selWs, browserSessionStore());
@@ -1813,6 +1904,7 @@ export function App() {
                     streamStatus={
                       openChat ? streamStatus[busyKey(selWs || "default", openChat.session || "")] || null : null
                     }
+                    thinkingMark={thinkingMark}
                     sessionLabel={openChat?.session || "new"}
                     sendHold={sendHold}
                     providers={chatProviders}
@@ -1884,6 +1976,7 @@ export function App() {
                             instance={activeInstance}
                             workspaceId={pendingName.workspaceId}
                             personaId={pendingName.personaId}
+                            mark={createMark}
                             onNamed={onPersonaNamed}
                             onSkip={() => {
                               markPersonaNameSkipped(pendingName.workspaceId, pendingName.personaId, browserSessionStore());
@@ -1897,6 +1990,7 @@ export function App() {
                             instance={activeInstance}
                             workspaceId={selWs}
                             personaId={firstPersonaRow.id}
+                            mark={firstMark}
                             onNamed={onPersonaNamed}
                             onSkip={() => {
                               markFirstPersonaSkipped(selWs, browserSessionStore());
@@ -1964,26 +2058,6 @@ export function App() {
         onSave={handleCreate}
         onConnected={() => void inst.refreshInstances()}
       />
-      {devicesOpen && devicesInst && (
-        <DevicesPanel
-          instance={devicesInst}
-          status={inst.herd.local ?? null}
-          instances={inst.instances}
-          onEditInstance={(i) => {
-            setDevicesOpen(false);
-            setInstanceSheetInst(i);
-          }}
-          onConnect={() => {
-            setDevicesOpen(false);
-            setIsNewModalOpen(true);
-          }}
-          onPair={() => {
-            setDevicesOpen(false);
-            setPairOpen(true);
-          }}
-          onClose={() => setDevicesOpen(false)}
-        />
-      )}
       {instanceSheetInst && (
         <InstanceSheet
           instance={inst.instances.find((i) => i.id === instanceSheetInst.id) ?? instanceSheetInst}
@@ -2004,6 +2078,26 @@ export function App() {
           persona={selPersona}
           voiceEnabled={voiceEnabled}
           onToggleVoice={voiceSupported ? toggleVoice : undefined}
+          initialTab={settingsInitialTab}
+          devices={devicesInst ? {
+            instance: devicesInst,
+            status: inst.herd.local ?? null,
+            instances: inst.instances,
+            // The target surfaces are own modals — the settings dialog
+            // yields exactly like the retired devices sheet did.
+            onEditInstance: (i) => {
+              setSettingsOpen(false);
+              setInstanceSheetInst(i);
+            },
+            onConnect: () => {
+              setSettingsOpen(false);
+              setIsNewModalOpen(true);
+            },
+            onPair: () => {
+              setSettingsOpen(false);
+              setPairOpen(true);
+            },
+          } : undefined}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveSettings}
           onProvidersChanged={refreshProviders}
@@ -2053,6 +2147,7 @@ export function App() {
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
       <DialogHost />
     </div>
+    </ActivityProvider>
   );
 }
 export default App;

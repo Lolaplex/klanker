@@ -1,3 +1,4 @@
+import { noteServerFace, parseLook, parsePicture, type BlockLook, type PersonaPicture } from "../activity/appearance.ts";
 import type {
   DesktopBootstrap,
   DesktopSettings,
@@ -952,20 +953,26 @@ export const api = {
   async listPersonas(
     inst: KlankerInstance,
     workspace: string
-  ): Promise<{ id: string; name?: string; role?: string; system_append?: string; notes?: string; accepts_messages?: boolean; allow_peers?: boolean }[]> {
+  ): Promise<{ id: string; name?: string; role?: string; system_append?: string; notes?: string; accepts_messages?: boolean; allow_peers?: boolean; appearance?: BlockLook; avatar?: PersonaPicture }[]> {
     const q = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     const r = await req<{ personas?: (WireRow | string)[] }>(inst, `/v1/personas${q}`, { headers: headers(inst) });
     return (r.personas || []).map((p) => {
       const o: WireRow = typeof p === "object" && p !== null ? p : {};
       const fallback = typeof p === "string" ? p : "";
+      const id = wstr(o.id) || fallback;
+      const appearance = parseLook(o.appearance) ?? undefined;
+      const avatar = parsePicture(o.avatar) ?? undefined;
+      if (appearance) noteServerFace(workspace, id, appearance, avatar);
       return {
-        id: wstr(o.id) || fallback,
+        id,
         name: wstr(o.name) || wstr(o.id) || fallback,
         role: wstr(o.role),
         system_append: wstr(o.system_append),
         notes: wstr(o.notes),
         accepts_messages: o.accepts_messages === undefined ? undefined : wbool(o.accepts_messages),
         allow_peers: o.allow_peers === undefined ? undefined : wbool(o.allow_peers),
+        appearance,
+        avatar,
       };
     });
   },
@@ -986,6 +993,9 @@ export const api = {
       notes?: string;
       accepts_messages?: boolean;
       allow_peers?: boolean;
+      appearance?: BlockLook;
+      /** `null` clears a picture. Omit the field to leave it. */
+      avatar?: PersonaPicture | null;
     }
   ): Promise<{ id: string; name?: string; role?: string; system_append?: string }> {
     await jsonReq(inst, `/v1/workspaces/${encodeURIComponent(workspace)}/personas`, {
@@ -996,6 +1006,8 @@ export const api = {
       notes: fields.notes || "",
       accepts_messages: fields.accepts_messages !== false,
       allow_peers: fields.allow_peers !== false,
+      ...(fields.appearance ? { appearance: fields.appearance } : {}),
+      ...(fields.avatar !== undefined ? { avatar: fields.avatar } : {}),
     });
     const rows = await this.listPersonas(inst, workspace);
     const row = rows.find((r) => r.id === id);
@@ -1009,6 +1021,31 @@ export const api = {
       throw new Error("relay did not persist the persona update — it needs a newer agents-relay (update endpoint)");
     }
     return { id, ...fields };
+  },
+
+  /** Store the look and the picture on the instance. The relay manifest
+   *  is not given these fields. A read-back must show the look. */
+  async saveFace(
+    inst: KlankerInstance,
+    workspace: string,
+    id: string,
+    face: { appearance: BlockLook; avatar?: PersonaPicture | null },
+  ): Promise<void> {
+    await jsonReq(inst, `/v1/workspaces/${encodeURIComponent(workspace)}/personas`, {
+      id,
+      appearance: face.appearance,
+      ...(face.avatar !== undefined ? { avatar: face.avatar } : {}),
+    });
+    const rows = await this.listPersonas(inst, workspace);
+    const row = rows.find((r) => r.id === id);
+    if (!row?.appearance || row.appearance.seed !== face.appearance.seed || row.appearance.hue !== face.appearance.hue) {
+      throw new Error("The look was not saved.");
+    }
+    if (face.avatar !== undefined) {
+      const wanted = face.avatar?.data || "";
+      const got = row.avatar?.data || "";
+      if (wanted !== got) throw new Error("The picture was not saved.");
+    }
   },
 
   /** GET /v1/workspaces/<ws>/inbox — per-persona handoff/unread counts +

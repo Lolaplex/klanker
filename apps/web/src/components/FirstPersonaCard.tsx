@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import type { KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
+import { currentFace, rollLook } from "../activity/appearance";
+import { PersonaFaceControls } from "./PersonaFaceControls";
 import {
   PERSONA_GOAL_MAX,
   PERSONA_NAME_MAX,
@@ -59,7 +61,17 @@ export const FirstPersonaCard: React.FC<{
     try {
       const rows = await api.listPersonas(instance, workspaceId);
       const current = rows.find((row) => row.id === personaId);
-      const fields = personaSaveFields({ name, instruction }, current ?? {});
+      const stored = currentFace(workspaceId, personaId);
+      const appearance = stored?.appearance || current?.appearance || rollLook();
+      const avatar = stored ? stored.avatar : current?.avatar;
+      const fields = personaSaveFields(
+        { name, instruction },
+        {
+          ...(current ?? {}),
+          appearance,
+          ...(avatar !== undefined ? { avatar } : {}),
+        },
+      );
       await api.savePersona(instance, workspaceId, personaId, fields);
       onNamed({
         personaId,
@@ -79,7 +91,16 @@ export const FirstPersonaCard: React.FC<{
       className="mx-auto flex w-full max-w-md flex-col gap-4 rounded-lg border border-strong bg-surface p-4 font-mono"
     >
       <div className="flex items-start gap-3">
-        {mark ?? <PersonaOrb />}
+        <div className="flex flex-col items-start gap-2">
+          {mark ?? <PersonaOrb />}
+          <PersonaFaceControls
+            instance={instance}
+            workspace={workspaceId}
+            personaId={personaId}
+            disabled={busy}
+            persist={mode !== "create"}
+          />
+        </div>
         <div className="min-w-0">
           <h2 id="first-persona-title" className="text-sm font-semibold text-ink-primary">
             {mode === "create" ? "Name this persona" : "Name your first persona"}

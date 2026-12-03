@@ -20,6 +20,11 @@ pub fn is_quitting() -> bool {
 }
 
 /// Raise the workbench and ask the frontend to focus the chat composer.
+///
+/// This shows the window created at startup. It does not build a splash
+/// and it does not replay the launch intro. Dumbo does the same: tray
+/// open calls `show_overlay_window` (`Lolaplex/dumbo` `src-tauri/src/overlay.rs`),
+/// and the splash is only `show_splash` during setup.
 pub fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_LABEL) {
         let _ = window.unminimize();
@@ -144,4 +149,17 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tray_open_does_not_build_a_splash() {
+        let src = include_str!("tray.rs");
+        let start = src.find("pub fn show_main").expect("show_main");
+        let body = &src[start..start + 500];
+        assert!(!body.contains("setup_splash"));
+        assert!(!body.contains("SPLASH_LABEL"));
+        assert!(body.contains("window.show()"));
+    }
 }

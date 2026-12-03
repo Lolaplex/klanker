@@ -572,3 +572,159 @@ input[type="checkbox"]:disabled {
   opacity: 0.4;
   cursor: default;
 }
+
+@keyframes avatar-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+@keyframes avatar-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-2px); }
+  75% { transform: translateX(2px); }
+}
+@keyframes avatar-hop {
+  0%, 100% { transform: translateY(0); }
+  40% { transform: translateY(-4px); }
+}
+.motion-bob { animation: avatar-bob 2.4s ease-in-out infinite; }
+.motion-shake { animation: avatar-shake 0.45s linear infinite; }
+.motion-hop { animation: avatar-hop 0.7s ease-in-out infinite; }
+
+/* A mark rides the body, then plays its own loop. The loop does not scale the body. */
+[data-mark-motion="throb"],
+[data-mark-motion="drip"],
+[data-mark-motion="pop"],
+[data-mark-motion="rock"],
+[data-mark-motion="flash"],
+[data-mark-motion="droop"],
+[data-mark-motion="sway"],
+[data-mark-motion="jitter"],
+[data-mark-motion="pulse"],
+[data-mark-motion="bob"],
+[data-mark-motion="deny"],
+[data-mark-motion="radiate"],
+[data-mark-motion="wave"] > [data-part],
+[data-mark-motion="rise"] > [data-part],
+[data-mark-motion="twinkle"] > [data-part],
+[data-mark-motion="float"] > [data-part],
+[data-mark-motion="puff"] > [data-part],
+[data-mark-motion="flicker"] > [data-part] {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+[data-mark-motion="throb"] { animation: mark-throb 0.72s ease-in-out infinite; }
+[data-mark-motion="drip"] { animation: mark-drip 1.4s ease-in infinite; }
+[data-mark-motion="pop"] { transform-origin: center bottom; animation: mark-pop 0.42s ease-out 1, mark-bob 1.5s ease-in-out 0.42s infinite; }
+[data-mark-motion="rock"] { transform-origin: center bottom; animation: mark-rock 1.8s ease-in-out infinite; }
+[data-mark-motion="flash"] { animation: mark-flash 1.3s ease-in-out infinite; }
+[data-mark-motion="droop"] { transform-origin: center top; animation: mark-droop 2.2s ease-in-out infinite; }
+[data-mark-motion="sway"] { animation: mark-sway 2.4s ease-in-out infinite; }
+[data-mark-motion="jitter"] { animation: mark-jitter 0.35s linear infinite; }
+[data-mark-motion="pulse"] { animation: mark-pulse 1.4s ease-in-out infinite; }
+[data-mark-motion="bob"] { animation: mark-bob 1.6s ease-in-out infinite; }
+[data-mark-motion="deny"] { animation: mark-deny 0.7s ease-in-out infinite; }
+[data-mark-motion="radiate"] { animation: mark-radiate 1.1s ease-out infinite; }
+[data-mark-motion="wave"] > [data-part] { animation: mark-wave 1.05s ease-in-out infinite; }
+[data-mark-motion="wave"] > [data-part="1"] { animation-delay: 0.16s; }
+[data-mark-motion="wave"] > [data-part="2"] { animation-delay: 0.32s; }
+[data-mark-motion="rise"] > [data-part] { animation: mark-rise 1.8s ease-in infinite; }
+[data-mark-motion="rise"] > [data-part="1"] { animation-delay: 0.4s; }
+[data-mark-motion="rise"] > [data-part="2"] { animation-delay: 0.8s; }
+[data-mark-motion="twinkle"] > [data-part] { animation: mark-twinkle 1.05s ease-in-out infinite; }
+[data-mark-motion="twinkle"] > [data-part="1"] { animation-delay: 0.45s; }
+[data-mark-motion="float"] > [data-part] { animation: mark-float 1.6s ease-in infinite; }
+[data-mark-motion="float"] > [data-part="1"] { animation-delay: 0.5s; }
+[data-mark-motion="puff"] > [data-part] { animation: mark-puff 1.7s ease-out infinite; }
+[data-mark-motion="puff"] > [data-part="1"] { animation-delay: 0.28s; }
+[data-mark-motion="puff"] > [data-part="2"] { animation-delay: 0.56s; }
+[data-mark-motion="flicker"] > [data-part] { animation: mark-flicker 0.7s steps(2, end) infinite; }
+[data-mark-motion="flicker"] > [data-part="1"] { animation-delay: 0.14s; }
+
+@keyframes mark-throb {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  35% { transform: scale(1.18) rotate(-8deg); }
+  60% { transform: scale(0.94) rotate(6deg); }
+}
+@keyframes mark-wave {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-140%); }
+}
+@keyframes mark-rise {
+  0% { transform: translateY(30%); opacity: 0; }
+  18% { opacity: 1; }
+  100% { transform: translateY(-80%); opacity: 0; }
+}
+@keyframes mark-drip {
+  0% { transform: translateY(-20%); opacity: 0; }
+  18% { opacity: 1; }
+  78% { transform: translateY(35%); opacity: 1; }
+  100% { transform: translateY(48%); opacity: 0; }
+}
+@keyframes mark-twinkle {
+  0%, 100% { transform: scale(0.55) rotate(0deg); opacity: 0.25; }
+  45% { transform: scale(1.2) rotate(20deg); opacity: 1; }
+}
+@keyframes mark-pop {
+  0% { transform: scale(0.35) rotate(-10deg); }
+  45% { transform: scale(1.22) rotate(8deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+@keyframes mark-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-14%); }
+}
+@keyframes mark-rock {
+  0%, 100% { transform: rotate(-12deg); }
+  50% { transform: rotate(12deg); }
+}
+@keyframes mark-float {
+  0% { transform: translateY(20%) scale(0.75); opacity: 0; }
+  22% { opacity: 1; }
+  100% { transform: translateY(-70%) scale(1); opacity: 0; }
+}
+@keyframes mark-puff {
+  0% { transform: translateY(15%) scale(0.55); opacity: 0; }
+  25% { opacity: 0.9; }
+  100% { transform: translateY(-55%) scale(1.3); opacity: 0; }
+}
+@keyframes mark-flicker {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.2; }
+}
+@keyframes mark-radiate {
+  0% { transform: scale(0.72); opacity: 0.35; }
+  70% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1.14); opacity: 0.45; }
+}
+@keyframes mark-flash {
+  0%, 38%, 100% { opacity: 0.4; transform: scale(0.9); }
+  48%, 68% { opacity: 1; transform: scale(1.1); }
+}
+@keyframes mark-droop {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(16%); }
+}
+@keyframes mark-sway {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(10%, -12%); }
+}
+@keyframes mark-jitter {
+  0%, 100% { transform: translate(0, 0); }
+  25% { transform: translate(8%, -6%); }
+  50% { transform: translate(-7%, 6%); }
+  75% { transform: translate(5%, 4%); }
+}
+@keyframes mark-pulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+@keyframes mark-deny {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-12%); }
+  75% { transform: translateX(12%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .motion-bob, .motion-shake, .motion-hop,
+  [data-mark-motion],
+  [data-mark-motion] > [data-part] { animation: none; }
+}
