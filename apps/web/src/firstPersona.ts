@@ -104,6 +104,7 @@ export function userGivenName(persona: { id: string; name?: string } | null | un
 /** True when the first persona is loaded and still has no user-given name.
  *  An empty or missing list is not a prompt: the shell waits for the load. */
 export function needsFirstPersonaName(rows: readonly { id: string; name?: string }[] | null | undefined): boolean {
+  if (rows?.some((row) => row.id.toLowerCase() !== FIRST_PERSONA_ID && userGivenName(row) !== "")) return false;
   const row = firstPersona(rows);
   if (!row) return false;
   return userGivenName(row) === "";

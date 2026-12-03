@@ -5,20 +5,22 @@ function actorFrom(metadata: Record<string, unknown> | undefined): ChatActor | u
   const raw = metadata?.actor;
   if (!raw || typeof raw !== "object") return undefined;
   const row = raw as Record<string, unknown>;
-  const id = String(row.subject ?? row.id ?? "").trim();
+  const id = String(row.subject ?? row.id ?? row.user_id ?? row.did ?? "").trim();
   if (!id) return undefined;
   const displayName = String(row.display_name ?? row.displayName ?? "").trim();
+  const serverNick = String(row.server_nick ?? row.serverNick ?? "").trim();
   const username = String(row.username ?? "").trim();
   return {
     kind: String(row.kind ?? "").trim() || undefined,
     id,
     displayName: displayName || undefined,
+    serverNick: serverNick || undefined,
     username: username || undefined,
   };
 }
 
 function actorLabel(actor: ChatActor | undefined): string {
-  return actor?.displayName || actor?.username || actor?.id || "anonymous";
+  return actor?.serverNick || actor?.displayName || actor?.username || actor?.id || "anonymous";
 }
 
 function emojiFrom(metadata: Record<string, unknown> | undefined): string {
@@ -65,10 +67,11 @@ function foldReaction(message: ChatMessage, metadata: Record<string, unknown>): 
     else {
       const actors = rows[index].actors || [];
       const count = rows[index].count;
+      const alreadyReacted = actors.includes(actorKey);
       rows[index] = {
         emoji,
-        actors: actors.includes(actorKey) ? actors : [...actors, actorKey],
-        count: typeof count === "number" ? count + 1 : undefined,
+        actors: alreadyReacted ? actors : [...actors, actorKey],
+        count: typeof count === "number" ? (alreadyReacted ? count : count + 1) : undefined,
       };
     }
   } else if (action === "remove") {
@@ -120,9 +123,11 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
       continue;
     }
     if (type === "chat_reaction") {
+      const folded = new Set<number>();
       for (const key of targetKeys(metadata)) {
         const index = targetIndex.get(key);
-        if (index === undefined) continue;
+        if (index === undefined || folded.has(index)) continue;
+        folded.add(index);
         foldReaction(messages[index], metadata || {});
       }
     }

@@ -31,9 +31,14 @@ export function activityKey(workspace: string, personaId: string, session: strin
   return `${workspace}\u0000${personaId}\u0000${session}`;
 }
 
+function disposeMachines(): void {
+  for (const machine of machines.values()) machine.dispose();
+  machines.clear();
+}
+
 export function setActivitySchedulerForTests(next: Scheduler): void {
   scheduler = next;
-  machines.clear();
+  disposeMachines();
 }
 
 export function resetActivityForTests(): void {
@@ -42,7 +47,7 @@ export function resetActivityForTests(): void {
   }
   listen = false;
   scopes.clear();
-  machines.clear();
+  disposeMachines();
   scheduler = browserScheduler();
 }
 
@@ -114,7 +119,10 @@ export function bindScope(key: string, binding: ScopeBinding): () => void {
     const current = scopes.get(key);
     if (!current) return;
     current.delete(id);
-    if (current.size === 0) scopes.delete(key);
-    else applyMerge(key);
+    if (current.size === 0) {
+      scopes.delete(key);
+      machines.get(key)?.dispose();
+      machines.delete(key);
+    } else applyMerge(key);
   };
 }

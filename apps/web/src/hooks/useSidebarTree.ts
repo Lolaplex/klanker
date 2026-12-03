@@ -7,7 +7,7 @@ import type {
   WorkspaceRow,
   WsInboxPersona,
 } from "../types/klanker";
-import { api } from "../services/api";
+import { api, serializePersonaRowsForStorage } from "../services/api";
 import type { PersonaRow, SessionRow } from "../components/KlankerList";
 import { ChatBucket, LS_TITLES, clipTitle } from "../chatBuckets";
 import { eventsToMessages } from "../chatSync";
@@ -113,7 +113,7 @@ export function useSidebarTree(args: {
       const cached = peekSWR<PersonaRow[]>(personasKey);
       if (cached) setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: cached }));
       subscribeCache<PersonaRow[]>(personasKey, (rows) => setTreePersonas((prev) => ({ ...prev, [ws]: rows })));
-      void fetchSWR(personasKey, () => api.listPersonas(inst, ws), { ttlMs: 30_000, persist: "session" })
+      void fetchSWR(personasKey, () => api.listPersonas(inst, ws), { ttlMs: 30_000, persist: "session", serialize: serializePersonaRowsForStorage })
         .then((rows) => setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: rows })))
         .catch(() => setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: [] })));
     }
@@ -326,6 +326,7 @@ export function useSidebarTree(args: {
     const b = chats[key];
     const server = serverSessions[key];
     const hosts = wsHosts[ws];
+    const wsSyncPolicy = workspacesRef.current.find((w) => w.id === ws)?.sync_policy;
     if (!b && server === undefined) return undefined;
     const localRows: SessionRow[] = (b?.items ?? [])
       // Hide drafts (the "new chat" button owns them) and legacy zombies:
@@ -339,7 +340,7 @@ export function useSidebarTree(args: {
           session: i.session,
           label: sessionTitles[titleKey(ws, persona, i.session)] || (first ? clipTitle(first) : remote?.title || remote?.goal || "new chat"),
           pending: !remote,
-          host: sessionHostPill(remote?.host, i.session, hosts) || undefined,
+          host: sessionHostPill(remote?.host, i.session, hosts, wsSyncPolicy) || undefined,
           branch: remote?.branch,
           repo: remote?.repo,
           wip_unpushed: remote?.wip_unpushed,
@@ -354,7 +355,7 @@ export function useSidebarTree(args: {
         session: s.id,
         label: sessionTitles[titleKey(ws, persona, s.id)] || s.title || s.goal || "…",
         pending: false,
-        host: sessionHostPill(s.host, s.id, hosts) || undefined,
+        host: sessionHostPill(s.host, s.id, hosts, wsSyncPolicy) || undefined,
         branch: s.branch,
         repo: s.repo,
         wip_unpushed: s.wip_unpushed,
@@ -390,7 +391,7 @@ export function useSidebarTree(args: {
     for (const w of targets) {
       const personasKey = swrKey(inst.id, w.id, "personas");
       subscribeCache<PersonaRow[]>(personasKey, (rows) => setTreePersonas((prev) => ({ ...prev, [w.id]: rows })));
-      void fetchSWR(personasKey, () => api.listPersonas(inst, w.id), { ttlMs: 30_000, persist: "session", force: opts?.force })
+      void fetchSWR(personasKey, () => api.listPersonas(inst, w.id), { ttlMs: 30_000, persist: "session", force: opts?.force, serialize: serializePersonaRowsForStorage })
         .then((rows) => setTreePersonas((prev) => ({ ...prev, [w.id]: rows })))
         .catch(() => {});
       void api

@@ -293,8 +293,9 @@ def refresh_local(parent: Path, *, force: bool = False) -> int:
             installed_version = metadata.version(name)
         except metadata.PackageNotFoundError:
             installed_version = ""
-        if not force and source_version and installed_version == source_version:
-            print(f"{name}: current {source_version}")
+        installed_base = installed_version.split("+", 1)[0]
+        if not force and source_version and installed_base == source_version:
+            print(f"{name}: current {installed_version or source_version}")
             continue
 
         try:
@@ -307,7 +308,7 @@ def refresh_local(parent: Path, *, force: bool = False) -> int:
             failed = True
             print(f"{name}: refresh failed (pip exit {code})")
             continue
-        if force and installed_version == source_version:
+        if force and installed_base == source_version:
             print(f"{name}: refreshed {source_version} (forced)")
         else:
             before = installed_version or "not installed"

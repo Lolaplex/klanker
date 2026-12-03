@@ -109,10 +109,10 @@ describe("KlankerList compact badges", () => {
       React.createElement(KlankerList, {
         workspaces: [{ id: "alpha", label: "Alpha", sync_policy: "synced", sync_hosts: ["a", "b"] } as never],
         wsHostsOf,
-        personasOf: () => [],
-        sessionRowsOf: () => [],
-        selWs: "",
-        selPersona: "",
+        personasOf: () => [{ id: "default", name: "Nova" }],
+        sessionRowsOf: () => [{ chatId: "c1", session: "s1", label: "shell work", pending: false }],
+        selWs: "alpha",
+        selPersona: "default",
         openChatId: null,
         onExpandWs: noop,
         onExpandPersona: noop,
@@ -151,7 +151,9 @@ describe("KlankerList compact badges", () => {
     assert.ok(html.includes("md:w-[var(--sidebar-width)]"), "sidebar css-var width missing");
     assert.ok(!html.includes("md:w-52"), "old narrow width still present");
     assert.ok(html.includes("md:min-w-[208px]") && html.includes("md:max-w-[420px]"), "U19 width bounds missing");
-    assert.ok(html.includes("md:group-hover:flex"), "overlay hover actions missing");
+    assert.ok(html.includes("md:group-hover/persona:flex"), "persona overlay hover actions missing");
+    assert.ok(html.includes("md:group-hover/session:flex"), "session overlay hover actions missing");
+    assert.ok(!html.includes("md:group-hover:flex"), "workspace overlay hover actions still present");
     // The old in-flow hover buttons (opacity-based, width-stealing) are gone.
     assert.ok(!html.includes("md:group-hover:opacity-100"), "in-flow opacity actions still present");
   });

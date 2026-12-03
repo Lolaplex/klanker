@@ -7,7 +7,7 @@ import { act } from "react";
 import { TURN_EVENT_NAME } from "../turnStream.ts";
 import { ActivityProvider, type ActivityEnv } from "../activity/context.tsx";
 import { manualScheduler } from "../activity/machine.ts";
-import { resetActivityForTests, setActivitySchedulerForTests } from "../activity/registry.ts";
+import { activityKey, resetActivityForTests, setActivitySchedulerForTests, sharedMachine } from "../activity/registry.ts";
 import { PersonaActivityAvatar } from "../components/PersonaActivityAvatar.tsx";
 import { useActivity, type ActivityScope } from "./useActivity.ts";
 
@@ -150,4 +150,16 @@ describe("useActivity", () => {
       fed.unmount();
     }
   });
+  it("drops the shared machine and its timer state when the last scope unmounts", async () => {
+    const env: ActivityEnv = { link: "online", liveKeys: new Set(), notices: {}, approvals: [] };
+    const key = activityKey("alpha", "nova", "gone");
+    const view = await render(env, [
+      { workspace: "alpha", personaId: "nova", session: "gone", link: "online", awaitingUser: false, live: false, notice: null },
+    ]);
+    const mounted = sharedMachine(key);
+    view.unmount();
+    const remounted = sharedMachine(key);
+    assert.notEqual(remounted, mounted, "idle machine survived its last scope unmount");
+  });
+
 });

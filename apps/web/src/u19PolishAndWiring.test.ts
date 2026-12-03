@@ -189,6 +189,54 @@ describe("U19 Enter-to-steer and exact /v1/inject wire", () => {
     }
   });
 
+  it("Enter while loading still steers when another chat row holds sending", async () => {
+    const calls: string[] = [];
+    let cleared = false;
+    let sent = false;
+    const orig = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/v1/inject")) {
+        calls.push(String(init?.body));
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const r = await renderInDom(React.createElement(ChatConsole, {
+      instance: inst,
+      speakerName: "Nova",
+      messages: [],
+      input: "steer",
+      onInput: (v: string) => { if (v === "") cleared = true; },
+      onSendMessage: () => { sent = true; },
+      onStop: () => {},
+      isLoading: true,
+      sendHold: true,
+      sessionLabel: "ses_1",
+      workspace: "alpha",
+      persona: "default",
+      pending: null,
+      deciding: false,
+      decideError: null,
+      onDecide: () => {},
+    }));
+    try {
+      const textarea = document.querySelector("textarea") as HTMLTextAreaElement;
+      assert.ok(textarea, "composer textarea missing");
+      await act(async () => {
+        textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      await act(async () => new Promise((res) => setTimeout(res, 30)));
+      assert.equal(calls.length, 1, "sendHold swallowed Enter-to-steer");
+      assert.deepEqual(JSON.parse(calls[0]), { session_id: "ses_1", session: "ses_1", text: "steer", workspace: "alpha" });
+      assert.ok(cleared, "input was not cleared after successful steer");
+      assert.equal(sent, false, "sendHold started a duplicate normal turn");
+    } finally {
+      r.unmount();
+      (globalThis as { fetch: unknown }).fetch = orig;
+    }
+  });
+
   it("Enter while loading with an empty draft stays a no-op", async () => {
     let injects = 0;
     let sent = false;

@@ -40,7 +40,7 @@ export const KlankerMark: React.FC<KlankerMarkProps> = ({ size = 20, className }
       role="img"
       aria-label="Klanker"
     >
-      <rect width="24" height="24" rx="5" style={{ fill: "var(--brand-tile)", stroke: "var(--brand-edge)", strokeWidth: 0.7 }} />
+      <rect width="24" height="24" rx="5" style={{ fill: "var(--brand-frame-fill)", stroke: "var(--brand-frame-edge)", strokeWidth: 0.7 }} />
       <g transform="rotate(45 12 12)">
         {CELLS.map(([col, row]) => {
           const x = ox + col * pitch;

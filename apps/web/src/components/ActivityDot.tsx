@@ -12,7 +12,7 @@ const DOT: Record<ActivityState, string> = {
   done: "bg-success",
   error: "bg-danger",
   offline: "bg-ink-dim",
-  incompatible: "bg-amber-500",
+  incompatible: "bg-warn",
 };
 
 /** Small status mark for a session row. It does not draw the cube. */

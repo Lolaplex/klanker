@@ -126,7 +126,7 @@ export function WorkbenchRail({
           <X className="h-4 w-4" />
         </button>
       </div>
-      <Tabs value={tab} onValueChange={(v) => setTab(v as WorkbenchTabId)} ariaLabel="Workbench sections" tabs={TABS} tabClassName="px-2.5 py-2 text-[11px] shrink-0 whitespace-nowrap text-ink-muted hover:text-ink-primary data-[selected]:text-ink-primary border-b-2 border-transparent data-[selected]:border-accent cursor-pointer outline-none focus-visible:text-ink-primary -mb-px" />
+      <Tabs value={tab} onValueChange={(v) => setTab(v as WorkbenchTabId)} ariaLabel="Workbench sections" tabs={TABS} tabClassName="px-2.5 py-2 text-[11px] shrink-0 whitespace-nowrap text-ink-muted hover:bg-hover/40 hover:text-ink-primary data-[active]:bg-hover/70 data-[active]:text-ink-primary border-b-2 border-transparent data-[active]:border-accent transition-colors cursor-pointer outline-none focus-visible:text-ink-primary -mb-px" />
       <div key={`${instance.id}:${workspace}`} className="min-h-0 flex-1 overflow-hidden">
         {(visitedTabs.has("changes") || tab === "changes") && (
           <div hidden={tab !== "changes"} className="h-full min-h-0 overflow-hidden" data-testid="workbench-pane-changes">

@@ -7,7 +7,8 @@
  * Pure functions only: no DOM, no fetch — runs under node --test.
  */
 import type { WorkspaceHosts, WorkspaceRow } from "./types/klanker.ts";
-import { friendlyHostName } from "./hostPicker.ts";
+import { friendlyHostName, hostRowMatches } from "./hostPicker.ts";
+import { normalizeSyncPolicy } from "./wsShare.ts";
 
 /** One row per workspace id; later rows union over earlier ones (a synced
  *  copy carrying policy fields and a local stub merge into the richer row). */
@@ -37,22 +38,19 @@ export interface WsBadge {
  *  - `local`  — sync_policy local/absent, the ws never leaves this host (lock)
  *  - `synced` — synced policy + numeric member count from the live member
  *    set (hosts payload) or the row's sync_hosts allowlist
- *  - `hub`    — shared policy: synced plus open member join
- *  - `offline`— synced/shared but the hub has no connected devices
- *  Missing/unknown policy reads local — fail-closed like the server. */
+ *  - `offline`— synced but the hub has no connected devices
+ *  Legacy `shared` normalizes to `synced`; missing/unknown policy reads
+ *  local — fail-closed like the server. */
 export function wsSyncBadge(
   ws: Pick<WorkspaceRow, "sync_policy" | "sync_hosts">,
   hosts: WorkspaceHosts | null | undefined
 ): WsBadge {
-  const policy = String(hosts?.sync_policy || ws.sync_policy || "local").toLowerCase();
-  if (policy !== "synced" && policy !== "shared") {
+  const policy = normalizeSyncPolicy(hosts?.sync_policy || ws.sync_policy);
+  if (policy !== "synced") {
     return { kind: "local", count: 0, tooltip: "local — never leaves this host" };
   }
   if (hosts?.hub_offline) {
     return { kind: "offline", count: 0, tooltip: "offline — no connected devices on the hub" };
-  }
-  if (policy === "shared") {
-    return { kind: "hub", count: 0, tooltip: "shared — open member join via hub" };
   }
   const n = hosts?.hosts?.length ?? ws.sync_hosts?.length ?? 0;
   return {
@@ -70,11 +68,13 @@ export function wsSyncBadge(
 export function sessionHostPill(
   sessionHost: string | undefined,
   sessionId: string,
-  hosts: WorkspaceHosts | null | undefined
+  hosts: WorkspaceHosts | null | undefined,
+  wsSyncPolicy?: string
 ): string | null {
+  if (normalizeSyncPolicy(hosts?.sync_policy || wsSyncPolicy) !== "synced") return null;
   const bound = (sessionHost || "").trim() || leaseHolder(sessionId, hosts);
   if (!bound) return null;
-  const row = hosts?.hosts?.find((h) => h.device_id === bound || h.label === bound);
+  const row = hosts?.hosts?.find((h) => hostRowMatches(h, bound) || h.label === bound);
   return friendlyHostName(bound, row?.label);
 }
 

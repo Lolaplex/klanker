@@ -12,7 +12,7 @@ import {
   targetFromFacts,
   type ActivityFacts,
 } from "./machine.ts";
-import { blocksManifest, currentFace, parseLook, rememberFace, rollLook } from "./appearance.ts";
+import { blocksManifest, currentFace, faceKey, parseLook, rememberFace, rollLook } from "./appearance.ts";
 import { ACTIVITY_STATES, type ActivityState } from "./types.ts";
 import { sessionAwaitsUser } from "./wait.ts";
 
@@ -237,6 +237,12 @@ describe("persona variation and the manifest seam", () => {
     assert.notEqual(next.seed, first.seed);
     rememberFace("alpha", "default", { appearance: next, avatar: null });
     assert.equal(currentFace("alpha", "default")?.appearance.hue, next.hue);
+    const betaLook = { ...first, seed: first.seed + 11, hue: (first.hue + 90) % 360 };
+    rememberFace("beta", "default", { appearance: betaLook, avatar: null });
+    assert.equal(currentFace("alpha", "default")?.appearance.hue, next.hue);
+    assert.equal(currentFace("beta", "default")?.appearance.hue, betaLook.hue);
+    assert.equal(faceKey("alpha", "default"), "alpha:default");
+    assert.notEqual(faceKey("alpha", "default"), faceKey("beta", "default"));
   });
 
   it("names the blocks manifest", () => {

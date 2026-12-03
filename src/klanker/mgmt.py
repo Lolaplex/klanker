@@ -373,6 +373,18 @@ def hub_connect(body: dict) -> dict:
     except Exception as exc:  # noqa: BLE001
         return {"ok": False,
                 "error": f"redeem failed: {exc}", "status": 502}
+    ws_grant = str(row.get("ws") or "")
+    hub_id = str(row.get("hub_id") or "")
+    if ws_grant and hub_id:
+        # The redeem itself is the user's explicit adoption consent. Record
+        # it before the live channel can race the first ws:announce.
+        try:
+            from .wssync import record_pending_adopt
+
+            record_pending_adopt(hub_id, ws_grant)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("ws %s pending adopt record failed: %s",
+                        ws_grant, exc)
     rt = _runtime()
     if rt is not None:
         rt._attach_new_hubs()  # immediate attach, not next-tick
@@ -458,6 +470,15 @@ def ws_policy_changed(ws_id: str) -> None:
             policy = str(getattr(ws, "sync_policy", "local")
                          or "local").strip().lower()
             if policy != "local":
+                # A pending collision is the desired share state the user
+                # just opted into. Apply it BEFORE ownership normalization:
+                # otherwise normalization would claim the foreign-owned
+                # share for this device and the hub would correctly refuse
+                # the resulting non-owner announce.
+                rt0 = _runtime()
+                if rt0 is not None:
+                    rt0.adopt_pending_collision(ws_id)
+                ws = host.workspace(ws_id)
                 _hid, hub_row = _connected_hub_row()
                 own = str((hub_row or {}).get("device_id") or "")
                 ex = dict(getattr(ws, "execution", None) or {})
@@ -483,6 +504,24 @@ def ws_policy_changed(ws_id: str) -> None:
     except Exception as exc:  # noqa: BLE001
         log.warning("share reconcile after policy change failed: %s",
                     exc)
+
+
+def workspace_adopt(ws_id: str, body: dict | None = None) -> dict:
+    """Apply a persisted ws-share collision on explicit operator command."""
+    rt = _runtime()
+    if rt is None:
+        return {"ok": False, "error": "sync runtime unavailable",
+                "status": 503}
+    hub_id = str((body or {}).get("hub") or "")
+    if rt.adopt_pending_collision(ws_id, hub_id):
+        return {"ok": True, "workspace": ws_id, "adopted": True}
+    pending = rt.pending_collisions(ws_id)
+    if pending:
+        return {"ok": False, "workspace": ws_id,
+                "error": "pending collision exists but its hub link is not attached",
+                "status": 409}
+    return {"ok": False, "workspace": ws_id,
+            "error": "no pending collision", "status": 404}
 
 
 def ws_invite_proxy(ws_id: str, ttl_sec: int = 60) -> dict | None:
@@ -1498,6 +1537,26 @@ def _dispatch(h: Any, method: str) -> bool:
         _check_secret, _parse_query, _ws_member_gate)
 
     path, query = _parse_query(h.path)
+    if method == "POST" and path.startswith("/v1/workspaces/") \
+            and path.rstrip("/").endswith("/adopt"):
+        if not _check_secret(h, h.relay_secret, query):
+            h.send_error(401, "unauthorized")
+            return True
+        ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
+        if ctx.get("kind") == "device":
+            h.send_error(403, "workspace adoption is operator-only")
+            return True
+        parts = path.rstrip("/").split("/")
+        ws_id = parts[3] if len(parts) == 5 else ""
+        if not ws_id:
+            h.send_error(404)
+            return True
+        body = h._read_json()
+        if body is None:
+            return True
+        out = workspace_adopt(ws_id, body)
+        h._write_json(out, int(out.get("status") or 200))
+        return True
     if method == "POST" and path == "/v1/ws/invite" and _hub_rows():
         return _ws_invite_proxy_route(h)
     if path.startswith("/v1/workspaces/") \

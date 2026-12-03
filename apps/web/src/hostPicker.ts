@@ -27,6 +27,15 @@ export function checkpointBranch(sessionId: string): string {
   return `klanker/s-${sessionId}`;
 }
 
+export function hostRowMatches(h: WorkspaceHost, id: string): boolean {
+  const needle = (id || "").trim();
+  return !!needle && (h.device_id === needle || (!!h.host_id && h.host_id === needle));
+}
+
+function hostRowFor(hosts: WorkspaceHosts | null | undefined, id: string): WorkspaceHost | undefined {
+  return hosts?.hosts?.find((h) => hostRowMatches(h, id));
+}
+
 export interface HostRow {
   deviceId: string;
   label: string;
@@ -55,10 +64,12 @@ export function friendlyHostName(id: string, label?: string | null): string {
  *  switch to — the chip is pure noise there (klanker#158 U03). */
 export function hostPickerVisible(hosts: WorkspaceHosts | null | undefined): boolean {
   if (!hosts) return false;
-  const count = canonicalWorkspaceHostRows(hosts).length;
+  const rows = canonicalWorkspaceHostRows(hosts);
+  const count = rows.length;
   const policy = String(hosts.sync_policy || "local").toLowerCase();
   if (policy === "synced" || policy === "shared") return count > 0;
-  return count > 1;
+  const runnableMembers = rows.filter((h) => !h.self && h.role !== "hub" && h.via !== "hub");
+  return runnableMembers.length > 0 && count > 1;
 }
 
 /** Fold relayed spoke self aliases into the channel device row. Older
@@ -125,7 +136,7 @@ export function hostLabelFor(
   hosts: WorkspaceHosts | null | undefined,
   deviceId: string
 ): string {
-  const row = hosts?.hosts?.find((h) => h.device_id === deviceId);
+  const row = hostRowFor(hosts, deviceId);
   return friendlyHostName(deviceId, row?.label);
 }
 
@@ -133,7 +144,7 @@ function hostOnline(
   hosts: WorkspaceHosts | null | undefined,
   deviceId: string
 ): boolean {
-  return !!hosts?.hosts?.find((h) => h.device_id === deviceId)?.online;
+  return !!hostRowFor(hosts, deviceId)?.online;
 }
 
 /** Own device id inside the hosts payload ("" when unknown). */
@@ -215,11 +226,19 @@ export function providerScope(
   hosts: WorkspaceHosts | null | undefined
 ): ProviderScope {
   const h = (host || "").trim();
-  if (!h || h === selfDeviceId(hosts)) return { kind: "local" };
+  const row = hostRowFor(hosts, h);
+  const selfRow = hosts?.hosts?.find((x) => x.self);
+  const isSelfHost = !!h && (
+    h === hosts?.self_device_id ||
+    h === selfRow?.device_id ||
+    (!!selfRow?.host_id && h === selfRow.host_id)
+  );
+  if (!h || isSelfHost) return { kind: "local" };
+  const deviceId = row?.device_id || h;
   return {
     kind: "remote",
-    deviceId: h,
-    mountId: remoteMountId(h),
+    deviceId,
+    mountId: remoteMountId(deviceId),
     online: hostOnline(hosts, h),
   };
 }

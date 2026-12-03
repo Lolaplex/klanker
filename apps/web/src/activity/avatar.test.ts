@@ -15,7 +15,7 @@ import { ActivityDot } from "../components/ActivityDot.tsx";
 import { MARK_CELLS } from "../klanker/geometry.ts";
 import { INTRO_DURATION, INTRO_TILE_IDS, sampleIntro } from "../klanker/intro.ts";
 import { BlockEngine, poseCarry, poseTransform } from "../klanker/behavior.ts";
-import { markLaunchPlayed, shouldPlayLaunch, type LaunchStore } from "../components/KlankerIntro.tsx";
+import { LaunchOverlay, markLaunchPlayed, shouldPlayLaunch, type LaunchStore } from "../components/KlankerIntro.tsx";
 
 const LOOK: BlockLook = { seed: 7, hue: 200, eye: 1.05 };
 
@@ -56,11 +56,13 @@ describe("block avatar", () => {
     }
   });
 
-  it("uses the saved hue, and a rename is not an input", () => {
+  it("uses semantic inverted monochrome ink in both themes while keeping the saved hue as data", () => {
     const html = markup("idle", { seed: 3, hue: 12, eye: 1 });
     assert.ok(html.includes('data-hue="12"'));
     assert.ok(html.includes('data-seed="3"'));
-    assert.ok(html.includes("hsl(12"));
+    assert.ok(html.includes("color:var(--ink-primary)"));
+    assert.ok(html.includes('fill="var(--bg-main)"'));
+    assert.equal(html.includes("hsl("), false, "chromatic persona hue leaked into the body paint");
   });
 
   it("keeps a sprite or an image on the seam and does not draw the block for an image", () => {
@@ -292,6 +294,8 @@ describe("block avatar", () => {
     assert.equal(anger.includes("Z"), false);
     assert.equal(anger.includes("M12 3 L14.2"), false);
     const vein = markup("error");
+    assert.ok(vein.includes('stroke="var(--danger)"'), "anger mark does not use the semantic danger token");
+    assert.equal(vein.includes("#d23b32"), false, "hardcoded anger hue remains");
     const bodyPose = /data-body-pose="true" transform="([^"]+)"/.exec(vein)?.[1] ?? "";
     const carry = /data-mark-carry="true" transform="([^"]+)"/.exec(vein)?.[1] ?? "";
     assert.ok(bodyPose.includes("scale"), bodyPose);
@@ -380,6 +384,12 @@ describe("session dot", () => {
     assert.ok(html.includes(`aria-label="${activityLabel("thinking")}"`));
     assert.equal(html.includes("data-block"), false);
   });
+
+  it("uses the semantic warning token for an incompatible relay", () => {
+    const html = renderToStaticMarkup(React.createElement(ActivityDot, { state: "incompatible" }));
+    assert.ok(html.includes("bg-warn"));
+    assert.equal(html.includes("bg-amber-500"), false);
+  });
 });
 
 describe("launch timeline", () => {
@@ -394,6 +404,13 @@ describe("launch timeline", () => {
     engine.setMood("idle", 0);
     assert.equal(engine.mood, "idle");
     assert.equal(engine.busy, true);
+  });
+
+  it("renders the launch overlay on semantic main ink, never black-on-black light mode chrome", () => {
+    const html = renderToStaticMarkup(React.createElement(LaunchOverlay, { onDone: () => {} }));
+    assert.ok(html.includes("bg-main"));
+    assert.ok(html.includes("text-ink-primary"));
+    assert.equal(html.includes("bg-black"), false);
   });
 
   it("plays once, then stays off on a later start", () => {

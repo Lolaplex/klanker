@@ -341,6 +341,7 @@ export interface ActivityMachine {
   snapshot(): ActivitySnapshot;
   push(input: ActivityInput): void;
   subscribe(listener: () => void): () => void;
+  dispose(): void;
 }
 
 export function createActivityMachine(scheduler: Scheduler, timing: ActivityTiming = DEFAULT_TIMING): ActivityMachine {
@@ -399,6 +400,11 @@ export function createActivityMachine(scheduler: Scheduler, timing: ActivityTimi
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    dispose() {
+      cancel?.();
+      cancel = null;
+      listeners.clear();
     },
     push(input) {
       const now = scheduler.now();

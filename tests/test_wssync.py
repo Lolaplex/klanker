@@ -447,7 +447,8 @@ def test_reconcile_announce_to_offline_member_retries(
     frames = [p for p in hub.published
               if p[0] == "dev-b" and p[1] == "ws:announce"]
     assert frames and frames[-1][2]["sync_hosts"] == ["dev-a", "dev-b"]
-    assert rt._announce_sent[("dev-b", "w1")] == {"dev-a", "dev-b"}
+    # fingerprint shape: (member-set, label) — klanker#186
+    assert rt._announce_sent[("dev-b", "w1")][0] == {"dev-a", "dev-b"}
 
 
 @_POLICY
@@ -681,12 +682,16 @@ def test_share_state_survives_restart(tmp_path, monkeypatch):
     host = Host.from_env()
     host.dir.mkdir(parents=True, exist_ok=True)
     rt = SyncRuntime()
-    rt._announce_sent[("dev-a", "w1")] = frozenset({"dev-a", "dev-b"})
-    rt._share_state[("spoke", "hub1", "w1")] = frozenset({"dev-a"})
+    rt._announce_sent[("dev-a", "w1")] = (
+        frozenset({"dev-a", "dev-b"}), "online")
+    rt._share_state[("spoke", "hub1", "w1")] = (
+        frozenset({"dev-a"}), "online")
     rt._save_share_state()
     rt2 = SyncRuntime()
-    assert rt2._announce_sent[("dev-a", "w1")] == {"dev-a", "dev-b"}
-    assert rt2._share_state[("spoke", "hub1", "w1")] == {"dev-a"}
+    assert rt2._announce_sent[("dev-a", "w1")] == (
+        frozenset({"dev-a", "dev-b"}), "online")
+    assert rt2._share_state[("spoke", "hub1", "w1")] == (
+        frozenset({"dev-a"}), "online")
 
 
 def test_tick_sec_clamped(monkeypatch):
@@ -1056,6 +1061,23 @@ def test_event_run_ignores_sync_echo(tmp_path, open_bus):
             time.sleep(0.02)
         assert rt._dirty.is_set(), \
             "foreign store.changed no longer wakes the tick"
+        # klanker#186: sync-echo workspace frames never wake; local PATCHes do
+        rt._dirty.clear()
+        relay_events.emit_event(
+            "workspace.changed", {"action": "announce", "source": "sync"},
+            workspace="w1")
+        deadline = time.time() + 0.8
+        while time.time() < deadline and not rt._dirty.is_set():
+            time.sleep(0.02)
+        assert not rt._dirty.is_set(), \
+            "sync workspace.changed echo woke the tick"
+        relay_events.emit_event(
+            "workspace.changed", {"action": "update"}, workspace="w1")
+        deadline = time.time() + 2.0
+        while time.time() < deadline and not rt._dirty.is_set():
+            time.sleep(0.02)
+        assert rt._dirty.is_set(), \
+            "local workspace PATCH no longer wakes the share tick"
     finally:
         rt.stop()
 
@@ -1111,3 +1133,771 @@ def test_spoke_ws_frames_emit_workspace_changed(tmp_path, monkeypatch, open_bus)
         assert revoke[0]["payload"]["source"] == "sync"
     finally:
         relay_events.unsubscribe(sub)
+
+
+# ---------- klanker#186: rename propagation + spoke adopt guard -----------
+
+
+def _seed_devices(*device_ids):
+    """Register devices.json rows on the current AGENTS_HOST_DIR — the
+    reconcile sweep evicts workers/announce marks of unpaired devices,
+    which is correct in production but unrealistic in a bare test host."""
+    from agents_workspace import Host
+
+    host = Host.from_env()
+    host.clients.mkdir(parents=True, exist_ok=True)
+    rows = {d: {"label": d, "host_id": f"host-{d}", "role": "device",
+                "created_at": 0, "last_seen": 0} for d in device_ids}
+    (host.clients / "devices.json").write_text(
+        json.dumps({"devices": rows}), encoding="utf-8")
+
+
+class _SpokeClient:
+    """Channel-client double for spoke-side ws frames (mirror of the
+    FakeClient pattern in the klanker#184 tests)."""
+
+    hub_id = "hub1"
+    device_id = "dev-b"
+
+    def __init__(self):
+        self.sent = []
+        self.on_ws = None
+        self.on_op = None
+        self.on_ack = None
+        self.on_hello = None
+
+    def send(self, kind, payload):
+        self.sent.append((kind, payload))
+
+
+def _close_runtime(rt):
+    for w in rt._workers():
+        try:
+            w.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@_POLICY
+def test_rename_on_hub_propagates_to_spoke(tmp_path, monkeypatch):
+    """W15-04 acceptance: renaming the shared ws on the hub re-fires
+    ws:announce within the existing reconcile discipline, and the spoke
+    applies the new label in place — no other ws field is reset."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "hubhost"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    # -- hub side: shared ws labeled "default", initial announce -------
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    ws = host.create("w1", label="default")
+    host.update_workspace(
+        "w1", sync_policy="synced", sync_hosts=["dev-a", "dev-b"],
+        execution={"owner": "dev-a"})
+    _seed_devices("dev-a", "dev-b")
+    rt_hub = SyncRuntime()
+    hub = _FakeShareHub()
+    rt_hub.attach_hub(hub, {"w1": {"dir": ws.dir,
+                                   "hosts": frozenset({"dev-a", "dev-b"}),
+                                   "label": "default"}}, "hubNode")
+    rt_hub._ensure_announced(hub, "dev-b")
+    first = [p for p in hub.published
+             if p[0] == "dev-b" and p[1] == "ws:announce"]
+    assert len(first) == 1
+    assert first[0][2]["label"] == "default"
+
+    # -- spoke side: adopt the share ----------------------------------
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "spokehost"))
+    shost = Host.from_env()
+    shost.dir.mkdir(parents=True, exist_ok=True)
+    rt_spoke = SyncRuntime()
+    client = _SpokeClient()
+    rt_spoke.attach_client(client, [])
+    client.on_ws("ws:announce", dict(first[0][2]))
+    assert shost.workspace("w1").label == "default"
+
+    # -- rename on the hub: reconcile must re-emit exactly one frame --
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "hubhost"))
+    Host.from_env().update_workspace("w1", label="online")
+    hub.published.clear()
+    rt_hub._reconcile_shares()
+    reannounce = [p for p in hub.published
+                  if p[0] == "dev-b" and p[1] == "ws:announce"]
+    assert len(reannounce) == 1
+    assert reannounce[0][2]["label"] == "online"
+    assert reannounce[0][2]["sync_hosts"] == ["dev-a", "dev-b"]
+
+    # unchanged label: no duplicate frames on further reconciles/sweeps
+    hub.published.clear()
+    rt_hub._reconcile_shares()
+    rt_hub._ensure_announced(hub, "dev-b")
+    assert [p for p in hub.published if p[1] == "ws:announce"] == []
+
+    # -- spoke applies the rename in place; nothing else resets -------
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "spokehost"))
+    before = Host.from_env().workspace("w1")
+    client.on_ws("ws:announce", dict(reannounce[0][2]))
+    after = Host.from_env().workspace("w1")
+    assert after.label == "online"
+    assert after.sync_policy == "synced"
+    assert set(after.sync_hosts) == {"dev-a", "dev-b"}
+    assert (after.execution or {}).get("owner") == "dev-a"
+    assert str(getattr(after, "workdir", "") or "") == \
+        str(getattr(before, "workdir", "") or "")
+    # idempotent: one worker per ws, even after the re-announce
+    assert len([w for w in rt_spoke._client_workers["hub1"]
+                if w.ws_id == "w1"]) == 1
+    _close_runtime(rt_hub)
+    _close_runtime(rt_spoke)
+
+
+@_POLICY
+def test_announce_fingerprint_stable_no_duplicate_frames(
+        tmp_path, monkeypatch):
+    """Unchanged (member-set, label) never re-fires ws:announce — the
+    fire-once discipline holds across repeated ensure sweeps."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    ws = host.create("w1", label="stable")
+    host.update_workspace(
+        "w1", sync_policy="synced", sync_hosts=["dev-a"],
+        execution={"owner": "dev-a"})
+    _seed_devices("dev-a", "dev-b")
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {"w1": {"dir": ws.dir,
+                               "hosts": frozenset({"dev-a"}),
+                               "label": "stable"}}, "hubNode")
+    rt._ensure_announced(hub, "dev-a")
+    rt._ensure_announced(hub, "dev-a")
+    rt._reconcile_shares()
+    rt._ensure_announced(hub, "dev-a")
+    frames = [p for p in hub.published if p[1] == "ws:announce"]
+    assert len(frames) == 1
+    # a member-set change still re-fires (regression: fingerprint is not
+    # label-only)
+    host.update_workspace("w1", sync_hosts=["dev-a", "dev-b"])
+    hub.published.clear()
+    rt._reconcile_shares()
+    frames = [p for p in hub.published if p[1] == "ws:announce"]
+    assert len(frames) == 2  # dev-a (widened set) + dev-b (new member)
+    _close_runtime(rt)
+
+
+@_POLICY
+def test_spoke_announce_collision_local_ws_not_adopted(
+        tmp_path, monkeypatch, open_bus):
+    """Spoke adopt guard (klanker#186): ws:announce for an id that exists
+    locally with local policy / no share membership is NOT silently
+    adopted — loud log + a collision event the UI/CLI can surface."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_relay import events as relay_events
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    local_ws = host.create("default", label="mine")   # local-only, never shared
+    _append_trace(local_ws.dir, [_trace_event(event_id="evt_local_default")])
+    rt = SyncRuntime()
+    client = _SpokeClient()
+    rt.attach_client(client, [])
+    sub = relay_events.subscribe()
+    try:
+        client.on_ws("ws:announce", {
+            "ws": "default", "label": "online", "owner": "dev-a",
+            "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+        bus = _drain_bus(sub)
+    finally:
+        relay_events.unsubscribe(sub)
+    ws = host.workspace("default")
+    assert ws.sync_policy == "local"          # NOT adopted
+    assert not (ws.sync_hosts or ())
+    assert ws.label == "mine"                 # label untouched
+    assert (ws.execution or {}).get("owner") in (None, "")
+    assert [w for w in rt._client_workers.get("hub1", [])
+            if w.ws_id == "default"] == []    # no sync worker spawned
+    collision = [e for e in bus
+                 if e["kind"] == "workspace.changed"
+                 and e["payload"].get("action") == "collision"]
+    assert collision, "silent adoption refused without a loud signal"
+    assert collision[0]["workspace"] == "default"
+    assert collision[0]["payload"]["source"] == "sync"
+
+
+@_POLICY
+def test_spoke_reannounce_idempotent_for_member(tmp_path, monkeypatch):
+    """A ws already in the share takes re-announces idempotently: same
+    member set, same label, still exactly one worker, policy intact."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    rt = SyncRuntime()
+    client = _SpokeClient()
+    rt.attach_client(client, [])
+    frame = {"ws": "w1", "label": "shared-ws", "owner": "dev-a",
+             "sync_hosts": ["dev-a", "dev-b"], "seq": 1}
+    client.on_ws("ws:announce", dict(frame))
+    client.on_ws("ws:announce", dict(frame, seq=2))
+    ws = host.workspace("w1")
+    assert ws.sync_policy == "synced"
+    assert set(ws.sync_hosts) == {"dev-a", "dev-b"}
+    assert ws.label == "shared-ws"
+    assert (ws.execution or {}).get("owner") == "dev-a"
+    assert len([w for w in rt._client_workers["hub1"]
+                if w.ws_id == "w1"]) == 1
+    _close_runtime(rt)
+
+
+@_POLICY
+def test_spoke_explicit_optin_after_collision(tmp_path, monkeypatch):
+    """Resolution path: once the user explicitly opts the local ws into
+    the share (synced policy, as share/join flows write), a re-announce
+    applies normally — the guard blocks only SILENT adoption."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    local_ws = host.create("default", label="mine")
+    _append_trace(local_ws.dir, [_trace_event(event_id="evt_local_optin")])
+    rt = SyncRuntime()
+    client = _SpokeClient()
+    rt.attach_client(client, [])
+    frame = {"ws": "default", "label": "online", "owner": "dev-a",
+             "sync_hosts": ["dev-a", "dev-b"], "seq": 1}
+    client.on_ws("ws:announce", dict(frame))
+    assert host.workspace("default").sync_policy == "local"
+    # explicit opt-in (what `workspace share` writes), then re-announce
+    host.update_workspace(
+        "default", sync_policy="synced", sync_hosts=["dev-b"])
+    client.on_ws("ws:announce", dict(frame, seq=2))
+    ws = host.workspace("default")
+    assert ws.label == "online"
+    assert set(ws.sync_hosts) == {"dev-a", "dev-b"}
+    assert (ws.execution or {}).get("owner") == "dev-a"
+    _close_runtime(rt)
+
+
+@_POLICY
+def test_spoke_empty_stock_default_adopts_announce(tmp_path, monkeypatch):
+    """Fresh hosts start with an empty local `default`; that stock shell is
+    not independent user data and must adopt guest invites cleanly."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    host.create("default", label="mine")
+    rt = SyncRuntime()
+    client = _SpokeClient()
+    rt.attach_client(client, [])
+    client.on_ws("ws:announce", {
+        "ws": "default", "label": "online", "owner": "dev-a",
+        "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+    ws = host.workspace("default")
+    assert ws.sync_policy == "synced"
+    assert ws.label == "online"
+    assert set(ws.sync_hosts) == {"dev-a", "dev-b"}
+    assert (ws.execution or {}).get("owner") == "dev-a"
+    assert rt.pending_collisions("default") == []
+    _close_runtime(rt)
+
+
+@_POLICY
+def test_spoke_explicit_join_marker_adopts_nonempty_ws(tmp_path, monkeypatch):
+    """`workspace join` / `/v1/hub/connect` is explicit consent: its durable
+    pending-adopt marker wins even when the same-id ws has local data."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    ws0 = host.create("default", label="mine")
+    _append_trace(ws0.dir, [_trace_event(event_id="evt_join_local")])
+    rt = SyncRuntime()
+    rt.note_pending_adopt("hub1", "default")
+    client = _SpokeClient()
+    rt.attach_client(client, [])
+    client.on_ws("ws:announce", {
+        "ws": "default", "label": "online", "owner": "dev-a",
+        "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+    ws = host.workspace("default")
+    assert ws.sync_policy == "synced"
+    assert ws.label == "online"
+    assert (ws.execution or {}).get("owner") == "dev-a"
+    assert ("hub1", "default") not in rt._pending_adopts
+    _close_runtime(rt)
+
+
+@_POLICY
+def test_spoke_collision_persists_and_explicit_adopt_needs_no_second_frame(
+        tmp_path, monkeypatch, open_bus):
+    """A genuine independent local ws refuses once, persists the desired
+    frame, and an explicit adopt applies that exact frame locally — the hub
+    does not need to re-announce (the old deadlock)."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_relay import events as relay_events
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    ws0 = host.create("default", label="mine")
+    _append_trace(ws0.dir, [_trace_event(event_id="evt_collision_local")])
+    rt = SyncRuntime()
+    client = _SpokeClient()
+    rt.attach_client(client, [])
+    frame = {"ws": "default", "label": "online", "owner": "dev-a",
+             "sync_hosts": ["dev-a", "dev-b"], "seq": 1}
+    sub = relay_events.subscribe()
+    try:
+        client.on_ws("ws:announce", dict(frame))
+        bus = _drain_bus(sub)
+    finally:
+        relay_events.unsubscribe(sub)
+    assert host.workspace("default").sync_policy == "local"
+    rows = rt.pending_collisions("default")
+    assert len(rows) == 1
+    assert rows[0]["frame"]["label"] == "online"
+    assert rows[0]["frame"]["sync_hosts"] == ["dev-a", "dev-b"]
+    collision = [e for e in bus if e["kind"] == "workspace.changed"
+                 and e["payload"].get("action") == "collision"]
+    assert collision
+    assert collision[0]["payload"]["ws"] == "default"
+    assert collision[0]["payload"]["label"] == "online"
+    assert collision[0]["payload"]["hub"] == "hub1"
+    # durable across runtime reconstruction before any explicit adopt
+    rt_reloaded = SyncRuntime()
+    assert rt_reloaded.pending_collisions("default")
+
+    # apply the stored frame directly — no second inbound ws:announce
+    assert rt.adopt_pending_collision("default") is True
+    ws = host.workspace("default")
+    assert ws.sync_policy == "synced"
+    assert ws.label == "online"
+    assert set(ws.sync_hosts) == {"dev-a", "dev-b"}
+    assert (ws.execution or {}).get("owner") == "dev-a"
+    assert rt.pending_collisions("default") == []
+    assert len([w for w in rt._client_workers["hub1"]
+                if w.ws_id == "default"]) == 1
+    _close_runtime(rt)
+
+
+@_POLICY
+def test_spoke_synced_flip_applies_collision_before_owner_normalize(
+        tmp_path, monkeypatch):
+    """Sharing-tab opt-in applies the stored foreign-owned frame before the
+    management hook stamps this device as owner — regression for the re-share
+    deadlock and the non-owner upstream announce refusal."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker import mgmt
+    from klanker.wssync import SyncRuntime, _set_runtime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    ws0 = host.create("default", label="mine")
+    _append_trace(ws0.dir, [_trace_event(event_id="evt_flip_local")])
+    host.clients.mkdir(parents=True, exist_ok=True)
+    (host.clients / "hubs.json").write_text(json.dumps({"hubs": {
+        "hub1": {"device_id": "dev-b", "hub_url": "http://hub"}}}),
+        encoding="utf-8")
+    rt = SyncRuntime()
+    client = _SpokeClient()
+    rt.attach_client(client, [])
+    client.on_ws("ws:announce", {
+        "ws": "default", "label": "online", "owner": "dev-a",
+        "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+    assert rt.pending_collisions("default")
+    host.update_workspace(
+        "default", sync_policy="synced", sync_hosts=["dev-b"])
+    _set_runtime(rt)
+    try:
+        mgmt.ws_policy_changed("default")
+    finally:
+        _set_runtime(None)
+    ws = host.workspace("default")
+    assert ws.sync_policy == "synced"
+    assert ws.label == "online"
+    assert set(ws.sync_hosts) == {"dev-a", "dev-b"}
+    assert (ws.execution or {}).get("owner") == "dev-a"
+    assert rt.pending_collisions("default") == []
+    _close_runtime(rt)
+
+
+@_POLICY
+def test_spoke_post_revoke_same_owner_reshare_adopts_after_restart(
+        tmp_path, monkeypatch):
+    """ws:revoke freezes the ws but leaves durable provenance; a later
+    same-owner ws:announce re-adopts even across a sync-runtime restart."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    rt = SyncRuntime()
+    client = _SpokeClient()
+    rt.attach_client(client, [])
+    client.on_ws("ws:announce", {
+        "ws": "w1", "label": "online", "owner": "dev-a",
+        "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+    client.on_ws("ws:revoke", {"ws": "w1", "seq": 2})
+    assert host.workspace("w1").sync_policy == "local"
+    assert rt._revoked_shares[("hub1", "w1")]["owner"] == "dev-a"
+    _close_runtime(rt)
+
+    rt2 = SyncRuntime()
+    assert rt2._revoked_shares[("hub1", "w1")]["owner"] == "dev-a"
+    client2 = _SpokeClient()
+    rt2.attach_client(client2, [])
+    client2.on_ws("ws:announce", {
+        "ws": "w1", "label": "online-again", "owner": "dev-a",
+        "sync_hosts": ["dev-a", "dev-b"], "seq": 3})
+    ws = host.workspace("w1")
+    assert ws.sync_policy == "synced"
+    assert ws.label == "online-again"
+    assert (ws.execution or {}).get("owner") == "dev-a"
+    assert rt2.pending_collisions("w1") == []
+    _close_runtime(rt2)
+
+
+@_POLICY
+def test_legacy_share_state_rows_without_labels_load_cleanly(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.clients.mkdir(parents=True, exist_ok=True)
+    (host.clients / "share_state.json").write_text(json.dumps({
+        "announce_sent": [
+            {"key": ["dev-a", "w1"], "hosts": ["dev-a", "dev-b"]}],
+        "share_state": [
+            {"key": ["spoke", "hub1", "w1"], "hosts": ["dev-b"]}],
+        "pending_revokes": [], "policy_seq": {}, "policy_seen": [],
+    }), encoding="utf-8")
+    rt = SyncRuntime()
+    assert rt._announce_sent[("dev-a", "w1")] == (
+        frozenset({"dev-a", "dev-b"}), "")
+    assert rt._share_state[("spoke", "hub1", "w1")] == (
+        frozenset({"dev-b"}), "")
+    assert rt._pending_adopts == {}
+    assert rt._revoked_shares == {}
+    assert rt._collisions == {}
+
+
+@_POLICY
+def test_hub_owner_rapid_renames_no_echo_revert_and_local_sse(
+        tmp_path, monkeypatch, open_bus):
+    """v1->v2->v3 owner announces fan out to peers, emit hub-local SSE, and
+    never echo back to the owner when the hub did not widen membership."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_relay import events as relay_events
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+    sub = relay_events.subscribe()
+    try:
+        hub.ws_handler("dev-a", "ws:announce", {
+            "ws": "w1", "label": "v1", "owner": "dev-a",
+            "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+        _drain_bus(sub)  # provisioning event; assertions below are renames
+        hub.published.clear()
+        hub.ws_handler("dev-a", "ws:announce", {
+            "ws": "w1", "label": "v2", "owner": "dev-a",
+            "sync_hosts": ["dev-a", "dev-b"], "seq": 2})
+        hub.ws_handler("dev-a", "ws:announce", {
+            "ws": "w1", "label": "v3", "owner": "dev-a",
+            "sync_hosts": ["dev-a", "dev-b"], "seq": 3})
+        bus = _drain_bus(sub)
+    finally:
+        relay_events.unsubscribe(sub)
+    assert host.workspace("w1").label == "v3"
+    owner_frames = [p for p in hub.published
+                    if p[0] == "dev-a" and p[1] == "ws:announce"]
+    assert owner_frames == []
+    peer_frames = [p for p in hub.published
+                   if p[0] == "dev-b" and p[1] == "ws:announce"]
+    assert [p[2]["label"] for p in peer_frames] == ["v2", "v3"]
+    events = [e for e in bus if e["kind"] == "workspace.changed"]
+    assert len(events) == 2
+    assert [e["payload"].get("action") for e in events] == [
+        "announce", "announce"]
+    assert all(e["payload"].get("source") == "sync" for e in events)
+    assert all(e["workspace"] == "w1" for e in events)
+    assert rt._announce_sent[("dev-a", "w1")] == (
+        frozenset({"dev-a", "dev-b"}), "v3")
+    _close_runtime(rt)
+
+
+@_POLICY
+def test_hub_echoes_to_sender_when_membership_widened(tmp_path, monkeypatch):
+    """The no-echo rule applies ONLY when members == offered. If the hub
+    widened the member set (adding owner/sender), the owner MUST get the
+    corrected frame back or it keeps an under-set member list."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "label": "v1", "owner": "dev-a",
+        "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+    hub.published.clear()
+    # Owner offers a set missing itself — the hub always keeps sender+owner
+    # in the member set, so members != offered and the corrected frame MUST
+    # echo back to the owner or it keeps an under-set member list.
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "label": "v2", "owner": "dev-a",
+        "sync_hosts": ["dev-b"], "seq": 2})
+    owner_frames = [p for p in hub.published
+                    if p[0] == "dev-a" and p[1] == "ws:announce"]
+    assert len(owner_frames) == 1
+    assert sorted(owner_frames[0][2]["sync_hosts"]) == ["dev-a", "dev-b"]
+    _close_runtime(rt)
+
+
+# ---------- W16E trace-event sync hardening --------------------------------
+
+
+def test_trace_events_three_node_fanout_per_peer_and_zero_echo(tmp_path):
+    """A -> hub -> B+C: acking B advances only B's per-peer cursor; C can
+    still drain the same forwarded row. The origin peer A gets no echo."""
+    dir_a = tmp_path / "a"
+    dir_hub = tmp_path / "hub"
+    out_a, out_ha, out_hb, out_hc = [], [], [], []
+    a = WsSync("ws1", dir_a, "nodeA", "hub",
+               lambda k, p: out_a.append((k, p)), origin_only=True)
+    ha = WsSync("ws1", dir_hub, "nodeHub", "nodeA",
+                lambda k, p: out_ha.append((k, p)),
+                forward_events=True)
+    hb = WsSync("ws1", dir_hub, "nodeHub", "nodeB",
+                lambda k, p: out_hb.append((k, p)),
+                forward_events=True)
+    hc = WsSync("ws1", dir_hub, "nodeHub", "nodeC",
+                lambda k, p: out_hc.append((k, p)),
+                forward_events=True)
+    try:
+        _append_trace(dir_a, [_trace_event(event_id="evt_fanout")])
+        assert a.drain_events() == 1
+        payload = out_a[0][1]
+        ha.on_events(payload)
+        assert ("ack", {"ws": "ws1", "kind": "event", "cursor": 1}) in out_ha
+        out_ha.clear()
+
+        assert hb.drain_events() == 1
+        b_payload = out_hb[0][1]
+        assert [e["event_id"] for e in b_payload["envelopes"][0]["events"]] == ["evt_fanout"]
+        hb.on_ack({"kind": "event", "cursor": b_payload["batch_cursor"]})
+        assert not hb._event_pending_path().exists()
+
+        # The crucial multi-peer regression: B's ack must not consume C's
+        # cursor or drop the forward-journal row before C drains it.
+        assert hc.drain_events() == 1
+        c_payload = out_hc[0][1]
+        assert [e["event_id"] for e in c_payload["envelopes"][0]["events"]] == ["evt_fanout"]
+        assert hb._event_state_path().name != hc._event_state_path().name
+        assert hb._event_state_path().exists()
+        assert hc._event_pending_path().exists()
+
+        # A -> hub -> A is silent: the origin source is filtered out of the
+        # forward journal, and replicated rows in hub traces are not resynced.
+        assert ha.drain_events() == 0
+        assert [k for k, _ in out_ha if k == "op"] == []
+    finally:
+        for worker in (a, ha, hb, hc):
+            worker.close()
+
+
+def test_trace_event_batch_cap_and_shrunk_file_offset_reset(tmp_path):
+    from klanker.wssync import EVENT_BATCH_MAX_ROWS
+
+    ws_dir = tmp_path / "ws"
+    sent = []
+    w = WsSync("ws1", ws_dir, "nodeA", "hub",
+               lambda k, p: sent.append((k, p)))
+    try:
+        rows = [_trace_event(event_id=f"evt_cap_{i}") for i in range(EVENT_BATCH_MAX_ROWS + 5)]
+        path = _append_trace(ws_dir, rows)
+        assert w.drain_events() == 1
+        first = sent[-1][1]
+        assert len(first["envelopes"][0]["events"]) == EVENT_BATCH_MAX_ROWS
+        w.on_ack({"kind": "event", "cursor": first["batch_cursor"]})
+        assert w.drain_events() == 2
+        second = sent[-1][1]
+        assert len(second["envelopes"][0]["events"]) == 5
+        w.on_ack({"kind": "event", "cursor": second["batch_cursor"]})
+        state = json.loads(w._event_state_path().read_text(encoding="utf-8"))
+        assert state["files"][path.name] == path.stat().st_size
+
+        # Rewrite the file shorter than the committed cursor. The next scan
+        # must rewind instead of stalling forever at a dead offset.
+        padding = "x" * 4096
+        _append_trace(ws_dir, [_trace_event(event_id="evt_long", metadata={"pad": padding})])
+        assert w.drain_events() == 3
+        w.on_ack({"kind": "event", "cursor": 3})
+        before = json.loads(w._event_state_path().read_text(encoding="utf-8"))["files"][path.name]
+        short = json.dumps(_trace_event(event_id="evt_shrunk")) + "\n"
+        path.write_text(short, encoding="utf-8")
+        assert path.stat().st_size < before
+        sent.clear()
+        assert w.drain_events() == 4
+        assert sent and sent[-1][1]["envelopes"][0]["events"][0]["event_id"] == "evt_shrunk"
+    finally:
+        w.close()
+
+
+def test_trace_event_poison_row_quarantined_valid_row_acked(tmp_path):
+    from agents_sync.opdist import pack_events
+
+    ws_dir = tmp_path / "ws"
+    sent = []
+    w = WsSync("ws1", ws_dir, "nodeHub", "nodeA",
+               lambda k, p: sent.append((k, p)))
+    try:
+        valid = _trace_event(event_id="evt_valid")
+        env = pack_events([valid], "nodeA", seq=1, hlc=valid["ts"])
+        env["events"].append({"event_id": "evt_bad", "type": "chat_reaction"})
+        w.on_events({
+            "v": 2, "ws": "ws1", "op": "events", "batch_cursor": 7,
+            "envelopes": [env],
+        })
+        assert ("ack", {"ws": "ws1", "kind": "event", "cursor": 7}) in sent
+        rows = _trace_rows(ws_dir)
+        assert [r["event_id"] for r in rows] == ["evt_valid"]
+        quarantine = w._event_quarantine_path().read_text(encoding="utf-8")
+        assert "evt_bad" in quarantine
+        assert "malformed event row" in quarantine
+    finally:
+        w.close()
+
+
+def test_on_events_replicated_trace_emits_session_changed(tmp_path, open_bus):
+    from agents_relay import events as relay_events
+
+    src_dir = tmp_path / "src"
+    dst_dir = tmp_path / "dst"
+    out_src = []
+    src = WsSync("ws1", src_dir, "nodeA", "hub",
+                 lambda k, p: out_src.append((k, p)))
+    dst = WsSync("ws1", dst_dir, "nodeHub", "nodeA",
+                 lambda k, p: None)
+    try:
+        _append_trace(src_dir, [_trace_event(event_id="evt_sse")])
+        assert src.drain_events() == 1
+        payload = out_src[0][1]
+        sub = relay_events.subscribe()
+        try:
+            dst.on_events(payload)
+            bus = _drain_bus(sub)
+        finally:
+            relay_events.unsubscribe(sub)
+        events = [e for e in bus if e["kind"] == "session.changed"]
+        assert events
+        assert events[0]["workspace"] == "ws1"
+        assert events[0]["payload"] == {"source": "sync"}
+    finally:
+        src.close()
+        dst.close()
+
+
+def test_trace_event_legacy_state_and_pending_migrate_to_peer_files(tmp_path):
+    ws_dir = tmp_path / "ws"
+    state_dir = ws_dir / "sync_events"
+    state_dir.mkdir(parents=True)
+    legacy_state = {
+        "next_seq": 4,
+        "files": {"2026-01-01.jsonl": 123},
+    }
+    (state_dir / "state.json").write_text(json.dumps(legacy_state), encoding="utf-8")
+    legacy_pending = {"seq": 3, "files": {"2026-01-01.jsonl": 100}, "envelopes": []}
+    (state_dir / "pending.json").write_text(json.dumps(legacy_pending), encoding="utf-8")
+    w = WsSync("ws1", ws_dir, "nodeA", "peer/with separators",
+               lambda k, p: None)
+    try:
+        state = w._load_event_state()
+        assert state == legacy_state
+        assert not w._legacy_event_state_path().exists()
+        assert w._event_state_path().name == "peer_with_separators.state.json"
+        w._migrate_legacy_event_pending()
+        assert not w._legacy_event_pending_path().exists()
+        assert json.loads(w._event_pending_path().read_text(encoding="utf-8")) == legacy_pending
+    finally:
+        w.close()
+
+
+def test_trace_event_byte_cap_splits_before_large_row(tmp_path, monkeypatch):
+    import klanker.wssync as wssync_mod
+
+    monkeypatch.setattr(wssync_mod, "EVENT_BATCH_MAX_ROWS", 1000)
+    monkeypatch.setattr(wssync_mod, "EVENT_BATCH_MAX_BYTES", 700)
+    ws_dir = tmp_path / "ws"
+    sent = []
+    w = WsSync("ws1", ws_dir, "nodeA", "hub",
+               lambda k, p: sent.append((k, p)))
+    try:
+        pad = "x" * 260
+        rows = [
+            _trace_event(event_id=f"evt_bytes_{i}", metadata={"pad": pad})
+            for i in range(4)
+        ]
+        _append_trace(ws_dir, rows)
+        assert w.drain_events() == 1
+        events = sent[-1][1]["envelopes"][0]["events"]
+        assert 0 < len(events) < 4
+        wire_bytes = sum(len(json.dumps(e, separators=(",", ":")).encode("utf-8")) for e in events)
+        assert wire_bytes <= 700
+    finally:
+        w.close()
+
+
+def test_trace_event_capped_batch_preserves_unscanned_file_offsets(tmp_path):
+    ws_dir = tmp_path / "ws"
+    sent = []
+    w = WsSync("ws1", ws_dir, "nodeA", "hub",
+               lambda k, p: sent.append((k, p)))
+    try:
+        traces = ws_dir / "traces"
+        traces.mkdir(parents=True)
+        day1 = traces / "2026-01-01.jsonl"
+        day2 = traces / "2026-01-02.jsonl"
+        day2.write_text(json.dumps(_trace_event(event_id="evt_day2_first")) + "\n", encoding="utf-8")
+        assert w.drain_events() == 1
+        w.on_ack({"kind": "event", "cursor": 1})
+        day2_offset = json.loads(w._event_state_path().read_text(encoding="utf-8"))["files"][day2.name]
+
+        day1.write_text("".join(
+            json.dumps(_trace_event(event_id=f"evt_day1_{i}")) + "\n"
+            for i in range(100)), encoding="utf-8")
+        with day2.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(_trace_event(event_id="evt_day2_second")) + "\n")
+        sent.clear()
+        assert w.drain_events() == 2
+        assert len(sent[-1][1]["envelopes"][0]["events"]) == 100
+        w.on_ack({"kind": "event", "cursor": 2})
+        state = json.loads(w._event_state_path().read_text(encoding="utf-8"))
+        assert state["files"][day2.name] == day2_offset
+    finally:
+        w.close()

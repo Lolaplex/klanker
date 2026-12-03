@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { S } from "../klanker/geometry.ts";
 import { BlockEngine, poseCarry, poseTransform, type Mood } from "../klanker/behavior.ts";
 import { prefersReducedMotion, subscribe } from "../klanker/ticker.ts";
@@ -6,7 +6,7 @@ import type { OverlayMark } from "../activity/mood.ts";
 import { MarkGlyph, markGroupTransform, type MarkPlace } from "../activity/marks.tsx";
 import { drawBody, type BodyRecord } from "../activity/body.ts";
 import { EYE_INK, EYE_STROKE, placedEyes } from "../activity/shapes.ts";
-import type { BlockHandle } from "./Klanker.tsx";
+import type { BlockHandle } from "../klanker/types.ts";
 
 interface FaceProps {
   body: BodyRecord;
@@ -36,7 +36,7 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
   if (!engineRef.current) engineRef.current = new BlockEngine(mood, seed);
   const eyeScale = (size <= 14 ? 1.45 : size <= 20 ? 1.25 : 1) * eye;
   const still = BlockEngine.still(mood);
-  const drawn = drawBody(body);
+  const drawn = useMemo(() => drawBody(body), [body]);
   const pinch = mark === "closed";
   const shown = pinch ? "none" : mark;
   const eyes = placedEyes(drawn.eyes, still, eyeScale, mood, pinch);
@@ -66,7 +66,7 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
       poseGroup.setAttribute("transform", poseTransform(pose));
       carry?.setAttribute("transform", poseCarry(pose));
       fade.setAttribute("opacity", pose.alpha.toFixed(3));
-      const next = placedEyes(drawBody(body).eyes, pose, eyeScale, mood, pinch);
+      const next = placedEyes(drawn.eyes, pose, eyeScale, mood, pinch);
       svg.querySelectorAll("[data-eye]").forEach((node, index) => {
         const spot = next[index];
         if (!spot) return;
@@ -82,7 +82,7 @@ export const PolygonFace = forwardRef<BlockHandle, FaceProps>(function PolygonFa
       return;
     }
     return subscribe((now) => paint(now));
-  }, [animate, body, eyeScale, mark, mood, pinch]);
+  }, [animate, drawn, eyeScale, mark, mood, pinch]);
 
   return (
     <svg

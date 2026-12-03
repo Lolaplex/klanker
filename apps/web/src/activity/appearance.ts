@@ -60,9 +60,9 @@ function publish() {
   for (const listener of listeners) listener();
 }
 
-/** One face per persona on this instance. The workspace does not split the cache. */
+/** One face per persona inside one workspace on this instance. */
 export function faceKey(workspace: string, personaId: string): string {
-  return workspace ? personaId : personaId;
+  return `${workspace || "default"}:${personaId}`;
 }
 
 const PRESET_LIST = Object.values(BODY_PRESETS);

@@ -12,9 +12,10 @@ import {
   ModelPick,
   ProviderRow,
 } from "./types/klanker";
-import { api, caps, notifyWhenUnfocused } from "./services/api";
+import { api, caps, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
 import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
+import { Dialog } from "./components/ui/Dialog";
 import { createDeltaQueue } from "./chatPersist";
 import type { SessionFocusTarget, SessionRow } from "./components/KlankerList";
 import {
@@ -43,7 +44,7 @@ import {
   providerScope,
   runHostSwitch,
 } from "./hostPicker";
-import { applySyncReactivity } from "./syncReactivity";
+import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
 import { filterVisibleProviders, localProviderEnvActive, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
 import { Kicker, runResumableTurn } from "./turnStream";
@@ -571,7 +572,10 @@ export function App() {
         // Sync reactivity (klanker#184): a store.changed echoes synced
         // datoms (messages/sessions/personas) landing in the local store —
         // stale the cache lanes and re-pull session rows instead of
-        // waiting for Ctrl+R.
+        // waiting for Ctrl+R. A share collision is non-blocking but must
+        // never fail silently (klanker#186).
+        const collision = workspaceCollisionNotice(ev);
+        if (collision) pushToast(collision, "error");
         applySyncReactivity(ev, tree);
       } else if (ev.kind === "provider.changed") {
         invalidateSWRDomain("providers");
@@ -863,12 +867,6 @@ export function App() {
       console.error("Failed to save settings", e);
     }
   };
-
-  // Hub LAN toggle (devices panel): persist the setting then restart the
-  // managed serve so the new bind host actually takes effect.
-  const handleCreate = (draft: KlankerInstance) =>
-    handleSaveInstance({ ...draft, provider: "" });
-
 
   const handleDeleteInstance = async (id: string) => {
     try {
@@ -1644,7 +1642,7 @@ export function App() {
     setSelPersona(result.personaId);
     tree.setTreePersonas((prev) => {
       const rows = applyPersonaName(prev[ws] || [], result.personaId, result.name);
-      writeSWR(swrKey(inst0.id, ws, "personas"), rows, { persist: "session" });
+      writeSWR(swrKey(inst0.id, ws, "personas"), rows, { persist: "session", serialize: serializePersonaRowsForStorage });
       return { ...prev, [ws]: rows };
     });
     tree.refreshPersonas(ws, { force: true });
@@ -1708,6 +1706,36 @@ export function App() {
   const createMark = pendingName
     ? openAvatar("orb", pendingName.personaId, pendingName.personaId, "", 64, false)
     : null;
+
+  const skipPendingPersonaCard = () => {
+    if (!pendingName) return;
+    markPersonaNameSkipped(pendingName.workspaceId, pendingName.personaId, browserSessionStore());
+    clearPendingPersonaName(pendingName.workspaceId, browserSessionStore());
+    setNamingPersona(null);
+    setPersonaSkipNonce((n) => n + 1);
+  };
+  const skipFirstPersonaCard = () => {
+    if (!selWs) return;
+    markFirstPersonaSkipped(selWs, browserSessionStore());
+    setPersonaSkipNonce((n) => n + 1);
+  };
+  const personaNameCard = showCreateNameCard && pendingName
+    ? {
+        mode: "create" as const,
+        workspaceId: pendingName.workspaceId,
+        personaId: pendingName.personaId,
+        mark: createMark,
+        onSkip: skipPendingPersonaCard,
+      }
+    : showFirstPersonaCard && firstPersonaRow
+      ? {
+          mode: "first" as const,
+          workspaceId: selWs,
+          personaId: firstPersonaRow.id,
+          mark: firstMark,
+          onSkip: skipFirstPersonaCard,
+        }
+      : null;
 
   return (
     <ActivityProvider value={activityEnv}>
@@ -1907,38 +1935,6 @@ export function App() {
               )}
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
-                  {messages.length > 0 && (showCreateNameCard || showFirstPersonaCard) && (
-                    <div className="shrink-0 border-b border-subtle bg-main px-4 py-4">
-                      {showCreateNameCard && pendingName ? (
-                        <FirstPersonaCard
-                          mode="create"
-                          instance={activeInstance}
-                          workspaceId={pendingName.workspaceId}
-                          personaId={pendingName.personaId}
-                          mark={createMark}
-                          onNamed={onPersonaNamed}
-                          onSkip={() => {
-                            markPersonaNameSkipped(pendingName.workspaceId, pendingName.personaId, browserSessionStore());
-                            clearPendingPersonaName(pendingName.workspaceId, browserSessionStore());
-                            setNamingPersona(null);
-                            setPersonaSkipNonce((n) => n + 1);
-                          }}
-                        />
-                      ) : firstPersonaRow ? (
-                        <FirstPersonaCard
-                          instance={activeInstance}
-                          workspaceId={selWs}
-                          personaId={firstPersonaRow.id}
-                          mark={firstMark}
-                          onNamed={onPersonaNamed}
-                          onSkip={() => {
-                            markFirstPersonaSkipped(selWs, browserSessionStore());
-                            setPersonaSkipNonce((n) => n + 1);
-                          }}
-                        />
-                      ) : null}
-                    </div>
-                  )}
                   <ChatConsole
                     key={`${activeInstance.id}:${openChat?.id ?? ""}`}
                     instance={activeInstance}
@@ -2020,38 +2016,7 @@ export function App() {
                           .catch(() => {});
                       }
                     }}
-                    emptyState={(showCreateNameCard && pendingName) || (showFirstPersonaCard && firstPersonaRow) ? (
-                      <div className="flex min-h-[24rem] items-center justify-center py-6">
-                        {showCreateNameCard && pendingName ? (
-                          <FirstPersonaCard
-                            mode="create"
-                            instance={activeInstance}
-                            workspaceId={pendingName.workspaceId}
-                            personaId={pendingName.personaId}
-                            mark={createMark}
-                            onNamed={onPersonaNamed}
-                            onSkip={() => {
-                              markPersonaNameSkipped(pendingName.workspaceId, pendingName.personaId, browserSessionStore());
-                              clearPendingPersonaName(pendingName.workspaceId, browserSessionStore());
-                              setNamingPersona(null);
-                              setPersonaSkipNonce((n) => n + 1);
-                            }}
-                          />
-                        ) : firstPersonaRow ? (
-                          <FirstPersonaCard
-                            instance={activeInstance}
-                            workspaceId={selWs}
-                            personaId={firstPersonaRow.id}
-                            mark={firstMark}
-                            onNamed={onPersonaNamed}
-                            onSkip={() => {
-                              markFirstPersonaSkipped(selWs, browserSessionStore());
-                              setPersonaSkipNonce((n) => n + 1);
-                            }}
-                          />
-                        ) : null}
-                      </div>
-                    ) : (
+                    emptyState={
                       <OnboardingEmpty
                         workspace={tree.workspaces.find((w) => w.id === selWs)?.label || selWs}
                         persona={personaLabel || selPersona}
@@ -2070,7 +2035,7 @@ export function App() {
                           }
                         })}
                       />
-                    )}
+                    }
                     approvalQueue={{ index: 1, total: approvals.pendingCount }}
                     pending={approvals.pending}
                     deciding={approvals.deciding}
@@ -2104,10 +2069,27 @@ export function App() {
         </div>
       </div>
 
+      {personaNameCard && activeInstance && (
+        <Dialog
+          open
+          onClose={personaNameCard.onSkip}
+          title={personaNameCard.mode === "create" ? "Name this persona" : "Name your first persona"}
+        >
+          <FirstPersonaCard
+            inDialog
+            mode={personaNameCard.mode}
+            instance={activeInstance}
+            workspaceId={personaNameCard.workspaceId}
+            personaId={personaNameCard.personaId}
+            mark={personaNameCard.mark}
+            onNamed={onPersonaNamed}
+            onSkip={personaNameCard.onSkip}
+          />
+        </Dialog>
+      )}
       <NewKlankerModal
         isOpen={isNewModalOpen}
         onClose={() => setIsNewModalOpen(false)}
-        onSave={handleCreate}
         onConnected={() => void inst.refreshInstances()}
       />
       {instanceSheetInst && (
