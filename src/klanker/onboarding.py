@@ -12,31 +12,76 @@ moves. ``users.json`` stays on the never-sync boundary and is only a
 source of user ids.
 
 Decision: Fabian, chat, 2026-11-30. The flow runs once per user. A later
-launch resumes the last step. Settings can restart it.
+launch resumes the last step. Inside the questionnaire, a later launch
+resumes the last unanswered page. Settings can restart it.
 
 Steps, in order: intro, questionnaire, setup, persona.
+``advance`` still moves one whole step. The questionnaire pages use
+``answer`` and ``skip``.
+Questionnaire pages, in order: name, vocation, interests, goal.
+
+The name page is required. Submitting it mints a did:key with the
+existing key tool and stores the name and the did on this same record.
+The other three pages can be skipped. The private key stays in the host
+key directory. Only the public did is stored here.
+
+TODO: a temporary visitor has no durable user id. Do not mint a key for
+a visitor, and do not write a visitor record. That path is later work.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 ONBOARDING_ATTR = "user:onboarding"
 USER_ID_ATTR = "user:id"
 STEPS = ("intro", "questionnaire", "setup", "persona")
+QUESTION_PAGES = ("name", "vocation", "interests", "goal")
+VOCATION_CHOICES = ("build", "research", "write", "operate", "learn", "design")
+INTEREST_CHOICES = ("code", "writing", "research", "operations", "design", "data")
+NAME_LIMIT = 80
+NOTE_LIMIT = 240
+GOAL_LIMIT = 500
 _USER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
+_KEY_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
+_DID_KEY = re.compile(r"^did:key:z[1-9A-HJ-NP-Za-km-z]+$")
+_ACTIONS = ("advance", "back", "restart", "answer", "skip")
 
 
 class OnboardingError(ValueError):
     """The start record cannot be read or stored."""
 
 
+def empty_answers() -> dict[str, Any]:
+    """Answers before the user has submitted a page."""
+    return {
+        "name": "",
+        "did": "",
+        "vocation": [],
+        "vocation_text": "",
+        "interests": [],
+        "interests_text": "",
+        "goal": "",
+    }
+
+
 def fresh_record(user_id: str) -> dict[str, Any]:
     """A user who has not started."""
-    return {"v": 1, "done": False, "step": "intro", "user": _check_user(user_id)}
+    return {
+        "v": 1,
+        "done": False,
+        "step": "intro",
+        "user": _check_user(user_id),
+        "page": "name",
+        "answered": [],
+        "answers": empty_answers(),
+    }
 
 
 def resume_step(record: dict[str, Any]) -> str | None:
@@ -47,6 +92,16 @@ def resume_step(record: dict[str, Any]) -> str | None:
     if step not in STEPS:
         raise OnboardingError("The start record is not valid.")
     return step
+
+
+def resume_page(record: dict[str, Any]) -> str | None:
+    """The questionnaire page to open, or None when that step is not open."""
+    if resume_step(record) != "questionnaire":
+        return None
+    page = record.get("page")
+    if page not in QUESTION_PAGES:
+        raise OnboardingError("The start record is not valid.")
+    return page
 
 
 def advance_record(record: dict[str, Any]) -> dict[str, Any]:
@@ -61,10 +116,15 @@ def advance_record(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def back_record(record: dict[str, Any]) -> dict[str, Any]:
-    """Move to the previous step. The first step stays put."""
+    """Move to the previous page, or the previous step on the first page."""
     current = _plain(record)
     if current["done"]:
         return {**current, "done": False, "step": STEPS[-1]}
+    if current["step"] == "questionnaire":
+        index = QUESTION_PAGES.index(current["page"])
+        if index == 0:
+            return current
+        return {**current, "page": QUESTION_PAGES[index - 1], "done": False}
     index = STEPS.index(current["step"])
     if index == 0:
         return current
@@ -77,17 +137,110 @@ def restart_record(record: dict[str, Any]) -> dict[str, Any]:
     return fresh_record(current["user"])
 
 
-def apply_action(record: dict[str, Any], action: str) -> dict[str, Any]:
+def apply_action(
+    record: dict[str, Any],
+    action: str,
+    *,
+    page: str = "",
+    answers: dict[str, Any] | None = None,
+    host=None,
+) -> dict[str, Any]:
     if action == "advance":
         return advance_record(record)
     if action == "back":
         return back_record(record)
     if action == "restart":
         return restart_record(record)
+    if action == "answer":
+        return submit_page(record, page, answers or {}, skip=False, host=host)
+    if action == "skip":
+        return submit_page(record, page, {}, skip=True, host=host)
     raise OnboardingError("The action is not valid.")
 
 
+def submit_page(
+    record: dict[str, Any],
+    page: str,
+    answers: dict[str, Any],
+    *,
+    skip: bool,
+    host,
+) -> dict[str, Any]:
+    """Store one questionnaire page and open the next unanswered page."""
+    current = _plain(record)
+    if current["done"] or current["step"] != "questionnaire":
+        raise OnboardingError("The page is not open.")
+    if page not in QUESTION_PAGES or page != current["page"]:
+        raise OnboardingError("The page is not open.")
+    stored = dict(current["answers"])
+    if page == "name":
+        if skip:
+            raise OnboardingError("Type a name.")
+        stored["name"] = _name(answers.get("name"))
+        if not stored["did"]:
+            stored["did"] = mint_user_did(host, current["user"])
+    elif page == "vocation":
+        if skip:
+            stored["vocation"] = []
+            stored["vocation_text"] = ""
+        else:
+            stored["vocation"] = _choices(answers.get("vocation"), VOCATION_CHOICES)
+            stored["vocation_text"] = _note(answers.get("vocation_text"))
+    elif page == "interests":
+        if skip:
+            stored["interests"] = []
+            stored["interests_text"] = ""
+        else:
+            stored["interests"] = _choices(answers.get("interests"), INTEREST_CHOICES)
+            stored["interests_text"] = _note(answers.get("interests_text"))
+    else:
+        stored["goal"] = "" if skip else _goal(answers.get("goal"))
+    answered = list(current["answered"])
+    if page not in answered:
+        answered.append(page)
+    index = QUESTION_PAGES.index(page)
+    nxt = {**current, "answers": stored, "answered": answered, "done": False}
+    if index + 1 < len(QUESTION_PAGES):
+        return {**nxt, "page": QUESTION_PAGES[index + 1]}
+    return {**nxt, "step": "setup", "page": page}
+
+
+def key_slug(user_id: str) -> str:
+    """Key-tool slug for this user. The display name is not the slug."""
+    slug = _check_user(user_id).lower()
+    if not _KEY_SLUG.match(slug):
+        raise OnboardingError("The user id is not valid for a key.")
+    return slug
+
+
+def mint_user_did(host, user_id: str) -> str:
+    """Mint a did:key for this user, or read the key that already exists.
+
+    The key tool owns the key file. This process does not read it.
+    A second call returns the same did and does not write a new file.
+    """
+    if host is None:
+        raise OnboardingError("The key was not created.")
+    slug = key_slug(user_id)
+    env = {
+        **os.environ,
+        "AGENTS_HOST_DIR": str(getattr(host, "dir", "") or ""),
+        "AGENTS_KEYS_DIR": str(host.keys),
+    }
+    found = _keys_did(env, "did", slug)
+    if found:
+        return found
+    minted = _keys_did(env, "mint", slug)
+    if minted:
+        return minted
+    found = _keys_did(env, "did", slug)
+    if found:
+        return found
+    raise OnboardingError("The key was not created.")
+
+
 def public_view(record: dict[str, Any], *, ambiguous: bool = False) -> dict[str, Any]:
+    blank = empty_answers()
     if ambiguous:
         return {
             "ok": True,
@@ -95,6 +248,10 @@ def public_view(record: dict[str, Any], *, ambiguous: bool = False) -> dict[str,
             "step": "intro",
             "user": "",
             "steps": list(STEPS),
+            "page": "name",
+            "pages": list(QUESTION_PAGES),
+            "answered": [],
+            "answers": blank,
             "ambiguous": True,
         }
     plain = _plain(record)
@@ -104,6 +261,10 @@ def public_view(record: dict[str, Any], *, ambiguous: bool = False) -> dict[str,
         "step": plain["step"],
         "user": plain["user"],
         "steps": list(STEPS),
+        "page": plain["page"],
+        "pages": list(QUESTION_PAGES),
+        "answered": list(plain["answered"]),
+        "answers": dict(plain["answers"]),
         "ambiguous": False,
     }
 
@@ -127,16 +288,23 @@ def read_progress(*, workspace: str = "", user: str = "") -> dict[str, Any]:
     return public_view(fresh_record(user_id))
 
 
-def apply_progress(action: str, *, workspace: str = "", user: str = "") -> dict[str, Any]:
+def apply_progress(
+    action: str,
+    *,
+    workspace: str = "",
+    user: str = "",
+    page: str = "",
+    answers: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Apply one action and store the result on the host and its mirrors."""
-    if action not in ("advance", "back", "restart"):
+    if action not in _ACTIONS:
         raise OnboardingError("The action is not valid.")
     host = _host()
     _check_workspace(host, workspace)
     current = read_progress(workspace=workspace, user=user)
     if current.get("ambiguous"):
         raise OnboardingError("Name the user.")
-    nxt = apply_action(current, action)
+    nxt = apply_action(current, action, page=page, answers=answers, host=host)
     _save(host, nxt)
     return public_view(nxt)
 
@@ -179,7 +347,120 @@ def _plain(record: dict[str, Any]) -> dict[str, Any]:
     done = record.get("done")
     if step not in STEPS or not isinstance(done, bool):
         raise OnboardingError("The start record is not valid.")
-    return {"v": 1, "done": done, "step": step, "user": user_id}
+    page = record.get("page", "name")
+    if page not in QUESTION_PAGES:
+        raise OnboardingError("The start record is not valid.")
+    return {
+        "v": 1,
+        "done": done,
+        "step": step,
+        "user": user_id,
+        "page": page,
+        "answered": _answered(record.get("answered", [])),
+        "answers": _answers(record.get("answers")),
+    }
+
+
+def _keys_did(env: dict[str, str], verb: str, slug: str) -> str:
+    """One public did:key line from the key tool, or "" when it refuses."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "agents_keys", verb, slug],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if proc.returncode != 0:
+        return ""
+    for line in (proc.stdout or "").splitlines():
+        cand = line.strip()
+        if _DID_KEY.match(cand):
+            return cand
+    return ""
+
+
+def _name(raw: Any) -> str:
+    if not isinstance(raw, str):
+        raise OnboardingError("Type a name.")
+    text = " ".join(raw.split())
+    if not text:
+        raise OnboardingError("Type a name.")
+    if len(text) > NAME_LIMIT or any(ord(ch) < 32 for ch in text):
+        raise OnboardingError("The name is not valid.")
+    return text
+
+
+def _note(raw: Any) -> str:
+    return _bounded(raw, NOTE_LIMIT)
+
+
+def _goal(raw: Any) -> str:
+    return _bounded(raw, GOAL_LIMIT)
+
+
+def _bounded(raw: Any, limit: int) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise OnboardingError("The answer is not valid.")
+    text = raw.strip()
+    if len(text) > limit:
+        raise OnboardingError("The answer is too long.")
+    if any(ord(ch) < 32 and ch not in "\n\t" for ch in text):
+        raise OnboardingError("The answer is not valid.")
+    return text
+
+
+def _choices(raw: Any, allowed: tuple[str, ...]) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise OnboardingError("The answer is not valid.")
+    out: list[str] = []
+    known = set(allowed)
+    for item in raw:
+        if not isinstance(item, str) or item not in known or item in out:
+            raise OnboardingError("The answer is not valid.")
+        out.append(item)
+    return out
+
+
+def _answered(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise OnboardingError("The start record is not valid.")
+    out: list[str] = []
+    for item in raw:
+        if item not in QUESTION_PAGES or item in out:
+            raise OnboardingError("The start record is not valid.")
+        out.append(item)
+    return out
+
+
+def _answers(raw: Any) -> dict[str, Any]:
+    base = empty_answers()
+    if raw is None:
+        return base
+    if not isinstance(raw, dict):
+        raise OnboardingError("The start record is not valid.")
+    name = raw.get("name", "")
+    if name not in ("", None):
+        base["name"] = _name(name)
+    did = raw.get("did", "")
+    if did not in ("", None):
+        if not isinstance(did, str) or not _DID_KEY.match(did):
+            raise OnboardingError("The start record is not valid.")
+        base["did"] = did
+    base["vocation"] = _choices(raw.get("vocation", []), VOCATION_CHOICES)
+    base["vocation_text"] = _note(raw.get("vocation_text", ""))
+    base["interests"] = _choices(raw.get("interests", []), INTEREST_CHOICES)
+    base["interests_text"] = _note(raw.get("interests_text", ""))
+    base["goal"] = _goal(raw.get("goal", ""))
+    return base
 
 
 def _check_user(user_id: str) -> str:

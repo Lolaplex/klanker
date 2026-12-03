@@ -13,10 +13,15 @@ import {
   activationPlan,
   chipState,
   continueLocked,
+  emptyAnswers,
   finishLater,
+  nameReady,
   parseStartRecord,
+  questionChipState,
   restartRecord,
   resumeStep,
+  toggleChoice,
+  type QuestionPage,
   type SetupCheck,
   type StartRecord,
 } from "./onboarding.ts";
@@ -24,7 +29,22 @@ import {
 const steps = [...START_STEPS];
 
 function record(step: StartRecord["step"], extra: Partial<StartRecord> = {}): StartRecord {
-  return { done: false, step, user: "local", steps, ambiguous: false, ...extra };
+  return {
+    done: false,
+    step,
+    user: "local",
+    steps,
+    page: "name",
+    pages: ["name", "vocation", "interests", "goal"],
+    answered: [],
+    answers: emptyAnswers(),
+    ambiguous: false,
+    ...extra,
+  };
+}
+
+function atPage(page: QuestionPage, answers: Partial<StartRecord["answers"]> = {}): StartRecord {
+  return record("questionnaire", { page, answers: { ...emptyAnswers(), ...answers } });
 }
 
 function wire(body: unknown, status = 200) {
@@ -55,10 +75,13 @@ describe("start record", () => {
   });
 
   it("restart clears the done flag and returns to the first step", () => {
-    const next = restartRecord(record("persona", { done: true, user: "ada" }));
+    const next = restartRecord(record("persona", { done: true, user: "ada", page: "goal", answers: { ...emptyAnswers(), name: "Ada", did: "did:key:z6Mkada" } }));
     assert.equal(next.done, false);
     assert.equal(next.step, "intro");
     assert.equal(next.user, "ada");
+    assert.equal(next.page, "name");
+    assert.equal(next.answers.name, "");
+    assert.equal(next.answers.did, "");
     assert.equal(resumeStep(next), "intro");
   });
 
@@ -68,6 +91,34 @@ describe("start record", () => {
     const parsed = parseStartRecord({ ok: true, done: false, step: "questionnaire", user: "ada", steps, ambiguous: false });
     assert.equal(parsed.step, "questionnaire");
     assert.equal(parsed.user, "ada");
+    assert.equal(parsed.page, "name");
+    assert.equal(parsed.answers.name, "");
+    const resumed = parseStartRecord({
+      ok: true,
+      done: false,
+      step: "questionnaire",
+      user: "ada",
+      steps,
+      page: "interests",
+      answered: ["name", "vocation"],
+      answers: { ...emptyAnswers(), name: "Ada", did: "did:key:z6Mkada", vocation_text: "maps" },
+      ambiguous: false,
+    });
+    assert.equal(resumed.page, "interests");
+    assert.equal(resumed.answers.name, "Ada");
+    assert.deepEqual(resumed.answered, ["name", "vocation"]);
+    assert.throws(() => parseStartRecord({ done: false, step: "questionnaire", user: "ada", steps, page: "pilot" }), /not valid/);
+  });
+
+  it("keeps Continue off until the name has text, and marks question chips", () => {
+    assert.equal(nameReady(""), false);
+    assert.equal(nameReady("  "), false);
+    assert.equal(nameReady(" Ada "), true);
+    assert.equal(questionChipState("interests", "name"), "done");
+    assert.equal(questionChipState("interests", "interests"), "current");
+    assert.equal(questionChipState("interests", "goal"), "later");
+    assert.deepEqual(toggleChoice(["code"], "research"), ["code", "research"]);
+    assert.deepEqual(toggleChoice(["code", "research"], "code"), ["research"]);
   });
 });
 
@@ -174,7 +225,7 @@ describe("start frame", () => {
     );
     try {
       assert.ok(view.html().includes("This page checks the host."));
-      assert.ok(!view.html().includes("Questions about you come on this page."));
+      assert.ok(!view.html().includes("What is your name?"));
       assert.ok(document.querySelector("[data-back]"));
       assert.ok(document.querySelector("[data-setup-rail]"));
       const cont = document.querySelector("[data-continue]") as HTMLButtonElement;
@@ -191,16 +242,108 @@ describe("start frame", () => {
     }
   });
 
-  it("continues when every required check passes", async () => {
+  it("requires a name before continue, and hides Back on the first page", async () => {
+    let submitted: { page: string; action: string; name: string } | null = null;
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: atPage("name"),
+        onSubmit: (page, answers, action) => {
+          submitted = { page, action, name: answers.name };
+        },
+      })
+    );
+    try {
+      assert.ok(view.html().includes("What is your name?"));
+      assert.equal(document.querySelector("[data-back]"), null);
+      assert.equal(document.querySelector("[data-skip]"), null);
+      assert.equal(document.querySelector("[data-question-chip='name']")?.getAttribute("data-question-state"), "current");
+      assert.equal(document.querySelector("[data-question-chip='goal']")?.getAttribute("data-question-state"), "later");
+      const cont = document.querySelector("[data-continue]") as HTMLButtonElement;
+      assert.equal(cont.disabled, true);
+      await act(async () => cont.click());
+      assert.equal(submitted, null);
+      const input = document.querySelector("[data-name-input]") as HTMLInputElement;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        setter?.call(input, "  Ada  ");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      assert.equal(cont.disabled, false);
+      await act(async () => cont.click());
+      assert.deepEqual(submitted, { page: "name", action: "answer", name: "  Ada  " });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("resumes the open page, toggles choices, and skips without an answer", async () => {
+    let submitted: { page: string; action: string; interests: string[]; text: string } | null = null;
+    let backs = 0;
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: atPage("interests", { name: "Ada", did: "did:key:z6Mkada" }),
+        onBack: () => void backs++,
+        onSubmit: (page, answers, action) => {
+          submitted = { page, action, interests: [...answers.interests], text: answers.interests_text };
+        },
+      })
+    );
+    try {
+      assert.ok(view.html().includes("What subjects do you like?"));
+      assert.ok(!view.html().includes("What is your name?"));
+      assert.equal(document.querySelector("[data-question-page]")?.getAttribute("data-question-page"), "interests");
+      assert.ok(document.querySelector("[data-back]"));
+      const code = document.querySelector("[data-choice='code']") as HTMLButtonElement;
+      const research = document.querySelector("[data-choice='research']") as HTMLButtonElement;
+      await act(async () => code.click());
+      await act(async () => research.click());
+      await act(async () => code.click());
+      const note = document.querySelector("[data-free-text]") as HTMLInputElement;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        setter?.call(note, "maps");
+        note.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => (document.querySelector("[data-back]") as HTMLButtonElement).click());
+      assert.equal(backs, 1);
+      await act(async () => (document.querySelector("[data-continue]") as HTMLButtonElement).click());
+      assert.deepEqual(submitted, { page: "interests", action: "answer", interests: ["research"], text: "maps" });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("skips the goal page without an answer", async () => {
+    let action = "";
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: atPage("goal", { name: "Ada", did: "did:key:z6Mkada" }),
+        onSubmit: (_page, _answers, mode) => {
+          action = mode;
+        },
+      })
+    );
+    try {
+      assert.ok(view.html().includes("What do you want your first klanker to do?"));
+      assert.equal(document.querySelector("[data-question-chip='name']")?.getAttribute("data-question-state"), "done");
+      const cont = document.querySelector("[data-continue]") as HTMLButtonElement;
+      assert.equal(cont.disabled, false);
+      await act(async () => (document.querySelector("[data-skip]") as HTMLButtonElement).click());
+      assert.equal(action, "skip");
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("continues from setup when every required check passes", async () => {
     let advances = 0;
     const view = await renderInDom(
       React.createElement(OnboardingFrame, {
-        record: record("questionnaire"),
+        record: record("setup"),
         onAdvance: () => void advances++,
       })
     );
     try {
-      assert.ok(view.html().includes("Questions about you come on this page."));
       const cont = document.querySelector("[data-continue]") as HTMLButtonElement;
       assert.equal(cont.disabled, false);
       await act(async () => cont.click());

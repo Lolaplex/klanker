@@ -1,5 +1,5 @@
 import { noteServerFace, parseLook, parsePicture, type BlockLook, type PersonaPicture } from "../activity/appearance.ts";
-import type { StartRecord } from "../onboarding.ts";
+import type { StartAnswers, StartRecord } from "../onboarding.ts";
 import type {
   DesktopBootstrap,
   DesktopSettings,
@@ -2122,13 +2122,19 @@ export const api = {
     return localRelayJson<StartRecord>(`/v1/onboarding${suffix}`);
   },
 
-  /** POST /v1/onboarding — advance, go back, or restart the first-launch flow. */
+  /** POST /v1/onboarding — advance, go back, restart, or save one question. */
   async updateOnboarding(
-    action: "advance" | "back" | "restart",
+    action: "advance" | "back" | "restart" | "answer" | "skip",
     workspace = "",
-    user = ""
+    user = "",
+    detail?: { page: string; answers: StartAnswers }
   ): Promise<StartRecord> {
-    return localRelayJson<StartRecord>("/v1/onboarding", "POST", { action, workspace, user });
+    const body: Record<string, unknown> = { action, workspace, user };
+    if (detail) {
+      body.page = detail.page;
+      body.answers = { ...detail.answers };
+    }
+    return localRelayJson<StartRecord>("/v1/onboarding", "POST", body);
   },
 
   /** POST /v1/providers/secret — write a provider key into the host secret

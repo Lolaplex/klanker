@@ -24,12 +24,85 @@ export const STEP_LABEL: Record<StartStep, string> = {
   persona: "Persona",
 };
 
+/** One question per page. Decision: Fabian, chat, 2026-11-30. */
+export const QUESTION_PAGES = ["name", "vocation", "interests", "goal"] as const;
+
+export type QuestionPage = (typeof QUESTION_PAGES)[number];
+
+export const QUESTION_LABEL: Record<QuestionPage, string> = {
+  name: "Name",
+  vocation: "Work",
+  interests: "Interests",
+  goal: "Goal",
+};
+
+export const VOCATION_CHOICES = [
+  { id: "build", label: "Build" },
+  { id: "research", label: "Research" },
+  { id: "write", label: "Write" },
+  { id: "operate", label: "Operate" },
+  { id: "learn", label: "Learn" },
+  { id: "design", label: "Design" },
+] as const;
+
+export const INTEREST_CHOICES = [
+  { id: "code", label: "Code" },
+  { id: "writing", label: "Writing" },
+  { id: "research", label: "Research" },
+  { id: "operations", label: "Operations" },
+  { id: "design", label: "Design" },
+  { id: "data", label: "Data" },
+] as const;
+
+export interface StartAnswers {
+  name: string;
+  did: string;
+  vocation: string[];
+  vocation_text: string;
+  interests: string[];
+  interests_text: string;
+  goal: string;
+}
+
 export interface StartRecord {
   done: boolean;
   step: StartStep;
   user: string;
   steps: StartStep[];
+  page: QuestionPage;
+  pages: QuestionPage[];
+  answered: QuestionPage[];
+  answers: StartAnswers;
   ambiguous: boolean;
+}
+
+export function emptyAnswers(): StartAnswers {
+  return {
+    name: "",
+    did: "",
+    vocation: [],
+    vocation_text: "",
+    interests: [],
+    interests_text: "",
+    goal: "",
+  };
+}
+
+/** Continue stays off on the name page until the field has text. */
+export function nameReady(name: string): boolean {
+  return name.trim().length > 0;
+}
+
+export function questionChipState(current: QuestionPage, page: QuestionPage): "done" | "current" | "later" {
+  const at = QUESTION_PAGES.indexOf(current);
+  const index = QUESTION_PAGES.indexOf(page);
+  if (index < at) return "done";
+  if (index === at) return "current";
+  return "later";
+}
+
+export function toggleChoice(selected: readonly string[], id: string): string[] {
+  return selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id];
 }
 
 export type StartSurface = "desktop-cold" | "tray" | "web";
@@ -92,11 +165,16 @@ export function parseStartRecord(raw: unknown): StartRecord {
   if (typeof row.done !== "boolean") {
     throw new Error("The start record is not valid.");
   }
+  const page = ambiguous ? "name" : parsePage(row.page);
   return {
     done: ambiguous ? false : row.done,
     step: ambiguous ? "intro" : step,
     user: ambiguous ? "" : typeof row.user === "string" ? row.user : "",
     steps: [...START_STEPS],
+    page,
+    pages: [...QUESTION_PAGES],
+    answered: ambiguous ? [] : parseAnswered(row.answered),
+    answers: ambiguous ? emptyAnswers() : parseAnswers(row.answers),
     ambiguous,
   };
 }
@@ -112,6 +190,10 @@ export function restartRecord(record: StartRecord): StartRecord {
     step: "intro",
     user: record.user,
     steps: [...START_STEPS],
+    page: "name",
+    pages: [...QUESTION_PAGES],
+    answered: [],
+    answers: emptyAnswers(),
     ambiguous: false,
   };
 }
@@ -153,6 +235,58 @@ export function checkStatusLabel(status: CheckStatus): string {
 
 function isStep(value: string): value is StartStep {
   return (START_STEPS as readonly string[]).includes(value);
+}
+
+function isQuestionPage(value: string): value is QuestionPage {
+  return (QUESTION_PAGES as readonly string[]).includes(value);
+}
+
+function parsePage(value: unknown): QuestionPage {
+  if (value == null) return "name";
+  if (typeof value !== "string" || !isQuestionPage(value)) {
+    throw new Error("The start record is not valid.");
+  }
+  return value;
+}
+
+function parseAnswered(value: unknown): QuestionPage[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new Error("The start record is not valid.");
+  const out: QuestionPage[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !isQuestionPage(item) || out.includes(item)) {
+      throw new Error("The start record is not valid.");
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+function parseAnswers(value: unknown): StartAnswers {
+  if (value == null) return emptyAnswers();
+  if (!value || typeof value !== "object") throw new Error("The start record is not valid.");
+  const row = value as Record<string, unknown>;
+  const text = (key: string) => {
+    const item = row[key];
+    if (typeof item !== "string") throw new Error("The start record is not valid.");
+    return item;
+  };
+  return {
+    name: text("name"),
+    did: text("did"),
+    vocation: textList(row.vocation),
+    vocation_text: text("vocation_text"),
+    interests: textList(row.interests),
+    interests_text: text("interests_text"),
+    goal: text("goal"),
+  };
+}
+
+function textList(value: unknown): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+    throw new Error("The start record is not valid.");
+  }
+  return [...value];
 }
 
 function sameSteps(value: unknown): boolean {

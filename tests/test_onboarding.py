@@ -19,8 +19,10 @@ from klanker.onboarding import (
     apply_progress,
     back_record,
     fresh_record,
+    mint_user_did,
     read_progress,
     restart_record,
+    resume_page,
     resume_step,
 )
 
@@ -83,7 +85,7 @@ def test_advance_back_and_restart_are_pure():
 
 def test_invalid_action_and_user_are_refused():
     with pytest.raises(OnboardingError, match="not valid"):
-        apply_progress("skip")
+        apply_progress("nope")
     with pytest.raises(OnboardingError, match="not valid"):
         fresh_record("../ada")
 
@@ -181,6 +183,142 @@ def test_unknown_workspace_is_refused(tmp_path, monkeypatch):
         read_progress(workspace="missing")
 
 
+def _patch_keys(monkeypatch, did: str = "did:key:z6Mkfresh"):
+    """The key tool is a subprocess. Tests do not write key files."""
+    calls: list[tuple[list[str], dict]] = []
+
+    def fake_run(cmd, **kwargs):
+        import subprocess
+
+        calls.append((list(cmd), dict(kwargs.get("env") or {})))
+        verb = cmd[-2]
+        minted = any(item[0][-2] == "mint" for item in calls[:-1])
+        if verb == "did" and not minted:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="missing")
+        if verb in ("did", "mint"):
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{did}\n", stderr="")
+        raise AssertionError(cmd)
+
+    monkeypatch.setattr("klanker.onboarding.subprocess.run", fake_run)
+    return calls
+
+
+def test_name_is_required_and_mints_a_did_on_submit(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    host.create("default")
+    calls = _patch_keys(monkeypatch)
+    apply_progress("advance")
+    with pytest.raises(OnboardingError, match="Type a name"):
+        apply_progress("answer", page="name", answers={"name": "   "})
+    assert calls == []
+    with pytest.raises(OnboardingError, match="Type a name"):
+        apply_progress("skip", page="name")
+    assert read_progress()["page"] == "name"
+    assert read_progress()["answers"]["did"] == ""
+    saved = apply_progress(
+        "answer",
+        page="name",
+        answers={"name": "  Ada  Lovelace  ", "did": "did:key:z6Mkforged"},
+    )
+    assert saved["page"] == "vocation"
+    assert saved["answers"]["name"] == "Ada Lovelace"
+    assert saved["answers"]["did"] == "did:key:z6Mkfresh"
+    assert saved["answers"]["did"] != "did:key:z6Mkforged"
+    assert [cmd[-2] for cmd, _env in calls] == ["did", "mint"]
+    assert calls[0][0][-4:-1] == ["-m", "agents_keys", "did"]
+    assert calls[0][0][-1] == "local"
+    assert calls[0][1]["AGENTS_KEYS_DIR"] == str(host.keys)
+    assert read_progress()["page"] == "vocation"
+    assert resume_page(read_progress()) == "vocation"
+    apply_progress("back")
+    assert read_progress()["page"] == "name"
+    again = apply_progress("answer", page="name", answers={"name": "Ada"})
+    assert again["answers"]["did"] == "did:key:z6Mkfresh"
+    assert again["answers"]["name"] == "Ada"
+    assert [cmd[-2] for cmd, _env in calls] == ["did", "mint"]
+    empty = apply_progress("answer", page="vocation", answers={})
+    assert empty["page"] == "interests"
+    assert empty["answers"]["vocation"] == []
+    assert empty["answers"]["vocation_text"] == ""
+
+
+def test_mint_user_did_reuses_an_existing_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    calls = _patch_keys(monkeypatch, "did:key:z6Mkreuse")
+    assert mint_user_did(host, "Ada") == "did:key:z6Mkreuse"
+    assert calls[0][0][-1] == "ada"
+    assert mint_user_did(host, "Ada") == "did:key:z6Mkreuse"
+    assert [cmd[-2] for cmd, _env in calls] == ["did", "mint", "did"]
+    with pytest.raises(OnboardingError, match="not valid for a key"):
+        mint_user_did(host, "a" * 60)
+
+
+def test_skip_paths_persist_and_resume_the_open_page(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    host.create("default")
+    host.create("other")
+    _patch_keys(monkeypatch)
+    apply_progress("advance", user="ada")
+    apply_progress("answer", user="ada", page="name", answers={"name": "Ada"})
+    skipped = apply_progress("skip", user="ada", page="vocation")
+    assert skipped["page"] == "interests"
+    assert skipped["answers"]["vocation"] == []
+    assert skipped["answers"]["vocation_text"] == ""
+    assert resume_page(read_progress(user="ada")) == "interests"
+    chosen = apply_progress(
+        "answer",
+        user="ada",
+        page="interests",
+        answers={"interests": ["code", "research"], "interests_text": "maps"},
+    )
+    assert chosen["answers"]["interests"] == ["code", "research"]
+    assert chosen["answers"]["interests_text"] == "maps"
+    assert chosen["page"] == "goal"
+    apply_progress("back", user="ada")
+    cleared = apply_progress("skip", user="ada", page="interests")
+    assert cleared["page"] == "goal"
+    assert cleared["answers"]["interests"] == []
+    assert cleared["answers"]["interests_text"] == ""
+    assert cleared["answers"]["name"] == "Ada"
+    done = apply_progress("skip", user="ada", page="goal")
+    assert done["step"] == "setup"
+    assert done["answers"]["goal"] == ""
+    assert resume_step(done) == "setup"
+    assert resume_page(done) is None
+    mirror = host.workspaces_dir / "other" / "store.db"
+    beta_root = tmp_path / "beta"
+    (beta_root / "workspaces" / "default").mkdir(parents=True)
+    shutil.copy(mirror, beta_root / "workspaces" / "default" / "store.db")
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(beta_root))
+    adopted = read_progress(user="ada")
+    assert adopted["step"] == "setup"
+    assert adopted["answers"]["name"] == "Ada"
+    assert adopted["answers"]["did"] == "did:key:z6Mkfresh"
+    assert adopted["answered"] == ["name", "vocation", "interests", "goal"]
+    restarted = apply_progress("restart", user="ada")
+    assert restarted["step"] == "intro"
+    assert restarted["page"] == "name"
+    assert restarted["answers"]["name"] == ""
+    assert restarted["answers"]["did"] == ""
+
+
+def test_answer_refuses_a_closed_page(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    _host(tmp_path)
+    _patch_keys(monkeypatch)
+    with pytest.raises(OnboardingError, match="not open"):
+        apply_progress("answer", page="name", answers={"name": "Ada"})
+    apply_progress("advance")
+    with pytest.raises(OnboardingError, match="not open"):
+        apply_progress("answer", page="goal", answers={"goal": "later"})
+    apply_progress("answer", page="name", answers={"name": "Ada"})
+    with pytest.raises(OnboardingError, match="not valid"):
+        apply_progress("answer", page="vocation", answers={"vocation": ["pilot"]})
+
+
 def test_route_round_trip_and_device_token_denied(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     host = _host(tmp_path)
@@ -193,6 +331,15 @@ def test_route_round_trip_and_device_token_denied(tmp_path, monkeypatch):
         posted = _Handler("/v1/onboarding", body={"action": "advance", "workspace": "default"})
         assert mgmt._dispatch(posted, "POST") is True
         assert posted.json_body["step"] == "questionnaire"
+        monkeypatch.setattr("klanker.onboarding.mint_user_did", lambda *_args, **_kwargs: "did:key:z6Mkroute")
+        named = _Handler(
+            "/v1/onboarding",
+            body={"action": "answer", "page": "name", "answers": {"name": "Ada"}, "workspace": "default"},
+        )
+        assert mgmt._dispatch(named, "POST") is True
+        assert named.json_body["page"] == "vocation"
+        assert named.json_body["answers"]["name"] == "Ada"
+        assert named.json_body["answers"]["did"] == "did:key:z6Mkroute"
         bad = _Handler("/v1/onboarding", body={"action": "nope"})
         assert mgmt._dispatch(bad, "POST") is True
         assert bad.error[0] == 400
