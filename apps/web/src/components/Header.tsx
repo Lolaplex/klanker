@@ -63,6 +63,7 @@ export function linkDegraded(status: ProcessStatus | null | undefined): boolean 
   if (!status) return false;
   if (status.state === "incompatible") return true;
   if (status.detail === "unauthorized") return true;
+  if (status.state === "starting") return false;
   return status.state !== "running" && status.state !== "not_owned";
 }
 
@@ -175,7 +176,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onOpenDevices}
               aria-label="Connection degraded"
               title={`${degradedReasons.join(" · ")} — open Settings → Devices`}
-              className={`${iconBtn} text-ink-muted`}
+              className={iconBtn}
             >
               <WifiOff className="h-3.5 w-3.5" />
             </button>

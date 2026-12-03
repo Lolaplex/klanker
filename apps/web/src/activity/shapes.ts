@@ -82,5 +82,5 @@ export function placedEyes(
   }) as [PlacedEye, PlacedEye];
 }
 
-export const EYE_INK = "#161616";
+export const EYE_INK = "var(--bg-main)";
 export const EYE_STROKE = 0.045 * S;

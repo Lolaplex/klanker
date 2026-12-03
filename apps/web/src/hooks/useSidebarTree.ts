@@ -7,7 +7,7 @@ import type {
   WorkspaceRow,
   WsInboxPersona,
 } from "../types/klanker";
-import { api } from "../services/api";
+import { api, serializePersonaRowsForStorage } from "../services/api";
 import type { PersonaRow, SessionRow } from "../components/KlankerList";
 import { ChatBucket, LS_TITLES, clipTitle } from "../chatBuckets";
 import { eventsToMessages } from "../chatSync";
@@ -113,7 +113,7 @@ export function useSidebarTree(args: {
       const cached = peekSWR<PersonaRow[]>(personasKey);
       if (cached) setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: cached }));
       subscribeCache<PersonaRow[]>(personasKey, (rows) => setTreePersonas((prev) => ({ ...prev, [ws]: rows })));
-      void fetchSWR(personasKey, () => api.listPersonas(inst, ws), { ttlMs: 30_000, persist: "session" })
+      void fetchSWR(personasKey, () => api.listPersonas(inst, ws), { ttlMs: 30_000, persist: "session", serialize: serializePersonaRowsForStorage })
         .then((rows) => setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: rows })))
         .catch(() => setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: [] })));
     }
@@ -390,7 +390,7 @@ export function useSidebarTree(args: {
     for (const w of targets) {
       const personasKey = swrKey(inst.id, w.id, "personas");
       subscribeCache<PersonaRow[]>(personasKey, (rows) => setTreePersonas((prev) => ({ ...prev, [w.id]: rows })));
-      void fetchSWR(personasKey, () => api.listPersonas(inst, w.id), { ttlMs: 30_000, persist: "session", force: opts?.force })
+      void fetchSWR(personasKey, () => api.listPersonas(inst, w.id), { ttlMs: 30_000, persist: "session", force: opts?.force, serialize: serializePersonaRowsForStorage })
         .then((rows) => setTreePersonas((prev) => ({ ...prev, [w.id]: rows })))
         .catch(() => {});
       void api

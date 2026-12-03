@@ -161,7 +161,7 @@ export const LaunchOverlay: React.FC<{ onDone: () => void }> = ({ onDone }) => {
       data-launch-overlay="true"
       role="dialog"
       aria-label="The start animation is playing. Click to skip."
-      className={`fixed inset-0 z-[100] flex items-center justify-center bg-black text-ink-primary transition-opacity duration-[380ms] ease-out ${
+      className={`fixed inset-0 z-[100] flex items-center justify-center bg-main text-ink-primary transition-opacity duration-[380ms] ease-out ${
         leaving ? "opacity-0 pointer-events-none" : "opacity-100"
       }`}
     >

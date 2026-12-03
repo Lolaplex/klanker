@@ -7,7 +7,7 @@ import { prefersReducedMotion } from "../klanker/ticker.ts";
 import { ANIMATION_MANIFEST_TYPE, type ActivityState, type AnimationManifest } from "../activity/types.ts";
 import { PolygonFace } from "./PolygonFace.tsx";
 import { PicturePlate } from "./PicturePlate.tsx";
-import type { BlockHandle } from "./Klanker.tsx";
+import type { BlockHandle } from "../klanker/types.ts";
 
 /**
  * One persona in a 1:1 box.
@@ -66,7 +66,7 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
   const eyesCarry = draw === "blocks" && mark === "closed";
   const body = resolveBody(look, manifest);
   const text = label || activityLabel(state);
-  const ink = `hsl(${look.hue} 12% 92%)`;
+  const ink = "var(--ink-primary)";
   const moves = stackMoves(manifest);
   const place = markPlace(draw === "blocks" ? "polygon" : draw, size);
   const cue = state === "idle" && visual.mood === "sleeping" ? "asleep" : state;

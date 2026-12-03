@@ -33,7 +33,7 @@ interface MarkDraw {
 }
 
 /** Four separate arcs. Each bows toward an empty centre. The set is turned about 18°. */
-const ANGER_INK = "#d23b32";
+const ANGER_INK = "var(--danger)";
 
 const DRAWS: Record<Exclude<OverlayMark, "none">, readonly MarkDraw[]> = {
   joy: [

@@ -140,7 +140,7 @@ export const PersonaFaceControls: React.FC<{
         }}
       />
       {note && (
-        <p role="alert" className="text-[11px] text-red-500 break-words">
+        <p role="alert" className="text-[11px] text-danger break-words">
           {note}
         </p>
       )}
