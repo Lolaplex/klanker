@@ -17,6 +17,22 @@ export interface SyncReactivityTree {
   refreshSessions: (ws?: string, persona?: string) => void;
 }
 
+/** Human-facing collision notice for a refused workspace adoption.
+ *  Pure mapping: App decides how/to where it is toasted; no browser alert. */
+export function workspaceCollisionNotice(ev: RelayEvent): string | null {
+  if (!ev || ev.kind !== "workspace.changed") return null;
+  const payload = ev.payload || {};
+  if (payload.action !== "collision") return null;
+  const ws = typeof payload.ws === "string" && payload.ws.trim()
+    ? payload.ws.trim()
+    : (ev.workspace || "").trim();
+  const label = typeof payload.label === "string" ? payload.label.trim() : "";
+  const hub = typeof payload.hub === "string" ? payload.hub.trim() : "";
+  const shared = label && label !== ws ? `"${label}" (${ws})` : `"${ws || "unknown"}"`;
+  const origin = hub ? ` from hub "${hub}"` : "";
+  return `Workspace share collision: ${shared}${origin} matches independent local data. Nothing merged — open Workspace → Sharing and enable sync to adopt it explicitly.`;
+}
+
 export interface SyncReactivityEffect {
   /** SWR domains marked stale (sessions/personas/workspaces). */
   domains: string[];

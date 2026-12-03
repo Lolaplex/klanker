@@ -469,6 +469,16 @@ def cmd_ws_join(args) -> int:
             return 2
     device_id = str(res.get("device_id") or "")
     hub_id = str(res.get("hub_id") or "")
+    if not local_used and hub_id and res.get("ws"):
+        # Direct fallback path: the live-serve route records this inside
+        # the serve process; here the CLI must persist the explicit grant
+        # itself so a same-id local ws can adopt the first announce.
+        try:
+            from .wssync import record_pending_adopt
+
+            record_pending_adopt(hub_id, str(res.get("ws") or ""))
+        except Exception:  # noqa: BLE001 - serve boot reloads best-effort
+            pass
     if res.get("reused"):
         print(f"redeemed on {hub_id} — device {device_id} kept "
               "(prior workspace shares preserved)")
