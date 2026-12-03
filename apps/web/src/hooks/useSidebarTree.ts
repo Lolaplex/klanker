@@ -326,6 +326,7 @@ export function useSidebarTree(args: {
     const b = chats[key];
     const server = serverSessions[key];
     const hosts = wsHosts[ws];
+    const wsSyncPolicy = workspacesRef.current.find((w) => w.id === ws)?.sync_policy;
     if (!b && server === undefined) return undefined;
     const localRows: SessionRow[] = (b?.items ?? [])
       // Hide drafts (the "new chat" button owns them) and legacy zombies:
@@ -339,7 +340,7 @@ export function useSidebarTree(args: {
           session: i.session,
           label: sessionTitles[titleKey(ws, persona, i.session)] || (first ? clipTitle(first) : remote?.title || remote?.goal || "new chat"),
           pending: !remote,
-          host: sessionHostPill(remote?.host, i.session, hosts) || undefined,
+          host: sessionHostPill(remote?.host, i.session, hosts, wsSyncPolicy) || undefined,
           branch: remote?.branch,
           repo: remote?.repo,
           wip_unpushed: remote?.wip_unpushed,
@@ -354,7 +355,7 @@ export function useSidebarTree(args: {
         session: s.id,
         label: sessionTitles[titleKey(ws, persona, s.id)] || s.title || s.goal || "…",
         pending: false,
-        host: sessionHostPill(s.host, s.id, hosts) || undefined,
+        host: sessionHostPill(s.host, s.id, hosts, wsSyncPolicy) || undefined,
         branch: s.branch,
         repo: s.repo,
         wip_unpushed: s.wip_unpushed,
