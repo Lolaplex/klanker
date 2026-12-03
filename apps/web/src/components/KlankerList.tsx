@@ -438,10 +438,6 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                       {chevron(wsOpen)}<span className="truncate">{wsLabel}</span><SyncBadge badge={badge} />
                     </span>
                   </button>
-                  {!iconMode && <div className={overlay}>
-                    <button type="button" onClick={() => onWorkspaceSettings(w.id)} title="Workspace settings" aria-label="Workspace settings" className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><Settings2 className="w-3 h-3" /></button>
-                    <button type="button" onClick={() => onDeleteWorkspace(w.id)} title="Archive workspace" aria-label="Archive workspace" className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><X className="w-3 h-3" /></button>
-                  </div>}
                 </div>
                 {wsOpen && !iconMode && (
                   <div>

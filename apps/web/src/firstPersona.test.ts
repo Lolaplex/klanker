@@ -29,7 +29,8 @@ import {
 import { FirstPersonaCard } from "./components/FirstPersonaCard.tsx";
 import { PersonaFaceControls } from "./components/PersonaFaceControls.tsx";
 import { Dialog } from "./components/ui/Dialog.tsx";
-import { rememberFace, rollLook } from "./activity/appearance.ts";
+import { currentFace, rememberFace, rollLook } from "./activity/appearance.ts";
+import { BODY_PRESETS, PRESET_IDS } from "./activity/body.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
 
 const inst = {
@@ -101,6 +102,13 @@ describe("needsFirstPersonaName", () => {
     assert.equal(needsFirstPersonaName([{ id: "default", name: "default" }]), true);
     assert.equal(needsFirstPersonaName([{ id: "default", name: "Default" }]), true);
     assert.equal(userGivenName({ id: "default", name: "default" }), "");
+  });
+
+  it("does not reopen on a populated workspace with another named persona", () => {
+    assert.equal(needsFirstPersonaName([
+      { id: "default", name: "default" },
+      { id: "scout", name: "Scout" },
+    ]), false);
   });
 
   it("stops asking once the first persona has a user-given name", () => {
@@ -527,6 +535,40 @@ describe("FirstPersonaCard dialog shell", () => {
 });
 
 describe("PersonaFaceControls disclosure", () => {
+  it("renders every visual shape preset and stores a click even over a custom avatar", async () => {
+    const personaId = "face-shape-picker";
+    rememberFace("alpha", personaId, {
+      appearance: { seed: 7, hue: 0, eye: 1, body: { ...BODY_PRESETS.square } },
+      avatar: { renderer: "image", mime: "image/png", data: "aW1hZ2U" },
+    });
+    const r = await renderInDom(
+      React.createElement(PersonaFaceControls, {
+        instance: inst,
+        workspace: "alpha",
+        personaId,
+        persist: false,
+      })
+    );
+    try {
+      assert.equal(PRESET_IDS.length, 14);
+      assert.equal(document.querySelectorAll('button[aria-label^="Shape:"]').length, PRESET_IDS.length);
+      assert.ok(r.html().includes("Upload a static image or an animated sprite sheet (Columns × Rows grid)."), "sprite helper copy missing");
+      const star = document.querySelector('button[aria-label="Shape: star5"]') as HTMLButtonElement | null;
+      assert.ok(star, "star5 shape button missing");
+      assert.equal(star.getAttribute("aria-pressed"), "false", "custom avatar must not mark a generated shape active");
+      await act(async () => {
+        star.click();
+      });
+      const stored = currentFace("alpha", personaId);
+      assert.deepEqual(stored?.appearance.body, { ...BODY_PRESETS.star5 });
+      assert.equal(stored?.avatar, null);
+      const pressed = document.querySelector('button[aria-label="Shape: star5"]') as HTMLButtonElement | null;
+      assert.equal(pressed?.getAttribute("aria-pressed"), "true");
+    } finally {
+      r.unmount();
+    }
+  });
+
   it("keeps re-roll visible, collapses custom image controls by default, and expands them", async () => {
     const r = await renderInDom(
       React.createElement(PersonaFaceControls, {

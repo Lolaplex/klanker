@@ -98,11 +98,15 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
               aria-label="persona name"
             />
           </label>
-          <div className="flex items-start gap-3">
-            <PersonaAvatar state="idle" look={look} size={40} manifest={manifestFor(face, look)} animate={false} />
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-3">
+              <div className="shrink-0">
+                <PersonaAvatar state="idle" look={look} size={48} manifest={manifestFor(face, look)} animate={false} />
+              </div>
+              <p className="min-w-0 text-[10px] leading-relaxed text-ink-dim">The look stays when you rename this persona.</p>
+            </div>
             <PersonaFaceControls instance={instance} workspace={workspace} personaId={persona} disabled={busy || !loaded} />
           </div>
-          <p className="text-[10px] leading-relaxed text-ink-dim">The look stays when you rename this persona.</p>
           <label className="flex flex-col gap-1">
             <span className={labelClass}>role</span>
             <input
