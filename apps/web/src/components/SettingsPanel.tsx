@@ -3,6 +3,7 @@ import { Check } from "lucide-react";
 import { DesktopSettings, KlankerInstance } from "../types/klanker";
 import { getPushSubscription, pushSupported, subscribePush, unsubscribePush } from "../push";
 import { api, caps } from "../services/api";
+import { swrKey, useSWR, writeSWR } from "../services/swrCache";
 import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type QuickAskConfig } from "../services/desktopApi";
 import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 import { ProvidersPanel } from "./ProvidersPanel";
@@ -73,8 +74,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [pushBusy, setPushBusy] = useState(false);
   const [pushOn, setPushOn] = useState<boolean | null>(null);
   const [pushNote, setPushNote] = useState<string | null>(null);
-  const [hostLabel, setHostLabel] = useState<string | null>(null);
-  const [hostLabelDraft, setHostLabelDraft] = useState("");
+  const hostInfoKey = swrKey("local", "host-info");
+  const hostInfoSwr = useSWR(hostInfoKey, () => api.fetchHostInfo(), { ttlMs: 30_000, persist: "session" });
+  const [hostLabel, setHostLabel] = useState<string | null>(() => hostInfoSwr.data?.host_label || null);
+  const [hostLabelDraft, setHostLabelDraft] = useState(() => hostInfoSwr.data?.host_label || "");
   const [hostNote, setHostNote] = useState<string | null>(null);
   // Desktop app version + update flow (klanker#169 U15): api.checkAppUpdates
   // / installAppUpdate / klankerVersion were already wired in services but
@@ -113,14 +116,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   // This host's friendly name (U01 GET /v1/host contract).
   useEffect(() => {
-    void api
-      .fetchHostInfo()
-      .then((info) => {
-        setHostLabel(info.host_label || "");
-        setHostLabelDraft((cur) => cur || info.host_label || "");
-      })
-      .catch(() => setHostLabel(null));
-  }, []);
+    const info = hostInfoSwr.data;
+    if (!info) return;
+    setHostLabel((cur) => cur ?? (info.host_label || ""));
+    setHostLabelDraft((cur) => cur || info.host_label || "");
+  }, [hostInfoSwr.data]);
 
   // Reflect the real browser subscription — the button is a state toggle,
   // not a one-shot "enable" that looks identical before and after.
@@ -233,6 +233,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     if (nextLabel && nextLabel !== (hostLabel || "")) {
       try {
         const info = await api.setHostLabel(nextLabel);
+        writeSWR(hostInfoKey, info, { persist: "session" });
         setHostLabel(info.host_label || nextLabel);
       } catch (e) {
         setHostNote(`host name: ${e instanceof Error ? e.message : e}`);

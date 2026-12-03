@@ -1,6 +1,6 @@
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
@@ -8,6 +8,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { WsInboxTab, statusPill } from "./components/WsInboxTab.tsx";
 import { Header } from "./components/Header.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
+import { clearSWRCache } from "./services/swrCache.ts";
+
+beforeEach(() => {
+  clearSWRCache();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  document.body.innerHTML = "";
+});
 
 // U11 oracle (klanker#166): WsInbox.recent rendering, lease badges,
 // handoff creation dispatch, topbar unread badge.

@@ -42,6 +42,7 @@ export function useSidebarTree(args: {
   selWs?: string;
 }): {
   workspaces: WorkspaceRow[];
+  workspacesLoaded: boolean;
   setWorkspaces: (rows: WorkspaceRow[]) => void;
   personaCounts: Record<string, Record<string, WsInboxPersona>>;
   wsHosts: Record<string, WorkspaceHosts>;
@@ -67,6 +68,7 @@ export function useSidebarTree(args: {
 } {
   const { activeInstance, status, chats, setSelWs, setWsNote, evCache, onResetApprovals, sseHealthy = false, selWs = "" } = args;
   const [workspaces, setWorkspaces] = useState<WorkspaceRow[]>([]);
+  const [workspacesLoaded, setWorkspacesLoaded] = useState(false);
   const [wsHosts, setWsHosts] = useState<Record<string, WorkspaceHosts>>({});
   const [treePersonas, setTreePersonas] = useState<Record<string, PersonaRow[]>>({});
   const [personaCounts, setPersonaCounts] = useState<Record<string, Record<string, WsInboxPersona>>>({});
@@ -149,6 +151,7 @@ export function useSidebarTree(args: {
   useEffect(() => {
     onResetApprovals();
     setWorkspaces([]);
+    setWorkspacesLoaded(false);
     setWsNote(null);
     const inst = activeInstance;
     if (!inst || status?.state !== "running") return;
@@ -166,6 +169,7 @@ export function useSidebarTree(args: {
         if (cached) applyRows(cached);
         const rows = await fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "session" });
         applyRows(rows);
+        if (!stop) setWorkspacesLoaded(true);
         // No eager expandWs for every row (klanker#169 U15): 3 requests
         // per workspace fired even for collapsed rows. Details lazy-load
         // via KlankerList expand/selection; the selected row is expanded
@@ -436,6 +440,7 @@ export function useSidebarTree(args: {
 
   return {
     workspaces,
+    workspacesLoaded,
     setWorkspaces,
     personaCounts,
     wsHosts,

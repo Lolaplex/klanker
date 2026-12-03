@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ArrowRight, Plus, RefreshCw } from "lucide-react";
-import type { HubLease, InboxTask, KlankerInstance, WsInbox } from "../types/klanker";
+import type { HubLease, InboxTask, KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
+import { swrKey, useSWR } from "../services/swrCache";
 import { Select } from "./ui/Select";
 import { inputClass, labelClass } from "./ui/inputClass";
 
@@ -37,11 +38,7 @@ export function WsInboxTab({
   /** (ws, persona) — the App selects the contact and closes the modal. */
   onOpenChat?: (ws: string, persona: string) => void;
 }) {
-  const [feed, setFeed] = useState<WsInbox | null>(null);
-  const [tasks, setTasks] = useState<Record<string, InboxTask>>({});
-  const [leases, setLeases] = useState<HubLease[]>([]);
   const [note, setNote] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const [composeOpen, setComposeOpen] = useState(false);
   const [handoffPersona, setHandoffPersona] = useState("");
   const [handoffTitle, setHandoffTitle] = useState("");
@@ -58,16 +55,13 @@ export function WsInboxTab({
     [personas]
   );
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setNote(null);
-    try {
+  const inboxSwr = useSWR(
+    swrKey(instance.id, workspace, "ws-inbox-tab"),
+    async () => {
       const [inbox, leaseRows] = await Promise.all([
         api.wsInbox(instance, workspace),
         api.fetchHubLeases().catch(() => [] as HubLease[]),
       ]);
-      setFeed(inbox || { personas: {}, recent: [] });
-      setLeases(leaseRows.filter((l) => l.ws === workspace));
       // Enrich: per-persona task detail carries reply_summary + owner.
       const ids = Object.keys(inbox?.personas || {});
       const taskLists = await Promise.all(
@@ -77,17 +71,25 @@ export function WsInboxTab({
       taskLists.flat().forEach((t) => {
         if (t.id) map[t.id] = t;
       });
-      setTasks(map);
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [instance, workspace]);
+      return {
+        feed: inbox || { personas: {}, recent: [] },
+        tasks: map,
+        leases: leaseRows.filter((l) => l.ws === workspace),
+      };
+    },
+    { ttlMs: 15_000, persist: "session" }
+  );
+  const feed = inboxSwr.data?.feed ?? null;
+  const tasks = inboxSwr.data?.tasks ?? {};
+  const leases = inboxSwr.data?.leases ?? [];
+  const loading = inboxSwr.isLoading;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const load = useCallback(async () => {
+    setNote(null);
+    await inboxSwr.refresh().catch((e) => {
+      setNote(e instanceof Error ? e.message : String(e));
+    });
+  }, [inboxSwr.refresh]);
 
   const wsLeased = leases.length > 0;
 
@@ -207,7 +209,7 @@ export function WsInboxTab({
         </div>
       )}
 
-      {note && <div className="text-red-500 text-[11px] break-words">{note}</div>}
+      {(note || inboxSwr.error) && <div className="text-red-500 text-[11px] break-words">{note || inboxSwr.error}</div>}
       {loading && <p className="text-[10px] text-ink-dim">loading inbox…</p>}
 
       {!loading && rows.length === 0 && (

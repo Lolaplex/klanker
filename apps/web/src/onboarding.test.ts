@@ -260,4 +260,33 @@ describe("settings restart", () => {
     assert.ok(!app.includes("shouldPlayLaunch"));
     assert.ok(!app.includes("<LaunchOverlay"));
   });
+
+  it("gates startup probing and auto-open behind readiness, freshness, and dismissal", () => {
+    const app = readFileSync("src/App.tsx", "utf8");
+    assert.ok(app.includes('const LS_START_DISMISSED = "klanker.start.dismissed"'));
+    assert.ok(app.includes("inst.auth === \"ok\""));
+    assert.ok(app.includes('herdStatus?.state === "running" || tree.workspacesLoaded'));
+    assert.ok(app.includes("!startDismissed && !!startRecord && !startRecord.done && isFreshEmptyHost"));
+    assert.ok(app.includes("tree.workspaces.length <= 1"));
+    assert.ok(app.includes("totalServerSessions === 0"));
+    assert.ok(app.includes('localStorage.setItem(LS_START_DISMISSED, "1")'));
+    assert.ok(app.includes("localStorage.removeItem(LS_START_DISMISSED)"));
+    assert.ok(app.includes("setStartManualOpen(true)"));
+    assert.ok(app.includes("startManualOpen || startAutoOpen"));
+    assert.ok(app.includes("startManualOpen && startError"), "background probe errors must not open the frame");
+  });
+});
+
+describe("start frame dialog chrome", () => {
+  it("uses the shared dialog role, close control, backdrop, and wide onboarding width", async () => {
+    const view = await renderInDom(React.createElement(OnboardingFrame, { record: record("setup") }));
+    try {
+      assert.ok(document.querySelector('[role="dialog"]'), "shared dialog role missing");
+      assert.ok(document.querySelector('[aria-label="Close"]'), "shared close button missing");
+      assert.ok(view.html().includes("max-w-3xl"), "wide onboarding dialog width missing");
+      assert.ok(view.html().includes("bg-black/70"), "shared backdrop missing");
+    } finally {
+      view.unmount();
+    }
+  });
 });

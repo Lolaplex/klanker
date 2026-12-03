@@ -1,6 +1,6 @@
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -31,7 +31,15 @@ import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
 import { NewKlankerModal } from "./components/NewKlankerModal.tsx";
 import { fullInviteUrl, pairLinkView, relayMountError, deviceConnectLabel, parsePairInput } from "./pairLink.ts";
 import { api } from "./services/api.ts";
+import { clearSWRCache } from "./services/swrCache.ts";
 import type { KlankerInstance, WorkspaceHosts, WorkspaceRow } from "./types/klanker.ts";
+
+beforeEach(() => {
+  clearSWRCache();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  document.body.innerHTML = "";
+});
 
 // U04 two-layer pairing oracle (klanker#159): layer-1 device pairing in
 // the Devices drawer only, layer-2 ws sharing in workspace settings only.
@@ -433,6 +441,8 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
       restore();
     }
 
+    clearSWRCache();
+    window.sessionStorage.clear();
     const restore2 = mockRelayFetch(hostsPayload({ hub_offline: true }));
     try {
       const r = await renderSharing("synced");

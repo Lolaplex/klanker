@@ -1,14 +1,13 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { Check, Pencil, RefreshCw } from "lucide-react";
 import type {
-  HostInfo,
   HubDevice,
-  HubLease,
   HubLink,
   KlankerInstance,
   ProcessStatus,
 } from "../types/klanker";
 import { api, caps, localRelayBaseUrl } from "../services/api";
+import { swrKey, useSWR, writeSWR } from "../services/swrCache";
 import { dialogs } from "../services/dialogs";
 import { deviceBadge, deviceLeases, deviceWsPills, deviceRoleBadge, linkBadge } from "../wsShare";
 import { friendlyHostName } from "../hostPicker";
@@ -46,40 +45,41 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
   onConnect,
   onPair,
 }) => {
-  const [links, setLinks] = useState<HubLink[] | null>(null);
-  const [devices, setDevices] = useState<HubDevice[] | null>(null);
-  const [leases, setLeases] = useState<HubLease[] | null>(null);
-  const [hostInfo, setHostInfo] = useState<HostInfo | null>(null);
   const [labelEdit, setLabelEdit] = useState<string | null>(null);
   const [labelBusy, setLabelBusy] = useState(false);
-  const [serveHost, setServeHost] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const devicesKey = swrKey("local", "devices-panel");
+  const devicesSwr = useSWR(
+    devicesKey,
+    async () => {
+      let fetchError = "";
+      const [l, d, s, h, st] = await Promise.all([
+        api.fetchHubLinks().catch((e) => {
+          fetchError = e instanceof Error ? e.message : String(e);
+          return null;
+        }),
+        api.fetchHubDevices().catch(() => null),
+        api.fetchHubLeases().catch(() => null),
+        api.fetchHostInfo().catch(() => null),
+        caps.spawn ? api.serveStatus().catch(() => null) : Promise.resolve(null),
+      ]);
+      return { links: l, devices: d, leases: s, hostInfo: h, serveHost: st?.host || "", fetchError };
+    },
+    { ttlMs: 15_000, persist: "session", refreshIntervalMs: 10_000 }
+  );
+  const links = devicesSwr.data?.links ?? null;
+  const devices = devicesSwr.data?.devices ?? null;
+  const leases = devicesSwr.data?.leases ?? null;
+  const hostInfo = devicesSwr.data?.hostInfo ?? null;
+  const serveHost = devicesSwr.data?.serveHost || "";
 
   const load = useCallback(async () => {
     setNote(null);
-    const [l, d, s] = await Promise.all([
-      api.fetchHubLinks().catch((e) => {
-        setNote(e instanceof Error ? e.message : String(e));
-        return null;
-      }),
-      api.fetchHubDevices().catch(() => null),
-      api.fetchHubLeases().catch(() => null),
-    ]);
-    setLinks(l);
-    setDevices(d);
-    setLeases(s);
-    void api.fetchHostInfo().then(setHostInfo).catch(() => {});
-    if (caps.spawn) {
-      void api.serveStatus().then((st) => setServeHost(st.host || "")).catch(() => {});
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-    const t = window.setInterval(() => void load(), 10_000);
-    return () => window.clearInterval(t);
-  }, [load]);
+    await devicesSwr.refresh().catch((e) => {
+      setNote(e instanceof Error ? e.message : String(e));
+    });
+  }, [devicesSwr.refresh]);
 
   const disconnect = async (link: HubLink) => {
     if (!(await dialogs.confirm(`Disconnect from hub ${link.label || link.hub_id}?`, { danger: true }))) return;
@@ -97,7 +97,9 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
     setLabelBusy(true);
     try {
       const info = await api.setHostLabel(next);
-      setHostInfo(info);
+      const cur = devicesSwr.data;
+      if (cur) writeSWR(devicesKey, { ...cur, hostInfo: info }, { persist: "session" });
+      void devicesSwr.refresh().catch(() => {});
       setLabelEdit(null);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
@@ -167,7 +169,7 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 pb-[max(1rem,var(--sab))] md:pb-4 space-y-4">
-          {note && <div className="text-[11px] text-red-500 break-words">{note}</div>}
+          {(note || devicesSwr.data?.fetchError || devicesSwr.error) && <div className="text-[11px] text-red-500 break-words">{note || devicesSwr.data?.fetchError || devicesSwr.error}</div>}
 
           <section className="space-y-2">
             <div className="text-[10px] uppercase tracking-wider text-ink-muted">this host</div>

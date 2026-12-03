@@ -1,6 +1,7 @@
 import React from "react";
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { Check, ChevronDown } from "lucide-react";
+import { twMerge } from "tailwind-merge";
 
 export interface SelectOption {
   value: string;
@@ -21,6 +22,7 @@ export function Select({
   className = "",
   placeholder = "select…",
   testId,
+  variant = "default",
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -30,6 +32,7 @@ export function Select({
   className?: string;
   placeholder?: string;
   testId?: string;
+  variant?: "default" | "pill";
 }) {
   const hasWidth = /\bw-/.test(className);
   const selectedOption = options.find((o) => o.value === value);
@@ -42,7 +45,12 @@ export function Select({
       <BaseSelect.Trigger
         aria-label={ariaLabel}
         data-testid={testId}
-        className={`${hasWidth ? "" : "w-full "}bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
+        className={twMerge(
+          variant === "pill"
+            ? "inline-flex items-center justify-between gap-1.5 rounded-full border border-subtle bg-transparent px-2.5 text-[11px] font-mono text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary focus:border-strong outline-none transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed h-11 md:h-8 whitespace-nowrap"
+            : `${hasWidth ? "" : "w-full "}bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`,
+          className
+        )}
       >
         <BaseSelect.Value placeholder={placeholder}>
           {selectedOption ? selectedOption.label : placeholder}
@@ -53,7 +61,7 @@ export function Select({
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner className="z-[70]" sideOffset={4}>
-          <BaseSelect.Popup className="min-w-40 max-h-64 overflow-y-auto border border-strong bg-surface rounded-md shadow-lg font-mono text-xs py-1 outline-none klanker-menu-enter">
+          <BaseSelect.Popup className={`min-w-40 max-h-64 overflow-y-auto border border-strong bg-surface ${variant === "pill" ? "rounded-lg" : "rounded-md"} shadow-lg font-mono text-xs py-1 outline-none klanker-menu-enter`}>
             {options.map((o) => (
               <BaseSelect.Item
                 key={o.value}
