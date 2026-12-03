@@ -138,8 +138,13 @@ describe("sidebar navigation", () => {
       assert.ok(html.includes("feat/ui-u17"), "branch metadata missing");
       assert.ok(html.includes("klanker"), "repo metadata missing");
       assert.ok(html.includes("wip"), "unpushed WIP badge missing");
-      assert.ok(html.includes("Rename chat"), "inline rename control missing");
-      assert.ok(html.includes("Fork chat"), "fork control missing");
+      // Inline hover edit/fork/delete buttons are gone — session actions live
+      // in the right-click context menu; rename stays reachable via double-click.
+      assert.ok(!html.includes('title="Rename chat"'), "inline hover rename button still rendered");
+      assert.ok(!html.includes('title="Fork chat"'), "inline hover fork button still rendered");
+      assert.ok(!html.includes('title="Delete session"'), "inline hover delete button still rendered");
+      assert.ok(!html.includes('title="Edit persona'), "inline hover persona edit button still rendered");
+      assert.ok(!html.includes('title="Archive persona"'), "inline hover persona archive button still rendered");
     } finally {
       r.unmount();
     }

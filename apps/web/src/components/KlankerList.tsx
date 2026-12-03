@@ -246,7 +246,6 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     });
   };
   const chevron = (open: boolean) => open ? <ChevronDown className="w-3 h-3 shrink-0" /> : <ChevronRight className="w-3 h-3 shrink-0" />;
-  const overlay = "absolute right-1 top-1/2 -translate-y-1/2 flex items-center rounded-md bg-main/95 opacity-100 md:hidden md:group-hover:flex md:group-focus-within:flex";
 
   const visibleWorkspaces = workspaces.filter((w) => {
     if (!q) return true;
@@ -454,10 +453,6 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                               {p.role && <span className="sidebar-label-choreo shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">{p.role}</span>}
                             </button>
                             {(p.unread ?? 0) > 0 && <span className="shrink-0 min-w-4 px-1 text-center rounded-full bg-accent text-accent-ink text-[9px] font-mono" title="open/running handoffs">{p.unread}</span>}
-                            <div className={overlay.replace("group-hover", "group-hover/persona").replace("group-focus-within", "group-focus-within/persona")}>
-                              {onEditPersona && <button type="button" onClick={() => onEditPersona(w.id, p.id)} title="Edit persona" aria-label={`Edit persona ${personaVisibleLabel(p)}`} className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><Pencil className="w-3 h-3" /></button>}
-                              <button type="button" onClick={() => onDeletePersona(w.id, p.id)} title="Archive persona" aria-label="Archive persona" className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><X className="w-3 h-3" /></button>
-                            </div>
                           </div>
                           {pOpen && (
                             <div>
@@ -508,11 +503,6 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                                         {(s.branch || s.repo) && <span className="sidebar-label-choreo flex min-w-0 items-center gap-1 text-[9px] text-ink-dim"><GitBranch className="h-2.5 w-2.5 shrink-0" /><span className="truncate">{s.branch || "no branch"}{s.repo ? ` · ${s.repo.split("/").pop()}` : ""}</span></span>}
                                       </button>
                                     )}
-                                    <div className={overlay.replace("group-hover", "group-hover/session").replace("group-focus-within", "group-focus-within/session")}>
-                                      {onRenameChat && <button type="button" onClick={() => startRename(w.id, p.id, s)} title="Rename chat" aria-label="Rename chat" className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><Pencil className="w-3 h-3" /></button>}
-                                      {onForkChat && <button type="button" onClick={() => onForkChat(w.id, p.id, s)} title="Fork chat" aria-label="Fork chat" className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><CopyPlus className="w-3 h-3" /></button>}
-                                      <button type="button" onClick={() => onDeleteChat(w.id, p.id, s)} title="Delete session" aria-label="Delete session" className="inline-flex h-8 w-8 items-center justify-center text-ink-dim hover:text-ink-primary"><X className="w-3 h-3" /></button>
-                                    </div>
                                   </div>
                                 );
                               })}
