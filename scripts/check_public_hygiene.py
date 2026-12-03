@@ -5,11 +5,12 @@ in the public tree:
 
   1. Workstation home paths (``C:\\Users\\<person>\\``, ``/home/<person>/``,
      ``/Users/<person>/``) — generic placeholder users are allowlisted.
-  2. Personal host/SSH deploy coupling inside ``.github/workflows/``
+  2. Personal host/SSH deploy coupling in workflows and deploy scripts
      (private deploy secret names, ``ssh root@``).
-  3. Non-documentation public IPv4 literals in workflows, ``src/``,
-     ``apps/web/src/`` and ``docs/`` — loopback, RFC 1918, link-local,
-     CGNAT, RFC 5737 doc nets and well-known anycast DNS are allowed.
+  3. Non-documentation public IPv4 literals in workflows, source, scripts,
+     desktop runtime files, tests and deploy entrypoints — loopback,
+     RFC 1918, link-local, CGNAT, RFC 5737 doc nets and well-known
+     anycast DNS are allowed.
   4. Optional operator denylist via the ``PRIVACY_DENYLIST`` env var
      (newline- or ``|``-separated). Hits are reported by index only so
      the secret literal never lands in public CI logs.
@@ -33,7 +34,6 @@ BINARY_EXTENSIONS = {
 
 SKIP_FILES = {
     ".mailmap",
-    "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md",
     "pnpm-lock.yaml",
     "package-lock.json",
@@ -51,16 +51,19 @@ ALLOWED_USERS = {
 }
 
 HOME_PATH_RE = re.compile(
-    r"(?i)(?:[A-Z]:[/\\]Users[/\\]|/(?:Users|home)/)([A-Za-z0-9._-]+)[/\\]"
+    r"(?i)(?:[A-Z]:(?:/|\\{1,2})Users(?:/|\\{1,2})|/(?:Users|home)/)"
+    r"([A-Za-z0-9._-]+)(?=$|\W)"
 )
 
 DEPLOY_COUPLING_RE = re.compile(
-    r"\b(VPS_SSH_KEY|COOLIFY_APP_UUID|COOLIFY_TOKEN|COOLIFY_RESOURCE_UUID|VPS_HOST)\b"
+    r"\b(VPS_SSH_KEY|COOLIFY_APP_UUID|COOLIFY_TOKEN|COOLIFY_API_TOKEN|"
+    r"COOLIFY_API_URL|COOLIFY_RESOURCE_UUID|VPS_HOST)\b"
 )
 SSH_ROOT_RE = re.compile(r"(?i)\bssh\s+root@")
 
 IPV4_RE = re.compile(
-    r"(?:root@|https?://|host\s*[:=]\s*['\"]?)(\d{1,3}(?:\.\d{1,3}){3})\b"
+    r"(?:[A-Za-z0-9._-]+@|https?://|host\s*[:=]\s*['\"]?)"
+    r"(\d{1,3}(?:\.\d{1,3}){3})\b"
 )
 
 DOC_NETS = [
@@ -70,7 +73,14 @@ DOC_NETS = [
 ]
 WELL_KNOWN_DNS = {"1.1.1.1", "8.8.8.8", "9.9.9.9"}
 
-IP_SCAN_PREFIXES = (".github/workflows/", "src/", "apps/web/src/", "docs/")
+IP_SCAN_PREFIXES = (
+    ".github/workflows/", "src/", "apps/web/src/", "docs/", "scripts/",
+    "apps/desktop/src-tauri/", "tests/",
+)
+IP_SCAN_FILES = {"Dockerfile", "entrypoint.sh"}
+DEPLOY_SCAN_PREFIXES = (".github/workflows/", "scripts/")
+DEPLOY_SCAN_FILES = {"Dockerfile", "entrypoint.sh"}
+DEPLOY_SCAN_EXEMPT = {"scripts/check_public_hygiene.py", "tests/test_public_hygiene.py"}
 
 
 def is_binary_file(path: str, data: bytes) -> bool:
@@ -129,8 +139,11 @@ def scan_files(
             text = data.decode("utf-8", errors="replace")
         scanned += 1
 
-        in_workflows = rel.startswith(".github/workflows/")
-        in_ip_scope = rel.startswith(IP_SCAN_PREFIXES)
+        in_deploy_scope = (
+            rel not in DEPLOY_SCAN_EXEMPT
+            and (rel.startswith(DEPLOY_SCAN_PREFIXES) or rel in DEPLOY_SCAN_FILES)
+        )
+        in_ip_scope = rel.startswith(IP_SCAN_PREFIXES) or rel in IP_SCAN_FILES
         lower_text = text.lower()
 
         lines = text.splitlines()
@@ -146,15 +159,15 @@ def scan_files(
                     f"{rel}:{lineno}: workstation home path embeds username {user!r}"
                 )
 
-            # Rule 2 — personal host/SSH deploy coupling in workflows
-            if in_workflows:
+            # Rule 2 — personal host/SSH deploy coupling in deploy surfaces
+            if in_deploy_scope:
                 m = DEPLOY_COUPLING_RE.search(line)
                 if m:
                     violations.append(
-                        f"{rel}:{lineno}: private deploy coupling {m.group(1)} in workflow"
+                        f"{rel}:{lineno}: private deploy coupling {m.group(1)}"
                     )
                 if SSH_ROOT_RE.search(line):
-                    violations.append(f"{rel}:{lineno}: ssh root@ coupling in workflow")
+                    violations.append(f"{rel}:{lineno}: ssh root@ coupling")
 
             # Rule 3 — non-doc public IPv4 literals
             if in_ip_scope:

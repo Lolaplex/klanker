@@ -28,3 +28,6 @@ apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
 node_modules/
 *.tsbuildinfo
+
+# Local exploration art assets
+/icons/

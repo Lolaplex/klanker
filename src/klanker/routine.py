@@ -248,11 +248,9 @@ def default_routine_user(explicit: str = "") -> str:
     return env or "local"
 
 
-def default_routine_target(explicit: str = "") -> str:
-    """Canonical ChatTarget for a routine: explicit arg, then ``KLANKER_CHAT_TARGET``."""
+def explicit_routine_target(explicit: str = "") -> str:
+    """Canonical ChatTarget from an explicit value only; ambient env never applies."""
     chosen = str(explicit or "").strip()
-    if not chosen:
-        chosen = os.environ.get("KLANKER_CHAT_TARGET", "").strip()
     if not chosen:
         return ""
     try:
@@ -263,13 +261,21 @@ def default_routine_target(explicit: str = "") -> str:
         return ""
 
 
+def default_routine_target(explicit: str = "") -> str:
+    """Canonical ChatTarget for a new routine: explicit arg, then ``KLANKER_CHAT_TARGET``."""
+    target = explicit_routine_target(explicit)
+    if target:
+        return target
+    return explicit_routine_target(os.environ.get("KLANKER_CHAT_TARGET", ""))
+
+
 def relay_can_deliver(channel: str, user: str, chat_target: str = "") -> bool:
     """Whether a routine reply can go through relay chat delivery.
 
     A canonical `platform:space:channel[:thread]` target wins. Bare numeric
     ids remain the legacy Telegram-only shape for old routines.
     """
-    target = default_routine_target(chat_target)
+    target = explicit_routine_target(chat_target)
     if target:
         try:
             from agents_relay.chat_types import ChatTarget
@@ -284,7 +290,7 @@ def relay_can_deliver(channel: str, user: str, chat_target: str = "") -> bool:
         int(text)
     except (TypeError, ValueError):
         return False
-    return str(channel or "").strip().lower() in {"telegram", "discord"}
+    return str(channel or "").strip().lower() == "telegram"
 
 
 def loop_supports_detached_session() -> bool:
@@ -562,7 +568,7 @@ def default_turn(
     ]
     if loop_supports_detached_session():
         cmd.append("--detached-session")
-    target = default_routine_target(str(job.get("chat_target") or ""))
+    target = explicit_routine_target(str(job.get("chat_target") or ""))
     if target:
         cmd.extend(["--chat-target", target])
     ws = workspace or _job_workspace(job)
@@ -601,13 +607,13 @@ def default_turn(
 
 def deliver_reply(user: str, text: str, channel: str = "", chat_target: str = "") -> None:
     """Send via relay when that channel can, else print the reply locally."""
-    target = default_routine_target(chat_target)
+    target = explicit_routine_target(chat_target)
     ch = resolve_channel(channel)
     if not relay_can_deliver(ch, user, chat_target=target):
         log.info("routine reply kept local (channel=%s user=%s)", ch, user or "-")
         print(text)
         return
-    if not target:
+    if not target and ch == "telegram":
         target = f"telegram:dm:{int(str(user).strip())}"
     try:
         from agents_relay.chat_dispatch import send_text
@@ -758,7 +764,7 @@ def perform_routine(
         return {"status": quiet, "reply": reply, "name": job.get("name"), "artifact": artifact}
     user = str(job.get("user") or "").strip()
     channel = resolve_channel(str(job.get("channel") or ""))
-    target = default_routine_target(str(job.get("chat_target") or ""))
+    target = explicit_routine_target(str(job.get("chat_target") or ""))
     try:
         if deliver is None:
             if user and relay_can_deliver(channel, user, chat_target=target):

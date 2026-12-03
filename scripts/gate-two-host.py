@@ -894,17 +894,29 @@ class Gate:
             timeout=90)
         self.check("B reads turn history from store.db", bool(got),
                    f"msgs={len(session_msgs(node_b, ALPHA, sid))}")
-        # A's session history on B is store.db-only — B's traces carry
-        # only B's OWN session (the projection source), never A's.
+        # A's session history on B is store.db-projected — foreign rows in
+        # B's trace files are only ever replicated copies marked
+        # transport=replicated (opdist v2 events envelopes), never rows
+        # that would re-project as if they were B's own first-party events.
         b_traces = node_b["host_dir"] / "workspaces" / ALPHA / "traces"
         leaked = []
         for f in (b_traces.glob("*.jsonl") if b_traces.is_dir() else []):
             try:
-                if sid in f.read_text(encoding="utf-8", errors="replace"):
-                    leaked.append(f.name)
+                for line in f.read_text(
+                        encoding="utf-8", errors="replace").splitlines():
+                    if sid not in line:
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except json.JSONDecodeError:
+                        row = None
+                    if not (isinstance(row, dict)
+                            and row.get("transport") == "replicated"):
+                        leaked.append(f.name)
+                        break
             except OSError:
                 pass
-        self.check("B trace files carry only B's own session",
+        self.check("B trace rows for A's session stay replicated-marked",
                    not leaked, f"leaked={leaked}")
         got_h = poll(lambda: len([
             m for m in session_msgs(node_h, ALPHA, sid)

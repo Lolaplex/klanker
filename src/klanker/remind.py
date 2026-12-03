@@ -11,12 +11,12 @@ from typing import Any
 
 def build_send_verb(user: str, text: str, channel: str = "", chat_target: str = "") -> str:
     """Relay chat send for canonical targets; legacy numeric ids stay Telegram."""
-    from .routine import default_routine_target, relay_can_deliver, resolve_channel
+    from .routine import explicit_routine_target, relay_can_deliver, resolve_channel
 
-    target = default_routine_target(chat_target)
+    target = explicit_routine_target(chat_target)
     ch = resolve_channel(channel)
     if relay_can_deliver(ch, user, chat_target=target):
-        if not target:
+        if not target and ch == "telegram":
             target = f"telegram:dm:{int(str(user).strip())}"
         return (
             "python -m agents_relay chat send "

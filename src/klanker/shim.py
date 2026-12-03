@@ -111,10 +111,11 @@ def extend_schedule_argv(out: list[str], arguments: Any) -> list[str]:
 def install_persona_sync_shim() -> None:
     """Let runner.loop resolve synced-only personas without file writeback.
 
-    Workspace disk manifests remain authoritative. A synced ``persona:*``
-    row fills the gap before the harness package fallback, and is filtered
-    through the same workspace-manifest allowlist so a peer cannot smuggle
-    package-only privileged keys (``allowed_kinds``/``caps_ref``)."""
+    Workspace disk and synced ``persona:*`` projections resolve by relay's
+    two-way last-write-wins timestamp. A strictly newer synced row wins
+    without writeback; equal/older disk remains the local override. Synced
+    rows are filtered through the workspace-manifest allowlist so a peer
+    cannot smuggle package-only privileged keys (``allowed_kinds``/``caps_ref``)."""
     try:
         from runner import personas
     except ImportError:
@@ -146,7 +147,9 @@ def install_persona_sync_shim() -> None:
             row = get_persona(_ws(workspace), name)
         except Exception:  # noqa: BLE001 - persona lookup must stay total
             return None
-        if not isinstance(row, dict) or row.get("synced") is not True:
+        if not isinstance(row, dict):
+            return None
+        if row.get("synced") is not True and row.get("source") != "synced":
             return None
         allowed = getattr(personas, "WS_PERSONA_FIELDS", frozenset({
             "id", "name", "system_append", "notes", "role",
@@ -161,11 +164,9 @@ def install_persona_sync_shim() -> None:
         if pid and _synced_dead(pid, workspace):
             return None
         row = orig(name, workspace)
-        # A real workspace manifest is the local override unless it is
-        # tombstoned (checked above). Otherwise a synced workspace persona
-        # outranks the harness package fallback.
-        if isinstance(row, dict) and row.get("source") == "workspace":
-            return row
+        # ``get_persona`` already compared the newest synced persona write
+        # with the local manifest mtime. Only a strictly newer synced row is
+        # marked source=synced; disk wins equal/unknown timestamps.
         synced = _synced_row(pid, workspace)
         if synced is not None:
             return synced
