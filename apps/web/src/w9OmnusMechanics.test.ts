@@ -207,6 +207,11 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
       assert.ok(expanded, "expanded sidebar missing");
       assert.equal(expanded.querySelector('button[aria-label="Workspace settings"]'), null, "inline workspace settings button remains");
       assert.equal(expanded.querySelector('button[aria-label="Archive workspace"]'), null, "inline workspace archive button remains");
+      assert.equal(expanded.querySelector('button[title^="Edit persona"]'), null, "inline persona hover edit button remains");
+      assert.equal(expanded.querySelector('button[title="Archive persona"]'), null, "inline persona hover archive button remains");
+      assert.equal(expanded.querySelector('button[title="Rename chat"]'), null, "inline session hover rename button remains");
+      assert.equal(expanded.querySelector('button[title="Fork chat"]'), null, "inline session hover fork button remains");
+      assert.equal(expanded.querySelector('button[title="Delete session"]'), null, "inline session hover delete button remains");
 
       await act(async () => {
         contextClick(buttonWithText(expanded, "Alpha"));

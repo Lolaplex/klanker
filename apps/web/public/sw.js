@@ -1,7 +1,7 @@
 // Klanker PWA shell. Precaches the app shell only; /v1/* and /health are
 // auth/live data and must never touch the cache.
-const CACHE = "klanker-shell-v11";
-const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/klanker.svg"];
+const CACHE = "klanker-shell-v12";
+const SHELL = ["/", "/index.html", "/manifest.webmanifest?v=4", "/klanker.svg?v=4", "/favicon.ico?v=4"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -72,7 +72,7 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(title, {
       body,
       tag: data.tag || "klanker",
-      icon: "/klanker.svg",
+      icon: "/klanker.svg?v=4",
       data: { url: typeof data.url === "string" ? data.url : "/" },
     })
   );
