@@ -222,15 +222,14 @@ describe("Header degraded-only indicator (klanker#188 W15-06)", () => {
     }
   });
 
-  it("appears for offline, lost, starting, incompatible and unauthorized states", async () => {
-    const cases = [
+  it("appears for offline, lost, incompatible and unauthorized states, but not during cold-start starting", async () => {
+    const degradedCases = [
       { is_running: false, port: 0, state: "stopped", detail: "unreachable" },
       { is_running: false, port: 0, state: "lost" },
-      { is_running: false, port: 8787, state: "starting" },
       { is_running: false, port: 8787, state: "incompatible", detail: "incompatible relay 0.1.0" },
       { is_running: true, port: 0, state: "running", detail: "unauthorized" },
     ];
-    for (const status of cases) {
+    for (const status of degradedCases) {
       const r = await renderInDom(React.createElement(Header, headerProps({ status }) as never));
       try {
         const degraded = document.querySelector('button[aria-label="Connection degraded"]') as HTMLButtonElement | null;
@@ -238,6 +237,14 @@ describe("Header degraded-only indicator (klanker#188 W15-06)", () => {
       } finally {
         r.unmount();
       }
+    }
+    const starting = await renderInDom(
+      React.createElement(Header, headerProps({ status: { is_running: false, port: 8787, state: "starting" } }) as never)
+    );
+    try {
+      assert.equal(document.querySelector('button[aria-label="Connection degraded"]'), null, "starting flashed WifiOff during cold start");
+    } finally {
+      starting.unmount();
     }
   });
 
@@ -278,12 +285,12 @@ describe("Header degraded-only indicator (klanker#188 W15-06)", () => {
     }
   });
 
-  it("linkDegraded is the exact inverse of the retired green pill", () => {
+  it("linkDegraded stays quiet while healthy, unknown, or cold-starting", () => {
     assert.equal(linkDegraded(null), false);
     assert.equal(linkDegraded(undefined), false);
     assert.equal(linkDegraded({ is_running: true, port: 1, state: "running" } as never), false);
     assert.equal(linkDegraded({ is_running: true, port: 1, state: "not_owned" } as never), false);
-    assert.equal(linkDegraded({ is_running: false, port: 1, state: "starting" } as never), true);
+    assert.equal(linkDegraded({ is_running: false, port: 1, state: "starting" } as never), false);
     assert.equal(linkDegraded({ is_running: false, port: 1, state: "stopped" } as never), true);
     assert.equal(linkDegraded({ is_running: false, port: 1, state: "lost" } as never), true);
     assert.equal(linkDegraded({ is_running: false, port: 1, state: "port_busy" } as never), true);
@@ -308,5 +315,10 @@ describe("W15-06 wiring contracts", () => {
     assert.ok(settings.includes("<DevicesPanel"), "SettingsPanel does not embed DevicesPanel");
     assert.ok(settings.includes('"devices"'), "devices tab id missing");
     assert.ok(!src("src/components/Header.tsx").includes("bg-success animate-pulse"), "green pulsing pill remains in Header");
+    const header = src("src/components/Header.tsx");
+    assert.ok(!header.includes("className={`${iconBtn} text-ink-muted`}"), "muted class overrides the shared icon button ink");
+    const workspaceModal = src("src/components/WorkspaceModal.tsx");
+    assert.ok(!workspaceModal.includes("Devices panel first"), "stale Devices panel copy remains");
+    assert.ok(workspaceModal.includes("Settings → Devices first"), "Settings → Devices copy missing");
   });
 });

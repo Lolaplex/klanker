@@ -491,6 +491,19 @@ function filterPendingApprovals(
   });
 }
 
+const PERSONA_AVATAR_STORAGE_BYTES = 8 * 1024;
+
+export function serializePersonaRowsForStorage<T extends { avatar?: { data?: unknown } | null }>(rows: T[]): T[] {
+  return rows.map((row) => {
+    const data = row.avatar?.data;
+    if (typeof data !== "string") return row;
+    if (data.length <= PERSONA_AVATAR_STORAGE_BYTES && !data.startsWith("data:image/")) return row;
+    const clean = { ...row } as Record<string, unknown>;
+    delete clean.avatar;
+    return clean as T;
+  });
+}
+
 export const api = {
   // --- settings (localStorage) -------------------------------------------
 

@@ -111,6 +111,7 @@ export interface ChatActor {
   kind?: string;
   id: string;
   displayName?: string;
+  serverNick?: string;
   username?: string;
 }
 

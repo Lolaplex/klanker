@@ -754,7 +754,9 @@ const MessageBubble = React.memo(function MessageBubble({
                 className="inline-flex select-none items-center gap-1 rounded-full border border-subtle bg-surface px-1.5 py-px text-[10px] text-ink-secondary"
               >
                 <span>{reaction.emoji}</span>
-                {typeof reaction.count === "number" ? <span>{reaction.count}</span> : null}
+                {((reaction.actors?.length ?? 0) > 1 || (typeof reaction.count === "number" && reaction.count > 1)) ? (
+                  <span>{typeof reaction.count === "number" && reaction.count > 1 ? reaction.count : reaction.actors?.length}</span>
+                ) : null}
               </span>
             ))}
           </div>

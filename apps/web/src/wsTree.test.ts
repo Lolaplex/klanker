@@ -77,7 +77,7 @@ describe("wsSyncBadge", () => {
     });
   });
 
-  it("counts member hosts for synced, reads hub for shared", () => {
+  it("counts member hosts for synced and normalizes legacy shared rows", () => {
     const h = hosts({
       hosts: [
         { device_id: "d1", label: "a", role: "owner", self: true, online: true, via: "", last_seen: 0, status: "", leases: [] },
@@ -89,16 +89,16 @@ describe("wsSyncBadge", () => {
       count: 2,
       tooltip: "synced · 2 hosts",
     });
-    assert.deepEqual(wsSyncBadge({ sync_policy: "shared" }, hosts({ sync_policy: "shared" })), {
-      kind: "hub",
-      count: 0,
-      tooltip: "shared — open member join via hub",
+    assert.deepEqual(wsSyncBadge({ sync_policy: "shared" }, hosts({ sync_policy: "shared", hosts: h.hosts })), {
+      kind: "synced",
+      count: 2,
+      tooltip: "synced · 2 hosts",
     });
-    // No hosts payload → the ws row's policy drives the badge.
-    assert.deepEqual(wsSyncBadge({ sync_policy: "shared" }, null), {
-      kind: "hub",
-      count: 0,
-      tooltip: "shared — open member join via hub",
+    // No hosts payload → the ws row's policy and allowlist drive the badge.
+    assert.deepEqual(wsSyncBadge({ sync_policy: "shared", sync_hosts: ["d1", "d2"] }, null), {
+      kind: "synced",
+      count: 2,
+      tooltip: "synced · 2 hosts",
     });
   });
 

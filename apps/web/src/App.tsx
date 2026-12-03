@@ -12,7 +12,7 @@ import {
   ModelPick,
   ProviderRow,
 } from "./types/klanker";
-import { api, caps, notifyWhenUnfocused } from "./services/api";
+import { api, caps, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
 import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
 import { createDeltaQueue } from "./chatPersist";
@@ -1605,7 +1605,7 @@ export function App() {
     setSelPersona(result.personaId);
     tree.setTreePersonas((prev) => {
       const rows = applyPersonaName(prev[ws] || [], result.personaId, result.name);
-      writeSWR(swrKey(inst0.id, ws, "personas"), rows, { persist: "session" });
+      writeSWR(swrKey(inst0.id, ws, "personas"), rows, { persist: "session", serialize: serializePersonaRowsForStorage });
       return { ...prev, [ws]: rows };
     });
     tree.refreshPersonas(ws, { force: true });

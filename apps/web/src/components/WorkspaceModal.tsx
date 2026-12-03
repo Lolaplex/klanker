@@ -366,7 +366,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                     <span className={labelClass}>Shared devices</span>
                     {hostsNote && <p className="text-[10px] text-red-500">{hostsNote}</p>}
                     {!hostsNote && deviceRows.length === 0 && (
-                      <p className="text-[10px] text-ink-dim">no paired devices — pair one from the Devices panel first.</p>
+                      <p className="text-[10px] text-ink-dim">no paired devices — pair one from Settings → Devices first.</p>
                     )}
                     {!hostsNote && deviceRows.length > 0 && peerRows.length === 0 && (
                       hubRowPresent ? (
@@ -375,7 +375,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                         </p>
                       ) : (
                         <p className="text-[10px] text-ink-dim">
-                          no other paired devices — pair one from the Devices panel first.
+                          no other paired devices — pair one from Settings → Devices first.
                         </p>
                       )
                     )}

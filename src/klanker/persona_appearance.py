@@ -1,15 +1,15 @@
-"""Persona look and picture, stored once per instance.
+"""Persona look and picture, scoped to one workspace.
 
 The relay keeps the persona manifest. It does not learn ``appearance``
-or ``avatar``. Those live on the host store as one ``persona:face``
-value, on the entity ``persona:<id>``. Every workspace of this instance
-reads that one record. A value left on a workspace store is copied up
-on the first read and is not removed. The write is also mirrored into
-the workspace store: ``persona:face`` stays in the sync domain, so
-another instance receives it. A rename writes the manifest name and
-leaves this value in place.
+or ``avatar``. Those live in the workspace store as one ``persona:face``
+value on ``persona:<id>``, so the sync domain carries the face without
+mixing same-named personas from unrelated workspaces. The host store may
+hold a workspace-scoped fallback under
+``ws_persona:<workspace>:<persona>``; it never overrides a newer
+workspace row. A rename writes the manifest name and leaves the face in
+place.
 
-``install_persona_face`` wraps the persona list and update the shell
+``install_persona_face`` wraps the persona reads and updates the shell
 already calls. The relay field set is not changed.
 """
 
@@ -26,6 +26,7 @@ AVATAR_MIMES = ("image/png", "image/jpeg", "image/webp", "image/gif")
 _installed = False
 _orig_list = None
 _orig_create = None
+_orig_get = None
 _orig_post = None
 
 
@@ -35,7 +36,7 @@ class FaceError(ValueError):
 
 def install_persona_face() -> bool:
     """Wrap persona read and update. Safe to call more than once."""
-    global _installed, _orig_list, _orig_create, _orig_post
+    global _installed, _orig_list, _orig_create, _orig_get, _orig_post
     if _installed:
         return True
     import agents_relay.http_adapter as http
@@ -43,11 +44,18 @@ def install_persona_face() -> bool:
 
     _orig_list = ws.list_personas
     _orig_create = ws.create_persona
+    _orig_get = ws.get_persona
     _orig_post = http.TurnHandler._handle_persona_post
 
     def list_personas(workspace):
         rows = _orig_list(workspace)
         return [attach_face(workspace, row) for row in rows]
+
+    def get_persona(workspace, persona_id):
+        row = _orig_get(workspace, persona_id)
+        if isinstance(row, dict):
+            return attach_face(workspace, row)
+        return row
 
     def create_persona(workspace, persona_id, body=None):
         raw = dict(body) if isinstance(body, dict) else {}
@@ -75,6 +83,7 @@ def install_persona_face() -> bool:
 
     ws.list_personas = list_personas
     ws.create_persona = create_persona
+    ws.get_persona = get_persona
     http.TurnHandler._handle_persona_post = handle_post
     _installed = True
     return True
@@ -82,7 +91,7 @@ def install_persona_face() -> bool:
 
 def uninstall_persona_face() -> None:
     """Restore the relay functions. Tests use this."""
-    global _installed, _orig_list, _orig_create, _orig_post
+    global _installed, _orig_list, _orig_create, _orig_get, _orig_post
     if not _installed:
         return
     import agents_relay.http_adapter as http
@@ -90,6 +99,7 @@ def uninstall_persona_face() -> None:
 
     ws.list_personas = _orig_list
     ws.create_persona = _orig_create
+    ws.get_persona = _orig_get
     http.TurnHandler._handle_persona_post = _orig_post
     _installed = False
 
@@ -107,33 +117,64 @@ def attach_face(workspace, row: dict) -> dict:
     return out
 
 
+def local_node_id(host) -> str:
+    """HLC node identity of the host owning this workspace store."""
+    if host is not None:
+        sync_node_id = getattr(host, "sync_node_id", None)
+        if callable(sync_node_id):
+            return str(sync_node_id())
+        host_id = getattr(host, "host_id", None)
+        if callable(host_id):
+            return str(host_id())
+    from .msgsync import local_node_id as env_node_id
+
+    return env_node_id()
+
+
+def _workspace_id(workspace) -> str:
+    ws_id = str(getattr(workspace, "id", "") or "").strip()
+    if ws_id:
+        return ws_id
+    root = getattr(workspace, "dir", None)
+    if root is not None:
+        return str(root).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or "default"
+    return "default"
+
+
+def _ws_entity(persona_id: str) -> str:
+    return f"persona:{persona_id}"
+
+
+def _host_entity(workspace, persona_id: str) -> str:
+    return f"ws_persona:{_workspace_id(workspace)}:{persona_id}"
+
+
 def read_face(workspace, persona_id: str) -> dict:
-    """The instance face. A workspace-only value is adopted, not removed."""
+    """Read this workspace's face; the host row is only a scoped fallback."""
     if not persona_id:
         return {}
-    host = _host_file(workspace)
-    host_face = _read_one(host, persona_id)
+    ws_face, ws_ord = _read_one(_ws_file(workspace), _ws_entity(persona_id))
+    host_face, host_ord = _read_one(_host_file(workspace), _host_entity(workspace, persona_id))
+    if ws_ord and (not host_ord or ws_ord >= host_ord):
+        return ws_face
     if host_face:
         return host_face
-    ws_face = _read_one(_ws_file(workspace), persona_id)
-    if not ws_face:
-        return {}
-    if host is not None:
-        _write_raw(host, persona_id, ws_face)
     return ws_face
 
 
 def write_face(workspace, persona_id: str, face: dict | None) -> None:
-    """Store the face on the host, and mirror it so the sync domain ships it."""
+    """Store the face in the workspace sync store and a ws-scoped host cache."""
     if not persona_id:
         raise FaceError("The persona store is not available.")
     host = _host_file(workspace)
-    if host is None:
-        raise FaceError("The persona store is not available.")
-    _write_raw(host, persona_id, face)
     mirror = _ws_file(workspace)
+    if host is None and mirror is None:
+        raise FaceError("The persona store is not available.")
+    node = local_node_id(getattr(workspace, "host", None))
     if mirror is not None:
-        _write_raw(mirror, persona_id, face)
+        _write_raw(mirror, _ws_entity(persona_id), face, node)
+    if host is not None:
+        _write_raw(host, _host_entity(workspace, persona_id), face, node)
 
 
 def checked_patch(workspace, persona_id, look, picture, has_look: bool, has_picture: bool) -> dict | None:
@@ -356,26 +397,32 @@ def _connect(path, create: bool):
     return conn
 
 
-def _read_one(path, persona_id: str) -> dict:
+def _read_one(path, eid: str) -> tuple[dict, str]:
     conn = _connect(path, create=False)
-    if conn is None or not persona_id:
-        return {}
+    if conn is None or not eid:
+        return {}, ""
     try:
-        from agents_store.store import Store
-
-        raw = Store(conn, "face").view(f"persona:{persona_id}").get(FACE_ATTR)
+        row = conn.execute(
+            "SELECT v, added, ord FROM datom WHERE e = ? AND a = ? ORDER BY ord DESC LIMIT 1",
+            (eid, FACE_ATTR),
+        ).fetchone()
     finally:
         conn.close()
-    if not isinstance(raw, str) or not raw:
-        return {}
+    if row is None:
+        return {}, ""
+    raw, added, ord_key = row
+    if not added or not isinstance(raw, str) or not raw:
+        return {}, str(ord_key)
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        return {}
-    return data if isinstance(data, dict) else {}
+        return {}, str(ord_key)
+    if not isinstance(data, dict):
+        return {}, str(ord_key)
+    return data, str(ord_key)
 
 
-def _write_raw(path, persona_id: str, face: dict | None) -> None:
+def _write_raw(path, eid: str, face: dict | None, node: str) -> None:
     conn = _connect(path, create=True)
     if conn is None:
         raise FaceError("The persona store is not available.")
@@ -383,8 +430,8 @@ def _write_raw(path, persona_id: str, face: dict | None) -> None:
         from agents_store.contracts import Change
         from agents_store.store import Store
 
-        store = Store(conn, "face")
-        eid = f"persona:{persona_id}"
+        store = Store(conn, node)
+        persona_id = eid.rsplit(":", 1)[-1]
         if not _entity_exists(conn, eid):
             minted = store.transact(
                 [Change(e=None, a="persona:id", v=persona_id)],
