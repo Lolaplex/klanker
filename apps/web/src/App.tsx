@@ -73,7 +73,8 @@ import { ActivityProvider, type ActivityEnv } from "./activity/context";
 import { activityKey } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
 import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
-import { LaunchOverlay, shouldPlayLaunch } from "./components/KlankerIntro";
+import { OnboardingFrame } from "./components/OnboardingFrame";
+import { parseStartRecord, type StartRecord } from "./onboarding";
 import { currentFace, rememberFace, rollLook } from "./activity/appearance";
 import {
   applyPersonaName,
@@ -161,7 +162,11 @@ export function App() {
   const [sseHealthy, setSseHealthy] = useState(false);
   const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string } | null>(null);
   const [personaSkipNonce, setPersonaSkipNonce] = useState(0);
-  const [launchOn, setLaunchOn] = useState(() => shouldPlayLaunch());
+  const [startRecord, setStartRecord] = useState<StartRecord | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [startErrorClosed, setStartErrorClosed] = useState(false);
+  const [startBusy, setStartBusy] = useState(false);
+  const startGen = useRef(0);
   const [namingPersona, setNamingPersona] = useState<PersonaNameTarget | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
   const [storeSupported, setStoreSupported] = useState(false);
@@ -298,6 +303,43 @@ export function App() {
     loadSettings,
     setWsNote,
   });
+
+  const loadStart = useCallback(async () => {
+    if (inst.auth !== "ok") return;
+    const gen = ++startGen.current;
+    try {
+      const row = parseStartRecord(await api.readOnboarding(selWs));
+      if (gen !== startGen.current) return;
+      setStartRecord(row);
+      setStartError(null);
+      setStartErrorClosed(false);
+    } catch (e) {
+      if (gen !== startGen.current) return;
+      setStartError(e instanceof Error ? e.message : String(e));
+    }
+  }, [inst.auth, selWs]);
+
+  useEffect(() => {
+    void loadStart();
+  }, [loadStart]);
+
+  const changeStart = useCallback(async (action: "advance" | "back" | "restart") => {
+    const gen = ++startGen.current;
+    setStartBusy(true);
+    setStartError(null);
+    try {
+      const row = parseStartRecord(await api.updateOnboarding(action, selWs, startRecord?.user || ""));
+      if (gen !== startGen.current) return;
+      setStartRecord(row);
+      setStartErrorClosed(false);
+      if (action === "restart") setSettingsOpen(false);
+    } catch (e) {
+      if (gen !== startGen.current) return;
+      setStartError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (gen === startGen.current) setStartBusy(false);
+    }
+  }, [selWs, startRecord?.user]);
 
   const herdStatus = activeInstance ? inst.herd[activeInstance.id] ?? null : null;
   const devicesInst = inst.instances.find((i) => i.id === "local") ?? activeInstance ?? inst.instances[0] ?? null;
@@ -1697,7 +1739,17 @@ export function App() {
 
   return (
     <ActivityProvider value={activityEnv}>
-    {launchOn && <LaunchOverlay onDone={() => setLaunchOn(false)} />}
+    {((startError && !startErrorClosed) || (startRecord && !startRecord.done)) && (
+      <OnboardingFrame
+        record={startRecord}
+        error={startError && !startErrorClosed ? startError : null}
+        busy={startBusy}
+        onAdvance={() => void changeStart("advance")}
+        onBack={() => void changeStart("back")}
+        onRetry={() => void loadStart()}
+        onClose={() => setStartErrorClosed(true)}
+      />
+    )}
     <div
       data-kb={kbBox ? "open" : undefined}
       style={
@@ -2082,6 +2134,7 @@ export function App() {
           } : undefined}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveSettings}
+          onRestartStart={() => void changeStart("restart")}
           onProvidersChanged={refreshProviders}
         />
       )}

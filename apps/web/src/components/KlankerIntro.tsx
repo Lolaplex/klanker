@@ -129,9 +129,10 @@ export function browserLocalStore(): LaunchStore | null {
 }
 
 /**
- * Full-window launch overlay. It plays once, on the first launch, then
- * stays gone on later cold starts. Click or any key skips. Reduced motion
- * shows the final still. The tray path never mounts this.
+ * Full-window launch overlay. The first-launch frame decides when the
+ * intro plays. This component only runs the SVG: click or any key skips,
+ * and reduced motion shows the final still. `shouldPlayLaunch` is a
+ * legacy browser hint. The host record is the gate.
  */
 export const LaunchOverlay: React.FC<{ onDone: () => void }> = ({ onDone }) => {
   const [leaving, setLeaving] = useState(false);

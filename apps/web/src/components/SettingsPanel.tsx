@@ -29,6 +29,8 @@ interface SettingsPanelProps {
   initialTab?: SettingsTab;
   onClose: () => void;
   onSave: (settings: DesktopSettings) => void;
+  /** Open the first-launch steps again. The host record is the source. */
+  onRestartStart?: () => void;
   onProvidersChanged?: () => void;
 }
 
@@ -58,6 +60,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   initialTab,
   onClose,
   onSave,
+  onRestartStart,
   onProvidersChanged,
 }) => {
   const [tab, setTab] = useState<Tab>(initialTab ?? "providers");
@@ -278,6 +281,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </label>
               {hostNote && <p className="text-[10px] text-red-400 mt-1">{hostNote}</p>}
             </div>
+            {onRestartStart && (
+              <div>
+                <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Start</div>
+                <button
+                  type="button"
+                  onClick={() => onRestartStart()}
+                  className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary transition-colors hover:border-strong hover:bg-elevated hover:text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+                >
+                  Show the start steps again
+                </button>
+                <p className="text-[10px] text-ink-dim mt-1">This shows the start steps from the first page.</p>
+              </div>
+            )}
 
             {desktop && (
               <div>

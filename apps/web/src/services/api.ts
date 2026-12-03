@@ -1,4 +1,5 @@
 import { noteServerFace, parseLook, parsePicture, type BlockLook, type PersonaPicture } from "../activity/appearance.ts";
+import type { StartRecord } from "../onboarding.ts";
 import type {
   DesktopBootstrap,
   DesktopSettings,
@@ -2110,6 +2111,24 @@ export const api = {
    *  device row, host picker and session pill displays. */
   async setHostLabel(label: string): Promise<HostInfo> {
     return localRelayJson<HostInfo>("/v1/host", "PATCH", { label });
+  },
+
+  /** GET /v1/onboarding — first-launch progress for this user. */
+  async readOnboarding(workspace = "", user = ""): Promise<StartRecord> {
+    const q = new URLSearchParams();
+    if (workspace) q.set("workspace", workspace);
+    if (user) q.set("user", user);
+    const suffix = q.toString() ? `?${q}` : "";
+    return localRelayJson<StartRecord>(`/v1/onboarding${suffix}`);
+  },
+
+  /** POST /v1/onboarding — advance, go back, or restart the first-launch flow. */
+  async updateOnboarding(
+    action: "advance" | "back" | "restart",
+    workspace = "",
+    user = ""
+  ): Promise<StartRecord> {
+    return localRelayJson<StartRecord>("/v1/onboarding", "POST", { action, workspace, user });
   },
 
   /** POST /v1/providers/secret — write a provider key into the host secret

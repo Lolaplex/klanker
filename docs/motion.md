@@ -18,11 +18,27 @@ Live SVG. There is no animation runtime. The math is in
 
 ## Launch
 
-The overlay plays once, on the first launch, before the name card.
-Click or any key skips it. It fades out (380 ms) and unmounts.
+Decision: Fabian, chat, 2026-11-30.
+
+Desktop cold start always paints the static mark in the native splash.
+The mark does not pulse. A tray open is instant: it does not build the
+splash and it does not start the intro. Web and the installed PWA have
+no native splash.
+
+The intro is step 1 of the first-launch flow, not a separate browser
+flag. The flow runs once per user. The done flag and the resume step
+live on the host store (`user:<id>`, attribute `user:onboarding`) and
+are mirrored into each workspace store so another device can adopt
+them. Only the intro step plays the SVG. Click or any key skips it.
 Under `prefers-reduced-motion` it shows the final mark, then closes.
-A later cold start does not play it. The tray path never mounts it.
-The native splash stays a static mark and does not pulse.
+A later launch resumes the last step and does not replay the intro
+unless that step is still the intro. Settings can restart the flow
+from the first step.
+
+The frame is one centred card on a dark scrim. Back is hidden on the
+first step. The setup page carries the side rail: one status per row,
+Finish later on optional rows, and Continue stays off until every
+required row passes.
 
 ```tsx
 <KlankerIntro size={360} onDone={…} speed={1.5} />
