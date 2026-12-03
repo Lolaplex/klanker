@@ -205,6 +205,8 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
     try {
       const expanded = document.querySelector("aside") as HTMLElement;
       assert.ok(expanded, "expanded sidebar missing");
+      assert.equal(expanded.querySelector('button[aria-label="Workspace settings"]'), null, "inline workspace settings button remains");
+      assert.equal(expanded.querySelector('button[aria-label="Archive workspace"]'), null, "inline workspace archive button remains");
 
       await act(async () => {
         contextClick(buttonWithText(expanded, "Alpha"));

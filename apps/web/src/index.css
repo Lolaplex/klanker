@@ -118,6 +118,8 @@
     --brand-tile: #000000;
     --brand-ink: #ffffff;
     --brand-edge: #262626;
+    --brand-frame-fill: transparent;
+    --brand-frame-edge: transparent;
     --danger-rgb: 239 68 68;
     --warn-rgb: 245 158 11;
     --success-rgb: 16 185 129;
@@ -165,6 +167,8 @@
     --accent-rgb: 0 0 0;
     --accent-ink-rgb: 255 255 255;
     --accent-hover-rgb: 51 51 51;
+    --brand-frame-fill: #000000;
+    --brand-frame-edge: #262626;
     --danger-rgb: 185 28 28;
     --warn-rgb: 180 83 9;
     --success-rgb: 4 120 87;

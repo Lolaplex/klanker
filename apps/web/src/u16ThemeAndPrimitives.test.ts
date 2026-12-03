@@ -140,6 +140,19 @@ describe("dynamic renderer wiring (source-checked)", () => {
     assert.ok(src.includes("var(--brand-tile)") && src.includes("var(--brand-ink)"), "brand vars missing");
     assert.ok(css.includes("--brand-tile: #000000") && css.includes("--brand-ink: #ffffff"), "inverted brand tokens missing");
   });
+
+  it("KlankerMark frame is seamless in dark mode and a crisp tile in light mode", () => {
+    const src = readFileSync("src/components/KlankerMark.tsx", "utf-8");
+    const css = readFileSync("src/index.css", "utf-8");
+    assert.ok(src.includes('fill: "var(--brand-frame-fill)"'), "frame fill token missing");
+    assert.ok(src.includes('stroke: "var(--brand-frame-edge)"'), "frame edge token missing");
+    const dark = css.match(/:root, \[data-theme="dark"\] \{([\s\S]*?)\n  \}/)?.[1] || "";
+    const light = css.match(/\[data-theme="light"\] \{([\s\S]*?)\n  \}/)?.[1] || "";
+    assert.ok(dark.includes("--brand-frame-fill: transparent"), "dark seamless frame fill missing");
+    assert.ok(dark.includes("--brand-frame-edge: transparent"), "dark seamless frame edge missing");
+    assert.ok(light.includes("--brand-frame-fill: #000000"), "light frame fill missing");
+    assert.ok(light.includes("--brand-frame-edge: #262626"), "light frame edge missing");
+  });
 });
 
 describe("zero hardcoded surface hexes in components", () => {
