@@ -74,7 +74,7 @@ import { activityKey } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
 import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
 import { OnboardingFrame } from "./components/OnboardingFrame";
-import { parseStartRecord, type StartRecord } from "./onboarding";
+import { parseStartRecord, type QuestionPage, type StartAnswers, type StartRecord } from "./onboarding";
 import { currentFace, rememberFace, rollLook } from "./activity/appearance";
 import {
   applyPersonaName,
@@ -427,12 +427,15 @@ export function App() {
     void loadStart();
   }, [loadStart]);
 
-  const changeStart = useCallback(async (action: "advance" | "back" | "restart") => {
+  const changeStart = useCallback(async (
+    action: "advance" | "back" | "restart" | "answer" | "skip",
+    detail?: { page: QuestionPage; answers: StartAnswers },
+  ) => {
     const gen = ++startGen.current;
     setStartBusy(true);
     setStartError(null);
     try {
-      const row = parseStartRecord(await api.updateOnboarding(action, selWs, startRecord?.user || ""));
+      const row = parseStartRecord(await api.updateOnboarding(action, selWs, startRecord?.user || "", detail));
       if (gen !== startGen.current) return;
       setStartRecord(row);
       setStartErrorClosed(false);
@@ -1860,6 +1863,7 @@ export function App() {
         busy={startBusy}
         onAdvance={() => void changeStart("advance")}
         onBack={() => void changeStart("back")}
+        onSubmit={(page, answers, action) => void changeStart(action, { page, answers })}
         onRetry={() => void loadStart()}
         onClose={dismissStart}
       />

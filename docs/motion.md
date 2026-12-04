@@ -40,6 +40,19 @@ first step. The setup page carries the side rail: one status per row,
 Finish later on optional rows, and Continue stays off until every
 required row passes.
 
+The questionnaire is four pages in that same card (Fabian, chat,
+2026-11-30). Each page is one question, with short chips for Name,
+Work, Interests, and Goal. Back is hidden on the name page. The name
+is required, and Continue stays off until it has text. Submitting the
+name mints a did:key through the existing key tool and stores the name
+and the public did on the user record. Vocation and interests are
+multi-select chips plus a free-text field. The last page asks what the
+first klanker should do. Those three pages can be skipped. Answers and
+the open page are on the same `user:onboarding` record, so a later
+launch resumes the last unanswered page. A temporary visitor is not
+part of this flow: do not mint a key for a visitor, and do not write a
+visitor record.
+
 ```tsx
 <KlankerIntro size={360} onDone={…} speed={1.5} />
 <KlankerIntro size={360} at={4.2} />

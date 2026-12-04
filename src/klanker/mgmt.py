@@ -925,8 +925,13 @@ def _onboarding_post(h: Any, q: dict[str, str], body: dict) -> None:
     action = str(body.get("action") or "")
     workspace = str(body.get("workspace") or q.get("workspace") or "")
     user = str(body.get("user") or q.get("user") or "")
+    page = str(body.get("page") or "")
+    answers = body.get("answers") if isinstance(body.get("answers"), dict) else None
     try:
-        h._write_json(apply_progress(action, workspace=workspace, user=user), 200)
+        h._write_json(
+            apply_progress(action, workspace=workspace, user=user, page=page, answers=answers),
+            200,
+        )
     except OnboardingError as exc:
         _onboarding_fail(h, exc)
 
