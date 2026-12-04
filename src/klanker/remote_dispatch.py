@@ -130,6 +130,27 @@ def _fail(handler, status: int, **payload) -> bool:
     return True
 
 
+def _caller_role(handler) -> str:
+    """Role of the original caller behind this request ('' for admin /
+    cookie / unknown callers). Forwarded on every remote dispatch hop so
+    the target spoke enforces its own guest-execution ACLs — a ws_member
+    turn must never launder into host-role execution by crossing a hub
+    (klanker w20b / agents-relay#46). Transitive narrowing-only: an
+    inbound ``X-Caller-Role: ws_member`` header narrows a host-role hop
+    back to ``ws_member`` and can never widen a ``ws_member`` caller."""
+    try:
+        ctx = handler._auth_ctx()  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - no auth surface on the fake/bare handler
+        ctx = {}
+    role = str((ctx or {}).get("role") or "")
+    if role != "ws_member":
+        hdrs = getattr(handler, "headers", None)
+        hdr_role = str((hdrs.get("X-Caller-Role") if hdrs else "") or "").strip()
+        if hdr_role == "ws_member":
+            role = "ws_member"
+    return role
+
+
 def _ordered_hub_rows(rows: dict, bound: str) -> list[tuple[str, dict]]:
     return sorted((rows or {}).items(), key=lambda item: item[0] != bound)
 
@@ -245,7 +266,8 @@ def _proxy_channel(handler, ch, device_id: str, path: str,
     """Hub -> spoke over the live channel: http-RPC frames streamed
     through verbatim (SSE deltas arrive as chunk frames)."""
     req: dict = {"method": method, "path": path,
-                 "x_klanker_hop": hop}
+                 "x_klanker_hop": hop,
+                 "caller_role": _caller_role(handler)}
     if body is not None:
         import base64
 
@@ -368,6 +390,11 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
             "Authorization": f"Bearer {token}",
             "X-Device-Id": str(row.get("device_id") or ""),
             "X-Klanker-Hop": str(hop),
+            # original caller role across the hub re-dispatch — the
+            # hub-side auth ctx only ever sees THIS device's host-role
+            # credential, so without the header a guest turn would
+            # launder into host execution on the target spoke.
+            "X-Caller-Role": _caller_role(handler),
             **outbound_headers(),
         },
         method=method)

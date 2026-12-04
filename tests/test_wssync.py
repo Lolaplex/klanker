@@ -1901,3 +1901,226 @@ def test_trace_event_capped_batch_preserves_unscanned_file_offsets(tmp_path):
         assert state["files"][day2.name] == day2_offset
     finally:
         w.close()
+
+
+# -- w20b: hub/share ACL hardening -----------------------------------------
+
+def _write_devices(host, rows: dict) -> None:
+    """Seed <host>/clients/devices.json directly (roles + allowlists)."""
+    import json as _json
+
+    cdir = host.dir / "clients"
+    cdir.mkdir(parents=True, exist_ok=True)
+    norm = {}
+    for did, meta in rows.items():
+        norm[did] = {"label": did, "host_id": f"h-{did}",
+                     "created_at": 1, "last_seen": 1, **meta}
+    (cdir / "devices.json").write_text(
+        _json.dumps({"devices": norm}), encoding="utf-8")
+
+
+@_POLICY
+def test_hub_announce_ws_member_cannot_mint_workspace(
+        tmp_path, monkeypatch):
+    """A guest allowlisted to workspace A must NEVER mint workspace X on
+    the hub as owner — the announce is refused before provisioning."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    _write_devices(host, {
+        "dev-guest": {"role": "ws_member", "allowlist": ["wA"]}})
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+
+    hub.ws_handler("dev-guest", "ws:announce", {
+        "ws": "w-evil", "label": "minted-by-guest",
+        "sync_hosts": ["dev-guest"], "seq": 1})
+    assert not host.workspace_exists("w-evil")
+
+
+@_POLICY
+def test_hub_announce_ws_member_cannot_mutate_existing(
+        tmp_path, monkeypatch):
+    """Even as a listed member, a ws_member announce must never mutate
+    ownership, sync_hosts, or label of an existing hub workspace."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    _write_devices(host, {
+        "dev-a": {"role": "host"},
+        "dev-guest": {"role": "ws_member", "allowlist": ["w1"]}})
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "label": "shared-ws",
+        "sync_hosts": ["dev-a", "dev-guest"], "seq": 1})
+    before = host.workspace("w1")
+    assert set(before.sync_hosts) == {"dev-a", "dev-guest"}
+
+    hub.ws_handler("dev-guest", "ws:announce", {
+        "ws": "w1", "label": "pwned",
+        "sync_hosts": ["dev-guest", "evil"], "seq": 2})
+    after = host.workspace("w1")
+    assert set(after.sync_hosts) == {"dev-a", "dev-guest"}   # unchanged
+    assert (after.execution or {}).get("owner") == "dev-a"
+    assert str(getattr(after, "label", "") or "") != "pwned"
+
+
+@_POLICY
+def test_hub_announce_host_coowner_allowed(tmp_path, monkeypatch):
+    """Two of the operator's own paired host devices share ownership
+    surface: a non-owner host-role device may announce for a ws whose
+    owner is another host/client device of the same fleet."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    _write_devices(host, {
+        "dev-a": {"role": "host"}, "dev-b": {"role": "host"}})
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "label": "shared-ws",
+        "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+    assert (host.workspace("w1").execution or {}).get("owner") == "dev-a"
+    hub.ws_handler("dev-b", "ws:announce", {
+        "ws": "w1", "label": "shared-ws",
+        "sync_hosts": ["dev-a", "dev-b"], "seq": 2})
+    # accepted: no drop warning means desired state applies cleanly
+    assert set(host.workspace("w1").sync_hosts) == {"dev-a", "dev-b"}
+    # ownership is never rewritten by the co-owner announce
+    assert (host.workspace("w1").execution or {}).get("owner") == "dev-a"
+
+
+@_POLICY
+def test_hub_announce_unknown_device_not_coowner(tmp_path, monkeypatch):
+    """An unpaired device (no registry row) is never a co-owner — the
+    pre-w20b non-owner drop contract is preserved."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    _write_devices(host, {"dev-a": {"role": "host"}})
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "sync_hosts": ["dev-a", "dev-x"], "seq": 1})
+    hub.ws_handler("dev-x", "ws:announce", {
+        "ws": "w1", "sync_hosts": ["dev-x", "evil"], "seq": 2})
+    assert set(host.workspace("w1").sync_hosts) == {"dev-a", "dev-x"}
+
+
+@_POLICY
+def test_hub_owner_leave_transfers_to_host_member(tmp_path, monkeypatch):
+    """Owner self-leave is the only way out of the share graph (announce
+    always re-adds owner+sender). With another host-role member present,
+    ownership transfers deterministically and remaining members are
+    re-announced with the new ownership."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    _write_devices(host, {
+        "dev-a": {"role": "host"}, "dev-b": {"role": "host"},
+        "dev-guest": {"role": "ws_member", "allowlist": ["w1"]}})
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "label": "shared-ws",
+        "sync_hosts": ["dev-a", "dev-b", "dev-guest"], "seq": 1})
+    assert (host.workspace("w1").execution or {}).get("owner") == "dev-a"
+    hub.published.clear()
+
+    hub.ws_handler("dev-a", "ws:revoke", {"ws": "w1", "seq": 2})
+    ws = host.workspace("w1")
+    assert (ws.execution or {}).get("owner") == "dev-b"      # transferred
+    assert set(ws.sync_hosts) == {"dev-b", "dev-guest"}      # a removed
+    # leaver got the confirming revoke
+    assert ("dev-a", "ws:revoke") in [(d, k) for d, k, _ in hub.published]
+    # remaining members re-announced with the new owner in payload
+    reann = [p for p in hub.published
+             if p[0] == "dev-b" and p[1] == "ws:announce"]
+    assert reann and reann[-1][2]["owner"] == "dev-b"
+
+
+@_POLICY
+def test_hub_owner_leave_dissolves_without_successor(
+        tmp_path, monkeypatch):
+    """No eligible host/client successor: the share dissolves — guests
+    are revoked, the member set empties, but the departed owner stays
+    recorded so a later re-share passes the ownership check instead of
+    dying on the unowned-ws hijack guard."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    _write_devices(host, {
+        "dev-a": {"role": "host"},
+        "dev-guest": {"role": "ws_member", "allowlist": ["w1"]}})
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "label": "shared-ws",
+        "sync_hosts": ["dev-a", "dev-guest"], "seq": 1})
+    hub.published.clear()
+    hub.ws_handler("dev-a", "ws:revoke", {"ws": "w1", "seq": 2})
+
+    ws = host.workspace("w1")
+    assert set(ws.sync_hosts or ()) == set()                 # dissolved
+    assert ("dev-guest", "ws:revoke") in [
+        (d, k) for d, k, _ in hub.published]
+    assert (ws.execution or {}).get("owner") == "dev-a"      # provenance
+    # re-share by the same owner is not hijack-blocked
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "label": "shared-ws",
+        "sync_hosts": ["dev-a"], "seq": 3})
+    assert set(host.workspace("w1").sync_hosts) == {"dev-a"}
+
+
+
+@_POLICY
+def test_hub_member_self_leave_still_works(tmp_path, monkeypatch):
+    """Non-owner member self-leave contract unchanged by w20b."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    _write_devices(host, {"dev-a": {"role": "host"},
+                          "dev-b": {"role": "host"}})
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+    hub.ws_handler("dev-b", "ws:revoke", {"ws": "w1", "seq": 2})
+    ws = host.workspace("w1")
+    assert set(ws.sync_hosts) == {"dev-a"}
+    assert (ws.execution or {}).get("owner") == "dev-a"

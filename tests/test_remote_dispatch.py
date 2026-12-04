@@ -755,3 +755,94 @@ def test_run_done_release_survives_broken_runtime(
             "run-3", {"meta": {"workspace": "w1", "session": "s1"}})
     finally:
         wssync._set_runtime(None)
+
+
+# -- w20b: caller_role forwarding -----------------------------------------
+
+
+class _RoleHandler(_Handler):
+    def __init__(self, headers=None, role=""):
+        super().__init__(headers)
+        self._role = role
+
+    def _auth_ctx(self):
+        return {"role": self._role} if self._role else {}
+
+
+def test_proxy_channel_forwards_caller_role(local_env, monkeypatch):
+    """Hub -> spoke RPC carries the original caller role so the target
+    spoke enforces guest_execution_allowed — a ws_member turn must not
+    launder into host execution by crossing the hub (klanker w20b)."""
+    monkeypatch.setattr(rd, "_session_state",
+                        lambda s, w: {"host": "dev-b", "branch": "",
+                                      "repo": "", "wip_unpushed": False})
+    seen = {}
+
+    class _Hub:
+        def is_connected(self, dev):
+            return dev == "dev-b"
+
+        def rpc_call(self, device_id, kind, req, timeout_sec=0):
+            seen["caller_role"] = req["req"].get("caller_role")
+            yield {"status": 200, "content_type": "application/json",
+                   "body": json.dumps({"ok": True})}
+
+    import agents_relay.channel as ch_mod
+    monkeypatch.setattr(ch_mod, "hub", lambda: _Hub())
+    h = _RoleHandler(role="ws_member")
+    assert rd.remote_turn_dispatch(
+        h, "/v1/turn", {"session": "s1", "workspace": "w1"}) is True
+    assert seen["caller_role"] == "ws_member"
+
+
+def test_proxy_channel_admin_caller_role_empty(local_env, monkeypatch):
+    monkeypatch.setattr(rd, "_session_state",
+                        lambda s, w: {"host": "dev-b", "branch": "",
+                                      "repo": "", "wip_unpushed": False})
+    seen = {}
+
+    class _Hub:
+        def is_connected(self, dev):
+            return dev == "dev-b"
+
+        def rpc_call(self, device_id, kind, req, timeout_sec=0):
+            seen["caller_role"] = req["req"].get("caller_role")
+            yield {"status": 200, "content_type": "application/json",
+                   "body": json.dumps({"ok": True})}
+
+    import agents_relay.channel as ch_mod
+    monkeypatch.setattr(ch_mod, "hub", lambda: _Hub())
+    h = _RoleHandler()  # no _auth_ctx role: admin/cookie caller
+    assert rd.remote_turn_dispatch(
+        h, "/v1/turn", {"session": "s1", "workspace": "w1"}) is True
+    assert seen["caller_role"] == ""
+
+
+def test_proxy_spoke_forwards_x_caller_role_header(local_env, monkeypatch):
+    """Spoke -> hub HTTP proxy carries X-Caller-Role: the hub-side auth
+    ctx only ever sees this device's host-role credential, so without
+    the header a guest turn would re-dispatch as host (klanker w20b)."""
+    rows = {"host_hub": {"hub_url": "http://hub-target.example",
+                         "device_id": "dev-me"}}
+    _bind_hub_spoke(monkeypatch, "host_hub", rows)
+    reqs = _capture_proxy_requests(monkeypatch)
+    h = _RoleHandler({"Accept": "application/json"}, role="ws_member")
+    assert rd.remote_turn_dispatch(
+        h, "/v1/chat/stream",
+        {"session": "s1", "workspace": "w1", "text": "hi"}) is True
+    assert len(reqs) == 1
+    assert _req_header(reqs[0], "X-Caller-Role") == "ws_member"
+
+
+def test_caller_role_missing_auth_ctx_is_empty(local_env):
+    h = _Handler()  # no _auth_ctx attribute at all
+    assert rd._caller_role(h) == ""
+
+
+def test_caller_role_narrows_from_x_caller_role_header_only(local_env):
+    """Spoke -> hub -> spoke hops preserve ws_member via X-Caller-Role,
+    while a ws_member caller can never widen itself via the header."""
+    narrowed = _RoleHandler({"X-Caller-Role": "ws_member"}, role="host")
+    assert rd._caller_role(narrowed) == "ws_member"
+    not_widened = _RoleHandler({"X-Caller-Role": "host"}, role="ws_member")
+    assert rd._caller_role(not_widened) == "ws_member"

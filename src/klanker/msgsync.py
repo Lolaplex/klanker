@@ -52,6 +52,11 @@ MSG_ATTRS = {
     # last_active = newest live message ts (maintained by _refresh_session).
     "session:title": ("text", "one"),
     "session:last_active": ("instant", "one"),
+    # session tombstone (agents-relay#45): written via the same ingest
+    # path by relay storeproj; without this registration replicated
+    # deletion datoms die as unknown_attr refusals on every peer, so a
+    # deleted session resurrected on hub/spoke copies (klanker w20b).
+    "session:deleted": ("bool", "one"),
     # coverage frames (/undo /retry /compress): a frame entity marks every
     # msg in its summarized_from span deleted and retires covered frames,
     # so undone/superseded turns never resurrect on a synced peer.
