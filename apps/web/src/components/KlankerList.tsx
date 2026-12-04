@@ -238,7 +238,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     ? "md:w-[52px] md:min-w-[52px] md:max-w-[52px]"
     : "md:w-[var(--sidebar-width)] md:min-w-[208px] md:max-w-[420px]";
   const iconMode = collapsed && desktopViewport;
-  const actionIconCell = "flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary md:h-9 md:w-9";
+  const actionIconCell = "flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary md:h-8 md:w-8";
 
   const personaFor = (ws: string) => (ws === activeWsId && selPersona ? selPersona : personasOf(ws)?.[0]?.id || "default");
 
@@ -516,14 +516,14 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
             className="flex h-11 w-full items-center outline-none transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
           >
             <span className="flex h-11 w-[52px] shrink-0 items-center justify-center">
-              <KlankerMark size={20} className="shrink-0" />
+              <KlankerMark size={26} className="shrink-0" />
             </span>
           </button>
         </div>
 
-        <div className="border-b border-subtle px-2 py-2">
+        <div className="border-b border-subtle px-2 py-1.5">
           <div className={`flex ${iconMode ? "flex-col items-center" : "items-center"} gap-1`}>
-            <div className={`sidebar-action-surface flex h-11 items-center rounded-md border border-subtle bg-elevated md:h-9 ${iconMode ? "w-9" : "min-w-0 flex-1"}`}>
+            <div className={`sidebar-action-surface flex h-11 items-center rounded-md border border-subtle bg-elevated md:h-8 ${iconMode ? "w-9" : "min-w-0 flex-1"}`}>
               <button
                 type="button"
                 onClick={() => {
@@ -534,7 +534,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                 aria-label={iconMode ? "Search" : "Focus sidebar filter"}
                 className={`${actionIconCell} rounded-l-md transition-colors hover:text-ink-primary`}
               >
-                <Search className="h-4 w-4" />
+                <Search className="h-3.5 w-3.5" />
               </button>
               <div className="sidebar-reveal-choreo min-w-0 flex-1 pr-2">
                 <input
@@ -543,7 +543,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search chats…"
                   aria-label="Filter sidebar"
-                  className="h-11 w-full min-w-0 border-0 bg-transparent px-0 py-0 font-mono text-[11px] text-ink-primary outline-none placeholder-ink-dim md:h-9"
+                  className="h-11 w-full min-w-0 border-0 bg-transparent px-0 py-0 font-mono text-[11px] text-ink-primary outline-none placeholder-ink-dim md:h-8"
                 />
               </div>
             </div>
@@ -553,9 +553,9 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
               title="New chat"
               aria-label="New chat"
               disabled={!activeWs}
-              className="sidebar-action-surface flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-subtle bg-elevated text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50 md:h-9 md:w-9"
+              className="sidebar-action-surface flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-subtle bg-elevated text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50 md:h-8 md:w-8"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>

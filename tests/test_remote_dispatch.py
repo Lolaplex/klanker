@@ -2,6 +2,8 @@
 import io
 import json
 import subprocess
+import urllib.error
+import urllib.request
 
 import pytest
 
@@ -128,6 +130,178 @@ def test_dispatch_bound_routes_over_channel_hub(local_env, monkeypatch):
 def test_dispatch_no_session_is_local(local_env):
     h = _Handler()
     assert rd.remote_turn_dispatch(h, "/v1/turn", {}) is False
+
+
+class _ProxyResp:
+    def __init__(self, payload=None, status=200):
+        self._chunks = [json.dumps(
+            payload if payload is not None else {"ok": True}).encode()]
+        self.status = status
+        self.headers = {"Content-Type": "application/json"}
+
+    def read(self, *_args):
+        return self._chunks.pop(0) if self._chunks else b""
+
+    read1 = read
+
+    def close(self):
+        pass
+
+
+def _capture_proxy_requests(monkeypatch, responder=None):
+    reqs = []
+
+    def fake_urlopen(req, timeout=0):
+        reqs.append(req)
+        if responder:
+            return responder(req)
+        return _ProxyResp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    return reqs
+
+
+def _req_header(req, name: str) -> str:
+    for key, value in req.headers.items():
+        if key.lower() == name.lower():
+            return value
+    return ""
+
+
+def _bind_hub_spoke(monkeypatch, bound: str, rows: dict):
+    monkeypatch.setattr(rd, "_session_state",
+                        lambda s, w: {"host": bound, "branch": "",
+                                      "repo": "", "wip_unpushed": False})
+    monkeypatch.setattr(rd, "_hub_rows", lambda: rows)
+    import agents_relay.channel_client as cc
+    monkeypatch.setattr(cc, "hub_token", lambda _hub: "tok")
+
+    class _NoChannelHub:
+        def is_connected(self, _device):
+            return False
+
+    import agents_relay.channel as ch_mod
+    monkeypatch.setattr(ch_mod, "hub", lambda: _NoChannelHub())
+
+
+def test_dispatch_bound_to_hub_posts_directly_and_prefers_that_hub(
+        local_env, monkeypatch):
+    rows = {
+        "hub_other": {"hub_url": "http://hub-other.example",
+                      "device_id": "dev-me"},
+        "host_hub": {"hub_url": "http://hub-target.example",
+                     "device_id": "dev-me"},
+    }
+    _bind_hub_spoke(monkeypatch, "host_hub", rows)
+    reqs = _capture_proxy_requests(monkeypatch)
+    h = _Handler({"Accept": "application/json"})
+    assert rd.remote_turn_dispatch(
+        h, "/v1/chat/stream",
+        {"session": "s1", "workspace": "w1", "text": "hi"}) is True
+    assert len(reqs) == 1
+    req = reqs[0]
+    assert req.full_url == "http://hub-target.example/v1/chat/stream"
+    assert "/v1/remote/" not in req.full_url
+    assert req.get_method() == "POST"
+    assert _req_header(req, "Authorization") == "Bearer tok"
+    assert _req_header(req, "X-Device-Id") == "dev-me"
+    assert _req_header(req, "X-Klanker-Hop") == "1"
+    assert json.loads(req.data.decode())["text"] == "hi"
+    assert h.status == 200
+
+
+def test_query_bound_to_hub_gets_direct_stream(local_env, monkeypatch):
+    rows = {"host_hub": {"hub_url": "http://hub-target.example",
+                         "device_id": "dev-me"}}
+    _bind_hub_spoke(monkeypatch, "host_hub", rows)
+    reqs = _capture_proxy_requests(monkeypatch)
+    h = _Handler({"Accept": "text/event-stream"})
+    assert rd.remote_query_dispatch(
+        h, "/v1/runs/stream",
+        {"session": "s1", "workspace": "w1", "run": "r1"}) is True
+    assert len(reqs) == 1
+    req = reqs[0]
+    assert req.full_url.startswith(
+        "http://hub-target.example/v1/runs/stream?")
+    assert "/v1/remote/" not in req.full_url
+    assert "session=s1" in req.full_url
+    assert "workspace=w1" in req.full_url
+    assert "run=r1" in req.full_url
+    assert req.get_method() == "GET"
+    assert _req_header(req, "Authorization") == "Bearer tok"
+    assert _req_header(req, "X-Device-Id") == "dev-me"
+    assert _req_header(req, "X-Klanker-Hop") == "1"
+    assert h.status == 200
+
+
+def test_dispatch_bound_to_other_spoke_uses_remote_proxy(
+        local_env, monkeypatch):
+    rows = {"host_hub": {"hub_url": "http://hub-target.example",
+                         "device_id": "dev-me"}}
+    _bind_hub_spoke(monkeypatch, "dev-other-spoke", rows)
+    reqs = _capture_proxy_requests(monkeypatch)
+    h = _Handler({"Accept": "application/json"})
+    assert rd.remote_turn_dispatch(
+        h, "/v1/chat/stream",
+        {"session": "s1", "workspace": "w1", "text": "hi"}) is True
+    assert len(reqs) == 1
+    assert reqs[0].full_url == (
+        "http://hub-target.example/v1/remote/dev-other-spoke"
+        "/v1/chat/stream")
+
+
+def test_dispatch_unknown_remote_falls_through_to_next_hub(
+        local_env, monkeypatch):
+    rows = {
+        "hub_one": {"hub_url": "http://hub-one.example",
+                    "device_id": "dev-me"},
+        "hub_two": {"hub_url": "http://hub-two.example",
+                    "device_id": "dev-me"},
+    }
+    _bind_hub_spoke(monkeypatch, "dev-other-spoke", rows)
+
+    def responder(req):
+        if "hub-one" in req.full_url:
+            raise urllib.error.HTTPError(
+                req.full_url, 404, "missing", None,
+                io.BytesIO(b'{"error":"unknown remote: dev-other-spoke"}'))
+        return _ProxyResp()
+
+    reqs = _capture_proxy_requests(monkeypatch, responder)
+    h = _Handler({"Accept": "application/json"})
+    assert rd.remote_turn_dispatch(
+        h, "/v1/chat/stream",
+        {"session": "s1", "workspace": "w1", "text": "hi"}) is True
+    assert [req.full_url for req in reqs] == [
+        "http://hub-one.example/v1/remote/dev-other-spoke/v1/chat/stream",
+        "http://hub-two.example/v1/remote/dev-other-spoke/v1/chat/stream",
+    ]
+    assert h.status == 200
+
+
+def test_dispatch_replays_unknown_remote_when_no_hub_owns_spoke(
+        local_env, monkeypatch):
+    rows = {
+        "hub_one": {"hub_url": "http://hub-one.example",
+                    "device_id": "dev-me"},
+        "hub_two": {"hub_url": "http://hub-two.example",
+                    "device_id": "dev-me"},
+    }
+    _bind_hub_spoke(monkeypatch, "dev-other-spoke", rows)
+
+    def responder(req):
+        raise urllib.error.HTTPError(
+            req.full_url, 404, "missing", None,
+            io.BytesIO(b'{"error":"unknown remote: dev-other-spoke"}'))
+
+    reqs = _capture_proxy_requests(monkeypatch, responder)
+    h = _Handler({"Accept": "application/json"})
+    assert rd.remote_turn_dispatch(
+        h, "/v1/chat/stream",
+        {"session": "s1", "workspace": "w1", "text": "hi"}) is True
+    assert len(reqs) == 2
+    assert h.status == 404
+    assert b"unknown remote: dev-other-spoke" in h.wfile.getvalue()
 
 
 # -- leases -----------------------------------------------------------------

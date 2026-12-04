@@ -154,10 +154,10 @@ describe("sidebar navigation", () => {
     const r = await renderInDom(React.createElement(KlankerList, listProps));
     try {
       const html = r.html();
-      assert.ok(html.includes("flex h-11 items-center rounded-md border border-subtle bg-elevated md:h-9"), "sidebar action rows must be 44px on mobile, 36px on desktop");
-      assert.ok(html.includes("md:h-9 md:w-9"), "action icon cells must return to desktop density at md:");
+      assert.ok(html.includes("flex h-11 items-center rounded-md border border-subtle bg-elevated md:h-8"), "sidebar action rows must be 44px on mobile, 32px on desktop");
+      assert.ok(html.includes("md:h-8 md:w-8"), "action icon cells must return to desktop density at md:");
       const input = document.querySelector('input[aria-label="Filter sidebar"]') as HTMLInputElement;
-      assert.ok(input.className.includes("h-11") && input.className.includes("md:h-9"), "filter input must be thumb-height on mobile");
+      assert.ok(input.className.includes("h-11") && input.className.includes("md:h-8"), "filter input must be thumb-height on mobile");
     } finally {
       r.unmount();
     }

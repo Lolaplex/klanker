@@ -39,9 +39,10 @@ export const FirstPersonaCard: React.FC<{
   mark?: React.ReactNode;
   /** True inside ui/Dialog: the dialog owns the title bar and shell chrome. */
   inDialog?: boolean;
+  initialName?: string;
   onNamed: (result: NamedPersona) => void;
   onSkip: () => void;
-}> = ({ instance, workspaceId, personaId, mode = "first", mark, inDialog = false, onNamed, onSkip }) => {
+}> = ({ instance, workspaceId, personaId, mode = "first", mark, inDialog = false, initialName = "", onNamed, onSkip }) => {
   const [name, setName] = useState("");
   const [instruction, setInstruction] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,7 +50,8 @@ export const FirstPersonaCard: React.FC<{
 
   const save = async () => {
     if (busy) return;
-    const rejection = nameRejection(name);
+    const effectiveName = name.trim() ? name : initialName;
+    const rejection = nameRejection(effectiveName);
     if (rejection === "empty") {
       setNote("Enter a name.");
       return;
@@ -67,7 +69,7 @@ export const FirstPersonaCard: React.FC<{
       const appearance = stored?.appearance || current?.appearance || rollLook();
       const avatar = stored ? stored.avatar : current?.avatar;
       const fields = personaSaveFields(
-        { name, instruction },
+        { name: effectiveName, instruction },
         {
           ...(current ?? {}),
           appearance,
@@ -131,7 +133,7 @@ export const FirstPersonaCard: React.FC<{
             value={name}
             maxLength={PERSONA_NAME_MAX}
             onChange={(e) => setName(e.target.value)}
-            placeholder="A short name"
+            placeholder={initialName || "A short name"}
             aria-label="Name"
             autoFocus
             disabled={busy}

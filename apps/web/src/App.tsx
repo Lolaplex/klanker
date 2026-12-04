@@ -87,7 +87,9 @@ import {
   markFirstPersonaSkipped,
   markPersonaNameSkipped,
   needsFirstPersonaName,
+  nextDefaultPersonaLabel,
   planPersonaCreate,
+  UNNAMED_PERSONA_LABEL,
   readPendingPersonaName,
   writePendingPersonaName,
   personaVisibleLabel,
@@ -1741,11 +1743,16 @@ export function App() {
       setWsNote("This persona already exists.");
       return;
     }
+    const target: PersonaNameTarget = {
+      workspaceId: plan.workspaceId,
+      personaId: plan.personaId,
+      suggestedName: nextDefaultPersonaLabel(existing),
+    };
     const store = browserSessionStore();
-    clearPersonaNameSkipped(plan.workspaceId, plan.personaId, store);
-    writePendingPersonaName(plan, store);
-    setSelWs(plan.workspaceId);
-    setNamingPersona(plan);
+    clearPersonaNameSkipped(target.workspaceId, target.personaId, store);
+    writePendingPersonaName(target, store);
+    setSelWs(target.workspaceId);
+    setNamingPersona(target);
     setNavOpen(false);
     setWsModal(null);
   };
@@ -1841,6 +1848,7 @@ export function App() {
         mode: "create" as const,
         workspaceId: pendingName.workspaceId,
         personaId: pendingName.personaId,
+        initialName: pendingName.suggestedName || nextDefaultPersonaLabel(tree.personasOf(pendingName.workspaceId)),
         mark: createMark,
         onSkip: skipPendingPersonaCard,
       }
@@ -1849,6 +1857,7 @@ export function App() {
           mode: "first" as const,
           workspaceId: selWs,
           personaId: firstPersonaRow.id,
+          initialName: UNNAMED_PERSONA_LABEL,
           mark: firstMark,
           onSkip: skipFirstPersonaCard,
         }
@@ -2205,11 +2214,13 @@ export function App() {
           title={personaNameCard.mode === "create" ? "Name this persona" : "Name your first persona"}
         >
           <FirstPersonaCard
+            key={`${personaNameCard.mode}:${personaNameCard.workspaceId}:${personaNameCard.personaId}`}
             inDialog
             mode={personaNameCard.mode}
             instance={activeInstance}
             workspaceId={personaNameCard.workspaceId}
             personaId={personaNameCard.personaId}
+            initialName={personaNameCard.initialName}
             mark={personaNameCard.mark}
             onNamed={onPersonaNamed}
             onSkip={personaNameCard.onSkip}

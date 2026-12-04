@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Check, ChevronsUpDown, Cloud, Globe, LayoutGrid, Lock, Plus, Settings2, Share2, WifiOff } from "lucide-react";
+import { Check, ChevronsUpDown, Cloud, Globe, LayoutGrid, Plus, Settings2, Share2, WifiOff } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge, WsBadgeKind } from "../wsTree";
 import { Popover } from "./ui/Popover";
@@ -12,14 +12,16 @@ const badgeClass = (kind: WsBadgeKind): string => {
   return `${base} text-ink-dim`;
 };
 
-export const SyncBadge: React.FC<{ badge: WsBadge }> = ({ badge }) => (
-  <span className={badgeClass(badge.kind)} title={badge.tooltip} aria-label={badge.tooltip}>
-    {badge.kind === "local" && <Lock className="w-2.5 h-2.5" />}
-    {badge.kind === "synced" && <><Cloud className="w-2.5 h-2.5" />{badge.count > 0 && <span className="font-mono">{badge.count}</span>}</>}
-    {badge.kind === "hub" && <Globe className="w-2.5 h-2.5" />}
-    {badge.kind === "offline" && <WifiOff className="w-2.5 h-2.5" />}
-  </span>
-);
+export const SyncBadge: React.FC<{ badge: WsBadge }> = ({ badge }) => {
+  if (badge.kind === "local") return null;
+  return (
+    <span className={badgeClass(badge.kind)} title={badge.tooltip} aria-label={badge.tooltip}>
+      {badge.kind === "synced" && <><Cloud className="w-2.5 h-2.5" />{badge.count > 0 && <span className="font-mono">{badge.count}</span>}</>}
+      {badge.kind === "hub" && <Globe className="w-2.5 h-2.5" />}
+      {badge.kind === "offline" && <WifiOff className="w-2.5 h-2.5" />}
+    </span>
+  );
+};
 
 interface WorkspaceSwitcherFooterProps {
   workspaces: WorkspaceRow[];
@@ -51,6 +53,7 @@ export function WorkspaceSwitcherFooter({
   const fullChrome = workspaces.length > 1 || Boolean(activeWs && activeWs.id !== "default");
   const wsLabel = activeWs?.label || activeWs?.id || "workspace";
   const initial = (wsLabel.trim()[0] || "?").toUpperCase();
+  const activeBadge = activeWs ? badgeOf(activeWs) : null;
 
   const menu = (
     <>
@@ -59,6 +62,7 @@ export function WorkspaceSwitcherFooter({
         {workspaces.map((w) => {
           const label = w.label || w.id;
           const active = activeWs?.id === w.id;
+          const badge = badgeOf(w);
           return (
             <button
               key={w.id}
@@ -75,7 +79,7 @@ export function WorkspaceSwitcherFooter({
                 {(label.trim()[0] || "?").toUpperCase()}
               </span>
               <span className="min-w-0 flex-1 truncate">{label}</span>
-              <SyncBadge badge={badgeOf(w)} />
+              {badge.kind !== "local" && <SyncBadge badge={badge} />}
             </button>
           );
         })}
@@ -203,7 +207,7 @@ export function WorkspaceSwitcherFooter({
               {initial}
             </span>
             <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-primary">{wsLabel}</span>
-            {activeWs && <SyncBadge badge={badgeOf(activeWs)} />}
+            {activeBadge && activeBadge.kind !== "local" && <SyncBadge badge={activeBadge} />}
             <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
           </button>
         }

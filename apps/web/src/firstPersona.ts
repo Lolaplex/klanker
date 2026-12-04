@@ -28,7 +28,7 @@ export const FIRST_PERSONA_ID = "default";
 export const RESERVED_PERSONA_LABEL = "default";
 
 /** Stand-in while the first persona has no user-given name. */
-export const UNNAMED_PERSONA_LABEL = "Persona";
+export const UNNAMED_PERSONA_LABEL = "Klanker #1";
 
 export const PERSONA_NAME_MAX = 40;
 export const PERSONA_GOAL_MAX = 200;
@@ -129,6 +129,21 @@ export function personaVisibleLabel(
   return UNNAMED_PERSONA_LABEL;
 }
 
+export function nextDefaultPersonaLabel(
+  existing: readonly { id: string; name?: string }[] | null | undefined
+): string {
+  let n = (existing?.length ?? 0) + 1;
+  const taken = new Set<string>();
+  for (const row of existing || []) {
+    const visible = personaVisibleLabel(row).trim().toLowerCase();
+    if (visible) taken.add(visible);
+    const named = (row.name || "").trim().toLowerCase();
+    if (named) taken.add(named);
+  }
+  while (taken.has(`klanker #${n}`)) n += 1;
+  return `Klanker #${n}`;
+}
+
 export type NameRejection = "empty" | "reserved";
 
 export function nameRejection(raw: string): NameRejection | null {
@@ -178,6 +193,7 @@ export function applyPersonaName<T extends { id: string; name?: string }>(
 export interface PersonaNameTarget {
   workspaceId: string;
   personaId: string;
+  suggestedName?: string;
 }
 
 export type PersonaCreatePlan =
@@ -265,11 +281,12 @@ export function readPendingPersonaName(
   try {
     const raw = store.getItem(pendingPersonaNameKey(ws));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { personaId?: unknown };
+    const parsed = JSON.parse(raw) as { personaId?: unknown; suggestedName?: unknown };
     const personaId = typeof parsed.personaId === "string" ? parsed.personaId.trim() : "";
     if (!personaId) return null;
     if (isPersonaNameSkipped(ws, personaId, store)) return null;
-    return { workspaceId: ws, personaId };
+    const suggestedName = typeof parsed.suggestedName === "string" ? parsed.suggestedName.trim() : "";
+    return { workspaceId: ws, personaId, ...(suggestedName ? { suggestedName } : {}) };
   } catch {
     return null;
   }
@@ -284,7 +301,11 @@ export function writePendingPersonaName(
   const personaId = target.personaId.trim();
   if (!ws || !personaId) return;
   try {
-    store.setItem(pendingPersonaNameKey(ws), JSON.stringify({ personaId }));
+    const suggestedName = (target.suggestedName || "").trim();
+    store.setItem(pendingPersonaNameKey(ws), JSON.stringify({
+      personaId,
+      ...(suggestedName ? { suggestedName } : {}),
+    }));
   } catch {
     /* The open card still lives in component state. */
   }
