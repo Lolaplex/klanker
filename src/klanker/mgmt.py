@@ -581,13 +581,17 @@ def ws_invite_proxy(ws_id: str, ttl_sec: int = 60) -> dict | None:
     try:
         from .wshare import _post_ws_announce
 
-        _post_ws_announce(row, own, token, {
+        payload = {
             "ws": ws_id,
             "label": str(getattr(ws, "label", "") or ""),
             "owner": own,
             "sync_hosts": sorted(members),
             "seq": int(time.time() * 1000),
-        })
+        }
+        origin = str(getattr(ws, "origin_host_id", "") or "")
+        if origin:
+            payload["origin_host_id"] = origin
+        _post_ws_announce(row, own, token, payload)
     except Exception as exc:  # noqa: BLE001
         try:
             from .wshare import _restore_preinvite_owner

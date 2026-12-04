@@ -8,6 +8,7 @@ import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type
 import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { DevicesPanel, type DevicesPanelProps } from "./DevicesPanel";
+import { ArchivePanel } from "./ArchivePanel";
 import { Dialog } from "./ui/Dialog";
 import { Tabs } from "./ui/Tabs";
 import { Switch } from "./ui/Switch";
@@ -16,7 +17,10 @@ interface SettingsPanelProps {
   settings: DesktopSettings;
   instance?: KlankerInstance | null;
   workspace?: string;
+  workspaceLabel?: string;
   persona?: string;
+  onWorkspaceRestored?: () => void;
+  onPersonaRestored?: (workspace: string) => void;
   /** Browser read-aloud (speechSynthesis) — lives here, not the topbar
    *  (klanker#160 U05). */
   voiceEnabled?: boolean;
@@ -35,7 +39,7 @@ interface SettingsPanelProps {
   onProvidersChanged?: () => void;
 }
 
-export type SettingsTab = "providers" | "host" | "devices" | "notifications";
+export type SettingsTab = "providers" | "host" | "devices" | "archive" | "notifications";
 
 type Tab = SettingsTab;
 
@@ -43,6 +47,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "providers", label: "Providers & Agents" },
   { id: "host", label: "Host & Desktop" },
   { id: "devices", label: "Devices" },
+  { id: "archive", label: "Archive" },
   { id: "notifications", label: "Notifications" },
 ];
 
@@ -54,7 +59,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   settings,
   instance,
   workspace,
+  workspaceLabel,
   persona,
+  onWorkspaceRestored,
+  onPersonaRestored,
   voiceEnabled,
   onToggleVoice,
   devices,
@@ -443,6 +451,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         {tab === "devices" && (
           devices ? (
             <DevicesPanel {...devices} />
+          ) : (
+            <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
+          )
+        )}
+
+        {tab === "archive" && (
+          instance ? (
+            <ArchivePanel
+              instance={instance}
+              workspace={workspace || "default"}
+              workspaceLabel={workspaceLabel}
+              onWorkspaceRestored={onWorkspaceRestored}
+              onPersonaRestored={onPersonaRestored}
+            />
           ) : (
             <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
           )

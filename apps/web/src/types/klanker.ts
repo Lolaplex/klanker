@@ -208,6 +208,7 @@ export interface PendingApproval {
 export interface WorkspaceRow {
   id: string;
   label?: string;
+  origin_host_id?: string;
   workdir?: string;
   workdir_lock?: boolean;
   browser_profile?: string;
@@ -220,6 +221,22 @@ export interface WorkspaceRow {
   default_persona?: string;
   repos?: WsRepoPatch[];
   execution?: Record<string, unknown>;
+}
+
+export interface ArchivedWorkspaceRow {
+  archive_id: string;
+  id: string;
+  label: string;
+  origin_host_id?: string;
+  archived_at: string;
+}
+
+export interface ArchivedPersonaRow {
+  archive_id: string;
+  id: string;
+  name: string;
+  role?: string;
+  archived_at: string;
 }
 
 /** repos[] wire row: {slug, url, checkout_mode} — `path` is refused

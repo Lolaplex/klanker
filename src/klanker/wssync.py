@@ -117,6 +117,36 @@ def _norm_policy(ws) -> str:
                or "local").strip().lower()
 
 
+def _origin_host_id(ws) -> str:
+    return str(getattr(ws, "origin_host_id", "") or "")
+
+
+def _payload_with_origin(payload: dict, ws) -> dict:
+    origin = _origin_host_id(ws)
+    if origin:
+        payload["origin_host_id"] = origin
+    return payload
+
+
+def _create_workspace(host, ws_id: str, label: str, origin: str):
+    try:
+        if origin:
+            return host.create(ws_id, label=label, origin_host_id=origin)
+        return host.create(ws_id, label=label)
+    except TypeError:
+        return host.create(ws_id, label=label)
+
+
+def _stamp_origin(host, ws_id: str, ws, origin: str):
+    """Best-effort provenance backfill; an existing stamp is immutable."""
+    if not origin or _origin_host_id(ws):
+        return ws
+    try:
+        return host.update_workspace(ws_id, origin_host_id=origin)
+    except (TypeError, ValueError):
+        return ws
+
+
 def _has_files(root: Path) -> bool:
     """Any regular file under root; read failures fail closed as data."""
     try:
@@ -1347,9 +1377,10 @@ class SyncRuntime:
 
         sender = str(getattr(client, "hub_id", "") or "hub")
         host = Host.from_env()
+        origin = str(payload.get("origin_host_id") or "").strip()
         if not host.workspace_exists(ws_id):
-            ws = host.create(
-                ws_id, label=str(payload.get("label") or ws_id))
+            ws = _create_workspace(
+                host, ws_id, str(payload.get("label") or ws_id), origin)
             log.info("ws %s: provisioned from share announce", ws_id)
         else:
             ws = host.workspace(ws_id)
@@ -1374,6 +1405,7 @@ class SyncRuntime:
                      "owner": owner},
                     workspace=ws_id)
                 return False
+        ws = _stamp_origin(host, ws_id, ws, origin)
         members = list(payload.get("sync_hosts") or [])
         try:
             ws = host.update_workspace(
@@ -1562,22 +1594,26 @@ class SyncRuntime:
         if device_id not in hosts:
             return False
         key = (device_id, ws_id)
-        label, owner = "", ""
+        label, owner, origin = "", "", ""
         try:
             ws = self._ws_live(ws_id)
             if ws is not None:
                 label = str(getattr(ws, "label", "") or "")
                 owner = str((getattr(ws, "execution", None) or {})
                             .get("owner") or "")
+                origin = _origin_host_id(ws)
         except Exception:  # noqa: BLE001
             pass
         fp = (hosts, label)
         if _fp_parts(self._announce_sent.get(key)) == fp:
             return False
-        rc = hub.publish(device_id, "ws:announce", {
+        payload = {
             "ws": ws_id, "label": label, "owner": owner,
             "sync_hosts": sorted(hosts),
-            "seq": self._next_policy_seq(ws_id)})
+            "seq": self._next_policy_seq(ws_id)}
+        if origin:
+            payload["origin_host_id"] = origin
+        rc = hub.publish(device_id, "ws:announce", payload)
         if rc is not None and rc < 0:
             return False  # offline: stays unmarked, connect handler retries
         self._announce_sent[key] = fp
@@ -1604,6 +1640,7 @@ class SyncRuntime:
         from agents_workspace import Host
 
         host = Host.from_env()
+        origin = str(payload.get("origin_host_id") or "").strip()
         exists = host.workspace_exists(ws_id)
         if exists:
             ws = host.workspace(ws_id)
@@ -1630,8 +1667,8 @@ class SyncRuntime:
                     ws_id, device_id)
                 return
         else:
-            ws = host.create(
-                ws_id, label=str(payload.get("label") or ws_id))
+            ws = _create_workspace(
+                host, ws_id, str(payload.get("label") or ws_id), origin)
             try:
                 host.update_workspace(
                     ws_id, sync_policy="synced",
@@ -1639,6 +1676,7 @@ class SyncRuntime:
             except (TypeError, ValueError):
                 pass  # older agents-workspace: owner unenforceable
             owner = device_id
+        ws = _stamp_origin(host, ws_id, ws, origin)
         with self._lock:
             entry = self._ws_lookup.get(ws_id)
             old_members = set((entry or {}).get("hosts") or ())
@@ -1926,13 +1964,17 @@ class SyncRuntime:
                         # send first, mark after — marking before a failed
                         # send silently eats the member-set update
                         # (klanker#155)
-                        client.send("ws:announce", {
+                        payload = {
                             "ws": ws_id,
                             "label": str(entry.get("label") or ""),
                             "owner": str(getattr(client, "device_id", "")
                                          or ""),
                             "sync_hosts": sorted(hosts),
-                            "seq": self._next_policy_seq(ws_id)})
+                            "seq": self._next_policy_seq(ws_id)}
+                        origin = str(entry.get("origin_host_id") or "")
+                        if origin:
+                            payload["origin_host_id"] = origin
+                        client.send("ws:announce", payload)
                     except Exception as exc:  # noqa: BLE001
                         log.warning(
                             "ws %s: announce send failed: %s", ws_id, exc)
@@ -2003,6 +2045,9 @@ class SyncRuntime:
                        "owner": str(self._ws_owner(ws_id) or ""),
                        "sync_hosts": sorted(new),
                        "seq": self._next_policy_seq(ws_id)}
+            live = self._ws_live(ws_id)
+            if live is not None:
+                _payload_with_origin(payload, live)
             for dev in sorted(new):
                 self._announce_sent.pop((dev, ws_id), None)
                 rc = hub.publish(dev, "ws:announce", payload)
@@ -2179,6 +2224,7 @@ def sync_workspaces() -> dict:
             "dir": ws.dir,
             "hosts": frozenset(str(h) for h in hosts),
             "label": str(getattr(ws, "label", "") or ""),
+            "origin_host_id": _origin_host_id(ws),
         }
     return out
 

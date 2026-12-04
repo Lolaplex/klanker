@@ -4,6 +4,7 @@ import type { KlankerInstance, WorkspaceRow } from "../types/klanker";
 import { api, caps } from "../services/api";
 import { swrKey, useSWR, writeSWR } from "../services/swrCache";
 import { buildPolicyPatch, deviceRoleBadge, isHubRow, mergeDeviceRows, normalizeSyncPolicy, shortId, type RepoEditRow } from "../wsShare";
+import { friendlyHostName } from "../hostPicker";
 import { Select } from "./ui/Select";
 import { WsInviteCard } from "./WsInviteCard";
 import { WsSkillsRoutinesTab, WsMemoryTab, WsJobsTracesTab } from "./WsManageTabs";
@@ -100,8 +101,14 @@ export const WorkspaceModal: React.FC<Props> = ({
     () => api.fetchHubDevices(),
     { ttlMs: 15_000, persist: "session", enabled: showSharing }
   );
+  const hostInfoSwr = useSWR(
+    swrKey("local", "host-info"),
+    () => api.fetchHostInfo(),
+    { ttlMs: 30_000, persist: "session" }
+  );
   const wsHosts = hostsSwr.data ?? null;
   const hubDevices = hubDevicesSwr.data ?? [];
+  const hostInfo = hostInfoSwr.data ?? null;
   const hostsNote = hostsSwr.error || hubDevicesSwr.error || null;
 
   // Auto-recall is scoped to THIS workspace (moved out of global Settings,
@@ -173,6 +180,16 @@ export const WorkspaceModal: React.FC<Props> = ({
   }, [workspace.id, showSharing, hostsSwr.data]);
 
   const deviceRows = useMemo(() => mergeDeviceRows(wsHosts, hubDevices), [wsHosts, hubDevices]);
+  const originHostId = (workspace.origin_host_id || "").trim();
+  const originLabel = useMemo(() => {
+    if (!originHostId) return "";
+    if (hostInfo?.host_id === originHostId && hostInfo.host_label) return hostInfo.host_label;
+    const wsRow = wsHosts?.hosts?.find((row) => row.host_id === originHostId || row.device_id === originHostId);
+    if (wsRow?.label) return wsRow.label;
+    const deviceRow = hubDevices.find((row) => row.host_id === originHostId || row.id === originHostId);
+    if (deviceRow?.label) return deviceRow.label;
+    return friendlyHostName(originHostId);
+  }, [originHostId, hostInfo, wsHosts, hubDevices]);
   const owner = wsHosts?.owner || "";
   /** The hub is infrastructure, not a peer — peer rows are the toggleable
    *  member devices besides the hub and this device itself. */
@@ -331,6 +348,10 @@ export const WorkspaceModal: React.FC<Props> = ({
                   Advanced: Raw Data Inspector
                 </button>
               )}
+              <div className="mt-auto pt-3 text-[10px] text-ink-dim font-mono space-y-0.5" aria-label="Workspace provenance">
+                <div>workspace id: {workspace.id}</div>
+                {originHostId && originLabel && <div>created on: {originLabel}</div>}
+              </div>
             </>
           )}
 

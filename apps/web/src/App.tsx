@@ -1960,7 +1960,8 @@ export function App() {
           focusSession={sessionFocus}
           onDeleteWorkspace={async (ws) => {
             const inst0 = activeInstance;
-            if (!inst0 || !(await dialogs.confirm(`Archive workspace "${ws}"? (restorable from trash)`, { danger: true }))) return;
+            const wsLabel = tree.workspaces.find((row) => row.id === ws)?.label || ws;
+            if (!inst0 || !(await dialogs.confirm(`Archive workspace "${wsLabel}"? You can restore or permanently delete it in Settings → Archive.`, { danger: true }))) return;
             void api
               .deleteWorkspace(inst0, ws)
               .then(() => api.listWorkspaces(inst0))
@@ -1979,7 +1980,9 @@ export function App() {
           onEditPersona={(ws, persona) => setPersonaEditor({ ws, persona })}
           onDeletePersona={async (ws, persona) => {
             const inst0 = activeInstance;
-            if (!inst0 || !(await dialogs.confirm(`Archive Klanker "${persona}"?`, { danger: true }))) return;
+            const personaRow = tree.personasOf(ws)?.find((row) => row.id === persona);
+            const personaLabel = personaVisibleLabel(personaRow, persona);
+            if (!inst0 || !(await dialogs.confirm(`Archive Klanker "${personaLabel}"? You can restore or permanently delete it in Settings → Archive.`, { danger: true }))) return;
             void api
               .deletePersona(inst0, ws, persona)
               .then(() => api.listPersonas(inst0, ws))
@@ -1997,7 +2000,7 @@ export function App() {
           )}
           onNewWorkspace={async () => {
             if (!activeInstance) return;
-            const id = await dialogs.prompt("new workspace id");
+            const id = await dialogs.prompt("New workspace name");
             if (!id?.trim()) return;
             void api
               .createWorkspace(activeInstance, id.trim())
@@ -2162,7 +2165,7 @@ export function App() {
                           setOpenChatInput(text);
                           window.dispatchEvent(new Event("klanker:focus-composer"));
                         }}
-                        onNewWorkspace={() => tree.workspaces.length === 0 && void dialogs.prompt("new workspace id").then((id) => {
+                        onNewWorkspace={() => tree.workspaces.length === 0 && void dialogs.prompt("New workspace name").then((id) => {
                           if (id?.trim() && activeInstance) {
                             void api.createWorkspace(activeInstance, id.trim()).then((wsId) => {
                               setSelWs(wsId);
@@ -2242,7 +2245,10 @@ export function App() {
           settings={settings}
           instance={activeInstance}
           workspace={selWs}
+          workspaceLabel={tree.workspaces.find((w) => w.id === selWs)?.label || undefined}
           persona={selPersona}
+          onWorkspaceRestored={() => tree.refreshWorkspaces()}
+          onPersonaRestored={(ws) => tree.refreshPersonas(ws, { force: true })}
           voiceEnabled={voiceEnabled}
           onToggleVoice={voiceSupported ? toggleVoice : undefined}
           initialTab={settingsInitialTab}

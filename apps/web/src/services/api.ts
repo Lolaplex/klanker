@@ -1,6 +1,9 @@
 import { noteServerFace, parseLook, parsePicture, type BlockLook, type PersonaPicture } from "../activity/appearance.ts";
+import type { PersonaRow } from "../components/KlankerList";
 import type { StartAnswers, StartRecord } from "../onboarding.ts";
 import type {
+  ArchivedPersonaRow,
+  ArchivedWorkspaceRow,
   DesktopBootstrap,
   DesktopSettings,
   DiscoveredPeer,
@@ -951,9 +954,9 @@ export const api = {
     return { provider: r.provider || "", model: r.model || "" };
   },
 
-  async createWorkspace(inst: KlankerInstance, id: string): Promise<string> {
-    const r = await jsonReq<{ workspace?: { id?: string } }>(inst, "/v1/workspaces", { id });
-    return r.workspace?.id || id;
+  async createWorkspace(inst: KlankerInstance, label: string): Promise<string> {
+    const r = await jsonReq<{ workspace?: { id?: string } }>(inst, "/v1/workspaces", { label });
+    return r.workspace?.id || label;
   },
 
   async deleteWorkspace(inst: KlankerInstance, id: string, hard = false): Promise<void> {
@@ -972,6 +975,74 @@ export const api = {
     await req(
       inst,
       `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}${hard ? "?hard=1" : ""}`,
+      { method: "DELETE", headers: headers(inst) }
+    );
+  },
+
+  async listArchivedWorkspaces(inst: KlankerInstance): Promise<ArchivedWorkspaceRow[]> {
+    const r = await req<{ workspaces?: WireRow[] }>(inst, "/v1/workspaces/archived", { headers: headers(inst) });
+    return (r.workspaces || []).map((row) => ({
+      archive_id: wstr(row.archive_id) || "",
+      id: wstr(row.id) || "",
+      label: wstr(row.label) || wstr(row.id) || "",
+      origin_host_id: wstr(row.origin_host_id),
+      archived_at: wstr(row.archived_at) || "",
+    }));
+  },
+
+  async restoreArchivedWorkspace(inst: KlankerInstance, archiveId: string): Promise<WorkspaceRow | null> {
+    const r = await jsonReq<{ workspace?: WireRow }>(
+      inst,
+      `/v1/workspaces/archived/${encodeURIComponent(archiveId)}/restore`,
+      {}
+    );
+    return r.workspace ? mapWorkspaceRow(r.workspace) : null;
+  },
+
+  async purgeArchivedWorkspace(inst: KlankerInstance, archiveId: string): Promise<void> {
+    await req(
+      inst,
+      `/v1/workspaces/archived/${encodeURIComponent(archiveId)}`,
+      { method: "DELETE", headers: headers(inst) }
+    );
+  },
+
+  async listArchivedPersonas(inst: KlankerInstance, workspace: string): Promise<ArchivedPersonaRow[]> {
+    const r = await req<{ personas?: WireRow[] }>(
+      inst,
+      `/v1/workspaces/${encodeURIComponent(workspace)}/personas/archived`,
+      { headers: headers(inst) }
+    );
+    return (r.personas || []).map((row) => ({
+      archive_id: wstr(row.archive_id) || "",
+      id: wstr(row.id) || "",
+      name: wstr(row.name) || wstr(row.id) || "",
+      role: wstr(row.role),
+      archived_at: wstr(row.archived_at) || "",
+    }));
+  },
+
+  async restoreArchivedPersona(inst: KlankerInstance, workspace: string, archiveId: string): Promise<PersonaRow | null> {
+    const r = await jsonReq<{ persona?: WireRow }>(
+      inst,
+      `/v1/workspaces/${encodeURIComponent(workspace)}/personas/archived/${encodeURIComponent(archiveId)}/restore`,
+      {}
+    );
+    const row = r.persona;
+    if (!row) return null;
+    return {
+      id: wstr(row.id) || "",
+      name: wstr(row.name) || wstr(row.id),
+      role: wstr(row.role),
+      appearance: parseLook(row.appearance) ?? undefined,
+      avatar: parsePicture(row.avatar) ?? undefined,
+    };
+  },
+
+  async purgeArchivedPersona(inst: KlankerInstance, workspace: string, archiveId: string): Promise<void> {
+    await req(
+      inst,
+      `/v1/workspaces/${encodeURIComponent(workspace)}/personas/archived/${encodeURIComponent(archiveId)}`,
       { method: "DELETE", headers: headers(inst) }
     );
   },
@@ -2393,6 +2464,7 @@ function mapWorkspaceRow(w: WireRow | string, fallbackId = ""): WorkspaceRow {
   const row: WorkspaceRow = {
     id,
     label: wstr(o.label) || wstr(o.name) || wstr(o.id) || id,
+    origin_host_id: wstr(o.origin_host_id),
     workdir: wstr(o.workdir),
     workdir_lock: wbool(o.workdir_lock),
     browser_profile: wstr(o.browser_profile),
