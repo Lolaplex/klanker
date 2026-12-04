@@ -193,7 +193,8 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
         assert.ok(aside.querySelector(`[title="${title}"]`), `${title} icon action missing`);
       }
       assert.equal(aside.querySelector('[title="Settings"]'), null, "bottom rail Settings duplicate remains");
-      assert.ok(aside.querySelector('[aria-label="Workspace Alpha"]'), "workspace monogram missing");
+      assert.ok(aside.querySelector('[aria-label="Persona Nova"]'), "persona avatar missing from collapsed rail");
+      assert.ok(aside.querySelector('[aria-label="Switch workspace"]'), "collapsed workspace switcher missing");
       assert.ok(aside.querySelector(".sidebar-reveal-choreo"), "continuous reveal choreography missing");
     } finally {
       r.unmount();

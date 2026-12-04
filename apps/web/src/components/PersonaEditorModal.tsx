@@ -32,6 +32,7 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
   const [notes, setNotes] = useState("");
   const [acceptsMessages, setAcceptsMessages] = useState(true);
   const [allowPeers, setAllowPeers] = useState(true);
+  const [savedAllowList, setSavedAllowList] = useState<string[] | null>(null);
   const face = useSyncExternalStore(
     subscribeLooks,
     () => currentFace(workspace, persona),
@@ -53,7 +54,16 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
           setSystemAppend(row.system_append || "");
           setNotes(row.notes || "");
           if (row.accepts_messages !== undefined) setAcceptsMessages(row.accepts_messages);
-          if (row.allow_peers !== undefined) setAllowPeers(row.allow_peers);
+          if (Array.isArray(row.allow_peers)) {
+            setSavedAllowList(row.allow_peers.length ? row.allow_peers : null);
+            setAllowPeers(row.allow_peers.length > 0);
+          } else if (row.allow_peers === false) {
+            setSavedAllowList(null);
+            setAllowPeers(false);
+          } else {
+            setSavedAllowList(null);
+            setAllowPeers(true);
+          }
           if (row.appearance) noteServerFace(workspace, persona, row.appearance, row.avatar);
         }
         setLoaded(true);
@@ -72,7 +82,7 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
         system_append: systemAppend.trim(),
         notes: notes.trim(),
         accepts_messages: acceptsMessages,
-        allow_peers: allowPeers,
+        allow_peers: allowPeers ? (savedAllowList?.length ? savedAllowList : null) : [],
         ...(face ? { appearance: face.appearance, avatar: face.avatar } : {}),
       });
       onSaved();
@@ -137,6 +147,9 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
               allow peer handoffs
             </label>
           </div>
+          {allowPeers && savedAllowList?.length ? (
+            <p className="-mt-1 text-[10px] text-ink-dim">allowlist preserved: {savedAllowList.join(", ")}</p>
+          ) : null}
           <label className="flex flex-col gap-1">
             <span className={labelClass}>notes</span>
             <textarea

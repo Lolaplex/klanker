@@ -134,7 +134,25 @@ export function WsInboxTab({
     }
   };
 
-  const rows = useMemo(() => feed?.recent || [], [feed]);
+  const rows = useMemo(() => {
+    const feedRows = feed?.recent || [];
+    const represented = new Set(feedRows.map((row) => row.task).filter(Boolean));
+    const createOnly = Object.values(tasks)
+      .filter((task) => task.id && !represented.has(task.id))
+      .map((task) => ({
+        at: task.updated_at || task.created_at || "",
+        task: task.id,
+        title: task.title,
+        status: task.status || "open",
+        from: task.owner || "",
+        to: task.owner || "",
+      }));
+    const ts = (value?: string) => {
+      const parsed = value ? Date.parse(value) : 0;
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    return [...feedRows, ...createOnly].sort((a, b) => ts(b.at) - ts(a.at));
+  }, [feed, tasks]);
   const totalOpen = useMemo(
     () => Object.values(feed?.personas || {}).reduce((n, c) => n + (c.open ?? 0), 0),
     [feed]

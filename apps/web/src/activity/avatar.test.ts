@@ -99,6 +99,15 @@ describe("block avatar", () => {
     assert.ok(html.includes('data-overlay="sleep"'));
   });
 
+  it("allowSleep=false keeps idle awake without suppressing live states", () => {
+    const idle = markup("idle", LOOK, { quiet: true, allowSleep: false });
+    assert.ok(idle.includes('data-mood="idle"'));
+    assert.equal(idle.includes('data-overlay="sleep"'), false);
+    const thinking = markup("thinking", LOOK, { quiet: true, allowSleep: false });
+    assert.ok(thinking.includes('data-mood="thinking"'));
+    assert.ok(thinking.includes('data-overlay="dots"'));
+  });
+
   it("draws base, then eyes, then a mark that leaves the box", () => {
     const plates = [
       { draw: "blocks", base: "polygon", manifest: blocksManifest(LOOK) },
