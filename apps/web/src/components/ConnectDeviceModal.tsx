@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Radar, RefreshCw } from "lucide-react";
 import type { DiscoveredPeer, KlankerInstance, PairCreateResult } from "../types/klanker";
-import { api } from "../services/api";
+import { api, caps, localRelayBaseUrl } from "../services/api";
 import { encodeQrMatrix, qrSvgPath } from "../qr";
 import { guessScheme, isLoopbackOrigin, normCode, pairLinkView, parseBareCode, parsePairInput } from "../pairLink";
 import { Dialog } from "./ui/Dialog";
@@ -418,8 +418,15 @@ const ConnectToDeviceForm: React.FC<{ onClose: () => void; onConnected?: () => v
   );
 };
 
+function effectiveOrigin(instance: KlankerInstance): string {
+  const explicit = instance.endpoint?.base_url || instance.base_url || "";
+  if (explicit) return explicit;
+  if (caps.spawn) return localRelayBaseUrl();
+  return typeof window !== "undefined" ? window.location.origin : "";
+}
+
 const AddDevicePanel: React.FC<{ instance: KlankerInstance; onSwitchToConnect: () => void }> = ({ instance, onSwitchToConnect }) => {
-  const baseUrl = instance.endpoint?.base_url || instance.base_url || "";
+  const baseUrl = effectiveOrigin(instance);
   const [mode, setMode] = useState<PairMode>(() => (isLoopbackOrigin(baseUrl) ? "remote" : "web"));
   const [pair, setPair] = useState<PairCreateResult | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -482,7 +489,7 @@ const AddDevicePanel: React.FC<{ instance: KlankerInstance; onSwitchToConnect: (
   );
 
   return (
-    <>
+    <div className="flex flex-col gap-3">
       <div className="grid grid-cols-2 gap-1 p-1 bg-elevated border border-strong rounded-md">
         {modeBtn("web", "Phone / Browser")}
         {modeBtn("remote", "Desktop / Host")}
@@ -507,12 +514,12 @@ const AddDevicePanel: React.FC<{ instance: KlankerInstance; onSwitchToConnect: (
         type="button"
         disabled={busy}
         onClick={() => void mint(mode)}
-        className="inline-flex items-center justify-center gap-1.5 py-2 border border-strong rounded-md bg-elevated hover:bg-hover text-ink-primary disabled:opacity-50"
+        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 border border-strong rounded-md bg-elevated hover:bg-hover text-ink-primary disabled:opacity-50"
       >
         <RefreshCw className="w-3.5 h-3.5" />
         new single-use code
       </button>
-    </>
+    </div>
   );
 };
 
@@ -525,7 +532,7 @@ export const ConnectDeviceModal: React.FC<ConnectDeviceModalProps> = ({
   onClose,
   onConnected,
 }) => {
-  const baseUrl = instance.endpoint?.base_url || instance.base_url || "";
+  const baseUrl = effectiveOrigin(instance);
   const [mode, setMode] = useState<ConnectDeviceMode>(() => initialMode ?? (isLoopbackOrigin(baseUrl) ? "connect" : "add"));
   if (!isOpen) return null;
 
