@@ -7,7 +7,7 @@ import React from "react";
  * cube as the base shape). Pass that component into the card's `mark`
  * slot. This placeholder holds the slot until then. It has no state.
  */
-export const PersonaOrb: React.FC<{ label?: string }> = ({ label = "Persona mark" }) => {
+export const PersonaOrb: React.FC<{ label?: string }> = ({ label = "Klanker mark" }) => {
   return (
     <div
       data-avatar-slot="orb"

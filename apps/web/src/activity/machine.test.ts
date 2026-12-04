@@ -211,9 +211,14 @@ describe("link and labels", () => {
   it("gives every state one short sentence", () => {
     for (const state of ACTIVITY_STATES) {
       const label = activityLabel(state as ActivityState);
-      assert.match(label, /^The .+[.]$/);
+      if (state === "incompatible") {
+        assert.match(label, /^The relay .+[.]$/);
+        assert.equal(label.toLowerCase().includes("klanker"), false);
+      } else {
+        assert.match(label, /^Klanker .+[.]$/);
+        assert.equal(label.toLowerCase().includes("klanker"), true);
+      }
       assert.ok(label.length < 48, label);
-      assert.equal(label.toLowerCase().includes("klanker"), false);
     }
   });
 });

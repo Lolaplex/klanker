@@ -193,7 +193,7 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
         assert.ok(aside.querySelector(`[title="${title}"]`), `${title} icon action missing`);
       }
       assert.equal(aside.querySelector('[title="Settings"]'), null, "bottom rail Settings duplicate remains");
-      assert.ok(aside.querySelector('[aria-label="Persona Nova"]'), "persona avatar missing from collapsed rail");
+      assert.ok(aside.querySelector('[aria-label="Klanker Nova"]'), "persona avatar missing from collapsed rail");
       assert.ok(aside.querySelector('[aria-label="Switch workspace"]'), "collapsed workspace switcher missing");
       assert.ok(aside.querySelector(".sidebar-reveal-choreo"), "continuous reveal choreography missing");
     } finally {
@@ -208,8 +208,8 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
       assert.ok(expanded, "expanded sidebar missing");
       assert.equal(expanded.querySelector('button[aria-label="Workspace settings"]'), null, "inline workspace settings button remains");
       assert.equal(expanded.querySelector('button[aria-label="Archive workspace"]'), null, "inline workspace archive button remains");
-      assert.equal(expanded.querySelector('button[title^="Edit persona"]'), null, "inline persona hover edit button remains");
-      assert.equal(expanded.querySelector('button[title="Archive persona"]'), null, "inline persona hover archive button remains");
+      assert.equal(expanded.querySelector('button[title^="Edit Klanker"]'), null, "inline persona hover edit button remains");
+      assert.equal(expanded.querySelector('button[title="Archive Klanker"]'), null, "inline persona hover archive button remains");
       assert.equal(expanded.querySelector('button[title="Rename chat"]'), null, "inline session hover rename button remains");
       assert.equal(expanded.querySelector('button[title="Fork chat"]'), null, "inline session hover fork button remains");
       assert.equal(expanded.querySelector('button[title="Delete session"]'), null, "inline session hover delete button remains");
@@ -218,7 +218,7 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
         contextClick(buttonWithText(expanded, "Alpha"));
       });
       let menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      for (const label of ["New chat", "New persona", "Workspace settings", "Share / Invite", "Archive workspace"]) {
+      for (const label of ["New chat", "New Klanker", "Workspace settings", "Share / Invite", "Archive workspace"]) {
         assert.ok((menu.textContent || "").includes(label), `workspace menu missing ${label}`);
       }
       await act(async () => key("Escape"));
@@ -227,7 +227,7 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
         contextClick(buttonWithText(expanded, "Nova"));
       });
       menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      for (const label of ["New chat", "Edit persona", "Archive persona"]) {
+      for (const label of ["New chat", "Edit Klanker", "Archive Klanker"]) {
         assert.ok((menu.textContent || "").includes(label), `persona menu missing ${label}`);
       }
       await act(async () => key("Escape"));

@@ -36,7 +36,7 @@ export function OnboardingEmpty({
 
       <div className="grid gap-2 rounded-lg border border-subtle bg-surface p-3 sm:grid-cols-3">
         <SetupRow done={hasWorkspace} label="workspace" detail={hasWorkspace ? workspace || "default" : "missing"} />
-        <SetupRow done={hasPersona} label="persona" detail={hasPersona ? persona || "Persona" : "select one"} />
+        <SetupRow done={hasPersona} label="Klanker" detail={hasPersona ? persona || "Klanker" : "select one"} />
         <SetupRow done label="local shell" detail="ready" />
       </div>
 

@@ -310,7 +310,7 @@ describe("W6 loopback pair-link metadata", () => {
   });
 
   it("both pair surfaces implement the explicit-field-or-legacy-fallback gate", () => {
-    for (const file of ["src/components/PairModal.tsx", "src/components/WsInviteCard.tsx"]) {
+    for (const file of ["src/components/ConnectDeviceModal.tsx", "src/components/WsInviteCard.tsx"]) {
       const text = src(file);
       assert.ok(text.includes("loopback_warning === true"), `${file} lost explicit warning handling`);
       assert.ok(text.includes("loopback_warning === undefined"), `${file} lost legacy fallback handling`);

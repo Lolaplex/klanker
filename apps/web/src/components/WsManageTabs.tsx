@@ -331,11 +331,11 @@ export const WsJobsTracesTab: React.FC<{
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
-          <label className="text-[10px] text-ink-muted uppercase tracking-wider block mb-1">Persona</label>
+          <label className="text-[10px] text-ink-muted uppercase tracking-wider block mb-1">Klanker</label>
           <Select
             value={jobPersonaEff}
             onChange={setJobPersona}
-            ariaLabel="job persona"
+            ariaLabel="job Klanker"
             placeholder="(pick)"
             options={[
               ...(!jobPersonaEff ? [{ value: "", label: "(pick)" }] : []),
@@ -349,7 +349,7 @@ export const WsJobsTracesTab: React.FC<{
               value={newPersona}
               onChange={(e) => setNewPersona(e.target.value)}
               placeholder="A short id"
-              aria-label="Persona id"
+              aria-label="Klanker id"
               className={inputClass}
             />
             <button

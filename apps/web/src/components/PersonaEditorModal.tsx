@@ -94,7 +94,7 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
   };
 
   return (
-    <Dialog open onClose={onClose} title={<>persona · {persona}</>}>
+    <Dialog open onClose={onClose} title={<>Klanker · {persona}</>}>
         <div className="p-4 flex flex-col gap-3 overflow-y-auto">
           {!loaded && !note && <p className="text-[10px] text-ink-dim">loading manifest…</p>}
           <label className="flex flex-col gap-1">
@@ -105,7 +105,7 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={persona}
-              aria-label="persona name"
+              aria-label="Klanker name"
             />
           </label>
           <div className="flex flex-col gap-3">
@@ -113,7 +113,7 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
               <div className="shrink-0">
                 <PersonaAvatar state="idle" look={look} size={48} manifest={manifestFor(face, look)} animate={false} />
               </div>
-              <p className="min-w-0 text-[10px] leading-relaxed text-ink-dim">The look stays when you rename this persona.</p>
+              <p className="min-w-0 text-[10px] leading-relaxed text-ink-dim">The look stays when you rename this Klanker.</p>
             </div>
             <PersonaFaceControls instance={instance} workspace={workspace} personaId={persona} disabled={busy || !loaded} />
           </div>
@@ -124,7 +124,7 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
               value={role}
               onChange={(e) => setRole(e.target.value)}
               placeholder="e.g. reviewer, researcher"
-              aria-label="persona role"
+              aria-label="Klanker role"
             />
           </label>
           <label className="flex flex-col gap-1">
@@ -133,8 +133,8 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
               className={`${inputClass} resize-y min-h-28`}
               value={systemAppend}
               onChange={(e) => setSystemAppend(e.target.value)}
-              placeholder="appended to the system prompt for every turn of this persona"
-              aria-label="persona system prompt"
+              placeholder="appended to the system prompt for every turn of this Klanker"
+              aria-label="Klanker system prompt"
             />
           </label>
           <div className="flex gap-4">
@@ -157,7 +157,7 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="operator notes — not part of the prompt"
-              aria-label="persona notes"
+              aria-label="Klanker notes"
             />
           </label>
           {note && <div className="text-red-500 break-words">{note}</div>}

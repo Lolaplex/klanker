@@ -198,7 +198,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
               <QuestionPageView page={page} draft={draft} busy={busy} onDraft={setDraft} onEnter={() => go()} />
             )}
             {step === "setup" && <p>This page checks the host.</p>}
-            {step === "persona" && <p>The persona page opens on this step.</p>}
+            {step === "persona" && <p>The Klanker setup opens on this step.</p>}
           </div>
           <footer className="flex items-center justify-between gap-2 border-t border-subtle px-4 py-3">
             <div>

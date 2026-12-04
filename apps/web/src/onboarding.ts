@@ -21,7 +21,7 @@ export const STEP_LABEL: Record<StartStep, string> = {
   intro: "Start",
   questionnaire: "About you",
   setup: "Setup",
-  persona: "Persona",
+  persona: "Klanker",
 };
 
 /** One question per page. Decision: Fabian, chat, 2026-11-30. */

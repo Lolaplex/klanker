@@ -184,9 +184,9 @@ describe("PersonaEditorModal structure", () => {
         await new Promise((res) => setTimeout(res, 20));
       });
       const html = r.html();
-      assert.ok(html.includes("persona name"), "name field missing");
-      assert.ok(html.includes("persona role"), "role field missing");
-      assert.ok(html.includes("persona system prompt"), "system prompt field missing");
+      assert.ok(html.includes("Klanker name"), "name field missing");
+      assert.ok(html.includes("Klanker role"), "role field missing");
+      assert.ok(html.includes("Klanker system prompt"), "system prompt field missing");
     } finally {
       r.unmount();
     }

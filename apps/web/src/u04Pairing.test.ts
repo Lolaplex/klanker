@@ -53,14 +53,16 @@ const inst: KlankerInstance = {
 } as unknown as KlankerInstance;
 
 // jsdom-less shell: components touch window/localStorage at render time.
-describe("PairModal layer-1 tabs", () => {
+describe("PairModal compatibility wrapper", () => {
   const renderModal = () =>
     renderInDom(React.createElement(PairModal, { instance: inst, onClose: () => {} } as never));
 
-  it("renders exactly two tabs — Phone/Browser and Desktop/Host", async () => {
+  it("opens the unified connect/add surface on the add tab", async () => {
     const r = await renderModal();
     try {
       const html = r.html();
+      assert.ok(html.includes("Connect to a device"), "connect tab missing");
+      assert.ok(html.includes("Add another device"), "add tab missing");
       assert.ok(html.includes("Desktop / Host"), "desktop tab missing");
       assert.ok(html.includes("Phone / Browser"), "browser tab missing");
       assert.ok(!html.includes("share ws"), "share ws tab must be gone — layer 2 lives in workspace settings");
@@ -69,11 +71,12 @@ describe("PairModal layer-1 tabs", () => {
     }
   });
 
-  it("titles itself LINK A DEVICE, not pair · instance", async () => {
+  it("titles itself CONNECT DEVICE, not pair · instance", async () => {
     const r = await renderModal();
     try {
       const html = r.html();
-      assert.ok(html.includes("LINK A DEVICE"), "title missing");
+      assert.ok(html.includes("CONNECT DEVICE"), "title missing");
+      assert.ok(!html.includes("LINK A DEVICE"), "retired standalone title still present");
       assert.ok(!html.includes("pair ·"), "legacy instance-scoped title still present");
     } finally {
       r.unmount();
@@ -164,6 +167,7 @@ describe("NewKlankerModal redeem side", () => {
   it("renders automatic host identity and Nearby Tailscale devices title", async () => {
     const r = await renderInDom(
       React.createElement(NewKlankerModal, {
+        instance: inst,
         isOpen: true,
         onClose: () => {},
         onConnected: () => {},
@@ -184,7 +188,7 @@ describe("NewKlankerModal redeem side", () => {
 });
 
 describe("DevicesPanel action bar", () => {
-  it("always renders Link a device and Join a hub", () => {
+  it("always renders one unified Connect device action", () => {
     const html = renderToStaticMarkup(
       React.createElement(DevicesPanel, {
         instance: inst,
@@ -195,8 +199,9 @@ describe("DevicesPanel action bar", () => {
         onPair: () => {},
       } as never)
     );
-    assert.ok(html.includes("Link a device"), "pair button missing");
-    assert.ok(html.includes("Join a hub"), "connect button missing");
+    assert.ok(html.includes("+ Connect device"), "connect button missing");
+    assert.ok(!html.includes("Link a device"), "split pair button must be retired");
+    assert.ok(!html.includes("Join a hub"), "split join button must be retired");
     assert.ok(!html.includes("hub on LAN"), "duplicate hub checkbox must be gone");
     assert.ok(!html.includes("PROVIDERS"), "read-only providers card must be gone");
   });

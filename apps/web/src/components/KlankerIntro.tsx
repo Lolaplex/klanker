@@ -75,7 +75,7 @@ export const KlankerIntro: React.FC<IntroProps> = ({ size = 320, onDone, speed =
       overflow="visible"
       className={className}
       role="img"
-      aria-label="The persona is starting."
+      aria-label="Klanker is starting."
       data-intro="blocks"
     >
       <g ref={camRef} fill="currentColor" fillRule="evenodd">

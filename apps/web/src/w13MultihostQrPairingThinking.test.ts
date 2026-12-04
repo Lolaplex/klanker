@@ -77,18 +77,18 @@ describe("W13C ISO-18004 QR encoder", () => {
   });
 
 describe("W13C pairing and hub-join UX", () => {
-  it("uses role-explicit device actions with loopback-aware primary emphasis", () => {
+  it("uses one unified device action without split link/join sections", () => {
     const s = src("src/components/DevicesPanel.tsx");
-    assert.match(s, /Link a device/);
-    assert.match(s, /Join a hub/);
+    assert.match(s, /\+ Connect device/);
+    assert.doesNotMatch(s, /Link a device|Join a hub|paired hub links|connected & paired devices/);
     assert.match(s, /isLoopbackOrigin\(serveUrl\)/);
-    assert.match(s, /isLoopbackHost \? secondaryBtn : primaryBtn/);
-    assert.match(s, /isLoopbackHost \? primaryBtn : secondaryBtn/);
+    assert.match(s, /aria-label="Refresh devices"/);
+    assert.match(s, /advanced \/ ops remotes/);
   });
 
   it("separates phone QR-first pairing from desktop code-first pairing and guards loopback QR", () => {
-    const s = src("src/components/PairModal.tsx");
-    assert.match(s, /LINK A DEVICE/);
+    const s = src("src/components/ConnectDeviceModal.tsx");
+    assert.match(s, /CONNECT DEVICE/);
     assert.match(s, /Phone \/ Browser/);
     assert.match(s, /Desktop \/ Host/);
     assert.match(s, /data-testid="loopback-warning"/);
@@ -98,10 +98,11 @@ describe("W13C pairing and hub-join UX", () => {
     assert.match(s, /mode !== "web" \|\| guarded/, "remote mode must not render the phone QR");
   });
 
-  it("joins a hub through two clear fields, smart paste, recents, and automatic host label", () => {
-    const s = src("src/components/NewKlankerModal.tsx");
-    assert.match(s, /JOIN A HUB/);
-    assert.match(s, /aria-label="Hub address"/);
+  it("connects outward through two clear fields, smart paste, recents, and automatic host label", () => {
+    const s = src("src/components/ConnectDeviceModal.tsx");
+    assert.match(s, /CONNECT DEVICE/);
+    assert.match(s, /Connect to a device/);
+    assert.match(s, /aria-label="Device address"/);
     assert.match(s, /aria-label="Pair code"/);
     assert.match(s, /klanker\.recentHubs/);
     assert.match(s, /parsePairInput\(raw\)/);

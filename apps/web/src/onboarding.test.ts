@@ -356,7 +356,7 @@ describe("start frame", () => {
   it("opens the persona placeholder on the last step", async () => {
     const view = await renderInDom(React.createElement(OnboardingFrame, { record: record("persona") }));
     try {
-      assert.ok(view.html().includes("The persona page opens on this step."));
+      assert.ok(view.html().includes("The Klanker setup opens on this step."));
       assert.equal(document.querySelector("[data-step-chip='persona']")?.getAttribute("data-chip-state"), "current");
       assert.equal(document.querySelector("[data-step-chip='intro']")?.getAttribute("data-chip-state"), "done");
     } finally {

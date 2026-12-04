@@ -102,11 +102,11 @@ export const FirstPersonaCard: React.FC<{
           <div className="min-w-0">
             {!inDialog && (
               <h2 id="first-persona-title" className="text-sm font-semibold text-ink-primary">
-                {mode === "create" ? "Name this persona" : "Name your first persona"}
+                {mode === "create" ? "Name this Klanker" : "Name your first Klanker"}
               </h2>
             )}
             <p className={`${inDialog ? "" : "mt-1 "}text-[11px] leading-relaxed text-ink-secondary`}>
-              This persona helps you with your work. Give it a name. You can also write a short goal.
+              This Klanker helps you with your work. Give it a name. You can also write a short goal.
             </p>
           </div>
         </div>
@@ -151,7 +151,7 @@ export const FirstPersonaCard: React.FC<{
             disabled={busy}
           />
           <span className="text-[10px] leading-relaxed text-ink-dim">
-            Optional. This text tells the persona what you want.
+            Optional. This text tells the Klanker what you want.
           </span>
         </label>
         {note && (
@@ -169,7 +169,7 @@ export const FirstPersonaCard: React.FC<{
           </button>
         </div>
         <p className="text-[10px] leading-relaxed text-ink-dim">
-          {mode === "create" ? "Skip does not save this persona." : "You can name this persona later."}
+          {mode === "create" ? "Skip does not save this Klanker." : "You can name this Klanker later."}
         </p>
       </form>
     </section>
