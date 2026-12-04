@@ -165,15 +165,16 @@ def test_two_mirrored_users_do_not_pick_a_local_reader(tmp_path, monkeypatch):
     assert named["step"] == "questionnaire"
 
 
-def test_many_users_on_the_host_require_a_name(tmp_path, monkeypatch):
+def test_many_users_on_the_host_fall_back_to_local(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     host = _host(tmp_path)
     host.users_file().write_text(
         json.dumps({"users": {"ada": {}, "bo": {}}}),
         encoding="utf-8",
     )
-    with pytest.raises(OnboardingError, match="Name the user"):
-        read_progress()
+    view = read_progress()
+    assert view["user"] == "local"
+    assert view["ambiguous"] is False
 
 
 def test_unknown_workspace_is_refused(tmp_path, monkeypatch):

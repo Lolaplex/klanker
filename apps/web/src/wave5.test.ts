@@ -55,14 +55,20 @@ test("parseSseChunk parses typed events, skips heartbeats, and survives bad JSON
     "id: 2\nevent: broken\ndata: {not json",
     "",
     "id: 3\nevent: store.changed\ndata: {\"id\":3,\"kind\":\"store.changed\",\"workspace\":\"alpha\",\"ts\":124,\"payload\":{\"entity\":\"ent-1\"}}",
+    "",
+    "id: 4\nevent: inbox.changed\ndata: {\"id\":4,\"workspace\":\"alpha\",\"ts\":125,\"payload\":{}}",
+    "",
+    "id: 5\ndata: {\"id\":5,\"type\":\"inbox.changed\",\"workspace\":\"alpha\",\"ts\":126,\"payload\":{}}",
   ].join("\n\n");
 
   const events = parseSseChunk(raw);
-  assert.equal(events.length, 2);
+  assert.equal(events.length, 4);
   assert.equal(events[0].kind, "workspace.changed");
   assert.equal(events[0].workspace, "alpha");
   assert.equal(events[1].kind, "store.changed");
   assert.equal(events[1].payload.entity, "ent-1");
+  assert.equal(events[2].kind, "inbox.changed");
+  assert.equal(events[3].kind, "inbox.changed");
 });
 
 test("extractPairTokenFromHash extracts token and ignores unrelated hashes", () => {

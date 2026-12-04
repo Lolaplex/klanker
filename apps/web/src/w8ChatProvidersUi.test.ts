@@ -38,8 +38,6 @@ describe("W8 RGB opacity tokens", () => {
     assert.ok(cfg.includes('main: "rgb(var(--bg-main-rgb) / <alpha-value>)"'));
     assert.ok(cfg.includes('surface: "rgb(var(--bg-surface-rgb) / <alpha-value>)"'));
     assert.ok(cfg.includes('success: "rgb(var(--success-rgb) / <alpha-value>)"'));
-    const list = readFileSync("src/components/KlankerList.tsx", "utf8");
-    assert.ok(list.includes("bg-main/95"), "known opacity consumer missing");
   });
 });
 

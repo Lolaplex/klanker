@@ -146,15 +146,19 @@ describe("KlankerList compact badges", () => {
     assert.ok(!html.includes(">SYNCED<") && !html.includes(">synced<"), "uppercase pill text rendered");
   });
 
-  it("resizable sidebar css-var width and overlay row actions reserve no flex width", () => {
+  it("resizable sidebar css-var width and no inline hover action overlays on any row", () => {
     const html = renderList(() => undefined as never);
     assert.ok(html.includes("md:w-[var(--sidebar-width)]"), "sidebar css-var width missing");
     assert.ok(!html.includes("md:w-52"), "old narrow width still present");
     assert.ok(html.includes("md:min-w-[208px]") && html.includes("md:max-w-[420px]"), "U19 width bounds missing");
-    assert.ok(html.includes("md:group-hover/persona:flex"), "persona overlay hover actions missing");
-    assert.ok(html.includes("md:group-hover/session:flex"), "session overlay hover actions missing");
+    // Inline hover action overlays are gone on workspace, persona and session
+    // rows — edit/archive/fork/delete live in the right-click context menus.
+    assert.ok(!html.includes("md:group-hover/persona:flex"), "persona overlay hover actions still present");
+    assert.ok(!html.includes("md:group-hover/session:flex"), "session overlay hover actions still present");
     assert.ok(!html.includes("md:group-hover:flex"), "workspace overlay hover actions still present");
-    // The old in-flow hover buttons (opacity-based, width-stealing) are gone.
     assert.ok(!html.includes("md:group-hover:opacity-100"), "in-flow opacity actions still present");
+    for (const title of ['title="Edit persona', 'title="Archive persona"', 'title="Rename chat"', 'title="Fork chat"', 'title="Delete session"', 'title="Archive workspace"']) {
+      assert.ok(!html.includes(title), `inline hover action ${title} still rendered`);
+    }
   });
 });

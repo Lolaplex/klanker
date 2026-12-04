@@ -42,7 +42,7 @@ export interface PersonaRecord {
   system_append?: string;
   notes?: string;
   accepts_messages?: boolean;
-  allow_peers?: boolean;
+  allow_peers?: string[] | null | boolean;
   /** Chosen look. The instance store keeps this. The relay does not. */
   appearance?: BlockLook;
   /** Uploaded picture. Null on a reset. Omit to leave the stored picture. */
@@ -61,7 +61,7 @@ export interface PersonaSaveFields {
   system_append: string;
   notes: string;
   accepts_messages: boolean;
-  allow_peers: boolean;
+  allow_peers: string[] | null;
   appearance?: BlockLook;
   avatar?: PersonaPicture | null;
 }
@@ -151,13 +151,14 @@ export function personaSaveFields(
   if (rejection === "empty") throw new Error("Enter a name.");
   if (rejection === "reserved") throw new Error("Enter a different name.");
   const instruction = normalizePersonaText(draft.instruction, PERSONA_GOAL_MAX);
+  const peers = current.allow_peers;
   return {
     name: normalizePersonaText(draft.name, PERSONA_NAME_MAX),
     role: current.role || "",
     system_append: instruction || (current.system_append || ""),
     notes: current.notes || "",
     accepts_messages: current.accepts_messages !== false,
-    allow_peers: current.allow_peers !== false,
+    allow_peers: Array.isArray(peers) ? peers : peers === false ? [] : null,
     ...(current.appearance ? { appearance: current.appearance } : {}),
     ...(current.avatar !== undefined ? { avatar: current.avatar } : {}),
   };

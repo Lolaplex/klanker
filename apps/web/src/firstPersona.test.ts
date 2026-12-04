@@ -153,7 +153,7 @@ describe("persona save fields", () => {
       system_append: "Plan the day",
       notes: "operator note",
       accepts_messages: false,
-      allow_peers: false,
+      allow_peers: [],
     });
     const next = applyPersonaName([current], "default", fields.name);
     assert.equal(needsFirstPersonaName(next), false);
@@ -311,7 +311,7 @@ describe("FirstPersonaCard save flow", () => {
       assert.equal(body.role, "orchestrator");
       assert.equal(body.notes, "operator note");
       assert.equal(body.accepts_messages, false);
-      assert.equal(body.allow_peers, false);
+      assert.deepEqual(body.allow_peers, []);
       assert.deepEqual(named, { personaId: "default", name: "Nova", instruction: "Plan the day" });
     } finally {
       stub.restore();

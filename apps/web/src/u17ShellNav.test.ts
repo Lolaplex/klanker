@@ -133,13 +133,18 @@ describe("sidebar navigation", () => {
     const r = await renderInDom(React.createElement(KlankerList, listProps));
     try {
       const html = r.html();
-      assert.ok(html.includes("Filter workspaces and chats"), "sidebar search missing");
+      assert.ok(html.includes("Search chats…"), "sidebar search missing");
       assert.ok(html.includes("Resize sidebar"), "resize handle missing");
       assert.ok(html.includes("feat/ui-u17"), "branch metadata missing");
       assert.ok(html.includes("klanker"), "repo metadata missing");
       assert.ok(html.includes("wip"), "unpushed WIP badge missing");
-      assert.ok(html.includes("Rename chat"), "inline rename control missing");
-      assert.ok(html.includes("Fork chat"), "fork control missing");
+      // Inline hover edit/fork/delete buttons are gone — session actions live
+      // in the right-click context menu; rename stays reachable via double-click.
+      assert.ok(!html.includes('title="Rename chat"'), "inline hover rename button still rendered");
+      assert.ok(!html.includes('title="Fork chat"'), "inline hover fork button still rendered");
+      assert.ok(!html.includes('title="Delete session"'), "inline hover delete button still rendered");
+      assert.ok(!html.includes('title="Edit persona'), "inline hover persona edit button still rendered");
+      assert.ok(!html.includes('title="Archive persona"'), "inline hover persona archive button still rendered");
     } finally {
       r.unmount();
     }
@@ -149,7 +154,7 @@ describe("sidebar navigation", () => {
     const r = await renderInDom(React.createElement(KlankerList, listProps));
     try {
       const html = r.html();
-      assert.ok(html.includes("flex h-11 w-full items-center rounded-md border border-subtle bg-elevated md:h-9"), "sidebar action rows must be 44px on mobile, 36px on desktop");
+      assert.ok(html.includes("flex h-11 items-center rounded-md border border-subtle bg-elevated md:h-9"), "sidebar action rows must be 44px on mobile, 36px on desktop");
       assert.ok(html.includes("md:h-9 md:w-9"), "action icon cells must return to desktop density at md:");
       const input = document.querySelector('input[aria-label="Filter sidebar"]') as HTMLInputElement;
       assert.ok(input.className.includes("h-11") && input.className.includes("md:h-9"), "filter input must be thumb-height on mobile");
@@ -167,9 +172,9 @@ describe("sidebar navigation", () => {
         setInputValue(input, "release");
       });
       await new Promise((res) => setTimeout(res, 20));
-      const html = r.html();
-      assert.ok(html.includes("write release notes"), "matching session filtered out");
-      assert.ok(!html.includes("fix the shell navigation"), "non-matching session still visible");
+      const sessionRows = Array.from(document.querySelectorAll("[data-session-row]")).map((el) => el.textContent || "");
+      assert.ok(sessionRows.some((text) => text.includes("write release notes")), "matching session filtered out");
+      assert.ok(!sessionRows.some((text) => text.includes("fix the shell navigation")), "non-matching session still visible");
     } finally {
       r.unmount();
     }

@@ -47,7 +47,7 @@ export function HostPicker({
             title={locked ? `${text} — switch after the run ends` : `chat host — ${text}`}
             aria-label={`Chat host — ${text}`}
             aria-busy={switching}
-            className={`bg-transparent border rounded-md px-2 py-1.5 text-[11px] outline-none max-w-[170px] truncate inline-flex items-center gap-1.5 ${
+            className={`h-8 rounded-full border bg-transparent px-2.5 text-[11px] font-mono outline-none max-w-[180px] truncate inline-flex items-center gap-1.5 transition-colors ${
               locked
                 ? "border-subtle text-ink-dim cursor-not-allowed"
                 : binding.kind === "bound"

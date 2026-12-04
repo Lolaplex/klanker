@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { KlankerInstance, PendingApproval, ProcessStatus } from "../types/klanker";
-import { api, notifyWhenUnfocused } from "../services/api";
+import { api, filterPendingApprovals, notifyWhenUnfocused } from "../services/api";
 
 /**
  * Pending-approval poll (3s) for the active instance + the decide path.
@@ -19,9 +19,11 @@ export function useApprovals(args: {
   deviceRef?: MutableRefObject<string>;
 }): {
   pending: PendingApproval | null;
-  /** Every row from the last poll. The avatar uses these to decide
-   *  which session is waiting. */
+  /** Rows visible to the open chat/device after the decide-safety filter. */
   pendingRows: PendingApproval[];
+  /** Every workspace row from the last poll. Avatars and the attention
+   *  strip use these to decide which session is waiting. */
+  allPendingRows: PendingApproval[];
   pendingCount: number;
   deciding: boolean;
   decideError: string | null;
@@ -32,6 +34,7 @@ export function useApprovals(args: {
   const { activeInstance, status, workspaceId = "", sessionRef, deviceRef } = args;
   const [pending, setPending] = useState<PendingApproval | null>(null);
   const [pendingRows, setPendingRows] = useState<PendingApproval[]>([]);
+  const [allPendingRows, setAllPendingRows] = useState<PendingApproval[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
   const [deciding, setDeciding] = useState(false);
   const [decideError, setDecideError] = useState<string | null>(null);
@@ -49,6 +52,7 @@ export function useApprovals(args: {
   const reset = () => {
     setPending(null);
     setPendingRows([]);
+    setAllPendingRows([]);
     setPendingCount(0);
     setDecideError(null);
     setDeciding(false);
@@ -62,11 +66,12 @@ export function useApprovals(args: {
     const tick = async () => {
       const mine = ++pollSeq.current;
       try {
-        const rows = await api.pendingApprovals(inst, workspaceId, {
+        const rows = await api.pendingApprovals(inst, workspaceId);
+        const visibleRows = filterPendingApprovals(rows, {
           session: sessionRef?.current || "",
           device: deviceRef?.current || "",
         });
-        const next = rows[0] ?? null;
+        const next = visibleRows[0] ?? null;
         if (!stop && mine === pollSeq.current) {
           if (next && next.id !== lastNotifiedApprovalRef.current) {
             lastNotifiedApprovalRef.current = next.id;
@@ -74,13 +79,15 @@ export function useApprovals(args: {
             void notifyWhenUnfocused("Klanker needs approval", `${workspaceId ? `${workspaceId} — ` : ""}${tool}`);
           }
           setPending(next);
-          setPendingRows(rows);
-          setPendingCount(rows.length);
+          setPendingRows(visibleRows);
+          setAllPendingRows(rows);
+          setPendingCount(visibleRows.length);
         }
       } catch {
         if (!stop && mine === pollSeq.current) {
           setPending(null);
           setPendingRows([]);
+          setAllPendingRows([]);
           setPendingCount(0);
         }
       }
@@ -106,6 +113,7 @@ export function useApprovals(args: {
       if (activeIdRef.current === inst.id) {
         setPending(null);
         setPendingRows((rows) => rows.filter((row) => row.id !== approvalId));
+        setAllPendingRows((rows) => rows.filter((row) => row.id !== approvalId));
         setPendingCount((n) => Math.max(0, n - 1));
       }
     } catch (e: unknown) {
@@ -117,5 +125,5 @@ export function useApprovals(args: {
     }
   };
 
-  return { pending, pendingRows, pendingCount, deciding, decideError, handleDecide, refresh, reset };
+  return { pending, pendingRows, allPendingRows, pendingCount, deciding, decideError, handleDecide, refresh, reset };
 }

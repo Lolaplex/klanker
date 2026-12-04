@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen, Plus, QrCode, X } from "lucide-react";
-import type { HubDevice, KlankerInstance, WorkspaceHosts, WorkspaceRow } from "../types/klanker";
+import type { KlankerInstance, WorkspaceRow } from "../types/klanker";
 import { api, caps } from "../services/api";
+import { swrKey, useSWR, writeSWR } from "../services/swrCache";
 import { buildPolicyPatch, deviceRoleBadge, isHubRow, mergeDeviceRows, normalizeSyncPolicy, shortId, type RepoEditRow } from "../wsShare";
 import { Select } from "./ui/Select";
 import { WsInviteCard } from "./WsInviteCard";
@@ -87,34 +88,52 @@ export const WorkspaceModal: React.FC<Props> = ({
       path: "",
     }))
   );
-  const [wsHosts, setWsHosts] = useState<WorkspaceHosts | null>(null);
-  const [hubDevices, setHubDevices] = useState<HubDevice[]>([]);
-  const [hostsNote, setHostsNote] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const hostsKey = swrKey(instance.id, workspace.id, "workspace-modal:hosts");
+  const hostsSwr = useSWR(
+    hostsKey,
+    () => api.fetchWorkspaceHosts(workspace.id),
+    { ttlMs: 15_000, persist: "session", enabled: showSharing }
+  );
+  const hubDevicesSwr = useSWR(
+    swrKey("local", "hub-devices"),
+    () => api.fetchHubDevices(),
+    { ttlMs: 15_000, persist: "session", enabled: showSharing }
+  );
+  const wsHosts = hostsSwr.data ?? null;
+  const hubDevices = hubDevicesSwr.data ?? [];
+  const hostsNote = hostsSwr.error || hubDevicesSwr.error || null;
 
   // Auto-recall is scoped to THIS workspace (moved out of global Settings,
   // klanker#160 U05) — fetch once per open.
-  const [recallOn, setRecallOn] = useState<boolean | null>(null);
+  const recallKey = swrKey(instance.id, workspace.id, "recall");
+  const recallSwr = useSWR(
+    recallKey,
+    () => api.getRecall(instance, workspace.id),
+    { ttlMs: 30_000, persist: "session" }
+  );
+  const [recallEdited, setRecallEdited] = useState<boolean | null>(null);
+  const recallOn = recallEdited ?? recallSwr.data ?? null;
   const [recallNote, setRecallNote] = useState<string | null>(null);
 
   const wasSynced = normalizeSyncPolicy(workspace.sync_policy) !== "local";
   const freezeWarning = wasSynced && syncPolicy === "local";
   const policyDirty = useRef(false);
   const pathsLoaded = useRef(false);
-
-  useEffect(() => {
-    api.getRecall(instance, workspace.id).then(setRecallOn).catch(() => setRecallOn(null));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instance.id, workspace.id]);
+  const hostsSeeded = useRef(false);
+  const defaultHostDirty = useRef(false);
 
   const toggleRecall = (on: boolean) => {
-    setRecallOn(on);
+    setRecallEdited(on);
     setRecallNote(null);
     api
       .setRecall(instance, workspace.id, on)
-      .then((applied) => setRecallOn(applied))
+      .then((applied) => {
+        writeSWR(recallKey, applied, { persist: "session" });
+        setRecallEdited(null);
+      })
       .catch((e) => {
-        setRecallOn(!on);
+        setRecallEdited(null);
         setRecallNote(`recall off: ${e instanceof Error ? e.message : e}`);
       });
   };
@@ -123,26 +142,22 @@ export const WorkspaceModal: React.FC<Props> = ({
   // offline stay listed; never-paired devices can be checked in).
   useEffect(() => {
     if (!showSharing) return;
-    void api
-      .fetchWorkspaceHosts(workspace.id)
-      .then((h) => {
-        setWsHosts(h);
+    const h = hostsSwr.data;
+    if (h) {
+      if (!hostsSeeded.current) {
+        hostsSeeded.current = true;
         setCheckedHosts((prev) => {
-          if (prev.size || !(workspace.sync_hosts || []).length) {
-            const next = new Set(prev);
-            for (const host of h.hosts || []) if (host.self || host.role === "owner") next.add(host.device_id);
-            return next;
-          }
-          return prev;
+          const next = new Set(prev);
+          for (const host of h.hosts || []) if (host.self || host.role === "owner") next.add(host.device_id);
+          return next;
         });
-        if (!policyDirty.current && h.sync_policy) {
-          const relayed = normalizeSyncPolicy(h.sync_policy);
-          if (relayed !== syncPolicy) setSyncPolicy(relayed);
-        }
-        if (!defaultHost && h.default_host) setDefaultHost(h.default_host);
-      })
-      .catch((e) => setHostsNote(e instanceof Error ? e.message : String(e)));
-    void api.fetchHubDevices().then(setHubDevices).catch(() => setHubDevices([]));
+      }
+      if (!policyDirty.current && h.sync_policy) {
+        const relayed = normalizeSyncPolicy(h.sync_policy);
+        if (relayed !== syncPolicy) setSyncPolicy(relayed);
+      }
+      if (!defaultHostDirty.current && !defaultHost && h.default_host) setDefaultHost(h.default_host);
+    }
     // Host-local checkout paths come from the relay (host_paths.json) —
     // merge into empty path fields only, an edited value is never
     // overwritten by the slower fetch.
@@ -155,7 +170,7 @@ export const WorkspaceModal: React.FC<Props> = ({
       })
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspace.id, showSharing]);
+  }, [workspace.id, showSharing, hostsSwr.data]);
 
   const deviceRows = useMemo(() => mergeDeviceRows(wsHosts, hubDevices), [wsHosts, hubDevices]);
   const owner = wsHosts?.owner || "";
@@ -442,7 +457,10 @@ export const WorkspaceModal: React.FC<Props> = ({
                     <span className={labelClass}>default host — where sessions execute</span>
                     <Select
                       value={defaultHost}
-                      onChange={setDefaultHost}
+                      onChange={(v) => {
+                        defaultHostDirty.current = true;
+                        setDefaultHost(v);
+                      }}
                       ariaLabel="default host"
                       options={[
                         { value: "", label: "this host (local)" },

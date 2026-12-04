@@ -374,7 +374,7 @@ export function PowerComposer(props: {
           <div className="order-3 flex min-w-0 basis-full flex-wrap items-center gap-2 md:order-2 md:basis-auto md:flex-nowrap md:gap-1.5">
             {!isAcp ? (
               <>
-              <div role="radiogroup" aria-label="Turn mode" data-testid="turn-mode-selector" className="inline-flex h-11 shrink-0 items-center rounded-full border border-subtle bg-surface p-0.5 font-mono leading-none md:h-7">
+              <div role="radiogroup" aria-label="Turn mode" data-testid="turn-mode-selector" className="inline-flex h-11 shrink-0 items-center rounded-full border border-subtle bg-transparent p-0.5 font-mono leading-none md:h-8">
                 {([
                   ["auto", "Auto", "Auto — fast-path smalltalk, full tools for tasks"],
                   ["fast", "Fast", "Fast — instant conversational reply, reasoning off"],
@@ -388,7 +388,7 @@ export function PowerComposer(props: {
                     title={title}
                     data-turn-mode={mode}
                     onClick={() => { writeTurnMode(mode); setTurnMode(mode); }}
-                    className={`flex h-full items-center rounded-full px-2 text-[10px] uppercase tracking-wide transition-colors md:px-1.5 md:py-1 md:text-[9px] ${turnMode === mode ? "bg-accent text-accent-ink" : "text-ink-dim hover:bg-hover hover:text-ink-primary"}`}
+                    className={`flex h-full items-center rounded-full px-2.5 text-[10px] font-mono uppercase tracking-wide transition-colors ${turnMode === mode ? "bg-accent text-accent-ink" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"}`}
                   >
                     {label}
                   </button>
@@ -398,7 +398,8 @@ export function PowerComposer(props: {
                 ariaLabel="Thinking effort"
                 testId="reasoning-selector"
                 value={reasoning}
-                className="h-11 min-h-11 w-32 shrink-0 whitespace-nowrap border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary md:h-7 md:min-h-7 md:w-28 md:px-2 md:py-0.5 md:text-[10px]"
+                variant="pill"
+                className="shrink-0"
                 options={[
                   { value: "auto", label: "Think: Auto" },
                   { value: "off", label: "Think: Off" },
@@ -415,12 +416,12 @@ export function PowerComposer(props: {
               </>
             ) : (
               <div className="flex min-w-0 flex-wrap items-center gap-2 md:flex-nowrap md:gap-1" data-testid="acp-mode-controls">
-                <span className="inline-flex h-11 items-center rounded-full border border-subtle bg-surface px-2 text-[9px] uppercase tracking-wide text-ink-muted md:h-7">ACP</span>
+                <span className="inline-flex h-11 items-center rounded-full border border-subtle bg-transparent px-2 text-[9px] uppercase tracking-wide text-ink-muted md:h-8">ACP</span>
                 {modes.length ? (
                   <Select
                     ariaLabel="ACP mode"
                     value={acpPref.mode || acpMode || modes[0] || ""}
-                    className="h-11 min-h-11 w-32 border-subtle bg-surface px-2 py-1.5 text-[11px] text-ink-secondary md:h-7 md:min-h-7 md:w-28 md:px-1.5 md:py-0.5 md:text-[10px]"
+                    variant="pill"
                     options={modes.map((m) => ({ value: m, label: m }))}
                     onChange={(mode) => setAcpField("mode", mode)}
                   />
@@ -430,7 +431,7 @@ export function PowerComposer(props: {
                     ariaLabel="ACP thinking"
                     testId="acp-thought-select"
                     value={acpPref.thought_level || providerRow?.thought_level || thoughtLevels[0] || ""}
-                    className="h-11 min-h-11 w-28 border-subtle bg-surface px-2 py-1.5 text-[11px] text-ink-secondary md:h-7 md:min-h-7 md:w-24 md:px-1.5 md:py-0.5 md:text-[10px]"
+                    variant="pill"
                     options={thoughtLevels.map((m) => ({ value: m, label: m }))}
                     onChange={(level) => setAcpField("thought_level", level)}
                   />
@@ -440,7 +441,7 @@ export function PowerComposer(props: {
                     ariaLabel="ACP speed"
                     testId="acp-speed-select"
                     value={acpPref.speed || providerRow?.speed || speeds[0] || ""}
-                    className="h-11 min-h-11 w-28 border-subtle bg-surface px-2 py-1.5 text-[11px] text-ink-secondary md:h-7 md:min-h-7 md:w-24 md:px-1.5 md:py-0.5 md:text-[10px]"
+                    variant="pill"
                     options={speeds.map((m) => ({ value: m, label: m }))}
                     onChange={(speed) => setAcpField("speed", speed)}
                   />

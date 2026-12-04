@@ -18,8 +18,8 @@ export function parseSseChunk(chunk: string): RelayEvent[] {
     }
     if (dataLines.length === 0) continue;
     try {
-      const parsed = JSON.parse(dataLines.join("\n")) as Partial<RelayEvent>;
-      const kind = String(parsed.kind || eventName || "").trim();
+      const parsed = JSON.parse(dataLines.join("\n")) as Partial<RelayEvent> & { type?: unknown };
+      const kind = String(parsed.kind || parsed.type || eventName || "").trim();
       if (!kind) continue;
       out.push({
         id: Number(parsed.id ?? 0),

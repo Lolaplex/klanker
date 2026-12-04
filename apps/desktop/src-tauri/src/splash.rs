@@ -25,14 +25,14 @@ body{display:flex;align-items:center;justify-content:center}
 .mark{opacity:1}
 </style></head><body>
 <svg class="mark" width="72" height="72" viewBox="0 0 24 24" role="img" aria-label="Klanker">
-<rect width="24" height="24" rx="5" fill="#ffffff"/>
-<g transform="rotate(45 12 12)" fill="#000000">
+<rect width="24" height="24" rx="5" fill="#000000"/>
+<g transform="rotate(45 12 12)" fill="#ffffff">
 <rect x="7.15" y="5.9" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="8.4" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="10.9" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="13.4" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="15.9" width="2.2" height="2.2" rx=".66"/>
 <rect x="9.65" y="10.9" width="2.2" height="2.2" rx=".66"/>
 <rect x="12.15" y="8.4" width="2.2" height="2.2" rx=".66"/><rect x="12.15" y="13.4" width="2.2" height="2.2" rx=".66"/>
 <rect x="14.65" y="5.9" width="2.2" height="2.2" rx=".66"/><rect x="14.65" y="15.9" width="2.2" height="2.2" rx=".66"/>
 </g>
-<g transform="rotate(45 12 12)" fill="#ffffff">
+<g transform="rotate(45 12 12)" fill="#000000">
 <circle cx="7.854" cy="6.824" r=".176"/><circle cx="8.646" cy="6.824" r=".176"/><circle cx="7.854" cy="9.324" r=".176"/><circle cx="8.646" cy="9.324" r=".176"/><circle cx="7.854" cy="11.824" r=".176"/><circle cx="8.646" cy="11.824" r=".176"/><circle cx="7.854" cy="14.324" r=".176"/><circle cx="8.646" cy="14.324" r=".176"/><circle cx="7.854" cy="16.824" r=".176"/><circle cx="8.646" cy="16.824" r=".176"/>
 <circle cx="10.354" cy="11.824" r=".176"/><circle cx="11.146" cy="11.824" r=".176"/>
 <circle cx="12.854" cy="9.324" r=".176"/><circle cx="13.646" cy="9.324" r=".176"/><circle cx="12.854" cy="14.324" r=".176"/><circle cx="13.646" cy="14.324" r=".176"/>
@@ -120,7 +120,11 @@ mod tests {
     #[test]
     fn splash_payload_is_embedded_monochrome_and_scriptless() {
         assert!(SPLASH_HTML.contains("background:#000000"));
-        assert!(SPLASH_HTML.contains("fill=\"#ffffff\""));
+        let shell = SPLASH_HTML.find(r##"<rect width="24" height="24" rx="5" fill="#000000"/>"##);
+        let bots = SPLASH_HTML.find(r##"<g transform="rotate(45 12 12)" fill="#ffffff">"##);
+        let eyes = SPLASH_HTML.find(r##"<g transform="rotate(45 12 12)" fill="#000000">"##);
+        assert!(shell.is_some() && bots.is_some() && eyes.is_some());
+        assert!(shell < bots && bots < eyes);
         assert!(!SPLASH_HTML.contains("@keyframes"));
         assert!(!SPLASH_HTML.contains("animation:"));
         assert!(SPLASH_HTML.contains("<svg"));

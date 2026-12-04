@@ -192,3 +192,92 @@ describe("PersonaEditorModal structure", () => {
     }
   });
 });
+
+describe("PersonaEditorModal allow_peers wire contract", () => {
+  function modalFetch(initialAllow: unknown) {
+    let posted: Record<string, unknown> | null = null;
+    const base = {
+      id: "nova",
+      name: "Nova",
+      role: "coder",
+      system_append: "",
+      notes: "",
+      accepts_messages: true,
+      allow_peers: initialAllow,
+    };
+    const stub = stubFetch((url, init) => {
+      if (url.includes("/v1/workspaces/alpha/personas") && init?.method === "POST") {
+        posted = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+        return jsonRes({ ok: true });
+      }
+      if (url.includes("/v1/personas")) {
+        return jsonRes({ ok: true, personas: [{ ...base, ...(posted || {}) }] });
+      }
+      return jsonRes({ ok: true });
+    });
+    return { stub, posted: () => posted };
+  }
+
+  async function settle(ms = 40) {
+    await act(async () => {
+      await new Promise((res) => setTimeout(res, ms));
+    });
+  }
+
+  async function renderModal(initialAllow: unknown) {
+    const fx = modalFetch(initialAllow);
+    const r = await renderInDom(
+      React.createElement(PersonaEditorModal, {
+        instance: inst,
+        workspace: "alpha",
+        persona: "nova",
+        onSaved: () => {},
+        onClose: () => {},
+      } as never)
+    );
+    await settle();
+    return { r, fx };
+  }
+
+  async function click(el: Element) {
+    await act(async () => {
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await new Promise((res) => setTimeout(res, 20));
+    });
+  }
+
+  async function saveModal() {
+    const button = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "save");
+    assert.ok(button, "save button missing");
+    await click(button);
+    await settle();
+  }
+
+  it("sends an empty allowlist array when peer handoffs are toggled off", async () => {
+    const { r, fx } = await renderModal(null);
+    try {
+      const toggle = document.querySelector('[role="switch"][aria-label="allow peer handoffs"]') as HTMLElement;
+      assert.ok(toggle, "allow peer handoffs switch missing");
+      assert.equal(toggle.getAttribute("aria-checked"), "true");
+      await click(toggle);
+      assert.equal(toggle.getAttribute("aria-checked"), "false");
+      await saveModal();
+      assert.deepEqual(fx.posted()?.allow_peers, []);
+    } finally {
+      r.unmount();
+      fx.stub.restore();
+    }
+  });
+
+  it("preserves a non-empty string allowlist instead of clobbering it with a boolean", async () => {
+    const { r, fx } = await renderModal(["scout", "ops"]);
+    try {
+      assert.ok(document.body.textContent?.includes("allowlist preserved: scout, ops"), "allowlist preservation note missing");
+      await saveModal();
+      assert.deepEqual(fx.posted()?.allow_peers, ["scout", "ops"]);
+    } finally {
+      r.unmount();
+      fx.stub.restore();
+    }
+  });
+});

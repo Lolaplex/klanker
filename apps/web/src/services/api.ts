@@ -407,6 +407,18 @@ const wstr = (v: unknown): string | undefined =>
 const wbool = (v: unknown): boolean | undefined =>
   typeof v === "boolean" ? v : undefined;
 
+/** Peer-allowlist wire contract: null/omitted = all peers, [] = none,
+ *  non-empty string array = explicit allowlist. Legacy booleans map onto
+ *  the same shape at the API boundary. */
+const wallowPeers = (v: unknown): string[] | null | undefined => {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string" && Boolean(x.trim())).map((x) => x.trim());
+  if (v === false) return [];
+  if (v === true) return null;
+  return undefined;
+};
+
 /** Capability flags: desktop (Tauri) gets spawn/keyring/updates; web/PWA does not. */
 export const caps = {
   localFs: isTauri(),
@@ -477,7 +489,7 @@ export async function notifyWhenUnfocused(
   } catch {}
 }
 
-function filterPendingApprovals(
+export function filterPendingApprovals(
   rows: PendingApproval[],
   opts?: { session?: string; device?: string }
 ): PendingApproval[] {
@@ -967,7 +979,7 @@ export const api = {
   async listPersonas(
     inst: KlankerInstance,
     workspace: string
-  ): Promise<{ id: string; name?: string; role?: string; system_append?: string; notes?: string; accepts_messages?: boolean; allow_peers?: boolean; appearance?: BlockLook; avatar?: PersonaPicture }[]> {
+  ): Promise<{ id: string; name?: string; role?: string; system_append?: string; notes?: string; accepts_messages?: boolean; allow_peers?: string[] | null | boolean; appearance?: BlockLook; avatar?: PersonaPicture }[]> {
     const q = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     const r = await req<{ personas?: (WireRow | string)[] }>(inst, `/v1/personas${q}`, { headers: headers(inst) });
     return (r.personas || []).map((p) => {
@@ -984,7 +996,7 @@ export const api = {
         system_append: wstr(o.system_append),
         notes: wstr(o.notes),
         accepts_messages: o.accepts_messages === undefined ? undefined : wbool(o.accepts_messages),
-        allow_peers: o.allow_peers === undefined ? undefined : wbool(o.allow_peers),
+        allow_peers: wallowPeers(o.allow_peers),
         appearance,
         avatar,
       };
@@ -1006,7 +1018,7 @@ export const api = {
       system_append?: string;
       notes?: string;
       accepts_messages?: boolean;
-      allow_peers?: boolean;
+      allow_peers?: string[] | null;
       appearance?: BlockLook;
       /** `null` clears a picture. Omit the field to leave it. */
       avatar?: PersonaPicture | null;
@@ -1019,7 +1031,7 @@ export const api = {
       system_append: fields.system_append || "",
       notes: fields.notes || "",
       accepts_messages: fields.accepts_messages !== false,
-      allow_peers: fields.allow_peers !== false,
+      ...(fields.allow_peers !== undefined ? { allow_peers: fields.allow_peers } : {}),
       ...(fields.appearance ? { appearance: fields.appearance } : {}),
       ...(fields.avatar !== undefined ? { avatar: fields.avatar } : {}),
     });
@@ -1097,6 +1109,7 @@ export const api = {
         owner: wstr(t.owner),
         reply_summary: wstr(t.reply_summary),
         created_at: wstr(t.created_at),
+        updated_at: wstr(t.updated_at),
         wake: t.wake === true,
       })).filter((t) => t.id);
     } catch {
@@ -1143,7 +1156,7 @@ export const api = {
     inst: KlankerInstance,
     workspace: string,
     persona: string
-  ): Promise<{ id: string; goal?: string; title?: string; host?: string; created_at?: string; last_active?: string; branch?: string; repo?: string; wip_unpushed?: boolean }[]> {
+  ): Promise<{ id: string; goal?: string; title?: string; host?: string; created_at?: string; last_active?: string; branch?: string; repo?: string; wip_unpushed?: boolean; last_message?: string; last_role?: "user" | "assistant" }[]> {
     try {
       const r = await req<{ sessions?: WireRow[] }>(
         inst,
@@ -1160,6 +1173,8 @@ export const api = {
         wip_unpushed: s.wip_unpushed === true,
         created_at: wstr(s.created_at),
         last_active: wstr(s.last_active) || wstr(s.updated_at),
+        last_message: wstr(s.last_message),
+        last_role: s.last_role === "user" || s.last_role === "assistant" ? s.last_role : undefined,
       }));
     } catch {
       return [];
@@ -2386,6 +2401,7 @@ function mapWorkspaceRow(w: WireRow | string, fallbackId = ""): WorkspaceRow {
   if (o.sync_policy !== undefined) row.sync_policy = wstr(o.sync_policy);
   if (Array.isArray(o.sync_hosts)) row.sync_hosts = o.sync_hosts.map(String);
   if (o.default_host !== undefined) row.default_host = wstr(o.default_host);
+  if (o.default_persona !== undefined) row.default_persona = wstr(o.default_persona);
   if (Array.isArray(o.repos)) row.repos = o.repos as WsRepoPatch[];
   if (o.execution && typeof o.execution === "object") row.execution = o.execution as Record<string, unknown>;
   return row;

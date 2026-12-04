@@ -9,6 +9,8 @@ export type SidebarSession = {
   repo?: string;
   wip_unpushed?: boolean;
   last_active?: string;
+  last_message?: string;
+  last_role?: "user" | "assistant";
 };
 
 /** Canonical per-persona session-list cache key. The persona is part of the

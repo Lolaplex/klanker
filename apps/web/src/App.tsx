@@ -17,7 +17,7 @@ import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
 import { Dialog } from "./components/ui/Dialog";
 import { createDeltaQueue } from "./chatPersist";
-import type { SessionFocusTarget, SessionRow } from "./components/KlankerList";
+import type { SessionFocusTarget, SessionRow, SidebarAttentionRow } from "./components/KlankerList";
 import {
   ChatBucket,
   TurnBusy,
@@ -95,9 +95,11 @@ import {
 } from "./firstPersona";
 import { chatToJson, chatToMarkdown, downloadText, exportStem } from "./chatExport";
 import { forkSession } from "./services/workbenchApi";
-import { fetchSWR, invalidateSWRDomain, mutateSWR, peekSWR, removeSWR, swrKey, wireSwrInvalidations, writeSWR } from "./services/swrCache";
+import { fetchSWR, invalidateSWR, invalidateSWRDomain, mutateSWR, peekSWR, removeSWR, swrKey, wireSwrInvalidations, writeSWR } from "./services/swrCache";
 import { providerRowsKey, sessionEventsKey, sessionListKey, type SidebarSession } from "./services/sessionCache";
 import { readAcpPref, readReasoningLevel, readTurnMode } from "./services/turnMode";
+import { markSessionRead, sessionReadKey } from "./readState";
+import { newestSession } from "./sidebarTime";
 import { readThemePreference, resolveMode, setThemePreference } from "./theme";
 
 const DEFAULT_SETTINGS: DesktopSettings = { workspace: "", autostart: false, hub_mode: false };
@@ -122,14 +124,14 @@ function readWsSel(): { ws: string; persona: string } {
   }
 }
 
+const LS_START_DISMISSED = "klanker.start.dismissed";
+
 export function App() {
   const [activeInstance, setActiveInstance] = useState<KlankerInstance | null>(null);
   const [chats, setChats] = useState<Record<string, ChatBucket>>({});
   // One live turn per `ws::session` — parallel sessions never lock each
   // other (klanker#150).
   const [turnBusy, setTurnBusy] = useState<Record<string, TurnBusy>>({});
-  // Turn-finished-elsewhere markers keyed `${ws} ${persona}` (contacts badge).
-  const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [settings, setSettings] = useState<DesktopSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -166,6 +168,14 @@ export function App() {
   const [startError, setStartError] = useState<string | null>(null);
   const [startErrorClosed, setStartErrorClosed] = useState(false);
   const [startBusy, setStartBusy] = useState(false);
+  const [startManualOpen, setStartManualOpen] = useState(false);
+  const [startDismissed, setStartDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(LS_START_DISMISSED) === "1";
+    } catch {
+      return false;
+    }
+  });
   const startGen = useRef(0);
   const [namingPersona, setNamingPersona] = useState<PersonaNameTarget | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
@@ -304,46 +314,6 @@ export function App() {
     setWsNote,
   });
 
-  const loadStart = useCallback(async () => {
-    if (inst.auth !== "ok") return;
-    const gen = ++startGen.current;
-    try {
-      const row = parseStartRecord(await api.readOnboarding(selWs));
-      if (gen !== startGen.current) return;
-      setStartRecord(row);
-      setStartError(null);
-      setStartErrorClosed(false);
-    } catch (e) {
-      if (gen !== startGen.current) return;
-      setStartError(e instanceof Error ? e.message : String(e));
-    }
-  }, [inst.auth, selWs]);
-
-  useEffect(() => {
-    void loadStart();
-  }, [loadStart]);
-
-  const changeStart = useCallback(async (
-    action: "advance" | "back" | "restart" | "answer" | "skip",
-    detail?: { page: QuestionPage; answers: StartAnswers },
-  ) => {
-    const gen = ++startGen.current;
-    setStartBusy(true);
-    setStartError(null);
-    try {
-      const row = parseStartRecord(await api.updateOnboarding(action, selWs, startRecord?.user || "", detail));
-      if (gen !== startGen.current) return;
-      setStartRecord(row);
-      setStartErrorClosed(false);
-      if (action === "restart") setSettingsOpen(false);
-    } catch (e) {
-      if (gen !== startGen.current) return;
-      setStartError(e instanceof Error ? e.message : String(e));
-    } finally {
-      if (gen === startGen.current) setStartBusy(false);
-    }
-  }, [selWs, startRecord?.user]);
-
   const herdStatus = activeInstance ? inst.herd[activeInstance.id] ?? null : null;
   const devicesInst = inst.instances.find((i) => i.id === "local") ?? activeInstance ?? inst.instances[0] ?? null;
 
@@ -421,6 +391,82 @@ export function App() {
     selWs,
   });
 
+  useEffect(() => {
+    if (!selWs) return;
+    const rows = tree.treePersonas[selWs];
+    if (!rows?.length || rows.some((p) => p.id === selPersona)) return;
+    const configured = tree.workspaces.find((w) => w.id === selWs)?.default_persona;
+    const next = rows.find((p) => p.id === configured)?.id ?? rows[0]?.id;
+    if (!next) return;
+    setSelPersona(next);
+    tree.expandPersona(selWs, next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selWs, selPersona, tree.treePersonas, tree.workspaces]);
+
+  const activeIsLocal = activeInstance?.kind === "local" || activeInstance?.id === "local";
+  const onboardingInstanceReady = !!activeInstance && inst.auth === "ok" && (!activeIsLocal || herdStatus?.state === "running" || tree.workspacesLoaded);
+
+  const loadStart = useCallback(async () => {
+    if (!onboardingInstanceReady) return;
+    const gen = ++startGen.current;
+    try {
+      const row = parseStartRecord(await api.readOnboarding(selWs));
+      if (gen !== startGen.current) return;
+      setStartRecord(row);
+      setStartError(null);
+      setStartErrorClosed(false);
+    } catch (e) {
+      if (gen !== startGen.current) return;
+      const text = e instanceof Error ? e.message : String(e);
+      setStartError(text);
+      console.warn("onboarding probe failed", text);
+    }
+  }, [onboardingInstanceReady, selWs]);
+
+  useEffect(() => {
+    void loadStart();
+  }, [loadStart]);
+
+  const changeStart = useCallback(async (
+    action: "advance" | "back" | "restart" | "answer" | "skip",
+    detail?: { page: QuestionPage; answers: StartAnswers },
+  ) => {
+    const gen = ++startGen.current;
+    setStartBusy(true);
+    setStartError(null);
+    try {
+      const row = parseStartRecord(await api.updateOnboarding(action, selWs, startRecord?.user || "", detail));
+      if (gen !== startGen.current) return;
+      setStartRecord(row);
+      setStartErrorClosed(false);
+      if (row.done) setStartManualOpen(false);
+      if (action === "restart") setSettingsOpen(false);
+    } catch (e) {
+      if (gen !== startGen.current) return;
+      setStartError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (gen === startGen.current) setStartBusy(false);
+    }
+  }, [selWs, startRecord?.user]);
+
+  const dismissStart = useCallback(() => {
+    try {
+      localStorage.setItem(LS_START_DISMISSED, "1");
+    } catch {}
+    setStartDismissed(true);
+    setStartManualOpen(false);
+    setStartErrorClosed(true);
+  }, []);
+
+  const restartStartFlow = useCallback(() => {
+    try {
+      localStorage.removeItem(LS_START_DISMISSED);
+    } catch {}
+    setStartDismissed(false);
+    setStartManualOpen(true);
+    void changeStart("restart");
+  }, [changeStart]);
+
   const { flushPersist } = usePersistChats({
     chats,
     chatsRef,
@@ -451,6 +497,11 @@ export function App() {
   }, [selKey, openChat]);
 
   const messages = openChat?.messages ?? [];
+
+  useEffect(() => {
+    if (selWs && openChat?.session && openChat.messages.length) markSessionRead(selWs, openChat.session);
+  }, [selWs, openChat?.session, openChat?.messages.length]);
+
   // Header headline: Workspace > Persona + the open chat's title.
   const headerChatTitle = (() => {
     if (!openChat || !selWs || !selPersona) return undefined;
@@ -571,7 +622,11 @@ export function App() {
     status: herdStatus,
     onHealth: setSseHealthy,
     onEvent: (ev) => {
-      if (ev.kind === "workspace.changed" || ev.kind === "session.changed" || ev.kind === "store.changed") {
+      if (ev.kind === "inbox.changed") {
+        const ws = ev.workspace || selWs;
+        tree.refreshInbox(ws || undefined);
+        if (activeInstance && ws) invalidateSWR(swrKey(activeInstance.id, ws, "ws-inbox-tab"));
+      } else if (ev.kind === "workspace.changed" || ev.kind === "session.changed" || ev.kind === "store.changed") {
         // Sync reactivity (klanker#184): a store.changed echoes synced
         // datoms (messages/sessions/personas) landing in the local store —
         // stale the cache lanes and re-pull session rows instead of
@@ -658,14 +713,13 @@ export function App() {
   const selectChat = (ws: string, persona: string, chatId: string, focus = false) => {
     flushDeltas();
     const key = `${ws} ${persona}`;
+    const preBucket = normBucket(chatsRef.current[key] ?? loadBucket(key) ?? EMPTY_BUCKET);
+    const preHit = preBucket.items.find((i) => i.id === chatId || (i.session && i.session === chatId));
+    const preRow = tree.sessionRowsOf(ws, persona)?.find((r) => r.chatId === chatId || r.session === chatId);
+    const readSession = preHit?.session || preRow?.session || (preHit ? "" : chatId);
+    if (readSession) markSessionRead(ws, readSession);
     setSelWs(ws);
     setSelPersona(persona);
-    setUnread((prev) => {
-      if (!prev.has(key)) return prev;
-      const next = new Set(prev);
-      next.delete(key);
-      return next;
-    });
     setChats((prev) => {
       const current = normBucket(prev[key] ?? loadBucket(key) ?? EMPTY_BUCKET);
       const hit = current.items.find((i) => i.id === chatId || (i.session && i.session === chatId));
@@ -727,12 +781,6 @@ export function App() {
     const key = `${ws} ${persona}`;
     setSelWs(ws);
     setSelPersona(persona);
-    setUnread((prev) => {
-      if (!prev.has(key)) return prev;
-      const next = new Set(prev);
-      next.delete(key);
-      return next;
-    });
     setChats((prev) => {
       const current = normBucket(prev[key] ?? loadBucket(key) ?? EMPTY_BUCKET);
       const draft = current.items.find((i) => i.draft);
@@ -745,6 +793,32 @@ export function App() {
         [key]: { openId: id, items: [...current.items, { id, session: "", messages: [], draft: true }] },
       };
     });
+  };
+
+  const selectPersona = (ws: string, persona: string) => {
+    flushDeltas();
+    setSelWs(ws);
+    setSelPersona(persona);
+    const rows = tree.sessionRowsOf(ws, persona);
+    const newest = newestSession(rows);
+    if (newest) {
+      selectChat(ws, persona, newest.chatId || newest.session);
+      return;
+    }
+    if (rows) {
+      newChat(ws, persona);
+      return;
+    }
+    const inst0 = activeInstance;
+    if (!inst0) return;
+    void fetchSWR(sessionListKey(inst0.id, ws, persona), () => api.listSessions(inst0, ws, persona), { ttlMs: 15_000, persist: "session" })
+      .then((serverRows) => {
+        if (selWsRef.current !== ws || selPersonaRef.current !== persona) return;
+        const latest = newestSession(serverRows);
+        if (latest) selectChat(ws, persona, latest.id);
+        else newChat(ws, persona);
+      })
+      .catch(() => {});
   };
 
   const updateSettings = useCallback((mutate: (current: DesktopSettings) => DesktopSettings) => {
@@ -1289,19 +1363,6 @@ export function App() {
           applyToChat,
         }, true);
       }
-      // Turn finished while the user was looking at a different
-      // ws/persona — mark that contact unread (sidebar badge).
-      {
-        const contactKey = `${busy.wsId} ${busy.persona}`;
-        if (contactKey !== `${selWsRef.current} ${selPersonaRef.current}`) {
-          setUnread((prev) => {
-            if (prev.has(contactKey)) return prev;
-            const next = new Set(prev);
-            next.add(contactKey);
-            return next;
-          });
-        }
-      }
     }
   };
 
@@ -1620,8 +1681,8 @@ export function App() {
     link: activityLink,
     liveKeys: activityLiveKeys,
     notices: streamStatus,
-    approvals: approvals.pendingRows,
-  }), [activityLink, activityLiveKeys, streamStatus, approvals.pendingRows]);
+    approvals: approvals.allPendingRows,
+  }), [activityLink, activityLiveKeys, streamStatus, approvals.allPendingRows]);
   const openAvatar = (slot: "header" | "thinking" | "orb", personaId: string, personaName: string, session: string, size: number, forceLive: boolean) => (
     <PersonaActivityAvatar
       workspace={selWs}
@@ -1689,11 +1750,64 @@ export function App() {
     setWsModal(null);
   };
 
+  const onboardingWs = tree.workspaces.length === 1 ? tree.workspaces[0] : null;
+  const onboardingPersonas = onboardingWs ? tree.treePersonas[onboardingWs.id] : undefined;
+  const onboardingSessionsSettled = !!onboardingWs && onboardingPersonas !== undefined && onboardingPersonas.every((p) => tree.serverSessions[`${onboardingWs.id} ${p.id}`] !== undefined);
+  const totalServerSessions = (onboardingPersonas || []).reduce((n, p) => n + (tree.serverSessions[`${onboardingWs?.id || ""} ${p.id}`]?.length ?? 0), 0);
+  const hasNonDefaultNamedPersona = Object.values(tree.treePersonas).some((rows) => rows.some((p) => p.id !== "default"));
+  const isFreshEmptyHost = tree.workspacesLoaded && tree.workspaces.length <= 1 && (!onboardingWs || (onboardingSessionsSettled && totalServerSessions === 0)) && !hasNonDefaultNamedPersona;
+  const startAutoOpen = !startDismissed && !!startRecord && !startRecord.done && isFreshEmptyHost;
+  const startOpen = startManualOpen || startAutoOpen;
+  const onboardingPersonaIds = (onboardingPersonas || []).map((p) => p.id).join(",");
+
+  useEffect(() => {
+    if (inst.auth !== "ok" || !onboardingWs || !onboardingPersonas) return;
+    for (const persona of onboardingPersonas) tree.expandPersona(onboardingWs.id, persona.id);
+  }, [inst.auth, onboardingWs?.id, onboardingPersonaIds]);
+
   if (inst.auth !== "ok") {
     return <AuthGate auth={inst.auth} />;
   }
 
   const liveOpen = isLoadingTurn || remoteActive;
+  const attentionRows: SidebarAttentionRow[] = (() => {
+    if (!selWs) return [];
+    const personas = tree.personasOf(selWs) || [];
+    const locate = (session: string) => {
+      for (const persona of personas) {
+        const row = tree.sessionRowsOf(selWs, persona.id)?.find((s) => s.session === session);
+        if (row) return { persona, row };
+      }
+      return null;
+    };
+    const out: SidebarAttentionRow[] = [];
+    const seen = new Set<string>();
+    const push = (session: string, state: SidebarAttentionRow["state"], label: string, personaHint = "") => {
+      if (!session || seen.has(`${state}:${session}`)) return;
+      const hit = locate(session);
+      const persona = hit?.persona || personas.find((p) => p.id === personaHint);
+      if (!persona) return;
+      seen.add(`${state}:${session}`);
+      out.push({
+        ws: selWs,
+        personaId: persona.id,
+        personaName: personaVisibleLabel(persona),
+        chatId: hit?.row.chatId || session,
+        session,
+        label,
+        state,
+      });
+    };
+    for (const approval of approvals.allPendingRows) {
+      if (approval.workspace && approval.workspace !== selWs) continue;
+      push(approval.session || "", "waiting-for-user", approval.summary || approval.tool || "approval needed");
+    }
+    for (const busy of Object.values(turnBusy)) {
+      if (busy.wsId !== selWs) continue;
+      push(busy.session, "running", "turn running", busy.persona);
+    }
+    return out.sort((a, b) => (a.state === b.state ? 0 : a.state === "waiting-for-user" ? -1 : 1));
+  })();
   const headerMark = selPersona ? openAvatar("header", selPersona, personaLabel || selPersona, openSession, 16, liveOpen) : null;
   const thinkingMark = selPersona ? openAvatar("thinking", selPersona, personaLabel || selPersona, openSession, 14, liveOpen) : null;
   const firstMark = firstPersonaRow
@@ -1742,16 +1856,16 @@ export function App() {
 
   return (
     <ActivityProvider value={activityEnv}>
-    {((startError && !startErrorClosed) || (startRecord && !startRecord.done)) && (
+    {startOpen && (
       <OnboardingFrame
         record={startRecord}
-        error={startError && !startErrorClosed ? startError : null}
+        error={startManualOpen && startError && !startErrorClosed ? startError : null}
         busy={startBusy}
         onAdvance={() => void changeStart("advance")}
         onBack={() => void changeStart("back")}
         onSubmit={(page, answers, action) => void changeStart(action, { page, answers })}
         onRetry={() => void loadStart()}
-        onClose={() => setStartErrorClosed(true)}
+        onClose={dismissStart}
       />
     )}
     <div
@@ -1792,16 +1906,26 @@ export function App() {
           emptyNote={herdStatus?.state === "incompatible" ? herdStatus.detail || "incompatible relay" : undefined}
           workspaces={tree.workspaces}
           wsHostsOf={tree.wsHostsOf}
-          personasOf={(ws) =>
-            tree.personasOf(ws)?.map((p) => ({
-              ...p,
-              unread: (p.unread ?? 0) + (unread.has(`${ws} ${p.id}`) ? 1 : 0),
-            }))
-          }
+          personasOf={tree.personasOf}
           sessionRowsOf={tree.sessionRowsOf}
           selWs={selWs}
           selPersona={selPersona}
           openChatId={openChat?.id ?? null}
+          openSessionKey={selWs && openSession ? sessionReadKey(selWs, openSession) : ""}
+          attentionRows={attentionRows}
+          personaAvatar={(row) => (
+            <PersonaActivityAvatar
+              workspace={row.workspace}
+              personaId={row.personaId}
+              personaName={row.personaName}
+              session={row.session}
+              size={row.size}
+              slot="sidebar"
+              allowSleep={false}
+              fallbackLook={row.appearance}
+              fallbackAvatar={row.avatar ?? null}
+            />
+          )}
           width={sidebarWidth}
           collapsed={effectiveSidebarCollapsed}
           onResize={setSidebarWidth}
@@ -1809,6 +1933,7 @@ export function App() {
           onExpandWs={tree.expandWs}
           onExpandPersona={tree.expandPersona}
           onSelectChat={(ws, p, id) => { selectChat(ws, p, id); setNavOpen(false); }}
+          onSelectPersona={(ws, p) => { selectPersona(ws, p); setNavOpen(false); }}
           onNewChat={(ws, p) => { newChat(ws, p); setNavOpen(false); }}
           onDeleteChat={deleteChat}
           onRenameChat={renameChat}
@@ -1891,7 +2016,7 @@ export function App() {
           onOpenDevices={() => openSettings("devices")}
           onOpenSettings={() => openSettings()}
           onOpenWorkspace={() => selWs && setWsModal({ id: selWs })}
-          workspaceUnread={Object.values(tree.personaCounts[selWs] || {}).reduce((n, c) => n + (c.open ?? 0), 0)}
+          workspaceUnread={Object.values(tree.personaCounts[selWs] || {}).reduce((n, c) => n + (c.unread ?? c.open ?? 0) + (c.running ?? 0), 0)}
           onOpenNav={() => setNavOpen(true)}
           onOpenPalette={() => setPaletteOpen(true)}
           onToggleWorkbench={() => setWorkbenchOpen((v) => !v)}
@@ -2138,7 +2263,7 @@ export function App() {
           } : undefined}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveSettings}
-          onRestartStart={() => void changeStart("restart")}
+          onRestartStart={restartStartFlow}
           onProvidersChanged={refreshProviders}
         />
       )}

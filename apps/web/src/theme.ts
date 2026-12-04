@@ -47,8 +47,6 @@ export function applyResolvedMode(mode: ResolvedThemeMode): void {
 }
 
 const listeners = new Set<() => void>();
-const THEME_SWITCH_MS = 240;
-let themeSwitchTimer: number | undefined;
 
 function reducedMotion(): boolean {
   try {
@@ -58,10 +56,7 @@ function reducedMotion(): boolean {
   }
 }
 
-function clearThemeSwitchTimer(): void {
-  if (themeSwitchTimer !== undefined) window.clearTimeout(themeSwitchTimer);
-  themeSwitchTimer = undefined;
-}
+type ViewTransitionLike = { finished: Promise<void> };
 
 /** Apply a user/system-initiated mode flip as one synchronized crossfade.
  *  Bootstrap still calls applyResolvedMode directly and stays instant. */
@@ -72,19 +67,25 @@ function transitionResolvedMode(mode: ResolvedThemeMode): void {
     applyResolvedMode(mode);
     return;
   }
-  clearThemeSwitchTimer();
-  if (reducedMotion()) {
-    root.classList.remove("theme-switching");
-    applyResolvedMode(mode);
+  const startViewTransition = (document as Document & {
+    startViewTransition?: (update: () => void) => ViewTransitionLike;
+  }).startViewTransition;
+  if (typeof startViewTransition === "function" && !reducedMotion()) {
+    root.classList.add("theme-view-transition");
+    const cleanup = () => root.classList.remove("theme-view-transition");
+    try {
+      const vt = startViewTransition.call(document, () => {
+        applyResolvedMode(mode);
+      });
+      void vt.finished.catch(() => {}).then(cleanup);
+    } catch {
+      cleanup();
+      applyResolvedMode(mode);
+    }
     return;
   }
-  root.classList.add("theme-switching");
+  root.classList.remove("theme-view-transition");
   applyResolvedMode(mode);
-  themeSwitchTimer = window.setTimeout(() => {
-    root.classList.remove("theme-switching");
-    themeSwitchTimer = undefined;
-  }, THEME_SWITCH_MS);
-  (themeSwitchTimer as unknown as { unref?: () => void }).unref?.();
 }
 
 export function setThemePreference(pref: ThemeModePreference): void {
