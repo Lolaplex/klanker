@@ -240,7 +240,7 @@ export function QuickAskApp() {
                 value={persona}
                 onChange={choosePersona}
                 options={personas.map((p) => ({ value: p.id, label: p.name || p.id }))}
-                ariaLabel="Persona"
+                ariaLabel="Klanker"
                 className="h-8 min-h-0 px-2 py-1 text-[11px]"
               />
             </div>

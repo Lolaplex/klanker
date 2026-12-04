@@ -7,23 +7,23 @@ import type { ActivityState } from "./types.ts";
 export function activityLabel(state: ActivityState): string {
   switch (state) {
     case "idle":
-      return "The persona is idle.";
+      return "Klanker is idle.";
     case "connecting":
-      return "The persona is connecting.";
+      return "Klanker is connecting.";
     case "thinking":
-      return "The persona is thinking.";
+      return "Klanker is thinking.";
     case "tool-running":
-      return "The persona runs a tool.";
+      return "Klanker is running a tool.";
     case "streaming":
-      return "The persona writes a reply.";
+      return "Klanker is writing a reply.";
     case "waiting-for-user":
-      return "The persona waits for you.";
+      return "Klanker is waiting for you.";
     case "done":
-      return "The persona is done.";
+      return "Klanker is done.";
     case "error":
-      return "The persona has an error.";
+      return "Klanker encountered an error.";
     case "offline":
-      return "The persona is offline.";
+      return "Klanker is offline.";
     case "incompatible":
       return "The relay is not compatible.";
   }

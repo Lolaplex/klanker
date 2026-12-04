@@ -102,7 +102,7 @@ export const PersonaFaceControls: React.FC<{
 
   return (
     <div className="flex flex-col items-start gap-2">
-      <div className="grid grid-cols-7 gap-1.5" role="group" aria-label="Persona shape">
+      <div className="grid grid-cols-7 gap-1.5" role="group" aria-label="Klanker shape">
         {PRESET_IDS.map((id) => {
           const preset = BODY_PRESETS[id];
           const selected = !face?.avatar && bodyMatches(currentBody, preset);

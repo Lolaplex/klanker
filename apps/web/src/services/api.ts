@@ -1044,7 +1044,7 @@ export const api = {
     const roleOk = !!row && (row.role || "") === (fields.role || "");
     const appendOk = !!row && (row.system_append || "") === (fields.system_append || "");
     if (!row || !nameOk || !roleOk || !appendOk) {
-      throw new Error("relay did not persist the persona update — it needs a newer agents-relay (update endpoint)");
+      throw new Error("relay did not persist the Klanker update — it needs a newer agents-relay (update endpoint)");
     }
     return { id, ...fields };
   },

@@ -157,7 +157,7 @@ describe("KlankerList compact badges", () => {
     assert.ok(!html.includes("md:group-hover/session:flex"), "session overlay hover actions still present");
     assert.ok(!html.includes("md:group-hover:flex"), "workspace overlay hover actions still present");
     assert.ok(!html.includes("md:group-hover:opacity-100"), "in-flow opacity actions still present");
-    for (const title of ['title="Edit persona', 'title="Archive persona"', 'title="Rename chat"', 'title="Fork chat"', 'title="Delete session"', 'title="Archive workspace"']) {
+    for (const title of ['title="Edit Klanker', 'title="Archive Klanker"', 'title="Rename chat"', 'title="Fork chat"', 'title="Delete session"', 'title="Archive workspace"']) {
       assert.ok(!html.includes(title), `inline hover action ${title} still rendered`);
     }
   });

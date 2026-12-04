@@ -3,7 +3,7 @@ import { Header } from "./components/Header";
 import { KlankerList } from "./components/KlankerList";
 import { ChatConsole, type ChatPick } from "./components/ChatConsole";
 import { InstanceSheet } from "./components/InstanceSheet";
-import { NewKlankerModal } from "./components/NewKlankerModal";
+import { ConnectDeviceModal } from "./components/ConnectDeviceModal";
 import { SettingsPanel, type SettingsTab } from "./components/SettingsPanel";
 import {
   DesktopSettings,
@@ -50,7 +50,6 @@ import { refreshProviders as forceHostProviderRefresh } from "./services/streamE
 import { Kicker, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
 import { AuthGate } from "./components/AuthGate";
-import { PairModal } from "./components/PairModal";
 import { WorkbenchRail } from "./components/workbench/WorkbenchRail";
 import type { WorkbenchDetail, WorkbenchTabId } from "./components/workbench/types";
 import { WorkspaceModal, type WorkspaceTab } from "./components/WorkspaceModal";
@@ -134,7 +133,6 @@ export function App() {
   // One live turn per `ws::session` — parallel sessions never lock each
   // other (klanker#150).
   const [turnBusy, setTurnBusy] = useState<Record<string, TurnBusy>>({});
-  const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [settings, setSettings] = useState<DesktopSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Deep-link target for the next settings open (klanker#188 W15-06): the
@@ -180,7 +178,7 @@ export function App() {
   });
   const startGen = useRef(0);
   const [namingPersona, setNamingPersona] = useState<PersonaNameTarget | null>(null);
-  const [pairOpen, setPairOpen] = useState(false);
+  const [connectDevice, setConnectDevice] = useState<{ mode?: "connect" | "add" } | null>(null);
   const [storeSupported, setStoreSupported] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
@@ -1726,7 +1724,7 @@ export function App() {
   const openPersonaNameStep = async (ws: string, rawId?: string) => {
     const inst0 = activeInstance;
     if (!inst0 || !ws) return;
-    const typed = rawId ?? (await dialogs.prompt("Enter an id for the new persona."));
+    const typed = rawId ?? (await dialogs.prompt("Enter an id for the new Klanker."));
     if (typed == null) return;
     let existing = tree.personasOf(ws) || [];
     try {
@@ -1740,7 +1738,7 @@ export function App() {
       return;
     }
     if (plan.action === "exists") {
-      setWsNote("This persona already exists.");
+      setWsNote("This Klanker already exists.");
       return;
     }
     const target: PersonaNameTarget = {
@@ -1981,12 +1979,12 @@ export function App() {
           onEditPersona={(ws, persona) => setPersonaEditor({ ws, persona })}
           onDeletePersona={async (ws, persona) => {
             const inst0 = activeInstance;
-            if (!inst0 || !(await dialogs.confirm(`Archive persona "${persona}"?`, { danger: true }))) return;
+            if (!inst0 || !(await dialogs.confirm(`Archive Klanker "${persona}"?`, { danger: true }))) return;
             void api
               .deletePersona(inst0, ws, persona)
               .then(() => api.listPersonas(inst0, ws))
               .then((rows) => tree.setTreePersonas((prev) => ({ ...prev, [ws]: rows })))
-              .catch((e) => setWsNote(`persona: ${e instanceof Error ? e.message : e}`));
+              .catch((e) => setWsNote(`Klanker: ${e instanceof Error ? e.message : e}`));
           }}
           sessionActivity={(row) => (
             <SessionActivityDot
@@ -2211,7 +2209,7 @@ export function App() {
         <Dialog
           open
           onClose={personaNameCard.onSkip}
-          title={personaNameCard.mode === "create" ? "Name this persona" : "Name your first persona"}
+          title={personaNameCard.mode === "create" ? "Name this Klanker" : "Name your first Klanker"}
         >
           <FirstPersonaCard
             key={`${personaNameCard.mode}:${personaNameCard.workspaceId}:${personaNameCard.personaId}`}
@@ -2227,11 +2225,6 @@ export function App() {
           />
         </Dialog>
       )}
-      <NewKlankerModal
-        isOpen={isNewModalOpen}
-        onClose={() => setIsNewModalOpen(false)}
-        onConnected={() => void inst.refreshInstances()}
-      />
       {instanceSheetInst && (
         <InstanceSheet
           instance={inst.instances.find((i) => i.id === instanceSheetInst.id) ?? instanceSheetInst}
@@ -2263,13 +2256,9 @@ export function App() {
               setSettingsOpen(false);
               setInstanceSheetInst(i);
             },
-            onConnect: () => {
+            onConnect: (mode) => {
               setSettingsOpen(false);
-              setIsNewModalOpen(true);
-            },
-            onPair: () => {
-              setSettingsOpen(false);
-              setPairOpen(true);
+              setConnectDevice({ mode });
             },
           } : undefined}
           onClose={() => setSettingsOpen(false)}
@@ -2314,8 +2303,16 @@ export function App() {
           onClose={() => setPersonaEditor(null)}
         />
       )}
-      {pairOpen && activeInstance && (
-        <PairModal instance={activeInstance} onClose={() => setPairOpen(false)} />
+      {connectDevice && devicesInst && (
+        <ConnectDeviceModal
+          instance={devicesInst}
+          initialMode={connectDevice.mode}
+          onClose={() => setConnectDevice(null)}
+          onConnected={() => {
+            invalidateSWR(swrKey("local", "devices-panel"));
+            void inst.refreshInstances();
+          }}
+        />
       )}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

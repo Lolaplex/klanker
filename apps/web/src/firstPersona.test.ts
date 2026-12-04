@@ -235,7 +235,7 @@ describe("FirstPersonaCard save flow", () => {
     );
     try {
       const html = r.html().toLowerCase();
-      assert.ok(html.includes("name your first persona"));
+      assert.ok(html.includes("name your first klanker"));
       assert.ok(html.includes('aria-label="name"'));
       assert.ok(html.includes('aria-label="goal"'));
       assert.ok(html.includes('data-avatar-slot="orb"'));
@@ -477,13 +477,13 @@ describe("new persona name step", () => {
     );
     try {
       const html = r.html().toLowerCase();
-      assert.ok(html.includes("name this persona"));
+      assert.ok(html.includes("name this klanker"));
       assert.ok(html.includes('aria-label="name"'));
       assert.ok(html.includes('aria-label="goal"'));
       assert.ok(html.includes('data-avatar-slot="orb"'));
       assert.ok(html.includes(">start<"));
       assert.ok(html.includes(">skip<"));
-      assert.ok(html.includes("skip does not save this persona."));
+      assert.ok(html.includes("skip does not save this klanker."));
       assert.ok(!html.includes("default"));
     } finally {
       r.unmount();
@@ -580,7 +580,7 @@ describe("FirstPersonaCard dialog shell", () => {
       React.createElement(Dialog, {
         open: true,
         onClose: () => { skipped += 1; },
-        title: "Name your first persona",
+        title: "Name your first Klanker",
       },
         React.createElement(FirstPersonaCard, {
           inDialog: true,
@@ -597,7 +597,7 @@ describe("FirstPersonaCard dialog shell", () => {
       assert.ok(html.includes('role="dialog"'), "dialog role missing");
       assert.ok(html.includes("bg-black/70"), "shared dark backdrop missing");
       assert.ok(html.includes('data-testid="first-persona-card"'), "card test id missing");
-      assert.equal((html.match(/Name your first persona/g) || []).length, 1, "duplicate card title rendered");
+      assert.equal((html.match(/Name your first Klanker/g) || []).length, 1, "duplicate card title rendered");
       assert.ok(!html.includes('id="first-persona-title"'), "internal standalone title leaked into dialog");
       const close = document.querySelector('button[aria-label="Close"]') as HTMLButtonElement | null;
       assert.ok(close, "dialog close button missing");

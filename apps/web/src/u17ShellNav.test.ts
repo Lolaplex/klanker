@@ -143,8 +143,8 @@ describe("sidebar navigation", () => {
       assert.ok(!html.includes('title="Rename chat"'), "inline hover rename button still rendered");
       assert.ok(!html.includes('title="Fork chat"'), "inline hover fork button still rendered");
       assert.ok(!html.includes('title="Delete session"'), "inline hover delete button still rendered");
-      assert.ok(!html.includes('title="Edit persona'), "inline hover persona edit button still rendered");
-      assert.ok(!html.includes('title="Archive persona"'), "inline hover persona archive button still rendered");
+      assert.ok(!html.includes('title="Edit Klanker'), "inline hover persona edit button still rendered");
+      assert.ok(!html.includes('title="Archive Klanker"'), "inline hover persona archive button still rendered");
     } finally {
       r.unmount();
     }

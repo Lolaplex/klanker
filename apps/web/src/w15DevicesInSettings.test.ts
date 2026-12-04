@@ -116,18 +116,22 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
       await act(async () => devicesTab.click());
       await flush(60);
       const html = r.html();
-      // Layer-1 pairing action bar — unchanged, only the placement moved.
-      assert.ok(html.includes("Link a device"), "Link a device missing");
-      assert.ok(html.includes("Join a hub"), "Join a hub missing");
+      // Unified layer-1 device action bar.
+      assert.ok(html.includes("+ Connect device"), "connect device action missing");
+      assert.ok(!html.includes("Link a device"), "split link action remains");
+      assert.ok(!html.includes("Join a hub"), "split join action remains");
       assert.ok(html.includes("Refresh devices"), "manual refresh missing");
-      // Operator sections: self, hub links, paired devices, ops remotes.
-      assert.ok(html.includes("this host"), "host section missing");
-      assert.ok(html.includes("paired hub links"), "hub links section missing");
+      // One operator list: self, outbound relay links, paired devices, ops remotes.
+      assert.ok(html.includes("devices"), "devices section missing");
+      assert.ok(html.includes("this device"), "this-device badge missing");
+      assert.ok(!html.includes("paired hub links"), "split hub-links heading remains");
+      assert.ok(!html.includes("connected &amp; paired devices"), "split paired-devices heading remains");
       assert.ok(html.includes("connected"), "hub link badge missing");
+      assert.ok(html.includes("relay"), "relay badge missing");
       assert.ok(html.includes("devbox"), "host label missing");
       assert.ok(html.includes("phone"), "paired device row missing");
-      assert.ok(html.includes("revoke"), "revoke control missing");
-      assert.ok(html.includes("disconnect"), "hub disconnect control missing");
+      assert.ok(html.includes("Revoke"), "revoke control missing");
+      assert.ok(html.includes("Disconnect"), "hub disconnect control missing");
       assert.ok(html.includes("advanced / ops remotes"), "advanced section missing");
       // The hub payloads must actually be pulled — no capability was dropped.
       for (const path of ["/v1/hub/links", "/v1/hub/devices", "/v1/hub/leases", "/v1/host"]) {
@@ -139,15 +143,15 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     }
   });
 
-  it("Link a device / Join a hub fire the same handlers the sheet used", async () => {
+  it("+ Connect device fires the unified connect handler", async () => {
     let paired = 0;
-    let connected = 0;
+    const connectedModes: unknown[] = [];
     const fx = stubFetch(hubPayloads);
     const props = settingsProps({
       devices: {
         ...devicesProps(),
         onPair: () => { paired += 1; },
-        onConnect: () => { connected += 1; },
+        onConnect: (mode?: "connect" | "add") => { connectedModes.push(mode); },
       },
     });
     const r = await renderInDom(React.createElement(SettingsPanel, props as never));
@@ -155,13 +159,11 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
       const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
       await act(async () => devicesTab.click());
       await flush(60);
-      const linkBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "Link a device") as HTMLButtonElement;
-      const joinBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "Join a hub") as HTMLButtonElement;
-      assert.ok(linkBtn && joinBtn, "pairing buttons missing");
-      await act(async () => linkBtn.click());
-      await act(async () => joinBtn.click());
-      assert.equal(paired, 1, "onPair never fired");
-      assert.equal(connected, 1, "onConnect never fired");
+      const connectBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "+ Connect device") as HTMLButtonElement;
+      assert.ok(connectBtn, "unified connect button missing");
+      await act(async () => connectBtn.click());
+      assert.equal(paired, 0, "legacy onPair fired");
+      assert.deepEqual(connectedModes, [undefined], "onConnect did not fire exactly once");
     } finally {
       r.unmount();
       fx.restore();
@@ -174,8 +176,8 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     try {
       await flush(60);
       const html = r.html();
-      assert.ok(html.includes("Link a device"), "devices surface not mounted on open");
-      assert.ok(html.includes("Join a hub"), "join control not mounted on open");
+      assert.ok(html.includes("+ Connect device"), "devices surface not mounted on open");
+      assert.ok(!html.includes("Join a hub"), "split join control mounted on open");
       const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
       assert.equal(devicesTab.getAttribute("aria-selected"), "true", "devices tab not selected");
     } finally {

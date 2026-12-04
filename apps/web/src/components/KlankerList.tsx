@@ -267,7 +267,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
 
   const workspaceMenuItems = (w: WorkspaceRow): ContextMenuItem[] => [
     { id: "new-chat", label: "New chat", icon: <Plus className={iconClass} />, onSelect: () => onNewChat(w.id, personaFor(w.id)) },
-    { id: "new-persona", label: "New persona", icon: <Plus className={iconClass} />, onSelect: () => onNewPersona(w.id) },
+    { id: "new-persona", label: "New Klanker", icon: <Plus className={iconClass} />, onSelect: () => onNewPersona(w.id) },
     { id: "workspace-settings", label: "Workspace settings", icon: <Settings2 className={iconClass} />, onSelect: () => onWorkspaceSettings(w.id) },
     { id: "share-invite", label: "Share / Invite", icon: <Share2 className={iconClass} />, disabled: !onWorkspaceShare, onSelect: () => onWorkspaceShare?.(w.id) },
     { id: "workspace-separator", separator: true },
@@ -276,9 +276,9 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
 
   const personaMenuItems = (ws: string, persona: PersonaRow): ContextMenuItem[] => [
     { id: "new-chat", label: "New chat", icon: <Plus className={iconClass} />, onSelect: () => onNewChat(ws, persona.id) },
-    { id: "edit-persona", label: "Edit persona", icon: <Pencil className={iconClass} />, disabled: !onEditPersona, onSelect: () => onEditPersona?.(ws, persona.id) },
+    { id: "edit-persona", label: "Edit Klanker", icon: <Pencil className={iconClass} />, disabled: !onEditPersona, onSelect: () => onEditPersona?.(ws, persona.id) },
     { id: "persona-separator", separator: true },
-    { id: "archive-persona", label: "Archive persona", icon: <Archive className={iconClass} />, danger: true, onSelect: () => onDeletePersona(ws, persona.id) },
+    { id: "archive-persona", label: "Archive Klanker", icon: <Archive className={iconClass} />, danger: true, onSelect: () => onDeletePersona(ws, persona.id) },
   ];
 
   const sessionMenuItems = (ws: string, persona: string, row: SessionRow): ContextMenuItem[] => [
@@ -474,7 +474,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
         type="button"
         onClick={() => activatePersona(ws, p, true)}
         title={personaVisibleLabel(p)}
-        aria-label={`Persona ${personaVisibleLabel(p)}`}
+        aria-label={`Klanker ${personaVisibleLabel(p)}`}
         className={`relative flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${selected ? "bg-elevated ring-1 ring-strong" : "hover:bg-hover"}`}
       >
         {contactAvatar(ws, p, 32)}
@@ -590,7 +590,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
 
             {/* Step 3 slot: collapsible Project cards render above persona contacts. */}
             {!activeWs && <p className={`px-3 py-2 font-mono text-[11px] ${!q && emptyNote ? "text-red-400" : "text-ink-dim"}`}>{q ? "no matches" : emptyNote || "no workspaces yet — create one."}</p>}
-            {activeWs && visiblePersonas.length === 0 && <p className="px-3 py-2 font-mono text-[11px] text-ink-dim">{q ? "no matches" : activePersonas === undefined ? "…" : "no personas yet"}</p>}
+            {activeWs && visiblePersonas.length === 0 && <p className="px-3 py-2 font-mono text-[11px] text-ink-dim">{q ? "no matches" : activePersonas === undefined ? "…" : "no Klankers yet"}</p>}
             {activeWs && visiblePersonas.map(renderPersona)}
             {activeWs && !q && (
               <button
@@ -598,7 +598,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                 onClick={() => onNewPersona(activeWs.id)}
                 className="mx-1.5 mt-1 flex w-[calc(100%-0.75rem)] items-center gap-1 rounded-md px-2.5 py-1.5 text-left font-mono text-[11px] text-ink-muted hover:bg-hover hover:text-ink-primary"
               >
-                <Plus className="h-3 w-3" /> new persona
+                <Plus className="h-3 w-3" /> new Klanker
               </button>
             )}
           </div>

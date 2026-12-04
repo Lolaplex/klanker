@@ -211,7 +211,7 @@ describe("Sidebar V1 persona contacts", () => {
   it("stacks persona avatars in the collapsed 52px rail", async () => {
     const r = await renderList(baseProps({ collapsed: true }));
     try {
-      const railButton = document.querySelector('button[aria-label="Persona Nova"]') as HTMLButtonElement;
+      const railButton = document.querySelector('button[aria-label="Klanker Nova"]') as HTMLButtonElement;
       assert.ok(railButton, "collapsed persona avatar button missing");
       assert.ok(railButton.querySelector('[data-avatar-box="true"]'), "collapsed rail does not render the persona avatar");
       assert.ok(document.querySelector('button[aria-label="Switch workspace"]'), "collapsed workspace switcher missing");

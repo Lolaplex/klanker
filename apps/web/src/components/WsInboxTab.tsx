@@ -187,11 +187,11 @@ export function WsInboxTab({
       {composeOpen && (
         <div className="flex flex-col gap-2 border border-subtle rounded-md p-2.5">
           <label className="flex flex-col gap-1">
-            <span className={labelClass}>to persona</span>
+            <span className={labelClass}>to Klanker</span>
             <Select
               value={handoffPersona || personas[0]?.id || ""}
               onChange={setHandoffPersona}
-              ariaLabel="handoff target persona"
+              ariaLabel="handoff target Klanker"
               options={personas.map((p) => ({ value: p.id, label: p.name || p.id }))}
             />
           </label>
@@ -232,7 +232,7 @@ export function WsInboxTab({
 
       {!loading && rows.length === 0 && (
         <p className="text-[11px] text-ink-dim">
-          no handoffs yet — personas pass work to each other here.
+          no handoffs yet — Klankers pass work to each other here.
         </p>
       )}
 

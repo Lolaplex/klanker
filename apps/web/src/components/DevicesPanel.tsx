@@ -19,11 +19,10 @@ export interface DevicesPanelProps {
   instances: KlankerInstance[];
   /** Open the legacy/advanced instance sheet for a row. */
   onEditInstance: (inst: KlankerInstance) => void;
-  /** Open the connect sheet (NewKlankerModal — hub/ws invite + code).
-   *  Required: the action bar is always visible (klanker#159 U04). */
-  onConnect: () => void;
-  /** Open the mint sheet (PairModal — single-use device/browser invite). */
-  onPair: () => void;
+  /** Open the unified connect device modal. */
+  onConnect: (mode?: "connect" | "add") => void;
+  /** Compatibility hook for older callers; the unified modal owns minting now. */
+  onPair?: () => void;
 }
 
 const badgeClass = (on: boolean) =>
@@ -31,19 +30,17 @@ const badgeClass = (on: boolean) =>
     on ? "border-accent text-ink-primary" : "border-strong text-ink-muted"
   }`;
 
-/** Devices & presence surface (klanker#151, moved into Settings → Devices
- *  by klanker#188 W15-06): the operator view of THIS host's hub surface —
- *  self state, paired hub links (spoke side), paired devices (hub side),
- *  active leases. The legacy per-remote ops sheet stays reachable under
- *  "advanced / ops remotes". Rendered inline inside the settings dialog —
- *  pairing/revoke flows are unchanged, only the placement moved. */
+const subtleBadge = "shrink-0 px-1.5 py-0.5 rounded-full border border-strong text-[9px] uppercase tracking-wider text-ink-muted";
+
+/** Unified devices surface: this device, outbound relay links, inbound
+ *  paired devices, and active leases in one operator list. The legacy
+ *  per-remote ops sheet stays reachable under "advanced / ops remotes". */
 export const DevicesPanel: React.FC<DevicesPanelProps> = ({
   instance,
   status,
   instances,
   onEditInstance,
   onConnect,
-  onPair,
 }) => {
   const [labelEdit, setLabelEdit] = useState<string | null>(null);
   const [labelBusy, setLabelBusy] = useState(false);
@@ -82,7 +79,7 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
   }, [devicesSwr.refresh]);
 
   const disconnect = async (link: HubLink) => {
-    if (!(await dialogs.confirm(`Disconnect from hub ${link.label || link.hub_id}?`, { danger: true }))) return;
+    if (!(await dialogs.confirm(`Disconnect from device ${link.label || link.hub_id}?`, { danger: true }))) return;
     try {
       await api.disconnectHub(link.hub_id);
       await load();
@@ -99,6 +96,7 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
       const info = await api.setHostLabel(next);
       const cur = devicesSwr.data;
       if (cur) writeSWR(devicesKey, { ...cur, hostInfo: info }, { persist: "session" });
+      writeSWR(swrKey("local", "host-info"), info, { persist: "session" });
       void devicesSwr.refresh().catch(() => {});
       setLabelEdit(null);
     } catch (e) {
@@ -133,30 +131,27 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
   // 127.0.0.1:8787 on a VPS deployment (klanker#159 U04).
   const serveUrl = caps.spawn ? localRelayBaseUrl() : window.location.origin;
   const isLoopbackHost = isLoopbackOrigin(serveUrl);
-  const primaryBtn = "flex-1 inline-flex items-center justify-center gap-1.5 min-h-9 px-3 py-1.5 bg-accent hover:bg-accent-hover text-accent-ink font-semibold rounded-md transition-colors";
-  const secondaryBtn = "flex-1 inline-flex items-center justify-center gap-1.5 min-h-9 px-3 py-1.5 border border-strong rounded-md bg-elevated hover:bg-hover text-ink-primary transition-colors";
+  const relayBadge = !isLoopbackHost || (devices?.length ?? 0) > 0;
+  const primaryBtn = "inline-flex items-center justify-center gap-1.5 min-h-9 px-3 py-1.5 bg-accent hover:bg-accent-hover text-accent-ink font-semibold rounded-md transition-colors";
+  const actionBtn = "ml-auto shrink-0 px-2 py-0.5 border border-strong rounded-md text-[10px] text-ink-secondary hover:text-ink-primary";
+  const hostMeta = [
+    friendlyHostName(hostId),
+    serveUrl,
+    status?.port ? `:${status.port}` : "",
+    serveHost,
+  ].filter(Boolean).join(" · ");
+  const empty = links !== null && devices !== null && links.length === 0 && devices.length === 0;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col font-mono text-xs">
-      {/* Layer-1 pairing lives here exactly once: pair a device to this
-          host, or connect this host to a hub. Workspace access is never
-          implied — that is layer 2 in workspace settings (klanker#159). */}
       <div className="shrink-0 px-4 py-2.5 border-b border-subtle flex items-center gap-2">
         <button
           type="button"
-          onClick={onPair}
-          title="Generate a QR or code for a phone or another machine to connect here"
-          className={isLoopbackHost ? secondaryBtn : primaryBtn}
+          onClick={() => onConnect()}
+          title="Connect a phone, browser, laptop, or reachable host"
+          className={primaryBtn}
         >
-          Link a device
-        </button>
-        <button
-          type="button"
-          onClick={onConnect}
-          title="Connect this machine to a hub such as your VPS"
-          className={isLoopbackHost ? primaryBtn : secondaryBtn}
-        >
-          Join a hub
+          + Connect device
         </button>
         <button
           type="button"
@@ -169,181 +164,161 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 pb-[max(1rem,var(--sab))] md:pb-4 space-y-4">
-          {(note || devicesSwr.data?.fetchError || devicesSwr.error) && <div className="text-[11px] text-red-500 break-words">{note || devicesSwr.data?.fetchError || devicesSwr.error}</div>}
+        {(note || devicesSwr.data?.fetchError || devicesSwr.error) && <div className="text-[11px] text-red-500 break-words">{note || devicesSwr.data?.fetchError || devicesSwr.error}</div>}
 
-          <section className="space-y-2">
-            <div className="text-[10px] uppercase tracking-wider text-ink-muted">this host</div>
-            <div className="border border-subtle rounded-md p-2.5 space-y-1.5">
-              {/* The friendly label is the identity peers see — prominent,
-                  editable; the raw host id stays muted underneath. */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-ink-muted">name</span>
-                {labelEdit !== null ? (
-                  <span className="flex items-center gap-1 min-w-0">
-                    <input
-                      autoFocus
-                      value={labelEdit}
-                      onChange={(e) => setLabelEdit(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void saveLabel();
-                        if (e.key === "Escape") setLabelEdit(null);
-                      }}
-                      className="w-36 bg-elevated border border-strong focus:border-accent rounded-md px-1.5 py-0.5 text-ink-primary outline-none text-right"
-                    />
-                    <button
-                      type="button"
-                      disabled={labelBusy}
-                      onClick={() => void saveLabel()}
-                      aria-label="Save host name"
-                      className="inline-flex h-6 w-6 items-center justify-center text-ink-secondary hover:text-ink-primary"
-                    >
-                      <Check className="w-3 h-3" />
-                    </button>
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-ink-primary truncate">{hostLabel || friendlyHostName(hostId) || instance.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => setLabelEdit(hostLabel)}
-                      aria-label="Rename this host"
-                      title="Rename this host"
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center text-ink-dim hover:text-ink-primary"
-                    >
-                      <Pencil className="w-3 h-3" />
-                    </button>
-                  </span>
-                )}
-              </div>
-              {hostId && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-ink-muted">id</span>
-                  <span className="text-ink-dim truncate text-[10px]">{friendlyHostName(hostId)}</span>
-                </div>
-              )}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-ink-muted">serve</span>
-                <span className={running ? "text-ink-primary" : "text-ink-muted"}>
-                  {status?.state || "unknown"}
-                  {status?.port ? ` · :${status.port}` : ""}
-                  {serveHost ? ` · ${serveHost}` : ""}
-                </span>
-              </div>
-              <div className="text-ink-dim text-[10px] truncate">{serveUrl}</div>
-            </div>
-          </section>
+        <section className="space-y-2">
+          <div className="text-[10px] uppercase tracking-wider text-ink-muted">devices</div>
 
-          <section className="space-y-2">
-            <div className="text-[10px] uppercase tracking-wider text-ink-muted">paired hub links</div>
-            {links === null && <div className="text-ink-dim text-[11px]">…</div>}
-            {links?.length === 0 && (
-              <div className="text-ink-dim text-[11px]">
-                not connected to any hub — use 'Connect to hub' above to join one.
-              </div>
-            )}
-            {links?.map((link) => (
-              <div key={link.hub_id} className="border border-subtle rounded-md p-2.5 space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-ink-primary truncate">{link.label || link.hub_id}</span>
-                  <span className={badgeClass(linkBadge(link) === "connected")}>{linkBadge(link)}</span>
+          <div className="border border-subtle rounded-md p-2.5 space-y-1.5">
+            <div className="flex items-center gap-2 min-w-0">
+              {labelEdit !== null ? (
+                <span className="flex min-w-0 flex-1 items-center gap-1">
+                  <input
+                    autoFocus
+                    value={labelEdit}
+                    onChange={(e) => setLabelEdit(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void saveLabel();
+                      if (e.key === "Escape") setLabelEdit(null);
+                    }}
+                    aria-label="Host name"
+                    className="min-w-0 flex-1 bg-elevated border border-strong focus:border-accent rounded-md px-1.5 py-0.5 text-ink-primary outline-none"
+                  />
                   <button
                     type="button"
-                    onClick={() => void disconnect(link)}
-                    className="ml-auto shrink-0 px-2 py-0.5 border border-strong rounded-md text-[10px] text-ink-secondary hover:text-ink-primary"
-                    aria-label={`disconnect ${link.label || link.hub_id}`}
+                    disabled={labelBusy}
+                    onClick={() => void saveLabel()}
+                    aria-label="Save host name"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center text-ink-secondary hover:text-ink-primary"
                   >
-                    disconnect
+                    <Check className="w-3 h-3" />
                   </button>
-                </div>
-                <div className="text-ink-dim text-[10px] truncate">
-                  {link.hub_url} · as {link.device_id || "—"}
-                </div>
-              </div>
-            ))}
-          </section>
+                </span>
+              ) : (
+                <>
+                  <span className="min-w-0 flex-1 truncate text-ink-primary">{hostLabel || friendlyHostName(hostId) || instance.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setLabelEdit(hostLabel)}
+                    aria-label="Rename this host"
+                    title="Rename this host"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center text-ink-dim hover:text-ink-primary"
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                </>
+              )}
+              <span className={badgeClass(running)}>{running ? "online" : status?.state || "unknown"}</span>
+              <span className={subtleBadge}>this device</span>
+              {relayBadge && <span className={subtleBadge}>relay</span>}
+            </div>
+            <div className="text-ink-dim text-[10px] truncate">{hostMeta}</div>
+          </div>
 
-          <section className="space-y-2">
-            <div className="text-[10px] uppercase tracking-wider text-ink-muted">connected &amp; paired devices</div>
-            {devices === null && <div className="text-ink-dim text-[11px]">…</div>}
-            {devices?.length === 0 && (
-              <div className="text-ink-dim text-[11px]">
-                No devices paired yet — click '+ Pair device' above to link another machine.
-              </div>
-            )}
-            {devices?.map((d) => {
-              const pills = deviceWsPills(d, leases || []);
-              const held = deviceLeases(d, leases || []);
-              return (
-                <div key={d.id} className="border border-subtle rounded-md p-2.5 space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className="text-ink-primary truncate">{d.label || d.id}</span>
-                    <span className={badgeClass(deviceBadge(d) === "online")}>{deviceBadge(d)}</span>
-                    <span className="shrink-0 px-1.5 py-0.5 rounded-full border border-strong text-[9px] uppercase tracking-wider text-ink-muted">
-                      {deviceRoleBadge(d.role)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void revoke(d)}
-                      className="ml-auto shrink-0 px-2 py-0.5 border border-strong rounded-md text-[10px] text-red-400 hover:text-ink-primary"
-                      aria-label={`revoke ${d.label || d.id}`}
-                    >
-                      revoke
-                    </button>
-                  </div>
-                  <div className="text-ink-dim text-[10px] truncate">{d.id}{d.host_id ? ` · ${d.host_id}` : ""}</div>
-                  {pills.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {pills.map((ws) => (
-                        <span key={ws} className="px-1.5 py-0.5 rounded-full bg-hover border border-strong text-[9px] text-ink-secondary">
-                          {ws}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {held.map((l) => (
-                    <div key={`${l.ws}:${l.session}`} className="text-[10px] text-ink-muted truncate">
-                      lease {l.ws}:{l.session} · run {l.run_id || "—"} · {Math.max(0, Math.round(l.expires_in))}s
-                    </div>
-                  ))}
-                </div>
-              );
-            })}
-          </section>
+          {links === null && devices === null && <div className="text-ink-dim text-[11px]">…</div>}
 
-          <section className="space-y-2 border-t border-subtle pt-3">
-            <button
-              type="button"
-              onClick={() => setAdvancedOpen((v) => !v)}
-              className="text-[10px] text-ink-dim hover:text-ink-secondary uppercase tracking-wider"
-            >
-              {advancedOpen ? "− hide advanced / ops remotes" : "+ advanced / ops remotes"}
-            </button>
-            {advancedOpen && (
-              <div className="space-y-1">
-                <p className="text-[10px] text-ink-dim">
-                  legacy direct remote mounts (via relay proxy) — kept for relays without hub channel support.
-                </p>
+          {links?.map((link) => (
+            <div key={`link-${link.hub_id}`} className="border border-subtle rounded-md p-2.5 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-ink-primary truncate">{link.label || link.hub_id}</span>
+                <span className={badgeClass(linkBadge(link) === "connected")}>{linkBadge(link)}</span>
+                <span className={subtleBadge}>relay</span>
                 <button
                   type="button"
-                  onClick={() => onEditInstance(instance)}
-                  className="w-full text-left min-h-9 px-2 py-1.5 rounded-md border border-strong text-ink-secondary hover:bg-elevated hover:text-ink-primary"
+                  onClick={() => void disconnect(link)}
+                  className={actionBtn}
+                  aria-label={`disconnect ${link.label || link.hub_id}`}
                 >
-                  {instance.name} <span className="text-ink-dim">local instance settings</span>
+                  Disconnect
                 </button>
-                {opsRemotes.map((i) => (
+              </div>
+              <div className="text-ink-dim text-[10px] truncate">
+                {link.hub_url} · as {link.device_id || "—"}
+              </div>
+            </div>
+          ))}
+
+          {devices?.map((d) => {
+            const pills = deviceWsPills(d, leases || []);
+            const held = deviceLeases(d, leases || []);
+            return (
+              <div key={`device-${d.id}`} className="border border-subtle rounded-md p-2.5 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-ink-primary truncate">{d.label || d.id}</span>
+                  <span className={badgeClass(deviceBadge(d) === "online")}>{deviceBadge(d)}</span>
+                  <span className={subtleBadge}>{deviceRoleBadge(d.role)}</span>
                   <button
-                    key={i.id}
                     type="button"
-                    onClick={() => onEditInstance(i)}
-                    className="w-full text-left min-h-9 px-2 py-1.5 rounded-md border border-strong text-ink-secondary hover:bg-elevated hover:text-ink-primary"
+                    onClick={() => void revoke(d)}
+                    className={`${actionBtn} text-red-400`}
+                    aria-label={`revoke ${d.label || d.id}`}
                   >
-                    {i.name}
-                    <span className="text-ink-dim"> {(i.endpoint?.base_url || "").replace(/^https?:\/\//, "")}</span>
+                    Revoke
                   </button>
+                </div>
+                <div className="text-ink-dim text-[10px] truncate">{d.id}{d.host_id ? ` · ${d.host_id}` : ""}</div>
+                {pills.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {pills.map((ws) => (
+                      <span key={ws} className="px-1.5 py-0.5 rounded-full bg-hover border border-strong text-[9px] text-ink-secondary">
+                        {ws}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {held.map((l) => (
+                  <div key={`${l.ws}:${l.session}`} className="text-[10px] text-ink-muted truncate">
+                    lease {l.ws}:{l.session} · run {l.run_id || "—"} · {Math.max(0, Math.round(l.expires_in))}s
+                  </div>
                 ))}
               </div>
-            )}
-          </section>
+            );
+          })}
+
+          {empty && (
+            <div className="border border-subtle rounded-md p-3 space-y-1 text-[11px] text-ink-dim">
+              <p>No other devices connected yet — click '+ Connect device' above to add a phone, laptop, or VPS.</p>
+              {isLoopbackHost && (
+                <p className="text-[10px]">Syncing across networks requires at least one reachable device (e.g. a VPS or Tailscale peer) as a relay.</p>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="space-y-2 border-t border-subtle pt-3">
+          <button
+            type="button"
+            onClick={() => setAdvancedOpen((v) => !v)}
+            className="text-[10px] text-ink-dim hover:text-ink-secondary uppercase tracking-wider"
+          >
+            {advancedOpen ? "− hide advanced / ops remotes" : "+ advanced / ops remotes"}
+          </button>
+          {advancedOpen && (
+            <div className="space-y-1">
+              <p className="text-[10px] text-ink-dim">
+                legacy direct remote mounts (via relay proxy) — kept for relays without hub channel support.
+              </p>
+              <button
+                type="button"
+                onClick={() => onEditInstance(instance)}
+                className="w-full text-left min-h-9 px-2 py-1.5 rounded-md border border-strong text-ink-secondary hover:bg-elevated hover:text-ink-primary"
+              >
+                {instance.name} <span className="text-ink-dim">local instance settings</span>
+              </button>
+              {opsRemotes.map((i) => (
+                <button
+                  key={i.id}
+                  type="button"
+                  onClick={() => onEditInstance(i)}
+                  className="w-full text-left min-h-9 px-2 py-1.5 rounded-md border border-strong text-ink-secondary hover:bg-elevated hover:text-ink-primary"
+                >
+                  {i.name}
+                  <span className="text-ink-dim"> {(i.endpoint?.base_url || "").replace(/^https?:\/\//, "")}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );
