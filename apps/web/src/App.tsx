@@ -1910,6 +1910,7 @@ export function App() {
       >
         <KlankerList
           key={activeInstance?.id ?? "none"}
+          loading={tree.workspacesLoading}
           emptyNote={herdStatus?.state === "incompatible" ? herdStatus.detail || "incompatible relay" : undefined}
           workspaces={tree.workspaces}
           wsHostsOf={tree.wsHostsOf}
@@ -2157,6 +2158,7 @@ export function App() {
                     }}
                     emptyState={
                       <OnboardingEmpty
+                        loading={tree.workspacesLoading}
                         workspace={tree.workspaces.find((w) => w.id === selWs)?.label || selWs}
                         persona={personaLabel || selPersona}
                         hasWorkspace={Boolean(selWs)}

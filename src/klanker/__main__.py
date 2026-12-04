@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sys
+import threading
 from pathlib import Path
 
 from .nucleus import Nucleus
@@ -768,7 +769,7 @@ def main(argv: list[str] | None = None) -> int:
         from agents_workspace import Host, Workspace
 
         from .gating import apply_approval_env, telegram_refusal, telegram_would_poll
-        from .overlay import ensure_workspace_overlay
+        from .overlay import ensure_workspace_overlay, install_overlay
 
         refusal = telegram_refusal(no_telegram=bool(getattr(args, "no_telegram", False)))
         if refusal:
@@ -786,8 +787,22 @@ def main(argv: list[str] | None = None) -> int:
 
         entry_ws = host.resolve_entry_workspace()
         entry_ws.ensure()
-        for _ws in Workspace.list_all():
-            ensure_workspace_overlay(_ws)
+        # Bundled JSONs copy in microseconds; the expensive part (per-module
+        # --help-json subprocesses, now disk-cached) refreshes on a daemon
+        # thread so the HTTP bind below never blocks on overlay generation.
+        install_overlay(entry_ws.modules, generate=False)
+
+        def _refresh_overlays_bg() -> None:
+            try:
+                for _ws in Workspace.list_all():
+                    ensure_workspace_overlay(_ws)
+            except Exception as exc:  # never crash serve from overlay refresh
+                log.debug("background overlay refresh failed: %s", exc)
+
+        _overlay_thread = threading.Thread(
+            target=_refresh_overlays_bg, name="klanker-overlays", daemon=True
+        )
+        _overlay_thread.start()
         # Children spawned without an explicit workspace inherit this
         # workspace's context; per-request turns override it via ws.env().
         os.environ.update(entry_ws.env())
@@ -938,6 +953,9 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             if _sync_rt is not None:
                 _sync_rt.stop()
+            # Serve is shutting down — let in-flight overlay writes finish
+            # instead of killing the daemon thread mid-write.
+            _overlay_thread.join()
             _daemon.release_pid_file(state_path, os.getpid())
 
     elif args.command == "routine":

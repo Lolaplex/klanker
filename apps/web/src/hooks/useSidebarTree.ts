@@ -9,7 +9,8 @@ import type {
 } from "../types/klanker";
 import { api, serializePersonaRowsForStorage } from "../services/api";
 import type { PersonaRow, SessionRow } from "../components/KlankerList";
-import { ChatBucket, LS_TITLES, clipTitle } from "../chatBuckets";
+import type { ChatBucket } from "../chatBuckets";
+import { LS_TITLES, clipTitle } from "../chatBuckets";
 import { eventsToMessages } from "../chatSync";
 import { dedupeWorkspaces, sessionHostPill } from "../wsTree";
 import { fetchSWR, invalidateSWR, peekSWR, subscribeSWR, swrKey } from "../services/swrCache";
@@ -50,6 +51,7 @@ export function useSidebarTree(args: {
 }): {
   workspaces: WorkspaceRow[];
   workspacesLoaded: boolean;
+  workspacesLoading: boolean;
   setWorkspaces: (rows: WorkspaceRow[]) => void;
   personaCounts: Record<string, Record<string, WsInboxPersona>>;
   wsHosts: Record<string, WorkspaceHosts>;
@@ -125,7 +127,7 @@ export function useSidebarTree(args: {
         hydratePersonaFaces(ws, rows);
         setTreePersonas((prev) => ({ ...prev, [ws]: rows }));
       });
-      void fetchSWR(personasKey, () => api.listPersonas(inst, ws), { ttlMs: 30_000, persist: "session", serialize: serializePersonaRowsForStorage })
+      void fetchSWR(personasKey, () => api.listPersonas(inst, ws), { ttlMs: 30_000, persist: "local", serialize: serializePersonaRowsForStorage })
         .then((rows) => {
           hydratePersonaFaces(ws, rows);
           setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: rows }));
@@ -163,15 +165,29 @@ export function useSidebarTree(args: {
   // ws to exactly one top-level row however many devices serve it.
   useEffect(() => {
     onResetApprovals();
-    setWorkspaces([]);
-    setWorkspacesLoaded(false);
     setWsNote(null);
     const inst = activeInstance;
-    if (!inst || status?.state !== "running") return;
+    if (!inst) {
+      setWorkspaces([]);
+      setWorkspacesLoaded(false);
+      return;
+    }
+    // Hydrate the SWR cache before status flips to "running" so the sidebar
+    // paints on frame 1; rows are only cleared when the instance itself is
+    // gone or holds no cache entry.
+    const workspacesKey = swrKey(inst.id, "_root", "workspaces");
+    const prime = peekSWR<WorkspaceRow[]>(workspacesKey);
+    if (prime) {
+      setWorkspaces(prime);
+      setSelWs((cur) => cur || prime[0]?.id || "");
+    } else {
+      setWorkspaces([]);
+    }
+    setWorkspacesLoaded(false);
+    if (status?.state !== "running") return;
     let stop = false;
     void (async () => {
       try {
-        const workspacesKey = swrKey(inst.id, "_root", "workspaces");
         const applyRows = (rows: WorkspaceRow[]) => {
           if (stop) return;
           setWorkspaces(rows);
@@ -180,7 +196,7 @@ export function useSidebarTree(args: {
         subscribeCache<WorkspaceRow[]>(workspacesKey, applyRows);
         const cached = peekSWR<WorkspaceRow[]>(workspacesKey);
         if (cached) applyRows(cached);
-        const rows = await fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "session" });
+        const rows = await fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "local" });
         applyRows(rows);
         if (!stop) setWorkspacesLoaded(true);
         // No eager expandWs for every row (klanker#169 U15): 3 requests
@@ -310,7 +326,7 @@ export function useSidebarTree(args: {
     }
     const cached = peekSWR<SidebarSession[]>(cacheKey);
     if (cached) applySessionList(ws, persona, cached);
-    void fetchSWR(cacheKey, () => api.listSessions(inst, ws, persona), { ttlMs: 15_000, persist: "session" })
+    void fetchSWR(cacheKey, () => api.listSessions(inst, ws, persona), { ttlMs: 15_000, persist: "local" })
       .then((rows) => applySessionList(ws, persona, rows))
       .catch(() => setServerSessions((prev) => (prev[key] ? prev : { ...prev, [key]: [] })));
   };
@@ -322,6 +338,24 @@ export function useSidebarTree(args: {
     for (const persona of rows.slice(0, 20)) expandPersona(selWs, persona.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instId, status?.state, selWs, treePersonas]);
+
+  // Cached personas + sessions hydrate before "running" too — the sidebar
+  // and the cached last chat appear together on frame 1, refreshed later
+  // by the live fetchers once the relay answers.
+  useEffect(() => {
+    const inst = activeInstance;
+    if (!inst || !selWs) return;
+    const personasKey = swrKey(inst.id, selWs, "personas");
+    const cached = peekSWR<PersonaRow[]>(personasKey);
+    if (!cached) return;
+    hydratePersonaFaces(selWs, cached);
+    setTreePersonas((prev) => (prev[selWs] ? prev : { ...prev, [selWs]: cached }));
+    for (const persona of cached.slice(0, 20)) {
+      const rows = peekSWR<SidebarSession[]>(sessionListKey(inst.id, selWs, persona.id));
+      if (rows) applySessionList(selWs, persona.id, rows);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instId, selWs]);
 
   const prefetchSession = (ws: string, persona: string, session: string) => {
     const inst = activeInstance;
@@ -405,7 +439,7 @@ export function useSidebarTree(args: {
       setWorkspaces(rows);
       setSelWs((cur) => cur || rows[0]?.id || "");
     });
-    void fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "session" })
+    void fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "local" })
       .then((rows) => {
         setWorkspaces(rows);
         setSelWs((cur) => cur || rows[0]?.id || "");
@@ -491,9 +525,15 @@ export function useSidebarTree(args: {
     }
   };
 
+  // True while the local serve is still booting and nothing (not even
+  // a cached row) is available to paint yet.
+  const workspacesLoading =
+    !workspacesLoaded && workspaces.length === 0 && (status?.state === "starting" || !status);
+
   return {
     workspaces,
     workspacesLoaded,
+    workspacesLoading,
     setWorkspaces,
     personaCounts,
     wsHosts,

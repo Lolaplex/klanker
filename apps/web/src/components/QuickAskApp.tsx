@@ -97,12 +97,12 @@ export function QuickAskApp() {
 
   useEffect(() => {
     let dead = false;
-    void (async () => {
+    const boot = async () => {
       let active = inst;
       try {
         if (caps.spawn) {
-          const boot = await api.desktopBootstrap();
-          active = boot.instance;
+          const booted = await api.desktopBootstrap();
+          active = booted.instance;
           if (dead) return;
           setInst(active);
         }
@@ -117,9 +117,30 @@ export function QuickAskApp() {
       } catch (e) {
         if (!dead) setError(errorText(e));
       }
-    })();
+    };
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    if (caps.spawn) {
+      // Desktop: the pre-warmed quick-ask window is hidden on mount. Booting
+      // here would race App over the LIFECYCLE mutex on every cold start, so
+      // bootstrap waits for the first open (hotkey) event instead.
+      void listenDesktopEvent(DESKTOP_EVENTS.quickAskOpen, () => {
+        if (unlisten) {
+          unlisten();
+          unlisten = undefined;
+        }
+        void boot();
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      });
+    } else {
+      void boot();
+    }
     return () => {
       dead = true;
+      cancelled = true;
+      unlisten?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

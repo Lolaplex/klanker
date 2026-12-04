@@ -54,6 +54,13 @@ export function useInstances(args: {
         // renders immediately (registry/remotes still usable); the managed
         // serve spawns in the background and the health poll picks it up.
         setAuth("ok");
+        // Optimistic boot row: until bootstrap resolves or a serve-state
+        // event lands, the UI must know local is starting — not missing.
+        setHerd((prev) =>
+          prev.local
+            ? prev
+            : { ...prev, local: { is_running: false, state: "starting", port: 0 } }
+        );
         void (async () => {
           try {
             const boot = await api.desktopBootstrap();
@@ -193,16 +200,31 @@ export function useInstances(args: {
         const port = await ensureLocalServePort();
         if (stop) return;
         if (port === null) {
-          setHerd((prev) => ({
-            ...prev,
-            local: { ...(prev.local || {}), is_running: false, state: "lost" },
-          }));
+          setHerd((prev) => {
+            // A managed serve that is still booting must not be flipped to
+            // "lost" by the health poll — only serve-state / serveStatus may.
+            if (prev.local?.state === "starting") return prev;
+            return {
+              ...prev,
+              local: { ...(prev.local || {}), is_running: false, state: "lost" },
+            };
+          });
         }
       }
       for (const inst of instancesRef.current) {
         const st = await api.getGatewayStatus(inst);
         if (stop) return;
-        setHerd((prev) => ({ ...prev, [inst.id]: st }));
+        setHerd((prev) => {
+          const isLocal = inst.id === "local" || inst.kind === "local";
+          if (
+            isLocal &&
+            prev[inst.id]?.state === "starting" &&
+            (st.state === "lost" || st.state === "stopped")
+          ) {
+            return prev;
+          }
+          return { ...prev, [inst.id]: st };
+        });
       }
     };
     void tick();

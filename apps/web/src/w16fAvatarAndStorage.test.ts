@@ -18,8 +18,8 @@ describe("W16F avatar storage and dead-code invariants", () => {
 
   it("uses the persona serializer in every persisted sidebar persona SWR lane", () => {
     const src = readFileSync("src/hooks/useSidebarTree.ts", "utf-8");
-    const lanes = src.match(/persist: "session"[\s\S]{0,120}serialize: serializePersonaRowsForStorage/g) ?? [];
-    assert.ok(lanes.length >= 2, "persona SWR lanes do not strip avatars before session persistence");
+    const lanes = src.match(/persist: "(?:session|local)"[\s\S]{0,120}serialize: serializePersonaRowsForStorage/g) ?? [];
+    assert.ok(lanes.length >= 2, "persona SWR lanes do not strip avatars before persistence");
     const app = readFileSync("src/App.tsx", "utf-8");
     assert.ok(app.includes('writeSWR(swrKey(inst0.id, ws, "personas"), rows, { persist: "session", serialize: serializePersonaRowsForStorage })'));
   });
