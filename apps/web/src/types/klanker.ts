@@ -217,6 +217,7 @@ export interface WorkspaceRow {
   sync_policy?: string;
   sync_hosts?: string[];
   default_host?: string;
+  default_persona?: string;
   repos?: WsRepoPatch[];
   execution?: Record<string, unknown>;
 }
@@ -413,6 +414,7 @@ export interface InboxTask {
   owner?: string;
   reply_summary?: string;
   created_at?: string;
+  updated_at?: string;
   wake?: boolean;
 }
 

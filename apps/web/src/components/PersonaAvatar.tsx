@@ -28,11 +28,12 @@ export interface PersonaAvatarProps {
   state: ActivityState;
   look: BlockLook;
   size?: number;
-  slot?: "orb" | "header" | "thinking";
+  slot?: "orb" | "header" | "thinking" | "sidebar";
   manifest?: AnimationManifest;
   label?: string;
   /** Force the long-idle sleep pose. The live view uses a timer. */
   quiet?: boolean;
+  allowSleep?: boolean;
   animate?: boolean;
   /** Draw this mark instead of the one the state maps to. The gallery uses it. */
   mark?: OverlayMark;
@@ -55,12 +56,13 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
   manifest,
   label,
   quiet,
+  allowSleep = true,
   animate = true,
   mark: markOverride,
 }) {
   const [asleep, setAsleep] = useState(false);
   const handle = useRef<BlockHandle>(null);
-  const visual = visualFor(state, quiet ?? (state === "idle" && asleep));
+  const visual = visualFor(state, allowSleep && (quiet ?? (state === "idle" && asleep)));
   const mark = markOverride ?? visual.mark;
   const draw = drawnRenderer(manifest);
   const eyesCarry = draw === "blocks" && mark === "closed";
@@ -72,13 +74,13 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
   const cue = state === "idle" && visual.mood === "sleeping" ? "asleep" : state;
 
   useEffect(() => {
-    if (quiet !== undefined || state !== "idle") {
+    if (!allowSleep || quiet !== undefined || state !== "idle") {
       setAsleep(false);
       return;
     }
     const id = window.setTimeout(() => setAsleep(true), QUIET_SLEEP_MS);
     return () => window.clearTimeout(id);
-  }, [state, quiet]);
+  }, [state, quiet, allowSleep]);
 
   useEffect(() => {
     if (!animate || !moves) return;

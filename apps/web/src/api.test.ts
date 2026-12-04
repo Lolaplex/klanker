@@ -486,3 +486,41 @@ test("pendingApproval matches the open chat's session/device, never a foreign as
     restore();
   }
 });
+
+test("listSessions parses last_message/last_role and listPersonas normalizes allow_peers wire shapes", async () => {
+  const inst = remoteInst("http://r");
+  const { restore } = stubFetch(async (url) => {
+    if (url === "http://r/v1/workspaces/w1/personas/nova/sessions") {
+      return jsonRes({
+        ok: true,
+        sessions: [
+          { id: "ses_1", title: "one", last_active: "2026-02-20T10:00:00Z", last_message: "ship it", last_role: "user" },
+          { id: "ses_2", title: "two", last_message: "bad role", last_role: "system" },
+        ],
+      });
+    }
+    if (url === "http://r/v1/personas?workspace=w1") {
+      return jsonRes({
+        ok: true,
+        personas: [
+          { id: "nova", allow_peers: [" scout ", "ops", " "] },
+          { id: "rex", allow_peers: false },
+          { id: "ivy", allow_peers: true },
+        ],
+      });
+    }
+    return jsonRes({ error: "not found" }, 404);
+  });
+  try {
+    const sessions = await api.listSessions(inst, "w1", "nova");
+    assert.equal(sessions[0].last_message, "ship it");
+    assert.equal(sessions[0].last_role, "user");
+    assert.equal(sessions[1].last_role, undefined);
+    const personas = await api.listPersonas(inst, "w1");
+    assert.deepEqual(personas[0].allow_peers, ["scout", "ops"]);
+    assert.deepEqual(personas[1].allow_peers, []);
+    assert.equal(personas[2].allow_peers, null);
+  } finally {
+    restore();
+  }
+});

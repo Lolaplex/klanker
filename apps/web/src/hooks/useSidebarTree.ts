@@ -12,8 +12,15 @@ import type { PersonaRow, SessionRow } from "../components/KlankerList";
 import { ChatBucket, LS_TITLES, clipTitle } from "../chatBuckets";
 import { eventsToMessages } from "../chatSync";
 import { dedupeWorkspaces, sessionHostPill } from "../wsTree";
-import { fetchSWR, peekSWR, subscribeSWR, swrKey } from "../services/swrCache";
+import { fetchSWR, invalidateSWR, peekSWR, subscribeSWR, swrKey } from "../services/swrCache";
 import { sessionEventsKey, sessionListKey, type SidebarSession } from "../services/sessionCache";
+import { noteServerFace } from "../activity/appearance";
+
+function hydratePersonaFaces(ws: string, rows: PersonaRow[]): void {
+  for (const p of rows) {
+    if (p.appearance || p.avatar) noteServerFace(ws, p.id, p.appearance, p.avatar ?? null);
+  }
+}
 
 /** Cached title key — `${ws} ${persona} ${session}` (klanker#150). */
 const titleKey = (ws: string, persona: string, session: string) => `${ws} ${persona} ${session}`;
@@ -49,10 +56,8 @@ export function useSidebarTree(args: {
   setWsHosts: React.Dispatch<React.SetStateAction<Record<string, WorkspaceHosts>>>;
   treePersonas: Record<string, PersonaRow[]>;
   setTreePersonas: React.Dispatch<React.SetStateAction<Record<string, PersonaRow[]>>>;
-  serverSessions: Record<string, { id: string; goal?: string; title?: string; host?: string; branch?: string; repo?: string; wip_unpushed?: boolean; last_active?: string }[]>;
-  setServerSessions: React.Dispatch<
-    React.SetStateAction<Record<string, { id: string; goal?: string; title?: string; host?: string; branch?: string; repo?: string; wip_unpushed?: boolean; last_active?: string }[]>>
-  >;
+  serverSessions: Record<string, SidebarSession[]>;
+  setServerSessions: React.Dispatch<React.SetStateAction<Record<string, SidebarSession[]>>>;
   sessionTitles: Record<string, string>;
   setSessionTitles: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   expandWs: (ws: string) => void;
@@ -60,6 +65,7 @@ export function useSidebarTree(args: {
   refreshWorkspaces: () => void;
   refreshPersonas: (ws?: string, opts?: { force?: boolean }) => void;
   refreshSessions: (ws?: string, persona?: string) => void;
+  refreshInbox: (ws?: string) => void;
   refreshHosts: (ws?: string) => void;
   wsHostsOf: (ws: string) => WorkspaceHosts | undefined;
   personasOf: (ws: string) => PersonaRow[] | undefined;
@@ -72,9 +78,7 @@ export function useSidebarTree(args: {
   const [wsHosts, setWsHosts] = useState<Record<string, WorkspaceHosts>>({});
   const [treePersonas, setTreePersonas] = useState<Record<string, PersonaRow[]>>({});
   const [personaCounts, setPersonaCounts] = useState<Record<string, Record<string, WsInboxPersona>>>({});
-  const [serverSessions, setServerSessions] = useState<
-    Record<string, { id: string; goal?: string; title?: string; host?: string; branch?: string; repo?: string; wip_unpushed?: boolean; last_active?: string }[]>
-  >({});
+  const [serverSessions, setServerSessions] = useState<Record<string, SidebarSession[]>>({});
   // Session titles keyed "ws persona session": prefetched eagerly, cached in localStorage.
   const [sessionTitles, setSessionTitles] = useState<Record<string, string>>(() => {
     try {
@@ -113,10 +117,19 @@ export function useSidebarTree(args: {
     if (!treePersonas[ws]) {
       const personasKey = swrKey(inst.id, ws, "personas");
       const cached = peekSWR<PersonaRow[]>(personasKey);
-      if (cached) setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: cached }));
-      subscribeCache<PersonaRow[]>(personasKey, (rows) => setTreePersonas((prev) => ({ ...prev, [ws]: rows })));
+      if (cached) {
+        hydratePersonaFaces(ws, cached);
+        setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: cached }));
+      }
+      subscribeCache<PersonaRow[]>(personasKey, (rows) => {
+        hydratePersonaFaces(ws, rows);
+        setTreePersonas((prev) => ({ ...prev, [ws]: rows }));
+      });
       void fetchSWR(personasKey, () => api.listPersonas(inst, ws), { ttlMs: 30_000, persist: "session", serialize: serializePersonaRowsForStorage })
-        .then((rows) => setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: rows })))
+        .then((rows) => {
+          hydratePersonaFaces(ws, rows);
+          setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: rows }));
+        })
         .catch(() => setTreePersonas((prev) => (prev[ws] ? prev : { ...prev, [ws]: [] })));
     }
     // Member devices + presence (sync badge, bound-host pills) and per-persona
@@ -198,7 +211,10 @@ export function useSidebarTree(args: {
         if (!loaded && ws.id !== selWsRef.current) continue;
         void api
           .listPersonas(inst, ws.id)
-          .then((rows) => setTreePersonas((prev) => ({ ...prev, [ws.id]: rows })))
+          .then((rows) => {
+            hydratePersonaFaces(ws.id, rows);
+            setTreePersonas((prev) => ({ ...prev, [ws.id]: rows }));
+          })
           .catch(() => {});
         if (wsHostsRef.current[ws.id]) {
           void api
@@ -299,6 +315,14 @@ export function useSidebarTree(args: {
       .catch(() => setServerSessions((prev) => (prev[key] ? prev : { ...prev, [key]: [] })));
   };
 
+  useEffect(() => {
+    if (!selWs || status?.state !== "running") return;
+    const rows = treePersonas[selWs];
+    if (!rows?.length) return;
+    for (const persona of rows.slice(0, 20)) expandPersona(selWs, persona.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instId, status?.state, selWs, treePersonas]);
+
   const prefetchSession = (ws: string, persona: string, session: string) => {
     const inst = activeInstance;
     if (!inst || !session) return;
@@ -338,6 +362,7 @@ export function useSidebarTree(args: {
       .filter((i) => !i.draft && (i.messages.length > 0 || Boolean(server?.some((s) => s.id === i.session))))
       .map((i) => {
         const first = i.messages.find((m) => m.role === "user")?.content?.trim();
+        const last = i.messages.length ? i.messages[i.messages.length - 1] : undefined;
         const remote = server?.find((s) => s.id === i.session);
         return {
           chatId: i.id,
@@ -348,7 +373,9 @@ export function useSidebarTree(args: {
           branch: remote?.branch,
           repo: remote?.repo,
           wip_unpushed: remote?.wip_unpushed,
-          last_active: remote?.last_active,
+          last_active: remote?.last_active ?? last?.timestamp,
+          last_message: last?.content ?? remote?.last_message,
+          last_role: last ? (last.role === "user" ? "user" : "assistant") : remote?.last_role,
         };
       });
     const covered = new Set(localRows.map((r) => r.session));
@@ -364,6 +391,8 @@ export function useSidebarTree(args: {
         repo: s.repo,
         wip_unpushed: s.wip_unpushed,
         last_active: s.last_active,
+        last_message: s.last_message,
+        last_role: s.last_role,
       }));
     return [...localRows, ...remoteRows];
   };
@@ -394,9 +423,15 @@ export function useSidebarTree(args: {
     const targets = wsId ? [{ id: wsId }] : workspacesRef.current;
     for (const w of targets) {
       const personasKey = swrKey(inst.id, w.id, "personas");
-      subscribeCache<PersonaRow[]>(personasKey, (rows) => setTreePersonas((prev) => ({ ...prev, [w.id]: rows })));
+      subscribeCache<PersonaRow[]>(personasKey, (rows) => {
+        hydratePersonaFaces(w.id, rows);
+        setTreePersonas((prev) => ({ ...prev, [w.id]: rows }));
+      });
       void fetchSWR(personasKey, () => api.listPersonas(inst, w.id), { ttlMs: 30_000, persist: "session", force: opts?.force, serialize: serializePersonaRowsForStorage })
-        .then((rows) => setTreePersonas((prev) => ({ ...prev, [w.id]: rows })))
+        .then((rows) => {
+          hydratePersonaFaces(w.id, rows);
+          setTreePersonas((prev) => ({ ...prev, [w.id]: rows }));
+        })
         .catch(() => {});
       void api
         .wsInbox(inst, w.id)
@@ -419,6 +454,24 @@ export function useSidebarTree(args: {
       if (!ws || !persona) continue;
       if (wsId && ws !== wsId) continue;
       expandPersona(ws, persona);
+    }
+  };
+
+  const refreshInbox = (wsId?: string) => {
+    const inst = activeInstance;
+    if (!inst || status?.state !== "running") return;
+    const targets = wsId ? [wsId] : [...new Set([...Object.keys(personaCountsRef.current), selWsRef.current].filter(Boolean))];
+    for (const ws of targets) {
+      const inboxKey = swrKey(inst.id, ws, "inbox");
+      invalidateSWR(inboxKey);
+      subscribeCache<Record<string, WsInboxPersona> | null>(inboxKey, (rows) => {
+        if (rows) setPersonaCounts((prev) => ({ ...prev, [ws]: rows }));
+      });
+      void fetchSWR(inboxKey, async () => (await api.wsInbox(inst, ws))?.personas ?? null, { ttlMs: 15_000, persist: "session", force: true })
+        .then((rows) => {
+          if (rows) setPersonaCounts((prev) => ({ ...prev, [ws]: rows }));
+        })
+        .catch(() => {});
     }
   };
 
@@ -456,6 +509,7 @@ export function useSidebarTree(args: {
     refreshWorkspaces,
     refreshPersonas,
     refreshSessions,
+    refreshInbox,
     refreshHosts,
     wsHostsOf,
     personasOf,

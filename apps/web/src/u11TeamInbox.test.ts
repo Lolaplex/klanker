@@ -243,3 +243,41 @@ describe("Header workspace unread badge", () => {
     assert.ok(!html.includes("open handoff"), "badge must hide at zero");
   });
 });
+
+describe("WsInboxTab create-only task visibility", () => {
+  it("renders a task present in personaInboxTasks but absent from feed.recent with handoff & wake", async () => {
+    const createOnlyTasks = {
+      ...TASKS,
+      tasks: [
+        ...TASKS.tasks,
+        { id: "t3", title: "freshly created task", status: "open", owner: "nova", created_at: "2026-02-20T11:00:00", updated_at: "2026-02-20T11:00:00" },
+      ],
+    };
+    const handler = (url: string) => {
+      if (url.includes("/v1/workspaces/alpha/inbox")) return jsonRes(FEED);
+      if (url.includes("/personas/nova/inbox")) return jsonRes(createOnlyTasks);
+      if (url.includes("/v1/hub/leases")) return jsonRes({ ok: true, leases: [] });
+      return null;
+    };
+    const stub = stubFetch(handler);
+    const r = await renderInDom(
+      React.createElement(WsInboxTab, {
+        instance: inst,
+        workspace: "alpha",
+        personas: [{ id: "nova", name: "Nova" }, { id: "rex", name: "Rex" }],
+      })
+    );
+    await act(async () => {
+      await new Promise((res) => setTimeout(res, 100));
+    });
+    try {
+      const html = r.html();
+      assert.ok(html.includes("freshly created task"), "create-only task missing");
+      assert.ok(html.includes("handoff &amp; wake"), "create-only task handoff action missing");
+      assert.ok(html.indexOf("freshly created task") < html.indexOf("review the diff"), "create-only task is not sorted newest-first");
+    } finally {
+      r.unmount();
+      stub.restore();
+    }
+  });
+});

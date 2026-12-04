@@ -1,7 +1,7 @@
 import React, { useSyncExternalStore } from "react";
 import { activityKey } from "../activity/registry.ts";
 import { sessionAwaitsUser } from "../activity/wait.ts";
-import { currentFace, manifestFor, subscribeLooks } from "../activity/appearance.ts";
+import { currentFace, manifestFor, subscribeLooks, type BlockLook, type PersonaPicture } from "../activity/appearance.ts";
 import { useActivityEnv } from "../activity/context.tsx";
 import { useActivity } from "../hooks/useActivity.ts";
 import { busyKey } from "../chatBuckets.ts";
@@ -45,17 +45,22 @@ function useFace(workspace: string, personaId: string) {
 }
 
 /** Block for one persona session. Several of these share one machine. */
-export const PersonaActivityAvatar: React.FC<BoundProps & Pick<PersonaAvatarProps, "size" | "slot">> = (props) => {
+export const PersonaActivityAvatar: React.FC<BoundProps & Pick<PersonaAvatarProps, "size" | "slot" | "allowSleep"> & {
+  fallbackLook?: BlockLook;
+  fallbackAvatar?: PersonaPicture | null;
+}> = (props) => {
   const snap = useBound(props);
   const face = useFace(props.workspace, props.personaId);
-  const look = face?.appearance ?? QUIET_LOOK;
+  const look = face?.appearance ?? props.fallbackLook ?? QUIET_LOOK;
+  const effectiveFace = face ?? (props.fallbackLook || props.fallbackAvatar ? { appearance: look, avatar: props.fallbackAvatar ?? null } : null);
   return (
     <PersonaAvatar
       state={snap.shown}
       look={look}
       size={props.size}
       slot={props.slot}
-      manifest={manifestFor(face, look)}
+      allowSleep={props.allowSleep}
+      manifest={manifestFor(effectiveFace, look)}
     />
   );
 };

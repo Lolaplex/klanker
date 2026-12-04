@@ -1,30 +1,30 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Archive,
   Check,
-  ChevronDown,
   ChevronRight,
-  Cloud,
   Copy,
   CopyPlus,
   Download,
   FileJson,
   GitBranch,
-  Globe,
-  Lock,
   Pencil,
   Plus,
   Search,
   Settings2,
   Share2,
-  WifiOff,
   X,
 } from "lucide-react";
 import { WorkspaceHosts, WorkspaceRow } from "../types/klanker";
 import { KlankerMark } from "./KlankerMark";
-import { wsSyncBadge, type WsBadge, type WsBadgeKind } from "../wsTree";
+import { wsSyncBadge } from "../wsTree";
 import { personaVisibleLabel } from "../firstPersona";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
+import { WorkspaceSwitcherFooter } from "./WorkspaceSwitcherFooter";
+import { PersonaAvatar } from "./PersonaAvatar";
+import { currentFace, manifestFor, subscribeLooks, type BlockLook, type PersonaPicture } from "../activity/appearance";
+import { formatRelativeTime, newestSession } from "../sidebarTime";
+import { isSessionUnread } from "../readState";
 
 export interface SessionRow {
   chatId: string;
@@ -36,6 +36,8 @@ export interface SessionRow {
   repo?: string;
   wip_unpushed?: boolean;
   last_active?: string;
+  last_message?: string;
+  last_role?: "user" | "assistant";
 }
 
 export interface PersonaRow {
@@ -43,8 +45,8 @@ export interface PersonaRow {
   name?: string;
   role?: string;
   unread?: number;
-  appearance?: { seed: number; hue: number; eye: number };
-  avatar?: { renderer: "image" | "sprite"; mime: string; data: string; cols?: number; rows?: number } | null;
+  appearance?: BlockLook;
+  avatar?: PersonaPicture | null;
 }
 
 export interface SessionFocusTarget {
@@ -52,6 +54,16 @@ export interface SessionFocusTarget {
   ws: string;
   persona: string;
   id: string;
+}
+
+export interface SidebarAttentionRow {
+  ws: string;
+  personaId: string;
+  personaName: string;
+  chatId: string;
+  session: string;
+  label: string;
+  state: "waiting-for-user" | "running";
 }
 
 interface KlankerListProps {
@@ -69,6 +81,7 @@ interface KlankerListProps {
   onExpandWs: (ws: string) => void;
   onExpandPersona: (ws: string, persona: string) => void;
   onSelectChat: (ws: string, persona: string, chatId: string) => void;
+  onSelectPersona?: (ws: string, persona: string) => void;
   onNewChat: (ws: string, persona: string) => void;
   onDeleteChat: (ws: string, persona: string, row: SessionRow) => void;
   onRenameChat?: (ws: string, persona: string, row: SessionRow, title: string) => void;
@@ -93,41 +106,51 @@ interface KlankerListProps {
   /** Small status dot for one session row. Absent in tests that do not
    *  mount the activity provider. */
   sessionActivity?: (row: { workspace: string; personaId: string; personaName: string; session: string }) => React.ReactNode;
+  /** Live persona contact avatar. Tests omit it and get the quiet static fallback. */
+  personaAvatar?: (row: {
+    workspace: string;
+    personaId: string;
+    personaName: string;
+    session: string;
+    size: number;
+    appearance?: BlockLook;
+    avatar?: PersonaPicture | null;
+  }) => React.ReactNode;
+  /** Client read-state oracle; injectable so tests can control timestamps. */
+  sessionUnread?: (ws: string, persona: string, row: SessionRow) => boolean;
+  openSessionKey?: string;
+  attentionRows?: SidebarAttentionRow[];
 }
-
-const badgeClass = (kind: WsBadgeKind): string => {
-  const base = "shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px]";
-  if (kind === "hub") return `${base} text-ink-primary`;
-  if (kind === "synced") return `${base} text-ink-secondary`;
-  if (kind === "offline") return `${base} text-red-400`;
-  return `${base} text-ink-dim`;
-};
-
-const SyncBadge: React.FC<{ badge: WsBadge }> = ({ badge }) => (
-  <span className={badgeClass(badge.kind)} title={badge.tooltip} aria-label={badge.tooltip}>
-    {badge.kind === "local" && <Lock className="w-2.5 h-2.5" />}
-    {badge.kind === "synced" && <><Cloud className="w-2.5 h-2.5" />{badge.count > 0 && <span className="font-mono">{badge.count}</span>}</>}
-    {badge.kind === "hub" && <Globe className="w-2.5 h-2.5" />}
-    {badge.kind === "offline" && <WifiOff className="w-2.5 h-2.5" />}
-  </span>
-);
 
 const match = (q: string, ...parts: (string | undefined)[]) => !q || parts.some((p) => (p || "").toLowerCase().includes(q));
 const iconClass = "h-3 w-3";
+const QUIET_LOOK: BlockLook = { seed: 1, hue: 0, eye: 1 };
 
-/** Workspace-first sidebar: searchable/resizable tree on desktop, mobile
- *  drawer, and a silky 52px monochrome icon rail when collapsed. */
+const StaticPersonaAvatar: React.FC<{ ws: string; persona: PersonaRow; size: number }> = ({ ws, persona, size }) => {
+  const face = useSyncExternalStore(
+    subscribeLooks,
+    () => currentFace(ws, persona.id),
+    () => currentFace(ws, persona.id),
+  );
+  const look = face?.appearance ?? persona.appearance ?? QUIET_LOOK;
+  const effectiveFace = face ?? (persona.appearance || persona.avatar !== undefined ? { appearance: look, avatar: persona.avatar ?? null } : null);
+  return <PersonaAvatar state="idle" look={look} size={size} slot="sidebar" allowSleep={false} manifest={manifestFor(effectiveFace, look)} animate={false} />;
+};
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** Grokbot × Cursor sidebar: one active workspace, persona contacts with
+ *  previews, focused thread expansion, and a bottom workspace switcher. */
 export const KlankerList: React.FC<KlankerListProps> = (props) => {
   const {
     workspaces, wsHostsOf, personasOf, sessionRowsOf, selWs, selPersona, openChatId,
     width, collapsed, onResize, onToggleCollapse, onExpandWs, onExpandPersona, onSelectChat,
-    onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopySessionId,
+    onSelectPersona, onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopySessionId,
     onNewWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
     onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, focusSession, emptyNote,
-    sessionActivity,
+    sessionActivity, personaAvatar, sessionUnread, openSessionKey, attentionRows = [],
   } = props;
-  const [openWs, setOpenWs] = useState<ReadonlySet<string>>(() => new Set(selWs ? [selWs] : []));
-  const [openPersona, setOpenPersona] = useState<ReadonlySet<string>>(() => new Set(selWs && selPersona ? [`${selWs} ${selPersona}`] : []));
+  const [expandedPersonaId, setExpandedPersonaId] = useState(selPersona || "");
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState("");
   const [renameText, setRenameText] = useState("");
@@ -142,6 +165,9 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   expandPersonaRef.current = onExpandPersona;
   const { openMenu } = useContextMenu();
 
+  const activeWs = workspaces.find((w) => w.id === selWs) ?? workspaces[0] ?? null;
+  const activeWsId = activeWs?.id || "";
+
   useEffect(() => {
     const syncViewport = () => setDesktopViewport(window.innerWidth >= 768);
     syncViewport();
@@ -150,32 +176,13 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   }, []);
 
   useEffect(() => {
-    if (selWs) {
-      setOpenWs((prev) => (prev.has(selWs) ? prev : new Set(prev).add(selWs)));
-      expandWsRef.current(selWs);
-      if (selPersona) {
-        const key = `${selWs} ${selPersona}`;
-        setOpenPersona((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
-        expandPersonaRef.current(selWs, selPersona);
-      }
+    if (!activeWsId) return;
+    expandWsRef.current(activeWsId);
+    if (selPersona) {
+      setExpandedPersonaId(selPersona);
+      expandPersonaRef.current(activeWsId, selPersona);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const prevSelection = useRef({ ws: selWs, persona: selPersona });
-  useEffect(() => {
-    const prev = prevSelection.current;
-    if (selWs && selWs !== prev.ws) {
-      setOpenWs((cur) => (cur.has(selWs) ? cur : new Set(cur).add(selWs)));
-      expandWsRef.current(selWs);
-    }
-    if (selWs && selPersona && (selWs !== prev.ws || selPersona !== prev.persona)) {
-      const key = `${selWs} ${selPersona}`;
-      setOpenPersona((cur) => (cur.has(key) ? cur : new Set(cur).add(key)));
-      expandPersonaRef.current(selWs, selPersona);
-    }
-    prevSelection.current = { ws: selWs, persona: selPersona };
-  }, [selWs, selPersona]);
+  }, [activeWsId, selPersona]);
 
   useEffect(() => {
     const move = (e: PointerEvent) => {
@@ -198,9 +205,8 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
 
   useEffect(() => {
     if (!focusSession) return;
-    setOpenWs((cur) => (cur.has(focusSession.ws) ? cur : new Set(cur).add(focusSession.ws)));
-    const personaKey = `${focusSession.ws} ${focusSession.persona}`;
-    setOpenPersona((cur) => (cur.has(personaKey) ? cur : new Set(cur).add(personaKey)));
+    if (focusSession.ws !== activeWsId) onSelectWorkspace?.(focusSession.ws);
+    setExpandedPersonaId(focusSession.persona);
     expandWsRef.current(focusSession.ws);
     expandPersonaRef.current(focusSession.ws, focusSession.persona);
     const started = Date.now();
@@ -225,38 +231,16 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
       window.clearInterval(poll);
       if (clearRing) window.clearTimeout(clearRing);
     };
-  }, [focusSession]);
+  }, [focusSession, activeWsId, onSelectWorkspace]);
 
   const q = query.trim().toLowerCase();
-  const toggleWs = (ws: string) => {
-    setOpenWs((prev) => {
-      const next = new Set(prev);
-      if (next.has(ws)) next.delete(ws);
-      else { next.add(ws); onExpandWs(ws); }
-      return next;
-    });
-  };
-  const togglePersona = (ws: string, persona: string) => {
-    const key = `${ws} ${persona}`;
-    setOpenPersona((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else { next.add(key); onExpandPersona(ws, persona); }
-      return next;
-    });
-  };
-  const chevron = (open: boolean) => open ? <ChevronDown className="w-3 h-3 shrink-0" /> : <ChevronRight className="w-3 h-3 shrink-0" />;
+  const widthClasses = collapsed
+    ? "md:w-[52px] md:min-w-[52px] md:max-w-[52px]"
+    : "md:w-[var(--sidebar-width)] md:min-w-[208px] md:max-w-[420px]";
+  const iconMode = collapsed && desktopViewport;
+  const actionIconCell = "flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary md:h-9 md:w-9";
 
-  const visibleWorkspaces = workspaces.filter((w) => {
-    if (!q) return true;
-    const personas = personasOf(w.id) || [];
-    return match(q, w.label, w.id) || personas.some((p) =>
-      match(q, p.name, p.id, p.role) || (sessionRowsOf(w.id, p.id) || []).some((s) => match(q, s.label, s.session, s.branch, s.repo, s.host))
-    );
-  });
-  const firstWs = selWs || workspaces[0]?.id || "";
-  const firstPersona = selPersona || (firstWs ? personasOf(firstWs)?.[0]?.id || "" : "");
-  const personaFor = (ws: string) => (ws === selWs && selPersona ? selPersona : personasOf(ws)?.[0]?.id || "default");
+  const personaFor = (ws: string) => (ws === activeWsId && selPersona ? selPersona : personasOf(ws)?.[0]?.id || "default");
 
   const startRename = (ws: string, persona: string, row: SessionRow) => {
     if (!onRenameChat) return;
@@ -308,11 +292,196 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     { id: "delete-chat", label: "Delete chat", icon: <X className={iconClass} />, danger: true, onSelect: () => onDeleteChat(ws, persona, row) },
   ];
 
-  const widthClasses = collapsed
-    ? "md:w-[52px] md:min-w-[52px] md:max-w-[52px]"
-    : "md:w-[var(--sidebar-width)] md:min-w-[208px] md:max-w-[420px]";
-  const iconMode = collapsed && desktopViewport;
-  const actionIconCell = "flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary md:h-9 md:w-9";
+  const activePersonas = activeWs ? personasOf(activeWs.id) : undefined;
+  const rowsFor = (personaId: string) => (activeWs ? sessionRowsOf(activeWs.id, personaId) : undefined);
+  const personaMatches = (p: PersonaRow) => {
+    if (!q || !activeWs) return true;
+    const rows = rowsFor(p.id) || [];
+    return match(q, activeWs.label, activeWs.id, p.name, p.id, p.role) || rows.some((s) => match(q, s.label, s.session, s.branch, s.repo, s.host, s.last_message));
+  };
+  const visiblePersonas = (activePersonas || []).filter(personaMatches);
+
+  const derivedOpenSessionKey = (() => {
+    if (openSessionKey !== undefined) return openSessionKey;
+    if (!activeWs || !openChatId) return "";
+    for (const p of activePersonas || []) {
+      const hit = (rowsFor(p.id) || []).find((row) => row.chatId === openChatId);
+      if (hit?.session) return `${activeWs.id}::${hit.session}`;
+    }
+    return "";
+  })();
+  const unreadRow = (ws: string, persona: string, row: SessionRow) =>
+    sessionUnread ? sessionUnread(ws, persona, row) : isSessionUnread(ws, row.session, row.last_active, derivedOpenSessionKey);
+
+  const newestFor = (personaId: string) => newestSession(rowsFor(personaId));
+
+  const selectPersonaContact = (ws: string, persona: PersonaRow) => {
+    setExpandedPersonaId(persona.id);
+    onExpandPersona(ws, persona.id);
+    if (onSelectPersona) {
+      onSelectPersona(ws, persona.id);
+      return;
+    }
+    const newest = newestFor(persona.id);
+    if (newest) onSelectChat(ws, persona.id, newest.chatId);
+    else onNewChat(ws, persona.id);
+  };
+
+  const activatePersona = (ws: string, persona: PersonaRow, forceSelect = false) => {
+    const selected = selWs === ws && selPersona === persona.id;
+    if (forceSelect || !selected) {
+      selectPersonaContact(ws, persona);
+      return;
+    }
+    setExpandedPersonaId((cur) => {
+      const next = cur === persona.id ? "" : persona.id;
+      if (next) onExpandPersona(ws, persona.id);
+      return next;
+    });
+  };
+
+  const contactAvatar = (ws: string, p: PersonaRow, size: number) => {
+    const newest = newestFor(p.id);
+    const name = personaVisibleLabel(p);
+    if (personaAvatar) {
+      return personaAvatar({
+        workspace: ws,
+        personaId: p.id,
+        personaName: name,
+        session: newest?.session || "",
+        size,
+        appearance: p.appearance,
+        avatar: p.avatar ?? null,
+      });
+    }
+    return <StaticPersonaAvatar ws={ws} persona={p} size={size} />;
+  };
+
+  const renderSession = (ws: string, p: PersonaRow, s: SessionRow) => {
+    const chatSelected = openChatId === s.chatId;
+    const rowKey = `${ws}:${p.id}:${s.chatId}`;
+    const highlighted = highlightRow === rowKey;
+    const unread = unreadRow(ws, p.id, s);
+    const time = formatRelativeTime(s.last_active);
+    return (
+      <div
+        key={s.chatId}
+        data-session-row="true"
+        data-row-key={rowKey}
+        data-ws={ws}
+        data-persona={p.id}
+        data-session={s.session}
+        data-chat={s.chatId}
+        onContextMenu={(e) => openMenu(e, sessionMenuItems(ws, p.id, s))}
+        onPointerEnter={() => schedulePrefetch(ws, p.id, s)}
+        onPointerDown={() => schedulePrefetch(ws, p.id, s, true)}
+        onFocus={() => schedulePrefetch(ws, p.id, s)}
+        className={`group/session relative flex items-center rounded-md transition-colors ${chatSelected ? "bg-elevated" : "hover:bg-hover"} ${highlighted ? "ring-1 ring-accent/60" : ""}`}
+      >
+        {renaming === rowKey ? (
+          <form className="flex min-h-8 flex-1 items-center gap-1 px-2 py-1.5 font-mono text-[11px] leading-normal" data-testid="rename-session-form" onSubmit={(e) => { e.preventDefault(); onRenameChat?.(ws, p.id, s, renameText.trim()); setRenaming(""); }}>
+            <input autoFocus value={renameText} onChange={(e) => setRenameText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setRenameText(s.label); setRenaming(""); } }} aria-label="Rename chat" className="min-w-0 flex-1 appearance-none border-0 border-b border-strong bg-transparent px-0 py-0 font-mono text-[11px] leading-normal text-ink-primary outline-none" />
+            <button type="submit" aria-label="Save chat title" className="inline-flex h-5 w-5 items-center justify-center text-ink-dim hover:text-ink-primary"><Check className="h-3 w-3" /></button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onSelectChat(ws, p.id, s.chatId)}
+            onDoubleClick={() => startRename(ws, p.id, s)}
+            title={s.session}
+            className={`flex min-h-8 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left font-mono text-[11px] ${chatSelected ? "text-ink-primary" : "text-ink-secondary"}`}
+          >
+            <span className="flex min-w-0 items-center gap-1.5">
+              {sessionActivity && s.session ? sessionActivity({
+                workspace: ws,
+                personaId: p.id,
+                personaName: personaVisibleLabel(p),
+                session: s.session,
+              }) : null}
+              <span className="sidebar-label-choreo min-w-0 flex-1 truncate">{s.label}</span>
+              {time && <span className="shrink-0 text-[9px] text-ink-dim">{time}</span>}
+              {unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title="Unread reply" data-unread-dot="true" />}
+              {s.host && <span className="shrink-0 max-w-[72px] truncate px-1 py-0.5 rounded-full border border-subtle text-[8px] uppercase tracking-wider text-ink-muted" title={`bound host: ${s.host}`}>@{s.host}</span>}
+              {s.wip_unpushed && <span className="shrink-0 rounded-full bg-accent px-1 text-[8px] uppercase text-accent-ink" title="unpushed work">wip</span>}
+            </span>
+            {(s.branch || s.repo) && <span className="sidebar-label-choreo flex min-w-0 items-center gap-1 text-[9px] text-ink-dim"><GitBranch className="h-2.5 w-2.5 shrink-0" /><span className="truncate">{s.branch || "no branch"}{s.repo ? ` · ${s.repo.split("/").pop()}` : ""}</span></span>}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderPersona = (p: PersonaRow) => {
+    if (!activeWs) return null;
+    const ws = activeWs.id;
+    const selected = selWs === ws && selPersona === p.id;
+    const expanded = q ? true : expandedPersonaId === p.id;
+    const allRows = rowsFor(p.id);
+    const rows = (allRows || []).filter((s) => !q || match(q, activeWs.label, activeWs.id, p.name, p.id, s.label, s.session, s.branch, s.repo, s.host, s.last_message));
+    const newest = newestSession(allRows);
+    const lastMessage = newest?.last_message ? oneLine(newest.last_message) : "";
+    const preview = lastMessage
+      ? `${newest?.last_role === "user" ? "You: " : ""}${lastMessage}`
+      : newest?.label || p.role || "No chats yet";
+    const latestTs = newest?.last_active;
+    const unreadChat = Boolean(newest && unreadRow(ws, p.id, newest));
+    const handoffCount = p.unread ?? 0;
+    return (
+      <div key={p.id} className="group/persona" onContextMenu={(e) => openMenu(e, personaMenuItems(ws, p))}>
+        <button
+          type="button"
+          onClick={() => activatePersona(ws, p)}
+          title={personaVisibleLabel(p)}
+          className={`mx-1.5 my-0.5 flex w-[calc(100%-0.75rem)] items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors ${selected ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover"}`}
+        >
+          <span className="relative shrink-0">
+            {contactAvatar(ws, p, 32)}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center justify-between gap-1.5">
+              <span className={`truncate font-mono text-[12px] ${selected || unreadChat || handoffCount ? "font-medium text-ink-primary" : "text-ink-secondary"}`}>{personaVisibleLabel(p)}</span>
+              {latestTs && <span className="shrink-0 font-mono text-[10px] text-ink-dim">{formatRelativeTime(latestTs)}</span>}
+            </span>
+            <span className="mt-0.5 flex items-center justify-between gap-1.5">
+              <span className="min-w-0 flex-1 truncate text-[11px] text-ink-muted">{preview}</span>
+              <span className="flex shrink-0 items-center gap-1">
+                {unreadChat && <span className="h-2 w-2 rounded-full bg-accent" title="Unread reply" data-unread-dot="true" />}
+                {handoffCount > 0 && <span className="min-w-4 rounded-full bg-accent px-1 text-center font-mono text-[9px] text-accent-ink" title="open/running handoffs">{handoffCount}</span>}
+              </span>
+            </span>
+          </span>
+        </button>
+        {expanded && (
+          <div className="ml-6 mr-1.5 mb-1.5 mt-0.5 flex flex-col gap-0.5 border-l border-subtle pl-2.5">
+            <button type="button" onClick={() => onNewChat(ws, p.id)} className="rounded-md px-2 py-1.5 text-left font-mono text-[11px] text-ink-muted hover:bg-hover hover:text-ink-primary">+ new chat</button>
+            {rows.map((s) => renderSession(ws, p, s))}
+            {allRows === undefined && <div className="px-2 py-1 font-mono text-[11px] text-ink-dim">…</div>}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderIconPersona = (p: PersonaRow) => {
+    if (!activeWs) return null;
+    const ws = activeWs.id;
+    const selected = selWs === ws && selPersona === p.id;
+    const newest = newestFor(p.id);
+    const unreadChat = Boolean(newest && unreadRow(ws, p.id, newest));
+    return (
+      <button
+        key={p.id}
+        type="button"
+        onClick={() => activatePersona(ws, p, true)}
+        title={personaVisibleLabel(p)}
+        aria-label={`Persona ${personaVisibleLabel(p)}`}
+        className={`relative flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${selected ? "bg-elevated ring-1 ring-strong" : "hover:bg-hover"}`}
+      >
+        {contactAvatar(ws, p, 32)}
+        {unreadChat && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent" title="Unread reply" data-unread-dot="true" />}
+      </button>
+    );
+  };
 
   return (
     <aside
@@ -352,9 +521,9 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
           </button>
         </div>
 
-        <div className="border-b border-subtle py-2">
-          <div className="px-2">
-            <div className="sidebar-action-surface flex h-11 w-full items-center rounded-md border border-subtle bg-elevated md:h-9">
+        <div className="border-b border-subtle px-2 py-2">
+          <div className={`flex ${iconMode ? "flex-col items-center" : "items-center"} gap-1`}>
+            <div className={`sidebar-action-surface flex h-11 items-center rounded-md border border-subtle bg-elevated md:h-9 ${iconMode ? "w-9" : "min-w-0 flex-1"}`}>
               <button
                 type="button"
                 onClick={() => {
@@ -372,153 +541,83 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                   ref={searchInputRef}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Filter workspaces and chats"
+                  placeholder="Search chats…"
                   aria-label="Filter sidebar"
                   className="h-11 w-full min-w-0 border-0 bg-transparent px-0 py-0 font-mono text-[11px] text-ink-primary outline-none placeholder-ink-dim md:h-9"
                 />
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => activeWs && onNewChat(activeWs.id, selPersona || activePersonas?.[0]?.id || "default")}
+              title="New chat"
+              aria-label="New chat"
+              disabled={!activeWs}
+              className="sidebar-action-surface flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-subtle bg-elevated text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50 md:h-9 md:w-9"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
           </div>
-          {firstWs && firstPersona && !q && (
-            <div className="px-2 pt-2">
-              <button
-                type="button"
-                onClick={() => onNewChat(firstWs, firstPersona)}
-                title="New chat"
-                aria-label="New chat"
-                className="sidebar-action-surface flex h-11 w-full items-center rounded-md border border-subtle bg-elevated font-mono text-xs text-ink-primary transition-colors hover:border-strong hover:bg-hover md:h-9"
-              >
-                <span className={actionIconCell}><Plus className="h-4 w-4" /></span>
-                <span className="sidebar-reveal-choreo min-w-0 flex-1 pr-2 text-left">new chat</span>
-              </button>
-            </div>
-          )}
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain">
-          <div className="flex min-h-11 items-center px-2 md:h-6 md:min-h-6">
-            <span className="h-8 w-9 shrink-0" aria-hidden="true" />
-            <div className="sidebar-reveal-choreo ml-2 min-w-0 flex-1 items-center justify-between">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-ink-dim">workspaces</span>
-              <button type="button" onClick={onNewWorkspace} title="New workspace" aria-label="New workspace" className="inline-flex h-10 w-10 items-center justify-center text-ink-dim hover:text-ink-primary md:h-6 md:w-6">
-                <Plus className="w-3 h-3" />
-              </button>
-            </div>
+        {iconMode ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto overscroll-y-contain py-2">
+            {visiblePersonas.map(renderIconPersona)}
           </div>
-          {visibleWorkspaces.length === 0 && !iconMode && <p className={`px-3 py-2 font-mono text-[11px] ${!q && emptyNote ? "text-red-400" : "text-ink-dim"}`}>{q ? "no matches" : emptyNote || "no workspaces yet — create one."}</p>}
-          {visibleWorkspaces.map((w) => {
-            const wsOpen = q ? true : openWs.has(w.id);
-            const allPersonas = personasOf(w.id);
-            const personas = (allPersonas || []).filter((p) =>
-              !q || match(q, w.label, w.id, p.name, p.id, p.role) || (sessionRowsOf(w.id, p.id) || []).some((s) => match(q, s.label, s.session, s.branch, s.repo, s.host))
-            );
-            const badge = wsSyncBadge(w, wsHostsOf(w.id));
-            const wsLabel = w.label || w.id;
-            const active = selWs === w.id;
-            return (
-              <div key={w.id} className="group" onContextMenu={(e) => openMenu(e, workspaceMenuItems(w))}>
-                <div className="relative flex items-center hover:bg-hover transition-colors">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (iconMode) onSelectWorkspace?.(w.id);
-                      else toggleWs(w.id);
-                    }}
-                    title={wsLabel}
-                    aria-label={iconMode ? `Workspace ${wsLabel}` : undefined}
-                    className={`flex min-h-11 w-full min-w-0 items-center px-2 py-1 text-left font-mono text-[11px] md:min-h-9 ${active ? "text-ink-primary" : "text-ink-secondary"}`}
-                  >
-                    <span className="flex h-8 w-9 shrink-0 items-center justify-center">
-                      <span className={`inline-flex h-8 w-8 items-center justify-center rounded-md border font-mono text-[11px] font-semibold transition-colors ${active ? "border-accent bg-accent text-accent-ink" : "border-subtle bg-surface text-ink-secondary group-hover:border-strong group-hover:bg-hover group-hover:text-ink-primary"}`}>
-                        {(wsLabel.trim()[0] || "?").toUpperCase()}
-                      </span>
-                    </span>
-                    <span className="sidebar-reveal-choreo ml-2 flex min-w-0 flex-1 items-center gap-1">
-                      {chevron(wsOpen)}<span className="truncate">{wsLabel}</span><SyncBadge badge={badge} />
-                    </span>
-                  </button>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-1">
+            {attentionRows.length > 0 && !q && (
+              <div className="mx-1.5 mb-1 rounded-lg border border-subtle bg-surface px-2 py-1.5">
+                <div className="pb-1 font-mono text-[9px] uppercase tracking-wider text-ink-dim">
+                  {attentionRows.some((row) => row.state === "waiting-for-user") ? "needs attention" : "active"}
                 </div>
-                {wsOpen && !iconMode && (
-                  <div>
-                    {personas.map((p) => {
-                      const pKey = `${w.id} ${p.id}`;
-                      const pOpen = q ? true : openPersona.has(pKey);
-                      const allSessions = sessionRowsOf(w.id, p.id);
-                      const sessions = (allSessions || []).filter((s) => !q || match(q, w.label, w.id, p.name, p.id, s.label, s.session, s.branch, s.repo, s.host));
-                      return (
-                        <div key={p.id} className="group/persona" onContextMenu={(e) => openMenu(e, personaMenuItems(w.id, p))}>
-                          <div className="relative flex items-center hover:bg-hover transition-colors">
-                            <button type="button" onClick={() => togglePersona(w.id, p.id)} className={`flex-1 min-w-0 min-h-11 md:min-h-8 text-left pl-6 pr-2 py-1.5 flex items-center gap-1 font-mono text-[11px] ${selPersona === p.id && selWs === w.id ? "text-ink-primary" : "text-ink-secondary"}`}>
-                              {chevron(pOpen)}<span className="sidebar-label-choreo truncate">{personaVisibleLabel(p)}</span>
-                              {p.role && <span className="sidebar-label-choreo shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">{p.role}</span>}
-                            </button>
-                            {(p.unread ?? 0) > 0 && <span className="shrink-0 min-w-4 px-1 text-center rounded-full bg-accent text-accent-ink text-[9px] font-mono" title="open/running handoffs">{p.unread}</span>}
-                          </div>
-                          {pOpen && (
-                            <div>
-                              <button type="button" onClick={() => onNewChat(w.id, p.id)} className="min-h-11 md:min-h-8 w-full text-left pl-9 pr-2 py-1.5 font-mono text-[11px] text-ink-muted hover:bg-hover hover:text-ink-primary">new chat</button>
-                              {sessions.map((s) => {
-                                const chatSelected = openChatId === s.chatId;
-                                const rowKey = `${w.id}:${p.id}:${s.chatId}`;
-                                const highlighted = highlightRow === rowKey;
-                                return (
-                                  <div
-                                    key={s.chatId}
-                                    data-session-row="true"
-                                    data-row-key={rowKey}
-                                    data-ws={w.id}
-                                    data-persona={p.id}
-                                    data-session={s.session}
-                                    data-chat={s.chatId}
-                                    onContextMenu={(e) => openMenu(e, sessionMenuItems(w.id, p.id, s))}
-                                    onPointerEnter={() => schedulePrefetch(w.id, p.id, s)}
-                                    onPointerDown={() => schedulePrefetch(w.id, p.id, s, true)}
-                                    onFocus={() => schedulePrefetch(w.id, p.id, s)}
-                                    className={`group/session relative flex items-center transition-shadow ${chatSelected ? "bg-elevated" : "hover:bg-hover"} ${highlighted ? "ring-1 ring-accent/60" : ""}`}
-                                  >
-                                    {renaming === rowKey ? (
-                                      <form className="flex min-h-11 flex-1 items-center gap-1 py-1.5 pl-9 pr-1 font-mono text-[11px] leading-normal md:min-h-8" data-testid="rename-session-form" onSubmit={(e) => { e.preventDefault(); onRenameChat?.(w.id, p.id, s, renameText.trim()); setRenaming(""); }}>
-                                        <input autoFocus value={renameText} onChange={(e) => setRenameText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setRenameText(s.label); setRenaming(""); } }} aria-label="Rename chat" className="min-w-0 flex-1 appearance-none border-0 border-b border-strong bg-transparent px-0 py-0 font-mono text-[11px] leading-normal text-ink-primary outline-none" />
-                                        <button type="submit" aria-label="Save chat title" className="inline-flex h-5 w-5 items-center justify-center text-ink-dim hover:text-ink-primary"><Check className="h-3 w-3" /></button>
-                                      </form>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() => onSelectChat(w.id, p.id, s.chatId)}
-                                        onDoubleClick={() => startRename(w.id, p.id, s)}
-                                        title={s.session}
-                                        className={`flex-1 min-w-0 min-h-11 md:min-h-8 text-left pl-9 pr-1 py-1.5 font-mono text-[11px] flex flex-col justify-center gap-0.5 ${chatSelected ? "text-ink-primary" : "text-ink-secondary"}`}
-                                      >
-                                        <span className="flex min-w-0 items-center gap-1">
-                                          {sessionActivity && s.session ? sessionActivity({
-                                            workspace: w.id,
-                                            personaId: p.id,
-                                            personaName: personaVisibleLabel(p),
-                                            session: s.session,
-                                          }) : null}
-                                          <span className="sidebar-label-choreo truncate">{s.label}</span>
-                                          {s.host && <span className="shrink-0 max-w-[72px] truncate px-1 py-0.5 rounded-full border border-subtle text-[8px] uppercase tracking-wider text-ink-muted" title={`bound host: ${s.host}`}>@{s.host}</span>}
-                                          {s.wip_unpushed && <span className="shrink-0 rounded-full bg-accent px-1 text-[8px] uppercase text-accent-ink" title="unpushed work">wip</span>}
-                                        </span>
-                                        {(s.branch || s.repo) && <span className="sidebar-label-choreo flex min-w-0 items-center gap-1 text-[9px] text-ink-dim"><GitBranch className="h-2.5 w-2.5 shrink-0" /><span className="truncate">{s.branch || "no branch"}{s.repo ? ` · ${s.repo.split("/").pop()}` : ""}</span></span>}
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                    {allPersonas === undefined && <div className="pl-6 py-0.5 font-mono text-[11px] text-ink-dim">…</div>}
-                    {!q && <button type="button" onClick={() => onNewPersona(w.id)} className="flex min-h-11 md:min-h-8 w-full items-center gap-1 text-left pl-6 pr-2 py-1.5 font-mono text-[11px] text-ink-muted hover:bg-hover hover:text-ink-primary"><Plus className="w-3 h-3" /> persona</button>}
-                  </div>
-                )}
+                <div className="flex flex-col gap-0.5">
+                  {attentionRows.map((row) => (
+                    <button
+                      key={`${row.state}:${row.session}`}
+                      type="button"
+                      onClick={() => onSelectChat(row.ws, row.personaId, row.chatId)}
+                      className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left font-mono text-[10px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
+                    >
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${row.state === "waiting-for-user" ? "bg-accent" : "bg-ink-dim"}`} />
+                      <span className="shrink-0 text-ink-primary">{row.personaName}</span>
+                      <span className="min-w-0 flex-1 truncate text-ink-muted">{row.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            );
-          })}
-        </div>
+            )}
+
+            {/* Step 3 slot: collapsible Project cards render above persona contacts. */}
+            {!activeWs && <p className={`px-3 py-2 font-mono text-[11px] ${!q && emptyNote ? "text-red-400" : "text-ink-dim"}`}>{q ? "no matches" : emptyNote || "no workspaces yet — create one."}</p>}
+            {activeWs && visiblePersonas.length === 0 && <p className="px-3 py-2 font-mono text-[11px] text-ink-dim">{q ? "no matches" : activePersonas === undefined ? "…" : "no personas yet"}</p>}
+            {activeWs && visiblePersonas.map(renderPersona)}
+            {activeWs && !q && (
+              <button
+                type="button"
+                onClick={() => onNewPersona(activeWs.id)}
+                className="mx-1.5 mt-1 flex w-[calc(100%-0.75rem)] items-center gap-1 rounded-md px-2.5 py-1.5 text-left font-mono text-[11px] text-ink-muted hover:bg-hover hover:text-ink-primary"
+              >
+                <Plus className="h-3 w-3" /> new persona
+              </button>
+            )}
+          </div>
+        )}
+
+        <WorkspaceSwitcherFooter
+          workspaces={workspaces}
+          activeWs={activeWs}
+          badgeOf={(w) => wsSyncBadge(w, wsHostsOf(w.id))}
+          iconMode={iconMode}
+          onSwitchWorkspace={(ws) => {
+            onSelectWorkspace?.(ws);
+            onExpandWs(ws);
+          }}
+          onNewWorkspace={onNewWorkspace}
+          onWorkspaceSettings={onWorkspaceSettings}
+          onWorkspaceShare={onWorkspaceShare}
+          onWorkspaceMenu={(e, w) => openMenu(e, workspaceMenuItems(w))}
+        />
       </div>
     </aside>
   );
