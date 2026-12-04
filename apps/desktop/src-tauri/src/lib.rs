@@ -145,15 +145,17 @@ pub fn run() {
             // by seconds.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || serve::init(&handle));
+            // Splash first: it must paint before quick-ask spawns a second
+            // WebView2 (whose Win32 message pump can mount main early).
+            if let Err(err) = splash::setup_splash(app.handle()) {
+                eprintln!("splash setup failed: {err}");
+                tray::show_main(app.handle());
+            }
             if let Err(err) = tray::setup_tray(app.handle()) {
                 eprintln!("tray setup failed: {err}");
             }
             if let Err(err) = quick_ask::setup_quick_ask(app.handle()) {
                 eprintln!("quick-ask setup failed: {err}");
-            }
-            if let Err(err) = splash::setup_splash(app.handle()) {
-                eprintln!("splash setup failed: {err}");
-                tray::show_main(app.handle());
             }
             Ok(())
         })

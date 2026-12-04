@@ -144,7 +144,10 @@ describe("activation", () => {
     const splash = readFileSync("../desktop/src-tauri/src/splash.rs", "utf8");
     const tray = readFileSync("../desktop/src-tauri/src/tray.rs", "utf8");
     const lib = readFileSync("../desktop/src-tauri/src/lib.rs", "utf8");
-    assert.ok(splash.includes("background:#000000"));
+    assert.ok(splash.includes("background:rgb(0,0,0)"));
+    const htmlStart = splash.indexOf('r##"') + 4;
+    const htmlEnd = splash.indexOf('"##;', htmlStart);
+    assert.ok(!splash.slice(htmlStart, htmlEnd).includes("#"), "SPLASH_HTML must never contain '#' — url 2.5.8 truncates data: URLs there");
     assert.ok(splash.includes("!SPLASH_HTML.contains(\"@keyframes\")"));
     assert.ok(lib.includes("splash::setup_splash"));
     const show = tray.slice(tray.indexOf("pub fn show_main"), tray.indexOf("pub fn show_main") + 500);

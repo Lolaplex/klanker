@@ -12,6 +12,7 @@ export function OnboardingEmpty({
   persona,
   hasWorkspace,
   hasPersona,
+  loading = false,
   onPrompt,
   onNewWorkspace,
 }: {
@@ -19,9 +20,27 @@ export function OnboardingEmpty({
   persona: string;
   hasWorkspace: boolean;
   hasPersona: boolean;
+  /** True while the local serve is still booting — suppresses the fake
+   * "missing" setup rows and the create-workspace CTA until loaded. */
+  loading?: boolean;
   onPrompt: (text: string) => void;
   onNewWorkspace: () => void;
 }) {
+  if (loading && !hasWorkspace) {
+    return (
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-4 py-10 font-mono" data-testid="onboarding-loading">
+        <div>
+          <div className="text-[10px] uppercase tracking-[0.24em] text-ink-dim">klanker workbench</div>
+          <h2 className="mt-2 text-xl font-semibold text-ink-primary">Starting local Klanker…</h2>
+        </div>
+        <div className="grid gap-2 rounded-lg border border-subtle bg-surface p-3 sm:grid-cols-3">
+          <SetupRow done={false} label="workspace" detail="loading…" />
+          <SetupRow done={false} label="Klanker" detail="loading…" />
+          <SetupRow done={false} label="local shell" detail="starting…" />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-4 py-10 font-mono">
       <div>

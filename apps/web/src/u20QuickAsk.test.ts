@@ -145,7 +145,7 @@ describe("U20 QuickAskApp live relay flow", () => {
   it("loads selectors, streams markdown, opens the session in main, and handles Escape", async () => {
     localStorage.clear();
     const invokeCalls: InvokeCall[] = [];
-    installTauriMock(invokeCalls);
+    const listeners = installTauriMock(invokeCalls);
     const { QuickAskApp } = await import("./components/QuickAskApp.tsx");
 
     const fetches: { url: string; init?: RequestInit }[] = [];
@@ -174,6 +174,13 @@ describe("U20 QuickAskApp live relay flow", () => {
     try {
       await act(async () => new Promise((res) => setTimeout(res, 60)));
       assert.ok(document.body.textContent?.includes("quick ask"), "spotlight chrome missing");
+      // Bootstrap is deferred until the first open (hotkey) event — the
+      // pre-warmed hidden window must not race App over the LIFECYCLE mutex.
+      assert.equal(invokeCalls.some((c) => c.cmd === "serve_ensure_local"), false, "bootstrap raced ahead of the first open event");
+      await act(async () => {
+        listeners.get("klanker:quick-ask-open")?.({});
+        await new Promise((res) => setTimeout(res, 60));
+      });
       const textarea = document.querySelector('textarea[aria-label="Quick ask prompt"]') as HTMLTextAreaElement;
       assert.ok(textarea, "auto-focused prompt input missing");
 

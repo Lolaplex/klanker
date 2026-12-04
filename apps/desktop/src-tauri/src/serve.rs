@@ -15,9 +15,10 @@
 use serde::Serialize;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -127,8 +128,10 @@ pub(crate) struct HealthProbe {
 }
 
 fn probe(port: u16, request: &str) -> Option<String> {
-    let addr = format!("127.0.0.1:{port}");
-    let mut s = TcpStream::connect(&addr).ok()?;
+    // connect_timeout: a refused loopback port fails in milliseconds instead
+    // of waiting 1-2s for Windows SYN retries.
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().ok()?;
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(250)).ok()?;
     let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
     s.write_all(request.as_bytes()).ok()?;
@@ -686,7 +689,7 @@ fn remove_pid_file(app: &AppHandle, expected_pid: Option<u32>) {
 /// yields the version string when supported; `--help` only proves the
 /// interpreter exists (klanker has no --version flag today).
 fn try_probe(argv: &[&str]) -> Option<Option<String>> {
-    for flag in ["--version", "--help"] {
+    for flag in ["--help"] {
         let mut cmd = Command::new(argv[0]);
         cmd.args(&argv[1..]).arg(flag);
         #[cfg(target_os = "windows")]
@@ -833,22 +836,28 @@ fn spawn_klanker(
     };
     let pid = child.id();
     let mut child = child;
-    // Surface early exit: a child that dies within the first seconds is a
-    // spawn failure, not a running serve.
-    std::thread::sleep(Duration::from_secs(3));
-    match child.try_wait() {
-        Ok(Some(status)) => {
-            let msg = format!("klanker serve exited early ({status})");
-            log_err(&msg);
-            Err(msg)
+    // Poll every 100ms for up to 2s: surface early exits fast, and return the
+    // instant /health answers instead of sleeping a fixed 3s.
+    for tick in 0..20 {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let msg = format!("klanker serve exited early ({status})");
+                log_err(&msg);
+                return Err(msg);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let msg = format!("wait klanker serve: {e}");
+                log_err(&msg);
+                return Err(msg);
+            }
         }
-        Ok(None) => Ok(pid),
-        Err(e) => {
-            let msg = format!("wait klanker serve: {e}");
-            log_err(&msg);
-            Err(msg)
+        if tick >= 2 && health_ok(port) {
+            return Ok(pid);
         }
+        std::thread::sleep(Duration::from_millis(100));
     }
+    Ok(pid)
 }
 
 // --- lifecycle -----------------------------------------------------------
@@ -856,6 +865,80 @@ fn spawn_klanker(
 fn emit_serve_state(app: &AppHandle, st: &ServeStatus) {
     crate::tray::update_tray_tooltip(app, st);
     let _ = app.emit("klanker:serve-state", st);
+}
+
+/// At most one readiness watcher runs at a time.
+static READY_WATCHER: AtomicBool = AtomicBool::new(false);
+
+/// Poll /health every 250ms for up to 30s after a spawn reported "starting".
+/// The instant the HTTP bind answers (and auth/compat pass) the state flips
+/// to "running" and the frontend is emitted — no 8-10s JS interval lag. If
+/// the child dies first, emit "lost".
+fn spawn_ready_watcher(app: &AppHandle, pid: u32, port: u16, token: String) {
+    if READY_WATCHER.swap(true, Ordering::SeqCst) {
+        return; // a watcher is already running
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        struct ResetGuard;
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                READY_WATCHER.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = ResetGuard;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(250));
+            if !pid_alive(pid) {
+                let serve_state = handle.state::<ServeState>();
+                let st = {
+                    if let Ok(mut s) = serve_state.0.lock() {
+                        if s.state == "starting" && s.pid == Some(pid) {
+                            s.state = "lost".into();
+                            s.detail = Some("spawned klanker serve exited before /health answered".into());
+                            Some(ServeStatus::of(&s))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                };
+                if let Some(st) = st {
+                    emit_serve_state(&handle, &st);
+                }
+                return;
+            }
+            let Some(health) = probe_health(port) else {
+                continue;
+            };
+            let compat = relay_incompatibility(port, &token, health.version.as_deref());
+            let serve_state = handle.state::<ServeState>();
+            let st = {
+                if let Ok(mut s) = serve_state.0.lock() {
+                    if s.state == "starting" && s.pid == Some(pid) {
+                        if let Some(detail) = compat {
+                            s.state = "incompatible".into();
+                            s.detail = Some(detail);
+                        } else {
+                            s.state = "running".into();
+                            s.detail = None;
+                        }
+                        Some(ServeStatus::of(&s))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some(st) = st {
+                emit_serve_state(&handle, &st);
+            }
+            return; // health answered — watcher is done either way
+        }
+    });
 }
 
 fn sync_vault_to_keyring() {
@@ -1247,6 +1330,9 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
                 ServeStatus::of(&s)
             };
             emit_serve_state(app, &st);
+            if st.state == "starting" {
+                spawn_ready_watcher(app, pid, port, token.clone());
+            }
             Ok(st)
         }
         Err(e) => {

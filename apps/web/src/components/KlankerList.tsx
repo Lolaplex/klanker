@@ -103,6 +103,10 @@ interface KlankerListProps {
   /** Replaces the empty-workspace line. Used when the relay is up but too
    * old to list workspaces, so the sidebar does not say "no workspaces yet". */
   emptyNote?: string;
+  /** True while the managed serve is still booting and no workspace rows
+   * (cached or live) exist yet — renders a calm loading state instead of
+   * the genuine empty state. */
+  loading?: boolean;
   /** Small status dot for one session row. Absent in tests that do not
    *  mount the activity provider. */
   sessionActivity?: (row: { workspace: string; personaId: string; personaName: string; session: string }) => React.ReactNode;
@@ -147,7 +151,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     width, collapsed, onResize, onToggleCollapse, onExpandWs, onExpandPersona, onSelectChat,
     onSelectPersona, onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopySessionId,
     onNewWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
-    onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, focusSession, emptyNote,
+    onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, focusSession, emptyNote, loading = false,
     sessionActivity, personaAvatar, sessionUnread, openSessionKey, attentionRows = [],
   } = props;
   const [expandedPersonaId, setExpandedPersonaId] = useState(selPersona || "");
@@ -589,7 +593,16 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
             )}
 
             {/* Step 3 slot: collapsible Project cards render above persona contacts. */}
-            {!activeWs && <p className={`px-3 py-2 font-mono text-[11px] ${!q && emptyNote ? "text-red-400" : "text-ink-dim"}`}>{q ? "no matches" : emptyNote || "no workspaces yet — create one."}</p>}
+            {!activeWs && loading && !q && (
+              <div className="px-3 py-2" data-testid="sidebar-loading">
+                <p className="font-mono text-[11px] text-ink-dim">starting Klanker…</p>
+                <div className="mt-2 flex flex-col gap-1.5">
+                  <div className="h-6 animate-pulse rounded-md bg-surface" />
+                  <div className="h-6 animate-pulse rounded-md bg-surface" />
+                </div>
+              </div>
+            )}
+            {!activeWs && !(loading && !q) && <p className={`px-3 py-2 font-mono text-[11px] ${!q && emptyNote ? "text-red-400" : "text-ink-dim"}`}>{q ? "no matches" : emptyNote || "no workspaces yet — create one."}</p>}
             {activeWs && visiblePersonas.length === 0 && <p className="px-3 py-2 font-mono text-[11px] text-ink-dim">{q ? "no matches" : activePersonas === undefined ? "…" : "no Klankers yet"}</p>}
             {activeWs && visiblePersonas.map(renderPersona)}
             {activeWs && !q && (

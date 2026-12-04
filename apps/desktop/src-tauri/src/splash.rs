@@ -9,30 +9,32 @@
 //! JavaScript. React closes it after the main app mounts; a six-second native
 //! deadline closes it even when the webview never gets that far.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const SPLASH_LABEL: &str = "splash";
+static SPLASH_DISMISSED: AtomicBool = AtomicBool::new(false);
 const SPLASH_TIMEOUT: Duration = Duration::from_secs(6);
 
 // Same ten-bot D geometry as apps/web KlankerMark, inlined because the splash
 // must paint before any web bundle asset exists.
 const SPLASH_HTML: &str = r##"<!doctype html>
 <html><head><meta charset="utf-8"><style>
-html,body{margin:0;width:100%;height:100%;background:#000000;overflow:hidden}
+html,body{margin:0;width:100%;height:100%;background:rgb(0,0,0);overflow:hidden}
 body{display:flex;align-items:center;justify-content:center}
 .mark{opacity:1}
 </style></head><body>
 <svg class="mark" width="72" height="72" viewBox="0 0 24 24" role="img" aria-label="Klanker">
-<rect width="24" height="24" rx="5" fill="#000000"/>
-<g transform="rotate(45 12 12)" fill="#ffffff">
+<rect width="24" height="24" rx="5" fill="rgb(0,0,0)"/>
+<g transform="rotate(45 12 12)" fill="rgb(255,255,255)">
 <rect x="7.15" y="5.9" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="8.4" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="10.9" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="13.4" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="15.9" width="2.2" height="2.2" rx=".66"/>
 <rect x="9.65" y="10.9" width="2.2" height="2.2" rx=".66"/>
 <rect x="12.15" y="8.4" width="2.2" height="2.2" rx=".66"/><rect x="12.15" y="13.4" width="2.2" height="2.2" rx=".66"/>
 <rect x="14.65" y="5.9" width="2.2" height="2.2" rx=".66"/><rect x="14.65" y="15.9" width="2.2" height="2.2" rx=".66"/>
 </g>
-<g transform="rotate(45 12 12)" fill="#000000">
+<g transform="rotate(45 12 12)" fill="rgb(0,0,0)">
 <circle cx="7.854" cy="6.824" r=".176"/><circle cx="8.646" cy="6.824" r=".176"/><circle cx="7.854" cy="9.324" r=".176"/><circle cx="8.646" cy="9.324" r=".176"/><circle cx="7.854" cy="11.824" r=".176"/><circle cx="8.646" cy="11.824" r=".176"/><circle cx="7.854" cy="14.324" r=".176"/><circle cx="8.646" cy="14.324" r=".176"/><circle cx="7.854" cy="16.824" r=".176"/><circle cx="8.646" cy="16.824" r=".176"/>
 <circle cx="10.354" cy="11.824" r=".176"/><circle cx="11.146" cy="11.824" r=".176"/>
 <circle cx="12.854" cy="9.324" r=".176"/><circle cx="13.646" cy="9.324" r=".176"/><circle cx="12.854" cy="14.324" r=".176"/><circle cx="13.646" cy="14.324" r=".176"/>
@@ -69,13 +71,29 @@ fn show_main(app: &AppHandle) {
 }
 
 pub(crate) fn close_splash_and_show_main(app: &AppHandle) {
-    show_main(app);
+    SPLASH_DISMISSED.store(true, Ordering::SeqCst);
     if let Some(splash) = app.get_webview_window(SPLASH_LABEL) {
-        let _ = splash.close();
+        let _ = splash.hide();
+        if splash.destroy().is_err() {
+            let _ = splash.close();
+        }
     }
+    show_main(app);
 }
 
 pub fn setup_splash(app: &AppHandle) -> Result<(), String> {
+    if SPLASH_DISMISSED.load(Ordering::SeqCst) {
+        show_main(app);
+        return Ok(());
+    }
+    let main_visible = app
+        .get_webview_window(crate::tray::MAIN_LABEL)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    if main_visible {
+        SPLASH_DISMISSED.store(true, Ordering::SeqCst);
+        return Ok(());
+    }
     if app.get_webview_window(SPLASH_LABEL).is_some() {
         return Ok(());
     }
@@ -119,10 +137,11 @@ mod tests {
 
     #[test]
     fn splash_payload_is_embedded_monochrome_and_scriptless() {
-        assert!(SPLASH_HTML.contains("background:#000000"));
-        let shell = SPLASH_HTML.find(r##"<rect width="24" height="24" rx="5" fill="#000000"/>"##);
-        let bots = SPLASH_HTML.find(r##"<g transform="rotate(45 12 12)" fill="#ffffff">"##);
-        let eyes = SPLASH_HTML.find(r##"<g transform="rotate(45 12 12)" fill="#000000">"##);
+        assert!(SPLASH_HTML.contains("background:rgb(0,0,0)"));
+        assert!(!SPLASH_HTML.contains('#'));
+        let shell = SPLASH_HTML.find(r##"<rect width="24" height="24" rx="5" fill="rgb(0,0,0)"/>"##);
+        let bots = SPLASH_HTML.find(r##"<g transform="rotate(45 12 12)" fill="rgb(255,255,255)">"##);
+        let eyes = SPLASH_HTML.find(r##"<g transform="rotate(45 12 12)" fill="rgb(0,0,0)">"##);
         assert!(shell.is_some() && bots.is_some() && eyes.is_some());
         assert!(shell < bots && bots < eyes);
         assert!(!SPLASH_HTML.contains("@keyframes"));

@@ -7,6 +7,8 @@ only unless ``KLANKER_KEYS_WRITE=1``.
 
 from __future__ import annotations
 
+import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import logging
@@ -14,6 +16,9 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -412,6 +417,133 @@ def module_installed(module: str) -> bool:
         return False
 
 
+
+_CACHE_LOCK = threading.Lock()
+_MEM_CACHE: dict[str, dict[str, Any]] = {}
+_DISK_CACHE: dict[str, dict[str, Any]] | None = None
+_DISK_CACHE_PATH: Path | None = None
+CACHE_FILE_NAME = "helpjson-v1.json"
+
+
+def helpjson_cache_enabled() -> bool:
+    return os.environ.get("AGENTS_HELPJSON_NO_CACHE", "").strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def pkg_fingerprint(module: str) -> str:
+    """Fast fingerprint of the installed package behind ``module``.
+
+    Hashes distribution version plus the module ``__file__`` path, mtime and
+    size so editable installs and upgrades invalidate cached help-json output.
+    Never imports the module itself.
+    """
+    parts: list[str] = [sys.executable, module]
+    try:
+        spec = importlib.util.find_spec(module)
+    except Exception:
+        spec = None
+    origin = getattr(spec, "origin", None) if spec is not None else None
+    if origin:
+        parts.append(str(origin))
+        try:
+            st = os.stat(origin)
+            parts.append(str(st.st_mtime_ns))
+            parts.append(str(st.st_size))
+        except OSError:
+            parts.append("no-stat")
+    version = ""
+    for dist_name in (module, module.replace("_", "-")):
+        try:
+            version = importlib.metadata.version(dist_name)
+            if version:
+                break
+        except Exception:
+            continue
+    parts.append(version or "unknown-version")
+    digest = hashlib.sha256("\x00".join(parts).encode("utf-8", "replace")).hexdigest()
+    return digest[:24]
+
+
+def cache_key(module: str) -> str:
+    return f"{module}:{pkg_fingerprint(module)}"
+
+
+def _cache_path() -> Path:
+    try:
+        from agents_workspace import Host
+
+        host = Host.from_env()
+        cache_dir = Path(host.cache)
+    except Exception:
+        cache_dir = Path(tempfile.gettempdir()) / "klanker-cache"
+    return cache_dir / CACHE_FILE_NAME
+
+
+def _load_disk_cache() -> dict[str, dict[str, Any]]:
+    global _DISK_CACHE, _DISK_CACHE_PATH
+    path = _cache_path()
+    with _CACHE_LOCK:
+        if _DISK_CACHE is not None and _DISK_CACHE_PATH == path:
+            return _DISK_CACHE
+        data: dict[str, dict[str, Any]] = {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data = {str(k): v for k, v in raw.items() if isinstance(v, dict)}
+        except Exception:
+            data = {}
+        _DISK_CACHE = data
+        _DISK_CACHE_PATH = path
+        return data
+
+
+def _write_disk_cache() -> None:
+    try:
+        path = _cache_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        merged = dict(_load_disk_cache())
+        merged.update(_MEM_CACHE)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception as exc:
+        log.debug("helpjson disk cache write failed: %s", exc)
+
+
+def cached_help_json(module: str, *, timeout: float = 15) -> dict[str, Any] | None:
+    """``fetch_help_json`` with an in-memory + on-disk cache."""
+    key = cache_key(module)
+    with _CACHE_LOCK:
+        hit = _MEM_CACHE.get(key)
+    if hit is not None:
+        return hit
+    disk = _load_disk_cache()
+    hit = disk.get(key)
+    if hit is not None:
+        with _CACHE_LOCK:
+            _MEM_CACHE[key] = hit
+        return hit
+    spec = fetch_help_json(module, timeout=timeout)
+    if spec is not None:
+        with _CACHE_LOCK:
+            _MEM_CACHE[key] = spec
+        _write_disk_cache()
+    return spec
+
+
+def reset_helpjson_cache() -> None:
+    """Drop in-memory + disk cache state (tests)."""
+    global _DISK_CACHE, _DISK_CACHE_PATH
+    with _CACHE_LOCK:
+        _MEM_CACHE.clear()
+        _DISK_CACHE = None
+        _DISK_CACHE_PATH = None
+
+
 def fetch_help_json(module: str, *, timeout: float = 15) -> dict[str, Any] | None:
     if not module_installed(module):
         return None
@@ -465,8 +597,20 @@ def _is_generated(path: Path) -> bool:
     return isinstance(data, dict) and data.get("generated_by") == GENERATED_BY
 
 
-def _write(path: Path, manifest: dict[str, Any]) -> None:
-    path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+def _write(path: Path, manifest: dict[str, Any]) -> bool:
+    """Write ``manifest`` unless the file already holds identical content.
+
+    Returns True when bytes hit disk, False when the write was skipped.
+    """
+    text = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+    if path.exists():
+        try:
+            if path.read_text(encoding="utf-8") == text:
+                return False
+        except OSError:
+            pass
+    path.write_text(text, encoding="utf-8")
+    return True
 
 
 def generate_overlays(
@@ -486,13 +630,44 @@ def generate_overlays(
         if not _is_generated(path):
             protected.add(path.stem)
 
-    written: list[str] = []
-    for pkg in packages or PACKAGES:
-        alias = str(pkg["alias"])
+    rows = list(packages or PACKAGES)
+    use_cache = fetcher is None and helpjson_cache_enabled()
+
+    def resolve(pkg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
         module = str(pkg["module"])
+        key = cache_key(module)
+        with _CACHE_LOCK:
+            hit = _MEM_CACHE.get(key)
+        if hit is not None:
+            return pkg, hit
+        if use_cache:
+            disk = _load_disk_cache()
+            hit = disk.get(key)
+            if hit is not None:
+                with _CACHE_LOCK:
+                    _MEM_CACHE[key] = hit
+                return pkg, hit
         spec = fetch(module)
+        if spec is not None:
+            with _CACHE_LOCK:
+                _MEM_CACHE[key] = spec
+            if use_cache:
+                _write_disk_cache()
+        return pkg, spec
+
+    resolved: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+    if len(rows) > 1:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            resolved = list(pool.map(resolve, rows))
+    else:
+        resolved = [resolve(pkg) for pkg in rows]
+
+    written: list[str] = []
+    for pkg, spec in resolved:
         if not spec:
             continue
+        alias = str(pkg["alias"])
+        module = str(pkg["module"])
         for manifest in build_manifests(
             spec,
             alias=alias,
