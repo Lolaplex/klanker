@@ -192,7 +192,7 @@ def test_ua_remote_dispatch_proxy_spoke(captured, monkeypatch):
         "hub1", "dev-target", "/v1/chat/stream", {"text": "hi"}, 1)
     assert ok is True
     _assert_all_klanker_ua(captured)
-    assert "/v1/remote/dev-dev-target/v1/chat/stream" \
+    assert "/v1/remote/dev-target/v1/chat/stream" \
         in captured[0].full_url
 
 

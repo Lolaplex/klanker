@@ -130,6 +130,10 @@ def _fail(handler, status: int, **payload) -> bool:
     return True
 
 
+def _ordered_hub_rows(rows: dict, bound: str) -> list[tuple[str, dict]]:
+    return sorted((rows or {}).items(), key=lambda item: item[0] != bound)
+
+
 # -- dispatch --------------------------------------------------------------
 
 def remote_turn_dispatch(handler, path: str, body: dict) -> bool:
@@ -164,12 +168,16 @@ def remote_turn_dispatch(handler, path: str, body: dict) -> bool:
     except Exception as exc:  # noqa: BLE001 - hub table absent on spoke
         log.debug("channel hub unavailable: %s", exc)
     rows = _hub_rows()
-    for hub_id, row in rows.items():
+    missing_remote: list[dict] = []
+    for hub_id, row in _ordered_hub_rows(rows, bound):
         try:
-            if _proxy_spoke(handler, row, hub_id, bound, path, body, hop):
+            if _proxy_spoke(handler, row, hub_id, bound, path, body, hop,
+                            missing_remote=missing_remote):
                 return True
         except Exception as exc:  # noqa: BLE001
             log.info("remote dispatch via %s failed: %s", hub_id, exc)
+    if missing_remote and _write_missing_remote(handler, missing_remote):
+        return True
     # Bound host unreachable — loud refusal, never local execution.
     if state.get("wip_unpushed"):
         return _fail(handler, 409, error="wip_unpushed",
@@ -206,14 +214,18 @@ def remote_query_dispatch(handler, path: str, query: dict) -> bool:
     except Exception:  # noqa: BLE001
         pass
     rows = _hub_rows()
-    for hub_id, row in rows.items():
+    missing_remote: list[dict] = []
+    for hub_id, row in _ordered_hub_rows(rows, bound):
         try:
             if _proxy_spoke(handler, row, hub_id, bound, full, None,
-                            hop, method="GET"):
+                            hop, method="GET",
+                            missing_remote=missing_remote):
                 return True
         except Exception as exc:  # noqa: BLE001
             log.info("remote query dispatch via %s failed: %s",
                      hub_id, exc)
+    if missing_remote and _write_missing_remote(handler, missing_remote):
+        return True
     state = _session_state(session, ws_id)
     if state.get("wip_unpushed"):
         return _fail(handler, 409, error="wip_unpushed",
@@ -292,9 +304,30 @@ def _proxy_channel(handler, ch, device_id: str, path: str,
         pass
 
 
+def _write_missing_remote(handler, missing_remote: list[dict]) -> bool:
+    if not missing_remote:
+        return False
+    hit = missing_remote[0]
+    from agents_relay import remotes as _remotes
+
+    try:
+        ctype = _remotes._proxy_content_type(
+            str(hit.get("content_type") or "application/json"))
+    except ValueError:
+        return False
+    _remotes._send_proxy_headers(handler, int(hit.get("status") or 404), ctype)
+    try:
+        handler.wfile.write(bytes(hit.get("body") or b""))
+        handler.wfile.flush()
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    return True
+
+
 def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
                  path: str, body: dict | None, hop: int,
-                 method: str = "POST") -> bool:
+                 method: str = "POST",
+                 missing_remote: list[dict] | None = None) -> bool:
     """Spoke -> hub HTTP proxy: the hub re-dispatches dev-<id> frames.
 
     Path and upstream content-type go through ``agents_relay.remotes``
@@ -315,8 +348,16 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
         upstream = _remotes._normalize_proxy_rest(path_only)
     except ValueError:
         return False
-    url = (row["hub_url"].rstrip("/")
-           + f"/v1/remote/dev-{device}{upstream}{sep + qs if sep else ''}")
+    is_hub_target = (
+        device == hub_id
+        or device == str(row.get("hub_id") or "").strip()
+        or device == str(row.get("host_id") or "").strip()
+    )
+    suffix = f"{upstream}{sep + qs if sep else ''}"
+    if not is_hub_target:
+        remote_id = device if device.startswith("dev-") else f"dev-{device}"
+        suffix = f"/v1/remote/{remote_id}{suffix}"
+    url = row["hub_url"].rstrip("/") + suffix
     req = urllib.request.Request(
         url,
         data=json.dumps(body).encode() if body is not None else None,
@@ -331,6 +372,7 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
         },
         method=method)
     resp = None
+    error_body: bytes | None = None
     try:
         resp = urllib.request.urlopen(req, timeout=600)
         status, ctype = resp.status, str(
@@ -338,6 +380,17 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
     except urllib.error.HTTPError as exc:
         resp = exc
         status, ctype = exc.code, "application/json"
+        error_body = exc.read() or b""
+        if (not is_hub_target and exc.code == 404
+                and missing_remote is not None
+                and b"unknown remote" in error_body.lower()):
+            missing_remote.append({
+                "status": exc.code,
+                "content_type": ctype,
+                "body": error_body,
+            })
+            resp.close()
+            return False
     except Exception as exc:  # noqa: BLE001
         log.info("remote dispatch via %s failed: %s", hub_id, exc)
         return False
@@ -348,15 +401,20 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
         return False  # CR/LF in an upstream header — never echo it
     _remotes._send_proxy_headers(handler, status, ctype)
     try:
-        read_chunk = getattr(resp, "read1", None) or resp.read
-        while True:
-            # read1 keeps SSE deltas + `: ping` keepalives flowing —
-            # read(4096) stalls until the buffer fills (klanker#148)
-            chunk = read_chunk(4096)
-            if not chunk:
-                break
-            handler.wfile.write(chunk)
-            handler.wfile.flush()
+        if error_body is not None:
+            if error_body:
+                handler.wfile.write(error_body)
+                handler.wfile.flush()
+        else:
+            read_chunk = getattr(resp, "read1", None) or resp.read
+            while True:
+                # read1 keeps SSE deltas + `: ping` keepalives flowing —
+                # read(4096) stalls until the buffer fills (klanker#148)
+                chunk = read_chunk(4096)
+                if not chunk:
+                    break
+                handler.wfile.write(chunk)
+                handler.wfile.flush()
     except (BrokenPipeError, ConnectionResetError):
         pass
     finally:
