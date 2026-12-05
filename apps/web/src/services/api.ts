@@ -1629,7 +1629,7 @@ export const api = {
       reasoning?: "off" | "low" | "medium" | "high";
       new_session?: boolean;
       attachments?: { data: string; mime?: string; name?: string }[];
-      turn_mode?: "auto" | "fast" | "agent" | "deep";
+      turn_mode: "auto";
     }
   ): AsyncGenerator<{ type: string; text?: string; run?: string; session?: string; user_id?: string; returncode?: number; tier?: string; mode?: string }> {
     const res = await authedFetch(inst, base(inst) + "/v1/chat/stream", {

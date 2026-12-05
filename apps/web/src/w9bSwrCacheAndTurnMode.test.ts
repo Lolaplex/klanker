@@ -16,7 +16,7 @@ import {
   useSWR,
   writeSWR,
 } from "./services/swrCache.ts";
-import { writeTurnMode } from "./services/turnMode.ts";
+import { migrateLegacyTurnMode } from "./services/turnMode.ts";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ChatConsole } from "./components/ChatConsole.tsx";
 import { WorkbenchRail } from "./components/workbench/WorkbenchRail.tsx";
@@ -314,10 +314,10 @@ describe("W9B turn mode and tier wire", () => {
     const fx = stubFetch(() => new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
     try {
       const events: Record<string, unknown>[] = [];
-      for await (const ev of api.streamChat(inst, { text: "hi", run: "run_1", turn_mode: "fast" })) events.push(ev as Record<string, unknown>);
+      for await (const ev of api.streamChat(inst, { text: "hi", run: "run_1", turn_mode: "auto" })) events.push(ev as Record<string, unknown>);
       assert.equal(fx.calls.length, 1);
       assert.ok(fx.calls[0].url.endsWith("/v1/chat/stream"));
-      assert.equal(JSON.parse(String(fx.calls[0].init?.body)).turn_mode, "fast");
+      assert.equal(JSON.parse(String(fx.calls[0].init?.body)).turn_mode, "auto");
       assert.deepEqual(events.find((e) => e.type === "tier"), { type: "tier", tier: "fast", mode: "fast" });
       assert.ok(events.some((e) => e.type === "delta" && e.text === "hello"));
     } finally {
@@ -325,13 +325,20 @@ describe("W9B turn mode and tier wire", () => {
     }
   });
 
-  it("persists the turn mode selection in localStorage (W23: service-only, composer pills removed)", async () => {
-    writeTurnMode("fast");
-    assert.equal(window.localStorage.getItem("klanker.turnMode"), "fast");
-    writeTurnMode("agent");
-    assert.equal(window.localStorage.getItem("klanker.turnMode"), "agent");
-    writeTurnMode("auto");
-    assert.equal(window.localStorage.getItem("klanker.turnMode"), "auto");
+  it("removes legacy fast/agent turn modes exactly once and leaves no reader behind", () => {
+    for (const legacy of ["fast", "agent"]) {
+      window.localStorage.clear();
+      window.localStorage.setItem("klanker.turnMode", legacy);
+      assert.equal(migrateLegacyTurnMode(), true);
+      assert.equal(window.localStorage.getItem("klanker.turnMode"), null);
+      assert.equal(migrateLegacyTurnMode(), false);
+      assert.equal(window.localStorage.getItem("klanker.turnMode"), null);
+    }
+
+    const tm = readFileSync("src/services/turnMode.ts", "utf-8");
+    assert.doesNotMatch(tm, /readTurnMode|writeTurnMode|export type TurnMode/, "turn-mode read/write plumbing survived");
+    const app = readFileSync("src/App.tsx", "utf-8");
+    assert.ok(app.includes('turn_mode: "auto" as const'), "App does not hardcode auto routing");
   });
 
   it("renders the relay tier as a subtle monochrome assistant metadata tag", () => {
