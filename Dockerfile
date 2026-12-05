@@ -1,4 +1,9 @@
 # syntax=docker/dockerfile:1
+# docker CLI is a static Go binary — copied, never apt-installed. No gnupg,
+# no docker apt repo in the runtime image. ARG must precede the first FROM
+# to be usable in any FROM line.
+ARG DOCKER_CLI_IMAGE=docker:28-cli
+
 # --- stage 1: dashboard build (node is discarded, runtime is python-only) ---
 FROM node:22-alpine AS web
 RUN corepack enable
@@ -9,34 +14,12 @@ COPY apps/web ./
 ENV NODE_OPTIONS=--max-old-space-size=1536
 RUN pnpm build
 
-FROM python:3.12-slim
-
-RUN apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates gnupg \
-    && install -m 0755 -d /etc/apt/keyrings \
-    && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
-       > /etc/apt/sources.list.d/docker.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends docker-ce-cli \
+# --- stage 2: suite builder — git+curl+pip weight never reaches the runtime ---
+FROM python:3.12-slim AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-
-# Optional ACP agent for agents-relay acp-run: INSTALL_DEVIN=1 bakes
-# devin-cli into the image (AGENTS_ACP_CMD="devin acp"; credentials live
-# on /data or come via WINDSURF_API_KEY/AGENTS_ACP_API_KEY env). Off by
-# default — release images stay generic. The installer's trailing
-# `devin setup` is interactive and fails headless; the binary itself is
-# installed before it, so we verify the binary, not the exit code. This
-# layer intentionally sits before source COPY instructions so app changes
-# never invalidate the binary install.
-ARG INSTALL_DEVIN=0
-RUN if [ "$INSTALL_DEVIN" = "1" ]; then \
-        export HOME=/opt/devin-home \
-        && mkdir -p "$HOME" && chmod 755 "$HOME" \
-        && (curl -fsSL https://cli.devin.ai/install.sh | bash || true) \
-        && test -x /opt/devin-home/.local/bin/devin \
-        && ln -sf /opt/devin-home/.local/bin/devin /usr/local/bin/devin \
-        && /usr/local/bin/devin version; \
-    fi
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 
@@ -69,8 +52,7 @@ ARG STORE_REF=${SUITE_REF}
 # per-package override surface. One resolver pass also orders the
 # workspace contract before its dependents.
 # CACHE_BUST invalidates only the suite-package layer when a branch tip moved
-# but the ref name did not. Frontend and klanker source COPYs deliberately
-# happen after this layer, so their edits reuse all twelve agents-* installs.
+# but the ref name did not.
 ARG CACHE_BUST=6
 RUN --mount=type=secret,id=github_token \
     set -eu; \
@@ -84,15 +66,87 @@ RUN --mount=type=secret,id=github_token \
     pip install --no-cache-dir -r /tmp/suite-reqs.txt
 
 # agents-browser is the Python CDP client only. Chromium is not installed;
-# set AGENTS_BROWSER_BIN when a browser binary is required. The vendored
-# dashboard copy stays immediately before the cheap klanker-only install:
-# frontend-only changes never force the suite-package layer above to rerun.
+# set AGENTS_BROWSER_BIN when a browser binary is required.
 # SUITE_REF=main stamps klanker at [project].version (KLANKER_RELEASE=1).
 # Any other ref is a dev build: its local version sorts above that release.
 COPY src ./src
 COPY --from=web /web/dist ./src/klanker/_web
 RUN if [ "$SUITE_REF" = "main" ]; then export KLANKER_RELEASE=1; fi; \
     pip install --no-cache-dir --no-deps .
+
+# Strip everything the runtime never executes: pip/setuptools inside the venv,
+# byte-compiled caches and test suites shipped inside third-party packages.
+RUN rm -rf /opt/venv/lib/python3.12/site-packages/pip \
+           /opt/venv/lib/python3.12/site-packages/pip-*.dist-info \
+           /opt/venv/lib/python3.12/site-packages/setuptools \
+           /opt/venv/lib/python3.12/site-packages/setuptools-*.dist-info \
+           /opt/venv/lib/python3.12/site-packages/pkg_resources \
+           /opt/venv/lib/python3.12/site-packages/_distutils_hack \
+           /opt/venv/bin/pip* \
+    && find /opt/venv -type d -name __pycache__ -prune -exec rm -rf {} + \
+    && find /opt/venv -type d -name tests -prune -exec rm -rf {} + 2>/dev/null || true
+
+# Static docker CLI source stage (see top-of-file ARG).
+FROM ${DOCKER_CLI_IMAGE} AS dockercli
+
+# --- stage 3: runtime ---
+FROM python:3.12-slim
+
+# Runtime needs: git (session worktrees, drift checks) and ca-certificates.
+# Debian git hard-depends on perl (~57 MB) for subcommands klanker never
+# invokes (add -i, send-email, svn/cvs bridges, instaweb). Core git —
+# clone/fetch/worktree/commit/push/rebase — is C and does not need perl, so
+# the perl packages are force-purged in the same layer and the build itself
+# proves the survivors work: a real https clone is the gate. curl is NOT
+# runtime-required (sensing probes degrade gracefully).
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && dpkg --force-depends --force-remove-essential -P $(dpkg-query -W -f='${Package}\n' 2>/dev/null | grep -E '^(perl|perl-base|perl-modules-[0-9.]+|libperl[0-9.]+|liberror-perl)$' | tr '\n' ' ') 2>/dev/null || true; \
+    rm -rf /var/lib/apt/lists/* \
+    && cd /tmp && git clone --depth 1 https://github.com/octocat/Hello-World.git perl-gate \
+    && git -C perl-gate log --oneline -1 \
+    && git -C perl-gate worktree list \
+    && rm -rf /tmp/perl-gate
+
+COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
+
+# Strip base-image weight the runtime never uses: pip, idle, the stdlib test
+# package, tkinter/turtle, ensurepip. Saves ~25 MB of dead bytes per pull.
+RUN rm -rf /usr/local/lib/python3.12/idlelib \
+           /usr/local/lib/python3.12/test \
+           /usr/local/lib/python3.12/tkinter \
+           /usr/local/lib/python3.12/turtledemo.py \
+           /usr/local/lib/python3.12/turtle.py \
+           /usr/local/lib/python3.12/ensurepip \
+           /usr/local/lib/python3.12/site-packages/pip \
+           /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
+           /usr/local/lib/python3.12/site-packages/setuptools \
+           /usr/local/lib/python3.12/site-packages/pkg_resources \
+           /usr/local/bin/pip* 2>/dev/null || true
+
+# Optional ACP agent for agents-relay acp-run: INSTALL_DEVIN=1 bakes
+# devin-cli into the image (AGENTS_ACP_CMD="devin acp"; credentials live
+# on /data or come via WINDSURF_API_KEY/AGENTS_ACP_API_KEY env). Off by
+# default everywhere — release images stay generic; deploys that need it
+# build with --build-arg INSTALL_DEVIN=1 or mount a host binary. curl is
+# installed inside this conditional layer only. The installer's trailing
+# `devin setup` is interactive and fails headless; the binary itself is
+# installed before it, so we verify the binary, not the exit code.
+ARG INSTALL_DEVIN=0
+RUN if [ "$INSTALL_DEVIN" = "1" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+        && rm -rf /var/lib/apt/lists/* \
+        && export HOME=/opt/devin-home \
+        && mkdir -p "$HOME" && chmod 755 "$HOME" \
+        && (curl -fsSL https://cli.devin.ai/install.sh | bash || true) \
+        && test -x /opt/devin-home/.local/bin/devin \
+        && ln -sf /opt/devin-home/.local/bin/devin /usr/local/bin/devin \
+        && /usr/local/bin/devin version; \
+    fi
+
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+WORKDIR /app
 
 RUN useradd -m -d /data klanker && mkdir -p /data/.agents/workspaces /data/.agents/run /data/.agents/cache /data/.agents/keys /data/.agents/logs && chown -R klanker:klanker /data
 
