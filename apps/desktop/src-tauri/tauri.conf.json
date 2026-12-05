@@ -48,7 +48,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_KLANKER_MINISIGN_PUBKEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZFNjQzRTVBRjQ1NjdFMUUKUldRZWZsYjBXajVrL2lFSzNwK3loZDl5TW5pSDRtR05qYzlRTlFVYlN6TTBhYncrbUpCNzBDMFoK",
       "endpoints": [
         "https://github.com/Lolaplex/klanker/releases/latest/download/latest.json"
       ]

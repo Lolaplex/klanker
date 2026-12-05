@@ -16,6 +16,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | agent-teams | brain | — | any | open | D |
 | apps-reorg | serve | — | web | open | D |
 | deepseek-chat-demo-harvest | serve | — | web | open | D |
+| desktop-updater-and-bundled-runtime | serve | — | any | landed | M |
 | generative-spaces | serve | — | web | open | D |
 | goblin-harvest | serve | — | desktop | open | D |
 | intent-ui | serve | — | web | open | D |

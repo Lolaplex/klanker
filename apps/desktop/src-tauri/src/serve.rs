@@ -726,17 +726,104 @@ pub(crate) fn module_probe_prefixes() -> Vec<Vec<&'static str>> {
     prefixes
 }
 
-/// Resolve how to run `klanker`. Probe order: `py -m klanker`,
-/// `python -m klanker`, `python3 -m klanker` (Unix), `klanker` on PATH,
-/// then `uv tool run klanker`.
+/// Bundled python-build-standalone exe candidates under one runtime root
+/// (`<root>/python/…` — the archive's `python/` dir extracted verbatim).
+pub(crate) fn bundled_python_exes(root: &Path) -> Vec<PathBuf> {
+    if cfg!(windows) {
+        vec![root.join("python").join("python.exe")]
+    } else {
+        vec![
+            root.join("python").join("bin").join("python3"),
+            root.join("python").join("bin").join("python"),
+        ]
+    }
+}
+
+/// Runtime roots searched for the bundled runtime, in priority order:
+/// `<resource_dir>/resources/runtime` then `<resource_dir>/runtime`, plus
+/// the same pair next to the executable for portable/NSIS layouts where
+/// the resource dir resolution differs.
+pub(crate) fn runtime_roots(
+    resource_dir: Option<&Path>,
+    exe_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for base in [resource_dir, exe_dir].into_iter().flatten() {
+        out.push(base.join("resources").join("runtime"));
+        out.push(base.join("runtime"));
+    }
+    out
+}
+
+/// Tiered python launch candidates ahead of the system fallbacks.
+/// Tier 1: `KLANKER_PYTHON` explicit dev override (not bundled — a dev
+/// interpreter keeps its own site semantics). Tier 2: the bundled
+/// runtime's python (first existing exe wins, flagged `bundled` so the
+/// spawn pins `PYTHONNOUSERSITE=1`). Each entry is (argv prefix, bundled).
+pub(crate) fn python_resolution(
+    env_override: Option<&str>,
+    resource_dir: Option<&Path>,
+    exe_dir: Option<&Path>,
+) -> Vec<(Vec<String>, bool)> {
+    let mut out: Vec<(Vec<String>, bool)> = Vec::new();
+    if let Some(p) = env_override.map(str::trim).filter(|p| !p.is_empty()) {
+        out.push((vec![p.to_string(), "-m".into(), "klanker".into()], false));
+    }
+    for root in runtime_roots(resource_dir, exe_dir) {
+        for exe in bundled_python_exes(&root) {
+            if exe.is_file() {
+                out.push((
+                    vec![
+                        exe.to_string_lossy().into_owned(),
+                        "-m".into(),
+                        "klanker".into(),
+                    ],
+                    true,
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Python env pairs for a serve spawn. `PYTHONUTF8` is unconditional;
+/// bundled launches additionally pin `PYTHONNOUSERSITE` so host user-site
+/// packages never contaminate the bundled runtime.
+pub(crate) fn python_env_pairs(bundled: bool) -> Vec<(&'static str, &'static str)> {
+    let mut pairs = vec![("PYTHONUTF8", "1")];
+    if bundled {
+        pairs.push(("PYTHONNOUSERSITE", "1"));
+    }
+    pairs
+}
+
+/// Resolve how to run `klanker`. Probe order: `KLANKER_PYTHON` override,
+/// the bundled runtime python, then `py -m klanker`, `python -m klanker`,
+/// `python3 -m klanker` (Unix), `klanker` on PATH, and finally
+/// `uv tool run klanker`.
 /// Interpreter forms come first: the `klanker.exe` entry-point shim is a
 /// console launcher that dies silently (exit 0, no output) when spawned
 /// from a console-less GUI parent under CREATE_NO_WINDOW.
-/// Returns (argv_prefix, version).
-fn find_klanker(app: &AppHandle) -> Option<(Vec<String>, Option<String>)> {
+/// Returns (argv_prefix, version, bundled).
+fn find_klanker(app: &AppHandle) -> Option<(Vec<String>, Option<String>, bool)> {
+    let resource_dir = app.path().resource_dir().ok();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let env_override = std::env::var("KLANKER_PYTHON").ok();
+    for (prefix, bundled) in python_resolution(
+        env_override.as_deref(),
+        resource_dir.as_deref(),
+        exe_dir.as_deref(),
+    ) {
+        let refs: Vec<&str> = prefix.iter().map(|s| s.as_str()).collect();
+        if let Some(v) = try_probe(&refs) {
+            return Some((prefix, v, bundled));
+        }
+    }
     for prefix in module_probe_prefixes() {
         if let Some(v) = try_probe(&prefix) {
-            return Some((prefix.iter().map(|s| (*s).to_string()).collect(), v));
+            return Some((prefix.iter().map(|s| (*s).to_string()).collect(), v, false));
         }
     }
     if let Some(uv) = crate::provision::uv_bin(app) {
@@ -749,6 +836,7 @@ fn find_klanker(app: &AppHandle) -> Option<(Vec<String>, Option<String>)> {
                     "klanker".into(),
                 ],
                 v,
+                false,
             ));
         }
     }
@@ -762,6 +850,7 @@ fn spawn_klanker(
     log: &Path,
     host_dir: &Path,
     relay_host: &str,
+    bundled: bool,
 ) -> Result<u32, String> {
     let file = OpenOptions::new()
         .create(true)
@@ -789,7 +878,6 @@ fn spawn_klanker(
         .env("AGENTS_NO_UPDATE_CHECK", "1")
         // Data lives under the host root (~/.agents by default, or AGENTS_HOST_DIR).
         .env("AGENTS_HOST_DIR", host_dir)
-        .env("PYTHONUTF8", "1")
         // The bundled webview fetches cross-origin; relay CORS is opt-in
         // via RELAY_CORS_ORIGINS. tauri.localhost covers the packaged app,
         // localhost:1420 covers `tauri dev`.
@@ -800,6 +888,11 @@ fn spawn_klanker(
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))
         .stderr(Stdio::from(err));
+    // PYTHONUTF8 always; PYTHONNOUSERSITE only for the bundled runtime so
+    // host user-site packages never leak into it.
+    for (k, v) in python_env_pairs(bundled) {
+        cmd.env(k, v);
+    }
     // `klanker serve` needs an entry workspace and refuses to guess once the
     // host holds several. Always pin it: an ambient AGENTS_WORKSPACE leaked
     // from a terminal session would silently pick a different entry ws than
@@ -1267,7 +1360,7 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
     }
 
     let found = find_klanker(app);
-    let Some((argv, version)) = found else {
+    let Some((argv, version, bundled)) = found else {
         let st = {
             let mut s = serve_lock(&serve_state)?;
             s.state = "not_found".into();
@@ -1284,7 +1377,7 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
     let port = pick_port_excluding(&foreign_ports, relay_host);
     let (token, vault_tok, keyring_tok) = resolved_token();
     let log = log_path(app)?;
-    match spawn_klanker(&argv, port, &token, &log, &host_dir, relay_host) {
+    match spawn_klanker(&argv, port, &token, &log, &host_dir, relay_host, bundled) {
         Ok(pid) => {
             // A serve we cannot authenticate to is an orphan — reap it
             // instead of leaking a child the app will never adopt.
@@ -1978,6 +2071,87 @@ Aktive Verbindungen
         }
         #[cfg(not(unix))]
         assert!(prefixes.iter().all(|p| p[0] != "python3"));
+    }
+
+    #[test]
+    fn python_resolution_env_override_is_tier1_and_not_bundled() {
+        let tmp = TempDir::new("pyres");
+        let out = python_resolution(Some("C:\\dev\\python.exe"), Some(&tmp.0), None);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0[0], "C:\\dev\\python.exe");
+        assert_eq!(out[0].0[1], "-m");
+        assert_eq!(out[0].0[2], "klanker");
+        assert!(!out[0].1, "KLANKER_PYTHON override is a dev interpreter");
+    }
+
+    #[test]
+    fn python_resolution_blank_override_is_ignored() {
+        let tmp = TempDir::new("pyblank");
+        assert!(python_resolution(Some("  "), Some(&tmp.0), None).is_empty());
+        assert!(python_resolution(Some(""), Some(&tmp.0), None).is_empty());
+    }
+
+    #[test]
+    fn python_resolution_finds_bundled_runtime_under_resource_root() {
+        let tmp = TempDir::new("pybundled");
+        let rt = tmp.0.join("resources").join("runtime");
+        let exe = bundled_python_exes(&rt)[0].clone();
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, b"x").unwrap();
+        let out = python_resolution(None, Some(&tmp.0), None);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0[0], exe.to_string_lossy());
+        assert!(out[0].1, "bundled runtime python must be flagged bundled");
+    }
+
+    #[test]
+    fn python_resolution_exe_relative_fallback_when_resource_dir_empty() {
+        let res = TempDir::new("pyres-none");
+        let exe_root = TempDir::new("pyexe");
+        let rt = exe_root.0.join("runtime");
+        let exe = bundled_python_exes(&rt)[0].clone();
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, b"x").unwrap();
+        let out = python_resolution(None, Some(&res.0), Some(&exe_root.0));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0[0], exe.to_string_lossy());
+    }
+
+    #[test]
+    fn python_resolution_skips_missing_runtime_and_orders_override_first() {
+        let tmp = TempDir::new("pymiss");
+        assert!(python_resolution(None, Some(&tmp.0), None).is_empty());
+        let rt = tmp.0.join("runtime");
+        let exe = bundled_python_exes(&rt)[0].clone();
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, b"x").unwrap();
+        let out = python_resolution(Some("/opt/dev/bin/python3"), None, Some(&tmp.0));
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].0[0], "/opt/dev/bin/python3");
+        assert!(!out[0].1);
+        assert_eq!(out[1].0[0], exe.to_string_lossy());
+        assert!(out[1].1);
+    }
+
+    #[test]
+    fn python_env_pairs_pin_nousersite_only_for_bundled() {
+        let bundled = python_env_pairs(true);
+        assert!(bundled.contains(&("PYTHONNOUSERSITE", "1")));
+        assert!(bundled.contains(&("PYTHONUTF8", "1")));
+        let system = python_env_pairs(false);
+        assert!(!system.contains(&("PYTHONNOUSERSITE", "1")));
+        assert!(system.contains(&("PYTHONUTF8", "1")));
+    }
+
+    #[test]
+    fn runtime_roots_cover_resource_dir_then_exe_fallback() {
+        let res = PathBuf::from("/res");
+        let exe = PathBuf::from("/exe");
+        let roots = runtime_roots(Some(&res), Some(&exe));
+        assert_eq!(roots[0], res.join("resources").join("runtime"));
+        assert_eq!(roots[1], res.join("runtime"));
+        assert_eq!(roots[2], exe.join("resources").join("runtime"));
+        assert_eq!(roots[3], exe.join("runtime"));
     }
 
     #[test]

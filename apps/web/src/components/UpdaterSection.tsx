@@ -1,0 +1,59 @@
+import React from "react";
+import { isDesktopRuntime } from "../services/desktopApi.ts";
+import { useDesktopUpdater } from "../hooks/useDesktopUpdater.ts";
+
+/** Settings → Host & Desktop "Updates" section (klanker#170 W21B).
+ *  Renders only inside the Tauri desktop shell — browser/relay web users
+ *  update through their own channel, not the app bundler. */
+export const UpdaterSection: React.FC = () => {
+  const { info, phase, error, check, install } = useDesktopUpdater();
+  if (!isDesktopRuntime()) return null;
+
+  const status =
+    phase === "checking"
+      ? "Checking…"
+      : phase === "installing"
+        ? "Installing…"
+        : phase === "error"
+          ? error || "Update failed"
+          : info?.available
+            ? `Version ${info.version} available`
+            : info
+              ? "Up to date"
+              : "Not checked yet";
+
+  return (
+    <div>
+      <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Updates</div>
+      <div className="flex items-center gap-2">
+        {info?.current_version && (
+          <span className="text-[10px] text-ink-dim">current {info.current_version}</span>
+        )}
+        <span
+          className={`text-[10px] ${phase === "error" ? "text-red-500" : info?.available ? "text-ink-primary" : "text-ink-dim"}`}
+          aria-label="Update status"
+        >
+          {status}
+        </span>
+        <button
+          type="button"
+          onClick={() => void check()}
+          disabled={phase === "checking" || phase === "installing"}
+          className="ml-auto inline-flex min-h-7 items-center rounded-md border border-subtle bg-surface px-2.5 py-1 text-[11px] text-ink-secondary transition-colors hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
+        >
+          {phase === "checking" ? "Checking…" : "Check for updates"}
+        </button>
+        {info?.available && (
+          <button
+            type="button"
+            onClick={() => void install()}
+            disabled={phase === "installing" || phase === "checking"}
+            className="inline-flex min-h-7 items-center rounded-md border border-accent bg-surface px-2.5 py-1 text-[11px] text-ink-primary transition-colors hover:bg-accent disabled:opacity-50"
+          >
+            {phase === "installing" ? "Installing…" : "Install & Restart"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};

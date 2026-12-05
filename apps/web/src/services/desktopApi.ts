@@ -99,3 +99,26 @@ export async function listenDesktopEvent(
   if (!listen) return () => {};
   return listen(name, cb);
 }
+
+/** Mirror of the Rust `UpdateInfo` in src-tauri/src/updater.rs. */
+export interface DesktopUpdateInfo {
+  available: boolean;
+  current_version: string;
+  version?: string | null;
+  date?: string | null;
+  body?: string | null;
+}
+
+/** Check for desktop app updates. Resolves to `null` outside Tauri (browser
+ *  dev, relay-only web) so callers need no runtime branch of their own. */
+export async function checkForUpdates(): Promise<DesktopUpdateInfo | null> {
+  if (!isDesktopRuntime()) return null;
+  return invoke<DesktopUpdateInfo>("check_for_updates");
+}
+
+/** Download, install and restart into the pending update. No-op outside
+ *  Tauri; errors from the Rust side propagate as rejections. */
+export async function installUpdate(): Promise<void> {
+  if (!isDesktopRuntime()) return;
+  await invoke<void>("install_update");
+}

@@ -1,0 +1,3 @@
+python yaml parse of .github/workflows/desktop-release.yml: valid
+scripts/board.sh --write: CATALOG.md regenerated, board clean (rc=0)
+scripts/board.sh --check: CATALOG.md fresh, board clean (rc=0)
