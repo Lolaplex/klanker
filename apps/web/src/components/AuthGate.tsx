@@ -35,7 +35,7 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
           // a device credential instead of a cookie — the link is spent.
           setPairPrompt(null);
           setLoginError(
-            `that link paired a ${res.mode} device — it is consumed; mint a fresh invite and use Connect in the app`
+            `that link paired a ${res.mode} device — it is consumed; mint a fresh invite and use Join shared workspace in the app`
           );
           setLoginBusy(false);
           return;
@@ -73,7 +73,7 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
         if (res.mode && res.mode !== "web") {
           if (!stop) {
             setLoginError(
-              `that link paired a ${res.mode} device — it is consumed; mint a fresh invite and use Connect in the app`
+              `that link paired a ${res.mode} device — it is consumed; mint a fresh invite and use Join shared workspace in the app`
             );
             setLoginBusy(false);
           }
@@ -143,7 +143,7 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
             }}
             className="border border-strong px-3 py-2 text-left hover:bg-hover"
           >
-            {pairCopied ? "invite copied — paste it in the app's Connect flow" : "copy invite for the app — Connect → pair device"}
+            {pairCopied ? "invite copied — paste it in the app under Join shared workspace" : "copy invite for the app — workspace menu → Join shared workspace"}
           </button>
           <button
             type="button"

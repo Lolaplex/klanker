@@ -1,13 +1,15 @@
 import React, { useState } from "react";
 import type { KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
-import { currentFace, rollLook } from "../activity/appearance";
+import { currentFace, rememberFace, rollLook } from "../activity/appearance";
 import { PersonaFaceControls } from "./PersonaFaceControls";
 import {
   PERSONA_GOAL_MAX,
   PERSONA_NAME_MAX,
   nameRejection,
   personaSaveFields,
+  slugifyPersonaId,
+  uniquePersonaId,
 } from "../firstPersona";
 import { inputClass, labelClass } from "./ui/inputClass";
 import { PersonaOrb } from "./PersonaOrb";
@@ -32,6 +34,8 @@ export interface NamedPersona {
 export const FirstPersonaCard: React.FC<{
   instance: KlankerInstance;
   workspaceId: string;
+  /** Existing persona id for `first` mode. Empty in `create` mode: the id
+   *  is derived from the chosen name at save time and never shown. */
   personaId: string;
   /** `create` names a persona that does not exist yet. */
   mode?: "first" | "create";
@@ -64,8 +68,14 @@ export const FirstPersonaCard: React.FC<{
     setNote(null);
     try {
       const rows = await api.listPersonas(instance, workspaceId);
-      const current = rows.find((row) => row.id === personaId);
-      const stored = currentFace(workspaceId, personaId);
+      // Create mode derives the internal id from the display name — the
+      // user never types or sees it. The unique check runs against the
+      // freshest row list so two racing creates cannot collide.
+      const id = mode === "create" && !personaId
+        ? uniquePersonaId(slugifyPersonaId(effectiveName), rows)
+        : personaId;
+      const current = rows.find((row) => row.id === id);
+      const stored = currentFace(workspaceId, personaId) || currentFace(workspaceId, id);
       const appearance = stored?.appearance || current?.appearance || rollLook();
       const avatar = stored ? stored.avatar : current?.avatar;
       const fields = personaSaveFields(
@@ -76,9 +86,10 @@ export const FirstPersonaCard: React.FC<{
           ...(avatar !== undefined ? { avatar } : {}),
         },
       );
-      await api.savePersona(instance, workspaceId, personaId, fields);
+      await api.savePersona(instance, workspaceId, id, fields);
+      if (stored && id !== personaId) rememberFace(workspaceId, id, stored);
       onNamed({
-        personaId,
+        personaId: id,
         name: fields.name,
         instruction: fields.system_append,
       });

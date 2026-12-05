@@ -43,7 +43,7 @@ interface Props {
   onSaved: (row: WorkspaceRow) => void;
   onClose: () => void;
   /** Open the name step for a new persona. The shell saves it after a name. */
-  onNamePersona?: (workspaceId: string, rawId: string) => void;
+  onNamePersona?: (workspaceId: string, suggestedName?: string) => void;
 }
 
 const blankRepo = (): RepoEditRow => ({ slug: "", url: "", checkout_mode: "worktree", path: "" });

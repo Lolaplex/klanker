@@ -382,7 +382,8 @@ describe("WorkspaceModal origin provenance", () => {
 describe("W19 App archive/create copy", () => {
   it("uses workspace names and points archive destructive actions at Settings → Archive", () => {
     const src = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(src.includes('dialogs.prompt("New workspace name")'), "workspace creation prompt missing");
+    assert.ok(src.includes("NewWorkspaceModal"), "workspace creation modal missing");
+    assert.ok(!src.includes('dialogs.prompt("New workspace name")'), "bare mini prompt for workspace creation remains");
     assert.ok(!src.includes('dialogs.prompt("new workspace id")'), "old id prompt remains");
     assert.ok(src.includes('You can restore or permanently delete it in Settings → Archive.'), "archive destination copy missing");
     assert.ok(src.includes('Delete chat "${row.label || row.session}"? This cannot be undone.'), "direct delete-chat confirmation changed");

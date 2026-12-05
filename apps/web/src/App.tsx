@@ -4,6 +4,8 @@ import { KlankerList } from "./components/KlankerList";
 import { ChatConsole, type ChatPick } from "./components/ChatConsole";
 import { InstanceSheet } from "./components/InstanceSheet";
 import { ConnectDeviceModal } from "./components/ConnectDeviceModal";
+import { JoinWorkspaceModal } from "./components/JoinWorkspaceModal";
+import { NewWorkspaceModal } from "./components/NewWorkspaceModal";
 import { SettingsPanel, type SettingsTab } from "./components/SettingsPanel";
 import {
   DesktopSettings,
@@ -88,10 +90,7 @@ import {
   markPersonaNameSkipped,
   needsFirstPersonaName,
   nextDefaultPersonaLabel,
-  planPersonaCreate,
   UNNAMED_PERSONA_LABEL,
-  readPendingPersonaName,
-  writePendingPersonaName,
   personaVisibleLabel,
   type PersonaNameTarget,
 } from "./firstPersona";
@@ -162,6 +161,8 @@ export function App() {
     });
   }, []);
   const [wsModal, setWsModal] = useState<{ id: string; tab?: WorkspaceTab } | null>(null);
+  const [newWsOpen, setNewWsOpen] = useState(false);
+  const [joinWsOpen, setJoinWsOpen] = useState(false);
   const [sseHealthy, setSseHealthy] = useState(false);
   const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string } | null>(null);
   const [personaSkipNonce, setPersonaSkipNonce] = useState(0);
@@ -1628,13 +1629,6 @@ export function App() {
   const selectedPersonaRow = tree.personasOf(selWs)?.find((p) => p.id === selPersona);
   const personaLabel = personaVisibleLabel(selectedPersonaRow, selPersona);
   const firstPersonaRow = firstPersona(tree.personasOf(selWs));
-  useEffect(() => {
-    if (!selWs) {
-      setNamingPersona(null);
-      return;
-    }
-    setNamingPersona(readPendingPersonaName(selWs, browserSessionStore()));
-  }, [selWs, personaSkipNonce]);
   const pendingName = namingPersona && namingPersona.workspaceId === selWs ? namingPersona : null;
   // personaSkipNonce forces a re-read of the session skip flag.
   const showCreateNameCard = Boolean(activeInstance && pendingName);
@@ -1722,35 +1716,18 @@ export function App() {
       });
     }
   };
-  const openPersonaNameStep = async (ws: string, rawId?: string) => {
-    const inst0 = activeInstance;
-    if (!inst0 || !ws) return;
-    const typed = rawId ?? (await dialogs.prompt("Enter an id for the new Klanker."));
-    if (typed == null) return;
-    let existing = tree.personasOf(ws) || [];
-    try {
-      existing = await api.listPersonas(inst0, ws);
-    } catch {
-      /* Use the rows already on screen. */
-    }
-    const plan = planPersonaCreate(ws, typed, existing);
-    if (plan.action === "reject") {
-      setWsNote("Enter an id.");
-      return;
-    }
-    if (plan.action === "exists") {
-      setWsNote("This Klanker already exists.");
-      return;
-    }
+  // Create mode never asks for an id: the name step opens directly and
+  // the card derives a unique internal id from the chosen name at save
+  // time. `suggestedName` pre-fills the name field (jobs-tab shortcut).
+  const openPersonaNameStep = (ws: string, suggestedName?: string) => {
+    if (!activeInstance || !ws) return;
+    const hint = (suggestedName || "").trim();
     const target: PersonaNameTarget = {
-      workspaceId: plan.workspaceId,
-      personaId: plan.personaId,
-      suggestedName: nextDefaultPersonaLabel(existing),
+      workspaceId: ws,
+      personaId: "",
+      suggestedName: hint || nextDefaultPersonaLabel(tree.personasOf(ws) || []),
     };
-    const store = browserSessionStore();
-    clearPersonaNameSkipped(target.workspaceId, target.personaId, store);
-    writePendingPersonaName(target, store);
-    setSelWs(target.workspaceId);
+    setSelWs(ws);
     setNamingPersona(target);
     setNavOpen(false);
     setWsModal(null);
@@ -1978,7 +1955,7 @@ export function App() {
               })
               .catch((e) => setWsNote(`workspace: ${e instanceof Error ? e.message : e}`));
           }}
-          onNewPersona={(ws) => void openPersonaNameStep(ws)}
+          onNewPersona={(ws) => openPersonaNameStep(ws)}
           onEditPersona={(ws, persona) => setPersonaEditor({ ws, persona })}
           onDeletePersona={async (ws, persona) => {
             const inst0 = activeInstance;
@@ -2000,18 +1977,8 @@ export function App() {
               forceLive={liveOpen && row.workspace === selWs && row.personaId === selPersona && row.session === openSession}
             />
           )}
-          onNewWorkspace={async () => {
-            if (!activeInstance) return;
-            const id = await dialogs.prompt("New workspace name");
-            if (!id?.trim()) return;
-            void api
-              .createWorkspace(activeInstance, id.trim())
-              .then((wsId) => {
-                setSelWs(wsId);
-                return api.listWorkspaces(activeInstance).then(tree.setWorkspaces);
-              })
-              .catch((e) => setWsNote(`workspace: ${e instanceof Error ? e.message : e}`));
-          }}
+          onNewWorkspace={() => setNewWsOpen(true)}
+          onJoinWorkspace={() => setJoinWsOpen(true)}
         />
       </div>
 
@@ -2171,14 +2138,7 @@ export function App() {
                           setOpenChatInput(text);
                           window.dispatchEvent(new Event("klanker:focus-composer"));
                         }}
-                        onNewWorkspace={() => tree.workspaces.length === 0 && void dialogs.prompt("New workspace name").then((id) => {
-                          if (id?.trim() && activeInstance) {
-                            void api.createWorkspace(activeInstance, id.trim()).then((wsId) => {
-                              setSelWs(wsId);
-                              return api.listWorkspaces(activeInstance).then(tree.setWorkspaces);
-                            });
-                          }
-                        })}
+                        onNewWorkspace={() => tree.workspaces.length === 0 && setNewWsOpen(true)}
                       />
                     }
                     approvalQueue={{ index: 1, total: approvals.pendingCount }}
@@ -2214,6 +2174,25 @@ export function App() {
         </div>
       </div>
 
+      {activeInstance && (
+        <NewWorkspaceModal
+          instance={activeInstance}
+          open={newWsOpen}
+          onClose={() => setNewWsOpen(false)}
+          onCreated={(wsId) => {
+            setSelWs(wsId);
+            void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
+          }}
+        />
+      )}
+      <JoinWorkspaceModal
+        open={joinWsOpen}
+        onClose={() => setJoinWsOpen(false)}
+        onJoined={() => {
+          if (!activeInstance) return;
+          void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
+        }}
+      />
       {personaNameCard && activeInstance && (
         <Dialog
           open
@@ -2303,7 +2282,7 @@ export function App() {
             tree.refreshHosts(row.id);
           }}
           onClose={() => setWsModal(null)}
-          onNamePersona={(workspaceId, rawId) => void openPersonaNameStep(workspaceId, rawId)}
+          onNamePersona={(workspaceId, suggestedName) => openPersonaNameStep(workspaceId, suggestedName)}
         />
       )}
       {personaEditor && activeInstance && (

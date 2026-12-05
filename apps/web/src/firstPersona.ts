@@ -220,6 +220,38 @@ export function planPersonaCreate(
   return { action: "name", workspaceId: ws, personaId };
 }
 
+/** Ids are internal keys, never user input: lowercase alphanumeric plus
+ *  dashes, derived from the display name. Mirrors the workspace id shape
+ *  (`[a-z0-9-]`, no leading/trailing dash) so persona ids pass the same
+ *  path-safety rules workspace ids do. */
+export function slugifyPersonaId(name: string): string {
+  const slug = (name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/-{2,}/g, "-")
+    .slice(0, 48)
+    .replace(/^-+|-+$/g, "");
+  return slug || "klanker";
+}
+
+/** First free id for a slug base: `scout`, then `scout-2`, `scout-3`, …
+ *  The reserved `default` id is never handed out — it belongs to the
+ *  workspace's first persona. */
+export function uniquePersonaId(
+  base: string,
+  existing: readonly { id: string }[] | null | undefined
+): string {
+  const taken = new Set((existing || []).map((row) => row.id));
+  taken.add(RESERVED_PERSONA_LABEL);
+  const stem = base || "klanker";
+  if (!taken.has(stem)) return stem;
+  let n = 2;
+  while (taken.has(`${stem}-${n}`)) n += 1;
+  return `${stem}-${n}`;
+}
+
 const PERSONA_SKIP_PREFIX = "klanker.personaName.skip:";
 const PERSONA_PENDING_PREFIX = "klanker.personaName.pending:";
 

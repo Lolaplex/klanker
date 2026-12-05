@@ -328,6 +328,8 @@ const ConnectToDeviceForm: React.FC<{ onClose: () => void; onConnected?: () => v
     <>
       <p className="text-[11px] leading-relaxed text-ink-muted">
         Connect to a reachable device (such as your VPS or a Tailscale peer) to sync workspaces across machines.
+        Joining a shared workspace instead? Paste the invite link you received into either field — it redeems
+        through the same form.
       </p>
       <form onSubmit={(e) => void connect(e)} className="space-y-2">
         <label className="text-[11px] text-ink-muted uppercase tracking-wider block" htmlFor="join-hub-address">Device address</label>
