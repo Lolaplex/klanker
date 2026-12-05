@@ -202,6 +202,17 @@ async function openPicker() {
   return trigger;
 }
 
+async function typePickerSearch(value: string) {
+  const input = document.querySelector('input[placeholder="Search models or agents…"]') as HTMLInputElement;
+  assert.ok(input, "picker search input missing");
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await new Promise((res) => setTimeout(res, 20));
+  });
+}
+
 function pointer(el: Element, type: string, opts: { x?: number; y?: number; pointerId?: number; isPrimary?: boolean } = {}) {
   el.dispatchEvent(
     new PointerEvent(type, {
@@ -375,6 +386,8 @@ describe("unified model picker effort families", () => {
     try {
       await openPicker();
       assert.ok(panelRow("acp.devin:swe-2-1-low"), "starred exact wire id row missing");
+      await typePickerSearch("swe-2-1");
+      assert.ok(panelRow("acp.devin:swe-2-1-low"), "starred exact wire id must stay ungrouped in flat search");
     } finally {
       r.unmount();
     }

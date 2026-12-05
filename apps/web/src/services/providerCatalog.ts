@@ -1,10 +1,13 @@
 import type { ProviderRow } from "../types/klanker";
+import { pickerEligible } from "../providerPicker";
 
 export type ProviderPreset = {
   id: string;
   label: string;
   url: string;
   keyEnv?: string;
+  keyRequired?: boolean;
+  keyUrl?: string;
   local?: boolean;
   hint: string;
 };
@@ -29,6 +32,8 @@ export const CURATED_PROVIDER_PRESETS: ProviderPreset[] = [
     label: "OpenRouter",
     url: "https://openrouter.ai/api/v1",
     keyEnv: "OPENROUTER_API_KEY",
+    keyRequired: true,
+    keyUrl: "https://openrouter.ai/keys",
     hint: "one key, many hosted models",
   },
   {
@@ -36,6 +41,8 @@ export const CURATED_PROVIDER_PRESETS: ProviderPreset[] = [
     label: "OpenAI",
     url: "https://api.openai.com/v1",
     keyEnv: "OPENAI_API_KEY",
+    keyRequired: true,
+    keyUrl: "https://platform.openai.com/api-keys",
     hint: "GPT and OpenAI-compatible responses",
   },
   {
@@ -43,12 +50,16 @@ export const CURATED_PROVIDER_PRESETS: ProviderPreset[] = [
     label: "Google Gemini",
     url: "https://generativelanguage.googleapis.com/v1beta/openai",
     keyEnv: "GEMINI_API_KEY",
+    keyRequired: true,
+    keyUrl: "https://aistudio.google.com/app/apikey",
     hint: "Gemini through the OpenAI-compatible endpoint",
   },
   {
     id: "lmstudio",
     label: "LM Studio (Local)",
     url: "http://127.0.0.1:1234/v1",
+    keyEnv: "LMSTUDIO_API_KEY",
+    keyRequired: false,
     local: true,
     hint: "local OpenAI-compatible server",
   },
@@ -56,6 +67,8 @@ export const CURATED_PROVIDER_PRESETS: ProviderPreset[] = [
     id: "ollama",
     label: "Ollama (Local)",
     url: "http://127.0.0.1:11434/v1",
+    keyEnv: "OLLAMA_API_KEY",
+    keyRequired: false,
     local: true,
     hint: "local Ollama OpenAI-compatible endpoint",
   },
@@ -183,14 +196,28 @@ export type ProviderFilterOptions = {
   envActive?: boolean;
 };
 
-/** Central visibility rule for picker and settings. Test fixtures are dev
- * scaffolding, never end-user choices: a stale showTestProviders flag must not
- * leak echo/scripted rows into the picker. `showTest` remains only as a legacy
- * signature for older callers and is intentionally ignored.
+/** Registry visibility for settings. This deliberately does not apply picker
+ * eligibility: an unconfigured first-class provider must remain configurable
+ * in settings even though it is not selectable in chat yet. Echo is a picker
+ * fallback, not a registry row, so it never appears here. */
+export function filterProviderRegistry(rows: ProviderRow[], opts?: ProviderFilterOptions): ProviderRow[] {
+  const hidden = new Set(readHiddenProviders());
+  return rows
+    .filter((row) => !hidden.has(row.name))
+    .filter((row) => !isTestProviderRow(row))
+    .filter((row) => opts?.envActive || !isUnusableDefaultStub(row));
+}
+
+/** Central picker visibility rule. Test fixtures are dev scaffolding, never
+ * end-user choices: a stale showTestProviders flag must not leak echo/scripted
+ * rows into the picker. `showTest` remains only as a legacy signature for
+ * older callers and is intentionally ignored.
  *
- * When nothing is configured and no provider env is active, Echo is the
- * default — including a fresh host whose only rows are the packaged stub
- * and scripted fixtures. A ready provider, or `envActive`, keeps Echo hidden. */
+ * Eligibility is applied before the Echo fallback: a first-class hosted
+ * provider whose required key is explicitly missing is neither selectable nor
+ * a reason to suppress Echo. Rows with absent key metadata (old relays) stay
+ * visible. When nothing eligible is configured and no provider env is active,
+ * Echo is the default. */
 export function filterVisibleProviders(
   rows: ProviderRow[],
   _showTest = false,
@@ -199,16 +226,18 @@ export function filterVisibleProviders(
   void _showTest;
   const hidden = new Set(readHiddenProviders());
   const visible = rows.filter((row) => !hidden.has(row.name));
-  const realRows = visible.filter((row) => !isTestProviderRow(row) && !isUnusableDefaultStub(row));
-  if (realRows.length > 0) return visible.filter((row) => !isTestProviderRow(row));
+  const selectable = visible.filter(pickerEligible);
+  const realRows = selectable.filter((row) => !isTestProviderRow(row) && !isUnusableDefaultStub(row));
+  if (realRows.length > 0) return selectable.filter((row) => !isTestProviderRow(row));
   if (opts?.envActive) {
-    const stubs = visible.filter((row) => !isTestProviderRow(row));
+    const stubs = visible.filter((row) => !isTestProviderRow(row) && (pickerEligible(row) || isUnusableDefaultStub(row)));
     if (stubs.length > 0) return stubs;
+    return [];
   }
   const echo = visible.filter(isEchoProviderRow);
   if (echo.length > 0) return echo;
   const scriptedOnly = visible.length > 0 && visible.every((row) => isTestProviderRow(row) && !isEchoProviderRow(row));
-  if (scriptedOnly || opts?.envActive) return [];
+  if (scriptedOnly) return [];
   return [{ ...ECHO_PROVIDER }];
 }
 

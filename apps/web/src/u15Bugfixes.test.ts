@@ -146,6 +146,12 @@ describe("listProviders metadata preservation", () => {
           url_env: "DEVIN_URL",
           key_env: "DEVIN_API_KEY",
           key_configured: true,
+          auto_discover: true,
+          key_required: true,
+          key_present: true,
+          models_ts: 1760000000,
+          models_error: "upstream temporarily unavailable",
+          shadows_builtin: true,
           auth_methods: ["bearer", "login"],
           auth_required: true,
         },
@@ -161,6 +167,12 @@ describe("listProviders metadata preservation", () => {
       assert.equal(row.url_env, "DEVIN_URL");
       assert.equal(row.key_env, "DEVIN_API_KEY");
       assert.equal(row.key_configured, true);
+      assert.equal(row.auto_discover, true);
+      assert.equal(row.key_required, true);
+      assert.equal(row.key_present, true);
+      assert.equal(row.models_ts, 1760000000);
+      assert.equal(row.models_error, "upstream temporarily unavailable");
+      assert.equal(row.shadows_builtin, true);
       assert.deepEqual(row.auth_methods, ["bearer", "login"]);
       assert.equal(row.auth_required, true);
     } finally {
@@ -172,7 +184,7 @@ describe("listProviders metadata preservation", () => {
   it("listRemoteProviders preserves the same metadata", async () => {
     const wire = {
       providers: [
-        { name: "lmstudio.local", kind: "openai", key_env: "LM_KEY", key_configured: false, auth_required: false },
+        { name: "lmstudio.local", kind: "openai", key_env: "LM_KEY", key_configured: false, key_required: false, key_present: false, auto_discover: true, models_ts: 1760000100, auth_required: false },
       ],
     };
     const stub = stubFetch((url) => (url.includes("/v1/providers") ? jsonRes(wire) : null));
@@ -182,6 +194,10 @@ describe("listProviders metadata preservation", () => {
       assert.equal(rows.length, 1);
       assert.equal(rows[0].key_env, "LM_KEY");
       assert.equal(rows[0].key_configured, false);
+      assert.equal(rows[0].key_required, false);
+      assert.equal(rows[0].key_present, false);
+      assert.equal(rows[0].auto_discover, true);
+      assert.equal(rows[0].models_ts, 1760000100);
     } finally {
       stub.restore();
       localStorage.clear();

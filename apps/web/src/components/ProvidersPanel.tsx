@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Bot, ChevronDown, EyeOff, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
+import { ArrowLeft, Bot, ChevronDown, EyeOff, ExternalLink, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import type { KlankerInstance, ProviderRow } from "../types/klanker";
 import { api } from "../services/api";
 import { dialogs } from "../services/dialogs";
@@ -7,7 +7,7 @@ import { fetchSWR, invalidateSWR, mutateSWR, peekSWR, swrKey, useSWR } from "../
 import { providerCatalogKey, providerRowsKey } from "../services/sessionCache";
 import {
   CURATED_PROVIDER_PRESETS,
-  filterVisibleProviders,
+  filterProviderRegistry,
   isAcpProviderRow,
   localProviderEnvActive,
   mergeCodingAgentCatalog,
@@ -18,10 +18,12 @@ import {
 import { providerDisplayName } from "../providerDisplay";
 import { inputClass } from "./ui/inputClass";
 
-/** Compatibility export for the older settings tests; the canonical rule
- * lives in services/providerCatalog so picker and panel cannot drift. */
+/** Compatibility export for the older settings tests. Settings show the
+ * registry (including not-yet-keyed hosted providers); picker eligibility is
+ * deliberately a separate filter in services/providerCatalog. */
 export function visibleProviderRows(rows: ProviderRow[], showTest: boolean): ProviderRow[] {
-  return filterVisibleProviders(rows, showTest);
+  void showTest;
+  return filterProviderRegistry(rows);
 }
 
 type ProbeInfo = { status: string; detail?: string; models?: string[]; modes?: string[] };
@@ -35,12 +37,25 @@ type EditForm = {
   kind: "openai_compat" | "acp-agent";
   command: string;
 };
+type ConfigureForm = {
+  label: string;
+  url: string;
+  key_env: string;
+  key_required: boolean;
+  model: string;
+  auto_discover: boolean;
+  models: string;
+};
 
 const emptyCustomProviderForm = {
   name: "",
+  label: "",
   url: "",
-  key_env: "LLM_API_KEY",
+  key_env: "",
+  api_key: "",
+  auto_discover: true,
   model: "",
+  models: "",
 };
 
 const emptyCustomAcpForm = {
@@ -58,6 +73,20 @@ const emptyEditForm: EditForm = {
   kind: "openai_compat",
   command: "",
 };
+
+const emptyConfigureForm: ConfigureForm = {
+  label: "",
+  url: "",
+  key_env: "",
+  key_required: false,
+  model: "",
+  auto_discover: false,
+  models: "",
+};
+
+const HOSTED_PROVIDER_IDS = ["openrouter", "openai", "gemini"] as const;
+const FIRST_CLASS_ORDER = ["openrouter", "openai", "gemini", "lmstudio", "ollama"] as const;
+const presetById = new Map(CURATED_PROVIDER_PRESETS.map((preset) => [preset.id, preset]));
 
 function pillFor(status: string): { label: string; cls: string } {
   const s = status.toLowerCase();
@@ -78,6 +107,56 @@ function parseModelsInput(raw: string): string[] {
 function modelCountLabel(count: number | undefined): string {
   if (!count) return "";
   return `${count} ${count === 1 ? "model" : "models"}`;
+}
+
+function formatModelTimestamp(ts: number): string {
+  const ms = ts > 1_000_000_000_000 ? ts : ts * 1000;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? String(ts) : date.toLocaleString();
+}
+
+function presetFor(row: ProviderRow): ProviderPreset | undefined {
+  return presetById.get(row.name);
+}
+
+function keyEnvFor(row: ProviderRow): string {
+  return (row.key_env || presetFor(row)?.keyEnv || "").trim();
+}
+
+function keyRequiredFor(row: ProviderRow): boolean {
+  if (!keyEnvFor(row)) return false;
+  if (typeof row.key_required === "boolean") return row.key_required;
+  return presetFor(row)?.keyRequired ?? true;
+}
+
+function isHostedKeyProvider(row: ProviderRow): boolean {
+  return (HOSTED_PROVIDER_IDS as readonly string[]).includes(row.name);
+}
+
+function isFirstClassProvider(row: ProviderRow): boolean {
+  return (FIRST_CLASS_ORDER as readonly string[]).includes(row.name);
+}
+
+function legacyUpgradeCandidate(row: ProviderRow): boolean {
+  return isFirstClassProvider(row) && row.source === "file" && row.auto_discover === undefined;
+}
+
+function curatedIndex(name: string): number {
+  const idx = (FIRST_CLASS_ORDER as readonly string[]).indexOf(name);
+  return idx >= 0 ? idx : FIRST_CLASS_ORDER.length;
+}
+
+function keyStatusFor(row: ProviderRow): string {
+  const keyEnv = keyEnvFor(row);
+  if (!keyEnv) return "";
+  if (!keyRequiredFor(row)) return row.key_configured === true || row.key_present === true ? "configured" : "";
+  if (row.key_configured === true || row.key_present === true) return "configured";
+  if (row.key_configured === false) return "missing-key";
+  return "unknown";
+}
+
+function vaultFooterCopy(): string {
+  return "Vault-first by default · env-first with AGENTS_SECRETS_ORDER=env-first";
 }
 
 /** Host-scoped provider setup. Model providers and external ACP coding agents
@@ -102,8 +181,7 @@ export function ProvidersPanel({
   const [busy, setBusy] = useState(false);
   const [probeBusy, setProbeBusy] = useState<string | null>(null);
   const [probeOut, setProbeOut] = useState<Record<string, ProbeInfo>>({});
-  const [keyTarget, setKeyTarget] = useState("");
-  const [keyValue, setKeyValue] = useState("");
+  const [keyValues, setKeyValues] = useState<Record<string, string>>({});
   const [keyNote, setKeyNote] = useState<Record<string, string>>({});
   const [preset, setPreset] = useState<ProviderPreset | null>(null);
   const [presetKey, setPresetKey] = useState("");
@@ -114,9 +192,12 @@ export function ProvidersPanel({
   const [customProviderOpen, setCustomProviderOpen] = useState(false);
   const [customAcpOpen, setCustomAcpOpen] = useState(false);
   const [editing, setEditing] = useState("");
+  const [configuringProvider, setConfiguringProvider] = useState("");
   const [customProviderForm, setCustomProviderForm] = useState(emptyCustomProviderForm);
   const [customAcpForm, setCustomAcpForm] = useState(emptyCustomAcpForm);
   const [editForm, setEditForm] = useState<EditForm>(emptyEditForm);
+  const [configureForm, setConfigureForm] = useState<ConfigureForm>(emptyConfigureForm);
+  const [configureKeyValue, setConfigureKeyValue] = useState("");
 
   useEffect(() => {
     if (!providersSwr.data) return;
@@ -161,7 +242,11 @@ export function ProvidersPanel({
   };
 
   const drop = async (row: ProviderRow) => {
-    if (!(await dialogs.confirm(`Delete provider ${row.name}?`, { danger: true }))) return;
+    const reset = row.shadows_builtin === true;
+    const message = reset
+      ? `Reset provider ${row.name}? The package default returns.`
+      : `Delete provider ${row.name}?${isFirstClassProvider(row) ? " The package default returns." : ""}`;
+    if (!(await dialogs.confirm(message, { danger: true }))) return;
     try {
       await mutateSWR<ProviderListResult>(
         providersKey,
@@ -226,6 +311,28 @@ export function ProvidersPanel({
     setEditForm(emptyEditForm);
   };
 
+  const configure = (row: ProviderRow) => {
+    setNote(null);
+    cancelEdit();
+    setConfiguringProvider(row.name);
+    setConfigureKeyValue("");
+    setConfigureForm({
+      label: row.label || "",
+      url: row.url || presetFor(row)?.url || "",
+      key_env: keyEnvFor(row),
+      key_required: keyRequiredFor(row),
+      model: row.model || "",
+      auto_discover: row.auto_discover === true,
+      models: (row.models || []).join("\n"),
+    });
+  };
+
+  const closeConfigure = () => {
+    setConfiguringProvider("");
+    setConfigureForm(emptyConfigureForm);
+    setConfigureKeyValue("");
+  };
+
   const saveEdit = async (row: ProviderRow) => {
     setBusy(true);
     setNote(null);
@@ -262,18 +369,59 @@ export function ProvidersPanel({
     }
   };
 
+  const saveConfigure = async (row: ProviderRow) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const keyEnv = configureForm.key_env.trim();
+      const modelsRaw = configureForm.models.trim();
+      await api.addProvider(instance, {
+        name: row.name,
+        kind: "openai_compat",
+        label: configureForm.label.trim(),
+        url: configureForm.url.trim(),
+        key_env: keyEnv,
+        key_required: keyEnv ? configureForm.key_required : false,
+        ...(row.auto_discover !== undefined ? { auto_discover: configureForm.auto_discover } : {}),
+        model: configureForm.model.trim(),
+        ...(row.models !== undefined || modelsRaw ? { models: parseModelsInput(configureForm.models) } : {}),
+      });
+      const secret = configureKeyValue.trim();
+      if (secret && keyEnv) await api.setProviderSecret(instance, keyEnv, secret);
+      rememberProbe(row.name, await api.probeProvider(instance, row.name));
+      closeConfigure();
+      invalidateProviders();
+      load();
+      onChanged?.();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setNote(/^404|^501/.test(msg) ? "host relay predates the provider write API — update agents-relay on that host" : msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submitCustomProvider = async () => {
     const name = customProviderForm.name.trim();
     if (!name) return;
     setBusy(true);
     setNote(null);
     try {
+      const keyEnv = customProviderForm.key_env.trim();
       await api.addProvider(instance, {
         name,
+        kind: "openai_compat",
+        label: customProviderForm.label.trim(),
         url: customProviderForm.url.trim(),
-        key_env: customProviderForm.key_env.trim() || "LLM_API_KEY",
+        key_env: keyEnv,
+        key_required: !!keyEnv,
+        auto_discover: customProviderForm.auto_discover,
         model: customProviderForm.model.trim(),
+        ...(!customProviderForm.auto_discover ? { models: parseModelsInput(customProviderForm.models) } : {}),
       });
+      const secret = customProviderForm.api_key.trim();
+      if (secret && keyEnv) await api.setProviderSecret(instance, keyEnv, secret);
+      rememberProbe(name, await api.probeProvider(instance, name));
       setCustomProviderOpen(false);
       setCustomProviderForm(emptyCustomProviderForm);
       invalidateProviders();
@@ -315,15 +463,16 @@ export function ProvidersPanel({
   };
 
   const setKey = async (row: ProviderRow) => {
-    const value = keyValue.trim();
-    const keyEnv = (row.key_env || "").trim();
+    const value = (keyValues[row.name] || "").trim();
+    const keyEnv = keyEnvFor(row);
     if (!value || !keyEnv) return;
     try {
       await api.setProviderSecret(instance, keyEnv, value);
-      setKeyValue("");
-      setKeyTarget("");
+      setKeyValues((prev) => ({ ...prev, [row.name]: "" }));
       setKeyNote((prev) => ({ ...prev, [row.name]: "key saved to host vault" }));
+      invalidateProviders();
       load();
+      onChanged?.();
     } catch (e) {
       setKeyNote((prev) => ({ ...prev, [row.name]: `key: ${e instanceof Error ? e.message : e}` }));
     }
@@ -373,8 +522,12 @@ export function ProvidersPanel({
     try {
       await api.addProvider(instance, {
         name: preset.id,
+        kind: "openai_compat",
+        label: preset.label,
         url: presetUrl.trim() || preset.url,
-        key_env: preset.keyEnv,
+        key_env: preset.keyEnv || "",
+        key_required: preset.keyRequired !== false,
+        auto_discover: true,
         model: presetModel.trim() || undefined,
       });
       if (preset.keyEnv && presetKey.trim()) {
@@ -383,6 +536,34 @@ export function ProvidersPanel({
       rememberProbe(preset.id, await api.probeProvider(instance, preset.id));
       setPreset(null);
       setPresetKey("");
+      invalidateProviders();
+      load();
+      onChanged?.();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const upgradeLegacyProvider = async (row: ProviderRow) => {
+    const preset = presetFor(row);
+    if (!preset) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      await api.addProvider(instance, {
+        name: row.name,
+        kind: "openai_compat",
+        label: row.label || preset.label,
+        url: row.url || preset.url,
+        key_env: preset.keyEnv || "",
+        key_required: preset.keyRequired !== false,
+        auto_discover: true,
+        model: row.model || "",
+        ...(row.models !== undefined ? { models: row.models } : {}),
+      });
+      rememberProbe(row.name, await api.probeProvider(instance, row.name));
       invalidateProviders();
       load();
       onChanged?.();
@@ -410,12 +591,17 @@ export function ProvidersPanel({
     }
   };
 
-  const visibleRows = filterVisibleProviders(rows, false, {
+  const visibleRows = filterProviderRegistry(rows, {
     envActive: instance.kind === "local" && localProviderEnvActive(),
   });
-  const llmRows = visibleRows.filter((row) => !isAcpProviderRow(row));
+  const llmRows = visibleRows
+    .filter((row) => !isAcpProviderRow(row))
+    .sort((a, b) => curatedIndex(a.name) - curatedIndex(b.name));
   const agents = mergeCodingAgentCatalog(agentRows, agentRows !== null, visibleRows);
   const hiddenCount = hiddenProviders.length;
+  const fallbackPresets = CURATED_PROVIDER_PRESETS.filter((item) =>
+    !rows.some((row) => row.name === item.id) && !hiddenProviders.includes(item.id)
+  );
 
   const renderInlineEditor = (row: ProviderRow, displayName: string) => (
     <div className="mt-3 space-y-2 rounded-lg border border-subtle bg-main p-2.5" data-testid="inline-provider-edit">
@@ -461,12 +647,46 @@ export function ProvidersPanel({
     </div>
   );
 
+  const renderHostedKeyCard = (row: ProviderRow) => {
+    const preset = presetFor(row);
+    const keyEnv = keyEnvFor(row);
+    const keyUrl = preset?.keyUrl || "";
+    const linkText = keyUrl.replace(/^https:\/\//, "");
+    return (
+      <div className="mt-3 space-y-2 rounded-lg border border-subtle bg-main p-2.5" data-testid={`hosted-key-card-${row.name}`}>
+        <div className="text-[10px] leading-relaxed text-ink-secondary">
+          Get a key at{" "}
+          <a href={keyUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-ink-primary underline decoration-subtle underline-offset-2 hover:decoration-strong">
+            {linkText}<ExternalLink className="h-2.5 w-2.5" />
+          </a>
+          {`. Paste here; stored in this host's vault, never in the manifest. Env fallback: ${keyEnv}.`}
+        </div>
+        <div className="flex items-center gap-1">
+          <input
+            type="password"
+            value={keyValues[row.name] || ""}
+            onChange={(e) => setKeyValues((prev) => ({ ...prev, [row.name]: e.target.value }))}
+            onKeyDown={(e) => { if (e.key === "Enter") void setKey(row); }}
+            placeholder={`${keyEnv} value`}
+            aria-label={`API key for ${row.name}`}
+            spellCheck={false}
+            className={inputClass}
+          />
+          <button type="button" onClick={() => void setKey(row)} disabled={!(keyValues[row.name] || "").trim()} className="shrink-0 rounded-md bg-accent px-3 py-2 text-[10px] text-accent-ink disabled:opacity-40">Save key</button>
+        </div>
+        <div className="text-[9px] text-ink-dim">{vaultFooterCopy()}</div>
+      </div>
+    );
+  };
+
   const renderModelProvider = (row: ProviderRow) => {
     const probed = probeOut[row.name];
-    const status = probed?.status || (row.error ? "error" : row.key_env && !row.key_configured ? "missing-key" : row.key_configured ? "configured" : "");
+    const rowStatus = keyStatusFor(row);
+    const status = probed?.status || (row.error ? "error" : rowStatus);
     const pill = status ? pillFor(status) : null;
     const displayName = providerDisplayName(row);
-    const keyConfigured = row.key_configured === true;
+    const reset = row.shadows_builtin === true;
+    const fileOverlay = row.source === "file" && isFirstClassProvider(row);
     return (
       <article key={row.name} className="rounded-xl border border-strong bg-surface p-3" data-provider={row.name}>
         <div className="flex items-start justify-between gap-3">
@@ -480,36 +700,27 @@ export function ProvidersPanel({
             {displayName !== row.name ? <div className="mt-0.5 truncate text-[10px] font-mono text-ink-dim">{row.name}</div> : null}
             <div className="mt-1 truncate text-[10px] text-ink-dim" title={row.url || row.model || ""}>{row.url || row.model || "host provider"}</div>
             {probed ? <div className="mt-1 text-[10px] text-ink-secondary">{probeText(probed)}</div> : row.error ? <div className="mt-1 text-[10px] text-danger">{row.error}</div> : null}
+            {row.models_error ? <div className="mt-1 text-[10px] text-danger">Model discovery error: {row.models_error}</div> : null}
+            {row.models_ts ? <div className="mt-0.5 text-[9px] text-ink-dim">Model cache: {formatModelTimestamp(row.models_ts)}</div> : null}
+            {fileOverlay ? <div className="mt-1 text-[9px] text-ink-dim">{reset ? "Reset deletes only the file overlay; the package default returns." : "File overlay — deleting it restores the package default."}</div> : null}
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
             <button type="button" onClick={() => void probe(row.name)} disabled={probeBusy === row.name} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-40">{probeBusy === row.name ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}Probe</button>
-            {row.key_env ? (
-              <button
-                type="button"
-                onClick={() => { setKeyTarget(keyTarget === row.name ? "" : row.name); setKeyValue(""); }}
-                className={keyConfigured
-                  ? "h-8 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"
-                  : "h-8 rounded-md border border-warn/60 bg-accent px-2 text-[10px] text-accent-ink"}
-              >
-                {keyConfigured ? "Update key" : "Set API key"}
-              </button>
-            ) : null}
-            <button type="button" onClick={() => edit(row)} aria-expanded={editing === row.name} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />Edit</button>
+            <button type="button" onClick={() => configure(row)} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />Configure</button>
             {row.source === "file" ? (
-              <button type="button" onClick={() => void drop(row)} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-danger"><Trash2 className="h-3 w-3" />Delete</button>
+              <button type="button" onClick={() => void drop(row)} title={fileOverlay ? "The package default returns" : undefined} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-danger"><Trash2 className="h-3 w-3" />{reset ? "Reset" : "Delete"}</button>
             ) : (
               <button type="button" onClick={() => void hideProvider(row)} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><EyeOff className="h-3 w-3" />Hide</button>
             )}
           </div>
         </div>
-        {row.key_env && keyTarget === row.name ? (
-          <div className="mt-2 flex items-center gap-1">
-            <input type="password" autoFocus value={keyValue} onChange={(e) => setKeyValue(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void setKey(row); if (e.key === "Escape") { setKeyTarget(""); setKeyValue(""); } }} placeholder={`${row.key_env} value`} aria-label={`API key for ${row.name}`} className={inputClass} />
-            <button type="button" onClick={() => void setKey(row)} disabled={!keyValue.trim()} className="shrink-0 rounded-md bg-accent px-3 py-2 text-[10px] text-accent-ink disabled:opacity-40">save</button>
-          </div>
+        {legacyUpgradeCandidate(row) ? (
+          <button type="button" onClick={() => void upgradeLegacyProvider(row)} disabled={busy} className="mt-3 w-full rounded-lg border border-accent/50 bg-elevated px-3 py-2 text-left text-[10px] text-ink-primary hover:border-accent disabled:opacity-50">
+            Upgrade this provider for model discovery
+          </button>
         ) : null}
+        {isHostedKeyProvider(row) ? renderHostedKeyCard(row) : null}
         {keyNote[row.name] ? <div className="mt-1 text-[10px] text-ink-muted">{keyNote[row.name]}</div> : null}
-        {editing === row.name ? renderInlineEditor(row, displayName) : null}
       </article>
     );
   };
@@ -557,6 +768,99 @@ export function ProvidersPanel({
     );
   };
 
+  const renderConfigureSubpage = () => {
+    const row = rows.find((item) => item.name === configuringProvider);
+    if (!row) {
+      return (
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 pb-[max(1rem,var(--sab))] md:pb-4">
+          <button type="button" onClick={closeConfigure} className="inline-flex items-center gap-1 rounded-md border border-strong px-2 py-1.5 text-[10px] text-ink-secondary hover:text-ink-primary"><ArrowLeft className="h-3 w-3" />Back</button>
+          <div className="mt-4 rounded-xl border border-subtle bg-surface p-4 text-[11px] text-ink-dim">provider no longer exists on this host</div>
+        </div>
+      );
+    }
+    const displayName = providerDisplayName(row);
+    const keyEnv = configureForm.key_env.trim();
+    const keyRequired = configureForm.key_required;
+    const discoveryKnown = row.auto_discover !== undefined;
+    const probed = probeOut[row.name];
+    const localKeyCopy = row.name === "lmstudio"
+      ? "Usually no key required. Set LMSTUDIO_API_KEY only if your server requires one."
+      : row.name === "ollama"
+        ? "Usually no key required. Set OLLAMA_API_KEY only if your server requires one."
+        : "";
+    return (
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 pb-[max(1rem,var(--sab))] md:pb-4 space-y-4" data-testid="configure-provider-page">
+        <div className="flex items-center justify-between gap-3">
+          <button type="button" onClick={closeConfigure} className="inline-flex items-center gap-1 rounded-md border border-strong px-2 py-1.5 text-[10px] text-ink-secondary hover:text-ink-primary"><ArrowLeft className="h-3 w-3" />Back</button>
+          <div className="text-right">
+            <div className="text-[10px] uppercase tracking-wider text-ink-muted">configure provider</div>
+            <div className="mt-0.5 text-[10px] text-ink-dim">{row.name}</div>
+          </div>
+        </div>
+        {note ? <p className="rounded-md border border-danger/50 px-2.5 py-2 text-[11px] text-danger">{note}</p> : null}
+        <section className="space-y-3 rounded-xl border border-strong bg-surface p-3" aria-label={`Configure ${displayName}`}>
+          <div>
+            <div className="text-[12px] font-medium text-ink-primary">{displayName}</div>
+            <div className="mt-0.5 text-[10px] text-ink-dim">OpenAI-compatible endpoint settings</div>
+          </div>
+          <label className="block space-y-1">
+            <span className="text-[10px] uppercase tracking-wider text-ink-dim">Display name</span>
+            <input autoFocus value={configureForm.label} onChange={(e) => setConfigureForm((f) => ({ ...f, label: e.target.value }))} placeholder={displayName} aria-label="Configure display name" spellCheck={false} className={inputClass} />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[10px] uppercase tracking-wider text-ink-dim">Base URL</span>
+            <input value={configureForm.url} onChange={(e) => setConfigureForm((f) => ({ ...f, url: e.target.value }))} placeholder="base URL ending in /v1" aria-label="Configure base URL" spellCheck={false} className={inputClass} />
+          </label>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-[10px] uppercase tracking-wider text-ink-dim">Key env var</span>
+              <input value={configureForm.key_env} onChange={(e) => setConfigureForm((f) => ({ ...f, key_env: e.target.value }))} placeholder="optional" aria-label="Configure key env var" spellCheck={false} className={inputClass} />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[10px] uppercase tracking-wider text-ink-dim">Default model</span>
+              <input value={configureForm.model} onChange={(e) => setConfigureForm((f) => ({ ...f, model: e.target.value }))} placeholder="optional" aria-label="Configure default model" spellCheck={false} className={inputClass} />
+            </label>
+          </div>
+          <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
+            <input type="checkbox" checked={configureForm.key_required} disabled={!keyEnv} onChange={(e) => setConfigureForm((f) => ({ ...f, key_required: e.target.checked }))} aria-label="Key required" className="h-3.5 w-3.5 accent-[rgb(var(--accent-rgb))]" />
+            Key required
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[10px] uppercase tracking-wider text-ink-dim">API key {keyRequired ? "(required)" : "(optional)"}</span>
+            <input type="password" value={configureKeyValue} onChange={(e) => setConfigureKeyValue(e.target.value)} placeholder={keyEnv ? `${keyEnv} value` : "set a key env var first"} aria-label="Configure API key" spellCheck={false} disabled={!keyEnv} className={`${inputClass} disabled:opacity-50`} />
+          </label>
+          {localKeyCopy ? <div className="text-[10px] text-ink-secondary">{localKeyCopy}</div> : null}
+          {!localKeyCopy && keyEnv ? (
+            <div className="space-y-1 text-[10px] text-ink-secondary">
+              <div>Paste here; stored in this host's vault, never in the manifest. Env fallback: {keyEnv}.</div>
+              <div className="text-[9px] text-ink-dim">{vaultFooterCopy()}</div>
+            </div>
+          ) : null}
+          <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
+            <input type="checkbox" checked={configureForm.auto_discover} disabled={!discoveryKnown} onChange={(e) => setConfigureForm((f) => ({ ...f, auto_discover: e.target.checked }))} aria-label="Auto-discover models" className="h-3.5 w-3.5 accent-[rgb(var(--accent-rgb))]" />
+            Auto-discover models
+          </label>
+          {!discoveryKnown ? <div className="text-[9px] text-ink-dim">Model discovery metadata is unavailable on this relay; manual models are used.</div> : null}
+          <label className="block space-y-1">
+            <span className="text-[10px] uppercase tracking-wider text-ink-dim">Manual models</span>
+            <textarea value={configureForm.models} onChange={(e) => setConfigureForm((f) => ({ ...f, models: e.target.value }))} placeholder="model ids, comma or newline separated" aria-label="Configure manual models" spellCheck={false} rows={4} className={`${inputClass} min-h-20 resize-y`} />
+          </label>
+          {row.models_error ? <div className="rounded-md border border-danger/50 px-2 py-1.5 text-[10px] text-danger">Model discovery error: {row.models_error}</div> : null}
+          {probed?.status === "error" && probed.detail ? <div className="rounded-md border border-danger/50 px-2 py-1.5 text-[10px] text-danger">{probed.detail}</div> : null}
+          {row.models_ts ? <div className="text-[9px] text-ink-dim">Model cache: {formatModelTimestamp(row.models_ts)}</div> : null}
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-subtle pt-3">
+            <button type="button" onClick={() => void probe(row.name)} disabled={probeBusy === row.name} className="inline-flex items-center gap-1 rounded-md border border-strong px-3 py-2 text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-40">
+              {probeBusy === row.name ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}Probe / Fetch models
+            </button>
+            <button type="button" onClick={() => void saveConfigure(row)} disabled={busy || !configureForm.url.trim()} className="rounded-md bg-accent px-4 py-2 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "saving…" : "Save"}</button>
+          </div>
+        </section>
+      </div>
+    );
+  };
+
+  if (configuringProvider) return renderConfigureSubpage();
+
   return (
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 pb-[max(1rem,var(--sab))] md:pb-4 space-y-5">
       <div className="flex items-center justify-between gap-3">
@@ -581,51 +885,65 @@ export function ProvidersPanel({
         </div>
         {llmRows.length === 0 ? <div className="rounded-xl border border-subtle bg-surface px-3 py-4 text-center text-[11px] text-ink-dim">no model providers on this host</div> : llmRows.map(renderModelProvider)}
 
-      <div className="space-y-2">
-        <div>
-          <div className="text-[10px] uppercase tracking-wider text-ink-muted">add model provider</div>
-          <div className="mt-0.5 text-[10px] text-ink-dim">one-click curated setup; no manifest plumbing</div>
-        </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {CURATED_PROVIDER_PRESETS.map((item) => {
-            const configured = rows.some((row) => row.name === item.id);
-            return (
-              <button key={item.id} type="button" onClick={() => openPreset(item)} className={`rounded-xl border p-3 text-left transition-colors ${preset?.id === item.id ? "border-accent bg-elevated" : "border-strong bg-surface hover:bg-hover"}`}>
-                <div className="flex items-center justify-between gap-2"><span className="text-[12px] text-ink-primary">{item.label}</span>{configured ? <span className="rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">configured</span> : <Plus className="h-3.5 w-3.5 text-ink-muted" />}</div>
-                <div className="mt-1 text-[10px] text-ink-dim">{item.hint}</div>
-              </button>
-            );
-          })}
-        </div>
-        {preset ? (
-          <div className="space-y-2 rounded-xl border border-accent/60 bg-elevated p-3" data-testid="curated-provider-setup">
-            <div className="flex items-center justify-between"><span className="text-[11px] text-ink-primary">Set up {preset.label}</span><button type="button" onClick={() => setPreset(null)} className="text-ink-muted hover:text-ink-primary" aria-label="Close provider setup"><X className="h-3.5 w-3.5" /></button></div>
-            {preset.keyEnv ? (
-              <input type="password" value={presetKey} onChange={(e) => setPresetKey(e.target.value)} placeholder={`${preset.keyEnv} API key`} aria-label={`${preset.label} API key`} className={inputClass} />
-            ) : (
-              <input value={presetUrl} onChange={(e) => setPresetUrl(e.target.value)} placeholder="server URL" aria-label={`${preset.label} URL`} className={inputClass} />
-            )}
-            <input value={presetModel} onChange={(e) => setPresetModel(e.target.value)} placeholder="default model (optional)" aria-label={`${preset.label} model`} className={inputClass} />
-            <button type="button" onClick={() => void enablePreset()} disabled={busy || (!!preset.keyEnv && !presetKey.trim()) || (!preset.keyEnv && !presetUrl.trim())} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "setting up…" : `Add ${preset.label}`}</button>
+        <div className="space-y-2">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-ink-muted">add model provider</div>
+            <div className="mt-0.5 text-[10px] text-ink-dim">first-class rows configure in the list; one-click writes are only the old-relay fallback</div>
           </div>
-        ) : null}
-        <section className="rounded-xl border border-subtle bg-surface">
-          <button type="button" onClick={() => setCustomProviderOpen((v) => !v)} className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[11px] text-ink-secondary hover:text-ink-primary">
-            <span>+ Custom OpenAI-compatible provider…</span><ChevronDown className={`h-3.5 w-3.5 transition-transform ${customProviderOpen ? "rotate-180" : ""}`} />
-          </button>
-          {customProviderOpen ? (
-            <div className="space-y-2 border-t border-subtle p-3">
-              <input value={customProviderForm.name} onChange={(e) => setCustomProviderForm((f) => ({ ...f, name: e.target.value }))} placeholder="lmstudio.local" aria-label="Custom provider name" spellCheck={false} className={inputClass} />
-              <input value={customProviderForm.url} onChange={(e) => setCustomProviderForm((f) => ({ ...f, url: e.target.value }))} placeholder="base url" aria-label="Custom provider base URL" spellCheck={false} className={inputClass} />
-              <div className="grid grid-cols-2 gap-2">
-                <input value={customProviderForm.key_env} onChange={(e) => setCustomProviderForm((f) => ({ ...f, key_env: e.target.value }))} placeholder="key env var" aria-label="Custom provider key env var" spellCheck={false} className={inputClass} />
-                <input value={customProviderForm.model} onChange={(e) => setCustomProviderForm((f) => ({ ...f, model: e.target.value }))} placeholder="default model" aria-label="Custom provider default model" spellCheck={false} className={inputClass} />
-              </div>
-              <button type="button" onClick={() => void submitCustomProvider()} disabled={busy || !customProviderForm.name.trim() || !customProviderForm.url.trim()} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "saving…" : "Add custom provider"}</button>
+          {fallbackPresets.length > 0 ? (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {fallbackPresets.map((item) => (
+                <button key={item.id} type="button" data-testid={`preset-card-${item.id}`} onClick={() => openPreset(item)} className={`rounded-xl border p-3 text-left transition-colors ${preset?.id === item.id ? "border-accent bg-elevated" : "border-strong bg-surface hover:bg-hover"}`}>
+                  <div className="flex items-center justify-between gap-2"><span className="text-[12px] text-ink-primary">{item.label}</span><Plus className="h-3.5 w-3.5 text-ink-muted" /></div>
+                  <div className="mt-1 text-[10px] text-ink-dim">{item.hint}</div>
+                </button>
+              ))}
             </div>
           ) : null}
-        </section>
-      </div>
+          {preset ? (
+            <div className="space-y-2 rounded-xl border border-accent/60 bg-elevated p-3" data-testid="curated-provider-setup">
+              <div className="flex items-center justify-between"><span className="text-[11px] text-ink-primary">Set up {preset.label}</span><button type="button" onClick={() => setPreset(null)} className="text-ink-muted hover:text-ink-primary" aria-label="Close provider setup"><X className="h-3.5 w-3.5" /></button></div>
+              {preset.keyRequired !== false && preset.keyEnv ? (
+                <input type="password" value={presetKey} onChange={(e) => setPresetKey(e.target.value)} placeholder={`${preset.keyEnv} API key`} aria-label={`${preset.label} API key`} className={inputClass} />
+              ) : (
+                <input value={presetUrl} onChange={(e) => setPresetUrl(e.target.value)} placeholder="server URL" aria-label={`${preset.label} URL`} className={inputClass} />
+              )}
+              <input value={presetModel} onChange={(e) => setPresetModel(e.target.value)} placeholder="default model (optional)" aria-label={`${preset.label} model`} className={inputClass} />
+              <button type="button" onClick={() => void enablePreset()} disabled={busy || (preset.keyRequired !== false && !!preset.keyEnv && !presetKey.trim()) || (preset.keyRequired === false && !presetUrl.trim())} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "setting up…" : `Add ${preset.label}`}</button>
+            </div>
+          ) : null}
+          <section className="rounded-xl border border-subtle bg-surface">
+            <button type="button" onClick={() => setCustomProviderOpen((v) => !v)} className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[11px] text-ink-secondary hover:text-ink-primary">
+              <span>+ Custom OpenAI-compatible provider…</span><ChevronDown className={`h-3.5 w-3.5 transition-transform ${customProviderOpen ? "rotate-180" : ""}`} />
+            </button>
+            {customProviderOpen ? (
+              <div className="space-y-2 border-t border-subtle p-3" data-testid="custom-provider-form">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input value={customProviderForm.name} onChange={(e) => setCustomProviderForm((f) => ({ ...f, name: e.target.value }))} placeholder="myprovider" aria-label="Custom provider name" spellCheck={false} className={inputClass} />
+                  <input value={customProviderForm.label} onChange={(e) => setCustomProviderForm((f) => ({ ...f, label: e.target.value }))} placeholder="display name (optional)" aria-label="Custom provider label" spellCheck={false} className={inputClass} />
+                </div>
+                <div className="space-y-1">
+                  <input value={customProviderForm.url} onChange={(e) => setCustomProviderForm((f) => ({ ...f, url: e.target.value }))} placeholder="https://host.example/v1" aria-label="Custom provider base URL" spellCheck={false} className={inputClass} />
+                  <div className="text-[9px] text-ink-dim">base URL ending in /v1</div>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input value={customProviderForm.key_env} onChange={(e) => setCustomProviderForm((f) => ({ ...f, key_env: e.target.value }))} placeholder="key env var (optional)" aria-label="Custom provider key env var" spellCheck={false} className={inputClass} />
+                  <input type="password" value={customProviderForm.api_key} onChange={(e) => setCustomProviderForm((f) => ({ ...f, api_key: e.target.value }))} placeholder={customProviderForm.key_env.trim() ? "API key (optional)" : "set a key env var first"} aria-label="Custom provider API key" spellCheck={false} disabled={!customProviderForm.key_env.trim()} className={`${inputClass} disabled:opacity-50`} />
+                </div>
+                <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
+                  <input type="checkbox" checked={customProviderForm.auto_discover} onChange={(e) => setCustomProviderForm((f) => ({ ...f, auto_discover: e.target.checked }))} aria-label="Auto-discover models" className="h-3.5 w-3.5 accent-[rgb(var(--accent-rgb))]" />
+                  Auto-discover models
+                </label>
+                <input value={customProviderForm.model} onChange={(e) => setCustomProviderForm((f) => ({ ...f, model: e.target.value }))} placeholder="default model (optional)" aria-label="Custom provider default model" spellCheck={false} className={inputClass} />
+                {!customProviderForm.auto_discover ? (
+                  <textarea value={customProviderForm.models} onChange={(e) => setCustomProviderForm((f) => ({ ...f, models: e.target.value }))} placeholder="manual model ids, comma or newline separated" aria-label="Custom provider manual models" spellCheck={false} rows={3} className={`${inputClass} min-h-16 resize-y`} />
+                ) : null}
+                <div className="text-[9px] text-ink-dim">{vaultFooterCopy()}</div>
+                <button type="button" onClick={() => void submitCustomProvider()} disabled={busy || !customProviderForm.name.trim() || !customProviderForm.url.trim()} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "saving…" : "Add custom provider"}</button>
+              </div>
+            ) : null}
+          </section>
+        </div>
       </section>
 
       <section className="space-y-2" aria-label="Coding Agents · ACP">

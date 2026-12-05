@@ -15,7 +15,7 @@ import { modelDisplayName, providerDisplayName } from "./providerDisplay.ts";
 import { api } from "./services/api.ts";
 import { readHiddenProviders, writeHiddenProviders } from "./services/providerCatalog.ts";
 import { clearSWRCache } from "./services/swrCache.ts";
-import type { ChatMessage, KlankerInstance, ProviderRow } from "./types/klanker.ts";
+import type { ChatMessage, KlankerInstance, ModelPick, ProviderRow } from "./types/klanker.ts";
 
 const inst = {
   id: "local",
@@ -82,6 +82,14 @@ function click(el: Element | null | undefined) {
   assert.ok(el, "click target missing");
   act(() => {
     (el as HTMLElement).dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+  });
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
   });
 }
 
@@ -167,11 +175,14 @@ describe("W11 ProvidersPanel bug fixes", () => {
     url: "https://openrouter.ai/api/v1",
     key_env: "OPENROUTER_API_KEY",
     key_configured: true,
+    auto_discover: true,
+    models_ts: 1760000000,
+    models_error: "upstream temporarily unavailable",
     model: "anthropic/claude-sonnet-5.5",
     models: ["anthropic/claude-sonnet-5.5", "deepseek/deepseek-v4.1-flash-1017"],
   };
 
-  it("opens the editor inside the provider card, cancels, and saves without losing models", async () => {
+  it("opens the Configure subpage, backs out, and saves without losing models", async () => {
     const fx = stubProviderFetch([editableRow]);
     const r = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
     try {
@@ -180,21 +191,26 @@ describe("W11 ProvidersPanel bug fixes", () => {
       assert.ok(article, "provider card missing");
       assert.ok(article.textContent?.includes("OpenRouter"), "clean display title missing");
       assert.ok(article.textContent?.includes("openrouter.local"), "raw slug metadata missing");
-      const editButton = [...article.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Edit");
-      click(editButton);
+      const configureButton = [...article.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Configure");
+      click(configureButton);
       await flush(5);
-      const editor = article.querySelector('[data-testid="inline-provider-edit"]');
-      assert.ok(editor, "inline editor missing inside card");
-      assert.equal(editor?.closest("article"), article);
-      assert.equal((editor?.querySelector('textarea[aria-label="Models list"]') as HTMLTextAreaElement).value, editableRow.models?.join("\n"));
-      click([...editor.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel"));
+      const page = document.querySelector('[data-testid="configure-provider-page"]');
+      assert.ok(page, "configure subpage missing");
+      assert.equal(document.querySelector('article[data-provider="openrouter.local"]'), null, "subpage must replace the list surface");
+      assert.equal((page.querySelector('textarea[aria-label="Configure manual models"]') as HTMLTextAreaElement).value, editableRow.models?.join("\n"));
+      assert.ok((page.querySelector('input[aria-label="Auto-discover models"]') as HTMLInputElement).checked, "auto-discover checkbox missing or not prefilled");
+      assert.ok(page.textContent?.includes("Probe / Fetch models"), "Probe / Fetch models button missing");
+      assert.ok(page.textContent?.includes("Model discovery error: upstream temporarily unavailable"), "discovery error missing");
+      assert.ok(page.textContent?.includes("Model cache:"), "model cache timestamp missing");
+      click([...page.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Back"));
       await flush(5);
-      assert.equal(article.querySelector('[data-testid="inline-provider-edit"]'), null, "cancel did not close editor");
+      assert.equal(document.querySelector('[data-testid="configure-provider-page"]'), null, "Back did not return to the list");
+      assert.ok(document.querySelector('article[data-provider="openrouter.local"]'), "provider card missing after Back");
 
-      click([...article.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Edit"));
+      click([...document.querySelectorAll('article[data-provider="openrouter.local"] button')].find((b) => b.textContent?.trim() === "Configure"));
       await flush(5);
-      const reopened = article.querySelector('[data-testid="inline-provider-edit"]');
-      assert.ok(reopened, "editor did not reopen");
+      const reopened = document.querySelector('[data-testid="configure-provider-page"]');
+      assert.ok(reopened, "configure subpage did not reopen");
       click([...reopened.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save"));
       await flush(60);
       const write = fx.calls.find((c) => c.url.includes("/v1/providers") && !c.url.includes("/v1/providers/") && c.init?.method === "POST");
@@ -204,30 +220,81 @@ describe("W11 ProvidersPanel bug fixes", () => {
       assert.equal(body.url, editableRow.url);
       assert.equal(body.model, editableRow.model);
       assert.deepEqual(body.models, editableRow.models);
-      assert.equal(article.querySelector('[data-testid="inline-provider-edit"]'), null, "save did not close editor");
+      assert.equal(document.querySelector('[data-testid="configure-provider-page"]'), null, "save did not close the subpage");
     } finally {
       r.unmount();
       fx.restore();
     }
   });
 
-  it("renders Update key for configured rows and Set API key only for missing keys", async () => {
+  it("renders hosted key cards with accurate vault/env copy and explicit missing-key state", async () => {
     const rows: ProviderRow[] = [
-      { ...editableRow, key_configured: true },
-      { name: "openai.default", kind: "openai_compat", source: "env", key_env: "OPENAI_API_KEY", key_configured: false },
+      { name: "openrouter", kind: "openai_compat", source: "builtin", url: "https://openrouter.ai/api/v1", key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: true, auto_discover: true },
+      { name: "openai", kind: "openai_compat", source: "builtin", url: "https://api.openai.com/v1", key_env: "OPENAI_API_KEY", key_required: true, key_configured: false, auto_discover: true },
     ];
     const fx = stubProviderFetch(rows);
+    let changed = 0;
+    const r = await renderInDom(React.createElement(ProvidersPanel, { instance: inst, onChanged: () => { changed += 1; } }));
+    try {
+      await flush(60);
+      const configured = document.querySelector('article[data-provider="openrouter"]');
+      const missing = document.querySelector('article[data-provider="openai"]');
+      assert.ok(configured?.querySelector('[data-testid="hosted-key-card-openrouter"]'), "configured hosted key card missing");
+      assert.ok(missing?.querySelector('[data-testid="hosted-key-card-openai"]'), "missing-key hosted card missing");
+      assert.ok(configured.textContent?.includes("Get a key at openrouter.ai/keys. Paste here; stored in this host's vault, never in the manifest. Env fallback: OPENROUTER_API_KEY."), "accurate OpenRouter key copy missing");
+      assert.ok(configured.textContent?.includes("Vault-first by default · env-first with AGENTS_SECRETS_ORDER=env-first"), "vault/env precedence footer missing");
+      assert.ok(!document.body.textContent?.includes("env always wins"), "inaccurate env precedence copy rendered");
+      assert.ok(configured.textContent?.includes("CONFIGURED"), "CONFIGURED pill missing");
+      assert.ok(missing.textContent?.includes("missing key"), "missing key badge missing");
+      assert.ok((missing.querySelector('a[href="https://platform.openai.com/api-keys"]') as HTMLAnchorElement | null), "OpenAI key-acquisition link missing");
+      const keyInput = missing.querySelector('input[aria-label="API key for openai"]') as HTMLInputElement | null;
+      assert.ok(keyInput, "inline API key input missing");
+      setInputValue(keyInput, "sk-openai-test");
+      click([...missing.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save key"));
+      await flush(60);
+      const secretWrite = fx.calls.find((c) => c.url.includes("/v1/providers/secret") && c.init?.method === "POST");
+      assert.ok(secretWrite, "hosted key vault write missing");
+      assert.deepEqual(JSON.parse(String(secretWrite.init?.body)), { key_env: "OPENAI_API_KEY", value: "sk-openai-test" });
+      assert.equal(fx.calls.some((c) => c.url.endsWith("/v1/providers") && c.init?.method === "POST"), false, "key save must never write the manifest");
+      assert.equal(keyInput.value, "", "secret input must clear after save");
+      assert.ok(changed > 0, "picker refresh callback missing after key save");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
+
+  it("renders the legacy overlay upgrade nudge and writes first-class discovery fields without rewriting silently", async () => {
+    const legacy: ProviderRow = {
+      name: "openrouter",
+      kind: "openai_compat",
+      source: "file",
+      url: "https://user-gateway.example/v1",
+      key_env: "LLM_API_KEY",
+      key_configured: true,
+      model: "user/default-model",
+      models: ["user/default-model"],
+    };
+    const fx = stubProviderFetch([legacy]);
     const r = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
     try {
       await flush(60);
-      const configured = document.querySelector('article[data-provider="openrouter.local"]');
-      const missing = document.querySelector('article[data-provider="openai.default"]');
-      assert.ok(configured?.textContent?.includes("Update key"), "configured row lacks Update key");
-      assert.ok(!configured.textContent?.includes("Set API key"), "configured row still says Set API key");
-      assert.ok(configured.textContent?.includes("CONFIGURED"), "CONFIGURED pill missing");
-      assert.ok(missing?.textContent?.includes("Set API key"), "missing key row lacks Set API key");
-      assert.ok(!missing.textContent?.includes("Update key"), "missing key row says Update key");
-      assert.ok(missing.textContent?.includes("missing key"), "missing key badge missing");
+      const writesBefore = fx.calls.filter((c) => c.init?.method === "POST" && c.url.endsWith("/v1/providers"));
+      assert.equal(writesBefore.length, 0, "legacy overlay must never be rewritten silently");
+      const nudge = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Upgrade this provider for model discovery");
+      assert.ok(nudge, "per-row upgrade nudge missing");
+      assert.equal(document.body.textContent?.includes("global migration"), false, "global migration banner must not exist");
+      click(nudge);
+      await flush(60);
+      const write = fx.calls.find((c) => c.init?.method === "POST" && c.url.endsWith("/v1/providers"));
+      assert.ok(write, "upgrade write missing");
+      const body = JSON.parse(String(write.init?.body));
+      assert.equal(body.name, "openrouter");
+      assert.equal(body.url, "https://user-gateway.example/v1");
+      assert.equal(body.model, "user/default-model");
+      assert.equal(body.key_env, "OPENROUTER_API_KEY");
+      assert.equal(body.key_required, true);
+      assert.equal(body.auto_discover, true);
     } finally {
       r.unmount();
       fx.restore();
@@ -247,6 +314,122 @@ describe("W11 ProvidersPanel bug fixes", () => {
       assert.equal(document.querySelector('[role="switch"][aria-label="show test providers"]'), null, "test fixture toggle remains");
       assert.equal(document.body.textContent?.includes("echo"), false, "echo leaked behind a real provider");
       assert.ok(document.body.textContent?.includes("openrouter"), "real provider missing");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
+
+  it("never calls keyless LM Studio missing-key and shows the exact local key guidance in Configure", async () => {
+    const rows: ProviderRow[] = [
+      { name: "lmstudio", kind: "openai_compat", source: "builtin", url: "http://127.0.0.1:1234/v1", key_env: "LMSTUDIO_API_KEY", key_required: false, key_configured: false, auto_discover: true },
+    ];
+    const fx = stubProviderFetch(rows);
+    const r = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
+    try {
+      await flush(60);
+      const card = document.querySelector('article[data-provider="lmstudio"]');
+      assert.ok(card, "LM Studio card missing");
+      assert.ok(!card.textContent?.includes("missing key"), "keyless local must never show missing key");
+      click([...card.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Configure"));
+      await flush(5);
+      assert.ok(document.body.textContent?.includes("Usually no key required. Set LMSTUDIO_API_KEY only if your server requires one."), "exact LM Studio key guidance missing");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
+
+  it("orders curated rows first and uses preset cards only as old-relay fallback", async () => {
+    const rows: ProviderRow[] = [
+      { name: "custom.gateway", kind: "openai_compat", source: "file", auto_discover: false, models: ["router/auto"] },
+      { name: "ollama", kind: "openai_compat", source: "builtin", key_env: "OLLAMA_API_KEY", key_required: false, auto_discover: true },
+      { name: "gemini", kind: "openai_compat", source: "builtin", key_env: "GEMINI_API_KEY", key_required: true, key_configured: false, auto_discover: true },
+      { name: "openai", kind: "openai_compat", source: "builtin", key_env: "OPENAI_API_KEY", key_required: true, key_configured: true, auto_discover: true },
+      { name: "lmstudio", kind: "openai_compat", source: "builtin", key_env: "LMSTUDIO_API_KEY", key_required: false, auto_discover: true },
+      { name: "openrouter", kind: "openai_compat", source: "builtin", key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: true, auto_discover: true },
+    ];
+    const fx = stubProviderFetch(rows);
+    const r = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
+    try {
+      await flush(60);
+      const names = [...document.querySelectorAll("article[data-provider]")].map((el) => el.getAttribute("data-provider"));
+      assert.deepEqual(names, ["openrouter", "openai", "gemini", "lmstudio", "ollama", "custom.gateway"], "curated ordering broken");
+      for (const id of ["openrouter", "openai", "gemini", "lmstudio", "ollama"]) {
+        assert.equal(document.querySelector(`[data-testid="preset-card-${id}"]`), null, `curated row ${id} must configure in the main list, not as a duplicate preset card`);
+      }
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+
+    clearSWRCache();
+    const fallbackFx = stubProviderFetch([
+      { name: "openrouter", kind: "openai_compat", source: "builtin", key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: false, auto_discover: true },
+    ], ["gemini"]);
+    const fallback = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
+    try {
+      await flush(60);
+      assert.equal(document.querySelector('[data-testid="preset-card-openrouter"]'), null, "existing curated row must not render a preset fallback card");
+      assert.equal(document.querySelector('[data-testid="preset-card-gemini"]'), null, "hidden curated row must stay suppressed");
+      assert.ok(document.querySelector('[data-testid="preset-card-openai"]'), "missing curated row needs the old-relay preset fallback");
+      assert.ok(document.querySelector('[data-testid="preset-card-lmstudio"]'), "missing local row needs the old-relay preset fallback");
+    } finally {
+      fallback.unmount();
+      fallbackFx.restore();
+    }
+  });
+
+  it("custom provider flow writes manifest, secret, then probes and only shows manual models when discovery is off", async () => {
+    const fx = stubProviderFetch([]);
+    const r = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
+    try {
+      await flush(60);
+      click([...document.querySelectorAll("button")].find((b) => b.textContent?.includes("+ Custom OpenAI-compatible provider")));
+      await flush(5);
+      const form = document.querySelector('[data-testid="custom-provider-form"]');
+      assert.ok(form, "custom provider form missing");
+      assert.ok(form.textContent?.includes("base URL ending in /v1"), "base URL hint missing");
+      const auto = form.querySelector('input[aria-label="Auto-discover models"]') as HTMLInputElement;
+      assert.equal(auto.checked, true, "custom auto-discover must default on");
+      assert.equal(form.querySelector('textarea[aria-label="Custom provider manual models"]'), null, "manual models textarea must stay hidden while discovery is on");
+      click(auto);
+      await flush(5);
+      const manual = document.querySelector('textarea[aria-label="Custom provider manual models"]') as HTMLTextAreaElement;
+      assert.ok(manual, "manual models textarea missing when discovery is off");
+      for (const [label, value] of [
+        ["Custom provider name", "custom.gateway"],
+        ["Custom provider base URL", "https://gateway.example/v1"],
+        ["Custom provider key env var", "CUSTOM_GATEWAY_KEY"],
+        ["Custom provider API key", "sk-custom"],
+        ["Custom provider default model", "router/auto"],
+      ] as const) {
+        const input = document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+        assert.ok(input, `${label} input missing`);
+        setInputValue(input, value);
+      }
+      const manualSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+      act(() => {
+        manualSetter?.call(manual, "router/auto\nrouter/cheap");
+        manual.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      click([...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Add custom provider"));
+      await flush(80);
+      const manifestIndex = fx.calls.findIndex((c) => c.init?.method === "POST" && c.url.endsWith("/v1/providers"));
+      const secretIndex = fx.calls.findIndex((c) => c.init?.method === "POST" && c.url.includes("/v1/providers/secret"));
+      const probeIndex = fx.calls.findIndex((c) => c.url.includes("/v1/providers/custom.gateway/probe"));
+      assert.ok(manifestIndex >= 0, "custom manifest write missing");
+      assert.ok(secretIndex > manifestIndex, "secret write must follow the manifest write");
+      assert.ok(probeIndex > secretIndex, "probe must follow the secret write");
+      const body = JSON.parse(String(fx.calls[manifestIndex].init?.body));
+      assert.equal(body.name, "custom.gateway");
+      assert.equal(body.key_env, "CUSTOM_GATEWAY_KEY");
+      assert.equal(body.key_required, true);
+      assert.equal(body.auto_discover, false);
+      assert.deepEqual(body.models, ["router/auto", "router/cheap"]);
+      assert.equal(body.api_key, undefined, "secret material must never enter the manifest");
+      const secretBody = JSON.parse(String(fx.calls[secretIndex].init?.body));
+      assert.deepEqual(secretBody, { key_env: "CUSTOM_GATEWAY_KEY", value: "sk-custom" });
     } finally {
       r.unmount();
       fx.restore();
@@ -331,7 +514,7 @@ describe("W11 hidden provider api fallback", () => {
 });
 
 describe("W11 mainstream provider picker", () => {
-  it("renders model first with a short provider badge, group toggle, search and manage footer", async () => {
+  it("uses grouped browsing by default, flat provider-badged rows while searching, and no toggle", async () => {
     let openedSettings = false;
     const providers: ProviderRow[] = [{
       name: "openrouter.local",
@@ -354,22 +537,83 @@ describe("W11 mainstream provider picker", () => {
       assert.ok(!trigger.textContent?.includes("openrouter.local"), "trigger wastes space on raw provider slug");
       click(trigger);
       await flush(15);
-      assert.ok(document.querySelector('input[placeholder="Search models or agents…"]'), "search input missing");
-      const row = document.querySelector('[role="dialog"] button[title="openrouter.local:anthropic/claude-sonnet-5.5"]');
-      assert.ok(row, "flat model row missing");
-      assert.ok(row.textContent?.includes("claude-sonnet-5.5"), "primary model missing");
-      assert.ok(row.textContent?.includes("OpenRouter"), "short provider badge missing");
-      assert.ok(!row.textContent?.includes("openrouter.local"), "raw provider slug leaked into row text");
-      assert.ok(row.querySelector("span.font-mono"), "model primary is not the monospace first field");
-      assert.ok(document.querySelector('button[aria-label="Group by provider"]'), "group toggle missing");
-      click(document.querySelector('button[aria-label="Group by provider"]'));
-      await flush(10);
-      assert.ok(document.body.textContent?.includes("OpenRouter"), "group header missing clean provider name");
+      const search = document.querySelector('input[placeholder="Search models or agents…"]') as HTMLInputElement;
+      assert.ok(search, "search input missing");
+      assert.equal(document.querySelector('button[aria-label="Group by provider"]'), null, "grouped/flat toggle must be removed");
+      const group = document.querySelector('[data-testid="provider-group-openrouter.local"]');
+      assert.ok(group, "browsing must render grouped provider sections by default");
+      assert.ok(group.textContent?.includes("OpenRouter"), "group header missing clean provider name");
+      const groupedRow = group.querySelector('button[title="openrouter.local:anthropic/claude-sonnet-5.5"]');
+      assert.ok(groupedRow, "grouped model row missing");
+      assert.ok(!groupedRow.textContent?.includes("OpenRouter"), "grouped rows must not repeat the provider badge");
+
+      setInputValue(search, "deepseek");
+      await flush(15);
+      assert.equal(document.querySelector('[data-testid="provider-group-openrouter.local"]'), null, "search must leave grouped browsing mode");
+      assert.equal(document.body.textContent?.includes("workspace default"), false, "workspace default row must not crowd search results");
+      const flatRow = document.querySelector('[role="dialog"] button[title="openrouter.local:deepseek/deepseek-v4.1-flash-1017"]');
+      assert.ok(flatRow, "flat search row missing");
+      assert.ok(flatRow.textContent?.includes("deepseek-v4.1-flash-1017"), "primary model missing");
+      assert.ok(flatRow.textContent?.includes("OpenRouter"), "short provider badge missing in flat search");
+      assert.ok(!flatRow.textContent?.includes("openrouter.local"), "raw provider slug leaked into row text");
+      assert.ok(flatRow.querySelector("span.font-mono"), "model primary is not the monospace first field");
+
       const manage = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("+ Manage providers"));
       assert.ok(manage, "manage providers footer missing");
       click(manage);
       await flush(5);
       assert.equal(openedSettings, true);
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("keeps browsing ordered workspace default → favorites → grouped LLM sections → ACP, and hides unconfigured hosted rows", async () => {
+    const providers: ProviderRow[] = [
+      { name: "openrouter", kind: "openai_compat", key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: false, auto_discover: true, models: ["openai/gpt-5"] },
+      { name: "lmstudio", kind: "openai_compat", key_env: "LMSTUDIO_API_KEY", key_required: false, key_configured: false, auto_discover: true, models: ["qwen3-coder", "llama.cpp"] },
+      { name: "acp.devin", kind: "acp-agent", command: "devin acp", models: ["adaptive"] },
+    ];
+    const chosen: ModelPick[] = [];
+    const r = await renderInDom(React.createElement(ProviderModelPicker, {
+      placement: "composer",
+      providers,
+      favorites: [{ provider: "lmstudio", model: "qwen3-coder" }],
+      pick: { provider: "", model: "" },
+      onPick: (p: ModelPick) => { chosen.push(p); },
+      onStar: () => {},
+    }));
+    try {
+      click(document.querySelector('button[aria-label="Choose provider and model"]'));
+      await flush(15);
+      const text = document.body.textContent || "";
+      assert.ok(!text.includes("OpenRouter"), "unconfigured required-key OpenRouter must be invisible in the picker");
+      assert.ok(document.querySelector('[data-testid="provider-group-lmstudio"]'), "keyless LM Studio group missing");
+      const modelsHeader = text.indexOf("MODELS");
+      const order = [
+        text.indexOf("workspace default"),
+        text.indexOf("favorites"),
+        modelsHeader,
+        text.indexOf("LM Studio", modelsHeader),
+        text.indexOf("CODING AGENTS · ACP"),
+      ];
+      assert.ok(order.every((idx) => idx >= 0), `browsing section missing: ${order.join(",")}`);
+      assert.deepEqual([...order].sort((a, b) => a - b), order, `browsing order broken: ${order.join(",")}`);
+
+      const search = document.querySelector('input[placeholder="Search models or agents…"]') as HTMLInputElement;
+      setInputValue(search, "openrouter:openai/gpt-5");
+      await flush(5);
+      act(() => {
+        search.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+      assert.equal(chosen.length, 0, "free-id entry must not make an explicitly ineligible provider selectable");
+      assert.ok(document.body.textContent?.includes("OpenRouter needs its required key — configure it in settings"), "blocked free-id guidance missing");
+      setInputValue(search, "custom.endpoint:free-model");
+      await flush(5);
+      act(() => {
+        search.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+      assert.deepEqual(chosen[0], { provider: "custom.endpoint", model: "free-model" }, "unknown free-id entry regressed");
     } finally {
       r.unmount();
     }
