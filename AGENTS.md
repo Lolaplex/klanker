@@ -5,7 +5,7 @@ Adaptive agent shell on the Lolaplex suite. Wires `agents-harness` (brain), `age
 ## Stack
 
 - Python 3.10+, stdlib first, `argparse`, `subprocess`.
-- Hard deps (pyproject): `agents-workspace`, `agents-harness[mcp]`, `agents-relay`, `agents-memory`, `agents-sync`, `agents-traces`, `agents-terminal`, `agents-calendar`, `agents-keys`, `agents-voice`, `agents-store`, `agents-browser`.
+- Hard deps (pyproject): `agents-workspace`, `agents-harness[mcp]`, `agents-relay[discord]`, `agents-memory`, `agents-sync`, `agents-traces`, `agents-terminal`, `agents-calendar`, `agents-keys`, `agents-voice`, `agents-store`, `agents-browser`.
 - Optional extras: `repl` (interactive shell/TUI), `tui`, `all` (= `repl`). No `browser`/`keys`/`calendar` extras — those packages are required deps now.
 - Tests: `pytest`.
 
