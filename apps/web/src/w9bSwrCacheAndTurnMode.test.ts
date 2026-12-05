@@ -325,40 +325,13 @@ describe("W9B turn mode and tier wire", () => {
     }
   });
 
-  it("persists the composer mode pill selection in localStorage", async () => {
-    const textareaRef = React.createRef<HTMLTextAreaElement>();
-    const fileRef = React.createRef<HTMLInputElement>();
-    const r = await renderInDom(React.createElement(PowerComposer, {
-      instance: inst,
-      input: "",
-      onInput: () => {},
-      onSubmit: () => {},
-      onKeyDown: () => {},
-      onPaste: () => {},
-      onPickFiles: () => {},
-      onDrop: () => {},
-      onSteer: async () => {},
-      files: [],
-      setFiles: () => {},
-      textareaRef,
-      fileRef,
-      isLoading: false,
-      sendHold: false,
-      displaySpeaker: "klanker",
-      session: "ses_1",
-      workspace: "alpha",
-      persona: "default",
-    }));
-    try {
-      click(document.querySelector("[data-turn-mode='fast']"));
-      await flush(5);
-      assert.equal(window.localStorage.getItem("klanker.turnMode"), "fast");
-      writeTurnMode("agent");
-      await flush(5);
-      assert.equal(window.localStorage.getItem("klanker.turnMode"), "agent");
-    } finally {
-      r.unmount();
-    }
+  it("persists the turn mode selection in localStorage (W23: service-only, composer pills removed)", async () => {
+    writeTurnMode("fast");
+    assert.equal(window.localStorage.getItem("klanker.turnMode"), "fast");
+    writeTurnMode("agent");
+    assert.equal(window.localStorage.getItem("klanker.turnMode"), "agent");
+    writeTurnMode("auto");
+    assert.equal(window.localStorage.getItem("klanker.turnMode"), "auto");
   });
 
   it("renders the relay tier as a subtle monochrome assistant metadata tag", () => {
@@ -382,7 +355,7 @@ describe("W9B turn mode and tier wire", () => {
     assert.ok(html.includes("fast"), "tier text missing");
     assert.ok(html.includes("border-subtle"), "tier tag is not monochrome-subtle");
     const app = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(app.includes("turn_mode: readTurnMode()"), "App does not pass turn_mode");
+    assert.ok(app.includes('turn_mode: "auto"'), "App does not pass turn_mode");
     assert.ok(app.includes('ev.type === "tier"'), "App does not consume tier SSE");
   });
 });

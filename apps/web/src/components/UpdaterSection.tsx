@@ -23,7 +23,7 @@ export const UpdaterSection: React.FC = () => {
               : "Not checked yet";
 
   return (
-    <div>
+    <div className="border border-subtle rounded-md p-3" data-testid="updates-card">
       <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Updates</div>
       <div className="flex items-center gap-2">
         {info?.current_version && (

@@ -122,10 +122,10 @@ describe("W13C pairing and hub-join UX", () => {
 describe("W13C composer thinking and ACP controls", () => {
   it("renders a reasoning selector for native providers and thought/speed selectors for capable ACP providers", () => {
     const s = src("src/components/PowerComposer.tsx");
-    assert.match(s, /ariaLabel="Thinking effort"/);
-    assert.match(s, /testId="reasoning-selector"/);
-    assert.match(s, /Think: Auto/);
-    assert.match(s, /Think: High/);
+    assert.ok(!/testId="reasoning-selector"/.test(s), "W23: standalone Think: selector removed from composer");
+    const pmp = src("src/components/ProviderModelPicker.tsx");
+    assert.match(pmp, /data-testid="reasoning-effort-section"/, "W23: reasoning effort integrated into the model picker");
+    assert.match(pmp, /data-effort-level=\{level\}/);
     assert.match(s, /ariaLabel="ACP thinking"/);
     assert.match(s, /testId="acp-thought-select"/);
     assert.match(s, /ariaLabel="ACP speed"/);
