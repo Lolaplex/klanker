@@ -10,6 +10,7 @@ import {
   readModelEffort,
   splitEffortSuffix,
   writeModelEffort,
+  type EffortFamilyEntry,
   type EffortFamilyGroup,
 } from "../modelEffort";
 import { readReasoningLevel, writeReasoningLevel, type ReasoningLevel } from "../services/turnMode";
@@ -85,8 +86,17 @@ export function ProviderModelPicker({
   const agentEntries = searching
     ? []
     : acpProviders
-      .map((provider) => ({ provider, rows: allPicked.rows.filter((row) => row.provider === provider.name) }))
-      .filter((entry) => entry.rows.length > 0);
+      .map((provider) => {
+        // Effort families need the provider's complete model list. The shared
+        // browsing tail is favorite-deduped, so using it here can degrade a
+        // family to a plain ACP row once variants are starred.
+        const rows = pickerRows([provider], [], "").rows;
+        const entries = groupEffortFamilies(rows).filter((entry) =>
+          entry.type === "family" || !isStarred(entry.row, favorites)
+        );
+        return { provider, rows, entries };
+      })
+      .filter((entry) => entry.entries.length > 0);
 
   const active = !!(pick?.provider || pick?.model);
   const isAcpPick = !!pick?.provider?.toLowerCase().startsWith("acp.");
@@ -342,12 +352,13 @@ export function ProviderModelPicker({
     );
   };
 
-  const renderEntries = (list: PickRow[], showProvider: boolean): ReactNode =>
-    groupEffortFamilies(list).map((entry) =>
-      entry.type === "family" ? renderFamily(entry, showProvider) : renderRow(entry.row, showProvider),
-    );
+  const renderEntry = (entry: EffortFamilyEntry<PickRow>, showProvider: boolean): ReactNode =>
+    entry.type === "family" ? renderFamily(entry, showProvider) : renderRow(entry.row, showProvider);
 
-  const renderAgent = (provider: ProviderRow, agentRows: PickRow[]) => {
+  const renderEntries = (list: PickRow[], showProvider: boolean): ReactNode =>
+    groupEffortFamilies(list).map((entry) => renderEntry(entry, showProvider));
+
+  const renderAgent = (provider: ProviderRow, agentRows: PickRow[], entries: EffortFamilyEntry<PickRow>[]) => {
     const label = providerDisplayName(provider);
     const probedModels = (provider.models ?? []).filter((m) => m && m.trim());
     const hasModels = probedModels.length > 0;
@@ -400,7 +411,7 @@ export function ProviderModelPicker({
           // W25: no inner scroll container — expansion content flows in the
           // picker's single outer scroll context so wheel/touch never traps.
           <div data-testid={`acp-models-${provider.name}`}>
-            {renderEntries(agentRows, false)}
+            {entries.map((entry) => renderEntry(entry, false))}
           </div>
         ) : null}
       </div>
@@ -534,7 +545,7 @@ export function ProviderModelPicker({
         {agentEntries.length > 0 ? (
           <>
             <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">CODING AGENTS · ACP</div>
-            {agentEntries.map(({ provider, rows: agentRows }) => renderAgent(provider, agentRows))}
+            {agentEntries.map(({ provider, rows: agentRows, entries }) => renderAgent(provider, agentRows, entries))}
           </>
         ) : null}
 
