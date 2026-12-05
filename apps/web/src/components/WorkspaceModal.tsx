@@ -6,6 +6,7 @@ import { swrKey, useSWR, writeSWR } from "../services/swrCache";
 import { buildPolicyPatch, deviceRoleBadge, isHubRow, mergeDeviceRows, normalizeSyncPolicy, shortId, type RepoEditRow } from "../wsShare";
 import { friendlyHostName } from "../hostPicker";
 import { Select } from "./ui/Select";
+import { SandboxBadge } from "./SandboxBadge";
 import { WsInviteCard } from "./WsInviteCard";
 import { WsSkillsRoutinesTab, WsMemoryTab, WsJobsTracesTab } from "./WsManageTabs";
 import { WsInboxTab } from "./WsInboxTab";
@@ -362,6 +363,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                   <div className="text-[10px] uppercase tracking-wider text-ink-muted">Your paired devices</div>
                   <p className="text-[10px] text-ink-dim">Sync this workspace with machines already linked to your herd.</p>
                 </div>
+              <SandboxBadge dockerReady={hostInfo?.docker_ready} />
               <label className="flex flex-col gap-1">
                 <span className={labelClass}>sync policy</span>
                 <Select
