@@ -903,7 +903,10 @@ class TestGatingAndDocs(unittest.TestCase):
         self.assertNotIn("flocks the same", readme)
         docker = (root / "Dockerfile").read_text(encoding="utf-8")
         pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn("agents-harness[mcp]", pyproject)
+        # wave-24: plain harness — the stdlib wire covers MCP client+server;
+        # the [mcp] extra must NOT creep back into the default install.
+        self.assertIn("agents-harness>=", pyproject)
+        self.assertNotIn("agents-harness[mcp]", pyproject)
         self.assertIn("dev-suite.py --emit", docker)
         self.assertIn("CACHE_BUST", docker)
         self.assertIn("SUITE_REF", docker)
