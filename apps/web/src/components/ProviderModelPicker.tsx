@@ -3,13 +3,34 @@ import { Bot, Check, ChevronDown, Group, RefreshCw, Star } from "lucide-react";
 import type { ModelPick, ProviderRow } from "../types/klanker";
 import { groupRows, isStarred, parseFreeId, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
 import { modelDisplayName, providerDisplayName } from "../providerDisplay";
-import { defaultFamilyModel, effortLabel, groupEffortFamilies, splitEffortSuffix, type EffortFamilyGroup } from "../modelEffort";
+import {
+  EFFORT_SUFFIXES,
+  effortLabel,
+  groupEffortFamilies,
+  readModelEffort,
+  splitEffortSuffix,
+  writeModelEffort,
+  type EffortFamilyGroup,
+} from "../modelEffort";
 import { readReasoningLevel, writeReasoningLevel, type ReasoningLevel } from "../services/turnMode";
+import { useLongPress } from "../hooks/useLongPress";
+import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { Popover } from "./ui/Popover";
+
+type EffortMenuTarget =
+  | { kind: "family"; family: EffortFamilyGroup<PickRow> }
+  | { kind: "llm"; row: PickRow };
+
+const REASONING_MENU_LEVELS: Exclude<ReasoningLevel, "auto">[] = ["off", "low", "medium", "high"];
+
+const isAcpName = (provider: string) => provider.toLowerCase().startsWith("acp.");
 
 /**
  * The one model/agent picker. Klanker LLM models stay in MODELS; external
  * ACP coding agents get their own section with expandable agent-owned models.
+ * Effort selection is a dropdown-in-dropdown (W25): right-click / long-press
+ * a row opens a small context menu with the thinking levels, a plain click
+ * activates the row with the per-model remembered effort.
  */
 export function ProviderModelPicker({
   providers,
@@ -43,6 +64,7 @@ export function ProviderModelPicker({
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>({});
   const [reasoning, setReasoning] = useState<ReasoningLevel>(() => readReasoningLevel());
   const inputRef = useRef<HTMLInputElement>(null);
+  const { openMenu } = useContextMenu();
 
   useEffect(() => {
     if (open) {
@@ -96,6 +118,20 @@ export function ProviderModelPicker({
 
   const commit = (p: ModelPick) => {
     if (disabled) return;
+    // Per-model effort memory: any exact effort-variant activation is the
+    // user's last chosen effort for that family; a standard provider pick
+    // restores its remembered reasoning level into the global wire key.
+    if (p.model) {
+      const split = splitEffortSuffix(p.model);
+      if (split) writeModelEffort(`${p.provider}:${split.base}`, split.effort);
+    }
+    if (p.provider && !isAcpName(p.provider)) {
+      const saved = readModelEffort(`${p.provider}:${p.model}`);
+      if (saved === "off" || saved === "low" || saved === "medium" || saved === "high") {
+        writeReasoningLevel(saved);
+        setReasoning(saved);
+      }
+    }
     onPick(p);
     setOpen(false);
   };
@@ -114,12 +150,88 @@ export function ProviderModelPicker({
     return modelDisplayName(eff ? eff.base : raw, row.provider).primary;
   };
 
+  /** The variant a plain click on the family row would activate: the
+   *  remembered effort when still offered, then the current pick inside the
+   *  family, then medium, then the first variant. */
+  const effectiveFamilyVariant = (family: EffortFamilyGroup<PickRow>) => {
+    const inFamily =
+      pick?.provider === family.provider ? family.variants.find((v) => v.model === pick?.model) : undefined;
+    const saved = readModelEffort(`${family.provider}:${family.base}`);
+    const savedVariant = saved ? family.variants.find((v) => v.effort === saved) : undefined;
+    if (savedVariant) return savedVariant;
+    if (inFamily) return inFamily;
+    return family.variants.find((v) => v.effort === "medium") || family.variants[0];
+  };
+
+  const canonicalVariants = (family: EffortFamilyGroup<PickRow>) =>
+    [...family.variants].sort((a, b) => EFFORT_SUFFIXES.indexOf(a.effort) - EFFORT_SUFFIXES.indexOf(b.effort));
+
+  const menuItemsFor = (target: EffortMenuTarget): ContextMenuItem[] => {
+    if (target.kind === "family") {
+      const effective = effectiveFamilyVariant(target.family);
+      return canonicalVariants(target.family).map((v) => ({
+        id: `effort-${v.effort}`,
+        label: effortLabel(v.effort),
+        icon: v.model === effective?.model ? <Check className="h-3 w-3" /> : undefined,
+        onSelect: () => {
+          writeModelEffort(`${target.family.provider}:${target.family.base}`, v.effort);
+          commit({ provider: target.family.provider, model: v.model });
+        },
+      }));
+    }
+    const row = target.row;
+    const key = `${row.provider}:${row.model}`;
+    const saved = readModelEffort(key);
+    return REASONING_MENU_LEVELS.map((level) => ({
+      id: `reasoning-${level}`,
+      label: effortLabel(level),
+      icon: saved === level ? <Check className="h-3 w-3" /> : undefined,
+      onSelect: () => {
+        writeModelEffort(key, level);
+        writeReasoningLevel(level);
+        setReasoning(level);
+        commit({ provider: row.provider, model: row.model });
+      },
+    }));
+  };
+
+  const openTargetMenuAt = (target: EffortMenuTarget, x: number, y: number) => {
+    if (disabled) return;
+    openMenu({ clientX: x, clientY: y, preventDefault: () => {}, stopPropagation: () => {} }, menuItemsFor(target));
+  };
+
+  const bindLongPress = useLongPress<EffortMenuTarget>((target, point) => {
+    openTargetMenuAt(target, point.x, point.y);
+  });
+
+  /** Row gestures for targets with an effort menu: right-click (desktop) and
+   *  long-press (touch) open the level dropdown next to the row. */
+  const effortMenuProps = (target: EffortMenuTarget | null) =>
+    target
+      ? {
+          onContextMenu: (e: React.MouseEvent) => {
+            if (disabled) {
+              e.preventDefault();
+              return;
+            }
+            openMenu(e, menuItemsFor(target));
+          },
+          ...bindLongPress(target),
+        }
+      : {};
+
   const renderRow = (row: PickRow, showProvider: boolean, trailingAction?: ReactNode) => {
     const selected = picksEqual(pick, row);
     const starred = isStarred(row, favorites);
     const rawModel = row.displayModel || row.model;
     const rawId = `${row.provider}:${rawModel}`;
     const soloEffort = splitEffortSuffix(rawModel);
+    const isAcp = isAcpName(row.provider);
+    const savedReasoning = !isAcp ? readModelEffort(`${row.provider}:${row.model}`) : "";
+    const reasoningBadge =
+      savedReasoning === "off" || savedReasoning === "low" || savedReasoning === "medium" || savedReasoning === "high"
+        ? effortLabel(savedReasoning)
+        : "";
     return (
       <div key={`${row.provider} ${row.model}`} className="group flex items-center gap-1 px-1">
         <button
@@ -127,6 +239,7 @@ export function ProviderModelPicker({
           onClick={() => commit({ provider: row.provider, model: row.model })}
           disabled={disabled}
           title={disabled ? "Host offline — model switching is read-only" : rawId}
+          {...effortMenuProps(isAcp ? null : { kind: "llm", row })}
           className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
               ? "bg-elevated text-ink-primary"
@@ -139,6 +252,10 @@ export function ProviderModelPicker({
           {soloEffort ? (
             <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">
               {effortLabel(soloEffort.effort)}
+            </span>
+          ) : reasoningBadge ? (
+            <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">
+              {reasoningBadge}
             </span>
           ) : null}
           {showProvider ? (
@@ -164,63 +281,46 @@ export function ProviderModelPicker({
     );
   };
 
-  /** One row per effort family (`swe-2-1` covering `-low/-medium/-high`):
-   *  the base name commits the sensible default variant, the inline effort
-   *  pills commit the exact wire model id (`swe-2-1-high`). */
+  /** One row per effort family (`swe-2-1` covering `-low/-medium/-high`): a
+   *  plain click commits the remembered effort's exact wire id, right-click /
+   *  long-press opens the effort dropdown next to the row (W25). */
   const renderFamily = (family: EffortFamilyGroup<PickRow>, showProvider: boolean) => {
     const inFamily = family.variants.find((v) => v.model === pick?.model && family.provider === pick?.provider);
     const selected = !!inFamily;
-    const fallbackModel = defaultFamilyModel(family, undefined);
-    const starRow = family.variants.find((v) => v.model === (inFamily?.model || fallbackModel))?.row || family.variants[0]?.row;
+    const effective = effectiveFamilyVariant(family);
+    const starRow = family.variants.find((v) => v.model === (effective?.model || ""))?.row || family.variants[0]?.row;
     const starred = starRow ? isStarred(starRow, favorites) : false;
     const rawId = `${family.provider}:${family.base}-<effort>`;
     return (
       <div key={`${family.provider} ${family.base}`} className="group flex items-center gap-1 px-1" data-testid={`effort-family-${family.base}`}>
-        <div className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-1 rounded-md py-0.5 pl-2 pr-1 ${selected ? "bg-elevated" : ""}`}>
-          <button
-            type="button"
-            onClick={() => commit({ provider: family.provider, model: inFamily?.model || fallbackModel })}
-            disabled={disabled}
-            title={disabled ? "Host offline — model switching is read-only" : rawId}
-            className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left ${
-              selected ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
-            } ${disabled ? "cursor-not-allowed opacity-60" : ""}`}
-          >
-            <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
-            {family.provider.toLowerCase().startsWith("acp.") ? <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" /> : null}
-            <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">
-              {modelDisplayName(family.base, family.provider).primary}
-            </span>
-            {showProvider ? (
-              <span className="shrink-0 rounded border border-subtle bg-surface px-1.5 py-0.5 text-[10px] text-ink-muted">
-                {providerDisplayName(family.provider)}
-              </span>
-            ) : null}
-          </button>
-          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-subtle p-0.5" data-testid="effort-picker" role="radiogroup" aria-label="Model effort">
-            {family.variants.map((v) => {
-              const on = v.model === (inFamily?.model || "");
-              return (
-                <button
-                  key={v.model}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  data-effort={v.effort}
-                  data-model={v.model}
-                  disabled={disabled}
-                  title={v.model}
-                  onClick={() => commit({ provider: family.provider, model: v.model })}
-                  className={`flex h-6 items-center rounded-full px-2 text-[9px] font-mono transition-colors ${
-                    on ? "bg-accent text-accent-ink" : "text-ink-dim hover:bg-hover hover:text-ink-primary"
-                  } ${disabled ? "cursor-not-allowed opacity-40" : ""}`}
-                >
-                  {effortLabel(v.effort)}
-                </button>
-              );
-            })}
+        <button
+          type="button"
+          onClick={() => effective && commit({ provider: family.provider, model: effective.model })}
+          disabled={disabled}
+          title={disabled ? "Host offline — model switching is read-only" : rawId}
+          {...effortMenuProps({ kind: "family", family })}
+          className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
+            selected
+              ? "bg-elevated text-ink-primary"
+              : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
+          } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
+        >
+          <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
+          {family.provider.toLowerCase().startsWith("acp.") ? <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" /> : null}
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">
+            {modelDisplayName(family.base, family.provider).primary}
           </span>
-        </div>
+          {effective ? (
+            <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">
+              {effortLabel(effective.effort)}
+            </span>
+          ) : null}
+          {showProvider ? (
+            <span className="shrink-0 rounded border border-subtle bg-surface px-1.5 py-0.5 text-[10px] text-ink-muted">
+              {providerDisplayName(family.provider)}
+            </span>
+          ) : null}
+        </button>
         {starRow ? (
           <button
             type="button"
@@ -294,7 +394,9 @@ export function ProviderModelPicker({
         </div>
         {provider.error ? <div className="px-3 pb-1 text-[10px] text-danger">{provider.error}</div> : null}
         {expanded ? (
-          <div className="max-h-80 overflow-y-auto overscroll-y-contain" data-testid={`acp-models-${provider.name}`}>
+          // W25: no inner scroll container — expansion content flows in the
+          // picker's single outer scroll context so wheel/touch never traps.
+          <div data-testid={`acp-models-${provider.name}`}>
             {renderEntries(agentRows, false)}
           </div>
         ) : null}
@@ -381,7 +483,7 @@ export function ProviderModelPicker({
         </button>
       </div>
 
-      <div className="max-h-80 overflow-y-auto overscroll-y-contain py-1">
+      <div className="max-h-80 overflow-y-auto overscroll-y-contain py-1" data-testid="model-picker-scroll">
         <div className="px-1">
           <button
             type="button"
@@ -448,37 +550,6 @@ export function ProviderModelPicker({
           </div>
         )}
       </div>
-
-      {!isAcpPick && (
-        <div className="border-t border-subtle px-3 py-2" data-testid="reasoning-effort-section">
-          <div className="pb-1.5 text-[10px] uppercase tracking-wider text-ink-muted">Reasoning effort</div>
-          <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Reasoning effort">
-            {(["auto", "off", "low", "medium", "high"] as const).map((level) => {
-              const on = reasoning === level;
-              return (
-                <button
-                  key={level}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  data-effort-level={level}
-                  onClick={() => {
-                    writeReasoningLevel(level);
-                    setReasoning(level);
-                  }}
-                  className={`inline-flex h-7 items-center rounded-full border px-2.5 text-[10px] font-mono transition-colors ${
-                    on
-                      ? "border-accent bg-accent text-accent-ink"
-                      : "border-subtle text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary"
-                  }`}
-                >
-                  {level === "auto" ? "Auto" : effortLabel(level)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       <div className="border-t border-subtle p-1.5">
         <button

@@ -124,8 +124,10 @@ describe("W13C composer thinking and ACP controls", () => {
     const s = src("src/components/PowerComposer.tsx");
     assert.ok(!/testId="reasoning-selector"/.test(s), "W23: standalone Think: selector removed from composer");
     const pmp = src("src/components/ProviderModelPicker.tsx");
-    assert.match(pmp, /data-testid="reasoning-effort-section"/, "W23: reasoning effort integrated into the model picker");
-    assert.match(pmp, /data-effort-level=\{level\}/);
+    assert.ok(!/reasoning-effort-section/.test(pmp), "W25: reasoning footer section removed — effort lives on the row context menu");
+    assert.match(pmp, /writeReasoningLevel/, "reasoning level still written from the model picker");
+    assert.match(pmp, /useLongPress/, "W25: row long-press opens the effort dropdown");
+    assert.match(pmp, /openMenu/, "W25: row right-click opens the effort dropdown");
     assert.match(s, /ariaLabel="ACP thinking"/);
     assert.match(s, /testId="acp-thought-select"/);
     assert.match(s, /ariaLabel="ACP speed"/);
