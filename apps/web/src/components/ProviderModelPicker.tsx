@@ -3,6 +3,8 @@ import { Bot, Check, ChevronDown, Group, RefreshCw, Star } from "lucide-react";
 import type { ModelPick, ProviderRow } from "../types/klanker";
 import { groupRows, isStarred, parseFreeId, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
 import { modelDisplayName, providerDisplayName } from "../providerDisplay";
+import { defaultFamilyModel, effortLabel, groupEffortFamilies, splitEffortSuffix, type EffortFamilyGroup } from "../modelEffort";
+import { readReasoningLevel, writeReasoningLevel, type ReasoningLevel } from "../services/turnMode";
 import { Popover } from "./ui/Popover";
 
 /**
@@ -39,6 +41,7 @@ export function ProviderModelPicker({
   const [filter, setFilter] = useState("");
   const [grouped, setGrouped] = useState(false);
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>({});
+  const [reasoning, setReasoning] = useState<ReasoningLevel>(() => readReasoningLevel());
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -67,12 +70,23 @@ export function ProviderModelPicker({
   const active = !!(pick?.provider || pick?.model);
   const isAcpPick = !!pick?.provider?.toLowerCase().startsWith("acp.");
   const acpAgentLabel = pick?.provider ? providerDisplayName(pick.provider) : "";
+  // W23: effort-suffixed wire ids (`swe-2-1-high`) display as their base
+  // (`swe-2-1`) with the effort as a subtle tag — the exact id stays on the wire.
+  const pickEffort = pick?.model ? splitEffortSuffix(pick.model) : null;
+  const pickModelLabel = pick?.model
+    ? modelDisplayName(pickEffort ? pickEffort.base : pick.model, pick.provider).primary
+    : "";
+  const effortTag = pickEffort
+    ? effortLabel(pickEffort.effort)
+    : !isAcpPick && pick?.model && reasoning !== "auto"
+      ? effortLabel(reasoning)
+      : "";
   const shortLabel = isAcpPick
     ? pick?.model
-      ? `${acpAgentLabel} · ${modelDisplayName(pick.model, pick.provider).primary}`
+      ? `${acpAgentLabel} · ${pickModelLabel}`
       : acpAgentLabel
     : pick?.model
-      ? modelDisplayName(pick.model, pick.provider).primary
+      ? pickModelLabel
       : pick?.provider
         ? providerDisplayName(pick.provider)
         : "Auto";
@@ -95,13 +109,17 @@ export function ProviderModelPicker({
       const name = providerDisplayName(row.provider);
       return row.provider.toLowerCase().startsWith("acp.") ? `${name} (default)` : name;
     }
-    return modelDisplayName(row.displayModel || row.model, row.provider).primary;
+    const raw = row.displayModel || row.model;
+    const eff = splitEffortSuffix(raw);
+    return modelDisplayName(eff ? eff.base : raw, row.provider).primary;
   };
 
   const renderRow = (row: PickRow, showProvider: boolean, trailingAction?: ReactNode) => {
     const selected = picksEqual(pick, row);
     const starred = isStarred(row, favorites);
-    const rawId = `${row.provider}:${row.displayModel || row.model}`;
+    const rawModel = row.displayModel || row.model;
+    const rawId = `${row.provider}:${rawModel}`;
+    const soloEffort = splitEffortSuffix(rawModel);
     return (
       <div key={`${row.provider} ${row.model}`} className="group flex items-center gap-1 px-1">
         <button
@@ -118,6 +136,11 @@ export function ProviderModelPicker({
           <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
           {row.provider.toLowerCase().startsWith("acp.") ? <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" /> : null}
           <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{primaryFor(row)}</span>
+          {soloEffort ? (
+            <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">
+              {effortLabel(soloEffort.effort)}
+            </span>
+          ) : null}
           {showProvider ? (
             <span className="shrink-0 rounded border border-subtle bg-surface px-1.5 py-0.5 text-[10px] text-ink-muted">
               {providerDisplayName(row.provider)}
@@ -140,6 +163,86 @@ export function ProviderModelPicker({
       </div>
     );
   };
+
+  /** One row per effort family (`swe-2-1` covering `-low/-medium/-high`):
+   *  the base name commits the sensible default variant, the inline effort
+   *  pills commit the exact wire model id (`swe-2-1-high`). */
+  const renderFamily = (family: EffortFamilyGroup<PickRow>, showProvider: boolean) => {
+    const inFamily = family.variants.find((v) => v.model === pick?.model && family.provider === pick?.provider);
+    const selected = !!inFamily;
+    const fallbackModel = defaultFamilyModel(family, undefined);
+    const starRow = family.variants.find((v) => v.model === (inFamily?.model || fallbackModel))?.row || family.variants[0]?.row;
+    const starred = starRow ? isStarred(starRow, favorites) : false;
+    const rawId = `${family.provider}:${family.base}-<effort>`;
+    return (
+      <div key={`${family.provider} ${family.base}`} className="group flex items-center gap-1 px-1" data-testid={`effort-family-${family.base}`}>
+        <div className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-1 rounded-md py-0.5 pl-2 pr-1 ${selected ? "bg-elevated" : ""}`}>
+          <button
+            type="button"
+            onClick={() => commit({ provider: family.provider, model: inFamily?.model || fallbackModel })}
+            disabled={disabled}
+            title={disabled ? "Host offline — model switching is read-only" : rawId}
+            className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left ${
+              selected ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
+            } ${disabled ? "cursor-not-allowed opacity-60" : ""}`}
+          >
+            <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
+            {family.provider.toLowerCase().startsWith("acp.") ? <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" /> : null}
+            <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">
+              {modelDisplayName(family.base, family.provider).primary}
+            </span>
+            {showProvider ? (
+              <span className="shrink-0 rounded border border-subtle bg-surface px-1.5 py-0.5 text-[10px] text-ink-muted">
+                {providerDisplayName(family.provider)}
+              </span>
+            ) : null}
+          </button>
+          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-subtle p-0.5" data-testid="effort-picker" role="radiogroup" aria-label="Model effort">
+            {family.variants.map((v) => {
+              const on = v.model === (inFamily?.model || "");
+              return (
+                <button
+                  key={v.model}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  data-effort={v.effort}
+                  data-model={v.model}
+                  disabled={disabled}
+                  title={v.model}
+                  onClick={() => commit({ provider: family.provider, model: v.model })}
+                  className={`flex h-6 items-center rounded-full px-2 text-[9px] font-mono transition-colors ${
+                    on ? "bg-accent text-accent-ink" : "text-ink-dim hover:bg-hover hover:text-ink-primary"
+                  } ${disabled ? "cursor-not-allowed opacity-40" : ""}`}
+                >
+                  {effortLabel(v.effort)}
+                </button>
+              );
+            })}
+          </span>
+        </div>
+        {starRow ? (
+          <button
+            type="button"
+            title={disabled ? "Host offline — starring is read-only" : starred ? "unstar" : "star"}
+            aria-label={starred ? `Unstar ${family.provider}:${starRow.model}` : `Star ${family.provider}:${starRow.model}`}
+            disabled={disabled}
+            onClick={() => onStar({ provider: starRow.provider, model: starRow.model }, !starred)}
+            className={`inline-flex h-10 w-9 shrink-0 md:h-8 md:w-7 items-center justify-center rounded-md ${
+              starred ? "text-ink-primary" : "text-ink-dim opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:text-ink-primary"
+            } ${disabled ? "cursor-not-allowed opacity-40 hover:text-ink-dim" : ""}`}
+          >
+            <Star className="h-3.5 w-3.5" fill={starred ? "currentColor" : "none"} />
+          </button>
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderEntries = (list: PickRow[], showProvider: boolean): ReactNode =>
+    groupEffortFamilies(list).map((entry) =>
+      entry.type === "family" ? renderFamily(entry, showProvider) : renderRow(entry.row, showProvider),
+    );
 
   const renderAgent = (provider: ProviderRow, agentRows: PickRow[]) => {
     const label = providerDisplayName(provider);
@@ -192,7 +295,7 @@ export function ProviderModelPicker({
         {provider.error ? <div className="px-3 pb-1 text-[10px] text-danger">{provider.error}</div> : null}
         {expanded ? (
           <div className="max-h-80 overflow-y-auto overscroll-y-contain" data-testid={`acp-models-${provider.name}`}>
-            {agentRows.map((row) => renderRow(row, false))}
+            {renderEntries(agentRows, false)}
           </div>
         ) : null}
       </div>
@@ -229,6 +332,7 @@ export function ProviderModelPicker({
           {stale ? <RefreshCw className="h-3 w-3 shrink-0 text-ink-dim" /> : null}
           {isAcpPick ? <Bot className="h-3 w-3 shrink-0 text-ink-secondary" /> : null}
           <span className="min-w-0 truncate font-mono">{shortLabel}</span>
+          {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">&nbsp;· {effortTag}</span> : null}
           <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" />
         </button>
       }
@@ -319,14 +423,14 @@ export function ProviderModelPicker({
                     <span className="truncate">{providerDisplayName(g.provider)}</span>
                     {g.error && <span className="truncate normal-case text-ink-secondary">⚠ {g.error}</span>}
                   </div>
-                  {g.rows.map((r) => renderRow(r, false))}
+                  {renderEntries(g.rows, false)}
                 </div>
               ))}
             </>
           ) : (
             <>
               <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">MODELS</div>
-              {rows.map((r) => renderRow(r, true))}
+              {renderEntries(rows, true)}
             </>
           )
         ) : null}
@@ -344,6 +448,37 @@ export function ProviderModelPicker({
           </div>
         )}
       </div>
+
+      {!isAcpPick && (
+        <div className="border-t border-subtle px-3 py-2" data-testid="reasoning-effort-section">
+          <div className="pb-1.5 text-[10px] uppercase tracking-wider text-ink-muted">Reasoning effort</div>
+          <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Reasoning effort">
+            {(["auto", "off", "low", "medium", "high"] as const).map((level) => {
+              const on = reasoning === level;
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  data-effort-level={level}
+                  onClick={() => {
+                    writeReasoningLevel(level);
+                    setReasoning(level);
+                  }}
+                  className={`inline-flex h-7 items-center rounded-full border px-2.5 text-[10px] font-mono transition-colors ${
+                    on
+                      ? "border-accent bg-accent text-accent-ink"
+                      : "border-subtle text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary"
+                  }`}
+                >
+                  {level === "auto" ? "Auto" : effortLabel(level)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="border-t border-subtle p-1.5">
         <button

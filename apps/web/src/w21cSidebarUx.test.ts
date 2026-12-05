@@ -260,7 +260,7 @@ describe("KlankerList sidebar background context menu", () => {
       assert.ok(space, "fill-height empty space missing");
       await contextmenu(space);
       const text = document.body.textContent || "";
-      for (const label of ["Grouped by Klanker", "All Chats", "Last chatted", "Custom (drag order)", "Name (A–Z)", "+ New Klanker", "+ New Chat", "Collapse all"]) {
+      for (const label of ["Grouped by Klanker", "All Chats", "Last chatted", "Custom (drag order)", "Name (A–Z)", "Collapse all"]) {
         assert.ok(text.includes(label), `menu item '${label}' missing`);
       }
       // active defaults checkmarked: Grouped by Klanker + Last chatted

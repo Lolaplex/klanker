@@ -710,8 +710,6 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     if (activeWs) {
       items.push(
         { id: "sep-2", separator: true },
-        { id: "new-klanker", label: "+ New Klanker", onSelect: () => onNewPersona(activeWs.id) },
-        { id: "new-chat", label: "+ New Chat", onSelect: () => onNewChat(activeWs.id, selPersona || activePersonas?.[0]?.id || "default") },
         { id: "collapse-all", label: "Collapse all", onSelect: () => setExpandedPersonaId("") },
       );
     }

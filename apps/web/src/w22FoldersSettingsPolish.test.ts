@@ -117,7 +117,7 @@ describe("sidebar logo-bar context menu", () => {
       assert.ok(bar, "logo bar missing");
       await contextmenu(bar);
       const html = r.html();
-      for (const label of ["Grouped by Klanker", "All Chats", "Last chatted", "Custom (drag order)", "Name (A–Z)", "+ New Klanker", "+ New Chat", "Collapse all"]) {
+      for (const label of ["Grouped by Klanker", "All Chats", "Last chatted", "Custom (drag order)", "Name (A–Z)", "Collapse all"]) {
         assert.ok(html.includes(label), `menu item ${label} missing`);
       }
     } finally {

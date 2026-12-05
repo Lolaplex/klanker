@@ -453,8 +453,8 @@ describe("W11 mainstream composer", () => {
     assert.match(s, /md:order-2 md:basis-auto md:flex-nowrap/, "desktop must keep the single-line tuning order");
     assert.match(s, /h-11 w-11 shrink-0 items-center justify-center rounded-md[^"]*md:h-7 md:w-7/, "attach must be 44px on mobile, 28px on desktop");
     assert.match(s, /md:h-8 md:w-8/, "send/voice desktop compact sizing missing");
-    assert.match(s, /inline-flex h-11 shrink-0 items-center rounded-full[^"]*md:h-8/, "turn-mode pills must match the provider pill height");
-    assert.ok(s.includes('testId="reasoning-selector"') && s.includes('variant="pill"'), "reasoning select must use the provider pill variant");
+    assert.ok(!s.includes('data-testid="turn-mode-selector"'), "W23: AUTO/FAST/AGENT turn-mode selector removed — routing is always dynamic");
+    assert.ok(!s.includes('testId="reasoning-selector"'), "W23: standalone Think: selector removed — reasoning effort lives inside the model picker");
     const picker = src("src/components/ProviderModelPicker.tsx");
     assert.match(picker, /h-11 min-w-0 max-w-none flex-1 md:h-8/, "composer provider trigger must stretch thumb-height on mobile and stay compact on desktop");
     assert.match(picker, /min-h-11/, "picker rows must be thumb-height on mobile");

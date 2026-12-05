@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { FolderOpen, Plus, QrCode, X } from "lucide-react";
+import { Plus, QrCode, X } from "lucide-react";
 import type { KlankerInstance, WorkspaceRow } from "../types/klanker";
-import { api, caps } from "../services/api";
+import { api } from "../services/api";
 import { swrKey, useSWR, writeSWR } from "../services/swrCache";
 import { buildPolicyPatch, deviceRoleBadge, isHubRow, mergeDeviceRows, normalizeSyncPolicy, shortId, type RepoEditRow } from "../wsShare";
 import { friendlyHostName } from "../hostPicker";
@@ -67,10 +67,13 @@ export const WorkspaceModal: React.FC<Props> = ({
 }) => {
   const [tab, setTab] = useState<WorkspaceTab>(initialTab);
   const [label, setLabel] = useState(workspace.label || "");
-  const [workdir, setWorkdir] = useState(workspace.workdir || "");
+  // W23: workdir / browser profile / approval mode are no longer editable in
+  // this modal (automatic or owned elsewhere) — the stored values still ride
+  // the PATCH unchanged so a save never silently drops them.
+  const workdir = workspace.workdir || "";
   const [workdirLock, setWorkdirLock] = useState(!!workspace.workdir_lock);
-  const [browserProfile, setBrowserProfile] = useState(workspace.browser_profile || "");
-  const [approvalMode, setApprovalMode] = useState(workspace.approval_mode || "");
+  const browserProfile = workspace.browser_profile || "";
+  const approvalMode = workspace.approval_mode || "";
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
@@ -227,10 +230,6 @@ export const WorkspaceModal: React.FC<Props> = ({
     syncPolicy === "shared" ||
     String(workspace.sync_policy || "").trim().toLowerCase() === "shared";
 
-  const pickWorkdir = async () => {
-    const dir = await api.pickFolder("Choose workdir");
-    if (dir) setWorkdir(dir);
-  };
 
   const save = async () => {
     if (busy) return;
@@ -356,41 +355,6 @@ export const WorkspaceModal: React.FC<Props> = ({
               <details className="border border-subtle rounded-md p-3 flex flex-col gap-3" data-testid="general-advanced">
                 <summary className="text-[10px] uppercase tracking-wider text-ink-muted cursor-pointer select-none">Advanced</summary>
                 <div className="flex flex-col gap-3 pt-2">
-                  <label className="flex flex-col gap-1">
-                    <span className={labelClass}>workdir</span>
-                    <span className="flex items-center gap-1">
-                      <input className={inputClass} value={workdir} onChange={(e) => setWorkdir(e.target.value)} placeholder="session cwd override" />
-                      {caps.spawn && (
-                        <button
-                          type="button"
-                          title="Browse…"
-                          aria-label="Browse for workdir"
-                          onClick={() => void pickWorkdir()}
-                          className="shrink-0 inline-flex h-8 w-8 items-center justify-center border border-subtle rounded-md text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated"
-                        >
-                          <FolderOpen className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </span>
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className={labelClass}>browser profile</span>
-                    <input className={inputClass} value={browserProfile} onChange={(e) => setBrowserProfile(e.target.value)} placeholder="e.g. automation" />
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className={labelClass}>approval mode</span>
-                    <Select
-                      value={approvalMode}
-                      onChange={setApprovalMode}
-                      ariaLabel="approval mode"
-                      options={[
-                        { value: "", label: "inherit (host default)" },
-                        { value: "off", label: "off" },
-                        { value: "ask", label: "ask" },
-                        { value: "strict", label: "strict" },
-                      ]}
-                    />
-                  </label>
                   {onOpenStoreInspector && (
                     <button
                       type="button"
@@ -400,7 +364,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                       }}
                       className="self-start text-[10px] text-ink-dim hover:text-ink-secondary underline underline-offset-2"
                     >
-                      Advanced: Raw Data Inspector
+                      Raw Data Inspector
                     </button>
                   )}
                   <div className="pt-1 text-[10px] text-ink-dim font-mono space-y-0.5" aria-label="Workspace provenance">

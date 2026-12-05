@@ -4,13 +4,7 @@ import type { KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
 import { api } from "../services/api";
 import {
   readAcpPref,
-  readReasoningLevel,
-  readTurnMode,
   writeAcpPref,
-  writeReasoningLevel,
-  writeTurnMode,
-  type ReasoningLevel,
-  type TurnMode,
 } from "../services/turnMode";
 import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi";
 import type { OutAttachment } from "./ChatConsole";
@@ -106,8 +100,6 @@ export function PowerComposer(props: {
   const modes = useMemo(() => providerRow?.modes || [], [providerRow]);
   const thoughtLevels = useMemo(() => providerRow?.thought_levels || [], [providerRow]);
   const speeds = useMemo(() => providerRow?.speeds || [], [providerRow]);
-  const [turnMode, setTurnMode] = useState<TurnMode>(() => readTurnMode());
-  const [reasoning, setReasoning] = useState<ReasoningLevel>(() => readReasoningLevel());
   const [acpPrefTick, setAcpPrefTick] = useState(0);
   void acpPrefTick;
   const acpPref = isAcp ? readAcpPref(activeProvider) : {};
@@ -371,50 +363,8 @@ export function PowerComposer(props: {
           <button type="button" onClick={() => fileRef.current?.click()} title="Attach files" aria-label="Attach files" className="order-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
             <Paperclip className="h-3.5 w-3.5" />
           </button>
+          {isAcp ? (
           <div className="order-3 flex min-w-0 basis-full flex-wrap items-center gap-2 md:order-2 md:basis-auto md:flex-nowrap md:gap-1.5">
-            {!isAcp ? (
-              <>
-              <div role="radiogroup" aria-label="Turn mode" data-testid="turn-mode-selector" className="inline-flex h-11 shrink-0 items-center rounded-full border border-subtle bg-transparent p-0.5 font-mono leading-none md:h-8">
-                {([
-                  ["auto", "Auto", "Auto — fast-path smalltalk, full tools for tasks"],
-                  ["fast", "Fast", "Fast — instant conversational reply, reasoning off"],
-                  ["agent", "Agent", "Agent — full workspace tool context"],
-                ] as const).map(([mode, label, title]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="radio"
-                    aria-checked={turnMode === mode}
-                    title={title}
-                    data-turn-mode={mode}
-                    onClick={() => { writeTurnMode(mode); setTurnMode(mode); }}
-                    className={`flex h-full items-center rounded-full px-2.5 text-[10px] font-mono uppercase tracking-wide transition-colors ${turnMode === mode ? "bg-accent text-accent-ink" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"}`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <Select
-                ariaLabel="Thinking effort"
-                testId="reasoning-selector"
-                value={reasoning}
-                variant="pill"
-                className="shrink-0"
-                options={[
-                  { value: "auto", label: "Think: Auto" },
-                  { value: "off", label: "Think: Off" },
-                  { value: "low", label: "Think: Low" },
-                  { value: "medium", label: "Think: Med" },
-                  { value: "high", label: "Think: High" },
-                ]}
-                onChange={(level) => {
-                  const next = level as ReasoningLevel;
-                  writeReasoningLevel(next);
-                  setReasoning(next);
-                }}
-              />
-              </>
-            ) : (
               <div className="flex min-w-0 flex-wrap items-center gap-2 md:flex-nowrap md:gap-1" data-testid="acp-mode-controls">
                 <span className="inline-flex h-11 items-center rounded-full border border-subtle bg-transparent px-2 text-[9px] uppercase tracking-wide text-ink-muted md:h-8">ACP</span>
                 {modes.length ? (
@@ -447,8 +397,8 @@ export function PowerComposer(props: {
                   />
                 ) : null}
               </div>
-            )}
           </div>
+          ) : null}
           <div className="order-2 flex min-w-0 flex-1 items-center justify-end gap-2 md:order-3 md:ml-auto md:flex-none md:gap-1.5">
             {usage && (usage.tokensIn || usage.tokensOut) ? <span className="hidden text-[10px] text-ink-dim sm:inline">{usage.tokensIn + usage.tokensOut} tok{usage.costUsd ? ` · $${usage.costUsd.toFixed(6)}` : ""}</span> : null}
             {note || steerNote ? (
