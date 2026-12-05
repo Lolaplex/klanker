@@ -66,6 +66,7 @@ import { HostPicker } from "./components/HostPicker";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { ShortcutsModal, isEditableTarget } from "./components/ShortcutsModal";
 import { ToastStack, type ToastItem } from "./components/ToastStack";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { OnboardingEmpty } from "./components/OnboardingEmpty";
 import { FirstPersonaCard } from "./components/FirstPersonaCard";
 import { ActivityProvider, type ActivityEnv } from "./activity/context";
@@ -2048,6 +2049,9 @@ export function App() {
         />
 
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div className="shrink-0 px-3 pt-2 empty:hidden">
+            <UpdateBanner />
+          </div>
           {activeInstance ? (
             <>
               {relayCompat.note && (

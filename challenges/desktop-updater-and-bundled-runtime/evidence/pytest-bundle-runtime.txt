@@ -1,0 +1,5 @@
+PYTHONPATH=src python -m pytest -q tests/test_bundle_runtime.py
+17 passed in 0.40s
+covers: target detection, archive URL construction, sha256 pass/fail +
+sidecar/pinned precedence, extract/reject, pruning, suite package order
+from pyproject.toml, manifest shape, dry-run, offline fetch verification

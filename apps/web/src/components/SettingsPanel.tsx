@@ -6,6 +6,7 @@ import { api, caps } from "../services/api";
 import { swrKey, useSWR, writeSWR } from "../services/swrCache";
 import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type QuickAskConfig } from "../services/desktopApi";
 import { ThemeSwitcher } from "./ui/ThemeSwitcher";
+import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { DevicesPanel, type DevicesPanelProps } from "./DevicesPanel";
 import { ArchivePanel } from "./ArchivePanel";
@@ -277,6 +278,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 Dark is the klanker default — White inverts the same monochrome slots, System follows the OS.
               </p>
             </div>
+            <UpdaterSection />
             <div>
               <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Host</div>
               <label className="flex flex-col gap-1">

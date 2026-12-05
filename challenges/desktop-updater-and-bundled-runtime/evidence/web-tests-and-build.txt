@@ -1,0 +1,6 @@
+pnpm --dir apps/web test: 584 pass / 0 fail (23.3s) — including all 10
+w21bUpdater tests:
+  W21B updater IPC bridge (2)
+  W21B UpdateBanner (5)
+  W21B Settings Updates section (3)
+pnpm --dir apps/web build: tsc + vite green (2854 modules, built in 12.1s)
