@@ -385,6 +385,10 @@ export interface HubConnectResult {
   hub_id?: string;
   device_id?: string;
   connected?: boolean;
+  /** Workspace a ws-scoped invite granted guest membership to, if any. */
+  ws?: string;
+  /** True when the hub was already linked — the grant refreshed in place. */
+  reused?: boolean;
   error?: string;
 }
 

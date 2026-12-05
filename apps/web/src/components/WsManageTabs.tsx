@@ -283,7 +283,7 @@ export const WsJobsTracesTab: React.FC<{
   workspace: string;
   onOpenSession?: (ws: string, persona: string, session: string) => void;
   /** Open the shared name step. This tab does not save an unnamed persona. */
-  onNamePersona?: (workspaceId: string, rawId: string) => void;
+  onNamePersona?: (workspaceId: string, suggestedName?: string) => void;
 }> = ({ instance, workspace, onOpenSession, onNamePersona }) => {
   const [jobPersona, setJobPersona] = useState("");
   const [jobGoal, setJobGoal] = useState("");
@@ -348,17 +348,16 @@ export const WsJobsTracesTab: React.FC<{
             <input
               value={newPersona}
               onChange={(e) => setNewPersona(e.target.value)}
-              placeholder="A short id"
-              aria-label="Klanker id"
+              placeholder="A short name"
+              aria-label="Klanker name"
               className={inputClass}
             />
             <button
               type="button"
-              disabled={!newPersona.trim() || !onNamePersona}
+              disabled={!onNamePersona}
               onClick={() => {
-                const id = newPersona.trim();
-                if (!id || !onNamePersona) return;
-                onNamePersona(workspace, id);
+                if (!onNamePersona) return;
+                onNamePersona(workspace, newPersona.trim());
               }}
               className="px-3 py-1.5 bg-accent text-accent-ink rounded-md text-[11px] shrink-0 transition-opacity disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
