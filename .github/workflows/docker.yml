@@ -13,7 +13,7 @@ on:
       install_devin:
         description: Bake devin CLI into image
         required: false
-        default: true
+        default: false
         type: boolean
 
 concurrency:
@@ -57,10 +57,11 @@ jobs:
 
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             if [ "$INPUT_INSTALL_DEVIN" = "true" ]; then install_devin=1; else install_devin=0; fi
-          elif [ "${{ github.ref_name }}" = "main" ]; then
-            install_devin=0
           else
-            install_devin=1
+            # wave-24: devin is never baked implicitly — 173 MB of binary per
+            # image for a deployment-specific ACP agent. Opt in per dispatch,
+            # or mount a host binary into the container.
+            install_devin=0
           fi
 
           short="${GITHUB_SHA:0:7}"
