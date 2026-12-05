@@ -354,11 +354,17 @@ describe("composer cleanup", () => {
     }
   });
 
-  it("keeps turn_mode plumbing in App wiring (dynamic auto routing service)", () => {
+  it("keeps the auto wire field while dropping client turn-mode plumbing", () => {
     const app = src("src/App.tsx");
-    assert.ok(app.includes('turn_mode: "auto"'), "App no longer passes turn_mode dynamically");
+    assert.ok(app.includes('turn_mode: "auto"'), "App no longer passes turn_mode as permanent auto");
+    assert.doesNotMatch(app, /readTurnMode|writeTurnMode|TurnMode/, "App still imports turn-mode plumbing");
     const tm = src("src/services/turnMode.ts");
-    assert.match(tm, /readTurnMode\(\): TurnMode/);
+    assert.doesNotMatch(tm, /readTurnMode|writeTurnMode|export type TurnMode|export const TURN_MODE_STORAGE_KEY/);
+    assert.match(tm, /migrateLegacyTurnMode/);
+    const api = src("src/services/api.ts");
+    assert.match(api, /turn_mode: "auto";/, "streamChat still exposes non-auto turn modes");
+    const main = src("src/main.tsx");
+    assert.match(main, /migrateLegacyTurnMode\(\);/, "boot does not invoke the legacy turn-mode cleanup");
   });
 });
 

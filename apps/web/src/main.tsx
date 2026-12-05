@@ -4,6 +4,7 @@ import App from "./App";
 import { QuickAskApp } from "./components/QuickAskApp";
 import { kbDebugEnabled } from "./kbDebug";
 import { migrateLegacyStorage } from "./chatBuckets";
+import { migrateLegacyTurnMode } from "./services/turnMode";
 import { ThemeRoot } from "./ThemeRoot";
 import { ContextMenuProvider } from "./components/ui/ContextMenu";
 import { bootstrapTheme } from "./theme";
@@ -19,6 +20,10 @@ bootstrapTheme();
 // `klanker.titles` merge into the `klanker.ws.*` keyspace before any hook
 // reads localStorage.
 migrateLegacyStorage();
+
+// One-time removal of the retired turn-mode picker preference. Routing is
+// hardcoded to `auto`; no frontend reader remains for the legacy key.
+migrateLegacyTurnMode();
 
 if (
   import.meta.env.PROD &&

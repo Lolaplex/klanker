@@ -189,6 +189,7 @@ export function QuickAskApp() {
         session: targetSession,
         workspace: workspace || undefined,
         persona: persona || undefined,
+        turn_mode: "auto",
       })) {
         if (activeRunRef.current !== run) return;
         if (ev.type === "delta" && ev.text) {

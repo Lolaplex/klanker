@@ -206,6 +206,7 @@ describe("U20 QuickAskApp live relay flow", () => {
       assert.equal(body.text, "hello quick ask");
       assert.equal(body.workspace, "alpha");
       assert.equal(body.persona, "nova");
+      assert.equal(body.turn_mode, "auto");
       assert.match(String(body.session), /^ses_[a-f0-9]{12}$/);
       assert.ok(String(body.run).length >= 32, "run id missing");
       assert.equal((stream?.init?.headers as Record<string, string>)?.Authorization, "Bearer test-token");
