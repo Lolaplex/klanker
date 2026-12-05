@@ -78,10 +78,32 @@ agents_relay acp-run"` to route turns to it) and credentials via
 into the `/data` volume. Used by the VPS deploy where the platform
 builds a single Dockerfile; the NAS keeps its untracked overlay.
 
+## Workspace sandboxing (default for shared workspaces)
+
+`compose.example.yaml` ships a hardened `tecnativa/docker-socket-proxy`
+sidecar as an active default and points the klanker service at it:
+
+- `DOCKER_HOST=tcp://docker-socket:2375`
+- `AGENTS_WS_DEFAULT_SHARED_ISOLATION=container`
+
+With both set, every shared workspace executes guest turns inside an
+isolated per-workspace container out of the box (issue #169); the Sharing
+UI shows a "Container sandbox ready" badge when the daemon answers
+`docker info` through the proxy. The proxy only opens the endpoints the
+sandbox needs (`INFO`, `VERSION`, `CONTAINERS`, `EXEC`, `IMAGES`, `POST`) —
+privileged containers, host config, networks, volumes, and swarm endpoints
+stay blocked. Never mount `/var/run/docker.sock` raw into klanker: the raw
+socket equals host root.
+
+Personal local desktop workspaces stay `isolation=local` and need no
+Docker at all. A workspace owner can still opt into local guest execution
+explicitly via `execution.allow_guest_local` + `approval.mode=strict`.
+
 ## Self-deploy (container rebuilds itself)
 
-Requires the compose mounts: `/var/run/docker.sock` (+ `group_add` of the
-socket gid) and a git checkout at `/src`. Then, inside the container:
+Requires the docker API (socket proxy with `BUILD=1` opted in, or the raw
+`/var/run/docker.sock` mount + `group_add` of the socket gid) and a git
+checkout at `/src`. Then, inside the container:
 
 ```bash
 /src/scripts/self-deploy.sh

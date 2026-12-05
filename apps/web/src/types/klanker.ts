@@ -343,6 +343,11 @@ export interface HubLink {
 export interface HostInfo {
   host_id: string;
   host_label: string;
+  /** Wave 21A (klanker#169): relay-side docker daemon reachability.
+   *  Optional — older relays omit it; treat undefined as "unknown". */
+  docker_ready?: boolean;
+  /** "container" when shared workspaces default to container isolation. */
+  default_shared_isolation?: string;
 }
 
 export interface HubConnectResult {
