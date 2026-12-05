@@ -23,35 +23,40 @@ exists, mark the card done with an evidence comment — do NOT rebuild.
 If partially built, implement only the missing slice. A card marked
 done must name commit/file evidence.
 
-## Wave map (Nov 2025)
+## Wave map (Dec 2025 refresh)
 
-Done waves 1-2: suite cards (harness/relay/workspace/traces/terminal),
-klanker CLI commands, `apps/web/` UI cards, thin desktop shell (#57, #58,
-#60, #62, #63, #76, #78 — all verified on dev).
+**This file holds direction, not state.** Board state changes faster
+than any doc — per-card status lives ONLY on the board. The previous
+edition of this section listed cards as "open" that had landed weeks
+earlier (#37, #53, #59, #61, #92, #93, #94, the IDE-grade approval UX
+as #164) — a stale doc is worse than no list. What follows is direction.
 
-Open now:
+Landed since Nov 2025: workspace-first IA + host picker + session-host
+binding (W-series), multihost pairing/QR/ACP options (W13), sync
+reliability (W15 partial — rest in backlog), shell/navigation overhaul
+(U17), theme system (U16), live-UI bugfixes (U15), IDE-grade approval
+review card (#164), bundled-runtime + auto-updater + sidebar UX
+(W21/W22), UX cleanup + unified model/effort picker (W23).
 
-- **Desktop rest**: #59 notification wiring (plugin + `notify()`
-  helper exist, no callers — wire pending-approval + turn-done
-  triggers), #61 OS autostart (tauri-plugin-autostart not yet added),
-  #94 backend checklist doc, #91 Windows verification (manual).
-- **Web rest**: #53 auto-recall (needs harness recall provider +
-  klanker serve wiring + web toggle), #92 cross-device turn streaming
-  (relay SSE attach to running session), #37 VAPID web push (push
-  client exists; needs key gen + relay subscription storage).
-- **IDE-grade approval UX**: current approval cards show action +
-  params only. Target = Zed's agent review surface: inline
-  diff-preview per edit/write (old vs new hunk, syntax-highlighted),
-  per-hunk accept/reject where feasible, command preview with
-  expanded argv + cwd, risk badges on mutating verbs, batch
-  approve-always rules (tool/pattern scoped, persisted to the harness
-  allowlist instead of one-shot). Orient on Zed's `agent` thread UI —
-  steal the interaction model, not the Rust codebase. Needs richer
-  pending-approval payloads from `agents-relay` (diffs/argv/context
-  beyond the current summary) before web can render it.
-- **Gated on maintainer (Phase 4)**: E-track exec backends, P3 identity/PR
-  path, umbrella/spec cards (#21, #23, #24, #29, #30, #66, #67, #68,
-  #88, #93, #84, #1, #2), memory cards, ops (workspace#13, board#4/#7).
+Active direction:
+
+- **Wave 24 — slimming**: docker image diet (measured: own code is
+  under 2% of the image; the rest is devin binary, perl-via-git,
+  docker-ce-cli, pip-in-runtime, and the FastMCP dep tree) plus making
+  the `mcp` SDK an optional extra across the feelers behind a stdlib
+  shim. Cards on board under label `wave-24`, epic in this project.
+- **Onboarding cluster** (#88 in progress, #195–#210 backlog): first
+  contact, provider choices, keyring/secrets, capability model.
+- **Sessions-first sidebar + workspace spec refinements** (#140, #143,
+  #145, #173, #174 backlog).
+- **Umbrella/packaging** (#24 monorepo question, #84 PyPI/self-host
+  templates) — maintainer-gated decisions.
+
+Descoped inspiration (do NOT build without a maintainer decision):
+runtime rewrite away from Python (measured non-bottleneck; control-
+plane/worker split already exists), alpine base image (musl wheel
+risk, small marginal win after W24), Eureka-style local fast-tier
+routing (tracked in the #196/#202 provider cluster).
 
 ## Working rules
 
