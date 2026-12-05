@@ -2124,3 +2124,28 @@ def test_hub_member_self_leave_still_works(tmp_path, monkeypatch):
     ws = host.workspace("w1")
     assert set(ws.sync_hosts) == {"dev-a"}
     assert (ws.execution or {}).get("owner") == "dev-a"
+
+
+@_POLICY
+def test_hub_announce_nonmember_host_cannot_self_add(tmp_path, monkeypatch):
+    """A paired role=host device that is NOT in ws.sync_hosts must
+    never self-add or overwrite members via a forged ws:announce."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    _write_devices(host, {
+        "dev-a": {"role": "host"},
+        "dev-b": {"role": "ws_member", "allowlist": ["w1"]},
+        "dev-c": {"role": "host"}})
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+    hub.ws_handler("dev-c", "ws:announce", {
+        "ws": "w1", "label": "rogue", "sync_hosts": ["dev-c"], "seq": 2})
+    assert set(host.workspace("w1").sync_hosts) == {"dev-a", "dev-b"}

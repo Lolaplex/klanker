@@ -131,20 +131,22 @@ def _device_role(device_id: str) -> str:
 
 
 def _coowner_overlap(host, device_id: str, sender_role: str,
-                     owner: str) -> bool:
+                     owner: str, existing_members: set[str]) -> bool:
     """True when a non-owner sender may still announce for an existing
-    ws because BOTH ends are the same operator's own paired fleet:
-    sender is a paired ``host``/``client`` device and the recorded owner
-    is the hub itself or another paired ``host``/``client`` device.
-    Unknown/unpaired senders never qualify (klanker w20b)."""
-    if sender_role not in ("host", "client"):
+    ws because BOTH ends are the same operator's own paired ``host``
+    fleet AND the sender is ALREADY a member of ``ws.sync_hosts``.
+    Non-member host devices (even paired) can never self-add to an
+    unshared workspace via forged ws:announce (klanker w20b)."""
+    if sender_role != "host":
+        return False
+    if device_id not in existing_members:
         return False
     try:
         if owner and owner == str(host.host_id() or ""):
             return True
     except Exception:  # noqa: BLE001
         pass
-    return _device_role(owner) in ("host", "client")
+    return _device_role(owner) == "host"
 
 
 def _origin_host_id(ws) -> str:
@@ -1702,8 +1704,9 @@ class SyncRuntime:
                     "ws %s: announce on unowned ws from %s dropped — "
                     "set an owner or share it explicitly", ws_id, device_id)
                 return
+            existing_members = set(getattr(ws, "sync_hosts", None) or ())
             if device_id != owner and not _coowner_overlap(
-                    host, device_id, sender_role, owner):
+                    host, device_id, sender_role, owner, existing_members):
                 log.warning(
                     "ws %s: announce from non-owner %s dropped",
                     ws_id, device_id)
