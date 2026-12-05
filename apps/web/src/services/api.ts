@@ -2475,7 +2475,13 @@ function mapWorkspaceRow(w: WireRow | string, fallbackId = ""): WorkspaceRow {
   if (o.default_host !== undefined) row.default_host = wstr(o.default_host);
   if (o.default_persona !== undefined) row.default_persona = wstr(o.default_persona);
   if (Array.isArray(o.repos)) row.repos = o.repos as WsRepoPatch[];
-  if (o.execution && typeof o.execution === "object") row.execution = o.execution as Record<string, unknown>;
+  if (o.execution && typeof o.execution === "object") row.execution = o.execution as WorkspaceRow["execution"];
+  // klanker#175/#176: attached folders + isolation surface (absent on
+  // older relays — readers treat undefined as empty/local).
+  if (Array.isArray(o.folders)) row.folders = o.folders.map(String);
+  if (o.isolation !== undefined) row.isolation = wstr(o.isolation);
+  if (o.effective_isolation !== undefined) row.effective_isolation = wstr(o.effective_isolation);
+  if (o.effective_workdir_lock !== undefined) row.effective_workdir_lock = wbool(o.effective_workdir_lock);
   return row;
 }
 

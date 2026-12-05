@@ -748,7 +748,11 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
       />
 
       <div className="flex h-full min-h-0 flex-col">
-        <div className="h-11 shrink-0 border-b border-subtle">
+        <div
+          className="h-11 shrink-0 border-b border-subtle"
+          data-testid="sidebar-logo-bar"
+          onContextMenu={(e) => openMenu(e, backgroundMenuItems())}
+        >
           <button
             type="button"
             onClick={onToggleCollapse}

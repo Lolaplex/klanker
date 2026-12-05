@@ -141,6 +141,48 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
     serveHost,
   ].filter(Boolean).join(" · ");
   const empty = links !== null && devices !== null && links.length === 0 && devices.length === 0;
+  // Guests (ws_member) are restricted-access invitees — visually separated
+  // from the operator's own herd so the trust boundary is scannable.
+  const isGuest = (d: HubDevice) => String(d.role || "").toLowerCase() === "ws_member";
+  const ownDevices = (devices || []).filter((d) => !isGuest(d));
+  const guestDevices = (devices || []).filter(isGuest);
+
+  const deviceRow = (d: HubDevice) => {
+    const pills = deviceWsPills(d, leases || []);
+    const held = deviceLeases(d, leases || []);
+    return (
+      <div key={`device-${d.id}`} className="border border-subtle rounded-md p-2.5 space-y-1.5">
+        <div className="flex items-center gap-2">
+          <span className="text-ink-primary truncate">{d.label || d.id}</span>
+          <span className={badgeClass(deviceBadge(d) === "online")}>{deviceBadge(d)}</span>
+          <span className={subtleBadge}>{deviceRoleBadge(d.role)}</span>
+          <button
+            type="button"
+            onClick={() => void revoke(d)}
+            className={`${actionBtn} text-red-400`}
+            aria-label={`revoke ${d.label || d.id}`}
+          >
+            Revoke
+          </button>
+        </div>
+        <div className="text-ink-dim text-[10px] truncate">{d.id}{d.host_id ? ` · ${d.host_id}` : ""}</div>
+        {pills.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {pills.map((ws) => (
+              <span key={ws} className="px-1.5 py-0.5 rounded-full bg-hover border border-strong text-[9px] text-ink-secondary">
+                {ws}
+              </span>
+            ))}
+          </div>
+        )}
+        {held.map((l) => (
+          <div key={`${l.ws}:${l.session}`} className="text-[10px] text-ink-muted truncate">
+            lease {l.ws}:{l.session} · run {l.run_id || "—"} · {Math.max(0, Math.round(l.expires_in))}s
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   return (
     <div className="flex-1 min-h-0 flex flex-col font-mono text-xs">
@@ -166,8 +208,8 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 pb-[max(1rem,var(--sab))] md:pb-4 space-y-4">
         {(note || devicesSwr.data?.fetchError || devicesSwr.error) && <div className="text-[11px] text-red-500 break-words">{note || devicesSwr.data?.fetchError || devicesSwr.error}</div>}
 
-        <section className="space-y-2">
-          <div className="text-[10px] uppercase tracking-wider text-ink-muted">devices</div>
+        <section className="space-y-2" data-testid="devices-herd">
+          <div className="text-[10px] uppercase tracking-wider text-ink-muted">your herd — own devices &amp; hub</div>
 
           <div className="border border-subtle rounded-md p-2.5 space-y-1.5">
             <div className="flex items-center gap-2 min-w-0">
@@ -210,7 +252,7 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
               )}
               <span className={badgeClass(running)}>{running ? "online" : status?.state || "unknown"}</span>
               <span className={subtleBadge}>this device</span>
-              {relayBadge && <span className={subtleBadge}>relay</span>}
+              {relayBadge && <span className={subtleBadge}>hub</span>}
             </div>
             <div className="text-ink-dim text-[10px] truncate">{hostMeta}</div>
           </div>
@@ -222,7 +264,7 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
               <div className="flex items-center gap-2">
                 <span className="text-ink-primary truncate">{link.label || link.hub_id}</span>
                 <span className={badgeClass(linkBadge(link) === "connected")}>{linkBadge(link)}</span>
-                <span className={subtleBadge}>relay</span>
+                <span className={subtleBadge}>hub</span>
                 <button
                   type="button"
                   onClick={() => void disconnect(link)}
@@ -238,52 +280,27 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
             </div>
           ))}
 
-          {devices?.map((d) => {
-            const pills = deviceWsPills(d, leases || []);
-            const held = deviceLeases(d, leases || []);
-            return (
-              <div key={`device-${d.id}`} className="border border-subtle rounded-md p-2.5 space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <span className="text-ink-primary truncate">{d.label || d.id}</span>
-                  <span className={badgeClass(deviceBadge(d) === "online")}>{deviceBadge(d)}</span>
-                  <span className={subtleBadge}>{deviceRoleBadge(d.role)}</span>
-                  <button
-                    type="button"
-                    onClick={() => void revoke(d)}
-                    className={`${actionBtn} text-red-400`}
-                    aria-label={`revoke ${d.label || d.id}`}
-                  >
-                    Revoke
-                  </button>
-                </div>
-                <div className="text-ink-dim text-[10px] truncate">{d.id}{d.host_id ? ` · ${d.host_id}` : ""}</div>
-                {pills.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    {pills.map((ws) => (
-                      <span key={ws} className="px-1.5 py-0.5 rounded-full bg-hover border border-strong text-[9px] text-ink-secondary">
-                        {ws}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {held.map((l) => (
-                  <div key={`${l.ws}:${l.session}`} className="text-[10px] text-ink-muted truncate">
-                    lease {l.ws}:{l.session} · run {l.run_id || "—"} · {Math.max(0, Math.round(l.expires_in))}s
-                  </div>
-                ))}
-              </div>
-            );
-          })}
+          {ownDevices.map((d) => deviceRow(d))}
 
           {empty && (
             <div className="border border-subtle rounded-md p-3 space-y-1 text-[11px] text-ink-dim">
               <p>No other devices connected yet — click '+ Connect device' above to add a phone, laptop, or VPS.</p>
               {isLoopbackHost && (
-                <p className="text-[10px]">Syncing across networks requires at least one reachable device (e.g. a VPS or Tailscale peer) as a relay.</p>
+                <p className="text-[10px]">Syncing across networks requires at least one reachable device (e.g. a VPS or Tailscale peer) as a hub.</p>
               )}
             </div>
           )}
         </section>
+
+        {guestDevices.length > 0 && (
+          <section className="space-y-2" data-testid="devices-guests">
+            <div className="text-[10px] uppercase tracking-wider text-ink-muted">workspace guests — restricted access</div>
+            <p className="text-[10px] text-ink-dim">
+              Guests can only see &amp; sync their invited workspace — never other workspaces, devices, or secrets.
+            </p>
+            {guestDevices.map((d) => deviceRow(d))}
+          </section>
+        )}
 
         <section className="space-y-2 border-t border-subtle pt-3">
           <button
