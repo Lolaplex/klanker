@@ -271,16 +271,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
         {tab === "host" && (
           <form onSubmit={save} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4">
-            <div>
-              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Theme</div>
+            <div className="border border-subtle rounded-md p-3">
+              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Appearance</div>
               <ThemeSwitcher />
               <p className="text-[10px] text-ink-dim mt-1">
                 Dark is the klanker default — White inverts the same monochrome slots, System follows the OS.
               </p>
             </div>
-            <UpdaterSection />
-            <div>
-              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Host</div>
+            <div className="border border-subtle rounded-md p-3">
+              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Updates</div>
+              <UpdaterSection />
+            </div>
+            <div className="border border-subtle rounded-md p-3">
+              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">This device</div>
               <label className="flex flex-col gap-1">
                 <span className="text-[10px] uppercase tracking-wider text-ink-dim">Host name</span>
                 <input
@@ -292,6 +295,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </label>
               {hostNote && <p className="text-[10px] text-red-400 mt-1">{hostNote}</p>}
             </div>
+
+            <details open className="border border-subtle rounded-md p-3" data-testid="settings-desktop-advanced">
+              <summary className="text-[10px] text-ink-muted uppercase tracking-wider cursor-pointer select-none">Desktop &amp; advanced</summary>
+              <div className="pt-3 space-y-4">
             {onRestartStart && (
               <div>
                 <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Start</div>
@@ -427,9 +434,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
               </div>
             )}
+              </div>
+            </details>
 
             {onToggleVoice && (
-              <div>
+              <div className="border border-subtle rounded-md p-3">
                 <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Web</div>
                 <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
                   <Switch checked={!!voiceEnabled} onCheckedChange={() => onToggleVoice()} ariaLabel="Browser read-aloud" />

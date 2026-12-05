@@ -122,3 +122,11 @@ export async function installUpdate(): Promise<void> {
   if (!isDesktopRuntime()) return;
   await invoke<void>("install_update");
 }
+
+/** Native OS folder picker (klanker#175). Resolves to the chosen path, or
+ *  `null` when cancelled — and always `null` outside Tauri so browser/PWA
+ *  callers fall back to a manual path input. */
+export async function pickFolder(): Promise<string | null> {
+  if (!isDesktopRuntime()) return null;
+  return invoke<string | null>("pick_folder");
+}

@@ -205,6 +205,18 @@ export interface PendingApproval {
   device?: string;
 }
 
+/** execution object of a workspace row (agents-relay#43, klanker#176). */
+export interface WorkspaceExecution {
+  owner?: string;
+  failover?: "standby" | "none" | string;
+  lease_sec?: number;
+  /** Guest execution mode: "" (legacy default) | sync_only | container |
+   *  local_strict (klanker#176). */
+  guest_mode?: "" | "sync_only" | "container" | "local_strict" | string;
+  allow_guest_local?: boolean;
+  [key: string]: unknown;
+}
+
 export interface WorkspaceRow {
   id: string;
   label?: string;
@@ -220,7 +232,13 @@ export interface WorkspaceRow {
   default_host?: string;
   default_persona?: string;
   repos?: WsRepoPatch[];
-  execution?: Record<string, unknown>;
+  execution?: WorkspaceExecution;
+  // klanker#175/#176: host-local attached folders (operator-only — the
+  // relay strips them for guests) + sandbox isolation surface.
+  folders?: string[];
+  isolation?: string;
+  effective_isolation?: string;
+  effective_workdir_lock?: boolean;
 }
 
 export interface ArchivedWorkspaceRow {
@@ -408,7 +426,10 @@ export interface WorkspacePolicyPatch {
   sync_hosts?: string[];
   default_host?: string | null;
   repos?: WsRepoPatch[];
-  execution?: Record<string, unknown>;
+  execution?: WorkspaceExecution;
+  /** Host-local attached folders + sandbox isolation (klanker#175/#176). */
+  folders?: string[];
+  isolation?: "local" | "container" | "" | string;
 }
 
 /** GET /v1/workspaces/<ws>/inbox — team feed: per-persona handoff counts

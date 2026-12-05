@@ -118,12 +118,12 @@ describe("W19 unified devices surface", () => {
       const html = r.html();
       assert.equal((html.match(/\+ Connect device/g) || []).length, 1, "exactly one unified connect action expected");
       assert.ok(html.includes('aria-label="Refresh devices"'), "refresh action missing");
-      assert.ok(html.includes(">devices</div>"), "single devices heading missing");
+      assert.ok(html.includes("your herd"), "herd heading missing");
       assert.ok(html.includes("This Device"), "this-device row missing");
       assert.ok(html.includes("this device"), "this-device badge missing");
       assert.ok(html.includes("Relay"), "outbound relay link missing");
       assert.ok(html.includes("Device A"), "inbound paired device missing");
-      assert.ok(html.includes("relay"), "relay badge missing");
+      assert.ok(html.includes(">hub</span>"), "hub badge missing");
       assert.ok(html.includes("Disconnect"), "relay disconnect missing");
       assert.ok(html.includes("Revoke"), "device revoke missing");
       assert.ok(!html.includes("paired hub links"), "split hub-link heading remains");

@@ -117,6 +117,24 @@ fn secret_delete(account: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Native OS folder picker (klanker#175). `blocking_pick_folder` pumps a
+/// Win32/Cocoa modal — never on the IPC handler thread, hence spawn_blocking.
+#[tauri::command]
+async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app.dialog().file().blocking_pick_folder();
+        Ok(picked.and_then(|p| {
+            p.into_path()
+                .ok()
+                .map(|path| path.to_string_lossy().into_owned())
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -182,7 +200,8 @@ pub fn run() {
             quick_ask::set_quick_ask_config,
             quick_ask::hide_quick_ask,
             quick_ask::open_main_session,
-            splash::close_splash
+            splash::close_splash,
+            pick_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running klanker desktop application");

@@ -127,7 +127,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
       assert.ok(!html.includes("paired hub links"), "split hub-links heading remains");
       assert.ok(!html.includes("connected &amp; paired devices"), "split paired-devices heading remains");
       assert.ok(html.includes("connected"), "hub link badge missing");
-      assert.ok(html.includes("relay"), "relay badge missing");
+      assert.ok(html.includes(">hub</span>"), "hub badge missing");
       assert.ok(html.includes("devbox"), "host label missing");
       assert.ok(html.includes("phone"), "paired device row missing");
       assert.ok(html.includes("Revoke"), "revoke control missing");

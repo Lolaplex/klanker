@@ -7,6 +7,7 @@ import { buildPolicyPatch, deviceRoleBadge, isHubRow, mergeDeviceRows, normalize
 import { friendlyHostName } from "../hostPicker";
 import { Select } from "./ui/Select";
 import { SandboxBadge } from "./SandboxBadge";
+import { FoldersPicker } from "./FoldersPicker";
 import { WsInviteCard } from "./WsInviteCard";
 import { WsSkillsRoutinesTab, WsMemoryTab, WsJobsTracesTab } from "./WsManageTabs";
 import { WsInboxTab } from "./WsInboxTab";
@@ -91,6 +92,16 @@ export const WorkspaceModal: React.FC<Props> = ({
     }))
   );
   const [inviteOpen, setInviteOpen] = useState(false);
+  // klanker#175: host-local attached folders (operator-only — guests never
+  // receive this list) + klanker#176 guest execution mode.
+  const [folders, setFolders] = useState<string[]>(() => [...(workspace.folders || [])]);
+  const [guestMode, setGuestMode] = useState<string>(() => {
+    const gm = String(workspace.execution?.guest_mode || "");
+    if (gm) return gm;
+    if (workspace.execution?.allow_guest_local === true) return "local_strict";
+    if ((workspace.effective_isolation || workspace.isolation) === "container") return "container";
+    return "sync_only";
+  });
   const hostsKey = swrKey(instance.id, workspace.id, "workspace-modal:hosts");
   const hostsSwr = useSWR(
     hostsKey,
@@ -210,6 +221,12 @@ export const WorkspaceModal: React.FC<Props> = ({
     setRepos((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   };
 
+  // klanker#176: shared workspaces always lock the workdir boundary —
+  // the backend force-enables it server-side, the toggle is display-only.
+  const forcedLock =
+    syncPolicy === "shared" ||
+    String(workspace.sync_policy || "").trim().toLowerCase() === "shared";
+
   const pickWorkdir = async () => {
     const dir = await api.pickFolder("Choose workdir");
     if (dir) setWorkdir(dir);
@@ -225,9 +242,12 @@ export const WorkspaceModal: React.FC<Props> = ({
       let patch: Parameters<typeof api.updateWorkspace>[2] = {
         label: label.trim() || undefined,
         workdir: workdir.trim() || null,
-        workdir_lock: workdirLock,
+        workdir_lock: forcedLock ? true : workdirLock,
         browser_profile: browserProfile.trim() || null,
         approval_mode: (approvalMode || null) as "off" | "ask" | "strict" | null,
+        // klanker#175: attached folders are host-local server-side — they
+        // ride the same atomic PATCH but never land in synced state.
+        folders,
       };
       if (showSharing) {
         const built = buildPolicyPatch(
@@ -246,6 +266,15 @@ export const WorkspaceModal: React.FC<Props> = ({
           return;
         }
         patch = { ...patch, ...built.patch };
+        // klanker#176: explicit guest execution contract.
+        const execution = { ...(patch.execution || {}) };
+        execution.guest_mode = guestMode;
+        execution.allow_guest_local = guestMode === "local_strict";
+        patch.execution = execution;
+        if (guestMode === "container") patch.isolation = "container";
+        // local_strict is only honest behind strict approvals — pin them
+        // in the same atomic write instead of relying on a second save.
+        if (guestMode === "local_strict") patch.approval_mode = "strict";
       }
       const row = await api.updateWorkspace(instance, workspace.id, patch);
       if (showSharing) {
@@ -284,86 +313,112 @@ export const WorkspaceModal: React.FC<Props> = ({
         <div className="flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-y-auto overscroll-y-contain">
           {tab === "general" && (
             <>
-              <label className="flex flex-col gap-1">
-                <span className={labelClass}>label</span>
-                <input className={inputClass} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={workspace.id} />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className={labelClass}>workdir</span>
-                <span className="flex items-center gap-1">
-                  <input className={inputClass} value={workdir} onChange={(e) => setWorkdir(e.target.value)} placeholder="session cwd override" />
-                  {caps.spawn && (
+              <section className="border border-subtle rounded-md p-3 flex flex-col gap-3" aria-label="Workspace">
+                <div className="text-[10px] uppercase tracking-wider text-ink-muted">Workspace</div>
+                <label className="flex flex-col gap-1">
+                  <span className={labelClass}>label</span>
+                  <input className={inputClass} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={workspace.id} />
+                </label>
+                <label className="flex items-center gap-2">
+                  <Switch
+                    checked={!!recallOn}
+                    disabled={recallOn === null}
+                    onCheckedChange={toggleRecall}
+                    ariaLabel="auto-recall memory"
+                  />
+                  <span className={labelClass}>Auto-recall memory + repo before each turn</span>
+                </label>
+                {recallNote && <p className="text-[10px] text-ink-dim">{recallNote}</p>}
+              </section>
+
+              <section className="border border-subtle rounded-md p-3 flex flex-col gap-2" aria-label="Folders and boundary">
+                <div className="text-[10px] uppercase tracking-wider text-ink-muted">Folders &amp; boundary</div>
+                <p className="text-[10px] text-ink-dim">
+                  Attached folders stay on this device — turns and the container sandbox may reach them, nothing else.
+                </p>
+                <FoldersPicker folders={folders} onChange={setFolders} />
+                <label className="flex items-center gap-2 pt-1">
+                  <Switch
+                    checked={forcedLock ? true : workdirLock}
+                    disabled={forcedLock}
+                    onCheckedChange={setWorkdirLock}
+                    ariaLabel="workdir lock"
+                  />
+                  <span className={labelClass}>Workdir lock — turns stay pinned to workspace + attached folders</span>
+                </label>
+                {forcedLock && (
+                  <p className="text-[10px] text-ink-dim">
+                    Always locked on shared workspaces — container sandbox mounts only /ws and the folders above.
+                  </p>
+                )}
+              </section>
+
+              <details className="border border-subtle rounded-md p-3 flex flex-col gap-3" data-testid="general-advanced">
+                <summary className="text-[10px] uppercase tracking-wider text-ink-muted cursor-pointer select-none">Advanced</summary>
+                <div className="flex flex-col gap-3 pt-2">
+                  <label className="flex flex-col gap-1">
+                    <span className={labelClass}>workdir</span>
+                    <span className="flex items-center gap-1">
+                      <input className={inputClass} value={workdir} onChange={(e) => setWorkdir(e.target.value)} placeholder="session cwd override" />
+                      {caps.spawn && (
+                        <button
+                          type="button"
+                          title="Browse…"
+                          aria-label="Browse for workdir"
+                          onClick={() => void pickWorkdir()}
+                          className="shrink-0 inline-flex h-8 w-8 items-center justify-center border border-subtle rounded-md text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </span>
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className={labelClass}>browser profile</span>
+                    <input className={inputClass} value={browserProfile} onChange={(e) => setBrowserProfile(e.target.value)} placeholder="e.g. automation" />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className={labelClass}>approval mode</span>
+                    <Select
+                      value={approvalMode}
+                      onChange={setApprovalMode}
+                      ariaLabel="approval mode"
+                      options={[
+                        { value: "", label: "inherit (host default)" },
+                        { value: "off", label: "off" },
+                        { value: "ask", label: "ask" },
+                        { value: "strict", label: "strict" },
+                      ]}
+                    />
+                  </label>
+                  {onOpenStoreInspector && (
                     <button
                       type="button"
-                      title="Browse…"
-                      aria-label="Browse for workdir"
-                      onClick={() => void pickWorkdir()}
-                      className="shrink-0 inline-flex h-8 w-8 items-center justify-center border border-subtle rounded-md text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated"
+                      onClick={() => {
+                        onClose();
+                        onOpenStoreInspector();
+                      }}
+                      className="self-start text-[10px] text-ink-dim hover:text-ink-secondary underline underline-offset-2"
                     >
-                      <FolderOpen className="w-3.5 h-3.5" />
+                      Advanced: Raw Data Inspector
                     </button>
                   )}
-                </span>
-              </label>
-              <label className="flex items-center gap-2">
-<Switch checked={workdirLock} onCheckedChange={setWorkdirLock} ariaLabel="workdir lock" />
-                <span className={labelClass}>workdir lock — turns stay pinned to this directory</span>
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className={labelClass}>browser profile</span>
-                <input className={inputClass} value={browserProfile} onChange={(e) => setBrowserProfile(e.target.value)} placeholder="e.g. automation" />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className={labelClass}>approval mode</span>
-                <Select
-                  value={approvalMode}
-                  onChange={setApprovalMode}
-                  ariaLabel="approval mode"
-                  options={[
-                    { value: "", label: "inherit (host default)" },
-                    { value: "off", label: "off" },
-                    { value: "ask", label: "ask" },
-                    { value: "strict", label: "strict" },
-                  ]}
-                />
-              </label>
-              <label className="flex items-center gap-2">
-                <Switch
-                  checked={!!recallOn}
-                  disabled={recallOn === null}
-                  onCheckedChange={toggleRecall}
-                  ariaLabel="auto-recall memory"
-                />
-                <span className={labelClass}>Auto-recall memory + repo before each turn</span>
-              </label>
-              {recallNote && <p className="text-[10px] text-ink-dim">{recallNote}</p>}
-              {onOpenStoreInspector && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenStoreInspector();
-                  }}
-                  className="self-start text-[10px] text-ink-dim hover:text-ink-secondary underline underline-offset-2"
-                >
-                  Advanced: Raw Data Inspector
-                </button>
-              )}
-              <div className="mt-auto pt-3 text-[10px] text-ink-dim font-mono space-y-0.5" aria-label="Workspace provenance">
-                <div>workspace id: {workspace.id}</div>
-                {originHostId && originLabel && <div>created on: {originLabel}</div>}
-              </div>
+                  <div className="pt-1 text-[10px] text-ink-dim font-mono space-y-0.5" aria-label="Workspace provenance">
+                    <div>workspace id: {workspace.id}</div>
+                    {originHostId && originLabel && <div>created on: {originLabel}</div>}
+                  </div>
+                </div>
+              </details>
             </>
           )}
 
           {tab === "sharing" && showSharing && (
             <>
-              <section className="flex flex-col gap-3" aria-label="Your paired devices">
+              <section className="flex flex-col gap-3 border border-subtle rounded-md p-3" aria-label="Your paired devices">
                 <div className="border-b border-subtle pb-1">
-                  <div className="text-[10px] uppercase tracking-wider text-ink-muted">Your paired devices</div>
+                  <div className="text-[10px] uppercase tracking-wider text-ink-muted">Your paired devices — own herd</div>
                   <p className="text-[10px] text-ink-dim">Sync this workspace with machines already linked to your herd.</p>
                 </div>
-              <SandboxBadge dockerReady={hostInfo?.docker_ready} />
               <label className="flex flex-col gap-1">
                 <span className={labelClass}>sync policy</span>
                 <Select
@@ -476,6 +531,9 @@ export const WorkspaceModal: React.FC<Props> = ({
                     </div>
                   </div>
 
+                  <details className="border border-subtle rounded-md p-2.5" data-testid="sharing-advanced">
+                    <summary className="text-[10px] uppercase tracking-wider text-ink-muted cursor-pointer select-none">Advanced sync &amp; git repos</summary>
+                    <div className="flex flex-col gap-3 pt-2">
                   <label className="flex flex-col gap-1">
                     <span className={labelClass}>default host — where sessions execute</span>
                     <Select
@@ -572,19 +630,55 @@ export const WorkspaceModal: React.FC<Props> = ({
                       slug + git url + checkout mode sync to members. Checkout path stays local to this device only.
                     </p>
                   </div>
+                    </div>
+                  </details>
                 </>
               )}
               </section>
 
               {syncPolicy !== "local" && (
-              <section className="flex flex-col gap-2 border-t border-subtle pt-3" aria-label="Guest invite">
+              <section className="flex flex-col gap-3 border border-subtle rounded-md p-3" aria-label="Share with guests">
                     <div>
-                      <div className="text-[10px] uppercase tracking-wider text-ink-muted">Guest invite (this workspace only)</div>
+                      <div className="text-[10px] uppercase tracking-wider text-ink-muted">Share with guests — Guest invite (this workspace only)</div>
                       <p className="text-[10px] text-ink-dim">
                         For external devices or guests only — your own paired machines sync via the devices list above, no invite needed.
                         Restricted access — guests can only see and sync this workspace, never your other workspaces, devices, or secrets.
                       </p>
                     </div>
+                    <SandboxBadge dockerReady={hostInfo?.docker_ready} />
+                    <label className="flex flex-col gap-1">
+                      <span className={labelClass}>guest execution — what may run on this machine</span>
+                      <Select
+                        value={guestMode}
+                        onChange={setGuestMode}
+                        ariaLabel="guest execution"
+                        options={[
+                          { value: "sync_only", label: "Sync only (default) — nothing executes here" },
+                          { value: "container", label: "Container sandbox (Docker) — guests run boxed" },
+                          { value: "local_strict", label: "Local with strict approvals (opt-in)" },
+                        ]}
+                      />
+                    </label>
+                    {guestMode === "sync_only" && (
+                      <p className="text-[10px] text-ink-dim">
+                        Like a shared doc: guests sync chats &amp; memory and run turns on their own Klanker. Nothing executes on this machine.
+                      </p>
+                    )}
+                    {guestMode === "container" && hostInfo?.docker_ready === false && (
+                      <p className="text-[10px] text-amber-500">
+                        Docker is not reachable on this host — install Docker or enable the docker-socket sidecar before guests can execute.
+                      </p>
+                    )}
+                    {guestMode === "container" && (
+                      <p className="text-[10px] text-ink-dim">
+                        Guest turns execute inside the container sandbox — only /ws and the attached folders are mounted.
+                      </p>
+                    )}
+                    {guestMode === "local_strict" && (
+                      <p className="text-[10px] text-amber-500">
+                        Guests execute directly on this machine — approval mode is forced to strict on save, so every sensitive action needs your explicit approval.
+                      </p>
+                    )}
                     <button
                       type="button"
                       onClick={() => setInviteOpen((v) => !v)}
