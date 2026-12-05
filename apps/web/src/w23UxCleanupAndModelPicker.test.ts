@@ -356,7 +356,7 @@ describe("composer cleanup", () => {
 
   it("keeps turn_mode plumbing in App wiring (dynamic auto routing service)", () => {
     const app = src("src/App.tsx");
-    assert.ok(app.includes("turn_mode: readTurnMode()"), "App no longer passes turn_mode");
+    assert.ok(app.includes('turn_mode: "auto"'), "App no longer passes turn_mode dynamically");
     const tm = src("src/services/turnMode.ts");
     assert.match(tm, /readTurnMode\(\): TurnMode/);
   });

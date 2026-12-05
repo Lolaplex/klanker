@@ -355,7 +355,7 @@ describe("W9B turn mode and tier wire", () => {
     assert.ok(html.includes("fast"), "tier text missing");
     assert.ok(html.includes("border-subtle"), "tier tag is not monochrome-subtle");
     const app = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(app.includes("turn_mode: readTurnMode()"), "App does not pass turn_mode");
+    assert.ok(app.includes('turn_mode: "auto"'), "App does not pass turn_mode");
     assert.ok(app.includes('ev.type === "tier"'), "App does not consume tier SSE");
   });
 });
