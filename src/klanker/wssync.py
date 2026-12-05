@@ -117,6 +117,38 @@ def _norm_policy(ws) -> str:
                or "local").strip().lower()
 
 
+def _device_role(device_id: str) -> str:
+    """Paired-device role from this host's device registry; '' when the
+    device is unpaired/unknown (legacy tests, pre-role rows read as
+    ``host`` via the registry default)."""
+    try:
+        from agents_relay.devices import load_devices
+
+        meta = load_devices().get(device_id) or {}
+        return str(meta.get("role") or "")
+    except Exception:  # noqa: BLE001 - registry unreadable = unknown
+        return ""
+
+
+def _coowner_overlap(host, device_id: str, sender_role: str,
+                     owner: str, existing_members: set[str]) -> bool:
+    """True when a non-owner sender may still announce for an existing
+    ws because BOTH ends are the same operator's own paired ``host``
+    fleet AND the sender is ALREADY a member of ``ws.sync_hosts``.
+    Non-member host devices (even paired) can never self-add to an
+    unshared workspace via forged ws:announce (klanker w20b)."""
+    if sender_role != "host":
+        return False
+    if device_id not in existing_members:
+        return False
+    try:
+        if owner and owner == str(host.host_id() or ""):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return _device_role(owner) == "host"
+
+
 def _origin_host_id(ws) -> str:
     return str(getattr(ws, "origin_host_id", "") or "")
 
@@ -1640,6 +1672,17 @@ class SyncRuntime:
         from agents_workspace import Host
 
         host = Host.from_env()
+        sender_role = _device_role(device_id)
+        if sender_role == "ws_member":
+            # A guest allowlisted to workspace A must NEVER mint
+            # workspace X on the hub as owner, nor mutate ownership,
+            # sync_hosts, sync_policy, or label of an existing one
+            # (klanker w20b). ws_member devices are consumers, never
+            # desired-state sources.
+            log.warning(
+                "ws %s: announce from ws_member %s dropped — guests "
+                "never mint or mutate hub workspaces", ws_id, device_id)
+            return
         origin = str(payload.get("origin_host_id") or "").strip()
         exists = host.workspace_exists(ws_id)
         if exists:
@@ -1661,7 +1704,9 @@ class SyncRuntime:
                     "ws %s: announce on unowned ws from %s dropped — "
                     "set an owner or share it explicitly", ws_id, device_id)
                 return
-            if device_id != owner:
+            existing_members = set(getattr(ws, "sync_hosts", None) or ())
+            if device_id != owner and not _coowner_overlap(
+                    host, device_id, sender_role, owner, existing_members):
                 log.warning(
                     "ws %s: announce from non-owner %s dropped",
                     ws_id, device_id)
@@ -1742,6 +1787,7 @@ class SyncRuntime:
             return
         if str((getattr(ws, "execution", None) or {}).get("owner") or "") \
                 == device_id:
+            self._hub_owner_leave(hub, device_id, ws_id, ws)
             return
         members = set(getattr(ws, "sync_hosts", None) or ())
         members.discard(device_id)
@@ -1760,6 +1806,64 @@ class SyncRuntime:
         self._announce_sent.pop((device_id, ws_id), None)
         self._evict_hub_worker(ws_id, device_id)
         self._publish_revoke(hub, device_id, ws_id)
+        self._save_share_state()
+
+    def _hub_owner_leave(self, hub, device_id: str, ws_id: str,
+                         ws) -> None:
+        """Owner self-leave: the upstream ws:revoke is the ONLY way an
+        owner exits the share graph — the announce path always re-adds
+        owner+sender, so blocking it here used to make owner unshare
+        impossible (klanker w20b).
+
+        Succession: the share survives when another remaining member is
+        one of the operator's own paired ``host``/``client`` devices —
+        ownership transfers deterministically (sorted first) and every
+        remaining member is re-announced with the new ownership. Without
+        an eligible successor the share dissolves: every member is
+        revoked, the member set empties, but the departed owner stays
+        recorded so a later re-share by the same owner passes the
+        ownership check instead of dying on the unowned-ws hijack guard.
+        """
+        members = set(getattr(ws, "sync_hosts", None) or ())
+        members.discard(device_id)
+        successors = sorted(
+            d for d in members if _device_role(d) in ("host", "client"))
+        exec_prev = dict(getattr(ws, "execution", None) or {})
+        new_owner = successors[0] if successors else \
+            str(exec_prev.get("owner") or device_id)
+        keep = sorted(members) if successors else []
+        try:
+            from agents_workspace import Host
+
+            Host.from_env().update_workspace(
+                ws_id, sync_hosts=keep,
+                execution={**exec_prev, "owner": new_owner})
+        except (TypeError, ValueError) as exc:
+            log.warning("ws %s: owner-leave write failed: %s", ws_id, exc)
+            return
+        with self._lock:
+            entry = self._ws_lookup.get(ws_id)
+            if entry is not None:
+                entry["hosts"] = frozenset(keep)
+        self._announce_sent.pop((device_id, ws_id), None)
+        self._evict_hub_worker(ws_id, device_id)
+        self._publish_revoke(hub, device_id, ws_id)
+        if successors:
+            log.info("ws %s: owner %s left — ownership transferred to %s",
+                     ws_id, device_id, new_owner)
+            # force a fresh announce carrying the new owner: the
+            # (member-set, label) fingerprint alone would not resend.
+            for dev in sorted(members):
+                self._announce_sent.pop((dev, ws_id), None)
+                self._hub_announce_to(
+                    hub, dev, ws_id, {"hosts": frozenset(members)})
+        else:
+            log.info("ws %s: owner %s left without successor — "
+                     "share dissolved", ws_id, device_id)
+            for dev in sorted(members):
+                self._announce_sent.pop((dev, ws_id), None)
+                self._publish_revoke(hub, dev, ws_id)
+                self._evict_hub_worker(ws_id, dev)
         self._save_share_state()
 
     def _evict_hub_worker(self, ws_id: str, device_id: str) -> None:
