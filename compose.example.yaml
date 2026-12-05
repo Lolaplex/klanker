@@ -36,22 +36,28 @@ services:
       # image and pushes to the registry; the host pull-latest cron does
       # the recreate. Needs the docker API (proxy BUILD=1, or raw socket)
       # plus a git checkout of this repo mounted at /src.
-      # - DOCKER_HOST=tcp://docker-socket:2375
       # - GITHUB_TOKEN=<pat>                # self-deploy build arg
+      # Universal default sandboxing (issue #169): shared workspaces run
+      # guest turns in per-workspace containers out of the box. The hardened
+      # docker-socket-proxy sidecar (below) is the default docker API;
+      # personal local desktop workspaces stay isolation=local either way.
+      - DOCKER_HOST=tcp://docker-socket:2375
+      - AGENTS_WS_DEFAULT_SHARED_ISOLATION=container
+    depends_on:
+      - docker-socket
     volumes:
       - <host-data-dir>:/data
       # Self-deploy build context: a git checkout of this repo on the host.
       # - <host-klanker-src>:/src
       # Workspace isolation=container: turns run inside a per-workspace
-      # sibling container. Prefer the socket proxy (below) over mounting
-      # docker.sock directly — the raw socket equals host root. (The raw
-      # socket also works for self-deploy if you accept that.)
-      # - docker-socket:/var/run/docker.sock
+      # sibling container through the hardened docker-socket proxy sidecar
+      # (active default below). Mounting docker.sock directly equals host
+      # root — never do it. (The raw socket also works for self-deploy if
+      # you accept that.)
       # Raw-socket alternative needs the daemon's group for the klanker user:
       # group_add: ["<docker-sock gid>"]  # NAS: stat -c %g /var/run/docker.sock
-    # environment for isolation:
+    # Per-workspace override (rare — the default covers shared workspaces):
     #   - AGENTS_WS_ISOLATION=container
-    #   - DOCKER_HOST=tcp://docker-socket:2375   (when using the proxy)
     # When the data volume is a docker named volume, the daemon needs the
     # host-side path for ws mounts:
     #   - AGENTS_WS_HOST_DIR=/var/lib/docker/volumes/<volume>/_data/.agents
@@ -62,19 +68,41 @@ services:
       timeout: 5s
       retries: 3
 
-  # Allowlisted docker API for workspace containers. Blocks bind-mount and
-  # privileged escalation; klanker points DOCKER_HOST here.
-  # docker-socket:
-  #   image: tecnativa/docker-socket-proxy:latest
-  #   restart: unless-stopped
-  #   environment:
-  #     - CONTAINERS=1
-  #     - EXEC=1
-  #     - IMAGES=1
-  #     - POST=1
-  #     - BUILD=1            # self-deploy: docker build through the proxy
-  #   volumes:
-  #     - /var/run/docker.sock:/var/run/docker.sock:ro
-
-volumes:
+  # Allowlisted docker API for workspace containers — active default sidecar.
+  # Only the endpoints klanker's workspace sandbox needs are open
+  # (INFO/VERSION so `docker info` readiness probes work, CONTAINERS/EXEC/
+  # IMAGES/POST so per-workspace containers can spawn and exec). Everything
+  # that could escalate to host root — privileged containers, host config,
+  # bind-mount inspection, networks, volumes, swarm — stays blocked.
+  # Self-deploy (docker build through the proxy) is NOT default: opt in by
+  # flipping BUILD=1, or accept the raw-socket risk instead.
   docker-socket:
+    image: tecnativa/docker-socket-proxy:latest
+    restart: unless-stopped
+    environment:
+      - CONTAINERS=1
+      - EXEC=1
+      - IMAGES=1
+      - POST=1
+      - INFO=1
+      - VERSION=1
+      - NETWORKS=0
+      - VOLUMES=0
+      - PRIVILEGED=0
+      - HOST=0
+      - AUTH=0
+      - BUILD=0            # self-deploy opt-in only (see note above)
+      - COMMIT=0
+      - CONFIGS=0
+      - DISTRIBUTION=0
+      - GRPC=0
+      - NODES=0
+      - PLUGINS=0
+      - SECRETS=0
+      - SERVICES=0
+      - SESSION=0
+      - SWARM=0
+      - SYSTEM=0
+      - TASKS=0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
