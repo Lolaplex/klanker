@@ -1,0 +1,167 @@
+name: Desktop Release Build & Publish
+
+# Tags v*.*.* (or a manual dispatch) build the Tauri desktop app with the
+# bundled python-build-standalone runtime, sign updater artifacts with the
+# minisign key in TAURI_SIGNING_PRIVATE_KEY, and publish a GitHub release
+# with latest.json for the auto-updater.
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+concurrency:
+  group: release-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    name: Build & Release Klanker Desktop
+    runs-on: windows-latest
+    # Matrix-ready: macOS/Linux entries slot in as additional os rows with
+    # matching --target values once their signing/notarization secrets exist.
+    # strategy:
+    #   matrix:
+    #     include:
+    #       - os: windows-latest
+    #         target: x86_64-pc-windows-msvc
+    #       - os: macos-latest
+    #         target: aarch64-apple-darwin
+    #       - os: ubuntu-latest
+    #         target: x86_64-unknown-linux-gnu
+    timeout-minutes: 60
+
+    permissions:
+      contents: write
+
+    env:
+      TARGET_TRIPLE: x86_64-pc-windows-msvc
+
+    steps:
+      - name: Checkout klanker
+        uses: actions/checkout@v4
+        with:
+          path: klanker
+
+      - name: Checkout lockstep agents-* suite
+        env:
+          READ_REPO_TOKEN: ${{ secrets.READ_REPO_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p suite
+          for repo in agents-workspace agents-keys agents-store agents-memory \
+                      agents-traces agents-terminal agents-calendar agents-voice \
+                      agents-browser agents-sync agents-harness agents-relay; do
+            url="https://github.com/Lolaplex/${repo}.git"
+            if [ -n "${READ_REPO_TOKEN:-}" ]; then
+              url="https://x-access-token:${READ_REPO_TOKEN}@github.com/Lolaplex/${repo}.git"
+            fi
+            git clone --depth 1 --branch main "$url" "suite/${repo}" \
+              || git clone --depth 1 "$url" "suite/${repo}"
+          done
+          # klanker itself builds from this checkout, not a second clone.
+          ln -s "$GITHUB_WORKSPACE/klanker" suite/klanker 2>/dev/null \
+            || cp -r "$GITHUB_WORKSPACE/klanker" suite/klanker
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: klanker/apps/web/pnpm-lock.yaml
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'klanker/apps/desktop/src-tauri -> target'
+
+      - name: Install web & desktop dependencies
+        working-directory: klanker
+        run: |
+          pnpm --dir apps/web install --frozen-lockfile
+          pnpm --dir apps/desktop install --frozen-lockfile
+        env:
+          pnpm_config_manage_package_manager_versions: "false"
+
+      - name: Build web frontend
+        working-directory: klanker
+        run: pnpm --dir apps/web run build
+        env:
+          pnpm_config_manage_package_manager_versions: "false"
+
+      - name: Stage bundled python runtime + lockstep wheels
+        shell: bash
+        run: |
+          cd klanker
+          python -m pip install --upgrade pip build
+          python apps/desktop/scripts/bundle-runtime.py \
+            --target "${TARGET_TRIPLE}" \
+            --suite-root "$GITHUB_WORKSPACE/suite"
+
+      - name: Build and release Tauri application
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          projectPath: klanker/apps/desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Klanker ${{ github.ref_name }}'
+          releaseBody: 'See [CHANGELOG.md](https://github.com/Lolaplex/klanker/blob/main/CHANGELOG.md) for details.'
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: --config src-tauri/tauri.release.conf.json
+
+  notify-success:
+    name: Notify Release Published
+    needs: [build-release]
+    if: ${{ success() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Post release success to Discord
+        env:
+          WEBHOOK_URL: ${{ secrets.RELEASE_WEBHOOK_URL }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "::warning::RELEASE_WEBHOOK_URL unset; skip notification"
+            exit 0
+          fi
+          PAYLOAD=$(python3 -c "import json, os; repo=os.environ['GITHUB_REPOSITORY']; server=os.environ['GITHUB_SERVER_URL']; tag=os.environ['GITHUB_REF_NAME']; run_url=f'{server}/{repo}/actions/runs/{os.environ[\"GITHUB_RUN_ID\"]}'; repo_url=f'{server}/{repo}'; release_url=f'{server}/{repo}/releases/tag/{tag}'; print(json.dumps({'embeds':[{'title':f'🚀 Release {tag} Published! — {repo}','url':release_url,'description':f\"Tag \`{tag}\` published\\n[View run]({run_url}) · [Repository]({repo_url}) · [Release]({release_url})\",'color':3066993}]}))")
+          curl -fsS -X POST -H 'Content-Type: application/json' -d "$PAYLOAD" "$WEBHOOK_URL"
+
+  notify-failure:
+    name: Notify Publish Failure
+    needs: [build-release]
+    if: ${{ failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Post publish failure to CI webhook
+        env:
+          WEBHOOK_URL: ${{ secrets.CI_WEBHOOK_URL }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "::warning::CI_WEBHOOK_URL unset; skip notification"
+            exit 0
+          fi
+          PAYLOAD=$(python3 -c "import json, os; repo=os.environ['GITHUB_REPOSITORY']; server=os.environ['GITHUB_SERVER_URL']; tag=os.environ['GITHUB_REF_NAME']; run_url=f'{server}/{repo}/actions/runs/{os.environ[\"GITHUB_RUN_ID\"]}'; repo_url=f'{server}/{repo}'; print(json.dumps({'embeds':[{'title':f'🔴 Publish Failure: {repo}','url':run_url,'description':f\"Workflow **{os.environ['GITHUB_WORKFLOW']}** failed on tag \`{tag}\`\\n[View run]({run_url}) · [Repository]({repo_url})\",'color':15158332}]}))")
+          curl -fsS -X POST -H 'Content-Type: application/json' -d "$PAYLOAD" "$WEBHOOK_URL"

@@ -1,0 +1,10 @@
+cargo test (apps/desktop/src-tauri), 2026 wave-21b:
+test result: ok. 47 passed; 0 failed; 0 ignored — lib unittests
+including the 7 new python-resolution tiers/env tests:
+  serve::tests::python_resolution_env_override_is_tier1_and_not_bundled
+  serve::tests::python_resolution_blank_override_is_ignored
+  serve::tests::python_resolution_finds_bundled_runtime_under_resource_root
+  serve::tests::python_resolution_exe_relative_fallback_when_resource_dir_empty
+  serve::tests::python_resolution_skips_missing_runtime_and_orders_override_first
+  serve::tests::python_env_pairs_pin_nousersite_only_for_bundled
+  serve::tests::runtime_roots_cover_resource_dir_then_exe_fallback
