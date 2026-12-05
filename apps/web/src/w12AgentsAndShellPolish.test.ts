@@ -4,7 +4,7 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { readFileSync } from "node:fs";
-import { filterVisibleProviders, resolveTurnProvider } from "./services/providerCatalog.ts";
+import { filterProviderRegistry, filterVisibleProviders, resolveTurnProvider } from "./services/providerCatalog.ts";
 import { clearSWRCache } from "./services/swrCache.ts";
 import { ProvidersPanel } from "./components/ProvidersPanel.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
@@ -83,8 +83,10 @@ describe("W12D catalog hard filtering", () => {
   });
 
   it("allows echo only as the zero-real-provider fallback and never scripted.tool", () => {
-    const echoOnly = filterVisibleProviders([{ name: "echo", kind: "echo", source: "env" }], false).map((r) => r.name);
+    const echoOnlyRows = [{ name: "echo", kind: "echo", source: "env" }];
+    const echoOnly = filterVisibleProviders(echoOnlyRows, false).map((r) => r.name);
     assert.deepEqual(echoOnly, ["echo"]);
+    assert.deepEqual(filterVisibleProviders(echoOnlyRows, false, { envActive: true }), [], "provider env must suppress the Echo fallback even when the stub row is absent");
     const scriptedOnly = filterVisibleProviders([{ name: "scripted.tool", kind: "scripted.tool", source: "env" }], false);
     assert.deepEqual(scriptedOnly, []);
   });
@@ -119,6 +121,24 @@ describe("W12D catalog hard filtering", () => {
     ]);
     assert.deepEqual(configured.map((r) => r.name), ["openai.default", "openrouter"]);
     assert.equal(resolveTurnProvider({ providers: configured, instanceProvider: "" }).provider, "");
+  });
+
+  it("unconfigured first-class hosted rows neither select nor suppress Echo, but stay visible in settings", () => {
+    const rows: ProviderRow[] = [
+      { name: "echo", kind: "echo", source: "env" },
+      { name: "openrouter", kind: "openai_compat", source: "builtin", key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: false, auto_discover: true },
+    ];
+    assert.deepEqual(filterVisibleProviders(rows).map((r) => r.name), ["echo"]);
+    assert.deepEqual(filterProviderRegistry(rows).map((r) => r.name), ["openrouter"], "settings must stay registry-wide");
+  });
+
+  it("keyless LM Studio and Ollama stay picker-eligible without a key", () => {
+    const rows: ProviderRow[] = [
+      { name: "echo", kind: "echo", source: "env" },
+      { name: "lmstudio", kind: "openai_compat", source: "builtin", key_env: "LMSTUDIO_API_KEY", key_required: false, key_configured: false, auto_discover: true },
+      { name: "ollama", kind: "openai_compat", source: "builtin", key_env: "OLLAMA_API_KEY", key_required: false, key_configured: false, auto_discover: true },
+    ];
+    assert.deepEqual(filterVisibleProviders(rows).map((r) => r.name), ["lmstudio", "ollama"]);
   });
 });
 

@@ -23,6 +23,15 @@ export function isAcpProvider(provider: Pick<ProviderRow, "name" | "kind">): boo
   return (provider.kind || "").toLowerCase() === "acp-agent" || provider.name.toLowerCase().startsWith("acp.");
 }
 
+/** Picker readiness rule (W25b): ACP agents are always user-selectable.
+ *  LLM rows with a required key disappear only when a new-enough relay
+ *  explicitly reports `key_configured: false`; absent metadata on older
+ *  relays keeps the row visible. */
+export function pickerEligible(provider: ProviderRow): boolean {
+  if (isAcpProvider(provider)) return true;
+  return !(provider.key_env && provider.key_required !== false && provider.key_configured === false);
+}
+
 /** Split Klanker's own LLM harness providers from external ACP coding agents. */
 export function splitProviderRows(providers: ProviderRow[]): { llmProviders: ProviderRow[]; acpProviders: ProviderRow[] } {
   const llmProviders: ProviderRow[] = [];
@@ -35,13 +44,16 @@ export function splitProviderRows(providers: ProviderRow[]): { llmProviders: Pro
 }
 
 /** Expand provider rows into one pick row per model.
- *  A provider without a `models` list still yields one row — its manifest
- *  default model (`model: ""` selects it on the wire). */
+ *  A provider without a `models` list still yields one row on old relays —
+ *  its manifest default model (`model: ""` selects it on the wire). Once a
+ *  relay advertises `auto_discover`, model rows are exact: no discovered/
+ *  manual models and no explicit manifest default means zero rows. */
 export function expandRows(providers: ProviderRow[]): PickRow[] {
   const out: PickRow[] = [];
   for (const p of providers) {
     const models = (p.models ?? []).filter((m) => m && m.trim());
     if (models.length === 0) {
+      if (p.auto_discover !== undefined && !(p.model || "").trim()) continue;
       out.push({
         provider: p.name,
         model: "",
@@ -62,38 +74,68 @@ export function expandRows(providers: ProviderRow[]): PickRow[] {
         error: p.error,
       });
     }
+    const explicitDefault = (p.model || "").trim();
+    if (p.auto_discover !== undefined && explicitDefault && !models.includes(explicitDefault)) {
+      out.push({
+        provider: p.name,
+        model: explicitDefault,
+        label: explicitDefault,
+        group: p.name,
+        error: p.error,
+      });
+    }
   }
   return out;
 }
 
 /** Flat pick list: favorites first (in stored order), then every
  *  provider/model row. Duplicate favorites are dropped from the tail so a
- *  starred row appears exactly once. `filter` matches provider:model
- *  case-insensitively and hides nothing from favorites. */
+ *  starred row appears exactly once. While searching, matches are ranked
+ *  exact → prefix → substring against model/free-id text before provider
+ *  text; browsing keeps the manifest order unchanged. */
 export function pickerRows(
   providers: ProviderRow[],
   favorites: ModelPick[],
   filter = ""
 ): { favorites: PickRow[]; rows: PickRow[] } {
   const q = filter.trim().toLowerCase();
-  const match = (r: PickRow) => {
-    if (!q) return true;
+  const matchScore = (r: PickRow): number => {
+    if (!q) return 0;
+    const provider = r.provider.toLowerCase();
     const displayProvider = providerDisplayName(r.provider).toLowerCase();
+    const model = r.model.toLowerCase();
     const displayModel = modelDisplayName(r.displayModel || r.model, r.provider).primary.toLowerCase();
-    return (
-      r.provider.toLowerCase().includes(q) ||
-      r.model.toLowerCase().includes(q) ||
-      `${r.provider}:${r.model}`.includes(q) ||
-      r.label.toLowerCase().includes(q) ||
-      displayProvider.includes(q) ||
-      displayModel.includes(q)
-    );
+    const label = r.label.toLowerCase();
+    const freeId = `${r.provider}:${r.model}`.toLowerCase();
+    if (freeId === q) return 0;
+    if (model === q || displayModel === q || (!model && label === q)) return 1;
+    if (provider === q || displayProvider === q) return 2;
+    if (model.startsWith(q) || displayModel.startsWith(q)) return 3;
+    if (provider.startsWith(q) || displayProvider.startsWith(q)) return 4;
+    if (freeId.startsWith(q) || label.startsWith(q)) return 5;
+    if (model.includes(q) || displayModel.includes(q)) return 6;
+    if (provider.includes(q) || displayProvider.includes(q)) return 7;
+    if (freeId.includes(q) || label.includes(q)) return 8;
+    return Number.POSITIVE_INFINITY;
   };
+  const ranked = <T extends PickRow>(rows: T[]): T[] => {
+    if (!q) return rows;
+    return rows
+      .map((row, index) => ({ row, index, score: matchScore(row) }))
+      .filter((entry) => Number.isFinite(entry.score))
+      .sort((a, b) => a.score - b.score || a.index - b.index)
+      .map((entry) => entry.row);
+  };
+  const match = (r: PickRow) => Number.isFinite(matchScore(r));
   const favSet = new Set(favorites.map((f) => `${f.provider} ${f.model}`));
+  const ineligible = new Set(providers.filter((p) => !pickerEligible(p)).map((p) => p.name));
+  const eligibleProviders = providers.filter(pickerEligible);
+  const expanded = expandRows(eligibleProviders);
   const byPick = new Map<string, PickRow>();
-  for (const r of expandRows(providers)) byPick.set(`${r.provider} ${r.model}`, r);
+  for (const r of expanded) byPick.set(`${r.provider} ${r.model}`, r);
   const favoritesOut: PickRow[] = [];
   for (const f of favorites) {
+    if (ineligible.has(f.provider)) continue;
     const row = byPick.get(`${f.provider} ${f.model}`) ?? {
       provider: f.provider,
       model: f.model,
@@ -102,13 +144,13 @@ export function pickerRows(
     };
     if (match(row)) favoritesOut.push(row);
   }
-  const rows = expandRows(providers).filter(
+  const rows = expanded.filter(
     (r) => !favSet.has(`${r.provider} ${r.model}`) && match(r)
   );
-  return { favorites: favoritesOut, rows };
+  return { favorites: ranked(favoritesOut), rows: ranked(rows) };
 }
 
-/** Group flat rows by provider for the optional two-level view. */
+/** Group flat rows by provider for the browsing view. */
 export function groupRows(rows: PickRow[]): { provider: string; error?: string; rows: PickRow[] }[] {
   const groups = new Map<string, { provider: string; error?: string; rows: PickRow[] }>();
   for (const r of rows) {

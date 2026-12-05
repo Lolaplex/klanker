@@ -109,11 +109,11 @@ describe("W8 provider filtering", () => {
     assert.equal(readShowTestProviders(), false);
   });
 
-  it("uses one canonical filter in picker and providers panel", () => {
+  it("uses the picker eligibility filter in chat and the registry-wide filter in settings", () => {
     const app = readFileSync("src/App.tsx", "utf8");
     const panel = readFileSync("src/components/ProvidersPanel.tsx", "utf8");
     assert.ok(app.includes("filterVisibleProviders(r.rows"));
-    assert.ok(panel.includes("filterVisibleProviders(rows, false"));
+    assert.ok(panel.includes("filterProviderRegistry(rows"));
     assert.ok(!panel.includes('writeShowTestProviders(value)'), "fixture toggle write path remains");
   });
 });
@@ -128,9 +128,11 @@ describe("W8 curated provider and ACP catalog", () => {
     assert.equal(byId.get("gemini")?.url, "https://generativelanguage.googleapis.com/v1beta/openai");
     assert.equal(byId.get("gemini")?.keyEnv, "GEMINI_API_KEY");
     assert.equal(byId.get("lmstudio")?.url, "http://127.0.0.1:1234/v1");
-    assert.equal(byId.get("lmstudio")?.keyEnv, undefined);
+    assert.equal(byId.get("lmstudio")?.keyEnv, "LMSTUDIO_API_KEY");
+    assert.equal(byId.get("lmstudio")?.keyRequired, false);
     assert.equal(byId.get("ollama")?.url, "http://127.0.0.1:11434/v1");
-    assert.equal(byId.get("ollama")?.keyEnv, undefined);
+    assert.equal(byId.get("ollama")?.keyEnv, "OLLAMA_API_KEY");
+    assert.equal(byId.get("ollama")?.keyRequired, false);
   });
 
   it("curated setup writes manifest, secret, probes and refreshes in order in the panel", () => {
