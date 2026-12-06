@@ -340,6 +340,53 @@ export interface RelayEvent {
   payload: Record<string, unknown>;
 }
 
+export type NotificationType =
+  | "approval"
+  | "reminder"
+  | "routine"
+  | "alert"
+  | "failure"
+  | "webhook"
+  | "handoff"
+  | "bg_job"
+  | "system"
+  | "turn";
+
+export type NotificationChannel = "in_app" | "web_push" | "desktop" | "telegram" | "discord";
+
+export interface NotificationItem {
+  id: string;
+  ts: number;
+  created_at: string;
+  type: NotificationType;
+  severity: string;
+  title: string;
+  body: string;
+  url: string;
+  workspace: string;
+  persona?: string;
+  session?: string;
+  source?: string;
+  ref_id?: string;
+  read: boolean;
+  read_at?: string;
+  dismissed?: boolean;
+  resolved_at?: string;
+}
+
+export interface NotificationPrefs {
+  channels: Record<NotificationChannel, boolean>;
+  types: Record<string, Record<NotificationChannel, boolean>>;
+  targets: { telegram: string; discord: string };
+  quiet_hours: {
+    enabled: boolean;
+    start: string;
+    end: string;
+    timezone: string;
+    allow_urgent: boolean;
+  };
+}
+
 export interface PairCreateResult {
   mode: "web" | "remote";
   code: string;

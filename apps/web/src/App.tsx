@@ -6,12 +6,13 @@ import { InstanceSheet } from "./components/InstanceSheet";
 import { ConnectDeviceModal } from "./components/ConnectDeviceModal";
 import { JoinWorkspaceModal } from "./components/JoinWorkspaceModal";
 import { NewWorkspaceModal } from "./components/NewWorkspaceModal";
-import { SettingsPanel, type SettingsTab } from "./components/SettingsPanel";
+import type { SettingsTab } from "./components/SettingsPanel";
 import {
   DesktopSettings,
   KlankerInstance,
   ChatMessage,
   ModelPick,
+  NotificationItem,
   ProviderRow,
 } from "./types/klanker";
 import { api, caps, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
@@ -54,6 +55,8 @@ import { Kicker, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
 import { AuthGate } from "./components/AuthGate";
 const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").then((m) => ({ default: m.WorkbenchRail })));
+const NotificationCenter = lazy(() => import("./components/NotificationCenter").then((m) => ({ default: m.NotificationCenter })));
+const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 import type { WorkbenchDetail, WorkbenchTabId } from "./components/workbench/types";
 import { WorkspaceModal, type WorkspaceTab } from "./components/WorkspaceModal";
 import { PersonaEditorModal } from "./components/PersonaEditorModal";
@@ -64,6 +67,7 @@ import { useRelayEvents } from "./hooks/useRelayEvents";
 import { useSidebarTree } from "./hooks/useSidebarTree";
 import { useChatSync } from "./hooks/useChatSync";
 import { useApprovals } from "./hooks/useApprovals";
+import { useNotifications, type NotificationToast } from "./hooks/useNotifications";
 import { useRelayCompat } from "./hooks/useRelayCompat";
 import { HostPicker } from "./components/HostPicker";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
@@ -629,11 +633,58 @@ export function App() {
       ? hostLabelFor(wsHosts, chatProviderScope.deviceId)
       : null;
 
+  const pushNotificationToast = useCallback((toast: NotificationToast) => {
+    const severe = ["error", "critical", "urgent"].includes((toast.severity || "").toLowerCase()) || toast.notification.type === "failure";
+    pushToast(toast.body ? `${toast.title}\n${toast.body}` : toast.title, severe ? "error" : "info");
+  }, [pushToast]);
+
+  const notifications = useNotifications({
+    instance: activeInstance,
+    workspace: selWs || undefined,
+    enabled: herdStatus?.state === "running",
+    onToast: pushNotificationToast,
+  });
+
+  const openNotificationTarget = (item: NotificationItem) => {
+    let ws = item.workspace || selWsRef.current;
+    let persona = item.persona || "";
+    let session = item.session || "";
+    if (item.url) {
+      try {
+        const parsed = new URL(item.url, window.location.origin);
+        ws = parsed.searchParams.get("workspace") || parsed.searchParams.get("ws") || ws;
+        persona = parsed.searchParams.get("persona") || persona;
+        session = parsed.searchParams.get("session") || session;
+        const pathMatch = /\/workspaces\/([^/?#]+)\/sessions\/([^/?#]+)/.exec(parsed.pathname);
+        if (pathMatch) {
+          ws = decodeURIComponent(pathMatch[1]);
+          session = decodeURIComponent(pathMatch[2]);
+        }
+      } catch {}
+    }
+    if (!ws) return;
+    if (!persona) persona = ws === selWsRef.current ? selPersonaRef.current || "default" : "default";
+    if (session) {
+      selectChat(ws, persona, session, true);
+      focusSessionRow(ws, persona, session);
+    } else if (persona) {
+      selectPersona(ws, persona);
+    } else {
+      tree.expandWs(ws);
+      setSelWs(ws);
+    }
+    setNavOpen(false);
+  };
+
   useRelayEvents({
     activeInstance,
     status: herdStatus,
-    onHealth: setSseHealthy,
+    onHealth: (healthy) => {
+      setSseHealthy(healthy);
+      notifications.handleStreamHealth(healthy);
+    },
     onEvent: (ev) => {
+      notifications.handleRelayEvent(ev);
       if (ev.kind === "inbox.changed") {
         const ws = ev.workspace || selWs;
         tree.refreshInbox(ws || undefined);
@@ -2083,6 +2134,21 @@ export function App() {
           onToggleSidebar={() => toggleSidebar()}
           pendingApprovals={approvals.pendingCount}
           personaMark={headerMark}
+          notificationCenter={activeInstance ? (
+            <Suspense fallback={null}>
+            <NotificationCenter
+              items={notifications.items}
+              unreadCount={notifications.unreadCount}
+              loading={notifications.loading}
+              error={notifications.error}
+              onMarkRead={(id, read) => notifications.markRead(id, read)}
+              onDismiss={(id) => notifications.dismiss(id)}
+              onMarkAllRead={() => notifications.markAllRead()}
+              onOpenSettings={() => openSettings("notifications")}
+              onNavigate={openNotificationTarget}
+            />
+            </Suspense>
+          ) : undefined}
           exportMenu={{ disabled: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
           controls={activeInstance && wsHosts && hostPickerVisible(wsHosts) ? (
             <HostPicker
@@ -2310,6 +2376,7 @@ export function App() {
         />
       )}
       {settingsOpen && (
+        <Suspense fallback={null}>
         <SettingsPanel
           settings={settings}
           instance={activeInstance}
@@ -2341,6 +2408,7 @@ export function App() {
           onRestartStart={restartStartFlow}
           onProvidersChanged={refreshProviders}
         />
+        </Suspense>
       )}
       {wsModal && activeInstance && (
         <WorkspaceModal

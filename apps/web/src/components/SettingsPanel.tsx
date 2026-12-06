@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import { Check } from "lucide-react";
+
+const NotificationSettings = lazy(() => import("./NotificationSettings").then((m) => ({ default: m.NotificationSettings })));
 import { DesktopSettings, KlankerInstance } from "../types/klanker";
-import { getPushSubscription, pushUnavailableReason, subscribePush, unsubscribePush } from "../push";
 import { api, caps } from "../services/api";
 import { swrKey, useSWR, writeSWR } from "../services/swrCache";
 import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type QuickAskConfig } from "../services/desktopApi";
@@ -80,10 +81,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
   const [draft, setDraft] = useState<DesktopSettings>({ ...settings });
-  const [pushBusy, setPushBusy] = useState(false);
-  const [pushOn, setPushOn] = useState<boolean | null>(null);
-  const [pushNote, setPushNote] = useState<string | null>(null);
-  const [pushNoteError, setPushNoteError] = useState(false);
   const hostInfoKey = swrKey("local", "host-info");
   const hostInfoSwr = useSWR(hostInfoKey, () => api.fetchHostInfo(), { ttlMs: 30_000, persist: "session" });
   const [hostLabel, setHostLabel] = useState<string | null>(() => hostInfoSwr.data?.host_label || null);
@@ -105,7 +102,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [relayStopBusy, setRelayStopBusy] = useState(false);
   const [relayStopNote, setRelayStopNote] = useState<string | null>(null);
   const desktop = typeof window !== "undefined" && ("__TAURI__" in window || "__TAURI_INTERNALS__" in window);
-  const pushBlockedReason = pushUnavailableReason();
 
   // Desktop truth wins over the stored flag (user may have toggled the OS
   // setting outside the app). Hydrate once per open.
@@ -134,53 +130,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     setHostLabel((cur) => cur ?? (info.host_label || ""));
     setHostLabelDraft((cur) => cur || info.host_label || "");
   }, [hostInfoSwr.data]);
-
-  // Reflect the real browser subscription — the button is a state toggle,
-  // not a one-shot "enable" that looks identical before and after.
-  useEffect(() => {
-    if (!instance || pushUnavailableReason()) return;
-    void getPushSubscription()
-      .then((sub) => setPushOn(!!sub))
-      .catch(() => setPushOn(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const togglePush = async () => {
-    if (!instance) return;
-    if (pushBlockedReason) {
-      setPushNote(`Push off: ${pushBlockedReason}`);
-      setPushNoteError(true);
-      return;
-    }
-    setPushBusy(true);
-    setPushNote(null);
-    setPushNoteError(false);
-    try {
-      if (pushOn) {
-        const dropped = await unsubscribePush();
-        setPushOn(false);
-        setPushNote(
-          dropped
-            ? "Push off on this device — the relay drops the stored endpoint on the next send."
-            : "Push was already off."
-        );
-        return;
-      }
-      const r = await subscribePush(instance, workspace, persona);
-      if (r.ok) {
-        setPushOn(true);
-        setPushNote("Push enabled — reminders and approvals reach this device while the app is closed.");
-      } else {
-        setPushNote(`Push off: ${r.reason}`);
-        setPushNoteError(true);
-      }
-    } catch (e) {
-      setPushNote(`Push failed: ${e instanceof Error ? e.message : e}`);
-      setPushNoteError(true);
-    } finally {
-      setPushBusy(false);
-    }
-  };
 
   // Save is wired to exactly what this panel owns: host_label (PATCH
   // /v1/host) plus the desktop settings draft (autostart/hub_mode).
@@ -515,36 +464,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         )}
 
         {tab === "notifications" && (
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-3">
-            {instance && !pushBlockedReason ? (
-              <>
-                <button
-                  type="button"
-                  disabled={pushBusy || pushOn === null}
-                  onClick={() => void togglePush()}
-                  className={`inline-flex min-h-9 items-center px-3 py-1.5 border rounded-md text-[11px] transition-colors disabled:opacity-50 ${
-                    pushOn
-                      ? "bg-accent text-accent-ink border-accent hover:bg-accent-hover"
-                      : "bg-surface border-subtle text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary"
-                  }`}
-                >
-                  {pushBusy ? "…" : pushOn ? "Push on — disable" : "Enable push on this relay"}
-                </button>
-                {pushOn && !pushNote && (
-                  <p className="text-[10px] text-ink-dim">Push enabled — reminders and approvals reach this device while the app is closed.</p>
-                )}
-                {pushNote && (
-                  <p aria-live="polite" className={`rounded-md border px-2.5 py-2 text-[11px] ${pushNoteError ? "border-danger/50 text-danger" : "border-subtle text-ink-dim"}`}>
-                    {pushNote}
-                  </p>
-                )}
-              </>
-            ) : (
-              <p className="rounded-md border border-subtle px-2.5 py-2 text-[11px] text-ink-dim">
-                {instance ? pushBlockedReason : "no instance selected."}
-              </p>
-            )}
-          </div>
+          <Suspense fallback={null}>
+            <NotificationSettings instance={instance} workspace={workspace} persona={persona} />
+          </Suspense>
         )}
     </Dialog>
   );
