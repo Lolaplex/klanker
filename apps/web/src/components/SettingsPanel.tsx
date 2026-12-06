@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { DesktopSettings, KlankerInstance } from "../types/klanker";
-import { getPushSubscription, pushSupported, subscribePush, unsubscribePush } from "../push";
+import { getPushSubscription, pushUnavailableReason, subscribePush, unsubscribePush } from "../push";
 import { api, caps } from "../services/api";
 import { swrKey, useSWR, writeSWR } from "../services/swrCache";
 import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type QuickAskConfig } from "../services/desktopApi";
@@ -83,6 +83,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [pushBusy, setPushBusy] = useState(false);
   const [pushOn, setPushOn] = useState<boolean | null>(null);
   const [pushNote, setPushNote] = useState<string | null>(null);
+  const [pushNoteError, setPushNoteError] = useState(false);
   const hostInfoKey = swrKey("local", "host-info");
   const hostInfoSwr = useSWR(hostInfoKey, () => api.fetchHostInfo(), { ttlMs: 30_000, persist: "session" });
   const [hostLabel, setHostLabel] = useState<string | null>(() => hostInfoSwr.data?.host_label || null);
@@ -101,7 +102,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [quickAskError, setQuickAskError] = useState<string | null>(null);
   const [relayRestartBusy, setRelayRestartBusy] = useState(false);
   const [relayRestartNote, setRelayRestartNote] = useState<string | null>(null);
-  const desktop = typeof window !== "undefined" && "__TAURI__" in window;
+  const desktop = typeof window !== "undefined" && ("__TAURI__" in window || "__TAURI_INTERNALS__" in window);
+  const pushBlockedReason = pushUnavailableReason();
 
   // Desktop truth wins over the stored flag (user may have toggled the OS
   // setting outside the app). Hydrate once per open.
@@ -134,7 +136,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   // Reflect the real browser subscription — the button is a state toggle,
   // not a one-shot "enable" that looks identical before and after.
   useEffect(() => {
-    if (!instance || !pushSupported()) return;
+    if (!instance || pushUnavailableReason()) return;
     void getPushSubscription()
       .then((sub) => setPushOn(!!sub))
       .catch(() => setPushOn(false));
@@ -143,8 +145,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   const togglePush = async () => {
     if (!instance) return;
+    if (pushBlockedReason) {
+      setPushNote(`Push off: ${pushBlockedReason}`);
+      setPushNoteError(true);
+      return;
+    }
     setPushBusy(true);
     setPushNote(null);
+    setPushNoteError(false);
     try {
       if (pushOn) {
         const dropped = await unsubscribePush();
@@ -162,9 +170,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         setPushNote("Push enabled — reminders and approvals reach this device while the app is closed.");
       } else {
         setPushNote(`Push off: ${r.reason}`);
+        setPushNoteError(true);
       }
     } catch (e) {
       setPushNote(`Push failed: ${e instanceof Error ? e.message : e}`);
+      setPushNoteError(true);
     } finally {
       setPushBusy(false);
     }
@@ -480,7 +490,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
         {tab === "notifications" && (
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-3">
-            {instance && pushSupported() ? (
+            {instance && !pushBlockedReason ? (
               <>
                 <button
                   type="button"
@@ -497,11 +507,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 {pushOn && !pushNote && (
                   <p className="text-[10px] text-ink-dim">Push enabled — reminders and approvals reach this device while the app is closed.</p>
                 )}
-                {pushNote && <p className="text-[10px] text-ink-dim">{pushNote}</p>}
+                {pushNote && (
+                  <p aria-live="polite" className={`rounded-md border px-2.5 py-2 text-[11px] ${pushNoteError ? "border-danger/50 text-danger" : "border-subtle text-ink-dim"}`}>
+                    {pushNote}
+                  </p>
+                )}
               </>
             ) : (
-              <p className="text-[10px] text-ink-dim">
-                web push is not available in this browser/context.
+              <p className="rounded-md border border-subtle px-2.5 py-2 text-[11px] text-ink-dim">
+                {instance ? pushBlockedReason : "no instance selected."}
               </p>
             )}
           </div>

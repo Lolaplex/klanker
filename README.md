@@ -38,9 +38,26 @@ klanker serve
 # open it — that is the phone/desktop chat surface
 ```
 
-`klanker serve` auto-mints a `RELAY_WEB_TOKEN` unless `--no-auth` (or
-`RELAY_NO_AUTH=1`) is passed — `--no-auth` also disables the web surface.
-A workspace id selects the data boundary:
+`klanker serve` auto-mints a `RELAY_WEB_TOKEN` into the host secret vault
+unless `--no-auth` (or `RELAY_NO_AUTH=1`) is passed. `--no-auth` is the
+explicit unsafe API-only opt-out: no token is minted and the token-gated web
+UI is not served.
+
+### Environment contract
+
+Fresh installs need no LLM env vars. Configure OpenRouter, OpenAI, Gemini,
+LM Studio, Ollama, or a custom provider in **Settings → Providers**; provider
+secrets live in the host secret vault.
+
+| Install shape | Environment contract |
+| :--- | :--- |
+| **Fresh local desktop** | Zero env required. `RELAY_WEB_TOKEN` is auto-minted into the host vault and the local `?token=` URL is printed on interactive startup. `RELAY_HOST`/`RELAY_PORT` are optional bind overrides; `RELAY_NO_AUTH=1` is the explicit unsafe API-only opt-out; it does not serve the web UI. |
+| **Fresh Docker/VPS** | Set a stable `RELAY_WEB_TOKEN` in `.env`; non-TTY container startup output intentionally omits a minted token, so otherwise it must be recovered from the container host vault. `entrypoint.sh` defaults `AGENTS_HOST_DIR=/data/.agents`; image defaults are `RELAY_HOST=0.0.0.0` and `RELAY_PORT=8000`. The built web UI is bundled in the package and auto-discovered; `AGENTS_RELAY_WEB_DIR` is only a custom-build override. `RELAY_SECRET` is optional only when API Bearer callers need a distinct secret. |
+| **Optional integrations** | Telegram/Discord tokens and allowlists, `WEBHOOK_SECRET`, CalDAV, `GH_TOKEN`, approval mode/command, timezone, `KLANKER_KEYS_WRITE`, and workspace-container settings (`DOCKER_HOST`, `AGENTS_WS_DEFAULT_SHARED_ISOLATION`) enable specific features; none is required for first start. |
+| **Legacy/deprecated** | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, and `LOOP_PROVIDER` are process-level runner overrides, not the fresh-install contract. `GATEWAY_HOST`/`GATEWAY_PORT`/`GATEWAY_SECRET` are deprecated aliases of the `RELAY_*` names; `KLANKER_TELEGRAM_OPEN` is the deprecated open-bot escape hatch; `AGENTS_MCP_CONFIG` and `RELAY_STATIC_DIR` are deprecated aliases of `AGENTS_MCP_CONFIG_FILE` and `AGENTS_RELAY_WEB_DIR`. Leave all of these unset unless maintaining an old CLI runner. |
+
+`.env.example` is the canonical commented template; `compose.example.yaml`
+carries the VPS/Docker deployment shape. A workspace id selects the data boundary:
 
 ```bash
 klanker --workspace work       # REPL inside data workspace "work"

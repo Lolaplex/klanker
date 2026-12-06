@@ -785,6 +785,18 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
 
+        try:
+            from .migrate import migrate_legacy_provider_refs
+
+            provider_migration = migrate_legacy_provider_refs(host)
+            if provider_migration["total"] > 0:
+                log.info(
+                    "migrated legacy provider references: %s",
+                    provider_migration,
+                )
+        except Exception as exc:  # never block serve on a best-effort migration
+            log.warning("legacy provider reference migration failed: %s", exc)
+
         entry_ws = host.resolve_entry_workspace()
         entry_ws.ensure()
         # Bundled JSONs copy in microseconds; the expensive part (per-module
