@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import { Bot, ChevronDown, EyeOff, ExternalLink, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Bot, ChevronDown, Copy, Download, EyeOff, ExternalLink, LogIn, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import type { KlankerInstance, ProviderRow } from "../types/klanker";
-import { api } from "../services/api";
+import { api, type AgentAuthSession } from "../services/api";
 import { dialogs } from "../services/dialogs";
 import { fetchSWR, invalidateSWR, mutateSWR, peekSWR, swrKey, useSWR } from "../services/swrCache";
 import { providerCatalogKey, providerRowsKey } from "../services/sessionCache";
@@ -186,6 +186,32 @@ export function ProvidersPanel({
   const [presetModel, setPresetModel] = useState("");
   const [agentRows, setAgentRows] = useState<unknown[] | null>(null);
   const [agentBusy, setAgentBusy] = useState("");
+  const [installStates, setInstallStates] = useState<Record<string, { status: string; error?: string }>>({});
+  const [authOpen, setAuthOpen] = useState("");
+  const [authStates, setAuthStates] = useState<Record<string, {
+    starting?: boolean;
+    session?: AgentAuthSession;
+    error?: string;
+    keyBusy?: boolean;
+    keyError?: string;
+  }>>({});
+  const [authCodeInput, setAuthCodeInput] = useState("");
+  const [authKeyInput, setAuthKeyInput] = useState("");
+  const authTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const installTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const authOpenRef = useRef("");
+  useEffect(() => {
+    authOpenRef.current = authOpen;
+  }, [authOpen]);
+
+  useEffect(() => {
+    const auth = authTimers.current;
+    const install = installTimers.current;
+    return () => {
+      Object.values(auth).forEach(clearTimeout);
+      Object.values(install).forEach(clearTimeout);
+    };
+  }, []);
   const [customProviderOpen, setCustomProviderOpen] = useState(false);
   const [customAcpOpen, setCustomAcpOpen] = useState(false);
   const [editing, setEditing] = useState("");
@@ -596,6 +622,176 @@ export function ProvidersPanel({
     }
   };
 
+  const patchInstallState = (id: string, patch: { status: string; error?: string } | null) => {
+    setInstallStates((prev) => {
+      const next = { ...prev };
+      if (patch === null) delete next[id];
+      else next[id] = patch;
+      return next;
+    });
+  };
+
+  const pollInstall = (agentId: string) => {
+    const tick = async () => {
+      try {
+        const { job } = await api.getProviderAgentInstall(instance, agentId);
+        if (job.status === "running") {
+          installTimers.current[agentId] = setTimeout(() => void tick(), 2000);
+          return;
+        }
+        if (job.status === "done") {
+          patchInstallState(agentId, null);
+          invalidateProviders();
+          load();
+          onChanged?.();
+          return;
+        }
+        patchInstallState(agentId, { status: "error", error: job.error || "install failed" });
+      } catch (e) {
+        patchInstallState(agentId, { status: "error", error: e instanceof Error ? e.message : String(e) });
+      }
+    };
+    installTimers.current[agentId] = setTimeout(() => void tick(), 1500);
+  };
+
+  const installAgent = async (agent: CodingAgentEntry) => {
+    setNote(null);
+    patchInstallState(agent.id, { status: "running" });
+    try {
+      await api.installProviderAgent(instance, agent.id);
+      pollInstall(agent.id);
+    } catch (e) {
+      patchInstallState(agent.id, { status: "error", error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  const patchAuthState = (id: string, patch: Partial<{
+    starting: boolean;
+    session: AgentAuthSession;
+    error: string;
+    keyBusy: boolean;
+    keyError: string;
+  }> | null) => {
+    setAuthStates((prev) => {
+      const next = { ...prev };
+      if (patch === null) delete next[id];
+      else next[id] = { ...next[id], ...patch };
+      return next;
+    });
+  };
+
+  const clearAuthTimer = (id: string) => {
+    if (authTimers.current[id]) {
+      clearTimeout(authTimers.current[id]);
+      delete authTimers.current[id];
+    }
+  };
+
+  const finishAuthIfDone = (agentId: string, session: AgentAuthSession): boolean => {
+    if (session.status !== "done") return false;
+    clearAuthTimer(agentId);
+    setAuthOpen("");
+    patchAuthState(agentId, null);
+    setAuthCodeInput("");
+    setAuthKeyInput("");
+    invalidateProviders();
+    load();
+    onChanged?.();
+    return true;
+  };
+
+  const pollAuth = (agentId: string, sessionId: string) => {
+    clearAuthTimer(agentId);
+    const tick = async () => {
+      if (authOpenRef.current !== agentId) return;
+      try {
+        const { session } = await api.getProviderAgentAuthStatus(instance, agentId, sessionId);
+        patchAuthState(agentId, { session });
+        if (finishAuthIfDone(agentId, session)) return;
+        if (session.status === "error" || session.status === "cancelled") return;
+        authTimers.current[agentId] = setTimeout(() => void tick(), 2000);
+      } catch {
+        // transient poll failure — keep waiting while the panel is open
+        authTimers.current[agentId] = setTimeout(() => void tick(), 3000);
+      }
+    };
+    authTimers.current[agentId] = setTimeout(() => void tick(), 2000);
+  };
+
+  const openAgentAuth = async (agent: CodingAgentEntry) => {
+    setNote(null);
+    if (authOpen === agent.id) {
+      void closeAgentAuth(agent);
+      return;
+    }
+    setAuthOpen(agent.id);
+    setAuthCodeInput("");
+    setAuthKeyInput("");
+    if (agent.authKind === "api_key" || !agent.installed) return;
+    patchAuthState(agent.id, { starting: true, error: undefined });
+    try {
+      const { session } = await api.startProviderAgentAuth(instance, agent.id);
+      patchAuthState(agent.id, { starting: false, session });
+      if (finishAuthIfDone(agent.id, session)) return;
+      pollAuth(agent.id, session.session_id);
+    } catch (e) {
+      patchAuthState(agent.id, { starting: false, error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  const closeAgentAuth = async (agent: CodingAgentEntry) => {
+    const state = authStates[agent.id];
+    const session = state?.session;
+    clearAuthTimer(agent.id);
+    if (session && session.status !== "done" && session.status !== "error" && session.status !== "cancelled") {
+      try {
+        await api.cancelProviderAgentAuth(instance, agent.id, session.session_id);
+      } catch {}
+    }
+    setAuthOpen((cur) => (cur === agent.id ? "" : cur));
+    patchAuthState(agent.id, null);
+    setAuthCodeInput("");
+    setAuthKeyInput("");
+  };
+
+  const submitAgentAuthCode = async (agent: CodingAgentEntry) => {
+    const state = authStates[agent.id];
+    const session = state?.session;
+    const code = authCodeInput.trim();
+    if (!session || !code) return;
+    setNote(null);
+    try {
+      const out = await api.submitProviderAgentAuthCode(instance, agent.id, session.session_id, code);
+      patchAuthState(agent.id, { session: out.session });
+      setAuthCodeInput("");
+      if (finishAuthIfDone(agent.id, out.session)) return;
+      if (out.session.status !== "error" && out.session.status !== "cancelled") {
+        pollAuth(agent.id, session.session_id);
+      }
+    } catch (e) {
+      patchAuthState(agent.id, { error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  const saveAgentKey = async (agent: CodingAgentEntry) => {
+    const keyEnv = (agent.apiKeyEnv || "").trim();
+    const value = authKeyInput.trim();
+    if (!keyEnv || !value) return;
+    patchAuthState(agent.id, { keyBusy: true, keyError: undefined });
+    try {
+      await api.setProviderSecret(instance, keyEnv, value);
+      clearAuthTimer(agent.id);
+      setAuthOpen("");
+      patchAuthState(agent.id, null);
+      setAuthKeyInput("");
+      invalidateProviders();
+      load();
+      onChanged?.();
+    } catch (e) {
+      patchAuthState(agent.id, { keyBusy: false, keyError: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
   const visibleRows = filterProviderRegistry(rows, {
     envActive: instance.kind === "local" && localProviderEnvActive(),
   });
@@ -846,6 +1042,94 @@ export function ProvidersPanel({
     );
   };
 
+  const renderAgentAuthPanel = (agent: CodingAgentEntry) => {
+    const state = authStates[agent.id] || {};
+    const session = state.session;
+    const keyEnv = (agent.apiKeyEnv || "").trim();
+    const browserFlow = agent.authKind !== "api_key" && agent.installed;
+    return (
+      <div className="mt-2 space-y-2 rounded-lg border border-subtle bg-elevated p-2.5" data-testid={`inline-agent-auth-${agent.id}`}>
+        {browserFlow ? (
+          <div className="space-y-2">
+            {state.starting ? (
+              <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />starting sign-in…</div>
+            ) : null}
+            {session?.url ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <a href={session.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md border border-accent/60 px-2 py-1 text-[10px] text-accent hover:bg-hover">
+                                  Open login page <ExternalLink className="h-3 w-3" />
+                </a>
+                {session.user_code ? (
+                  <button
+                    type="button"
+                    onClick={() => void navigator.clipboard?.writeText(session.user_code || "").catch(() => {})}
+                    title="copy code"
+                    className="inline-flex items-center gap-1 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary hover:text-ink-primary"
+                  >
+                    {session.user_code}<Copy className="h-3 w-3" />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {session?.needs_code && session.status !== "done" ? (
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={authCodeInput}
+                  onChange={(e) => setAuthCodeInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void submitAgentAuthCode(agent);
+                    if (e.key === "Escape") void closeAgentAuth(agent);
+                  }}
+                  placeholder="Paste code from sign-in page"
+                  aria-label={`${agent.label} sign-in code`}
+                  autoFocus
+                  spellCheck={false}
+                  className={inputClass}
+                />
+                <button type="button" onClick={() => void submitAgentAuthCode(agent)} disabled={!authCodeInput.trim()} className="shrink-0 rounded-md bg-accent px-2.5 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">Submit</button>
+              </div>
+            ) : null}
+            {session && !session.needs_code && session.status === "awaiting_browser" ? (
+              <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />Waiting for browser sign-in…</div>
+            ) : null}
+            {session?.status === "verifying" ? (
+              <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />verifying…</div>
+            ) : null}
+            {state.error ? <div className="text-[10px] text-danger">{state.error}</div> : null}
+            {session?.status === "error" && session.error ? <div className="text-[10px] text-danger">{session.error}</div> : null}
+          </div>
+        ) : null}
+        {keyEnv ? (
+          <div className="space-y-1">
+            {browserFlow ? <div className="text-[9px] uppercase tracking-wider text-ink-dim">or</div> : null}
+            <div className="flex items-center gap-1.5">
+              <input
+                type="password"
+                value={authKeyInput}
+                onChange={(e) => setAuthKeyInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void saveAgentKey(agent);
+                  if (e.key === "Escape") void closeAgentAuth(agent);
+                }}
+                placeholder={`Or paste ${keyEnv}`}
+                aria-label={`${agent.label} API key`}
+                autoFocus={!browserFlow}
+                spellCheck={false}
+                className={inputClass}
+              />
+              <button type="button" onClick={() => void saveAgentKey(agent)} disabled={state.keyBusy || !authKeyInput.trim()} className="shrink-0 rounded-md border border-strong px-2.5 py-1.5 text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-40">{state.keyBusy ? "saving…" : "Save"}</button>
+            </div>
+            {state.keyError ? <div className="text-[10px] text-danger">{state.keyError}</div> : null}
+            <div className="text-[9px] text-ink-dim">stored in host vault</div>
+          </div>
+        ) : null}
+        <div>
+          <button type="button" onClick={() => void closeAgentAuth(agent)} className="rounded-md border border-subtle px-2 py-1 text-[10px] text-ink-secondary hover:text-ink-primary">Cancel</button>
+        </div>
+      </div>
+    );
+  };
+
   const renderCodingAgent = (agent: CodingAgentEntry) => {
     const row = agent.row;
     const configured = agent.configured && !!row;
@@ -854,6 +1138,12 @@ export function ProvidersPanel({
     const count = agentProbe?.models?.length ?? row?.models?.length;
     const countLabel = configured ? modelCountLabel(count) : "";
     const probeError = agentProbe && agentProbe.status !== "ok" ? probeText(agentProbe) : "";
+    const curated = !agent.custom;
+    const installState = installStates[agent.id];
+    const installing = installState?.status === "running";
+    const canInstall = curated && !agent.installed && agent.canInstall !== false && !agent.detectionUnavailable;
+    const installBlocked = curated && !agent.installed && !!agent.installBlockedReason;
+    const canAuth = curated && agent.installed && !!(agent.authKind || agent.apiKeyEnv);
     return (
       <article key={providerName} className="rounded-xl border border-strong bg-surface p-3" data-coding-agent={agent.id} {...(configured ? { "data-provider": providerName } : {})}>
         <div className="flex items-start justify-between gap-3">
@@ -863,11 +1153,15 @@ export function ProvidersPanel({
               <span className="truncate text-[12px] text-ink-primary">{agent.label}</span>
               {agent.installed ? <span className="rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success" title={agent.path || "installed"}>INSTALLED</span> : <span className="rounded-md border border-strong px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">NOT INSTALLED</span>}
               {configured ? <span className="rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">ENABLED</span> : null}
+              {agent.installed && agent.authenticated === true ? <span className="rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">SIGNED IN</span> : null}
+              {agent.installed && agent.authenticated === false ? <span className="rounded-md border border-warn/50 px-1.5 py-0.5 text-[9px] uppercase text-warn">SIGN IN NEEDED</span> : null}
               {countLabel ? <span className="rounded-md border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{countLabel}</span> : null}
               {agent.custom ? <span className="rounded-md border border-subtle px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">custom</span> : null}
             </div>
             <div className="mt-1 truncate font-mono text-[10px] text-ink-dim" title={agent.command}>{agent.command || "no spawn command configured"}</div>
             <div className="mt-1 text-[10px] text-ink-dim">{agent.detectionUnavailable ? "Restart local relay to refresh CLI detection" : agent.hint}</div>
+            {installBlocked ? <div className="mt-1 text-[10px] text-ink-dim">{agent.installBlockedReason}</div> : null}
+            {installState?.status === "error" ? <div className="mt-1 text-[10px] text-danger">Install failed: {installState.error}</div> : null}
             {agent.error ? <div className="mt-1 text-[10px] text-danger">{agent.error}</div> : null}
             {agentProbe && agentProbe.status !== "ok" ? <div className="mt-1 text-[10px] text-danger">probe: {probeText(agentProbe)}</div> : null}
             {!agent.error && !probeError && agentProbe?.detail ? <div className="mt-1 text-[10px] text-ink-secondary">{agentProbe.detail}</div> : null}
@@ -875,16 +1169,39 @@ export function ProvidersPanel({
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
             {configured && row ? (
               <>
+                {canInstall ? (
+                  <button type="button" onClick={() => void installAgent(agent)} disabled={installing} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-accent px-3 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">
+                    {installing ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}{installing ? "Installing…" : "Install"}
+                  </button>
+                ) : null}
                 <button type="button" onClick={() => void probe(providerName)} disabled={probeBusy === providerName} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-40">{probeBusy === providerName ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}Probe</button>
+                {canAuth ? (
+                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
+                ) : null}
                 <button type="button" onClick={() => edit(row)} aria-expanded={editing === providerName} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />Edit</button>
                 <button type="button" onClick={() => void disableAgent(row)} disabled={agentBusy === providerName} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-danger disabled:opacity-40"><Trash2 className="h-3 w-3" />{agentBusy === providerName ? "disabling…" : "Disable"}</button>
               </>
+            ) : canInstall ? (
+              <>
+                <button type="button" onClick={() => void installAgent(agent)} disabled={installing} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-accent px-3 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">
+                  {installing ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}{installing ? "Installing…" : "Install"}
+                </button>
+                {canAuth ? (
+                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
+                ) : null}
+              </>
             ) : (
-              <button type="button" onClick={() => void enableAgent(agent.id, agent.command)} disabled={agentBusy === agent.id || !agent.command.trim()} className="shrink-0 rounded-md bg-accent px-3 py-2 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{agentBusy === agent.id ? "enabling…" : "Enable"}</button>
+              <>
+                <button type="button" onClick={() => void enableAgent(agent.id, agent.command)} disabled={agentBusy === agent.id || !agent.command.trim() || installBlocked} className="shrink-0 rounded-md bg-accent px-3 py-2 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{agentBusy === agent.id ? "enabling…" : "Enable"}</button>
+                {canAuth ? (
+                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
+                ) : null}
+              </>
             )}
           </div>
         </div>
         {configured && row && editing === row.name ? renderInlineEditor(row, agent.label) : null}
+        {authOpen === agent.id ? renderAgentAuthPanel(agent) : null}
       </article>
     );
   };

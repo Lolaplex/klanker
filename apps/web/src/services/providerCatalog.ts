@@ -24,6 +24,11 @@ export type AcpAgentInfo = AcpAgentPreset & {
   path?: string;
   error?: string;
   detectionUnavailable?: boolean;
+  authenticated?: boolean | null;
+  authKind?: string;
+  apiKeyEnv?: string;
+  canInstall?: boolean;
+  installBlockedReason?: string;
 };
 
 export const CURATED_PROVIDER_PRESETS: ProviderPreset[] = [
@@ -79,13 +84,13 @@ export const ACP_AGENT_PRESETS: AcpAgentPreset[] = [
   {
     id: "claude",
     label: "Claude Code",
-    command: "npx -y @agentclientprotocol/claude-agent-acp",
+    command: "claude-agent-acp",
     hint: "Claude Code through the ACP adapter",
   },
   {
     id: "codex",
     label: "Codex CLI",
-    command: "npx -y @agentclientprotocol/codex-acp",
+    command: "codex-acp",
     hint: "Codex through the ACP adapter",
   },
 ];
@@ -319,6 +324,11 @@ export function normalizeAcpAgentRows(raw: unknown): Partial<AcpAgentInfo>[] {
       installed: truthy(rec.installed) || truthy(rec.available) || !!scalar(rec.path),
       path: scalar(rec.path) || scalar(rec.resolved_path) || scalar(rec.executable),
       error: scalar(rec.error),
+      authenticated: rec.authenticated === true ? true : rec.authenticated === false ? false : null,
+      authKind: scalar(rec.auth_kind),
+      apiKeyEnv: scalar(rec.api_key_env),
+      canInstall: rec.can_install === undefined ? undefined : truthy(rec.can_install),
+      installBlockedReason: scalar(rec.install_blocked_reason),
     }];
   });
 }
@@ -336,6 +346,11 @@ export function mergeAcpAgentCatalog(rows: unknown, endpointAvailable: boolean):
       path: live.path,
       error: live.error,
       detectionUnavailable: !endpointAvailable,
+      authenticated: live.authenticated ?? null,
+      authKind: live.authKind,
+      apiKeyEnv: live.apiKeyEnv,
+      canInstall: live.canInstall,
+      installBlockedReason: live.installBlockedReason,
     };
   });
 }

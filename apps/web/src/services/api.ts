@@ -1534,6 +1534,54 @@ export const api = {
     }
   },
 
+  /** POST /v1/providers/agents/<id>/install — starts the allowlisted installer
+   *  job for a curated ACP agent (operator-only on the relay). */
+  async installProviderAgent(inst: KlankerInstance, agentId: string): Promise<{ job: AgentInstallJob }> {
+    return req<{ job: AgentInstallJob }>(inst, `/v1/providers/agents/${encodeURIComponent(agentId)}/install`, {
+      method: "POST",
+      headers: headers(inst, true),
+      body: "{}",
+    });
+  },
+
+  async getProviderAgentInstall(inst: KlankerInstance, agentId: string, jobId?: string): Promise<{ job: AgentInstallJob }> {
+    const qs = jobId ? `?job_id=${encodeURIComponent(jobId)}` : "";
+    return req<{ job: AgentInstallJob }>(inst, `/v1/providers/agents/${encodeURIComponent(agentId)}/install${qs}`, {
+      headers: headers(inst),
+    });
+  },
+
+  async startProviderAgentAuth(inst: KlankerInstance, agentId: string): Promise<{ session: AgentAuthSession }> {
+    return req<{ session: AgentAuthSession }>(inst, `/v1/providers/agents/${encodeURIComponent(agentId)}/auth/start`, {
+      method: "POST",
+      headers: headers(inst, true),
+      body: "{}",
+    });
+  },
+
+  async getProviderAgentAuthStatus(inst: KlankerInstance, agentId: string, sessionId: string): Promise<{ session: AgentAuthSession }> {
+    const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
+    return req<{ session: AgentAuthSession }>(inst, `/v1/providers/agents/${encodeURIComponent(agentId)}/auth/status${qs}`, {
+      headers: headers(inst),
+    });
+  },
+
+  async submitProviderAgentAuthCode(inst: KlankerInstance, agentId: string, sessionId: string, code: string): Promise<{ session: AgentAuthSession }> {
+    return req<{ session: AgentAuthSession }>(inst, `/v1/providers/agents/${encodeURIComponent(agentId)}/auth/submit`, {
+      method: "POST",
+      headers: headers(inst, true),
+      body: JSON.stringify({ session_id: sessionId, code }),
+    });
+  },
+
+  async cancelProviderAgentAuth(inst: KlankerInstance, agentId: string, sessionId: string): Promise<{ ok: boolean }> {
+    return req<{ ok: boolean }>(inst, `/v1/providers/agents/${encodeURIComponent(agentId)}/auth/cancel`, {
+      method: "POST",
+      headers: headers(inst, true),
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+  },
+
   /** Host-side {provider,model} stars (agents-relay#39). Older relays 404 —
    *  localStorage keeps the stars per instance in that case. */
   async listFavorites(inst: KlankerInstance): Promise<ModelPick[]> {
@@ -2413,6 +2461,27 @@ export async function apiJson<T = unknown>(inst: KlankerInstance, path: string, 
 
 export async function apiFetch(inst: KlankerInstance, path: string, init: RequestInit = {}): Promise<Response> {
   return authedFetch(inst, base(inst) + path, init);
+}
+
+export interface AgentInstallJob {
+  id: string;
+  agent: string;
+  status: "running" | "done" | "error";
+  error?: string;
+  verified?: boolean;
+  resolved_path?: string;
+  output_tail?: string;
+}
+
+export interface AgentAuthSession {
+  session_id: string;
+  agent: string;
+  status: "starting" | "awaiting_code" | "awaiting_browser" | "verifying" | "done" | "error" | "cancelled";
+  url?: string;
+  user_code?: string;
+  needs_code?: boolean;
+  error?: string;
+  authenticated?: boolean;
 }
 
 export interface ServeStatus {
