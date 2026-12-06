@@ -4,6 +4,24 @@ Operational procedures for klanker hosts. Paths are generic: `<host>`
 is the host root (`AGENTS_HOST_DIR`, default `~/.agents`), `<ws>` is
 `<host>/workspaces/<id>`.
 
+## Environment contract
+
+Fresh installs need no LLM env vars. OpenRouter, OpenAI, Gemini, LM Studio,
+Ollama, and custom providers are configured in **Settings → Providers**;
+manifests live under `<host>/providers/` and provider secrets live in the
+host secret vault.
+
+| Install shape | Environment contract |
+| :--- | :--- |
+| **Fresh local desktop** | Zero env required. When `RELAY_WEB_TOKEN` is unset, serve mints it into the host vault and prints the local `?token=` URL on interactive startup. `RELAY_HOST`/`RELAY_PORT` only override the bind. `RELAY_NO_AUTH=1` / `klanker serve --no-auth` is the explicit unsafe API-only opt-out; no token is minted and the token-gated web UI is not served. |
+| **Fresh Docker/VPS** | Prefer an explicit stable `RELAY_WEB_TOKEN` in `.env`; auto-minting still works, but non-TTY container startup output intentionally omits the minted value, so otherwise it must be recovered from the container host vault. `entrypoint.sh` defaults `AGENTS_HOST_DIR=/data/.agents`; image defaults are `RELAY_HOST=0.0.0.0` and `RELAY_PORT=8000`. The Dockerfile copies the built UI into the packaged `src/klanker/_web`; serve auto-discovers it, so `AGENTS_RELAY_WEB_DIR` is only for a custom build. Set `RELAY_SECRET` only when Bearer API clients need a secret distinct from the web token. |
+| **Optional integrations** | Telegram (`TELEGRAM_*`), Discord (`DISCORD_*`), inbound webhooks (`WEBHOOK_SECRET`), CalDAV (`CALDAV_*`), GitHub access (`GH_TOKEN`), approvals (`AGENTS_APPROVAL_*`), timezone (`TZ` / `AGENTS_TIMEZONE`), and `KLANKER_KEYS_WRITE` are feature opt-ins. Workspace containers need `DOCKER_HOST` plus `AGENTS_WS_DEFAULT_SHARED_ISOLATION=container`. |
+| **Legacy/deprecated** | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, and `LOOP_PROVIDER` override the runner process for legacy OpenAI-compatible CLI use; fresh desktop/web users leave them unset. `GATEWAY_HOST`, `GATEWAY_PORT`, and `GATEWAY_SECRET` are deprecated aliases of `RELAY_HOST`, `RELAY_PORT`, and `RELAY_SECRET`/`RELAY_WEB_TOKEN`. `KLANKER_TELEGRAM_OPEN` is deprecated in favor of `AGENTS_RELAY_ALLOW_ANYONE=1`; `AGENTS_MCP_CONFIG` and `RELAY_STATIC_DIR` are deprecated aliases of `AGENTS_MCP_CONFIG_FILE` and `AGENTS_RELAY_WEB_DIR`. |
+
+The complete commented contract is `.env.example`; deployment-specific keys
+and the hardened Docker socket sidecar are documented inline in
+`compose.example.yaml`.
+
 ## Migrate `~/.agents` → Host/Workspace layout
 
 Legacy installs keep every domain flat under `~/.agents`. The current

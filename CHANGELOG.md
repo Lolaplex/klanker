@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Legacy provider migration (klanker#233): `klanker serve` now rewrites `openrouter.local` references to `openrouter` across workspace configs, personas, relay sessions, and favorites, deduplicating favorite collisions while respecting an explicit `<host>/providers/openrouter.local.json` manifest.
+
+### Changed
+- Fresh-install environment documentation (klanker#232): `.env.example`, `compose.example.yaml`, README, and the runbook now separate zero-env local startup, Docker/VPS settings, optional integrations, and legacy CLI overrides; the bundled web UI and relay token behavior are documented against the actual serve contract.
+
+### Fixed
+- Notifications settings push enablement (klanker#220): every permission, service-worker, push-manager, and relay step is timeout-bounded, Tauri desktop returns an explicit native-notification reason, and failures surface in settings instead of leaving the button stuck on `"..."`.
+
 ### Changed
 - Dev install is one command: `python scripts/dev-suite.py` installs every `agents-*` dependency from source (sibling checkout or `SUITE_REF`, default `dev`), then installs klanker editable. The lockstep floors are not on PyPI yet, so that order is what a clean venv can resolve. `agents-workspace`, `agents-harness`, `agents-relay`, `agents-sync`, `agents-traces`, and `agents-calendar` are pinned `>=0.2.0,<1`, matching the rest of the suite.
 - `klanker.__version__` is the installed distribution version, taken from package metadata. That metadata is `[project].version` on a release build (`0.3.0`) and the same base plus a PEP 440 local segment on every other build (`0.3.0+g<sha>`, or `0.3.0+dev` when git is unavailable). The local version sorts above the base, so a dev install is never offered a PyPI release at or below that base, and a newer release is reported as information with the dev install left in place. The health endpoint and the update check both read this version.

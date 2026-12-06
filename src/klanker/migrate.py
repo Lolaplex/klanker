@@ -40,8 +40,10 @@ import math
 import os
 import re
 import shutil
+import tempfile
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from agents_store.db import connect
 from agents_store.hlc import MAX_DRIFT_MS
@@ -51,6 +53,9 @@ from .msgsync import (
     _load_cursors, _node_part, _save_cursors, actor, local_node_id, next_seq,
 )
 from .store_domains import MIGRATE_ATTRS, ensure_domains
+
+if TYPE_CHECKING:
+    from agents_workspace import Host
 
 log = logging.getLogger(__name__)
 
@@ -1024,6 +1029,180 @@ def render_memory_projection(conn, ws_dir: Path) -> dict:
                 p.unlink()
                 stats["removed"] += 1
     return stats
+
+
+LEGACY_PROVIDER_RENAMES = {"openrouter.local": "openrouter"}
+
+
+def _write_json_atomic(path: Path, data) -> None:
+    """Replace ``path`` with valid JSON through a same-directory temp file."""
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", dir=str(path.parent), text=True)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+        try:
+            shutil.copymode(path, tmp)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _rewrite_json_file(path: Path, mutate) -> bool:
+    """Run ``mutate`` over one JSON file and atomically write real changes."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return False
+    try:
+        changed = bool(mutate(data))
+    except Exception as exc:  # noqa: BLE001 - one bad file must not stop others
+        log.warning("provider migration: skipped %s: %s", path, exc)
+        return False
+    if not changed:
+        return False
+    try:
+        _write_json_atomic(path, data)
+    except OSError as exc:
+        log.warning("provider migration: failed to write %s: %s", path, exc)
+        return False
+    return True
+
+
+def _rename_provider_value(value, renames: dict[str, str]) -> str:
+    return renames.get(value, value) if isinstance(value, str) else value
+
+
+def _migrate_workspace_config_refs(path: Path, renames: dict[str, str]) -> bool:
+    def mutate(doc) -> bool:
+        if not isinstance(doc, dict):
+            return False
+        changed = False
+        provider = doc.get("provider")
+        renamed = _rename_provider_value(provider, renames)
+        if renamed != provider:
+            doc["provider"] = renamed
+            changed = True
+        model = doc.get("model")
+        if isinstance(model, dict):
+            provider = model.get("provider")
+            renamed = _rename_provider_value(provider, renames)
+            if renamed != provider:
+                model["provider"] = renamed
+                changed = True
+        return changed
+
+    return _rewrite_json_file(path, mutate)
+
+
+def _migrate_persona_refs(path: Path, renames: dict[str, str]) -> bool:
+    def mutate(doc) -> bool:
+        if not isinstance(doc, dict):
+            return False
+        provider = doc.get("provider")
+        renamed = _rename_provider_value(provider, renames)
+        if renamed == provider:
+            return False
+        doc["provider"] = renamed
+        return True
+
+    return _rewrite_json_file(path, mutate)
+
+
+def _migrate_session_refs(path: Path, renames: dict[str, str]) -> bool:
+    def mutate(doc) -> bool:
+        if not isinstance(doc, dict):
+            return False
+        changed = False
+        for row in doc.values():
+            if not isinstance(row, dict):
+                continue
+            provider = row.get("provider")
+            renamed = _rename_provider_value(provider, renames)
+            if renamed != provider:
+                row["provider"] = renamed
+                changed = True
+        return changed
+
+    return _rewrite_json_file(path, mutate)
+
+
+def _migrate_favorite_refs(path: Path, renames: dict[str, str]) -> bool:
+    def mutate(doc) -> bool:
+        rows = doc.get("favorites") if isinstance(doc, dict) else doc
+        if not isinstance(rows, list):
+            return False
+        changed = False
+        seen: set[tuple[str, str]] = set()
+        out = []
+        for row in rows:
+            if isinstance(row, dict):
+                provider = row.get("provider")
+                renamed = _rename_provider_value(provider, renames)
+                if renamed != provider:
+                    row["provider"] = renamed
+                    changed = True
+                provider = row.get("provider")
+                model = row.get("model")
+                if isinstance(provider, str) and isinstance(model, str):
+                    key = (provider, model)
+                    if key in seen:
+                        changed = True
+                        continue
+                    seen.add(key)
+            out.append(row)
+        if len(out) != len(rows):
+            rows[:] = out
+        return changed
+
+    return _rewrite_json_file(path, mutate)
+
+
+def migrate_legacy_provider_refs(host: Host | None = None) -> dict[str, int]:
+    """Rename legacy provider ids in file-backed picks, atomically and once.
+
+    A custom manifest at ``<host>/providers/<old-id>.json`` is explicit user
+    configuration and disables that rename for the whole migration run.
+    Missing or malformed JSON files are ignored without affecting other files.
+    Counts are rewritten files per domain.
+    """
+    if host is None:
+        from agents_workspace import Host as HostCls
+
+        host = HostCls.from_env()
+    renames = {
+        old: new for old, new in LEGACY_PROVIDER_RENAMES.items()
+        if not (host.providers / f"{old}.json").is_file()
+    }
+    summary = {"workspaces": 0, "personas": 0, "sessions": 0,
+               "favorites": 0, "total": 0}
+    if not renames:
+        return summary
+
+    for path in sorted(host.workspaces_dir.glob("*/config.json")):
+        if _migrate_workspace_config_refs(path, renames):
+            summary["workspaces"] += 1
+    for path in sorted(host.workspaces_dir.glob("*/personas/*/persona.json")):
+        if _migrate_persona_refs(path, renames):
+            summary["personas"] += 1
+    if _migrate_session_refs(host.clients / "sessions.json", renames):
+        summary["sessions"] += 1
+    if _migrate_favorite_refs(host.clients / "favorites.json", renames):
+        summary["favorites"] += 1
+    summary["total"] = (summary["workspaces"] + summary["personas"]
+                        + summary["sessions"] + summary["favorites"])
+    return summary
 
 
 def migrate_to_store(ws_dir: str | Path, *, archive: bool = False,

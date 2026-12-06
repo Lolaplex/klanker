@@ -17,16 +17,23 @@ services:
       - .env
     environment:
       - TZ=<timezone>          # e.g. Europe/Berlin
-      # Host layout only. No AGENTS_*_DIR overrides: every workspace owns
-      # its memory/traces/schedules under <host>/workspaces/<id>/.
+      # Host root. entrypoint.sh already exports this default when unset;
+      # pinned here for readability. No other AGENTS_*_DIR overrides: every
+      # workspace owns memory/traces/schedules under <host>/workspaces/<id>/.
       - AGENTS_HOST_DIR=/data/.agents
       # Optional: fold a legacy host-level layout into a workspace on boot.
       # - AGENTS_AUTO_MIGRATE=1
       # Dashboard (static, served by the relay — no node at runtime):
       # RELAY_WEB_TOKEN enables the web surface (static files + cookie login).
-      # The image ships the built dashboard at /app/web/dist; unset to run API-only.
+      # `klanker serve` auto-mints and vaults a token when this is unset. For
+      # a remote headless container set a stable token here: non-TTY startup
+      # output intentionally omits the minted token, so otherwise it must be
+      # recovered from the container's host vault. The image ships the
+      # built dashboard inside the klanker package (src/klanker/_web at build
+      # time) and serve auto-discovers it; leave AGENTS_RELAY_WEB_DIR unset
+      # unless you intentionally mount a custom web build.
       - RELAY_WEB_TOKEN=<web-login-token>
-      - AGENTS_RELAY_WEB_DIR=/app/web/dist
+      # - AGENTS_RELAY_WEB_DIR=/opt/custom-web/dist
       # RELAY_SECRET is the bearer for non-cookie API clients.
       # - RELAY_SECRET=<api-secret>
       # GitHub access for coding jobs/turns: fine-grained PAT, forwarded into
