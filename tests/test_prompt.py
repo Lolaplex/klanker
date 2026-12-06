@@ -59,3 +59,12 @@ def test_prompt_populated_memory_makes_search_conditional(monkeypatch, tmp_path)
     assert "User memory state: POPULATED" in text
     assert "Only call mcp.memory.search" in text
     assert "EMPTY (no facts stored yet)" not in text
+
+
+def test_prompt_capability_fallback_contract_is_generic():
+    text = build_system_prompt(_caps())
+    assert "Capability usage contract" in text
+    assert "host-trusted capability instructions" in text
+    assert "path block, not task failure" in text
+    assert "Never answer only with the block" in text
+    assert "browser domain's search verb" in text
