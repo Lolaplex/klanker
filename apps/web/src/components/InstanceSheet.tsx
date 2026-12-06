@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Trash2, FolderOpen, LogIn, LogOut, X } from "lucide-react";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 import { SecretField } from "./SecretField";
-import { api } from "../services/api";
+import { api, rememberSecret, secretAccount } from "../services/api";
 import { dialogs } from "../services/dialogs";
 import { inputClass } from "./ui/inputClass";
 
@@ -28,12 +28,22 @@ export const InstanceSheet: React.FC<InstanceSheetProps> = ({
   const [loginNote, setLoginNote] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
   const [authed, setAuthed] = useState<boolean | null>(null);
+  const [adoptToken, setAdoptToken] = useState("");
+  const [adoptBusy, setAdoptBusy] = useState(false);
+  const [adoptNote, setAdoptNote] = useState<string | null>(null);
+  const [adoptNoteError, setAdoptNoteError] = useState(false);
+  const [replaceConfirm, setReplaceConfirm] = useState(false);
+  const [replaceBusy, setReplaceBusy] = useState(false);
 
   useEffect(() => {
     setFormData(instance);
     draftRef.current = instance;
     setLoginNote(null);
     setAuthed(null);
+    setAdoptToken("");
+    setAdoptNote(null);
+    setAdoptNoteError(false);
+    setReplaceConfirm(false);
     void api.authStatus(instance).then((s) => setAuthed(s.authenticated)).catch(() => setAuthed(null));
   }, [instance.id, instance.updated_at]);
 
@@ -95,6 +105,55 @@ export const InstanceSheet: React.FC<InstanceSheetProps> = ({
   // keyring — the remote-only fields (URL, cookie login) stay hidden.
   const local = instance.kind === "local";
   const desktop = typeof window !== "undefined" && "__TAURI__" in window;
+  const foreignServe = local && desktop && (
+    status?.detail === "unauthorized"
+    || (status?.state === "lost" && /auth token mismatch/i.test(status.detail || ""))
+    || (status?.owned === false && status?.state === "lost")
+  );
+
+  const adoptServe = async () => {
+    const token = adoptToken.trim();
+    if (!token || adoptBusy) return;
+    setAdoptBusy(true);
+    setAdoptNote(null);
+    setAdoptNoteError(false);
+    try {
+      await api.serveAdopt(token);
+      rememberSecret(secretAccount(instance), token);
+      // Adoption must not trigger the save hook's local-relay restart path:
+      // the running foreign serve is the process we just chose to keep.
+      instance.secret = token;
+      instance.has_secret = true;
+      setAdoptToken("");
+      setAdoptNote("adopted — this desktop now uses the running serve");
+    } catch (e) {
+      setAdoptNote(e instanceof Error ? e.message : String(e));
+      setAdoptNoteError(true);
+    } finally {
+      setAdoptBusy(false);
+    }
+  };
+
+  const replaceServe = async () => {
+    if (replaceBusy) return;
+    if (!replaceConfirm) {
+      setReplaceConfirm(true);
+      return;
+    }
+    setReplaceConfirm(false);
+    setReplaceBusy(true);
+    setAdoptNote(null);
+    setAdoptNoteError(false);
+    try {
+      await api.serveRestart();
+      setAdoptNote("replaced — a desktop-owned serve is starting");
+    } catch (e) {
+      setAdoptNote(e instanceof Error ? e.message : String(e));
+      setAdoptNoteError(true);
+    } finally {
+      setReplaceBusy(false);
+    }
+  };
 
   const pickWorkdir = async () => {
     const dir = await (window as unknown as { __TAURI__: { core: { invoke: (c: string, a?: Record<string, unknown>) => Promise<string | null> } } })
@@ -180,6 +239,44 @@ export const InstanceSheet: React.FC<InstanceSheetProps> = ({
               )}
             </div>
 
+
+            {foreignServe && (
+              <div data-testid="foreign-serve-card" className="border border-red-500/50 rounded-md p-3 space-y-2">
+                <div className="text-[10px] uppercase tracking-wider text-red-400">Foreign local serve detected</div>
+                <p className="text-[10px] text-ink-dim">
+                  Another klanker serve is already running on this port with a different token. Adopt it by pasting its printed RELAY_WEB_TOKEN, or replace it with a desktop-owned serve.
+                </p>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="password"
+                    value={adoptToken}
+                    onChange={(e) => setAdoptToken(e.target.value)}
+                    placeholder="RELAY_WEB_TOKEN"
+                    aria-label="Foreign serve token"
+                    className={inputClass}
+                  />
+                  <button
+                    type="button"
+                    data-testid="adopt-serve"
+                    onClick={() => void adoptServe()}
+                    disabled={adoptBusy || replaceBusy || !adoptToken.trim()}
+                    className="shrink-0 px-3 py-3 md:py-1.5 bg-surface hover:bg-elevated border border-strong rounded-md text-ink-secondary hover:text-ink-primary disabled:opacity-40"
+                  >
+                    {adoptBusy ? "adopting…" : "Adopt"}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  data-testid="replace-serve"
+                  onClick={() => void replaceServe()}
+                  disabled={replaceBusy || adoptBusy}
+                  className="w-full px-3 py-2 bg-surface hover:bg-elevated border border-strong rounded-md text-ink-secondary hover:text-ink-primary disabled:opacity-40"
+                >
+                  {replaceBusy ? "replacing…" : replaceConfirm ? "Click again to replace the running serve" : "Replace with owned serve"}
+                </button>
+                {adoptNote && <p className={`text-[10px] ${adoptNoteError ? "text-red-400" : "text-ink-muted"}`}>{adoptNote}</p>}
+              </div>
+            )}
             <div onBlur={() => save()}>
               <SecretField
                 label="Instance secret"

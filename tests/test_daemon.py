@@ -60,6 +60,19 @@ class DaemonTests(unittest.TestCase):
             self.assertEqual(data["url"], "http://127.0.0.1:8787")
             self.assertIn("host_id", data)
 
+    def test_write_serve_state_marks_only_desktop_owned_spawns(self):
+        with tempfile.TemporaryDirectory() as td:
+            state_file = Path(td) / "run" / "serve.json"
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("KLANKER_DESKTOP_OWNED", None)
+                daemon.write_serve_state(state_file, 123, 8787, "http://127.0.0.1:8787")
+                row = json.loads(state_file.read_text(encoding="utf-8"))
+                self.assertNotIn("desktop_owned", row)
+            with patch.dict(os.environ, {"KLANKER_DESKTOP_OWNED": "1"}, clear=False):
+                daemon.write_serve_state(state_file, 124, 8787, "http://127.0.0.1:8787")
+                row = json.loads(state_file.read_text(encoding="utf-8"))
+                self.assertIs(row["desktop_owned"], True)
+
     def test_ensure_daemon_parses_custom_and_default_port(self):
         with tempfile.TemporaryDirectory() as td:
             state_file = Path(td) / "run" / "serve.json"

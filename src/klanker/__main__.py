@@ -11,10 +11,18 @@ import uuid
 import threading
 from pathlib import Path
 
-from .nucleus import Nucleus
-from .sensing import probe_host
 
 log = logging.getLogger("klanker")
+
+
+def __getattr__(name: str):
+    """Lazy re-exports: keep ``import klanker.__main__`` cheap while test and
+    embedding code can still patch ``klanker.__main__.Nucleus``."""
+    if name == "Nucleus":
+        from .nucleus import Nucleus
+
+        return Nucleus
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def note_custom_loop_cmd() -> None:
@@ -654,13 +662,24 @@ def main(argv: list[str] | None = None) -> int:
     workdir_error = apply_workdir(getattr(args, "workdir", None))
     if workdir_error is not None:
         return workdir_error
-    try:
-        from . import __version__
-        from .updates import check_for_updates
-        check_for_updates("klanker", __version__)
-    except Exception:
-        pass
-    nucleus = Nucleus()
+    def _update_check() -> None:
+        try:
+            from . import __version__
+            from .updates import check_for_updates
+            check_for_updates("klanker", __version__)
+        except Exception:
+            pass
+
+    if args.command == "serve":
+        # PyPI/cache I/O must never hold the early /health bind hostage.
+        threading.Thread(target=_update_check, name="klanker-update-check", daemon=True).start()
+    else:
+        _update_check()
+    nucleus = None
+    if args.command != "serve":
+        # Resolve through the module attribute so tests and embedders patching
+        # ``klanker.__main__.Nucleus`` intercept the construction.
+        nucleus = getattr(sys.modules[__name__], "Nucleus")()
 
     if args.command == "sense":
         summary = nucleus.sense()
@@ -914,213 +933,12 @@ def main(argv: list[str] | None = None) -> int:
         return traces_main(sub_argv)
 
     elif args.command == "serve":
-        if not (nucleus.caps.has_relay or nucleus.caps.has_gateway):
-            print("Error: agents-relay is not installed. Install via pip install agents-relay", file=sys.stderr)
-            return 1
+        from .serve_boot import serve_command
 
-        from agents_workspace import Host, Workspace
-
-        from .gating import apply_approval_env, telegram_refusal, telegram_would_poll
-        from .overlay import ensure_workspace_overlay, install_overlay
-
-        refusal = telegram_refusal(no_telegram=bool(getattr(args, "no_telegram", False)))
-        if refusal:
-            print(f"Error: {refusal}", file=sys.stderr)
-            return 1
-
-        host = Host.from_env()
-        if host.has_legacy_layout():
-            print(
-                "Error: legacy host layout detected. Run "
-                "`agents-workspace migrate` first (explicit, one-shot).",
-                file=sys.stderr,
-            )
-            return 1
-
-        try:
-            from .migrate import migrate_legacy_provider_refs
-
-            provider_migration = migrate_legacy_provider_refs(host)
-            if provider_migration["total"] > 0:
-                log.info(
-                    "migrated legacy provider references: %s",
-                    provider_migration,
-                )
-        except Exception as exc:  # never block serve on a best-effort migration
-            log.warning("legacy provider reference migration failed: %s", exc)
-
-        entry_ws = host.resolve_entry_workspace()
-        entry_ws.ensure()
-        # Bundled JSONs copy in microseconds; the expensive part (per-module
-        # --help-json subprocesses, now disk-cached) refreshes on a daemon
-        # thread so the HTTP bind below never blocks on overlay generation.
-        install_overlay(entry_ws.modules, generate=False)
-
-        def _refresh_overlays_bg() -> None:
-            try:
-                for _ws in Workspace.list_all():
-                    ensure_workspace_overlay(_ws)
-            except Exception as exc:  # never crash serve from overlay refresh
-                log.debug("background overlay refresh failed: %s", exc)
-
-        _overlay_thread = threading.Thread(
-            target=_refresh_overlays_bg, name="klanker-overlays", daemon=True
+        return serve_command(
+            no_telegram=bool(getattr(args, "no_telegram", False)),
+            no_auth=bool(getattr(args, "no_auth", False)),
         )
-        _overlay_thread.start()
-        # Children spawned without an explicit workspace inherit this
-        # workspace's context; per-request turns override it via ws.env().
-        os.environ.update(entry_ws.env())
-        telegram_on = telegram_would_poll(no_telegram=bool(getattr(args, "no_telegram", False)))
-        apply_approval_env(telegram=telegram_on)
-
-        # If LOOP_CMD is default and harness is present, klanker.turn builds
-        # the system prompt per turn for the request's workspace — no frozen
-        # entry-workspace prompt is baked into the command here.
-        # klanker.turn installs argv shims, then runs runner.loop.
-        note_custom_loop_cmd()
-        if "LOOP_CMD" not in os.environ and nucleus.caps.has_harness:
-            os.environ["LOOP_CMD"] = f"{sys.executable} -m klanker.turn"
-
-        if nucleus.caps.has_harness:
-            from .routine import start_ticker
-
-            start_ticker()
-
-        # Dashboard: vendored wheel assets are served when no explicit dir is
-        # configured. Static serving itself stays gated on RELAY_WEB_TOKEN.
-        if "AGENTS_RELAY_WEB_DIR" not in os.environ and "RELAY_STATIC_DIR" not in os.environ:
-            from .web_assets import default_web_dir
-
-            web_dir = default_web_dir()
-            if web_dir is not None:
-                os.environ["AGENTS_RELAY_WEB_DIR"] = str(web_dir)
-
-        from . import mgmt as _mgmt
-
-        if not _mgmt.install():
-            log.warning("management routes unavailable: agents-relay not importable")
-
-        # Secure by default: no explicit token means an ephemeral one per serve,
-        # printed once Jupyter-style when interactive. Non-TTY output (e.g. serve.log)
-        # omits the query token so secrets never land in log files.
-        url = _maybe_generate_web_token(getattr(args, "no_auth", False))
-        if url:
-            if sys.stdout.isatty():
-                print(f"klanker serve -> {url}", flush=True)
-            else:
-                safe_url = url.split("?", 1)[0]
-                print(f"klanker serve -> {safe_url} (token stored in host vault)", flush=True)
-        elif not os.environ.get("RELAY_WEB_TOKEN"):
-            print("klanker serve: warning — web auth disabled (--no-auth)", flush=True)
-
-        from agents_relay.__main__ import main as relay_main
-        sub_argv = ["serve"]
-        if getattr(args, "no_telegram", False):
-            sub_argv.append("--no-telegram")
-
-        from . import daemon as _daemon
-
-        state_path = _daemon.serve_state_path()
-        bind_host = os.environ.get("RELAY_HOST", "127.0.0.1").strip() or "127.0.0.1"
-        try:
-            bind_port = int(os.environ.get("RELAY_PORT", "8787").strip() or "8787")
-        except ValueError:
-            bind_port = _daemon.DEFAULT_RELAY_PORT
-        _daemon.write_serve_state(
-            state_path,
-            os.getpid(),
-            bind_port,
-            f"http://{bind_host}:{bind_port}",
-            host_id=str(host.host_id()),
-        )
-
-        # Workspace sync: bind every ws store.db to the channel op/ack
-        # frames — spoke drains via hub links, hub ingests + fans out.
-        _sync_rt = None
-        try:
-            from agents_relay import channel as _ch, channel_client as _cc
-            from agents_relay import http_adapter as _ha
-
-            from .wssync import (
-                SyncRuntime, _execution_lease_sec, _set_runtime,
-                approval_apply, approval_mirror_decided,
-                approval_mirror_pending, sync_workspaces,
-                ws_grant_apply, ws_invite_auth)
-
-            _sync_rt = SyncRuntime()
-            _set_runtime(_sync_rt)
-            _ws_map = sync_workspaces()
-            _sync_rt.attach_hub(_ch.hub(), _ws_map, str(host.host_id()))
-            _cc.on_client(lambda c: _sync_rt.attach_client(
-                c, [(ws_id, e["dir"]) for ws_id, e in _ws_map.items()]))
-            _cc.on_client(
-                lambda c: setattr(c, "on_approval", approval_apply))
-            _sync_rt.start()
-            if hasattr(_ha, "ws_invite_auth"):
-                _ha.ws_invite_auth = ws_invite_auth
-                _ha.ws_grant_hook = ws_grant_apply
-            if hasattr(_ha, "remote_turn_dispatch"):
-                from .remote_dispatch import (
-                    remote_query_dispatch, remote_turn_dispatch,
-                    run_done_release, turn_lease_guard,
-                    turn_lease_release)
-
-                _ha.remote_turn_dispatch = remote_turn_dispatch
-                _ha.remote_query_dispatch = remote_query_dispatch
-                _ha.turn_lease_hook = turn_lease_guard
-                _ha.turn_lease_release_hook = turn_lease_release
-                from agents_relay import leases as _leases, web as _web
-
-                _leases.lease_ttl_fn = lambda ws_id: (
-                    _execution_lease_sec(ws_id))
-                _web.run_done_hook = run_done_release
-            if hasattr(_ch.hub(), "set_approval_handler"):
-                from agents_relay import approvals as _appr
-
-                # Hub invokes fn(device_id, kind, payload); the apply
-                # contract is (kind, payload, device_id=…) — adapt at
-                # the wire so the authenticated sender id feeds the
-                # member ACL (klanker#155).
-                _ch.hub().set_approval_handler(
-                    lambda dev, kind, p: approval_apply(
-                        kind, p, device_id=dev))
-                _appr.on_pending_fn = approval_mirror_pending
-                _appr.on_decided_fn = approval_mirror_decided
-            # live management surface (agents-relay#43): hub links,
-            # session host switch, policy reconcile — all wired to the
-            # running SyncRuntime, no restart needed.
-            from . import mgmt as _mgmt
-            from agents_relay import http_adapter as _http
-            from agents_relay import workspaces as _wsmod
-
-            _http.hub_links_fn = _mgmt.hub_links
-            _http.spoke_hosts_fn = _mgmt.spoke_hosts
-            _http.ws_invite_proxy_fn = _mgmt.ws_invite_proxy
-            _http.hub_connect_fn = _mgmt.hub_connect
-            _http.hub_disconnect_fn = _mgmt.hub_disconnect
-            _http.session_host_switch_fn = _mgmt.session_host_switch
-            _wsmod.ws_policy_changed_fn = _mgmt.ws_policy_changed
-            # First host-local tool in a turn subprocess binds
-            # session:host into the ws store (klanker#145 R6).
-            os.environ.setdefault(
-                "AGENTS_SESSION_BIND_CMD",
-                f'"{sys.executable}" -m klanker _session-gate '
-                "{session} {tool}")
-        except Exception as exc:  # noqa: BLE001
-            log.warning("workspace sync unavailable: %s", exc)
-
-        try:
-            from .persona_appearance import install_persona_face
-
-            install_persona_face()
-            return relay_main(sub_argv)
-        finally:
-            if _sync_rt is not None:
-                _sync_rt.stop()
-            # Serve is shutting down — let in-flight overlay writes finish
-            # instead of killing the daemon thread mid-write.
-            _overlay_thread.join()
-            _daemon.release_pid_file(state_path, os.getpid())
 
     elif args.command == "routine":
         from .routine import dispatch

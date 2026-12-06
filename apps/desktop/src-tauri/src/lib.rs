@@ -14,6 +14,38 @@ use serde_json::{Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+// --- opt-in startup tracing -------------------------------------------------
+
+pub(crate) const TRACE_PROCESS_START: u8 = 1 << 0;
+pub(crate) const TRACE_WINDOW_VISIBLE: u8 = 1 << 1;
+pub(crate) const TRACE_SERVE_WARMING: u8 = 1 << 2;
+pub(crate) const TRACE_SERVE_READY: u8 = 1 << 3;
+
+fn startup_trace_enabled() -> bool {
+    std::env::var("KLANKER_STARTUP_TRACE")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
+}
+
+/// Emit one `[startup-trace] <mark> +<ms>ms` stderr mark when opted in.
+/// `bit` deduplicates repeated probes (health polling) without caller state.
+pub(crate) fn startup_trace_mark(mark: &str, bit: u8) {
+    if !startup_trace_enabled() {
+        return;
+    }
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    static START: OnceLock<Instant> = OnceLock::new();
+    static SEEN: AtomicU8 = AtomicU8::new(0);
+    if bit != 0 && (SEEN.fetch_or(bit, Ordering::SeqCst) & bit) != 0 {
+        return;
+    }
+    let elapsed = START.get_or_init(Instant::now).elapsed();
+    eprintln!("[startup-trace] {} +{}ms", mark, elapsed.as_millis());
+}
+
 pub(crate) fn desktop_host_dir_with(env_override: Option<&str>) -> Result<PathBuf, String> {
     if let Some(val) = env_override.map(str::trim).filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(val));
@@ -137,6 +169,7 @@ async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    startup_trace_mark("process_start", TRACE_PROCESS_START);
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             tray::show_main(app);
@@ -181,6 +214,8 @@ pub fn run() {
             serve::serve_status,
             serve::serve_ensure_local,
             serve::serve_restart,
+            serve::serve_stop,
+            serve::serve_adopt,
             provision::klanker_version,
             provision::klanker_install,
             provision::klanker_upgrade,
@@ -201,6 +236,7 @@ pub fn run() {
             quick_ask::hide_quick_ask,
             quick_ask::open_main_session,
             splash::close_splash,
+            tray::set_tray_icon,
             pick_folder
         ])
         .run(tauri::generate_context!())

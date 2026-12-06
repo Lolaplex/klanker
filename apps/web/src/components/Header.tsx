@@ -51,6 +51,8 @@ function statusLabel(status: ProcessStatus | null | undefined): string {
       return "online";
     case "starting":
       return "starting";
+    case "warming":
+      return "warming";
     case "port_busy":
       return "port busy";
     default:
@@ -66,7 +68,7 @@ export function linkDegraded(status: ProcessStatus | null | undefined): boolean 
   if (!status) return false;
   if (status.state === "incompatible") return true;
   if (status.detail === "unauthorized") return true;
-  if (status.state === "starting") return false;
+  if (status.state === "starting" || status.state === "warming") return false;
   return status.state !== "running" && status.state !== "not_owned";
 }
 

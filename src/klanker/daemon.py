@@ -108,15 +108,15 @@ def write_serve_state(
 ) -> None:
     """Persist serve state JSON ``{"pid", "port", "url", "host_id"}`` atomically."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(
-        {
-            "pid": int(pid),
-            "port": int(port),
-            "url": url,
-            "host_id": str(host_id or ""),
-        },
-        indent=2,
-    ) + "\n"
+    row = {
+        "pid": int(pid),
+        "port": int(port),
+        "url": url,
+        "host_id": str(host_id or ""),
+    }
+    if os.environ.get("KLANKER_DESKTOP_OWNED", "").strip().lower() in ("1", "true", "yes", "on"):
+        row["desktop_owned"] = True
+    payload = json.dumps(row, indent=2) + "\n"
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(payload, encoding="utf-8")
     os.replace(tmp, path)

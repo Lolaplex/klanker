@@ -1,8 +1,9 @@
 //! Tray presence: close-to-tray and the native menu.
 //!
-//! Menu: Open Klanker / Restart serve / Open logs / Quit.
-//! Quit kills the local serve only when the app spawned it
-//! (`serve::kill_owned`); foreign serves are left running.
+//! Menu: Open Klanker / Restart serve / Stop serve / Open logs / Quit.
+//! Quit is close-to-tray semantics for the daemon too: the resident serve
+//! keeps running for a warm next launch. Only the explicit Stop serve action
+//! retires it.
 //! The global hotkey lives in `quick_ask` — its disabled fallback calls
 //! `show_main` here and asks the frontend to focus the chat composer.
 
@@ -65,9 +66,49 @@ fn restart_serve(app: &AppHandle) {
     });
 }
 
+fn stop_serve(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = crate::serve::serve_stop(app).await;
+    });
+}
+
+pub(crate) fn validate_tray_icon_rgba(len: usize, width: u32, height: u32) -> Result<(), String> {
+    if width == 0 || height == 0 {
+        return Err("tray icon width and height must be non-zero".into());
+    }
+    if width > 128 || height > 128 {
+        return Err("tray icon dimensions must be <= 128px".into());
+    }
+    let expected = width as usize * height as usize * 4;
+    if len != expected {
+        return Err(format!("tray icon rgba length mismatch: got {len}, expected {expected}"));
+    }
+    Ok(())
+}
+
+/// Push a rasterized persona face into the tray. An empty buffer with
+/// `width == 0` resets to the packaged default icon.
+#[tauri::command]
+pub fn set_tray_icon(app: AppHandle, rgba: Vec<u8>, width: u32, height: u32) -> Result<(), String> {
+    let Some(tray) = app.tray_by_id("main") else {
+        return Err("tray icon is not initialized".into());
+    };
+    if rgba.is_empty() && width == 0 {
+        let icon = app
+            .default_window_icon()
+            .cloned()
+            .ok_or_else(|| "no default window icon for tray".to_string())?;
+        return tray.set_icon(Some(icon)).map_err(|e| e.to_string());
+    }
+    validate_tray_icon_rgba(rgba.len(), width, height)?;
+    let img = tauri::image::Image::new_owned(rgba, width, height);
+    tray.set_icon(Some(img)).map_err(|e| e.to_string())
+}
+
 pub(crate) fn update_tray_tooltip(app: &AppHandle, st: &crate::serve::ServeStatus) {
     if let Some(tray) = app.tray_by_id("main") {
-        let tip = if st.state == "running" {
+        let tip = if st.state == "ready" || st.state == "running" {
             format!(
                 "Klanker — serve :{} ({})",
                 st.port,
@@ -88,6 +129,9 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
     let restart = MenuItemBuilder::with_id("tray-restart", "Restart serve")
         .build(app)
         .map_err(|e| e.to_string())?;
+    let stop = MenuItemBuilder::with_id("tray-stop-serve", "Stop serve")
+        .build(app)
+        .map_err(|e| e.to_string())?;
     let logs = MenuItemBuilder::with_id("tray-logs", "Open logs")
         .build(app)
         .map_err(|e| e.to_string())?;
@@ -95,7 +139,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
         .build(app)
         .map_err(|e| e.to_string())?;
     let menu = MenuBuilder::new(app)
-        .items(&[&open, &restart, &logs])
+        .items(&[&open, &restart, &stop, &logs])
         .separator()
         .item(&quit)
         .build()
@@ -114,10 +158,10 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray-open" => show_main(app),
             "tray-restart" => restart_serve(app),
+            "tray-stop-serve" => stop_serve(app),
             "tray-logs" => open_logs(app),
             "tray-quit" => {
                 QUITTING.store(true, Ordering::SeqCst);
-                crate::serve::kill_owned(app);
                 app.exit(0);
             }
             _ => {}
@@ -153,6 +197,8 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::validate_tray_icon_rgba;
+
     #[test]
     fn tray_open_does_not_build_a_splash() {
         let src = include_str!("tray.rs");
@@ -162,4 +208,22 @@ mod tests {
         assert!(!body.contains("SPLASH_LABEL"));
         assert!(body.contains("window.show()"));
     }
+
+    #[test]
+    fn tray_quit_leaves_resident_serve_untouched() {
+        let src = include_str!("tray.rs");
+        let start = src.find("\"tray-quit\" =>").expect("tray-quit handler");
+        let body = &src[start..start + 180];
+        assert!(!body.contains("kill_owned"), "quit must not kill the resident serve");
+        assert!(body.contains("app.exit(0)"));
+    }
+
+    #[test]
+    fn tray_icon_rgba_bounds_are_strict() {
+        assert!(validate_tray_icon_rgba(32 * 32 * 4, 32, 32).is_ok());
+        assert!(validate_tray_icon_rgba(0, 0, 32).is_err());
+        assert!(validate_tray_icon_rgba(4, 1, 129).is_err());
+        assert!(validate_tray_icon_rgba(15, 2, 2).is_err());
+    }
+
 }
