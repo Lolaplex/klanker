@@ -31,6 +31,9 @@ interface HeaderProps {
   controls?: React.ReactNode;
   /** Persona cube for the open chat. The shell owns the state. */
   personaMark?: React.ReactNode;
+  /** Unified notification center trigger/popover. Kept distinct from the
+   *  workspace handoff count and the approval count above. */
+  notificationCenter?: React.ReactNode;
   /** Mobile-accessible transcript export/copy menu for the open chat. */
   exportMenu?: { disabled?: boolean; onExport: (format: "md" | "json", action: "download" | "copy") => void };
 }
@@ -100,6 +103,7 @@ export const Header: React.FC<HeaderProps> = ({
   pendingApprovals = 0,
   controls,
   personaMark,
+  notificationCenter,
   exportMenu,
 }) => {
   const win = tauriWindow();
@@ -173,6 +177,7 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           )}
           {controls}
+          {notificationCenter}
           {exportMenu ? (
             <AdaptivePopover
               open={exportOpen}

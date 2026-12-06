@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { KlankerInstance, PendingApproval, ProcessStatus } from "../types/klanker";
-import { api, filterPendingApprovals, notifyWhenUnfocused } from "../services/api";
+import { api, filterPendingApprovals, notifyWhenUnfocused, unfocusedNow } from "../services/api";
+import { claimApprovalOsNotification } from "../approvalNotifyDedupe";
 
 /**
  * Pending-approval poll (3s) for the active instance + the decide path.
@@ -76,7 +77,13 @@ export function useApprovals(args: {
           if (next && next.id !== lastNotifiedApprovalRef.current) {
             lastNotifiedApprovalRef.current = next.id;
             const tool = next.summary || next.tool || "Pending tool approval";
-            void notifyWhenUnfocused("Klanker needs approval", `${workspaceId ? `${workspaceId} — ` : ""}${tool}`);
+            if (unfocusedNow() && claimApprovalOsNotification([next.id])) {
+              void notifyWhenUnfocused(
+                "Klanker needs approval",
+                `${workspaceId ? `${workspaceId} — ` : ""}${tool}`,
+                { tag: `approval:${next.id}` }
+              );
+            }
           }
           setPending(next);
           setPendingRows(visibleRows);

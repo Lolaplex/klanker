@@ -17,6 +17,8 @@ import type {
   JobRow,
   KlankerInstance,
   ModelPick,
+  NotificationItem,
+  NotificationPrefs,
   PairCreateResult,
   PendingApproval,
   ProcessStatus,
@@ -42,6 +44,7 @@ import { safeArtifactPath } from "../artifacts.ts";
 import { incompatibleRelayDetail } from "../relayCompat.ts";
 import { remoteMountId } from "../hostPicker.ts";
 import { mergeHiddenProviders, readHiddenProviders, setLocalProviderEnvActive, writeHiddenProviders } from "./providerCatalog.ts";
+import { normalizeNotificationItem, normalizeNotificationPrefs } from "../notifications.ts";
 
 const DEFAULT_SETTINGS: DesktopSettings = { workspace: "", autostart: false, hub_mode: false };
 
@@ -408,6 +411,13 @@ async function req<T = unknown>(
 const jsonReq = <T = unknown>(inst: KlankerInstance, path: string, body: object) =>
   req<T>(inst, path, { method: "POST", headers: headers(inst, true), body: JSON.stringify(body) });
 
+function notificationsPath(workspace = "", suffix = ""): string {
+  const basePath = workspace.trim()
+    ? `/v1/workspaces/${encodeURIComponent(workspace.trim())}/notifications`
+    : "/v1/notifications";
+  return `${basePath}${suffix}`;
+}
+
 function load<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -482,7 +492,11 @@ export const caps = {
  *  (the webview's browser Notification API is a no-op on several platforms);
  *  plain browsers fall back to the Notification API with permission ask.
  *  Never throws — notifications are best-effort by nature (klanker#59 U06). */
-export async function notify(title: string, body = ""): Promise<void> {
+export interface NotifyOptions {
+  tag?: string;
+}
+
+export async function notify(title: string, body = "", opts: NotifyOptions = {}): Promise<void> {
   try {
     if (caps.spawn) {
       const tauri = (window as unknown as { __TAURI__?: { core?: { invoke: (c: string, a?: Record<string, unknown>) => Promise<unknown> } } }).__TAURI__;
@@ -505,10 +519,10 @@ export async function notify(title: string, body = ""): Promise<void> {
     }
     if (typeof Notification === "undefined") return;
     if (Notification.permission === "granted") {
-      new Notification(title, { body });
+      new Notification(title, { body, tag: opts.tag });
     } else if (Notification.permission !== "denied") {
       if ((await Notification.requestPermission()) === "granted") {
-        new Notification(title, { body });
+        new Notification(title, { body, tag: opts.tag });
       }
     }
   } catch {}
@@ -532,11 +546,15 @@ export function unfocusedNow(): boolean {
 export async function notifyWhenUnfocused(
   title: string,
   body = "",
-  deliver: (t: string, b: string) => Promise<void> = notify
+  deliverOrOpts: ((t: string, b: string) => Promise<void>) | NotifyOptions = {},
+  opts: NotifyOptions = {}
 ): Promise<void> {
   try {
     if (!unfocusedNow()) return;
-    await deliver(title, body);
+    const deliver = typeof deliverOrOpts === "function" ? deliverOrOpts : undefined;
+    const notifyOpts = typeof deliverOrOpts === "function" ? opts : deliverOrOpts;
+    const deliverFn = deliver || ((t: string, b: string) => notify(t, b, notifyOpts));
+    await deliverFn(title, body);
   } catch {}
 }
 
@@ -1702,6 +1720,99 @@ export const api = {
     body: { workspace?: string; persona?: string; subscription: unknown }
   ): Promise<void> {
     await jsonReq(inst, "/v1/push/subscribe", body);
+  },
+
+  /** Remove this browser endpoint from the relay push registry. */
+  async pushUnsubscribe(inst: KlankerInstance, endpoint: string, workspace?: string): Promise<void> {
+    await jsonReq(inst, "/v1/push/unsubscribe", {
+      endpoint,
+      ...(workspace ? { workspace } : {}),
+    });
+  },
+
+  /** Unified notification feed (agents-relay#52). Older relays without the
+   *  route degrade to an empty feed instead of breaking the shell. */
+  async listNotifications(
+    inst: KlankerInstance,
+    opts: { workspace?: string; unread?: boolean; type?: string; limit?: number } = {}
+  ): Promise<{ items: NotificationItem[]; unread_count: number; total: number }> {
+    const qs = new URLSearchParams();
+    if (opts.unread !== undefined) qs.set("unread", opts.unread ? "1" : "0");
+    if (opts.type) qs.set("type", opts.type);
+    if (opts.limit && opts.limit > 0) qs.set("limit", String(opts.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    try {
+      const r = await req<{
+        items?: unknown;
+        notifications?: unknown;
+        unread_count?: unknown;
+        total?: unknown;
+      }>(inst, notificationsPath(opts.workspace || "", suffix), { headers: headers(inst) });
+      const rawItems = Array.isArray(r.items) ? r.items : Array.isArray(r.notifications) ? r.notifications : [];
+      const items = rawItems
+        .map(normalizeNotificationItem)
+        .filter((item): item is NotificationItem => !!item);
+      return {
+        items,
+        unread_count: typeof r.unread_count === "number" ? r.unread_count : items.filter((item) => !item.read && !item.dismissed).length,
+        total: typeof r.total === "number" ? r.total : items.length,
+      };
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith("404")) return { items: [], unread_count: 0, total: 0 };
+      throw e;
+    }
+  },
+
+  async markNotificationRead(
+    inst: KlankerInstance,
+    id: string,
+    read = true,
+    workspace?: string
+  ): Promise<NotificationItem | null> {
+    const r = await jsonReq<{ item?: unknown; notification?: unknown }>(
+      inst,
+      notificationsPath(workspace || "", `/${encodeURIComponent(id)}/read`),
+      { read }
+    );
+    return normalizeNotificationItem(r.item ?? r.notification ?? r);
+  },
+
+  async dismissNotification(inst: KlankerInstance, id: string, workspace?: string): Promise<NotificationItem | null> {
+    const r = await jsonReq<{ item?: unknown; notification?: unknown }>(
+      inst,
+      notificationsPath(workspace || "", `/${encodeURIComponent(id)}/dismiss`),
+      {}
+    );
+    return normalizeNotificationItem(r.item ?? r.notification ?? r);
+  },
+
+  async markAllNotificationsRead(inst: KlankerInstance, workspace?: string): Promise<number> {
+    const r = await jsonReq<{ count?: unknown; updated?: unknown }>(
+      inst,
+      notificationsPath(workspace || "", "/read-all"),
+      {}
+    );
+    const count = typeof r.count === "number" ? r.count : typeof r.updated === "number" ? r.updated : 0;
+    return count;
+  },
+
+  async getNotificationPrefs(inst: KlankerInstance): Promise<NotificationPrefs | null> {
+    try {
+      const r = await req<unknown>(inst, "/v1/notifications/prefs", { headers: headers(inst) });
+      return normalizeNotificationPrefs(r);
+    } catch (e) {
+      if (e instanceof Error && (e.message.startsWith("403") || e.message.startsWith("404"))) return null;
+      throw e;
+    }
+  },
+
+  async saveNotificationPrefs(inst: KlankerInstance, prefs: Partial<NotificationPrefs>): Promise<NotificationPrefs> {
+    const r = await req<unknown>(inst, "/v1/notifications/prefs", {
+      method: "PUT",
+      headers: headers(inst, true),
+      body: JSON.stringify(prefs),
+    });
+    return normalizeNotificationPrefs(r);
   },
 
   /** Session record + trace events; null when unknown. */

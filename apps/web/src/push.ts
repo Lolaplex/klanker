@@ -40,7 +40,7 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, reason: string):
   });
 }
 
-function isTauriDesktop(): boolean {
+export function isTauriDesktop(): boolean {
   return (
     typeof window !== "undefined" &&
     ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)
@@ -62,6 +62,26 @@ export function pushUnavailableReason(): string | null {
   if (isTauriDesktop()) return TAURI_DESKTOP_REASON;
   if (!pushSupported()) return "push unsupported in this browser";
   return null;
+}
+
+/** iOS/iPadOS Safari only exposes Web Push to installed Home Screen PWAs
+ *  (iOS 16.4+). True when this device looks like iOS Safari and is not
+ *  already running standalone. */
+export function isIosNeedsHomeScreen(): boolean {
+  if (typeof navigator === "undefined" || typeof window === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const platform = navigator.platform || "";
+  const maxTouchPoints = Number((navigator as Navigator & { maxTouchPoints?: number }).maxTouchPoints || 0);
+  const iosDevice = /iPad|iPhone|iPod/.test(ua) || (platform === "MacIntel" && maxTouchPoints > 1);
+  if (!iosDevice) return false;
+  const safari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
+  if (!safari) return false;
+  const navStandalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  let mediaStandalone = false;
+  try {
+    mediaStandalone = typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches;
+  } catch {}
+  return !navStandalone && !mediaStandalone;
 }
 
 export type PushResult = { ok: true } | { ok: false; reason: string };
@@ -103,16 +123,44 @@ export async function getPushSubscription(timeoutMs = DEFAULT_PUSH_TIMEOUT_MS): 
   }
 }
 
-/** Drop the device subscription. The relay prunes the stored endpoint on the
- *  next send (404/410 cleanup) — there is no unsubscribe route. */
-export async function unsubscribePush(timeoutMs = DEFAULT_PUSH_TIMEOUT_MS): Promise<boolean> {
-  const sub = await getPushSubscription(timeoutMs);
+/** Drop the device subscription locally and, when an instance is supplied,
+ *  ask the relay to delete the stored endpoint immediately. The relay call is
+ *  best-effort and bounded — the browser subscription remains the local truth.
+ *  A bare numeric first argument preserves the old timeout-only signature. */
+export async function unsubscribePush(
+  instOrTimeout?: KlankerInstance | number | null,
+  workspace?: string,
+  timeoutMs?: number
+): Promise<boolean> {
+  const inst = typeof instOrTimeout === "object" && instOrTimeout !== null ? instOrTimeout : null;
+  const boundedMs = typeof instOrTimeout === "number" ? instOrTimeout : timeoutMs ?? DEFAULT_PUSH_TIMEOUT_MS;
+  const sub = await getPushSubscription(boundedMs);
   if (!sub) return false;
+  const endpoint = sub.endpoint;
+  let browserDropped = false;
   try {
-    return await withTimeout(sub.unsubscribe(), timeoutMs, "push unsubscribe timed out");
+    browserDropped = await withTimeout(sub.unsubscribe(), boundedMs, "push unsubscribe timed out");
   } catch {
-    return false;
+    browserDropped = false;
   }
+  if (inst && endpoint) {
+    try {
+      const pushApi = (await withTimeout(
+        import("./services/api"),
+        boundedMs,
+        "push api load timed out"
+      )).api;
+      await withTimeout(
+        pushApi.pushUnsubscribe(inst, endpoint, workspace),
+        boundedMs,
+        "push server unsubscribe timed out"
+      );
+    } catch {
+      // Best-effort: the relay still prunes dead endpoints on send if this
+      // route is absent or the network drops the call.
+    }
+  }
+  return browserDropped;
 }
 
 /**
