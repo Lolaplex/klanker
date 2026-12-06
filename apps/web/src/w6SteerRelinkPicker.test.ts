@@ -216,6 +216,12 @@ describe("W6 unified offline provider picker", () => {
       const trigger = [...document.querySelectorAll("button")].find((b) => b.textContent?.toLowerCase().includes("auto")) as HTMLButtonElement;
       await act(async () => trigger.click());
       await settle();
+      // W25e: provider sections collapse like ACP sections — expand first.
+      const groupToggle = document.querySelector('[data-testid="provider-group-lmstudio"] button[aria-expanded]') as HTMLButtonElement;
+      if (groupToggle && groupToggle.getAttribute("aria-expanded") !== "true") {
+        await act(async () => groupToggle.click());
+        await settle();
+      }
       const row = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("qwen")) as HTMLButtonElement;
       assert.ok(row, "online model row missing");
       assert.equal(row.disabled, false);

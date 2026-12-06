@@ -85,7 +85,6 @@ const emptyConfigureForm: ConfigureForm = {
   models: "",
 };
 
-const HOSTED_PROVIDER_IDS = ["openrouter", "openai", "gemini"] as const;
 const FIRST_CLASS_ORDER = ["openrouter", "openai", "gemini", "lmstudio", "ollama"] as const;
 const presetById = new Map(CURATED_PROVIDER_PRESETS.map((preset) => [preset.id, preset]));
 
@@ -130,10 +129,6 @@ function keyRequiredFor(row: ProviderRow): boolean {
   return presetFor(row)?.keyRequired ?? true;
 }
 
-function isHostedKeyProvider(row: ProviderRow): boolean {
-  return (HOSTED_PROVIDER_IDS as readonly string[]).includes(row.name);
-}
-
 function isFirstClassProvider(row: ProviderRow): boolean {
   return (FIRST_CLASS_ORDER as readonly string[]).includes(row.name);
 }
@@ -149,10 +144,6 @@ function keyStatusFor(row: ProviderRow): string {
   if (row.key_configured === true || row.key_present === true) return "configured";
   if (row.key_configured === false) return "missing-key";
   return "unknown";
-}
-
-function vaultFooterCopy(): string {
-  return "Vault-first by default · env-first with AGENTS_SECRETS_ORDER=env-first";
 }
 
 /** Host-scoped provider setup. Model providers and external ACP coding agents
@@ -177,6 +168,7 @@ export function ProvidersPanel({
   const [busy, setBusy] = useState(false);
   const [probeBusy, setProbeBusy] = useState<string | null>(null);
   const [probeOut, setProbeOut] = useState<Record<string, ProbeInfo>>({});
+  const [keyTarget, setKeyTarget] = useState("");
   const [keyValues, setKeyValues] = useState<Record<string, string>>({});
   const [keyNote, setKeyNote] = useState<Record<string, string>>({});
   const [preset, setPreset] = useState<ProviderPreset | null>(null);
@@ -465,6 +457,7 @@ export function ProvidersPanel({
     try {
       await api.setProviderSecret(instance, keyEnv, value);
       setKeyValues((prev) => ({ ...prev, [row.name]: "" }));
+      setKeyTarget("");
       setKeyNote((prev) => ({ ...prev, [row.name]: "key saved to host vault" }));
       invalidateProviders();
       load();
@@ -653,26 +646,23 @@ export function ProvidersPanel({
     </div>
   );
 
-  const renderHostedKeyCard = (row: ProviderRow) => {
-    const preset = presetFor(row);
+  /** Lowkey key entry (pre-w25b compactness): no always-visible key block on
+   *  the card — clicking the small key affordance reveals one inline input. */
+  const renderInlineKeyEntry = (row: ProviderRow) => {
     const keyEnv = keyEnvFor(row);
-    const keyUrl = preset?.keyUrl || "";
-    const linkText = keyUrl.replace(/^https:\/\//, "");
+    const keyUrl = presetFor(row)?.keyUrl || "";
     return (
-      <div className="mt-3 space-y-2 rounded-lg border border-subtle bg-main p-2.5" data-testid={`hosted-key-card-${row.name}`}>
-        <div className="text-[10px] leading-relaxed text-ink-secondary">
-          Get a key at{" "}
-          <a href={keyUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-ink-primary underline decoration-subtle underline-offset-2 hover:decoration-strong">
-            {linkText}<ExternalLink className="h-2.5 w-2.5" />
-          </a>
-          {`. Paste here; stored in this host's vault, never in the manifest. Env fallback: ${keyEnv}.`}
-        </div>
+      <div className="mt-2" data-testid={`inline-key-entry-${row.name}`}>
         <div className="flex items-center gap-1">
           <input
             type="password"
+            autoFocus
             value={keyValues[row.name] || ""}
             onChange={(e) => setKeyValues((prev) => ({ ...prev, [row.name]: e.target.value }))}
-            onKeyDown={(e) => { if (e.key === "Enter") void setKey(row); }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void setKey(row);
+              if (e.key === "Escape") { setKeyTarget(""); setKeyValues((prev) => ({ ...prev, [row.name]: "" })); }
+            }}
             placeholder={`${keyEnv} value`}
             aria-label={`API key for ${row.name}`}
             spellCheck={false}
@@ -680,7 +670,17 @@ export function ProvidersPanel({
           />
           <button type="button" onClick={() => void setKey(row)} disabled={!(keyValues[row.name] || "").trim()} className="shrink-0 rounded-md bg-accent px-3 py-2 text-[10px] text-accent-ink disabled:opacity-40">Save key</button>
         </div>
-        <div className="text-[9px] text-ink-dim">{vaultFooterCopy()}</div>
+        <div className="mt-1 text-[9px] text-ink-dim">
+          stored in host vault, env fallback {keyEnv}
+          {keyUrl ? (
+            <>
+              {" · "}
+              <a href={keyUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline decoration-subtle underline-offset-2 hover:text-ink-primary">
+                get a key<ExternalLink className="h-2.5 w-2.5" />
+              </a>
+            </>
+          ) : null}
+        </div>
       </div>
     );
   };
@@ -712,6 +712,18 @@ export function ProvidersPanel({
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
             <button type="button" onClick={() => void probe(row.name)} disabled={probeBusy === row.name} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-40">{probeBusy === row.name ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}Probe</button>
+            {keyEnvFor(row) ? (
+              <button
+                type="button"
+                onClick={() => { setKeyTarget(keyTarget === row.name ? "" : row.name); setKeyValues((prev) => ({ ...prev, [row.name]: "" })); }}
+                aria-expanded={keyTarget === row.name}
+                className={rowStatus === "configured"
+                  ? "h-8 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"
+                  : "h-8 rounded-md border border-warn/60 px-2 text-[10px] text-warn hover:text-ink-primary"}
+              >
+                {rowStatus === "configured" ? "Update key" : "Set API key"}
+              </button>
+            ) : null}
             <button type="button" onClick={() => configure(row)} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />Configure</button>
             {row.source === "file" ? (
               <button type="button" onClick={() => void drop(row)} title={fileOverlay ? "The package default returns" : undefined} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-danger"><Trash2 className="h-3 w-3" />{reset ? "Reset" : "Delete"}</button>
@@ -725,7 +737,7 @@ export function ProvidersPanel({
             Upgrade this provider for model discovery
           </button>
         ) : null}
-        {isHostedKeyProvider(row) ? renderHostedKeyCard(row) : null}
+        {keyTarget === row.name && keyEnvFor(row) ? renderInlineKeyEntry(row) : null}
         {keyNote[row.name] ? <div className="mt-1 text-[10px] text-ink-muted">{keyNote[row.name]}</div> : null}
       </article>
     );
@@ -871,10 +883,7 @@ export function ProvidersPanel({
           </label>
           {localKeyCopy ? <div className="text-[10px] text-ink-secondary">{localKeyCopy}</div> : null}
           {!localKeyCopy && keyEnv ? (
-            <div className="space-y-1 text-[10px] text-ink-secondary">
-              <div>Paste here; stored in this host's vault, never in the manifest. Env fallback: {keyEnv}.</div>
-              <div className="text-[9px] text-ink-dim">{vaultFooterCopy()}</div>
-            </div>
+            <div className="text-[9px] text-ink-dim">stored in host vault, env fallback {keyEnv}</div>
           ) : null}
           <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
             <input type="checkbox" checked={configureForm.auto_discover} disabled={!discoveryKnown} onChange={(e) => setConfigureForm((f) => ({ ...f, auto_discover: e.target.checked }))} aria-label="Auto-discover models" className="h-3.5 w-3.5 accent-[rgb(var(--accent-rgb))]" />
@@ -948,7 +957,7 @@ export function ProvidersPanel({
               {!customProviderForm.auto_discover ? (
                 <textarea value={customProviderForm.models} onChange={(e) => setCustomProviderForm((f) => ({ ...f, models: e.target.value }))} placeholder="manual model ids, comma or newline separated" aria-label="Custom provider manual models" spellCheck={false} rows={3} className={`${inputClass} min-h-16 resize-y`} />
               ) : null}
-              <div className="text-[9px] text-ink-dim">{vaultFooterCopy()}</div>
+              <div className="text-[9px] text-ink-dim">key stored in host vault, never in the manifest</div>
               <button type="button" onClick={() => void submitCustomProvider()} disabled={busy || !customProviderForm.name.trim() || !customProviderForm.url.trim()} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "saving…" : "Add custom provider"}</button>
             </div>
           ) : null}

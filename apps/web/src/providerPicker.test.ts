@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { expandRows, groupRows, parseFreeId, pickerEligible, pickerRows, picksEqual } from "./providerPicker.ts";
+import { filterVisibleProviders } from "./services/providerCatalog.ts";
 
 const providers = [
   { name: "lmstudio.local", kind: "openai_compat", model: "qwen", models: ["qwen", "deepseek-r1"] },
@@ -130,6 +131,63 @@ describe("pickerRows", () => {
     const picked = pickerRows(rows, [{ provider: "openrouter", model: "gpt" }]);
     assert.deepEqual(picked.rows.map((r) => r.provider), ["lmstudio", "legacy"]);
     assert.equal(picked.favorites.length, 0, "favorite on an explicitly ineligible provider must not become a selectable ghost row");
+  });
+
+  it("first-class provider with key_env + key_required + key_configured===false yields zero rows in every render path", () => {
+    const unconfigured = {
+      name: "openai", kind: "openai_compat", source: "builtin",
+      url: "https://api.openai.com/v1", key_env: "OPENAI_API_KEY",
+      key_required: true, key_configured: false, key_present: false,
+      auto_discover: true, models: ["gpt-5.1", "gpt-5.1-mini"], model: "gpt-5.1",
+    };
+    const configured = {
+      name: "openrouter", kind: "openai_compat", source: "builtin",
+      key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: true,
+      auto_discover: true, models: ["x/y"],
+    };
+    const echo = { name: "echo", kind: "echo", source: "env", key_configured: true };
+    const visible = filterVisibleProviders([echo, unconfigured, configured], false, {});
+    // browsing (grouped) path
+    const browsing = pickerRows(visible, [], "");
+    assert.equal(browsing.rows.some((r) => r.provider === "openai"), false);
+    assert.equal(groupRows(browsing.rows.filter((r) => r.provider === "openai")).length, 0);
+    // search path
+    const searching = pickerRows(visible, [], "gpt");
+    assert.equal(searching.rows.some((r) => r.provider === "openai"), false);
+    assert.equal(searching.favorites.some((r) => r.provider === "openai"), false);
+    // favorites path — even a stored favorite must not ghost-render
+    const faved = pickerRows(visible, [{ provider: "openai", model: "gpt-5.1" }], "");
+    assert.equal(faved.favorites.length, 0);
+    // raw rows straight into pickerRows (defense in depth, no catalog pre-filter)
+    const raw = pickerRows([echo, unconfigured, configured], [], "");
+    assert.equal(raw.rows.some((r) => r.provider === "openai"), false);
+  });
+
+  it("a URL-less openai.default env shim never surfaces as a picker provider even when a stale vault key flips key_configured", () => {
+    // klanker w25e root cause: the harness hard-requires LLM_BASE_URL — a vault
+    // LLM_API_KEY alone can never complete, yet the shim displayed as a single
+    // "OpenAI" picker row next to first-class providers.
+    const shim = {
+      name: "openai.default", kind: "openai_compat", source: "env",
+      url_env: "LLM_BASE_URL", key_env: "LLM_API_KEY",
+      key_required: true, key_configured: true, key_present: true,
+    };
+    const configured = {
+      name: "openrouter", kind: "openai_compat", source: "builtin",
+      key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: true,
+      auto_discover: true, models: ["x/y"],
+    };
+    const visible = filterVisibleProviders([shim, configured], false, {});
+    assert.equal(visible.some((r) => r.name === "openai.default"), false, "URL-less shim must not ride along real providers");
+    assert.deepEqual(visible.map((r) => r.name), ["openrouter"]);
+    // genuinely configured shims (file overlay or manifest url) stay visible
+    const withUrl = { ...shim, url: "https://api.openai.com/v1" };
+    const fileOverlay = { ...shim, source: "file" };
+    assert.equal(filterVisibleProviders([withUrl, configured], false, {}).some((r) => r.name === "openai.default"), true);
+    assert.equal(filterVisibleProviders([fileOverlay, configured], false, {}).some((r) => r.name === "openai.default"), true);
+    // env-active desktop fallback keeps the key-only shim visible exactly there
+    const envVisible = filterVisibleProviders([shim], false, { envActive: true });
+    assert.equal(envVisible.some((r) => r.name === "openai.default"), true, "legacy local env setup keeps its shim row");
   });
 });
 

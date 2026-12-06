@@ -530,15 +530,37 @@ export function ProviderModelPicker({
         ) : browsingRows.length > 0 ? (
           <>
             <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">MODELS</div>
-            {groupRows(browsingRows).map((g) => (
-              <div key={g.provider} data-testid={`provider-group-${g.provider}`}>
-                <div className="flex items-center gap-2 px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">
-                  <span className="truncate">{providerDisplayName(g.provider)}</span>
-                  {g.error && <span className="truncate normal-case text-ink-secondary">⚠ {g.error}</span>}
+            {groupRows(browsingRows).map((g) => {
+              // Provider sections collapse exactly like the ACP agent sections:
+              // chevron header row, collapsed by default, auto-expanded when the
+              // active pick lives inside the group.
+              const activeGroup = pick?.provider === g.provider;
+              const expanded = expandedAgents[g.provider] ?? activeGroup;
+              return (
+                <div key={g.provider} className="py-0.5" data-testid={`provider-group-${g.provider}`}>
+                  <div className="flex items-center gap-1 px-1">
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      onClick={() => setExpandedAgents((cur) => ({ ...cur, [g.provider]: !(expandedAgents[g.provider] ?? activeGroup) }))}
+                      className="flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-ink-secondary hover:bg-hover hover:text-ink-primary"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink-primary">{providerDisplayName(g.provider)}</span>
+                      {g.error ? <span className="shrink-0 truncate text-[9px] text-danger">⚠ {g.error}</span> : null}
+                      <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">
+                        {g.rows.length} {g.rows.length === 1 ? "model" : "models"}
+                      </span>
+                      <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-ink-dim transition-transform ${expanded ? "rotate-180" : ""}`} />
+                    </button>
+                  </div>
+                  {expanded ? (
+                    <div data-testid={`provider-models-${g.provider}`}>
+                      {renderEntries(g.rows, false)}
+                    </div>
+                  ) : null}
                 </div>
-                {renderEntries(g.rows, false)}
-              </div>
-            ))}
+              );
+            })}
           </>
         ) : null}
 

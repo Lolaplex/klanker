@@ -105,9 +105,18 @@ describe("W12D catalog hard filtering", () => {
 
     assert.deepEqual(filterVisibleProviders([]).map((r) => r.name), ["echo"]);
 
-    const keyed = filterVisibleProviders([
+    // W25e: a key alone never makes the URL-less env shim usable — the harness
+    // hard-requires LLM_BASE_URL. Key-only shim rows fall back to Echo unless
+    // the host advertises provider env, or the shim carries a real url/file.
+    const keyOnly = filterVisibleProviders([
       { name: "echo", kind: "echo", source: "env" },
       { name: "openai.default", kind: "openai_compat", source: "env", key_configured: true },
+    ]);
+    assert.deepEqual(keyOnly.map((r) => r.name), ["echo"]);
+
+    const keyed = filterVisibleProviders([
+      { name: "echo", kind: "echo", source: "env" },
+      { name: "openai.default", kind: "openai_compat", source: "env", key_configured: true, url: "https://api.openai.com/v1" },
     ]);
     assert.deepEqual(keyed.map((r) => r.name), ["openai.default"]);
 
@@ -119,8 +128,8 @@ describe("W12D catalog hard filtering", () => {
       ...fresh,
       { name: "openrouter", kind: "openai_compat", source: "file", url: "https://openrouter.ai/api/v1" },
     ]);
-    assert.deepEqual(configured.map((r) => r.name), ["openai.default", "openrouter"]);
-    assert.equal(resolveTurnProvider({ providers: configured, instanceProvider: "" }).provider, "");
+    assert.deepEqual(configured.map((r) => r.name), ["openrouter"], "URL-less shim must not ride along real providers");
+    assert.equal(resolveTurnProvider({ providers: configured, instanceProvider: "" }).provider, "openrouter", "a single real provider is the active choice");
   });
 
   it("unconfigured first-class hosted rows neither select nor suppress Echo, but stay visible in settings", () => {
