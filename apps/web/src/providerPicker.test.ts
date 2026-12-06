@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { expandRows, groupRows, parseFreeId, pickerEligible, pickerRows, picksEqual } from "./providerPicker.ts";
-import { filterVisibleProviders } from "./services/providerCatalog.ts";
+import { filterProviderRegistry, filterVisibleProviders } from "./services/providerCatalog.ts";
 
 const providers = [
   { name: "lmstudio.local", kind: "openai_compat", model: "qwen", models: ["qwen", "deepseek-r1"] },
@@ -188,6 +188,31 @@ describe("pickerRows", () => {
     // env-active desktop fallback keeps the key-only shim visible exactly there
     const envVisible = filterVisibleProviders([shim], false, { envActive: true });
     assert.equal(envVisible.some((r) => r.name === "openai.default"), true, "legacy local env setup keeps its shim row");
+  });
+
+  it("filterProviderRegistry never emits both canonical openai and a URL-less openai.default, even with envActive", () => {
+    const shim = {
+      name: "openai.default", kind: "openai_compat", source: "env",
+      url_env: "LLM_BASE_URL", key_env: "LLM_API_KEY",
+      key_required: true, key_configured: true, key_present: true,
+    };
+    const canonical = {
+      name: "openai", kind: "openai_compat", source: "builtin",
+      key_env: "OPENAI_API_KEY", key_required: true, key_configured: false,
+    };
+    const both = filterProviderRegistry([shim, canonical], { envActive: true });
+    assert.equal(both.some((r) => r.name === "openai"), true, "canonical row must survive");
+    assert.equal(both.some((r) => r.name === "openai.default"), false, "duplicate shim must hide when canonical openai exists");
+    // without canonical openai (old relay) the env-active shim stays visible
+    const legacy = filterProviderRegistry([shim], { envActive: true });
+    assert.equal(legacy.some((r) => r.name === "openai.default"), true, "old-relay env shim must stay configurable");
+    // and without envActive the bare shim hides as before
+    assert.equal(filterProviderRegistry([shim], {}).length, 0);
+    // a genuinely configured shim (own url or file overlay) is never a duplicate
+    const withUrl = { ...shim, url: "https://api.openai.com/v1" };
+    const fileOverlay = { ...shim, source: "file" };
+    assert.equal(filterProviderRegistry([withUrl, canonical], { envActive: true }).some((r) => r.name === "openai.default"), true);
+    assert.equal(filterProviderRegistry([fileOverlay, canonical], { envActive: true }).some((r) => r.name === "openai.default"), true);
   });
 });
 

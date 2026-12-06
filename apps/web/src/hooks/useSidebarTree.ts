@@ -199,6 +199,26 @@ export function useSidebarTree(args: {
         const rows = await fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "local" });
         applyRows(rows);
         if (!stop) setWorkspacesLoaded(true);
+        // Cloud-count boot prefetch: synced/shared workspaces otherwise show
+        // only sync_hosts.length until each row is clicked. Hosts are cheap
+        // and power the sync badge + bound-host pills, so prefetch them for
+        // every non-local workspace — personas/sessions stay lazy (#169).
+        for (const ws of rows) {
+          if (stop) break;
+          if (!ws.sync_policy || ws.sync_policy === "local") continue;
+          if (wsHostsRef.current[ws.id]) continue;
+          const hostsKey = swrKey(inst.id, ws.id, "hosts");
+          subscribeCache<WorkspaceHosts>(hostsKey, (h) => {
+            if (!stop) setWsHosts((prev) => ({ ...prev, [ws.id]: h }));
+          });
+          const cachedHosts = peekSWR<WorkspaceHosts>(hostsKey);
+          if (cachedHosts) setWsHosts((prev) => (prev[ws.id] ? prev : { ...prev, [ws.id]: cachedHosts }));
+          void fetchSWR(hostsKey, () => api.fetchWorkspaceHosts(ws.id), { ttlMs: 15_000, persist: "session" })
+            .then((h) => {
+              if (!stop) setWsHosts((prev) => (prev[ws.id] ? prev : { ...prev, [ws.id]: h }));
+            })
+            .catch(() => {});
+        }
         // No eager expandWs for every row (klanker#169 U15): 3 requests
         // per workspace fired even for collapsed rows. Details lazy-load
         // via KlankerList expand/selection; the selected row is expanded

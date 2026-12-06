@@ -143,7 +143,7 @@ RUN if [ "$INSTALL_DEVIN" = "1" ]; then \
     fi
 
 COPY --from=builder /opt/venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
+ENV PATH="/data/.local/bin:/opt/venv/bin:$PATH"
 
 WORKDIR /app
 

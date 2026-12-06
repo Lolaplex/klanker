@@ -137,7 +137,7 @@ describe("SettingsPanel consolidation", () => {
     const r = await renderSettings();
     try {
       const html = r.html();
-      assert.ok(html.includes("providers &amp; agents") || html.includes("no providers on this host"), "providers panel body missing");
+      assert.ok(html.includes("Model Providers") || html.includes("no providers on this host"), "providers panel body missing");
     } finally {
       r.unmount();
     }
