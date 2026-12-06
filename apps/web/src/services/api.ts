@@ -1375,12 +1375,12 @@ export const api = {
    *  Successful fetches cache per mount id so an offline member still
    *  shows its last rows (marked stale); a member that never answered
    *  yields empty rows. */
-  async listRemoteProviders(deviceId: string): Promise<{ rows: ProviderRow[]; stale: boolean }> {
+  async listRemoteProviders(deviceId: string, opts?: { refresh?: boolean }): Promise<{ rows: ProviderRow[]; stale: boolean }> {
     const mount = remoteMountId(deviceId);
     const cacheKey = `klanker.providers.${mount}`;
     try {
       const r = await localRelayJson<{ providers?: WireRow[] }>(
-        `/v1/remote/${encodeURIComponent(mount)}/v1/providers`
+        `/v1/remote/${encodeURIComponent(mount)}/v1/providers${opts?.refresh ? "?refresh=1" : ""}`
       );
       const rows = (r.providers || [])
         .map((p) => ({

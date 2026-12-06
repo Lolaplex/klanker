@@ -618,6 +618,8 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
                 "status": 409}
     policy = str(getattr(ws, "sync_policy", "local") or "local") \
         .strip().lower()
+    sync_hosts = [str(h) for h in (getattr(ws, "sync_hosts", None) or ()) if h]
+    remote_peers = set(sync_hosts) - _own_device_ids()
     if _is_hub():
         from agents_relay.leases import hub_leases
 
@@ -632,9 +634,12 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
         rec = {"fence": out.get("fence"), "holder": holder,
                "hub_book": book, "ttl": ttl, "touched": time.time(),
                "run_id": run_id}
-    elif policy == "local":
+    elif policy == "local" or (policy == "synced" and sync_hosts and not remote_peers):
         # A local workspace is never a hub resource — pairing this host to
         # a hub must not make every local chat depend on hub admission.
+        # Same for a synced workspace whose sync_hosts name only this
+        # device: zero remote peers to coordinate with, and asking the hub
+        # for a lease can hit an unrelated same-id local workspace there.
         conflict = _local_lock(ws, session, holder, ttl)
         if conflict is not None:
             return conflict

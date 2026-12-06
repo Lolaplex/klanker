@@ -286,6 +286,24 @@ test("listRemoteProviders GETs /v1/remote/dev-<id>/v1/providers and caches stale
   }
 });
 
+test("listRemoteProviders with refresh appends ?refresh=1 to force rediscovery", async () => {
+  lsStore.delete("klanker.providers.dev-b");
+  const { calls, restore } = stubFetch(async (url) => {
+    if (url === "/v1/remote/dev-b/v1/providers?refresh=1") {
+      return jsonRes({ providers: [{ name: "acp.devin", kind: "acp-agent" }] });
+    }
+    return jsonRes({ error: "not found" }, 404);
+  });
+  try {
+    const r = await api.listRemoteProviders("b", { refresh: true });
+    assert.deepEqual(calls.map((c) => `${c.init?.method || "GET"} ${c.url}`), ["GET /v1/remote/dev-b/v1/providers?refresh=1"]);
+    assert.equal(r.stale, false);
+    assert.equal(r.rows.length, 1);
+  } finally {
+    restore();
+  }
+});
+
 // --- SSE: presence badges + scoped refreshes ------------------------------
 
 const ev = (kind: string, payload: Record<string, unknown>, workspace = ""): RelayEvent => ({

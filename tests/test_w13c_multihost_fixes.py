@@ -67,6 +67,38 @@ def test_unprovisioned_synced_workspace_404_falls_back_local(clean_held, monkeyp
     assert (tmp_path / "run" / "session-s1.lock").is_file()
 
 
+def test_synced_own_device_only_never_calls_hub_lease(clean_held, monkeypatch, tmp_path):
+    # sync_hosts names ONLY this device — zero remote peers to coordinate
+    # with, so the hub lease call (and its spurious same-id 403s) is skipped.
+    calls = []
+    ws = _FakeWs(tmp_path, "synced")
+    ws.sync_hosts = ("dev-me",)
+    monkeypatch.setattr(rd, "_hub_rows", lambda: {"hub1": {"hub_url": "http://hub", "device_id": "dev-me"}})
+    monkeypatch.setattr(rd, "_own_device_ids", lambda: {"dev-me"})
+    monkeypatch.setattr(rd, "_ws_obj", lambda _w: ws)
+    monkeypatch.setattr(rd, "_inject_workdir", lambda *_a: None)
+    monkeypatch.setattr(rd, "_hub_lease_call", lambda *a, **k: calls.append((a, k)) or {"granted": False, "status": 403})
+    assert rd.turn_lease_guard(object(), {"session": "s1", "workspace": "w1"}, {}) is None
+    assert calls == []
+    assert (tmp_path / "run" / "session-s1.lock").is_file()
+
+
+def test_synced_with_remote_peer_still_calls_hub_lease(clean_held, monkeypatch, tmp_path):
+    calls = []
+    ws = _FakeWs(tmp_path, "synced")
+    ws.sync_hosts = ("dev-me", "dev-peer")
+    monkeypatch.setattr(rd, "_hub_rows", lambda: {"hub1": {"hub_url": "http://hub", "device_id": "dev-me"}})
+    monkeypatch.setattr(rd, "_own_device_ids", lambda: {"dev-me"})
+    monkeypatch.setattr(rd, "_ws_obj", lambda _w: ws)
+    monkeypatch.setattr(rd, "_inject_workdir", lambda *_a: None)
+    monkeypatch.setattr(rd, "_hub_lease_call", lambda *a, **k: calls.append((a, k)) or {"granted": False, "status": 403, "error": "device not in workspace sync_hosts"})
+    out = rd.turn_lease_guard(object(), {"session": "s1", "workspace": "w1"}, {})
+    assert calls, "a synced workspace with a real remote peer must coordinate through the hub"
+    assert out is not None
+    assert out["status"] == 403
+    assert out["ok"] is False
+
+
 def test_spoke_hosts_hub_and_peers_despite_workspace_404(host, monkeypatch):
     _write_hubs(host, {"hub1": {"hub_url": "http://hub", "device_id": "dev-me", "label": "klanker-vps"}})
     ws = host.create("w1")
