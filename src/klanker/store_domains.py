@@ -44,7 +44,33 @@ MIGRATE_ATTRS = {
     "mem:host": ("text", "one"),
 }
 
-ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS}
+# Unified notification projection (klanker#203/#221). Entity shape is
+# ``notif:<id>``; values are text-encoded because the op log is transport
+# canonical. ``notif:ts`` is the UTC epoch float as a string.
+NOTIF_ATTRS = {
+    "notif:id": ("text", "one"),
+    "notif:type": ("text", "one"),
+    "notif:severity": ("text", "one"),
+    "notif:title": ("text", "one"),
+    "notif:body": ("text", "one"),
+    "notif:url": ("text", "one"),
+    "notif:workspace": ("text", "one"),
+    "notif:persona": ("text", "one"),
+    "notif:session": ("text", "one"),
+    "notif:source": ("text", "one"),
+    "notif:ref_id": ("text", "one"),
+    "notif:dedupe_key": ("text", "one"),
+    "notif:ts": ("text", "one"),
+    "notif:created_at": ("text", "one"),
+    "notif:read": ("bool", "one"),
+    "notif:read_at": ("text", "one"),
+    "notif:dismissed": ("bool", "one"),
+    "notif:dismissed_at": ("text", "one"),
+    "notif:resolved_at": ("text", "one"),
+    "notif:origin_host": ("text", "one"),
+}
+
+ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS}
 
 
 def ensure_domains(conn) -> None:

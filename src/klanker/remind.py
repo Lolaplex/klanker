@@ -1,52 +1,110 @@
-"""Klanker reminder add: channel-aware delivery via relay or local output."""
+"""Klanker reminder add: canonical notification delivery via relay."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import sys
 from typing import Any
 
 
-def build_send_verb(user: str, text: str, channel: str = "", chat_target: str = "") -> str:
-    """Relay chat send for canonical targets; legacy numeric ids stay Telegram."""
-    from .routine import explicit_routine_target, relay_can_deliver, resolve_channel
+def _argv_command(argv: list[str]) -> str:
+    return " ".join(shlex.quote(str(part)) for part in argv)
+
+
+def _workspace_ref(explicit: str = "") -> str:
+    chosen = str(explicit or "").strip()
+    if chosen:
+        return chosen
+    chosen = os.environ.get("AGENTS_WORKSPACE", "").strip()
+    if chosen:
+        return chosen
+    try:
+        from agents_workspace import Workspace
+
+        return str(Workspace.from_env().id or "").strip()
+    except Exception:  # noqa: BLE001 - no resolvable workspace context
+        return ""
+
+
+def build_send_verb(
+    user: str,
+    text: str,
+    channel: str = "",
+    chat_target: str = "",
+    workspace: str = "",
+) -> str:
+    """One canonical notification command.
+
+    A target is attached only when the caller supplied a canonical chat
+    target, or when this is the legacy Telegram shape: explicit telegram
+    channel plus a numeric user id. Local/http users never become Telegram
+    DMs by accident.
+    """
+    from .routine import explicit_routine_target
 
     target = explicit_routine_target(chat_target)
-    ch = resolve_channel(channel)
-    if relay_can_deliver(ch, user, chat_target=target):
-        if not target and ch == "telegram":
+    ch = str(channel or "").strip()
+    if not target and ch == "telegram":
+        try:
             target = f"telegram:dm:{int(str(user).strip())}"
-        return (
-            "python -m agents_relay chat send "
-            f"--target {shlex.quote(target)} --text {shlex.quote(str(text))}"
-        )
-    code = "import sys; print(sys.argv[1])"
-    return f"python -c {shlex.quote(code)} {shlex.quote(str(text))}"
+        except (TypeError, ValueError):
+            target = ""
+    argv = [
+        "python",
+        "-m",
+        "agents_relay",
+        "notify",
+        "--type",
+        "reminder",
+        "--title",
+        "Reminder",
+        "--body",
+        str(text),
+    ]
+    ws_ref = _workspace_ref(workspace)
+    if ws_ref:
+        argv.extend(["--workspace", ws_ref])
+    if target:
+        argv.extend(["--target", target])
+    return _argv_command(argv)
 
 
 def add_reminder(
     *,
     at: str | None = None,
     text: str = "",
-    user: str = "",
+    user: str = "local",
     name: str = "",
     cron: str = "",
     timezone_name: str = "",
     one_shot: bool | None = None,
     channel: str = "",
     chat_target: str = "",
+    workspace: str = "",
 ) -> dict[str, Any]:
     if not (text or "").strip():
         raise ValueError("text is required")
-    if not (user or "").strip():
-        raise ValueError("user is required")
+    user = str(user or "").strip() or "local"
     from .routine import resolve_channel
     from runner.schedule import add_schedule
 
     ch = resolve_channel(channel)
     shot = True if at and one_shot is None else bool(one_shot)
+    ws_ref = _workspace_ref(workspace)
+    ws_obj = None
+    if ws_ref:
+        try:
+            from agents_workspace import Workspace
+
+            ws_obj = Workspace.resolve(ws_ref)
+        except Exception:  # noqa: BLE001 - env default remains valid
+            ws_obj = None
+    kwargs: dict[str, Any] = {}
+    if ws_obj is not None:
+        kwargs["workspace"] = ws_obj
     return add_schedule(
         name=name or None,
         at=at,
@@ -55,8 +113,15 @@ def add_reminder(
         channel=ch,
         user=user,
         timezone_name=timezone_name,
-        verb=build_send_verb(user, text, channel=ch, chat_target=chat_target),
+        verb=build_send_verb(
+            user,
+            text,
+            channel=channel,
+            chat_target=chat_target,
+            workspace=ws_ref,
+        ),
         one_shot=shot,
+        **kwargs,
     )
 
 
@@ -69,6 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_p.add_argument("--user", default="", help="Target user on the channel")
     add_p.add_argument("--channel", default="", help="Target channel (http, telegram, local, …)")
     add_p.add_argument("--chat-target", default="", help="Canonical chat target platform:space:channel[:thread]")
+    add_p.add_argument("--workspace", default="", help="Workspace id for the canonical notification")
     add_p.add_argument("--name", default="", help="Optional slug")
     add_p.add_argument("--cron", default="", help="Optional 5-part cron")
     add_p.add_argument("--timezone", default="", dest="timezone_name")
@@ -113,6 +179,7 @@ def main(argv: list[str] | None = None) -> int:
                 one_shot=True if args.one_shot else None,
                 channel=args.channel,
                 chat_target=args.chat_target,
+                workspace=args.workspace,
             )
     except Exception as exc:
         print(f"Error adding reminder: {exc}", file=sys.stderr)

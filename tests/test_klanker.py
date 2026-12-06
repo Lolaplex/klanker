@@ -333,14 +333,19 @@ class TestKlanker(unittest.TestCase):
     def test_send_verb_quotes_text(self):
         from klanker.remind import build_send_verb
 
-        verb = build_send_verb("12345", 'hello "world"', channel="telegram")
-        self.assertTrue(verb.startswith("python -m agents_relay chat send"))
+        verb = build_send_verb("12345", 'hello "world"', channel="telegram", workspace="alpha")
+        self.assertTrue(verb.startswith("python -m agents_relay notify"))
+        self.assertIn("--type reminder", verb)
+        self.assertIn("--title Reminder", verb)
         self.assertIn("--target", verb)
         self.assertIn("telegram:dm:12345", verb)
+        self.assertIn("--workspace alpha", verb)
         self.assertNotIn("runner.loop", verb)
-        local = build_send_verb("anonymous", "hello", channel="http")
-        self.assertNotIn("agents_relay", local)
+        local = build_send_verb("anonymous", "hello", channel="http", workspace="alpha")
+        self.assertIn("agents_relay notify", local)
         self.assertIn("hello", local)
+        self.assertNotIn("--target", local)
+        self.assertNotIn("telegram:dm", local)
 
     def test_send_verb_uses_canonical_discord_target(self):
         from klanker.remind import build_send_verb
@@ -351,7 +356,7 @@ class TestKlanker(unittest.TestCase):
             channel="discord",
             chat_target="discord:777:123:456",
         )
-        self.assertTrue(verb.startswith("python -m agents_relay chat send"))
+        self.assertTrue(verb.startswith("python -m agents_relay notify"))
         self.assertIn("--target discord:777:123:456", verb)
 
     def test_turn_context_propagates_user_and_chat_target(self):
@@ -650,8 +655,9 @@ def test_discord_numeric_user_never_becomes_telegram_dm():
     from klanker.routine import deliver_reply, relay_can_deliver
 
     assert not relay_can_deliver("discord", "42")
-    verb = build_send_verb("42", "hello", channel="discord")
-    assert "agents_relay" not in verb
+    verb = build_send_verb("42", "hello", channel="discord", workspace="alpha")
+    assert "agents_relay notify" in verb
+    assert "--target" not in verb
     assert "telegram:dm:42" not in verb
 
     buf = io.StringIO()
@@ -661,8 +667,9 @@ def test_discord_numeric_user_never_becomes_telegram_dm():
     assert "hello" in buf.getvalue()
 
     with patch.dict(os.environ, {"KLANKER_CHAT_TARGET": "discord:777:123:456"}):
-        verb = build_send_verb("42", "hello", channel="discord")
-        assert "agents_relay" not in verb
+        verb = build_send_verb("42", "hello", channel="discord", workspace="alpha")
+        assert "agents_relay notify" in verb
+        assert "--target" not in verb
         buf = io.StringIO()
         with patch("agents_relay.chat_dispatch.send_text") as send, redirect_stdout(buf):
             deliver_reply("42", "hello", channel="discord")

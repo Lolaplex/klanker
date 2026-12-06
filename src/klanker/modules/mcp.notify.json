@@ -1,0 +1,30 @@
+{
+  "name": "mcp.notify",
+  "kind": "mcp",
+  "when": "on_request",
+  "cadence": "on_request",
+  "verb": "python -m agents_relay notify",
+  "rests_on": "agents-relay canonical notification; exit 0 = stored",
+  "expected_exit": 0,
+  "timeout_sec": 30,
+  "as_tool": true,
+  "mutates": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "title": {"type": "string", "description": "Notification title", "x-cli": "--title"},
+      "body": {"type": "string", "description": "Notification body", "x-cli": "--body"},
+      "type": {"type": "string", "description": "Notification type", "x-cli": "--type"},
+      "severity": {"type": "string", "description": "info, normal, high, or urgent", "x-cli": "--severity"},
+      "workspace": {"type": "string", "description": "Workspace id", "x-cli": "--workspace"},
+      "persona": {"type": "string", "description": "Persona id", "x-cli": "--persona"},
+      "session": {"type": "string", "description": "Session id", "x-cli": "--session"},
+      "url": {"type": "string", "description": "Relative or absolute notification URL", "x-cli": "--url"},
+      "source": {"type": "string", "description": "Emitting component", "x-cli": "--source"},
+      "ref_id": {"type": "string", "description": "Stable source object id", "x-cli": "--ref-id"},
+      "dedupe_key": {"type": "string", "description": "Deduplication key", "x-cli": "--dedupe-key"},
+      "target": {"type": "string", "description": "Optional canonical chat target", "x-cli": "--target"}
+    },
+    "required": ["title"]
+  }
+}
