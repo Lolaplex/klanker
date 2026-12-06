@@ -134,6 +134,25 @@ export interface ChatMessageReaction {
   actors?: string[];
 }
 
+/** Public artifact reference emitted by the relay on tool_end/artifact/
+ *  artifacts/trailer SSE frames and session message events (klanker#219).
+ *  `url` is a relay route (`/v1/workspaces/<ws>/artifacts/<id>`), never a
+ *  local filesystem path — the web shell must refuse anything else. */
+export interface ArtifactRef {
+  id: string;
+  name: string;
+  mime?: string;
+  kind?: "image" | "video" | "audio" | "pdf" | "file" | string;
+  size?: number;
+  sha256?: string;
+  module?: string;
+  tool?: string;
+  session?: string;
+  run?: string;
+  created_at?: string;
+  url: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "klanker" | "system" | "tool";
@@ -158,6 +177,8 @@ export interface ChatMessage {
   actor?: ChatActor;
   /** Folded feedback reactions; never interactive or authoritative. */
   reactions?: ChatMessageReaction[];
+  /** Assistant turn artifacts (images/files), deduped by id. */
+  artifacts?: ArtifactRef[];
 }
 
 export interface TurnResponse {

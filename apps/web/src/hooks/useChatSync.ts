@@ -3,7 +3,7 @@ import type { ChatMessage, KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
 import type { ChatBucket, DeskChat, TurnBusy } from "../chatBuckets";
 import { busyForChat, clipTitle, mapChat } from "../chatBuckets";
-import { eventsToMessages, mergeMessages } from "../chatSync";
+import { attachSessionArtifacts, eventsToMessages, mergeMessages } from "../chatSync";
 import { fetchSWR, onSWRInvalidation, peekSWR, subscribeSWR } from "../services/swrCache";
 import { sessionEventsKey } from "../services/sessionCache";
 import { publishTurnEvent } from "../turnStream";
@@ -34,6 +34,10 @@ export function useChatSync(args: {
   } = args;
   const [remoteActive, setRemoteActive] = useState(false);
   const remoteActiveRef = useRef(false);
+  /** Session-detail top-level artifacts keyed by events cache key. The SWR
+   *  cache shape stays the plain events array (sidebar prefetch shares it),
+   *  so the detail fetcher parks the artifact list here for processEvents. */
+  const detailArtifactsRef = useRef<Map<string, unknown>>(new Map());
 
   // Session history: reconcile the open chat with server trace events when it
   // is opened and whenever the app regains visibility. Stranded optimistic
@@ -77,7 +81,7 @@ export function useChatSync(args: {
       remoteActiveRef.current = active;
       setRemoteActive(active);
       maybeAttach();
-      const restored = eventsToMessages(events);
+      const restored = attachSessionArtifacts(eventsToMessages(events), detailArtifactsRef.current.get(eventsKey));
       evCache.current.set(ck, restored);
       apply(restored);
     };
@@ -92,7 +96,11 @@ export function useChatSync(args: {
       }
       const events = await fetchSWR(
         sessionEventsKey(inst.id, ws, persona, session),
-        () => api.sessionEvents(inst, ws, persona, session),
+        async () => {
+          const detail = await api.sessionDetail(inst, ws, persona, session);
+          if (detail?.artifacts) detailArtifactsRef.current.set(eventsKey, detail.artifacts);
+          return detail ? detail.events : null;
+        },
         { ttlMs: 15_000, persist: "session", force }
       );
       if (events) processEvents(events);
