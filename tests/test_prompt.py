@@ -67,4 +67,6 @@ def test_prompt_capability_fallback_contract_is_generic():
     assert "host-trusted capability instructions" in text
     assert "path block, not task failure" in text
     assert "Never answer only with the block" in text
-    assert "browser domain's search verb" in text
+    # W25-06: the temporary browser-specific example from PR #188 is gone —
+    # native agents-browser agent_instructions surface per-domain guidance.
+    assert "browser domain's search verb" not in text

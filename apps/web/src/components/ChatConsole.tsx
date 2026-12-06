@@ -8,6 +8,7 @@ import { splitThinking } from "../thinkingParse";
 import { TURN_EVENT_NAME, asSteerEvent, type TurnEvent } from "../turnStream";
 import { ChatMessage, KlankerInstance, ModelPick, PendingApproval, ProviderRow } from "../types/klanker";
 import { ApprovalReview } from "./ApprovalReview";
+import { ArtifactStrip } from "./ArtifactStrip";
 import { CopyButton } from "./CopyButton";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
@@ -738,6 +739,9 @@ const MessageBubble = React.memo(function MessageBubble({
               {message.content || (thinking ? streamStatus || "Thinking…" : "")}
             </div>
           )}
+          {!mine && message.artifacts?.length ? (
+            <ArtifactStrip instance={instance} artifacts={message.artifacts} />
+          ) : null}
           {streaming && message.content && streamStatus ? (
             <div className="mt-2 flex items-center gap-1.5 text-[10px] text-ink-dim animate-pulse">
               <span className="w-1.5 h-1.5 bg-accent rounded-full animate-ping shrink-0" />

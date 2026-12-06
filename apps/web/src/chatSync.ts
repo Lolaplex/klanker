@@ -1,4 +1,5 @@
 import { api } from "./services/api";
+import { mergeArtifacts, normalizeArtifactList } from "./artifacts";
 import type { ChatActor, ChatMessage, ChatMessageReaction, KlankerInstance, SessionEvent } from "./types/klanker";
 
 function actorFrom(metadata: Record<string, unknown> | undefined): ChatActor | undefined {
@@ -105,6 +106,10 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
         ? metadata.platform as Record<string, unknown>
         : undefined;
       const platformMessageId = String(platform?.message_id ?? "").trim();
+      const artifacts = mergeArtifacts(
+        normalizeArtifactList((event as Record<string, unknown>).artifacts),
+        normalizeArtifactList(metadata.binary_refs)
+      );
       const message: ChatMessage = {
         id: eventId || crypto.randomUUID(),
         role: metadata.role === "user" ? "user" : "klanker",
@@ -114,6 +119,7 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
         conversation: conversation || undefined,
         actor,
         reactions: [],
+        artifacts: artifacts.length ? artifacts : undefined,
       };
       if (platformMessageId) {
         targetIndex.set(`${conversation}\u0000${platformMessageId}`, messages.length);
@@ -133,6 +139,34 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
     }
   }
   return messages;
+}
+
+/** Fold session-detail top-level artifacts onto restored messages
+ *  (klanker#219): refs carrying a `run` join the LAST assistant message —
+ *  run ids are not part of message events, so exact per-run attribution is
+ *  impossible on old traces; refs without a run join the final assistant
+ *  message. User messages never receive artifacts. */
+export function attachSessionArtifacts(messages: ChatMessage[], artifacts: unknown): ChatMessage[] {
+  const refs = normalizeArtifactList(artifacts);
+  if (!refs.length || !messages.length) return messages;
+  let lastAssistant = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "klanker") {
+      lastAssistant = i;
+      break;
+    }
+  }
+  if (lastAssistant < 0) return messages;
+  // Only attach refs no message already carries (dedupe by id across the batch).
+  const carried = new Set(messages.flatMap((m) => (m.artifacts || []).map((r) => r.id)));
+  const fresh = refs.filter((r) => !carried.has(r.id));
+  if (!fresh.length) return messages;
+  const out = [...messages];
+  out[lastAssistant] = {
+    ...out[lastAssistant],
+    artifacts: mergeArtifacts(out[lastAssistant].artifacts, fresh),
+  };
+  return out;
 }
 
 /** Stable merge identity. Event ids win; otherwise actor identity keeps two

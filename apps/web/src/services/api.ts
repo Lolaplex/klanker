@@ -3,6 +3,7 @@ import type { PersonaRow } from "../components/KlankerList";
 import type { StartAnswers, StartRecord } from "../onboarding.ts";
 import type {
   ArchivedPersonaRow,
+  ArtifactRef,
   ArchivedWorkspaceRow,
   DesktopBootstrap,
   DesktopSettings,
@@ -37,6 +38,7 @@ import type {
   WsInvite,
 } from "../types/klanker";
 import { parseSseChunk, parseStoreListResponse } from "../relayEvents.ts";
+import { safeArtifactPath } from "../artifacts.ts";
 import { incompatibleRelayDetail } from "../relayCompat.ts";
 import { remoteMountId } from "../hostPicker.ts";
 import { mergeHiddenProviders, readHiddenProviders, setLocalProviderEnvActive, writeHiddenProviders } from "./providerCatalog.ts";
@@ -318,6 +320,50 @@ export function httpErrorMessage(status: number, body: string): string {
     msg = m ? m[1] : msg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   }
   return `${status}${msg ? `: ${String(msg).slice(0, 300)}` : ""}`;
+}
+
+/** Build the authenticated relay URL for an artifact ref (klanker#219).
+ *  Mounted remotes ride the `/v1/remote/<id>` prefix, same-origin web calls
+ *  authenticate by cookie, desktop by bearer — the path shape is identical.
+ *  Returns "" when the ref url is not a relay artifact route (file:// or raw
+ *  filesystem paths are NEVER renderable). `?download=1` forces attachment. */
+export function artifactUrl(inst: KlankerInstance, ref: ArtifactRef, opts?: { download?: boolean }): string {
+  const path = safeArtifactPath(ref);
+  if (!path) return "";
+  const sep = path.includes("?") ? "&" : "?";
+  const suffix = opts?.download ? `${sep}download=1` : "";
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) {
+    // Absolute URL must match the instance origin so auth headers never leak to a foreign host.
+    try {
+      const targetOrigin = new URL(path).origin;
+      const instBase = base(inst);
+      const fallbackOrigin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "";
+      const instOrigin = instBase ? new URL(instBase, fallbackOrigin || undefined).origin : fallbackOrigin;
+      if (!instOrigin || targetOrigin !== instOrigin) return "";
+    } catch {
+      return "";
+    }
+    return path + suffix;
+  }
+  return base(inst) + path + suffix;
+}
+
+/** Authenticated artifact fetch — bearer secrets and hydration included.
+ *  The strip uses it for both thumbnails and downloads because an <img>
+ *  tag cannot carry an Authorization header on desktop. */
+export async function fetchArtifact(
+  inst: KlankerInstance,
+  ref: ArtifactRef,
+  opts?: { download?: boolean }
+): Promise<Response> {
+  const url = artifactUrl(inst, ref, opts);
+  if (!url) throw new Error(`artifact unavailable: ${ref.name}`);
+  const res = await authedFetch(inst, url, { headers: headers(inst) });
+  if (!res.ok) {
+    const msg = await res.text().catch(() => "");
+    throw new Error(httpErrorMessage(res.status, msg));
+  }
+  return res;
 }
 
 /** fetch with Bearer hydration: resolve the keyring secret when missing,
@@ -1658,13 +1704,26 @@ export const api = {
     persona: string,
     session: string
   ): Promise<SessionEvent[] | null> {
+    const detail = await this.sessionDetail(inst, workspace, persona, session);
+    return detail ? detail.events : null;
+  },
+
+  /** Full session detail: trace events plus the top-level artifact list the
+   *  relay attaches to the session record (klanker#219). */
+  async sessionDetail(
+    inst: KlankerInstance,
+    workspace: string,
+    persona: string,
+    session: string
+  ): Promise<{ events: SessionEvent[]; artifacts?: unknown } | null> {
     try {
-      const r = await req<{ session?: SessionEvent; events?: SessionEvent[] }>(
+      const r = await req<{ session?: SessionEvent; events?: SessionEvent[]; artifacts?: unknown }>(
         inst,
         `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/sessions/${encodeURIComponent(session)}`,
         { headers: headers(inst) }
       );
-      return r.events || [];
+      const sessionRow = (r.session && typeof r.session === "object" ? r.session : {}) as Record<string, unknown>;
+      return { events: r.events || [], artifacts: r.artifacts ?? sessionRow.artifacts };
     } catch {
       return null;
     }

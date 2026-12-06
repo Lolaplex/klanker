@@ -31,6 +31,11 @@ export type TurnEvent = {
   model?: string;
   tier?: "fast" | "agent" | "deep" | string;
   mode?: string;
+  /** Artifact frames (klanker#219): single ref on "artifact", lists on
+   *  "artifacts"/"tool_end"/"trailer". Untrusted wire shape — narrow
+   *  through artifactsFromTurnEvent. */
+  artifact?: unknown;
+  artifacts?: unknown;
   /** Set when a frame is published again for the activity machine.
    *  The chat and the cache already applied the original frame. */
   activityOnly?: boolean;

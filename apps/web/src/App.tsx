@@ -35,6 +35,7 @@ import {
   sendHeld,
 } from "./chatBuckets";
 import { eventsToMessages, mergeMessages, reconcileChat } from "./chatSync";
+import { artifactsFromTurnEvent, mergeArtifacts } from "./artifacts";
 import {
   applyPresence,
   checkpointBranch,
@@ -1196,6 +1197,17 @@ export function App() {
           reattach: () => api.attachRun(inst0, { run: busy.run, session, workspace: selWs || undefined }),
           onEvent: (ev) => {
             lastEventAt = Date.now();
+            const turnArtifacts = artifactsFromTurnEvent(ev);
+            if (turnArtifacts.length) {
+              setChats((prev) =>
+                mapChat(prev, selKey, chatId, (item) => ({
+                  ...item,
+                  messages: item.messages.map((m) =>
+                    m.id === assistantId ? { ...m, artifacts: mergeArtifacts(m.artifacts, turnArtifacts) } : m
+                  ),
+                }))
+              );
+            }
             if (ev.type === "tier" && ev.tier) {
               setChats((prev) =>
                 mapChat(prev, selKey, chatId, (item) => ({
