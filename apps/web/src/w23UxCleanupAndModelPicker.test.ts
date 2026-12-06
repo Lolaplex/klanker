@@ -53,11 +53,13 @@ async function click(el: Element) {
   });
 }
 
-async function contextmenu(el: Element, x = 40, y = 20) {
+async function contextmenu(el: Element, x = 40, y = 20): Promise<MouseEvent> {
+  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y });
   await act(async () => {
-    el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+    el.dispatchEvent(event);
     await new Promise((res) => setTimeout(res, 30));
   });
+  return event;
 }
 
 function stubFetch(handler: (url: string, init?: RequestInit) => unknown) {
@@ -202,6 +204,17 @@ async function openPicker() {
   return trigger;
 }
 
+async function typePickerSearch(value: string) {
+  const input = document.querySelector('input[placeholder="Search models or agents…"]') as HTMLInputElement;
+  assert.ok(input, "picker search input missing");
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await new Promise((res) => setTimeout(res, 20));
+  });
+}
+
 function pointer(el: Element, type: string, opts: { x?: number; y?: number; pointerId?: number; isPrimary?: boolean } = {}) {
   el.dispatchEvent(
     new PointerEvent(type, {
@@ -237,17 +250,22 @@ describe("unified model picker effort families", () => {
     }
   });
 
-  it("right-click opens the effort dropdown in canonical order and picking one commits the exact wire id", async () => {
+  it("right-clicking a manually expanded ACP family row opens the effort dropdown, suppresses the native menu and commits the exact wire id", async () => {
     const chosen: unknown[] = [];
     const r = await renderPicker({
-      pick: { provider: "acp.devin", model: "swe-2-1-medium" },
+      pick: { provider: "", model: "" },
       onPick: (p: unknown) => chosen.push(p),
     });
     try {
       await openPicker();
+      const agentToggle = document.querySelector('[data-acp-agent="acp.devin"] button[aria-expanded]') as HTMLButtonElement;
+      assert.ok(agentToggle, "agent expand toggle missing");
+      if (agentToggle.getAttribute("aria-expanded") !== "true") await click(agentToggle);
+      await flush(20);
       const rowButton = document.querySelector('[data-testid="effort-family-swe-2-1"] button') as HTMLButtonElement;
       assert.ok(rowButton, "family row button missing");
-      await contextmenu(rowButton);
+      const event = await contextmenu(rowButton);
+      assert.ok(event.defaultPrevented, "family row must suppress the native browser context menu");
       const menu = document.querySelector('[data-testid="context-menu"]');
       assert.ok(menu, "right-click did not open the effort context dropdown");
       const items = [...menu.querySelectorAll('[role="menuitem"]')];
@@ -283,6 +301,53 @@ describe("unified model picker effort families", () => {
       assert.ok(menu, "effort dropdown missing");
       const items = [...menu.querySelectorAll('[role="menuitem"]')];
       assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Low", "High"], "medium must not appear when the family lacks it");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("keeps expanded ACP effort families complete when variants are starred", async () => {
+    const chosen: unknown[] = [];
+    const r = await renderPicker({
+      favorites: [
+        { provider: "acp.devin", model: "swe-2-1-low" },
+        { provider: "acp.devin", model: "swe-2-1-high" },
+      ],
+      pick: { provider: "", model: "" },
+      onPick: (p: unknown) => chosen.push(p),
+    });
+    try {
+      await openPicker();
+      const agentToggle = document.querySelector('[data-acp-agent="acp.devin"] button[aria-expanded]') as HTMLButtonElement;
+      assert.ok(agentToggle, "agent expand toggle missing");
+      if (agentToggle.getAttribute("aria-expanded") !== "true") await click(agentToggle);
+      await flush(20);
+      const rowButton = document.querySelector('[data-testid="effort-family-swe-2-1"] button') as HTMLButtonElement;
+      assert.ok(rowButton, "starred effort variants must not break the family row");
+      const event = await contextmenu(rowButton);
+      assert.ok(event.defaultPrevented, "complete family row must suppress the native browser context menu");
+      const menu = document.querySelector('[data-testid="context-menu"]');
+      assert.ok(menu, "effort dropdown missing for a family with starred variants");
+      const items = [...menu.querySelectorAll('[role="menuitem"]')];
+      assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Low", "Medium", "High"], "starred variants must stay in the effort menu");
+      const low = menu.querySelector('[data-menu-item="effort-low"]') as HTMLButtonElement;
+      assert.ok(low, "starred low effort menu item missing");
+      await click(low);
+      assert.deepEqual(chosen[chosen.length - 1], { provider: "acp.devin", model: "swe-2-1-low" }, "menu pick must commit the starred variant's exact wire id");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("leaves single non-family ACP rows menu-free without suppressing the native menu", async () => {
+    const r = await renderPicker({ pick: { provider: "acp.devin", model: "adaptive" } });
+    try {
+      await openPicker();
+      const row = panelRow("acp.devin:adaptive") as HTMLButtonElement;
+      assert.ok(row, "adaptive row missing");
+      const event = await contextmenu(row);
+      assert.equal(document.querySelector('[data-testid="context-menu"]'), null, "adaptive has no effort variants — no effort menu must open");
+      assert.equal(event.defaultPrevented, false, "rows without a menu must leave the native browser menu alone");
     } finally {
       r.unmount();
     }
@@ -375,6 +440,8 @@ describe("unified model picker effort families", () => {
     try {
       await openPicker();
       assert.ok(panelRow("acp.devin:swe-2-1-low"), "starred exact wire id row missing");
+      await typePickerSearch("swe-2-1");
+      assert.ok(panelRow("acp.devin:swe-2-1-low"), "starred exact wire id must stay ungrouped in flat search");
     } finally {
       r.unmount();
     }
@@ -605,14 +672,18 @@ describe("useLongPress utility", () => {
     }
   });
 
-  it("long-pressing a picker family row opens the effort dropdown without activating the row", async () => {
+  it("long-pressing a manually expanded picker family row opens the effort dropdown without activating the row", async () => {
     const chosen: unknown[] = [];
     const r = await renderPicker({
-      pick: { provider: "acp.devin", model: "swe-2-1-medium" },
+      pick: { provider: "", model: "" },
       onPick: (p: unknown) => chosen.push(p),
     });
     try {
       await openPicker();
+      const agentToggle = document.querySelector('[data-acp-agent="acp.devin"] button[aria-expanded]') as HTMLButtonElement;
+      assert.ok(agentToggle, "agent expand toggle missing");
+      if (agentToggle.getAttribute("aria-expanded") !== "true") await click(agentToggle);
+      await flush(20);
       const rowButton = document.querySelector('[data-testid="effort-family-swe-2-1"] button') as HTMLButtonElement;
       pointer(rowButton, "pointerdown", { x: 24, y: 16 });
       await act(async () => new Promise((res) => setTimeout(res, 560)));

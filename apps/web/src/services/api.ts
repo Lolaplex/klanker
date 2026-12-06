@@ -409,6 +409,8 @@ const wstr = (v: unknown): string | undefined =>
   typeof v === "string" && v ? v : undefined;
 const wbool = (v: unknown): boolean | undefined =>
   typeof v === "boolean" ? v : undefined;
+const wnum = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) ? v : undefined;
 
 /** Peer-allowlist wire contract: null/omitted = all peers, [] = none,
  *  non-empty string array = explicit allowlist. Legacy booleans map onto
@@ -1330,6 +1332,12 @@ export const api = {
           url_env: wstr(p.url_env),
           key_env: wstr(p.key_env),
           key_configured: wbool(p.key_configured),
+          auto_discover: wbool(p.auto_discover),
+          key_required: wbool(p.key_required),
+          key_present: wbool(p.key_present),
+          models_ts: wnum(p.models_ts),
+          models_error: wstr(p.models_error),
+          shadows_builtin: wbool(p.shadows_builtin),
           auth_methods: Array.isArray(p.auth_methods)
             ? p.auth_methods.filter((m): m is string => typeof m === "string")
             : undefined,
@@ -1406,6 +1414,12 @@ export const api = {
           url_env: wstr(p.url_env),
           key_env: wstr(p.key_env),
           key_configured: wbool(p.key_configured),
+          auto_discover: wbool(p.auto_discover),
+          key_required: wbool(p.key_required),
+          key_present: wbool(p.key_present),
+          models_ts: wnum(p.models_ts),
+          models_error: wstr(p.models_error),
+          shadows_builtin: wbool(p.shadows_builtin),
           auth_methods: Array.isArray(p.auth_methods)
             ? p.auth_methods.filter((m): m is string => typeof m === "string")
             : undefined,
@@ -1445,6 +1459,8 @@ export const api = {
       url?: string;
       url_env?: string;
       key_env?: string;
+      key_required?: boolean;
+      auto_discover?: boolean;
       model?: string;
       models?: string[];
       command?: string;

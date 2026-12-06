@@ -100,6 +100,7 @@ interface KlankerListProps {
   onExportChat?: (ws: string, persona: string, row: SessionRow, format: "md" | "json") => void;
   onCopySessionId?: (ws: string, persona: string, row: SessionRow) => void;
   onNewWorkspace: () => void;
+  onJoinWorkspace?: () => void;
   onDeleteWorkspace: (ws: string) => void;
   onWorkspaceSettings: (ws: string) => void;
   onWorkspaceShare?: (ws: string) => void;
@@ -160,7 +161,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     workspaces, wsHostsOf, personasOf, sessionRowsOf, selWs, selPersona, openChatId,
     width, collapsed, onResize, onToggleCollapse, onExpandWs, onExpandPersona, onSelectChat,
     onSelectPersona, onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopySessionId,
-    onNewWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
+    onNewWorkspace, onJoinWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
     onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, focusSession, emptyNote, loading = false,
     sessionActivity, personaAvatar, sessionUnread, openSessionKey, attentionRows = [],
   } = props;
@@ -881,6 +882,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
             onExpandWs(ws);
           }}
           onNewWorkspace={onNewWorkspace}
+          onJoinWorkspace={onJoinWorkspace}
           onWorkspaceSettings={onWorkspaceSettings}
           onWorkspaceShare={onWorkspaceShare}
           onWorkspaceMenu={(e, w) => openMenu(e, workspaceMenuItems(w))}

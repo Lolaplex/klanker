@@ -38,6 +38,18 @@ export interface ProviderRow {
   /** Server-side secret vault holds the row's key_env (U01 contract —
    *  never the secret itself, just the configured flag). */
   key_configured?: boolean;
+  /** OpenAI-compatible model discovery metadata (agents-relay W25b). All
+   *  optional so rows from older relays keep their previous meaning. */
+  auto_discover?: boolean;
+  key_required?: boolean;
+  /** Secret presence only — never secret material. */
+  key_present?: boolean;
+  /** Last successful model-discovery cache timestamp (unix seconds on new relays). */
+  models_ts?: number;
+  /** Last discovery failure, sanitized server-side; last good models may still be present. */
+  models_error?: string;
+  /** File overlay shadows a packaged provider of the same name, when the relay exposes it. */
+  shadows_builtin?: boolean;
   /** Probe/config error reported by the relay (e.g. missing agent command). */
   error?: string;
 }
@@ -373,6 +385,10 @@ export interface HubConnectResult {
   hub_id?: string;
   device_id?: string;
   connected?: boolean;
+  /** Workspace a ws-scoped invite granted guest membership to, if any. */
+  ws?: string;
+  /** True when the hub was already linked — the grant refreshed in place. */
+  reused?: boolean;
   error?: string;
 }
 

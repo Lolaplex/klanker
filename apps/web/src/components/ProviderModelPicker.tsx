@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Check, ChevronDown, Group, RefreshCw, Star } from "lucide-react";
+import { Bot, Check, ChevronDown, RefreshCw, Star } from "lucide-react";
 import type { ModelPick, ProviderRow } from "../types/klanker";
-import { groupRows, isStarred, parseFreeId, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
+import { groupRows, isStarred, parseFreeId, pickerEligible, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
 import { modelDisplayName, providerDisplayName } from "../providerDisplay";
 import {
   EFFORT_SUFFIXES,
@@ -10,6 +10,7 @@ import {
   readModelEffort,
   splitEffortSuffix,
   writeModelEffort,
+  type EffortFamilyEntry,
   type EffortFamilyGroup,
 } from "../modelEffort";
 import { readReasoningLevel, writeReasoningLevel, type ReasoningLevel } from "../services/turnMode";
@@ -60,7 +61,6 @@ export function ProviderModelPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
-  const [grouped, setGrouped] = useState(false);
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>({});
   const [reasoning, setReasoning] = useState<ReasoningLevel>(() => readReasoningLevel());
   const inputRef = useRef<HTMLInputElement>(null);
@@ -74,20 +74,29 @@ export function ProviderModelPicker({
     }
   }, [open]);
 
-  const { llmProviders, acpProviders } = splitProviderRows(providers);
-  const llmPicked = pickerRows(llmProviders, favorites, filter);
-  const acpPicked = pickerRows(acpProviders, favorites, filter);
-  const favoriteMap = new Map<string, PickRow>();
-  for (const row of [...llmPicked.favorites, ...acpPicked.favorites]) {
-    const key = `${row.provider} ${row.model}`;
-    if (!favoriteMap.has(key)) favoriteMap.set(key, row);
-  }
-  const favRows = [...favoriteMap.values()];
-  const rows = llmPicked.rows;
   const searching = !!filter.trim();
-  const agentEntries = acpProviders
-    .map((provider) => ({ provider, rows: pickerRows([provider], [], filter).rows }))
-    .filter((entry) => entry.rows.length > 0);
+  const { acpProviders } = splitProviderRows(providers);
+  const acpProviderNames = new Set(acpProviders.map((provider) => provider.name));
+  const allPicked = pickerRows(providers, favorites, filter);
+  const favRows = allPicked.favorites;
+  const browsingRows = searching ? [] : allPicked.rows.filter((row) => !acpProviderNames.has(row.provider));
+  // Search is one flat ranked result surface across LLM rows and ACP rows;
+  // starred rows stay on top and provider badges replace the group headers.
+  const flatSearchRows = searching ? [...allPicked.favorites, ...allPicked.rows] : [];
+  const agentEntries = searching
+    ? []
+    : acpProviders
+      .map((provider) => {
+        // Effort families need the provider's complete model list. The shared
+        // browsing tail is favorite-deduped, so using it here can degrade a
+        // family to a plain ACP row once variants are starred.
+        const rows = pickerRows([provider], [], "").rows;
+        const entries = groupEffortFamilies(rows).filter((entry) =>
+          entry.type === "family" || !isStarred(entry.row, favorites)
+        );
+        return { provider, rows, entries };
+      })
+      .filter((entry) => entry.entries.length > 0);
 
   const active = !!(pick?.provider || pick?.model);
   const isAcpPick = !!pick?.provider?.toLowerCase().startsWith("acp.");
@@ -135,9 +144,13 @@ export function ProviderModelPicker({
     onPick(p);
     setOpen(false);
   };
+  const parsedFreeId = searching ? parseFreeId(filter, providers, pick?.provider || "") : null;
+  const freeIdBlockedProvider = parsedFreeId?.provider
+    ? providers.find((provider) => provider.name === parsedFreeId.provider && !pickerEligible(provider))
+    : undefined;
   const commitFreeId = () => {
-    const parsed = parseFreeId(filter, providers, pick?.provider || "");
-    if (parsed) commit(parsed);
+    if (!parsedFreeId || freeIdBlockedProvider) return;
+    commit(parsedFreeId);
   };
 
   const primaryFor = (row: PickRow): string => {
@@ -339,12 +352,13 @@ export function ProviderModelPicker({
     );
   };
 
-  const renderEntries = (list: PickRow[], showProvider: boolean): ReactNode =>
-    groupEffortFamilies(list).map((entry) =>
-      entry.type === "family" ? renderFamily(entry, showProvider) : renderRow(entry.row, showProvider),
-    );
+  const renderEntry = (entry: EffortFamilyEntry<PickRow>, showProvider: boolean): ReactNode =>
+    entry.type === "family" ? renderFamily(entry, showProvider) : renderRow(entry.row, showProvider);
 
-  const renderAgent = (provider: ProviderRow, agentRows: PickRow[]) => {
+  const renderEntries = (list: PickRow[], showProvider: boolean): ReactNode =>
+    groupEffortFamilies(list).map((entry) => renderEntry(entry, showProvider));
+
+  const renderAgent = (provider: ProviderRow, agentRows: PickRow[], entries: EffortFamilyEntry<PickRow>[]) => {
     const label = providerDisplayName(provider);
     const probedModels = (provider.models ?? []).filter((m) => m && m.trim());
     const hasModels = probedModels.length > 0;
@@ -397,14 +411,16 @@ export function ProviderModelPicker({
           // W25: no inner scroll container — expansion content flows in the
           // picker's single outer scroll context so wheel/touch never traps.
           <div data-testid={`acp-models-${provider.name}`}>
-            {renderEntries(agentRows, false)}
+            {entries.map((entry) => renderEntry(entry, false))}
           </div>
         ) : null}
       </div>
     );
   };
 
-  const noRows = rows.length === 0 && favRows.length === 0 && agentEntries.length === 0;
+  const noRows = searching
+    ? flatSearchRows.length === 0
+    : browsingRows.length === 0 && favRows.length === 0 && agentEntries.length === 0;
 
   return (
     <Popover
@@ -467,37 +483,25 @@ export function ProviderModelPicker({
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
         ) : null}
-        <button
-          type="button"
-          title={grouped ? "flat list" : "group by provider"}
-          aria-label="Group by provider"
-          aria-pressed={grouped}
-          onClick={() => setGrouped((v) => !v)}
-          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${
-            grouped
-              ? "border-accent text-ink-primary"
-              : "border-strong text-ink-muted hover:text-ink-primary"
-          }`}
-        >
-          <Group className="h-3.5 w-3.5" />
-        </button>
       </div>
 
       <div className="max-h-80 overflow-y-auto overscroll-y-contain py-1" data-testid="model-picker-scroll">
-        <div className="px-1">
-          <button
-            type="button"
-            onClick={() => commit({ provider: "", model: "" })}
-            disabled={disabled}
-            title={disabled ? "Host offline — model switching is read-only" : "workspace default"}
-            className={`flex min-h-11 w-full md:min-h-9 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
-              !active ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
-            } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
-          >
-            <span className="w-3.5 shrink-0 text-center">{!active && <Check className="h-3.5 w-3.5" />}</span>
-            <span className="font-mono text-[12px]">workspace default</span>
-          </button>
-        </div>
+        {!searching ? (
+          <div className="px-1">
+            <button
+              type="button"
+              onClick={() => commit({ provider: "", model: "" })}
+              disabled={disabled}
+              title={disabled ? "Host offline — model switching is read-only" : "workspace default"}
+              className={`flex min-h-11 w-full md:min-h-9 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
+                !active ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
+              } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
+            >
+              <span className="w-3.5 shrink-0 text-center">{!active && <Check className="h-3.5 w-3.5" />}</span>
+              <span className="font-mono text-[12px]">workspace default</span>
+            </button>
+          </div>
+        ) : null}
 
         {(disabled || stale) && (
           <div className="mx-2 mt-2 rounded-md border border-subtle bg-elevated px-2 py-1.5 text-[10px] text-ink-secondary" data-testid="offline-provider-banner">
@@ -506,7 +510,7 @@ export function ProviderModelPicker({
           </div>
         )}
 
-        {favRows.length > 0 && (
+        {!searching && favRows.length > 0 && (
           <>
             <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">
               favorites
@@ -515,38 +519,45 @@ export function ProviderModelPicker({
           </>
         )}
 
-        {rows.length > 0 ? (
-          grouped ? (
+        {searching ? (
+          flatSearchRows.length > 0 ? (
             <>
-              <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">MODELS</div>
-              {groupRows(rows).map((g) => (
-                <div key={g.provider}>
-                  <div className="flex items-center gap-2 px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">
-                    <span className="truncate">{providerDisplayName(g.provider)}</span>
-                    {g.error && <span className="truncate normal-case text-ink-secondary">⚠ {g.error}</span>}
-                  </div>
-                  {renderEntries(g.rows, false)}
+              <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">RESULTS</div>
+              {favRows.map((r) => renderRow(r, true))}
+              {renderEntries(allPicked.rows, true)}
+            </>
+          ) : null
+        ) : browsingRows.length > 0 ? (
+          <>
+            <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">MODELS</div>
+            {groupRows(browsingRows).map((g) => (
+              <div key={g.provider} data-testid={`provider-group-${g.provider}`}>
+                <div className="flex items-center gap-2 px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">
+                  <span className="truncate">{providerDisplayName(g.provider)}</span>
+                  {g.error && <span className="truncate normal-case text-ink-secondary">⚠ {g.error}</span>}
                 </div>
-              ))}
-            </>
-          ) : (
-            <>
-              <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">MODELS</div>
-              {renderEntries(rows, true)}
-            </>
-          )
+                {renderEntries(g.rows, false)}
+              </div>
+            ))}
+          </>
         ) : null}
 
         {agentEntries.length > 0 ? (
           <>
             <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">CODING AGENTS · ACP</div>
-            {agentEntries.map(({ provider, rows: agentRows }) => renderAgent(provider, agentRows))}
+            {agentEntries.map(({ provider, rows: agentRows, entries }) => renderAgent(provider, agentRows, entries))}
           </>
         ) : null}
 
         {noRows && (
           <div className="px-3 py-3 text-ink-dim">
-            {filter ? (disabled ? "no match — host offline, free ids are read-only" : "no match — enter keeps it as a free id") : disabled ? "host offline — no cached models" : "no providers"}
+            {filter
+              ? freeIdBlockedProvider
+                ? `${providerDisplayName(freeIdBlockedProvider.name)} needs its required key — configure it in settings`
+                : disabled
+                  ? "no match — host offline, free ids are read-only"
+                  : "no match — enter keeps it as a free id"
+              : disabled ? "host offline — no cached models" : "no providers"}
           </div>
         )}
       </div>

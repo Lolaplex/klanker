@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Check, ChevronsUpDown, Cloud, Globe, LayoutGrid, Plus, Settings2, Share2, WifiOff } from "lucide-react";
+import { Check, ChevronsUpDown, Cloud, Globe, LayoutGrid, Plus, Settings2, Share2, Users, WifiOff } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge, WsBadgeKind } from "../wsTree";
 import { Popover } from "./ui/Popover";
@@ -30,6 +30,7 @@ interface WorkspaceSwitcherFooterProps {
   iconMode: boolean;
   onSwitchWorkspace: (ws: string) => void;
   onNewWorkspace: () => void;
+  onJoinWorkspace?: () => void;
   onWorkspaceSettings: (ws: string) => void;
   onWorkspaceShare?: (ws: string) => void;
   onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow) => void;
@@ -45,6 +46,7 @@ export function WorkspaceSwitcherFooter({
   iconMode,
   onSwitchWorkspace,
   onNewWorkspace,
+  onJoinWorkspace,
   onWorkspaceSettings,
   onWorkspaceShare,
   onWorkspaceMenu,
@@ -120,6 +122,18 @@ export function WorkspaceSwitcherFooter({
         >
           <Plus className="h-3 w-3" /> New workspace
         </button>
+        {onJoinWorkspace && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              onJoinWorkspace();
+            }}
+            className="flex min-h-9 w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary"
+          >
+            <Users className="h-3 w-3" /> Join shared workspace
+          </button>
+        )}
       </div>
     </>
   );
