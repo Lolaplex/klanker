@@ -89,7 +89,7 @@ describe("artifactUrl safety", () => {
   });
 
   it("rejects raw local filesystem paths", () => {
-    assert.equal(safeArtifactPath({ ...imgRef, url: "C:\\Users\\x\\plot.png" }), null);
+    assert.equal(safeArtifactPath({ ...imgRef, url: "C:\\tmp\\plot.png" }), null);
     assert.equal(safeArtifactPath({ ...imgRef, url: "/tmp/plot.png" }), null);
     assert.equal(safeArtifactPath({ ...imgRef, url: "" }), null);
   });
