@@ -1197,6 +1197,7 @@ export function App() {
           reattach: () => api.attachRun(inst0, { run: busy.run, session, workspace: selWs || undefined }),
           onEvent: (ev) => {
             lastEventAt = Date.now();
+            if (ev.type === "approval_wait" || ev.type === "approval_resolved") approvals.refresh();
             const turnArtifacts = artifactsFromTurnEvent(ev);
             if (turnArtifacts.length) {
               setChats((prev) =>

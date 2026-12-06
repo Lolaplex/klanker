@@ -33,6 +33,7 @@ export interface ActivityFacts {
   link: LinkKind;
   phase: TurnPhase;
   openTools: readonly string[];
+  openApprovals: readonly string[];
   sawDelta: boolean;
   awaitingUser: boolean;
   reattaching: boolean;
@@ -134,6 +135,7 @@ export function emptyFacts(): ActivityFacts {
     link: "unknown",
     phase: "quiet",
     openTools: [],
+    openApprovals: [],
     sawDelta: false,
     awaitingUser: false,
     reattaching: false,
@@ -146,7 +148,7 @@ export function targetFromFacts(facts: ActivityFacts): ActivityState {
   if (facts.link === "offline") return "offline";
   if (facts.phase === "error") return "error";
   if (facts.reattaching || facts.link === "connecting") return "connecting";
-  if (facts.awaitingUser) return "waiting-for-user";
+  if (facts.awaitingUser || facts.openApprovals.length > 0) return "waiting-for-user";
   if (facts.openTools.length > 0 || facts.phase === "tool") return "tool-running";
   if (facts.phase === "streaming") return "streaming";
   if (facts.phase === "thinking" || facts.phase === "started") return "thinking";
@@ -162,18 +164,22 @@ function sameFacts(a: ActivityFacts, b: ActivityFacts): boolean {
     a.sawDelta !== b.sawDelta ||
     a.awaitingUser !== b.awaitingUser ||
     a.reattaching !== b.reattaching ||
-    a.openTools.length !== b.openTools.length
+    a.openTools.length !== b.openTools.length ||
+    a.openApprovals.length !== b.openApprovals.length
   ) {
     return false;
   }
   for (let i = 0; i < a.openTools.length; i++) {
     if (a.openTools[i] !== b.openTools[i]) return false;
   }
+  for (let i = 0; i < a.openApprovals.length; i++) {
+    if (a.openApprovals[i] !== b.openApprovals[i]) return false;
+  }
   return true;
 }
 
 function cloneFacts(facts: ActivityFacts): ActivityFacts {
-  return { ...facts, openTools: facts.openTools.slice() };
+  return { ...facts, openTools: facts.openTools.slice(), openApprovals: facts.openApprovals.slice() };
 }
 
 /** Fold one turn frame into facts. Ping does not change the phase. */
@@ -186,6 +192,7 @@ export function applyTurnEvent(facts: ActivityFacts, ev: TurnEvent, seq: { n: nu
     case "start":
       next.phase = "started";
       next.openTools = [];
+      next.openApprovals = [];
       next.sawDelta = false;
       clearHold();
       return next;
@@ -225,13 +232,27 @@ export function applyTurnEvent(facts: ActivityFacts, ev: TurnEvent, seq: { n: nu
       next.phase = open.length > 0 ? "tool" : next.sawDelta ? "streaming" : "thinking";
       return next;
     }
+    case "approval_wait": {
+      clearHold();
+      const id = ev.approval_id || ev.id || "approval";
+      if (!next.openApprovals.includes(id)) next.openApprovals = [...next.openApprovals, id];
+      return next;
+    }
+    case "approval_resolved": {
+      clearHold();
+      const id = ev.approval_id || ev.id;
+      next.openApprovals = id ? next.openApprovals.filter((open) => open !== id) : [];
+      return next;
+    }
     case "error":
       next.phase = "error";
       next.openTools = [];
+      next.openApprovals = [];
       next.reattaching = false;
       return next;
     case "trailer":
       next.openTools = [];
+      next.openApprovals = [];
       next.reattaching = false;
       next.phase = (ev.returncode && ev.returncode !== 0) || ev.error ? "error" : "done";
       return next;
@@ -333,6 +354,7 @@ function snapshotOf(core: MachineCore): ActivitySnapshot {
     facts: {
       ...core.facts,
       openTools: core.facts.openTools.slice(),
+      openApprovals: core.facts.openApprovals.slice(),
     },
   };
 }
@@ -420,6 +442,7 @@ export function createActivityMachine(scheduler: Scheduler, timing: ActivityTimi
           }
         } else {
           core.liveOn = false;
+          facts.openApprovals = [];
           if (
             facts.phase === "started" ||
             facts.phase === "thinking" ||
