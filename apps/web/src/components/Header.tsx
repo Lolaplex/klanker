@@ -1,5 +1,6 @@
 import React from "react";
-import { Menu, Minus, PanelRight, Search, Settings, Square, WifiOff, X } from "lucide-react";
+import { Copy, Download, Menu, Minus, MoreHorizontal, PanelRight, Search, Settings, Square, WifiOff, X } from "lucide-react";
+import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 
 interface HeaderProps {
@@ -30,6 +31,8 @@ interface HeaderProps {
   controls?: React.ReactNode;
   /** Persona cube for the open chat. The shell owns the state. */
   personaMark?: React.ReactNode;
+  /** Mobile-accessible transcript export/copy menu for the open chat. */
+  exportMenu?: { disabled?: boolean; onExport: (format: "md" | "json", action: "download" | "copy") => void };
 }
 
 type TauriWindow = { minimize(): Promise<void>; toggleMaximize(): Promise<void>; close(): Promise<void> };
@@ -95,6 +98,7 @@ export const Header: React.FC<HeaderProps> = ({
   pendingApprovals = 0,
   controls,
   personaMark,
+  exportMenu,
 }) => {
   const win = tauriWindow();
   const run = (fn: (w: TauriWindow) => Promise<void>) => () => {
@@ -109,6 +113,7 @@ export const Header: React.FC<HeaderProps> = ({
   if (relayDown) degradedReasons.push(status?.detail ? `${label}: ${status.detail}` : label);
   if (hubOffline) degradedReasons.push("hub offline — synced members unreachable");
   const degraded = Boolean(activeInstance) && degradedReasons.length > 0;
+  const [exportOpen, setExportOpen] = React.useState(false);
 
   return (
     <header
@@ -166,6 +171,44 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           )}
           {controls}
+          {exportMenu ? (
+            <AdaptivePopover
+              open={exportOpen}
+              onOpenChange={setExportOpen}
+              title="Chat export"
+              widthClass="w-56"
+              trigger={
+                <button type="button" aria-label="Chat export menu" title="Export or copy chat" disabled={exportMenu.disabled} className={iconBtn}>
+                  <MoreHorizontal className="h-3.5 w-3.5" />
+                </button>
+              }
+            >
+              {({ close }) => (
+                <div className="py-1" data-testid="header-export-menu">
+                  {([
+                    ["download", "md", "Export Markdown", Download],
+                    ["download", "json", "Export JSON", Download],
+                    ["copy", "md", "Copy as Markdown", Copy],
+                    ["copy", "json", "Copy as JSON", Copy],
+                  ] as const).map(([action, fmt, label, Icon]) => (
+                    <button
+                      key={`${action}-${fmt}`}
+                      type="button"
+                      disabled={exportMenu.disabled}
+                      onClick={() => {
+                        close();
+                        exportMenu.onExport(fmt, action);
+                      }}
+                      className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left font-mono text-[11px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </AdaptivePopover>
+          ) : null}
           <button type="button" onClick={onOpenPalette} aria-label="Open command palette" title="Command palette (Ctrl/⌘ K)" className={iconBtn}>
             <Search className="h-3.5 w-3.5" />
             <kbd className="hidden lg:inline font-mono text-[10px] text-ink-dim">{isMac ? "⌘K" : "Ctrl K"}</kbd>

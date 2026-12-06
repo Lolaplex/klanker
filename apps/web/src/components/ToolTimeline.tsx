@@ -92,6 +92,62 @@ export function applyLiveTurnEvent(steps: TimelineStep[], ev: TurnEvent): Timeli
   return steps;
 }
 
+
+export type PersonaToolInfo = {
+  kind: "ask" | "handoff";
+  from: string;
+  to: string;
+  status: TimelineStep["status"];
+  summary: string;
+};
+
+function jsonish(value: string): Record<string, unknown> {
+  if (!value) return {};
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+function field(row: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === "string" && value) return value;
+  }
+  return "";
+}
+
+/** Compact projection shared by live tool frames and historical trace rows. */
+export function personaToolInfo(step: TimelineStep): PersonaToolInfo | null {
+  const title = step.title.toLowerCase();
+  const kind = title.includes("persona.ask") ? "ask" : title.includes("persona.handoff") ? "handoff" : null;
+  if (!kind) return null;
+  const args = jsonish(step.args || "");
+  const result = jsonish(step.result || "");
+  const from = field(args, "from", "from_persona", "sender") || field(result, "from", "from_persona") || "current";
+  const to = field(args, "to", "to_persona", "target", "persona") || field(result, "to", "to_persona") || "Klanker";
+  const summary = field(result, "reply", "reply_summary", "result", "summary") || step.result || step.error || field(args, "question", "title", "note");
+  return { kind, from, to, status: step.status, summary };
+}
+
+export function PersonaToolCard({ step }: { step: TimelineStep }) {
+  const info = personaToolInfo(step);
+  if (!info) return null;
+  return (
+    <details className="rounded-md border border-subtle bg-main px-2.5 py-2" data-testid={`persona-${info.kind}-card`}>
+      <summary className="flex cursor-pointer list-none items-center gap-2 text-ink-secondary">
+        {icon(step)}
+        <span className="font-semibold text-ink-primary">{info.kind === "ask" ? "consult" : "handoff"}</span>
+        <span className="min-w-0 flex-1 truncate">{info.from} → {info.to}</span>
+        <span className={`rounded-full border px-1.5 py-0.5 text-[9px] uppercase ${step.status === "error" ? "border-strong text-ink-primary" : "border-subtle text-ink-muted"}`}>{step.status}</span>
+      </summary>
+      {info.summary ? <div className="mt-2 whitespace-pre-wrap border-t border-subtle pt-2 text-ink-secondary">{info.summary}</div> : null}
+    </details>
+  );
+}
+
 export function usageFromTurnEvent(cur: UsageStats, ev: TurnEvent): UsageStats {
   if (ev.type !== "usage") return cur;
   return {
@@ -131,6 +187,7 @@ export function ToolTimeline({ steps, usage, defaultOpen = false, scopeLabel = "
         <ol className="max-h-72 overflow-y-auto border-t border-subtle px-2 py-1.5">
           {rows.map((s) => (
             <li key={s.id} className="border-l border-strong pl-2 py-1 ml-1.5">
+              {personaToolInfo(s) ? <PersonaToolCard step={s} /> : (
               <details>
                 <summary className="flex cursor-pointer list-none items-center gap-2 text-ink-secondary">
                   {icon(s)}
@@ -142,6 +199,7 @@ export function ToolTimeline({ steps, usage, defaultOpen = false, scopeLabel = "
                 {s.result ? <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded bg-main p-2 text-ink-secondary">{s.result}</pre> : null}
                 {s.error ? <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded bg-main p-2 text-ink-primary">{s.error}</pre> : null}
               </details>
+              )}
             </li>
           ))}
         </ol>

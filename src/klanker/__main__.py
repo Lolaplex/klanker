@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sys
+import uuid
 import threading
 from pathlib import Path
 
@@ -133,6 +134,107 @@ def _non_negative_int(raw: str) -> int:
         raise argparse.ArgumentTypeError(
             f"must be an integer >= 0 (0 = no limit): {raw!r}")
     return val
+
+
+def _persona_closed_error(ws, persona: str) -> str:
+    # User-facing peer-policy refusal for direct persona contact.
+    from agents_workspace.inbox import persona_meta
+
+    meta = persona_meta(ws, persona)
+    if meta.get("accepts_messages") is False:
+        return f"persona {persona} does not accept messages"
+    return ""
+
+
+def _wake_persona_task(ws, task: dict, *, timeout_sec: int = 900) -> dict:
+    # Run one handed-off task synchronously and persist its terminal state.
+    # agents_relay.wake is daemon-threaded; a one-shot CLI must not exit first.
+    from agents_relay import wake as relay_wake
+    from agents_relay.loop_client import run_loop_turn
+
+    task_id = str(task.get("id") or "")
+    owner = str(task.get("owner") or task.get("to_persona") or "")
+    relay_wake._write_status(ws, task_id, "running", note="wake spawned")
+    status, result, summary = "failed", "", ""
+    try:
+        res = run_loop_turn(
+            channel="handoff",
+            user=str(task.get("user") or task.get("from_persona") or "handoff"),
+            message=relay_wake._prompt(task),
+            persona=owner,
+            workspace=ws.id,
+            session=f"routine:handoff:{task_id}",
+            timeout_sec=timeout_sec,
+            extra_env={
+                "AGENTS_PERSONA": owner,
+                "AGENTS_PERSONA_HOP": str(int(task.get("hop") or 0)),
+                "AGENTS_THREAD_ID": str(task.get("thread_id") or ""),
+            },
+        )
+        rc = int(getattr(res, "returncode", 1) or 0)
+        reply = str(getattr(res, "reply", "") or "").strip()
+        status = "done" if rc == 0 else "failed"
+        result = reply or f"turn exit {rc}"
+        summary = reply
+    except Exception as exc:  # wake failure is task state, not a traceback wall
+        result = str(exc)
+    relay_wake._finish(ws, task_id, status, result, summary)
+    task["status"] = status
+    task["result"] = result
+    task["reply_summary"] = summary
+    return task
+
+
+def _persona_ask_command(ws, args) -> int:
+    import json as _json
+
+    from agents_relay.loop_client import run_loop_turn
+    from agents_workspace.inbox import create_task
+
+    refusal = _persona_closed_error(ws, args.to)
+    if refusal:
+        print(f"Error: {refusal}", file=sys.stderr)
+        return 2
+    session = f"routine:ask:{uuid.uuid4().hex[:12]}"
+    try:
+        task = create_task(
+            ws, args.to, args.question,
+            user=getattr(args, "user", "") or "user",
+            mode="ask",
+            status="running",
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        res = run_loop_turn(
+            channel="persona.ask",
+            user=getattr(args, "user", "") or "user",
+            message=args.question,
+            persona=args.to,
+            workspace=ws.id,
+            session=session,
+            timeout_sec=int(getattr(args, "timeout", 120) or 120),
+            extra_env={"AGENTS_THREAD_ID": str(task.get("thread_id") or "")},
+        )
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    rc = int(getattr(res, "returncode", 1) or 0)
+    reply = str(getattr(res, "reply", "") or "").strip()
+    from agents_relay import wake as relay_wake
+
+    relay_wake._finish(ws, str(task.get("id") or ""), "done" if rc == 0 else "failed", reply or f"turn exit {rc}", reply)
+    if getattr(args, "json", False):
+        print(_json.dumps({"ok": rc == 0, "to": args.to, "reply": reply, "session": session}, ensure_ascii=False))
+    elif reply:
+        print(reply)
+    if rc != 0:
+        err = str(getattr(res, "stderr", "") or "").strip()
+        if err:
+            print(err, file=sys.stderr)
+        return rc or 1
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -268,6 +370,7 @@ def build_parser() -> argparse.ArgumentParser:
     persona_sub = persona_p.add_subparsers(dest="persona_cmd")
     persona_list = persona_sub.add_parser("list", help="List personas in the workspace")
     persona_list.add_argument("--workspace", default="", help="Data workspace id")
+    persona_list.add_argument("--json", action="store_true", help="Output JSON format")
     persona_add = persona_sub.add_parser("add", help="Add an equal persona")
     persona_add.add_argument("id", help="Persona id (ids only: no paths, no labels)")
     persona_add.add_argument("--workspace", default="", help="Data workspace id")
@@ -282,12 +385,22 @@ def build_parser() -> argparse.ArgumentParser:
     persona_task.add_argument("--note", default="", help="Free-form note")
     persona_task.add_argument("--user", default="", help="Creating user")
     persona_task.add_argument("--workspace", default="", help="Data workspace id")
-    persona_hand = persona_sub.add_parser("handoff", help="Move a task to another persona (explicit ownership)")
-    persona_hand.add_argument("task", help="Task id (tsk_...)")
-    persona_hand.add_argument("--to", required=True, help="Target persona id")
+    persona_hand = persona_sub.add_parser("handoff", help="Move a task or create+move a handoff to another persona")
+    persona_hand.add_argument("target", help="Task id with --to, or target persona id in the positional form")
+    persona_hand.add_argument("title", nargs="?", default="", help="Task title when using handoff <to> <title>")
+    persona_hand.add_argument("--to", default="", help="Target persona id (legacy explicit form)")
     persona_hand.add_argument("--from", dest="from_persona", default="", help="Expected current owner (fails on mismatch)")
     persona_hand.add_argument("--note", default="", help="Handoff note")
+    persona_hand.add_argument("--wake", action="store_true", help="Run the handed-off task immediately")
+    persona_hand.add_argument("--timeout", type=int, default=900, help="Wake timeout in seconds")
+    persona_hand.add_argument("--json", action="store_true", help="Output JSON format")
     persona_hand.add_argument("--workspace", default="", help="Data workspace id")
+    persona_ask = persona_sub.add_parser("ask", help="Ask another persona one isolated question")
+    persona_ask.add_argument("to", help="Target persona id")
+    persona_ask.add_argument("question", help="Question text")
+    persona_ask.add_argument("--timeout", type=int, default=120, help="Turn timeout in seconds")
+    persona_ask.add_argument("--json", action="store_true", help="Output JSON format")
+    persona_ask.add_argument("--workspace", default="", help="Data workspace id")
 
     # 3d2. Import agent assets from other CLIs
     import_p = sub.add_parser("import", help="Import ~/.claude, ~/.codex, ~/.cursor rules/skills/mcp into a workspace")
@@ -601,16 +714,35 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"task {task['id']} -> {task['owner']}: {task.get('title','')}")
                 return 0
             try:
-                task = handoff(
-                    ws, args.task, args.to,
-                    from_persona=getattr(args, "from_persona", "") or "",
-                    note=getattr(args, "note", "") or "",
-                )
+                if getattr(args, "to", ""):
+                    task = handoff(
+                        ws, args.target, args.to,
+                        from_persona=getattr(args, "from_persona", "") or "",
+                        note=getattr(args, "note", "") or "",
+                    )
+                elif args.title:
+                    task = create_task(
+                        ws, args.target, args.title,
+                        note=getattr(args, "note", "") or "",
+                        user=getattr(args, "user", "") or "user",
+                        mode="handoff",
+                        wake=bool(getattr(args, "wake", False)),
+                    )
+                else:
+                    print("Error: handoff needs <task> --to <persona> or <persona> <title>", file=sys.stderr)
+                    return 2
+                if getattr(args, "wake", False):
+                    task = _wake_persona_task(ws, task, timeout_sec=int(getattr(args, "timeout", 900) or 900))
             except ValueError as exc:
                 print(f"Error: {exc}", file=sys.stderr)
                 return 2
-            print(f"task {task['id']} -> {task['owner']}")
-            return 0
+            if getattr(args, "json", False):
+                import json as _json
+                print(_json.dumps({"ok": task.get("status") != "failed", "task": task}, ensure_ascii=False))
+            else:
+                status = f" [{task.get('status')}]" if task.get("status") else ""
+                print(f"task {task['id']} -> {task['owner']}{status}")
+            return 0 if task.get("status") != "failed" else 1
         if cmd == "add":
             pid = args.id.strip()
             from agents_relay.turn import valid_id
@@ -623,12 +755,32 @@ def main(argv: list[str] | None = None) -> int:
             })
             print(f"persona {pid} added to workspace {ws.id}")
             return 0
+        if cmd == "ask":
+            return _persona_ask_command(ws, args)
         rows = list_personas(ws)
-        for row in rows:
-            rid = row.get("id", "?")
-            role = row.get("role") or ""
-            suffix = f" — {role}" if role else ""
-            print(f"{rid}{suffix}")
+        if getattr(args, "json", False):
+            import json as _json
+
+            from agents_workspace.inbox import persona_meta
+
+            rows = [
+                {
+                    "id": row.get("id", ""),
+                    "name": row.get("name") or row.get("id", ""),
+                    "role": row.get("role") or "",
+                    **row,
+                    "accepts_messages": persona_meta(ws, str(row.get("id") or "")).get("accepts_messages", True),
+                    "allow_peers": persona_meta(ws, str(row.get("id") or "")).get("allow_peers", []),
+                }
+                for row in rows
+            ]
+            print(_json.dumps(rows, ensure_ascii=False))
+        else:
+            for row in rows:
+                rid = row.get("id", "?")
+                role = row.get("role") or ""
+                suffix = f" — {role}" if role else ""
+                print(f"{rid}{suffix}")
         return 0
 
     elif args.command == "import":

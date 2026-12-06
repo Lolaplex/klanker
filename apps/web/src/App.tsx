@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, useMemo } from "react";
+import { useState, useRef, useCallback, useEffect, useMemo, useSyncExternalStore, lazy, Suspense } from "react";
 import { Header } from "./components/Header";
 import { KlankerList } from "./components/KlankerList";
 import { ChatConsole, type ChatPick } from "./components/ChatConsole";
@@ -53,7 +53,7 @@ import { refreshProviders as forceHostProviderRefresh } from "./services/streamE
 import { Kicker, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
 import { AuthGate } from "./components/AuthGate";
-import { WorkbenchRail } from "./components/workbench/WorkbenchRail";
+const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").then((m) => ({ default: m.WorkbenchRail })));
 import type { WorkbenchDetail, WorkbenchTabId } from "./components/workbench/types";
 import { WorkspaceModal, type WorkspaceTab } from "./components/WorkspaceModal";
 import { PersonaEditorModal } from "./components/PersonaEditorModal";
@@ -73,12 +73,13 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { OnboardingEmpty } from "./components/OnboardingEmpty";
 import { FirstPersonaCard } from "./components/FirstPersonaCard";
 import { ActivityProvider, type ActivityEnv } from "./activity/context";
-import { activityKey } from "./activity/registry";
+import { activityKey, sharedMachine } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
 import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
 import { OnboardingFrame } from "./components/OnboardingFrame";
 import { parseStartRecord, type QuestionPage, type StartAnswers, type StartRecord } from "./onboarding";
-import { currentFace, rememberFace, rollLook } from "./activity/appearance";
+import { currentFace, rememberFace, rollLook, subscribeLooks } from "./activity/appearance";
+import { personaFaceToSvg, updateDocumentFavicon } from "./activity/favicon";
 import {
   applyPersonaName,
   browserSessionStore,
@@ -95,7 +96,7 @@ import {
   personaVisibleLabel,
   type PersonaNameTarget,
 } from "./firstPersona";
-import { chatToJson, chatToMarkdown, downloadText, exportStem } from "./chatExport";
+import { chatToJson, chatToMarkdown, copyText, downloadText, exportStem } from "./chatExport";
 import { forkSession } from "./services/workbenchApi";
 import { fetchSWR, invalidateSWR, invalidateSWRDomain, mutateSWR, peekSWR, removeSWR, swrKey, wireSwrInvalidations, writeSWR } from "./services/swrCache";
 import { providerRowsKey, sessionEventsKey, sessionListKey, type SidebarSession } from "./services/sessionCache";
@@ -1402,7 +1403,17 @@ export function App() {
     });
   }, [selKey]);
 
-  const exportOpenChat = useCallback((fmt: "md" | "json") => {
+  const deliverChatExport = useCallback((fmt: "md" | "json", stem: string, text: string, action: "download" | "copy") => {
+    if (action === "copy") {
+      void copyText(text).then((ok) => pushToast(ok ? `copied chat as ${fmt.toUpperCase()}` : "copy failed", ok ? "success" : "error"));
+      return;
+    }
+    if (fmt === "md") downloadText(`${stem}.md`, text, "text/markdown");
+    else downloadText(`${stem}.json`, text, "application/json");
+    pushToast(`exported chat as .${fmt}`, "success");
+  }, [pushToast]);
+
+  const exportOpenChat = useCallback((fmt: "md" | "json", action: "download" | "copy" = "download") => {
     if (!messages.length) {
       pushToast("nothing to export yet", "info");
       return;
@@ -1411,36 +1422,45 @@ export function App() {
     const session = `${selWs || "default"} · ${selPersona || "default"} · ${openChat?.session || "new"}`;
     const doc = { agent: activeInstance?.name || "klanker", speaker, session, messages };
     const stem = exportStem(session || "chat");
-    if (fmt === "md") downloadText(`${stem}.md`, chatToMarkdown(doc), "text/markdown");
-    else downloadText(`${stem}.json`, chatToJson(doc), "application/json");
-    pushToast(`exported chat as .${fmt}`, "success");
-  }, [activeInstance?.name, messages, openChat?.session, pushToast, selPersona, selWs, tree]);
+    const fallback = () => fmt === "md" ? chatToMarkdown(doc) : chatToJson(doc);
+    const sessionId = openChat?.session || "";
+    if (!activeInstance || !sessionId) {
+      deliverChatExport(fmt, stem, fallback(), action);
+      return;
+    }
+    void api.exportSession(activeInstance, selWs || "default", sessionId, fmt).then((relayText) => {
+      deliverChatExport(fmt, stem, relayText ?? fallback(), action);
+    });
+  }, [activeInstance, deliverChatExport, messages, openChat?.session, pushToast, selPersona, selWs, tree]);
 
-  const exportSessionChat = useCallback((ws: string, persona: string, row: SessionRow, fmt: "md" | "json") => {
+  const exportSessionChat = useCallback((ws: string, persona: string, row: SessionRow, fmt: "md" | "json", action: "download" | "copy" = "download") => {
     const inst0 = activeInstance;
     if (!inst0 || !row.session) {
       pushToast("nothing to export yet", "info");
       return;
     }
-    void api.sessionEvents(inst0, ws, persona, row.session).then((events) => {
-      if (!events) {
-        pushToast("export failed: session unavailable", "error");
-        return;
-      }
+    const speaker = personaVisibleLabel(tree.personasOf(ws)?.find((p) => p.id === persona), persona) || inst0.name;
+    const session = `${ws || "default"} · ${persona || "default"} · ${row.session}`;
+    const stem = exportStem(session || "chat");
+    const fallbackText = async () => {
+      const events = await api.sessionEvents(inst0, ws, persona, row.session);
+      if (!events) throw new Error("session unavailable");
       const restored = eventsToMessages(events);
-      if (!restored.length) {
-        pushToast("nothing to export yet", "info");
-        return;
-      }
-      const speaker = personaVisibleLabel(tree.personasOf(ws)?.find((p) => p.id === persona), persona) || inst0.name;
-      const session = `${ws || "default"} · ${persona || "default"} · ${row.session}`;
+      if (!restored.length) return "";
       const doc = { agent: inst0.name || "klanker", speaker, session, messages: restored };
-      const stem = exportStem(session || "chat");
-      if (fmt === "md") downloadText(`${stem}.md`, chatToMarkdown(doc), "text/markdown");
-      else downloadText(`${stem}.json`, chatToJson(doc), "application/json");
-      pushToast(`exported chat as .${fmt}`, "success");
-    });
-  }, [activeInstance, pushToast, tree]);
+      return fmt === "md" ? chatToMarkdown(doc) : chatToJson(doc);
+    };
+    void api.exportSession(inst0, ws, row.session, fmt)
+      .then(async (relayText) => relayText ?? await fallbackText())
+      .then((text) => {
+        if (!text) {
+          pushToast("nothing to export yet", "info");
+          return;
+        }
+        deliverChatExport(fmt, stem, text, action);
+      })
+      .catch((e) => pushToast(`export failed: ${e instanceof Error ? e.message : e}`, "error"));
+  }, [activeInstance, deliverChatExport, pushToast, tree]);
 
   const copySessionId = useCallback((_ws: string, _persona: string, row: SessionRow) => {
     const id = row.session || row.chatId;
@@ -1614,6 +1634,8 @@ export function App() {
       { id: "fork-chat", section: "chat", label: "Fork current chat", keywords: "branch session copy", disabled: !openChat?.session, run: () => openChat?.session && forkChat(selWs, selPersona || "default", { chatId: openChat.id, session: openChat.session, label: headerChatTitle || openChat.session, pending: false }) },
       { id: "export-md", section: "chat", label: "Export chat as Markdown", keywords: "download transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md") },
       { id: "export-json", section: "chat", label: "Export chat as JSON", keywords: "download transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json") },
+      { id: "copy-md", section: "chat", label: "Copy chat as Markdown", keywords: "clipboard transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md", "copy") },
+      { id: "copy-json", section: "chat", label: "Copy chat as JSON", keywords: "clipboard transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json", "copy") },
       { id: "stop-turn", section: "chat", label: "Stop current turn", shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
       { id: "toggle-sidebar", section: "shell", label: effectiveSidebarCollapsed ? "Show sidebar" : "Hide sidebar", shortcut: "⌘B", run: () => toggleSidebar() },
       { id: "toggle-workbench", section: "shell", label: workbenchOpen ? "Hide workbench" : "Show workbench", shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
@@ -1641,6 +1663,12 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree.workspaces, tree.personasOf, tree.sessionRowsOf, openChat?.id, openChat?.session, messages.length, isLoadingTurn, effectiveSidebarCollapsed, workbenchOpen, selWs, selPersona, headerChatTitle, exportOpenChat, forkChat, toggleTheme, pushToast]);
 
+  const activeFace = useSyncExternalStore(
+    subscribeLooks,
+    () => currentFace(selWs || "default", selPersona || "default"),
+    () => currentFace(selWs || "default", selPersona || "default"),
+  );
+
   const selectedPersonaRow = tree.personasOf(selWs)?.find((p) => p.id === selPersona);
   const personaLabel = personaVisibleLabel(selectedPersonaRow, selPersona);
   const firstPersonaRow = firstPersona(tree.personasOf(selWs));
@@ -1655,6 +1683,7 @@ export function App() {
     needsFirstPersonaName(tree.personasOf(selWs)) &&
     !(isFirstPersonaSkipped(selWs, browserSessionStore()) || personaSkipNonce < 0)
   );
+  const faviconFace = activeFace ?? (selectedPersonaRow?.appearance ? { appearance: selectedPersonaRow.appearance, avatar: selectedPersonaRow.avatar ?? null } : null);
   const rolledFace = useRef(new Set<string>());
   useEffect(() => {
     if (!activeInstance) return;
@@ -1677,6 +1706,22 @@ export function App() {
   const activityLink = linkFromStatus(herdStatus);
   const openBusy = openChat ? busyForChat(turnBusy, openChat.id) : null;
   const openSession = openBusy?.session || openChat?.session || "";
+  const faviconKey = activityKey(selWs || "default", selPersona || "default", openSession || "");
+  const faviconSubscribe = useCallback((listener: () => void) => sharedMachine(faviconKey).subscribe(listener), [faviconKey]);
+  const faviconSnapshot = useSyncExternalStore(
+    faviconSubscribe,
+    () => sharedMachine(faviconKey).snapshot(),
+    () => sharedMachine(faviconKey).snapshot(),
+  );
+
+  useEffect(() => {
+    if (!selPersona || !faviconFace) {
+      updateDocumentFavicon("/klanker.svg");
+      return;
+    }
+    updateDocumentFavicon(personaFaceToSvg(faviconFace, faviconSnapshot.shown));
+  }, [selPersona, faviconFace, faviconSnapshot.shown]);
+
   const activityLiveKeys = useMemo(() => {
     const keys = new Set<string>();
     for (const busy of Object.values(turnBusy)) {
@@ -1941,6 +1986,7 @@ export function App() {
           onPrefetchSession={tree.prefetchSession}
           onForkChat={forkChat}
           onExportChat={exportSessionChat}
+          onCopyChat={(ws, persona, row, fmt) => exportSessionChat(ws, persona, row, fmt, "copy")}
           onCopySessionId={copySessionId}
           onWorkspaceSettings={(ws) => { setWsModal({ id: ws }); setNavOpen(false); }}
           onWorkspaceShare={(ws) => { setWsModal({ id: ws, tab: "sharing" }); setNavOpen(false); }}
@@ -2019,6 +2065,7 @@ export function App() {
           onToggleSidebar={() => toggleSidebar()}
           pendingApprovals={approvals.pendingCount}
           personaMark={headerMark}
+          exportMenu={{ disabled: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
           controls={activeInstance && wsHosts && hostPickerVisible(wsHosts) ? (
             <HostPicker
               rows={hostPickerRows(wsHosts)}
@@ -2166,20 +2213,22 @@ export function App() {
                   />
                 </div>
                 {workbenchOpen && (
-                  <WorkbenchRail
-                    instance={activeInstance}
-                    workspace={selWs || "default"}
-                    session={openChat?.session || ""}
-                    sessionTitle={headerChatTitle}
-                    notify={pushToast}
-                    width={workbenchWidth}
-                    onResize={(n) => setWorkbenchWidth(Math.max(320, Math.min(640, n)))}
-                    tab={workbenchTab}
-                    onTabChange={setWorkbenchTab}
-                    detail={workbenchDetail}
-                    onDetailChange={setWorkbenchDetail}
-                    onClose={() => setWorkbenchOpen(false)}
-                  />
+                  <Suspense fallback={null}>
+                    <WorkbenchRail
+                      instance={activeInstance}
+                      workspace={selWs || "default"}
+                      session={openChat?.session || ""}
+                      sessionTitle={headerChatTitle}
+                      notify={pushToast}
+                      width={workbenchWidth}
+                      onResize={(n) => setWorkbenchWidth(Math.max(320, Math.min(640, n)))}
+                      tab={workbenchTab}
+                      onTabChange={setWorkbenchTab}
+                      detail={workbenchDetail}
+                      onDetailChange={setWorkbenchDetail}
+                      onClose={() => setWorkbenchOpen(false)}
+                    />
+                  </Suspense>
                 )}
               </div>
             </>

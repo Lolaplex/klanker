@@ -83,32 +83,45 @@ describe("ThinkingAccordion", () => {
   });
 });
 
+async function waitForHtml(html: () => string, pred: (s: string) => boolean, timeoutMs = 5000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const cur = html();
+    if (pred(cur)) return cur;
+    await act(async () => new Promise((res) => setTimeout(res, 20)));
+  }
+  return html();
+}
+
 describe("MarkdownMessage rich pipeline", () => {
-  it("renders mermaid fences as inert monospace code with the copy control", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(MarkdownMessage, { text: "```mermaid\ngraph TD\n  A-->B\n```" })
-    );
-    assert.ok(html.includes("mermaid"), "mermaid language badge missing");
-    assert.ok(html.includes("Copy code"), "copy control missing");
-    assert.ok(html.includes("A--&gt;B") || html.includes("A-->B"), "diagram source must render as plain text");
-    assert.ok(!html.includes("rendering diagram"), "lazy diagram shell remains");
-    assert.equal(/<script\b/i.test(html), false);
-    assert.ok(!html.includes("mermaid-diagram"), "diagram renderer output remains");
+  it("renders mermaid fences as inert monospace code with the copy control", async () => {
+    const r = await renderInDom(React.createElement(MarkdownMessage, { text: "```mermaid\ngraph TD\n  A-->B\n```" }));
+    try {
+      const html = await waitForHtml(r.html, (s) => s.includes("Copy code"));
+      assert.ok(html.includes("mermaid"), "mermaid language badge missing");
+      assert.ok(html.includes("Copy code"), "copy control missing");
+      assert.ok(html.includes("A--&gt;B") || html.includes("A-->B"), "diagram source must render as plain text");
+      assert.ok(!html.includes("rendering diagram"), "lazy diagram shell remains");
+      assert.equal(/<script\b/i.test(html), false);
+      assert.ok(!html.includes("mermaid-diagram"), "diagram renderer output remains");
+    } finally { r.unmount(); }
   });
 
-  it("keeps language badge and copy control on plain code fences", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(MarkdownMessage, { text: "```python\nprint(1)\n```" })
-    );
-    assert.ok(html.includes("python"), "language badge missing");
-    assert.ok(html.includes("Copy code"), "copy control missing");
+  it("keeps language badge and copy control on plain code fences", async () => {
+    const r = await renderInDom(React.createElement(MarkdownMessage, { text: "```python\nprint(1)\n```" }));
+    try {
+      const html = await waitForHtml(r.html, (s) => s.includes("Copy code"));
+      assert.ok(html.includes("python"), "language badge missing");
+      assert.ok(html.includes("Copy code"), "copy control missing");
+    } finally { r.unmount(); }
   });
 
-  it("renders math through katex", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(MarkdownMessage, { text: "energy $E=mc^2$" })
-    );
-    assert.ok(html.includes("katex"), "katex output missing");
+  it("renders math through katex", async () => {
+    const r = await renderInDom(React.createElement(MarkdownMessage, { text: "energy $E=mc^2$" }));
+    try {
+      const html = await waitForHtml(r.html, (s) => s.includes("katex"));
+      assert.ok(html.includes("katex"), "katex output missing");
+    } finally { r.unmount(); }
   });
 });
 

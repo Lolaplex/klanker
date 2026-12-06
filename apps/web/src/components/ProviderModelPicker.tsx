@@ -16,7 +16,7 @@ import {
 import { readReasoningLevel, writeReasoningLevel, type ReasoningLevel } from "../services/turnMode";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
-import { Popover } from "./ui/Popover";
+import { AdaptivePopover } from "./ui/AdaptivePopover";
 
 type EffortMenuTarget =
   | { kind: "family"; family: EffortFamilyGroup<PickRow> }
@@ -61,6 +61,9 @@ export function ProviderModelPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
+  const [effortDrill, setEffortDrill] = useState<EffortMenuTarget | null>(null);
+  const [sheetMode, setSheetMode] = useState(false);
+  const sheetModeRef = useRef(false);
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>({});
   const [reasoning, setReasoning] = useState<ReasoningLevel>(() => readReasoningLevel());
   const inputRef = useRef<HTMLInputElement>(null);
@@ -69,8 +72,11 @@ export function ProviderModelPicker({
   useEffect(() => {
     if (open) {
       setFilter("");
+      setEffortDrill(null);
       setExpandedAgents({});
-      window.setTimeout(() => inputRef.current?.focus(), 0);
+      window.setTimeout(() => {
+        if (!sheetModeRef.current) inputRef.current?.focus();
+      }, 0);
     }
   }, [open]);
 
@@ -210,7 +216,13 @@ export function ProviderModelPicker({
 
   const openTargetMenuAt = (target: EffortMenuTarget, x: number, y: number) => {
     if (disabled) return;
-    openMenu({ clientX: x, clientY: y, preventDefault: () => {}, stopPropagation: () => {} }, menuItemsFor(target));
+    // Long-press inside an already-open touch sheet drills in place. Opening
+    // a second sheet here would trap the model picker underneath it.
+    if (open && sheetMode) {
+      setEffortDrill(target);
+      return;
+    }
+    openMenu({ clientX: x, clientY: y, pointerType: "touch", preventDefault: () => {}, stopPropagation: () => {} }, menuItemsFor(target));
   };
 
   const bindLongPress = useLongPress<EffortMenuTarget>((target, point) => {
@@ -283,7 +295,7 @@ export function ProviderModelPicker({
           aria-label={starred ? `Unstar ${rawId}` : `Star ${rawId}`}
           disabled={disabled}
           onClick={() => onStar({ provider: row.provider, model: row.model }, !starred)}
-          className={`inline-flex h-10 w-9 shrink-0 md:h-8 md:w-7 items-center justify-center rounded-md ${
+          className={`inline-flex h-11 w-11 shrink-0 md:h-8 md:w-7 items-center justify-center rounded-md ${
             starred ? "text-ink-primary" : "text-ink-dim opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:text-ink-primary"
           } ${disabled ? "cursor-not-allowed opacity-40 hover:text-ink-dim" : ""}`}
         >
@@ -341,7 +353,7 @@ export function ProviderModelPicker({
             aria-label={starred ? `Unstar ${family.provider}:${starRow.model}` : `Star ${family.provider}:${starRow.model}`}
             disabled={disabled}
             onClick={() => onStar({ provider: starRow.provider, model: starRow.model }, !starred)}
-            className={`inline-flex h-10 w-9 shrink-0 md:h-8 md:w-7 items-center justify-center rounded-md ${
+            className={`inline-flex h-11 w-11 shrink-0 md:h-8 md:w-7 items-center justify-center rounded-md ${
               starred ? "text-ink-primary" : "text-ink-dim opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:text-ink-primary"
             } ${disabled ? "cursor-not-allowed opacity-40 hover:text-ink-dim" : ""}`}
           >
@@ -423,9 +435,13 @@ export function ProviderModelPicker({
     : browsingRows.length === 0 && favRows.length === 0 && agentEntries.length === 0;
 
   return (
-    <Popover
+    <AdaptivePopover
       open={open}
       onOpenChange={setOpen}
+      onModeChange={(next) => {
+        sheetModeRef.current = next;
+        setSheetMode(next);
+      }}
       widthClass="w-[400px] max-w-[92vw]"
       side={placement === "composer" ? "top" : "bottom"}
       align="end"
@@ -455,7 +471,7 @@ export function ProviderModelPicker({
         </button>
       }
     >
-      <div className="flex items-center gap-1 border-b border-subtle p-2">
+      <div className={`${effortDrill ? "hidden " : ""}flex items-center gap-1 border-b border-subtle p-2`}>
         <input
           ref={inputRef}
           value={filter}
@@ -485,7 +501,7 @@ export function ProviderModelPicker({
         ) : null}
       </div>
 
-      <div className="max-h-80 overflow-y-auto overscroll-y-contain py-1" data-testid="model-picker-scroll">
+      <div className={`${effortDrill ? "hidden " : ""}max-h-80 overflow-y-auto overscroll-y-contain py-1`} data-testid="model-picker-scroll">
         {!searching ? (
           <div className="px-1">
             <button
@@ -584,7 +600,34 @@ export function ProviderModelPicker({
         )}
       </div>
 
-      <div className="border-t border-subtle p-1.5">
+      {effortDrill ? (
+        <div className="py-1" data-testid="effort-drill">
+          <button
+            type="button"
+            onClick={() => setEffortDrill(null)}
+            className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
+          >
+            ← thinking level
+          </button>
+          {menuItemsFor(effortDrill).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              disabled={item.disabled}
+              onClick={() => {
+                setEffortDrill(null);
+                item.onSelect?.();
+              }}
+              className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
+            >
+              {item.icon ? <span className="inline-flex h-3.5 w-3.5 items-center justify-center">{item.icon}</span> : <span className="h-3.5 w-3.5" />}
+              <span className="flex-1">{item.label}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <div className={`${effortDrill ? "hidden " : ""}border-t border-subtle p-1.5`}>
         <button
           type="button"
           onClick={() => {
@@ -596,6 +639,6 @@ export function ProviderModelPicker({
           + Manage providers & agents
         </button>
       </div>
-    </Popover>
+    </AdaptivePopover>
   );
 }
