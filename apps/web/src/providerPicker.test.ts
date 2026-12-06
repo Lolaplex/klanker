@@ -43,13 +43,29 @@ describe("expandRows", () => {
       ["a", "d"],
       "relay-merged default models must not duplicate"
     );
-    const legacy = expandRows([{ name: "legacy", kind: "openai_compat" }]);
-    assert.equal(legacy.length, 1, "old relays without auto_discover keep the provider-default row");
+    assert.equal(expandRows([{ name: "legacy", kind: "openai_compat" }]).length, 0, "a bare legacy provider is a category, never a pseudo-model row");
+    const legacyDefault = expandRows([{ name: "legacy", kind: "openai_compat", model: "d" }]);
+    assert.equal(legacyDefault.length, 1, "old relays keep the provider-default row only when a manifest default exists");
+    assert.equal(legacyDefault[0].model, "");
+    assert.equal(legacyDefault[0].displayModel, "d");
     assert.deepEqual(
       expandRows([{ name: "legacy", kind: "openai_compat", model: "d", models: ["a"] }]).map((r) => r.model),
       ["a"],
       "old relays keep their exact manual rows; only new explicit auto_discover metadata appends a missing default"
     );
+  });
+
+  it("keeps meaningful legacy provider-default entities without inventing LLM pseudo-models", () => {
+    for (const row of [
+      { name: "echo", kind: "echo", source: "builtin" },
+      { name: "openai.default", kind: "openai_compat", source: "env", url_env: "LLM_BASE_URL" },
+      { name: "acp.devin", kind: "acp-agent", command: "devin acp" },
+    ]) {
+      const expanded = expandRows([row]);
+      assert.equal(expanded.length, 1, `${row.name} must stay selectable as a provider-default entity`);
+      assert.equal(expanded[0].model, "");
+    }
+    assert.equal(expandRows([{ name: "custom.gateway", kind: "openai_compat", source: "file" }]).length, 0);
   });
 });
 
@@ -125,6 +141,11 @@ describe("groupRows", () => {
       ["lmstudio.local", "acp.devin", "echo", "openrouter"]
     );
     assert.equal(groups[1].rows.length, 2);
+  });
+
+  it("never emits empty provider sections", () => {
+    assert.deepEqual(groupRows([]), []);
+    assert.equal(groupRows(expandRows([{ name: "openai", kind: "openai_compat", auto_discover: true }])).length, 0);
   });
 });
 
