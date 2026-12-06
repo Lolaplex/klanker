@@ -28,6 +28,7 @@ export function visibleProviderRows(rows: ProviderRow[], showTest: boolean): Pro
 
 type ProbeInfo = { status: string; detail?: string; models?: string[]; modes?: string[] };
 type ProviderListResult = { rows: ProviderRow[]; stale: boolean; hidden?: string[] };
+type ProviderListEntry = { type: "provider"; row: ProviderRow } | { type: "preset"; preset: ProviderPreset };
 type EditForm = {
   label: string;
   url: string;
@@ -139,11 +140,6 @@ function isFirstClassProvider(row: ProviderRow): boolean {
 
 function legacyUpgradeCandidate(row: ProviderRow): boolean {
   return isFirstClassProvider(row) && row.source === "file" && row.auto_discover === undefined;
-}
-
-function curatedIndex(name: string): number {
-  const idx = (FIRST_CLASS_ORDER as readonly string[]).indexOf(name);
-  return idx >= 0 ? idx : FIRST_CLASS_ORDER.length;
 }
 
 function keyStatusFor(row: ProviderRow): string {
@@ -594,14 +590,24 @@ export function ProvidersPanel({
   const visibleRows = filterProviderRegistry(rows, {
     envActive: instance.kind === "local" && localProviderEnvActive(),
   });
-  const llmRows = visibleRows
-    .filter((row) => !isAcpProviderRow(row))
-    .sort((a, b) => curatedIndex(a.name) - curatedIndex(b.name));
+  const registryLlmRows = visibleRows.filter((row) => !isAcpProviderRow(row));
+  const llmRowsByName = new Map(registryLlmRows.map((row) => [row.name, row]));
+  // Zed-style settings: one stable provider list. New relays supply the
+  // first-class registry rows themselves; missing rows are preset fallback
+  // entries in the same list for old relays, never a separate add grid.
+  const firstClassEntries: ProviderListEntry[] = FIRST_CLASS_ORDER.flatMap((id): ProviderListEntry[] => {
+    const row = llmRowsByName.get(id);
+    if (row) return [{ type: "provider", row }];
+    const preset = presetById.get(id);
+    if (preset && !hiddenProviders.includes(id)) return [{ type: "preset", preset }];
+    return [];
+  });
+  const customProviderEntries: ProviderListEntry[] = registryLlmRows
+    .filter((row) => !isFirstClassProvider(row))
+    .map((row) => ({ type: "provider", row }));
+  const providerListEntries: ProviderListEntry[] = [...firstClassEntries, ...customProviderEntries];
   const agents = mergeCodingAgentCatalog(agentRows, agentRows !== null, visibleRows);
   const hiddenCount = hiddenProviders.length;
-  const fallbackPresets = CURATED_PROVIDER_PRESETS.filter((item) =>
-    !rows.some((row) => row.name === item.id) && !hiddenProviders.includes(item.id)
-  );
 
   const renderInlineEditor = (row: ProviderRow, displayName: string) => (
     <div className="mt-3 space-y-2 rounded-lg border border-subtle bg-main p-2.5" data-testid="inline-provider-edit">
@@ -688,7 +694,7 @@ export function ProvidersPanel({
     const reset = row.shadows_builtin === true;
     const fileOverlay = row.source === "file" && isFirstClassProvider(row);
     return (
-      <article key={row.name} className="rounded-xl border border-strong bg-surface p-3" data-provider={row.name}>
+      <article key={row.name} className="p-3" data-provider={row.name}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -721,6 +727,40 @@ export function ProvidersPanel({
         ) : null}
         {isHostedKeyProvider(row) ? renderHostedKeyCard(row) : null}
         {keyNote[row.name] ? <div className="mt-1 text-[10px] text-ink-muted">{keyNote[row.name]}</div> : null}
+      </article>
+    );
+  };
+
+  const renderPresetFallback = (item: ProviderPreset) => {
+    const open = preset?.id === item.id;
+    return (
+      <article key={`preset-${item.id}`} className="p-3" data-testid={`preset-card-${item.id}`}>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => (open ? setPreset(null) : openPreset(item))}
+          className="flex w-full items-center justify-between gap-3 text-left"
+        >
+          <span className="min-w-0">
+            <span className="block truncate text-[12px] font-medium text-ink-primary">{item.label}</span>
+            <span className="mt-1 block truncate text-[10px] text-ink-dim">{item.hint} · not exposed by this relay</span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-strong px-2 py-1 text-[10px] text-ink-secondary">
+            <Plus className="h-3 w-3" />Add
+          </span>
+        </button>
+        {open ? (
+          <div className="mt-3 space-y-2 rounded-lg border border-accent/60 bg-elevated p-3" data-testid="curated-provider-setup">
+            <div className="flex items-center justify-between"><span className="text-[11px] text-ink-primary">Set up {item.label}</span><button type="button" onClick={() => setPreset(null)} className="text-ink-muted hover:text-ink-primary" aria-label="Close provider setup"><X className="h-3.5 w-3.5" /></button></div>
+            {item.keyRequired !== false && item.keyEnv ? (
+              <input type="password" value={presetKey} onChange={(e) => setPresetKey(e.target.value)} placeholder={`${item.keyEnv} API key`} aria-label={`${item.label} API key`} className={inputClass} />
+            ) : (
+              <input value={presetUrl} onChange={(e) => setPresetUrl(e.target.value)} placeholder="server URL" aria-label={`${item.label} URL`} className={inputClass} />
+            )}
+            <input value={presetModel} onChange={(e) => setPresetModel(e.target.value)} placeholder="default model (optional)" aria-label={`${item.label} model`} className={inputClass} />
+            <button type="button" onClick={() => void enablePreset()} disabled={busy || (item.keyRequired !== false && !!item.keyEnv && !presetKey.trim()) || (item.keyRequired === false && !presetUrl.trim())} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "setting up…" : `Add ${item.label}`}</button>
+          </div>
+        ) : null}
       </article>
     );
   };
@@ -883,66 +923,45 @@ export function ProvidersPanel({
             </button>
           ) : null}
         </div>
-        {llmRows.length === 0 ? <div className="rounded-xl border border-subtle bg-surface px-3 py-4 text-center text-[11px] text-ink-dim">no model providers on this host</div> : llmRows.map(renderModelProvider)}
-
-        <div className="space-y-2">
-          <div>
-            <div className="text-[10px] uppercase tracking-wider text-ink-muted">add model provider</div>
-            <div className="mt-0.5 text-[10px] text-ink-dim">first-class rows configure in the list; one-click writes are only the old-relay fallback</div>
-          </div>
-          {fallbackPresets.length > 0 ? (
-            <div className="grid gap-2 sm:grid-cols-2">
-              {fallbackPresets.map((item) => (
-                <button key={item.id} type="button" data-testid={`preset-card-${item.id}`} onClick={() => openPreset(item)} className={`rounded-xl border p-3 text-left transition-colors ${preset?.id === item.id ? "border-accent bg-elevated" : "border-strong bg-surface hover:bg-hover"}`}>
-                  <div className="flex items-center justify-between gap-2"><span className="text-[12px] text-ink-primary">{item.label}</span><Plus className="h-3.5 w-3.5 text-ink-muted" /></div>
-                  <div className="mt-1 text-[10px] text-ink-dim">{item.hint}</div>
-                </button>
-              ))}
-            </div>
-          ) : null}
-          {preset ? (
-            <div className="space-y-2 rounded-xl border border-accent/60 bg-elevated p-3" data-testid="curated-provider-setup">
-              <div className="flex items-center justify-between"><span className="text-[11px] text-ink-primary">Set up {preset.label}</span><button type="button" onClick={() => setPreset(null)} className="text-ink-muted hover:text-ink-primary" aria-label="Close provider setup"><X className="h-3.5 w-3.5" /></button></div>
-              {preset.keyRequired !== false && preset.keyEnv ? (
-                <input type="password" value={presetKey} onChange={(e) => setPresetKey(e.target.value)} placeholder={`${preset.keyEnv} API key`} aria-label={`${preset.label} API key`} className={inputClass} />
-              ) : (
-                <input value={presetUrl} onChange={(e) => setPresetUrl(e.target.value)} placeholder="server URL" aria-label={`${preset.label} URL`} className={inputClass} />
-              )}
-              <input value={presetModel} onChange={(e) => setPresetModel(e.target.value)} placeholder="default model (optional)" aria-label={`${preset.label} model`} className={inputClass} />
-              <button type="button" onClick={() => void enablePreset()} disabled={busy || (preset.keyRequired !== false && !!preset.keyEnv && !presetKey.trim()) || (preset.keyRequired === false && !presetUrl.trim())} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "setting up…" : `Add ${preset.label}`}</button>
-            </div>
-          ) : null}
-          <section className="rounded-xl border border-subtle bg-surface">
-            <button type="button" onClick={() => setCustomProviderOpen((v) => !v)} className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[11px] text-ink-secondary hover:text-ink-primary">
-              <span>+ Custom OpenAI-compatible provider…</span><ChevronDown className={`h-3.5 w-3.5 transition-transform ${customProviderOpen ? "rotate-180" : ""}`} />
-            </button>
-            {customProviderOpen ? (
-              <div className="space-y-2 border-t border-subtle p-3" data-testid="custom-provider-form">
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <input value={customProviderForm.name} onChange={(e) => setCustomProviderForm((f) => ({ ...f, name: e.target.value }))} placeholder="myprovider" aria-label="Custom provider name" spellCheck={false} className={inputClass} />
-                  <input value={customProviderForm.label} onChange={(e) => setCustomProviderForm((f) => ({ ...f, label: e.target.value }))} placeholder="display name (optional)" aria-label="Custom provider label" spellCheck={false} className={inputClass} />
-                </div>
-                <div className="space-y-1">
-                  <input value={customProviderForm.url} onChange={(e) => setCustomProviderForm((f) => ({ ...f, url: e.target.value }))} placeholder="https://host.example/v1" aria-label="Custom provider base URL" spellCheck={false} className={inputClass} />
-                  <div className="text-[9px] text-ink-dim">base URL ending in /v1</div>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <input value={customProviderForm.key_env} onChange={(e) => setCustomProviderForm((f) => ({ ...f, key_env: e.target.value }))} placeholder="key env var (optional)" aria-label="Custom provider key env var" spellCheck={false} className={inputClass} />
-                  <input type="password" value={customProviderForm.api_key} onChange={(e) => setCustomProviderForm((f) => ({ ...f, api_key: e.target.value }))} placeholder={customProviderForm.key_env.trim() ? "API key (optional)" : "set a key env var first"} aria-label="Custom provider API key" spellCheck={false} disabled={!customProviderForm.key_env.trim()} className={`${inputClass} disabled:opacity-50`} />
-                </div>
-                <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
-                  <input type="checkbox" checked={customProviderForm.auto_discover} onChange={(e) => setCustomProviderForm((f) => ({ ...f, auto_discover: e.target.checked }))} aria-label="Auto-discover models" className="h-3.5 w-3.5 accent-[rgb(var(--accent-rgb))]" />
-                  Auto-discover models
-                </label>
-                <input value={customProviderForm.model} onChange={(e) => setCustomProviderForm((f) => ({ ...f, model: e.target.value }))} placeholder="default model (optional)" aria-label="Custom provider default model" spellCheck={false} className={inputClass} />
-                {!customProviderForm.auto_discover ? (
-                  <textarea value={customProviderForm.models} onChange={(e) => setCustomProviderForm((f) => ({ ...f, models: e.target.value }))} placeholder="manual model ids, comma or newline separated" aria-label="Custom provider manual models" spellCheck={false} rows={3} className={`${inputClass} min-h-16 resize-y`} />
-                ) : null}
-                <div className="text-[9px] text-ink-dim">{vaultFooterCopy()}</div>
-                <button type="button" onClick={() => void submitCustomProvider()} disabled={busy || !customProviderForm.name.trim() || !customProviderForm.url.trim()} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "saving…" : "Add custom provider"}</button>
+        <div data-testid="model-provider-list" className="overflow-hidden rounded-xl border border-strong bg-surface divide-y divide-subtle">
+          {providerListEntries.map((entry) => entry.type === "provider" ? renderModelProvider(entry.row) : renderPresetFallback(entry.preset))}
+          {providerListEntries.length === 0 ? <div className="px-3 py-4 text-center text-[11px] text-ink-dim">no visible model providers</div> : null}
+          {customProviderOpen ? (
+            <div className="space-y-2 p-3" data-testid="custom-provider-form">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input value={customProviderForm.name} onChange={(e) => setCustomProviderForm((f) => ({ ...f, name: e.target.value }))} placeholder="myprovider" aria-label="Custom provider name" spellCheck={false} className={inputClass} />
+                <input value={customProviderForm.label} onChange={(e) => setCustomProviderForm((f) => ({ ...f, label: e.target.value }))} placeholder="display name (optional)" aria-label="Custom provider label" spellCheck={false} className={inputClass} />
               </div>
-            ) : null}
-          </section>
+              <div className="space-y-1">
+                <input value={customProviderForm.url} onChange={(e) => setCustomProviderForm((f) => ({ ...f, url: e.target.value }))} placeholder="https://host.example/v1" aria-label="Custom provider base URL" spellCheck={false} className={inputClass} />
+                <div className="text-[9px] text-ink-dim">base URL ending in /v1</div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input value={customProviderForm.key_env} onChange={(e) => setCustomProviderForm((f) => ({ ...f, key_env: e.target.value }))} placeholder="key env var (optional)" aria-label="Custom provider key env var" spellCheck={false} className={inputClass} />
+                <input type="password" value={customProviderForm.api_key} onChange={(e) => setCustomProviderForm((f) => ({ ...f, api_key: e.target.value }))} placeholder={customProviderForm.key_env.trim() ? "API key (optional)" : "set a key env var first"} aria-label="Custom provider API key" spellCheck={false} disabled={!customProviderForm.key_env.trim()} className={`${inputClass} disabled:opacity-50`} />
+              </div>
+              <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
+                <input type="checkbox" checked={customProviderForm.auto_discover} onChange={(e) => setCustomProviderForm((f) => ({ ...f, auto_discover: e.target.checked }))} aria-label="Auto-discover models" className="h-3.5 w-3.5 accent-[rgb(var(--accent-rgb))]" />
+                Auto-discover models
+              </label>
+              <input value={customProviderForm.model} onChange={(e) => setCustomProviderForm((f) => ({ ...f, model: e.target.value }))} placeholder="default model (optional)" aria-label="Custom provider default model" spellCheck={false} className={inputClass} />
+              {!customProviderForm.auto_discover ? (
+                <textarea value={customProviderForm.models} onChange={(e) => setCustomProviderForm((f) => ({ ...f, models: e.target.value }))} placeholder="manual model ids, comma or newline separated" aria-label="Custom provider manual models" spellCheck={false} rows={3} className={`${inputClass} min-h-16 resize-y`} />
+              ) : null}
+              <div className="text-[9px] text-ink-dim">{vaultFooterCopy()}</div>
+              <button type="button" onClick={() => void submitCustomProvider()} disabled={busy || !customProviderForm.name.trim() || !customProviderForm.url.trim()} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "saving…" : "Add custom provider"}</button>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            data-testid="add-custom-provider-row"
+            aria-expanded={customProviderOpen}
+            onClick={() => setCustomProviderOpen((v) => !v)}
+            className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-[11px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
+          >
+            <span>+ Custom OpenAI-compatible</span>
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${customProviderOpen ? "rotate-180" : ""}`} />
+          </button>
         </div>
       </section>
 

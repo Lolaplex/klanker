@@ -43,25 +43,40 @@ export function splitProviderRows(providers: ProviderRow[]): { llmProviders: Pro
   return { llmProviders, acpProviders };
 }
 
+/** Provider-default rows are real selectable entities only for agents and
+ *  host-resolved shims. A bare OpenAI-compatible provider name is a category,
+ *  never a model. */
+function providerDefaultEntity(p: ProviderRow): boolean {
+  const kind = (p.kind || "").toLowerCase();
+  const name = p.name.toLowerCase();
+  return isAcpProvider(p) || kind === "echo" || name === "echo" || (name === "openai.default" && (p.source === "env" || !!p.url_env));
+}
+
 /** Expand provider rows into one pick row per model.
- *  A provider without a `models` list still yields one row on old relays —
- *  its manifest default model (`model: ""` selects it on the wire). Once a
- *  relay advertises `auto_discover`, model rows are exact: no discovered/
- *  manual models and no explicit manifest default means zero rows. */
+ *  Once a relay advertises `auto_discover`, model rows are exact: no
+ *  discovered/manual models and no explicit manifest default means zero rows.
+ *  Legacy rows without that metadata keep a provider-default row only when
+ *  the manifest names a default model or the provider itself is a meaningful
+ *  default entity (ACP agent, Echo, or the openai.default env shim). */
 export function expandRows(providers: ProviderRow[]): PickRow[] {
   const out: PickRow[] = [];
   for (const p of providers) {
     const models = (p.models ?? []).filter((m) => m && m.trim());
+    const explicitDefault = (p.model || "").trim();
     if (models.length === 0) {
-      if (p.auto_discover !== undefined && !(p.model || "").trim()) continue;
+      if (p.auto_discover !== undefined) {
+        if (!explicitDefault) continue;
+      } else if (!explicitDefault && !providerDefaultEntity(p)) {
+        continue;
+      }
       out.push({
         provider: p.name,
         model: "",
-        label: p.model || providerDisplayName(p.name),
+        label: explicitDefault || providerDisplayName(p.name),
         group: p.name,
         error: p.error,
         isDefault: true,
-        displayModel: p.model || "",
+        displayModel: explicitDefault,
       });
       continue;
     }
@@ -74,7 +89,6 @@ export function expandRows(providers: ProviderRow[]): PickRow[] {
         error: p.error,
       });
     }
-    const explicitDefault = (p.model || "").trim();
     if (p.auto_discover !== undefined && explicitDefault && !models.includes(explicitDefault)) {
       out.push({
         provider: p.name,
@@ -161,7 +175,7 @@ export function groupRows(rows: PickRow[]): { provider: string; error?: string; 
     }
     g.rows.push(r);
   }
-  return [...groups.values()];
+  return [...groups.values()].filter((group) => group.rows.length > 0);
 }
 
 /** Free-id input: "provider:model" is explicit; a bare model id binds to

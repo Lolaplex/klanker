@@ -355,6 +355,14 @@ describe("W11 ProvidersPanel bug fixes", () => {
       await flush(60);
       const names = [...document.querySelectorAll("article[data-provider]")].map((el) => el.getAttribute("data-provider"));
       assert.deepEqual(names, ["openrouter", "openai", "gemini", "lmstudio", "ollama", "custom.gateway"], "curated ordering broken");
+      const list = document.querySelector('[data-testid="model-provider-list"]');
+      assert.ok(list, "settings must render one unified model-provider list");
+      assert.equal(document.body.textContent?.includes("add model provider"), false, "separate add-provider section remains");
+      const customAdd = document.querySelector('[data-testid="add-custom-provider-row"]');
+      assert.ok(customAdd, "custom provider row missing");
+      assert.equal(document.querySelectorAll('[data-testid="add-custom-provider-row"]').length, 1, "duplicate custom-provider rows rendered");
+      assert.equal(list.lastElementChild, customAdd, "custom provider row must be the bottom row of the single list");
+      assert.equal(customAdd.textContent?.includes("+ Custom OpenAI-compatible"), true, "custom row label regressed");
       for (const id of ["openrouter", "openai", "gemini", "lmstudio", "ollama"]) {
         assert.equal(document.querySelector(`[data-testid="preset-card-${id}"]`), null, `curated row ${id} must configure in the main list, not as a duplicate preset card`);
       }
@@ -372,8 +380,13 @@ describe("W11 ProvidersPanel bug fixes", () => {
       await flush(60);
       assert.equal(document.querySelector('[data-testid="preset-card-openrouter"]'), null, "existing curated row must not render a preset fallback card");
       assert.equal(document.querySelector('[data-testid="preset-card-gemini"]'), null, "hidden curated row must stay suppressed");
-      assert.ok(document.querySelector('[data-testid="preset-card-openai"]'), "missing curated row needs the old-relay preset fallback");
-      assert.ok(document.querySelector('[data-testid="preset-card-lmstudio"]'), "missing local row needs the old-relay preset fallback");
+      const openaiFallback = document.querySelector('[data-testid="preset-card-openai"]');
+      const lmstudioFallback = document.querySelector('[data-testid="preset-card-lmstudio"]');
+      assert.ok(openaiFallback, "missing curated row needs the old-relay preset fallback");
+      assert.ok(lmstudioFallback, "missing local row needs the old-relay preset fallback");
+      const fallbackList = document.querySelector('[data-testid="model-provider-list"]');
+      assert.equal(openaiFallback.parentElement, fallbackList, "preset fallback must live inside the single provider list");
+      assert.equal(lmstudioFallback.parentElement, fallbackList, "local preset fallback must live inside the single provider list");
     } finally {
       fallback.unmount();
       fallbackFx.restore();
@@ -385,10 +398,11 @@ describe("W11 ProvidersPanel bug fixes", () => {
     const r = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
     try {
       await flush(60);
-      click([...document.querySelectorAll("button")].find((b) => b.textContent?.includes("+ Custom OpenAI-compatible provider")));
+      click(document.querySelector('[data-testid="add-custom-provider-row"]'));
       await flush(5);
       const form = document.querySelector('[data-testid="custom-provider-form"]');
       assert.ok(form, "custom provider form missing");
+      assert.equal(document.querySelector('[data-testid="model-provider-list"]')?.lastElementChild, document.querySelector('[data-testid="add-custom-provider-row"]'), "custom add row must stay bottom while the form is open");
       assert.ok(form.textContent?.includes("base URL ending in /v1"), "base URL hint missing");
       const auto = form.querySelector('input[aria-label="Auto-discover models"]') as HTMLInputElement;
       assert.equal(auto.checked, true, "custom auto-discover must default on");
@@ -614,6 +628,41 @@ describe("W11 mainstream provider picker", () => {
         search.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       });
       assert.deepEqual(chosen[0], { provider: "custom.endpoint", model: "free-model" }, "unknown free-id entry regressed");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("never renders undiscovered providers as pseudo-model rows or empty group sections", async () => {
+    const providers: ProviderRow[] = [
+      { name: "openrouter", kind: "openai_compat", key_required: true, key_configured: true, auto_discover: true, models: ["openai/gpt-5"] },
+      { name: "openai", kind: "openai_compat", key_required: true, key_configured: true, auto_discover: true },
+      { name: "gemini", kind: "openai_compat", key_required: true, key_configured: false, auto_discover: true },
+      { name: "lmstudio", kind: "openai_compat", key_required: false, key_configured: false, auto_discover: true },
+      { name: "ollama", kind: "openai_compat", key_required: false, key_configured: false, auto_discover: true, models: [] },
+      { name: "manual-empty", kind: "openai_compat", auto_discover: false },
+      { name: "legacy-empty", kind: "openai_compat" },
+      { name: "legacy-default", kind: "openai_compat", model: "router/auto" },
+    ];
+    const r = await renderInDom(React.createElement(ProviderModelPicker, {
+      placement: "composer",
+      providers,
+      favorites: [],
+      pick: { provider: "", model: "" },
+      onPick: () => {},
+      onStar: () => {},
+    }));
+    try {
+      click(document.querySelector('button[aria-label="Choose provider and model"]'));
+      await flush(15);
+      assert.ok(document.querySelector('[data-testid="provider-group-openrouter"]'), "configured model group missing");
+      assert.ok(document.querySelector('[data-testid="provider-group-legacy-default"]'), "explicit legacy default group missing");
+      assert.ok(document.querySelector('button[title="legacy-default:router/auto"]'), "explicit legacy default row missing");
+      for (const name of ["openai", "gemini", "lmstudio", "ollama", "manual-empty", "legacy-empty"]) {
+        assert.equal(document.querySelector(`[data-testid="provider-group-${name}"]`), null, `${name} rendered an empty provider section`);
+        assert.equal(document.querySelector(`[data-testid="model-picker-scroll"] button[title="${name}:"]`), null, `${name} rendered a provider pseudo-model row`);
+      }
+      assert.equal(document.querySelectorAll('[data-testid^="provider-group-"]').length, 2, "only providers with selectable rows may contribute sections");
     } finally {
       r.unmount();
     }
