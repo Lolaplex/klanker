@@ -941,8 +941,13 @@ class Gate:
         (mem_dir / f"gate-mem-{SUFFIX}.md").write_text(
             mem_body, encoding="utf-8")
         proj = project_memory(node_a, ALPHA)
+        local_mem = poll(lambda: _sql(
+            node_a, ALPHA,
+            "SELECT COUNT(*) FROM v_current WHERE e LIKE 'mem:%' "
+            "AND a='mem:text' AND v LIKE ?",
+            (f"%{SUFFIX}%",)) == [[1]] or None, timeout=30)
         self.check("A projected memory file into mem:* datoms",
-                   int(proj.get("projected") or 0) >= 1, f"{proj}")
+                   bool(local_mem), f"project={proj} rows={local_mem}")
         mem_ok = poll(lambda: _sql(
             node_b, ALPHA,
             "SELECT COUNT(*) FROM v_current WHERE e LIKE 'mem:%' "
