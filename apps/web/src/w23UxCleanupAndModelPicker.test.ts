@@ -197,6 +197,16 @@ function panelRow(title: string): HTMLButtonElement | null {
   return document.querySelector(`[data-testid="model-picker-scroll"] button[title="${title}"]`);
 }
 
+/** W25e: provider sections collapse exactly like ACP sections — expand the
+ *  group before querying its rows. */
+async function expandProviderGroup(name: string) {
+  const toggle = document.querySelector(`[data-testid="provider-group-${name}"] button[aria-expanded]`) as HTMLButtonElement | null;
+  if (toggle && toggle.getAttribute("aria-expanded") !== "true") {
+    await click(toggle);
+    await flush(20);
+  }
+}
+
 async function openPicker() {
   const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
   await click(trigger);
@@ -510,6 +520,7 @@ describe("model picker reasoning context menu", () => {
     const r = await renderPicker({ pick: { provider: "", model: "" }, onPick: (p: unknown) => chosen.push(p) });
     try {
       await openPicker();
+      await expandProviderGroup("anthropic");
       const haiku = panelRow("anthropic:claude-haiku-4-5") as HTMLButtonElement;
       assert.ok(haiku, "haiku row missing");
       const badge = haiku.querySelector('[data-testid="effort-tag"]');
@@ -528,6 +539,7 @@ describe("model picker reasoning context menu", () => {
     const r2 = await renderPicker({ pick: { provider: "", model: "" }, onPick: (p: unknown) => chosen2.push(p) });
     try {
       await openPicker();
+      await expandProviderGroup("anthropic");
       const sonnet = panelRow("anthropic:claude-sonnet-4-5") as HTMLButtonElement;
       await click(sonnet);
       assert.equal(localStorage.getItem("klanker.reasoning"), "high", "model without memory must leave the global reasoning level untouched");
@@ -694,6 +706,64 @@ describe("useLongPress utility", () => {
       rowButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
       await flush(20);
       assert.equal(chosen.length, 0, "the trailing click must not activate the row underneath");
+    } finally {
+      r.unmount();
+    }
+  });
+});
+
+// --- 2c2. collapsible provider sections (W25e) ----------------------------------
+
+describe("collapsible provider sections", () => {
+  it("collapses provider groups by default with a chevron header and expands on click", async () => {
+    const r = await renderPicker({ pick: { provider: "", model: "" } });
+    try {
+      await openPicker();
+      const group = document.querySelector('[data-testid="provider-group-anthropic"]') as HTMLElement;
+      assert.ok(group, "anthropic provider group missing");
+      const toggle = group.querySelector('button[aria-expanded]') as HTMLButtonElement;
+      assert.ok(toggle, "group header must be an expand/collapse toggle like the ACP sections");
+      assert.equal(toggle.getAttribute("aria-expanded"), "false", "inactive provider group must default to collapsed");
+      assert.ok(toggle.textContent?.includes("2 models"), "collapsed header must show the model count");
+      assert.ok(toggle.querySelector("svg"), "chevron missing");
+      assert.equal(panelRow("anthropic:claude-sonnet-4-5"), null, "collapsed group must hide its rows");
+      assert.equal(document.querySelector('[data-testid="provider-models-anthropic"]'), null);
+      await click(toggle);
+      await flush(20);
+      assert.equal(toggle.getAttribute("aria-expanded"), "true");
+      assert.ok(panelRow("anthropic:claude-sonnet-4-5"), "expanded group must show its rows");
+      await click(toggle);
+      await flush(20);
+      assert.equal(panelRow("anthropic:claude-sonnet-4-5"), null, "re-collapsed group must hide its rows again");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("auto-expands the provider group holding the active pick, mirroring the ACP default", async () => {
+    const r = await renderPicker({ pick: { provider: "anthropic", model: "claude-sonnet-4-5" } });
+    try {
+      await openPicker();
+      const toggle = document.querySelector('[data-testid="provider-group-anthropic"] button[aria-expanded]') as HTMLButtonElement;
+      assert.equal(toggle.getAttribute("aria-expanded"), "true", "active provider group must auto-expand like active ACP agents");
+      assert.ok(panelRow("anthropic:claude-sonnet-4-5"), "active pick row missing in auto-expanded group");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("keeps right-click effort menus working on rows inside collapsed-then-expanded groups", async () => {
+    writeReasoningLevel("auto");
+    const r = await renderPicker({ pick: { provider: "", model: "" } });
+    try {
+      await openPicker();
+      await expandProviderGroup("anthropic");
+      const row = panelRow("anthropic:claude-haiku-4-5") as HTMLButtonElement;
+      assert.ok(row, "haiku row missing after expand");
+      await contextmenu(row);
+      const menu = document.querySelector('[data-testid="context-menu"]');
+      assert.ok(menu, "right-click on a grouped provider row must still open the effort menu");
+      assert.ok(menu.textContent?.includes("Medium"), "effort levels missing from the menu");
     } finally {
       r.unmount();
     }

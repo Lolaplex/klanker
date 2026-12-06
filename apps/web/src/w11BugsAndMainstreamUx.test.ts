@@ -227,7 +227,7 @@ describe("W11 ProvidersPanel bug fixes", () => {
     }
   });
 
-  it("renders hosted key cards with accurate vault/env copy and explicit missing-key state", async () => {
+  it("keeps key entry lowkey: no always-visible key block, compact input on demand with one-line vault copy", async () => {
     const rows: ProviderRow[] = [
       { name: "openrouter", kind: "openai_compat", source: "builtin", url: "https://openrouter.ai/api/v1", key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: true, auto_discover: true },
       { name: "openai", kind: "openai_compat", source: "builtin", url: "https://api.openai.com/v1", key_env: "OPENAI_API_KEY", key_required: true, key_configured: false, auto_discover: true },
@@ -239,16 +239,26 @@ describe("W11 ProvidersPanel bug fixes", () => {
       await flush(60);
       const configured = document.querySelector('article[data-provider="openrouter"]');
       const missing = document.querySelector('article[data-provider="openai"]');
-      assert.ok(configured?.querySelector('[data-testid="hosted-key-card-openrouter"]'), "configured hosted key card missing");
-      assert.ok(missing?.querySelector('[data-testid="hosted-key-card-openai"]'), "missing-key hosted card missing");
-      assert.ok(configured.textContent?.includes("Get a key at openrouter.ai/keys. Paste here; stored in this host's vault, never in the manifest. Env fallback: OPENROUTER_API_KEY."), "accurate OpenRouter key copy missing");
-      assert.ok(configured.textContent?.includes("Vault-first by default · env-first with AGENTS_SECRETS_ORDER=env-first"), "vault/env precedence footer missing");
-      assert.ok(!document.body.textContent?.includes("env always wins"), "inaccurate env precedence copy rendered");
+      assert.ok(configured, "configured provider row missing");
+      assert.ok(missing, "missing-key provider row missing");
+      // W25e: zero always-visible key blocks — the input appears only after
+      // clicking the compact key affordance.
+      assert.equal(document.querySelector('[data-testid^="hosted-key-card"]'), null, "heavy hosted key card is back");
+      assert.equal(missing.querySelector('input[aria-label="API key for openai"]'), null, "key input must not render before the affordance");
+      assert.ok(!document.body.textContent?.includes("Vault-first by default"), "vault-first footer paragraph is back");
+      assert.ok(!document.body.textContent?.includes("never in the manifest. Env fallback"), "multi-line key copy is back");
       assert.ok(configured.textContent?.includes("CONFIGURED"), "CONFIGURED pill missing");
       assert.ok(missing.textContent?.includes("missing key"), "missing key badge missing");
-      assert.ok((missing.querySelector('a[href="https://platform.openai.com/api-keys"]') as HTMLAnchorElement | null), "OpenAI key-acquisition link missing");
+      assert.ok([...configured.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Update key"), "configured row must offer Update key");
+      const setKeyButton = [...missing.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Set API key");
+      assert.ok(setKeyButton, "missing-key row must offer Set API key");
+      click(setKeyButton);
+      await flush(20);
       const keyInput = missing.querySelector('input[aria-label="API key for openai"]') as HTMLInputElement | null;
-      assert.ok(keyInput, "inline API key input missing");
+      assert.ok(keyInput, "inline API key input missing after clicking Set API key");
+      const entry = missing.querySelector('[data-testid="inline-key-entry-openai"]');
+      assert.ok(entry?.textContent?.includes("stored in host vault, env fallback OPENAI_API_KEY"), "one-line vault/env copy missing");
+      assert.ok((entry?.querySelector('a[href="https://platform.openai.com/api-keys"]') as HTMLAnchorElement | null), "OpenAI key-acquisition link missing");
       setInputValue(keyInput, "sk-openai-test");
       click([...missing.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save key"));
       await flush(60);
@@ -256,7 +266,7 @@ describe("W11 ProvidersPanel bug fixes", () => {
       assert.ok(secretWrite, "hosted key vault write missing");
       assert.deepEqual(JSON.parse(String(secretWrite.init?.body)), { key_env: "OPENAI_API_KEY", value: "sk-openai-test" });
       assert.equal(fx.calls.some((c) => c.url.endsWith("/v1/providers") && c.init?.method === "POST"), false, "key save must never write the manifest");
-      assert.equal(keyInput.value, "", "secret input must clear after save");
+      assert.equal(missing.querySelector('input[aria-label="API key for openai"]'), null, "lowkey key entry must collapse after save");
       assert.ok(changed > 0, "picker refresh callback missing after key save");
     } finally {
       r.unmount();
@@ -452,7 +462,7 @@ describe("W11 ProvidersPanel bug fixes", () => {
 
   it("hides a built-in env provider and restores defaults", async () => {
     const rows: ProviderRow[] = [
-      { name: "openai.default", kind: "openai_compat", source: "env", key_env: "OPENAI_API_KEY", key_configured: true },
+      { name: "openai.default", kind: "openai_compat", source: "env", key_env: "OPENAI_API_KEY", key_configured: true, url: "https://api.openai.com/v1" },
     ];
     const fx = stubProviderFetch(rows);
     const r = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
@@ -657,7 +667,11 @@ describe("W11 mainstream provider picker", () => {
       await flush(15);
       assert.ok(document.querySelector('[data-testid="provider-group-openrouter"]'), "configured model group missing");
       assert.ok(document.querySelector('[data-testid="provider-group-legacy-default"]'), "explicit legacy default group missing");
-      assert.ok(document.querySelector('button[title="legacy-default:router/auto"]'), "explicit legacy default row missing");
+      // W25e: provider sections collapse like ACP sections — expand first.
+      assert.equal(document.querySelector('button[title="legacy-default:router/auto"]'), null, "collapsed group rows must stay hidden");
+      click(document.querySelector('[data-testid="provider-group-legacy-default"] button[aria-expanded]'));
+      await flush(15);
+      assert.ok(document.querySelector('button[title="legacy-default:router/auto"]'), "explicit legacy default row missing after expand");
       for (const name of ["openai", "gemini", "lmstudio", "ollama", "manual-empty", "legacy-empty"]) {
         assert.equal(document.querySelector(`[data-testid="provider-group-${name}"]`), null, `${name} rendered an empty provider section`);
         assert.equal(document.querySelector(`[data-testid="model-picker-scroll"] button[title="${name}:"]`), null, `${name} rendered a provider pseudo-model row`);
