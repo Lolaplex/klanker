@@ -143,16 +143,20 @@ function isEchoProviderRow(row: ProviderRow): boolean {
   return (row.kind || "").toLowerCase() === "echo" || row.name.toLowerCase() === "echo";
 }
 
-/** The packaged `openai.default` manifest has no URL. It only works when
- * the operator sets `LLM_BASE_URL` / a key, or replaces it with a file.
- * Until then it is not a configured provider and must not hide Echo.
+/** The packaged `openai.default` manifest has no URL, and the harness hard-requires
+ * one (`LLM_BASE_URL required`): a key alone can never complete a turn. The shim
+ * only works when the operator replaces it with a file manifest carrying a `url`
+ * or sets `LLM_BASE_URL` — client-invisible on remote hosts, so the env-active
+ * desktop path below is the one place the key-only shim stays visible. Everywhere
+ * else a URL-less shim is not a configured provider, must not hide Echo, and must
+ * not render as a picker row impersonating first-class OpenAI (both display as
+ * "OpenAI") just because a stale vault `LLM_API_KEY` flips `key_configured`.
  * Any other non-fixture row is a real choice, even when a fixture omits
  * `url` / `source`. */
 function isUnusableDefaultStub(row: ProviderRow): boolean {
   if (row.name.toLowerCase() !== "openai.default") return false;
   if ((row.url || "").trim()) return false;
   if (row.source === "file") return false;
-  if (row.key_configured === true) return false;
   return true;
 }
 
@@ -217,7 +221,12 @@ export function filterProviderRegistry(rows: ProviderRow[], opts?: ProviderFilte
  * provider whose required key is explicitly missing is neither selectable nor
  * a reason to suppress Echo. Rows with absent key metadata (old relays) stay
  * visible. When nothing eligible is configured and no provider env is active,
- * Echo is the default. */
+ * Echo is the default.
+ *
+ * Once any real provider exists, ineligible rows still ride along in the
+ * output: `pickerRows` is the one eligibility oracle and must see them,
+ * otherwise a stored favorite on a keyless provider ghost-renders through the
+ * unknown-provider favorite fallback. They never expand into picker rows. */
 export function filterVisibleProviders(
   rows: ProviderRow[],
   _showTest = false,
@@ -228,7 +237,7 @@ export function filterVisibleProviders(
   const visible = rows.filter((row) => !hidden.has(row.name));
   const selectable = visible.filter(pickerEligible);
   const realRows = selectable.filter((row) => !isTestProviderRow(row) && !isUnusableDefaultStub(row));
-  if (realRows.length > 0) return selectable.filter((row) => !isTestProviderRow(row));
+  if (realRows.length > 0) return visible.filter((row) => !isTestProviderRow(row) && !isUnusableDefaultStub(row));
   if (opts?.envActive) {
     const stubs = visible.filter((row) => !isTestProviderRow(row) && (pickerEligible(row) || isUnusableDefaultStub(row)));
     if (stubs.length > 0) return stubs;
