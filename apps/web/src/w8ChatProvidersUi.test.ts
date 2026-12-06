@@ -149,8 +149,8 @@ describe("W8 curated provider and ACP catalog", () => {
   it("ships current ACP presets and merges optional relay detection rows", () => {
     const byId = new Map(ACP_AGENT_PRESETS.map((a) => [a.id, a]));
     assert.equal(byId.get("devin")?.command, "devin acp");
-    assert.equal(byId.get("claude")?.command, "npx -y @agentclientprotocol/claude-agent-acp");
-    assert.equal(byId.get("codex")?.command, "npx -y @agentclientprotocol/codex-acp");
+    assert.equal(byId.get("claude")?.command, "claude-agent-acp");
+    assert.equal(byId.get("codex")?.command, "codex-acp");
     const normalized = normalizeAcpAgentRows([{ id: "devin", installed: true, path: "C:/tools/devin.exe" }]);
     assert.equal(normalized[0]?.installed, true);
     const merged = mergeAcpAgentCatalog([{ id: "devin", installed: true, path: "C:/tools/devin.exe" }], true);
