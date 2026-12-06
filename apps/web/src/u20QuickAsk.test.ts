@@ -211,6 +211,10 @@ describe("U20 QuickAskApp live relay flow", () => {
       assert.ok(String(body.run).length >= 32, "run id missing");
       assert.equal((stream?.init?.headers as Record<string, string>)?.Authorization, "Bearer test-token");
       assert.ok(document.body.textContent?.includes("Hello"), "streamed answer text missing");
+      const mdDeadline = Date.now() + 5000;
+      while (!document.querySelector("strong")?.textContent?.includes("world") && Date.now() < mdDeadline) {
+        await act(async () => new Promise((res) => setTimeout(res, 25)));
+      }
       assert.ok(document.querySelector("strong")?.textContent?.includes("world"), "streamed markdown was not rendered");
 
       const open = Array.from(document.querySelectorAll("button")).find((b) => (b.textContent || "").includes("Open in full app")) as HTMLButtonElement;

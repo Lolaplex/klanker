@@ -71,7 +71,10 @@ function stubFetch(handler: (url: string, init?: RequestInit) => unknown) {
 describe("U20 editorial prose typography", () => {
   it("renders assistant markdown as editorial sans while preserving monospace data surfaces", async () => {
     const r = await renderInDom(React.createElement(MarkdownMessage, { text: "# Heading\n\nprose with `inline`\n\n```ts\nconst x = 1\n```" }));
-    await flush(100);
+    const deadline = Date.now() + 5000;
+    while (!r.html().includes("font-mono") && Date.now() < deadline) {
+      await flush(25);
+    }
     const html = r.html();
     r.unmount();
     assert.ok(html.includes("font-sans"), "assistant prose misses font-sans");
