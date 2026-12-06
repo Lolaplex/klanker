@@ -2,8 +2,9 @@
 //!
 //! The app owns at most one user-visible child: `klanker serve` on
 //! 127.0.0.1. An already-running serve (CLI, Docker, whatever) is
-//! adopted, never killed. A serve spawned by us is PID-tracked in
-//! `~/.agents/run/serve.json` and killed on tray-quit. Logs land in
+//! adopted, never killed implicitly. A serve spawned by us is PID-tracked in
+//! `~/.agents/run/serve.json`, stays resident across tray Quit, and is retired
+//! only by explicit Stop/Replace paths. Logs land in
 //! `~/.agents/logs/serve.log`. The web side drives the lifecycle through
 //! two commands: `serve_ensure_local` (spawn if dead, bounded respawn)
 //! and `serve_restart` (manual retry that resets the respawn budget).
@@ -39,7 +40,7 @@ const RESPAWN_WINDOW_SECS: u64 = 300;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ServeStatus {
-    /// running | starting | stopped | lost | not_found | incompatible
+    /// ready | warming | starting | stopped | lost | not_found | incompatible
     pub state: String,
     pub pid: Option<u32>,
     pub owned: bool,
@@ -125,6 +126,25 @@ pub(crate) struct HealthProbe {
     pub port: Option<u16>,
     pub host_id: Option<String>,
     pub version: Option<String>,
+    pub ready: Option<bool>,
+    pub status: Option<String>,
+}
+
+impl HealthProbe {
+    /// Older relays answer `/health` without a readiness field; their 200 is
+    /// already the historical ready signal.
+    pub(crate) fn is_ready(&self) -> bool {
+        !self.is_warming()
+    }
+
+    pub(crate) fn is_warming(&self) -> bool {
+        self.ready == Some(false)
+            || self
+                .status
+                .as_deref()
+                .map(|s| s.eq_ignore_ascii_case("warming"))
+                .unwrap_or(false)
+    }
 }
 
 fn probe(port: u16, request: &str) -> Option<String> {
@@ -178,6 +198,12 @@ pub(crate) fn parse_health_response(raw: &str) -> Option<HealthProbe> {
             parsed.version = obj
                 .get("version")
                 .or_else(|| obj.get("klanker_version"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            parsed.ready = obj.get("ready").and_then(|v| v.as_bool());
+            parsed.status = obj
+                .get("status")
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
@@ -593,6 +619,7 @@ pub(crate) fn write_serve_state_with_host_at(
     let mut obj = serde_json::Map::new();
     obj.insert("pid".into(), serde_json::json!(pid));
     obj.insert("port".into(), serde_json::json!(port));
+    obj.insert("desktop_owned".into(), serde_json::json!(true));
     obj.insert(
         "url".into(),
         serde_json::json!(format!("http://127.0.0.1:{port}")),
@@ -668,6 +695,33 @@ fn read_pid_file(app: &AppHandle) -> Option<(u32, u16)> {
     let state = state_path().ok()?;
     let legacy = legacy_pid_path(app);
     read_serve_state_at(&state, legacy.as_deref())
+}
+
+/// True only when the state file was written for a desktop-spawned serve.
+/// CLI serves share the same `run/serve.json` path; a bare pid in that file
+/// is not proof that this app owns the process.
+pub(crate) fn serve_state_desktop_owned_at(state_file: &Path) -> bool {
+    fs::read_to_string(state_file)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|val| val.get("desktop_owned").and_then(|v| v.as_bool()))
+        .unwrap_or(false)
+}
+
+fn read_desktop_owned_pid_file(app: &AppHandle) -> Option<(u32, u16)> {
+    let state = state_path().ok()?;
+    let legacy = legacy_pid_path(app);
+    if state.exists() {
+        if !serve_state_desktop_owned_at(&state) {
+            return None;
+        }
+        return read_serve_state_at(&state, legacy.as_deref());
+    }
+    // The pre-serve.json desktop pid file lived inside app-data, unlike the
+    // shared host-state file a CLI serve can write. Its existence already
+    // proves desktop ownership for warm-upgrade adoption.
+    let legacy_path = legacy?;
+    parse_legacy_pid(&fs::read_to_string(legacy_path).ok()?)
 }
 
 fn write_pid_file(_app: &AppHandle, pid: u32, port: u16, host_id: Option<&str>) {
@@ -893,6 +947,7 @@ fn spawn_klanker(
     for (k, v) in python_env_pairs(bundled) {
         cmd.env(k, v);
     }
+    cmd.env("KLANKER_DESKTOP_OWNED", "1");
     // `klanker serve` needs an entry workspace and refuses to guess once the
     // host holds several. Always pin it: an ambient AGENTS_WORKSPACE leaked
     // from a terminal session would silently pick a different entry ws than
@@ -964,9 +1019,9 @@ fn emit_serve_state(app: &AppHandle, st: &ServeStatus) {
 static READY_WATCHER: AtomicBool = AtomicBool::new(false);
 
 /// Poll /health every 250ms for up to 30s after a spawn reported "starting".
-/// The instant the HTTP bind answers (and auth/compat pass) the state flips
-/// to "running" and the frontend is emitted — no 8-10s JS interval lag. If
-/// the child dies first, emit "lost".
+/// `/health` can answer while the relay is still warming; only `ready: true`
+/// (or a legacy body without `ready`) flips the state to "ready". If the
+/// child dies first, emit "lost".
 fn spawn_ready_watcher(app: &AppHandle, pid: u32, port: u16, token: String) {
     if READY_WATCHER.swap(true, Ordering::SeqCst) {
         return; // a watcher is already running
@@ -981,13 +1036,14 @@ fn spawn_ready_watcher(app: &AppHandle, pid: u32, port: u16, token: String) {
         }
         let _guard = ResetGuard;
         let deadline = Instant::now() + Duration::from_secs(30);
+        let mut last_emitted: Option<String> = None;
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(250));
             if !pid_alive(pid) {
                 let serve_state = handle.state::<ServeState>();
                 let st = {
                     if let Ok(mut s) = serve_state.0.lock() {
-                        if s.state == "starting" && s.pid == Some(pid) {
+                        if (s.state == "starting" || s.state == "warming") && s.pid == Some(pid) {
                             s.state = "lost".into();
                             s.detail = Some("spawned klanker serve exited before /health answered".into());
                             Some(ServeStatus::of(&s))
@@ -1008,15 +1064,23 @@ fn spawn_ready_watcher(app: &AppHandle, pid: u32, port: u16, token: String) {
             };
             let compat = relay_incompatibility(port, &token, health.version.as_deref());
             let serve_state = handle.state::<ServeState>();
+            let mut terminal = false;
             let st = {
                 if let Ok(mut s) = serve_state.0.lock() {
-                    if s.state == "starting" && s.pid == Some(pid) {
+                    if (s.state == "starting" || s.state == "warming") && s.pid == Some(pid) {
                         if let Some(detail) = compat {
                             s.state = "incompatible".into();
                             s.detail = Some(detail);
-                        } else {
-                            s.state = "running".into();
+                            terminal = true;
+                        } else if health.is_ready() {
+                            s.state = "ready".into();
                             s.detail = None;
+                            terminal = true;
+                            crate::startup_trace_mark("serve_health_ready", crate::TRACE_SERVE_READY);
+                        } else {
+                            s.state = "warming".into();
+                            s.detail = Some("serve warming".into());
+                            crate::startup_trace_mark("serve_health_warming", crate::TRACE_SERVE_WARMING);
                         }
                         Some(ServeStatus::of(&s))
                     } else {
@@ -1027,9 +1091,14 @@ fn spawn_ready_watcher(app: &AppHandle, pid: u32, port: u16, token: String) {
                 }
             };
             if let Some(st) = st {
-                emit_serve_state(&handle, &st);
+                if last_emitted.as_deref() != Some(st.state.as_str()) || terminal {
+                    emit_serve_state(&handle, &st);
+                    last_emitted = Some(st.state.clone());
+                }
             }
-            return; // health answered — watcher is done either way
+            if terminal {
+                return;
+            }
         }
     });
 }
@@ -1082,7 +1151,7 @@ fn persist_token(token: &str, vault_tok: Option<&str>, keyring_tok: Option<&str>
 /// child is still alive, else None (external serve we must not kill).
 fn adopt_probe(app: &AppHandle) -> Option<u32> {
     let mut ours = None;
-    if let Some((pid, _)) = read_pid_file(app) {
+    if let Some((pid, _)) = read_desktop_owned_pid_file(app) {
         if pid_is_ours(pid) {
             ours = Some(pid);
         } else {
@@ -1095,7 +1164,7 @@ fn adopt_probe(app: &AppHandle) -> Option<u32> {
 
 /// Locked half of adopt — a short commit under the ServeState mutex.
 fn adopt_commit(s: &mut Serve, live_port: u16, owned_pid: Option<u32>) {
-    s.state = "running".into();
+    s.state = "ready".into();
     s.pid = owned_pid;
     s.port = live_port;
     s.owned = owned_pid.is_some();
@@ -1203,6 +1272,12 @@ pub(crate) fn resolve_serve_token(
         .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string())
 }
 
+/// Auth-mismatched foreign serves are user-choice territory: Adopt or an
+/// explicit Replace. Owned desktop children may still self-heal.
+pub(crate) fn auth_mismatch_needs_user_choice(force_own: bool, desktop_owned_pid: Option<u32>) -> bool {
+    !force_own && desktop_owned_pid.is_none()
+}
+
 fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeStatus, String> {
     let host_dir = crate::desktop_host_dir()?;
     fs::create_dir_all(&host_dir).map_err(|e| format!("create host dir: {e}"))?;
@@ -1230,8 +1305,27 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
             }
         }
         let (token, vault_tok, keyring_tok) = resolved_token();
+        if health.is_warming() && !force_own {
+            let bind = port_bind_addr(port);
+            let owned_pid = read_desktop_owned_pid_file(app)
+                .filter(|(pid, fport)| *fport == port && pid_alive(*pid) && pid_is_ours(*pid))
+                .map(|(pid, _)| pid);
+            let st = {
+                let mut s = serve_lock(&serve_state)?;
+                s.state = "warming".into();
+                s.port = port;
+                s.pid = owned_pid;
+                s.owned = owned_pid.is_some();
+                s.host = bind.unwrap_or_else(|| "127.0.0.1".into());
+                s.detail = Some("serve warming".into());
+                ServeStatus::of(&s)
+            };
+            crate::startup_trace_mark("serve_health_warming", crate::TRACE_SERVE_WARMING);
+            emit_serve_state(app, &st);
+            return Ok(st);
+        }
         if let Some(detail) = relay_incompatibility(port, &token, health.version.as_deref()) {
-            let owned_pid = read_pid_file(app)
+            let owned_pid = read_desktop_owned_pid_file(app)
                 .filter(|(pid, fport)| *fport == port && pid_alive(*pid) && pid_is_ours(*pid))
                 .map(|(pid, _)| pid);
             let st = {
@@ -1260,16 +1354,38 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
             return Ok(st);
         }
 
+        // A token-mismatched foreign serve is never killed implicitly: the
+        // user must either Adopt it with its token or explicitly Replace it.
+        // Owned desktop children remain self-healing and may be restarted.
+        let desktop_owned_pid = read_desktop_owned_pid_file(app)
+            .filter(|(pid, fport)| *fport == port && pid_alive(*pid) && pid_is_ours(*pid))
+            .map(|(pid, _)| pid);
+        if auth_mismatch_needs_user_choice(force_own, desktop_owned_pid) {
+            let st = {
+                let mut s = serve_lock(&serve_state)?;
+                s.state = "lost".into();
+                s.owned = false;
+                s.pid = None;
+                s.port = port;
+                s.detail = Some("auth token mismatch — adopt the running serve or replace it".into());
+                ServeStatus::of(&s)
+            };
+            emit_serve_state(app, &st);
+            return Ok(st);
+        }
+
         // Strict 1-serve-per-device: same-host serve on `port` (force_own restart
-        // or token mismatch). Reclaim cleanly instead of spawning a 2nd instance.
-        let target_pid = read_pid_file(app)
-            .filter(|(pid, fport)| *fport == port && pid_alive(*pid))
-            .map(|(pid, _)| pid)
-            .or_else(|| {
-                can_reclaim_by_port(&health, expected_host_id.as_deref())
-                    .then(|| pid_on_port(port))
-                    .flatten()
-            });
+        // or owned-child repair). Reclaim cleanly instead of spawning a 2nd instance.
+        let target_pid = desktop_owned_pid.or_else(|| {
+            read_pid_file(app)
+                .filter(|(pid, fport)| *fport == port && pid_alive(*pid))
+                .map(|(pid, _)| pid)
+                .or_else(|| {
+                    can_reclaim_by_port(&health, expected_host_id.as_deref())
+                        .then(|| pid_on_port(port))
+                        .flatten()
+                })
+        });
         if let Some(pid) = target_pid {
             if pid_is_ours(pid) {
                 kill_tree(pid);
@@ -1308,7 +1424,7 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
             let s = serve_lock(&serve_state)?;
             (s.state.clone(), s.pid, s.last_spawn)
         };
-        if state_name == "starting" {
+        if state_name == "starting" || state_name == "warming" {
             let booted_long = last_spawn
                 .map(|t| t.elapsed() > Duration::from_secs(60))
                 .unwrap_or(false);
@@ -1413,9 +1529,16 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
                 if let Some(detail) = compat {
                     s.state = "incompatible".into();
                     s.detail = Some(detail);
-                } else if health.is_some() {
-                    s.state = "running".into();
-                    s.detail = None;
+                } else if let Some(h) = health.as_ref() {
+                    if h.is_ready() {
+                        s.state = "ready".into();
+                        s.detail = None;
+                        crate::startup_trace_mark("serve_health_ready", crate::TRACE_SERVE_READY);
+                    } else {
+                        s.state = "warming".into();
+                        s.detail = Some("serve warming".into());
+                        crate::startup_trace_mark("serve_health_warming", crate::TRACE_SERVE_WARMING);
+                    }
                 } else {
                     s.state = "starting".into();
                     s.detail = None;
@@ -1423,7 +1546,7 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
                 ServeStatus::of(&s)
             };
             emit_serve_state(app, &st);
-            if st.state == "starting" {
+            if st.state == "starting" || st.state == "warming" {
                 spawn_ready_watcher(app, pid, port, token.clone());
             }
             Ok(st)
@@ -1460,6 +1583,7 @@ static LIFECYCLE: Mutex<()> = Mutex::new(());
 
 enum ProbeOutcome {
     Adopt(u16, Option<String>),
+    Warming(u16, Option<String>),
     AuthLost(u16),
     Incompatible(u16, String),
 }
@@ -1490,7 +1614,9 @@ fn status(app: &AppHandle) -> Result<(ServeStatus, bool), String> {
         }
         handled = true;
         let (token, vault_tok, keyring_tok) = resolved_token();
-        if let Some(detail) = relay_incompatibility(port, &token, health.version.as_deref()) {
+        if health.is_warming() {
+            outcome = Some(ProbeOutcome::Warming(port, port_bind_addr(port)));
+        } else if let Some(detail) = relay_incompatibility(port, &token, health.version.as_deref()) {
             outcome = Some(ProbeOutcome::Incompatible(port, detail));
         } else if auth_ok(port, &token) {
             persist_token(&token, vault_tok.as_deref(), keyring_tok.as_deref())?;
@@ -1506,7 +1632,7 @@ fn status(app: &AppHandle) -> Result<(ServeStatus, bool), String> {
             let s = serve_lock(&serve_state)?;
             (s.state.clone(), s.owned, s.pid)
         };
-        (state_name == "running" || state_name == "starting")
+        (state_name == "ready" || state_name == "warming" || state_name == "starting")
             && (!owned || pid.is_some_and(|p| !pid_alive(p)))
     } else {
         false
@@ -1514,7 +1640,9 @@ fn status(app: &AppHandle) -> Result<(ServeStatus, bool), String> {
 
     // The adopt probe spawns tasklist/proc reads and touches the keyring —
     // resolve it before the commit lock, never under it.
-    let adopt_pid = if matches!(outcome, Some(ProbeOutcome::Adopt(..))) {
+    let adopt_pid = if matches!(outcome, Some(ProbeOutcome::Adopt(..)))
+        || matches!(outcome, Some(ProbeOutcome::Warming(..)))
+    {
         adopt_probe(app)
     } else {
         None
@@ -1524,6 +1652,16 @@ fn status(app: &AppHandle) -> Result<(ServeStatus, bool), String> {
         Some(ProbeOutcome::Adopt(port, bind)) => {
             adopt_commit(&mut s, port, adopt_pid);
             s.host = bind.unwrap_or_else(|| "127.0.0.1".into());
+            crate::startup_trace_mark("serve_health_ready", crate::TRACE_SERVE_READY);
+        }
+        Some(ProbeOutcome::Warming(port, bind)) => {
+            s.state = "warming".into();
+            s.pid = adopt_pid;
+            s.owned = adopt_pid.is_some();
+            s.port = port;
+            s.host = bind.unwrap_or_else(|| "127.0.0.1".into());
+            s.detail = Some("serve warming".into());
+            crate::startup_trace_mark("serve_health_warming", crate::TRACE_SERVE_WARMING);
         }
         Some(ProbeOutcome::AuthLost(port)) => {
             s.state = "lost".into();
@@ -1689,6 +1827,156 @@ pub async fn serve_restart(app: AppHandle, hub_mode: Option<bool>) -> Result<Ser
     .map_err(|e| e.to_string())?
 }
 
+fn stop_serve_blocking(app: &AppHandle) -> Result<ServeStatus, String> {
+    let serve_state = app.state::<ServeState>();
+    let (state_name, state_pid, state_port, state_host, state_owned, state_detail) = {
+        let s = serve_lock(&serve_state)?;
+        (
+            s.state.clone(),
+            s.pid,
+            s.port,
+            s.host.clone(),
+            s.owned,
+            s.detail.clone(),
+        )
+    };
+    let port = if state_port > 0 { state_port } else { DEFAULT_PORT };
+    let expected_host_id = crate::desktop_host_dir()
+        .ok()
+        .and_then(|d| crate::desktop_host_id_at(&d).ok());
+
+    let mut target_pid = state_pid.filter(|pid| pid_alive(*pid) && pid_is_ours(*pid));
+    // A never-adopted foreign serve is outside Stop serve's mandate. The
+    // pid-file and port fallbacks apply only to an owned child or to an
+    // external serve this desktop actually adopted/attached as ready.
+    let adopted_external = !state_owned
+        && (state_pid.is_some()
+            || (matches!(state_name.as_str(), "ready" | "running" | "warming")
+                && state_detail
+                    .as_deref()
+                    .map(|d| d.contains("external serve") || d.contains("adopted"))
+                    .unwrap_or(false)));
+    let may_stop_external = state_owned || adopted_external;
+    if target_pid.is_none() && may_stop_external {
+        target_pid = read_pid_file(app)
+            .filter(|(pid, file_port)| {
+                *file_port == port && pid_alive(*pid) && pid_is_ours(*pid)
+            })
+            .map(|(pid, _)| pid);
+    }
+    if target_pid.is_none() && may_stop_external {
+        // Adopted same-host serve without a live state PID: only reclaim a
+        // port process when /health proves it belongs to this host and the
+        // process image still looks like klanker/python.
+        if let Some(health) = probe_health(port) {
+            let host_ok = expected_host_id
+                .as_deref()
+                .map(|id| host_id_matches(&health, id))
+                .unwrap_or(true);
+            if host_ok {
+                target_pid = pid_on_port(port).filter(|pid| pid_alive(*pid) && pid_is_ours(*pid));
+            }
+        }
+    }
+
+    if let Some(pid) = target_pid {
+        kill_tree(pid);
+        for _ in 0..40 {
+            if !pid_alive(pid) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        remove_pid_file(app, Some(pid));
+    }
+
+    let st = {
+        let mut s = serve_lock(&serve_state)?;
+        s.state = "stopped".into();
+        s.pid = None;
+        s.owned = false;
+        s.port = port;
+        s.host = state_host;
+        s.detail = Some(if target_pid.is_some() {
+            "serve stopped".into()
+        } else {
+            "no local serve running".into()
+        });
+        ServeStatus::of(&s)
+    };
+    emit_serve_state(app, &st);
+    Ok(st)
+}
+
+/// Explicit Stop serve action. Unlike full app Quit, this intentionally
+/// retires the resident owned/adopted same-host serve.
+pub async fn stop_serve(app: AppHandle) -> Result<ServeStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _cycle = LIFECYCLE.lock().map_err(|e| e.to_string())?;
+        stop_serve_blocking(&app)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn serve_stop(app: AppHandle) -> Result<ServeStatus, String> {
+    stop_serve(app).await
+}
+
+pub(crate) fn validate_adopt_token(token: &str) -> Result<String, String> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return Err("Token is empty".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Adopt a foreign same-host serve by learning its web/relay token. The
+/// process remains explicitly unowned: Quit never kills it, only Stop serve
+/// or Replace does after the same host/pid verification above.
+#[tauri::command]
+pub async fn serve_adopt(app: AppHandle, token: String) -> Result<ServeStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _cycle = LIFECYCLE.lock().map_err(|e| e.to_string())?;
+        let token = validate_adopt_token(&token)?;
+        let serve_state = app.state::<ServeState>();
+        let port = {
+            let s = serve_lock(&serve_state)?;
+            if s.port > 0 { s.port } else { DEFAULT_PORT }
+        };
+        if probe_health(port).is_none() {
+            return Err(format!("No local serve answering on port {port}"));
+        }
+        if !auth_ok(port, &token) {
+            return Err("Token rejected by local serve".into());
+        }
+        let (_, vault_tok, keyring_tok) = resolved_token();
+        persist_token(&token, vault_tok.as_deref(), keyring_tok.as_deref())?;
+        let bind = port_bind_addr(port);
+        let pid = read_pid_file(&app)
+            .filter(|(pid, file_port)| *file_port == port && pid_alive(*pid) && pid_is_ours(*pid))
+            .map(|(pid, _)| pid)
+            .or_else(|| pid_on_port(port).filter(|pid| pid_alive(*pid) && pid_is_ours(*pid)));
+        let st = {
+            let mut s = serve_lock(&serve_state)?;
+            s.state = "ready".into();
+            s.pid = pid;
+            s.owned = false;
+            s.port = port;
+            s.host = bind.unwrap_or_else(|| "127.0.0.1".into());
+            s.detail = Some("adopted external serve".into());
+            s.failed_spawns = 0;
+            ServeStatus::of(&s)
+        };
+        crate::startup_trace_mark("serve_health_ready", crate::TRACE_SERVE_READY);
+        emit_serve_state(&app, &st);
+        Ok(st)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// init() cannot propagate errors — persist failures land in the serve
 /// log instead of vanishing.
 fn log_persist_err(app: &AppHandle, res: Result<(), String>) {
@@ -1709,6 +1997,9 @@ pub fn init(app: &AppHandle) {
         .ok()
         .and_then(|d| crate::desktop_host_id_at(&d).ok());
     if let Some((pid, port)) = read_pid_file(app) {
+        let desktop_owned_pid = read_desktop_owned_pid_file(app)
+            .map(|(owned_pid, owned_port)| owned_pid == pid && owned_port == port)
+            .unwrap_or(false);
         let health = probe_health(port).filter(|h| {
             expected_host_id
                 .as_deref()
@@ -1726,18 +2017,18 @@ pub fn init(app: &AppHandle) {
                     s.state = "incompatible".into();
                     s.pid = Some(pid);
                     s.port = port;
-                    s.owned = pid_is_ours(pid);
+                    s.owned = desktop_owned_pid;
                     s.detail = Some(detail);
                 }
                 return;
             }
         }
-        if pid_is_ours(pid) && host_ok && auth_ok(port, &token) {
+        if desktop_owned_pid && host_ok && auth_ok(port, &token) {
             log_persist_err(app, persist_token(&token, vault_tok.as_deref(), keyring_tok.as_deref()));
             let bind = port_bind_addr(port);
             let state = app.state::<ServeState>();
             if let Ok(mut s) = state.0.lock() {
-                s.state = "running".into();
+                s.state = "ready".into();
                 s.pid = Some(pid);
                 s.port = port;
                 s.host = bind.unwrap_or_else(|| "127.0.0.1".into());
@@ -1943,7 +2234,18 @@ mod tests {
         assert_eq!(val["port"], 9444);
         assert_eq!(val["url"], "http://127.0.0.1:9444");
         assert_eq!(val["host_id"], "host_xyz");
+        assert_eq!(val["desktop_owned"], true);
+        assert!(serve_state_desktop_owned_at(&state_file));
         assert_eq!(read_serve_state_at(&state_file, None), Some((7777, 9444)));
+
+        // A CLI-written state file shares pid/port/url but lacks the desktop
+        // ownership marker, so adoption must not treat it as app-managed.
+        fs::write(
+            &state_file,
+            r#"{"pid": 7777, "port": 9444, "url": "http://127.0.0.1:9444", "host_id": "host_xyz"}"#,
+        )
+        .unwrap();
+        assert!(!serve_state_desktop_owned_at(&state_file));
     }
 
     #[test]
@@ -1967,16 +2269,19 @@ Aktive Verbindungen
             host_id: Some("host_abc".into()),
             port: Some(8787),
             version: None,
+            ..Default::default()
         };
         let missing_hid = HealthProbe {
             host_id: None,
             port: Some(8787),
             version: None,
+            ..Default::default()
         };
         let blank_hid = HealthProbe {
             host_id: Some("   ".into()),
             port: Some(8787),
             version: None,
+            ..Default::default()
         };
         assert!(can_reclaim_by_port(&matched, Some("host_abc")));
         assert!(!can_reclaim_by_port(&matched, Some("host_other")));
@@ -2168,5 +2473,45 @@ Aktive Verbindungen
         assert!(named);
         let blank = provider_env_wins(|key| (key == "LLM_API_KEY").then(|| "  ".into()));
         assert!(!blank);
+    }
+    #[test]
+    fn health_probe_warming_ready_and_legacy_compatibility() {
+        let legacy = parse_health_response("HTTP/1.1 200 OK\n\n{\"ok\":true}").unwrap();
+        assert!(legacy.is_ready());
+        assert!(!legacy.is_warming());
+
+        let warming = parse_health_response(
+            "HTTP/1.1 200 OK\n\n{\"ok\":true,\"ready\":false,\"status\":\"warming\"}",
+        )
+        .unwrap();
+        assert!(warming.is_warming());
+        assert!(!warming.is_ready());
+
+        let status_only = parse_health_response(
+            "HTTP/1.1 200 OK\n\n{\"ok\":true,\"status\":\"Warming\"}",
+        )
+        .unwrap();
+        assert!(status_only.is_warming());
+
+        let ready = parse_health_response(
+            "HTTP/1.1 200 OK\n\n{\"ok\":true,\"ready\":true,\"status\":\"ready\"}",
+        )
+        .unwrap();
+        assert!(ready.is_ready());
+        assert!(!ready.is_warming());
+    }
+
+    #[test]
+    fn foreign_auth_mismatch_requires_choice_until_explicit_replace() {
+        assert!(auth_mismatch_needs_user_choice(false, None));
+        assert!(!auth_mismatch_needs_user_choice(true, None));
+        assert!(!auth_mismatch_needs_user_choice(false, Some(1234)));
+    }
+
+    #[test]
+    fn adopt_token_validation_trims_and_rejects_empty() {
+        assert_eq!(validate_adopt_token("  relay-token  ").unwrap(), "relay-token");
+        assert!(validate_adopt_token("").is_err());
+        assert!(validate_adopt_token("   \t\n").is_err());
     }
 }

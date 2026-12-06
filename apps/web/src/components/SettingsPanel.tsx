@@ -102,6 +102,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [quickAskError, setQuickAskError] = useState<string | null>(null);
   const [relayRestartBusy, setRelayRestartBusy] = useState(false);
   const [relayRestartNote, setRelayRestartNote] = useState<string | null>(null);
+  const [relayStopBusy, setRelayStopBusy] = useState(false);
+  const [relayStopNote, setRelayStopNote] = useState<string | null>(null);
   const desktop = typeof window !== "undefined" && ("__TAURI__" in window || "__TAURI_INTERNALS__" in window);
   const pushBlockedReason = pushUnavailableReason();
 
@@ -245,6 +247,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     }
   };
 
+  const stopLocalRelay = async () => {
+    if (relayStopBusy) return;
+    setRelayStopBusy(true);
+    setRelayStopNote(null);
+    try {
+      await api.serveStop();
+      setRelayStopNote("local relay stopped — it stays off until started again");
+    } catch (e) {
+      setRelayStopNote(`stop failed: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setRelayStopBusy(false);
+    }
+  };
+
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     setHostNote(null);
@@ -337,16 +353,26 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     Applies to the next spawn/restart.
                   </p>
                   {(desktop || caps.spawn) ? (
-                    <div className="pt-1">
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void restartLocalRelay()}
-                        disabled={relayRestartBusy}
+                        disabled={relayRestartBusy || relayStopBusy}
                         className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
                       >
                         {relayRestartBusy ? "restarting…" : "Restart local relay"}
                       </button>
-                      {relayRestartNote ? <p className="pt-1 text-[10px] text-ink-dim">{relayRestartNote}</p> : null}
+                      <button
+                        type="button"
+                        data-testid="settings-stop-serve"
+                        onClick={() => void stopLocalRelay()}
+                        disabled={relayStopBusy || relayRestartBusy}
+                        className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
+                      >
+                        {relayStopBusy ? "stopping…" : "Stop serve"}
+                      </button>
+                      {relayRestartNote ? <p className="w-full pt-1 text-[10px] text-ink-dim">{relayRestartNote}</p> : null}
+                      {relayStopNote ? <p className="w-full pt-1 text-[10px] text-ink-dim">{relayStopNote}</p> : null}
                     </div>
                   ) : null}
                 </div>

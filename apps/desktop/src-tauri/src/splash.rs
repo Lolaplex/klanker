@@ -92,6 +92,7 @@ pub fn setup_splash(app: &AppHandle) -> Result<(), String> {
         .unwrap_or(false);
     if main_visible {
         SPLASH_DISMISSED.store(true, Ordering::SeqCst);
+        crate::startup_trace_mark("window_visible", crate::TRACE_WINDOW_VISIBLE);
         return Ok(());
     }
     if app.get_webview_window(SPLASH_LABEL).is_some() {
@@ -112,6 +113,7 @@ pub fn setup_splash(app: &AppHandle) -> Result<(), String> {
         .background_color(tauri::utils::config::Color(0, 0, 0, 255))
         .build()
         .map_err(|e| format!("create splash window: {e}"))?;
+    crate::startup_trace_mark("window_visible", crate::TRACE_WINDOW_VISIBLE);
 
     let handle = app.clone();
     thread::spawn(move || {

@@ -161,8 +161,8 @@ class TestHelpjsonCache(unittest.TestCase):
 
 class TestServeOverlayNonBlocking(unittest.TestCase):
     def test_serve_copies_bundled_first_and_threads_refresh(self):
-        main_py = Path(__file__).resolve().parents[1] / "src" / "klanker" / "__main__.py"
-        source = main_py.read_text(encoding="utf-8")
+        boot_py = Path(__file__).resolve().parents[1] / "src" / "klanker" / "serve_boot.py"
+        source = boot_py.read_text(encoding="utf-8")
         copy_pos = source.find("install_overlay(entry_ws.modules, generate=False)")
         thread_pos = source.find('name="klanker-overlays"')
         bind_pos = source.find("_daemon.write_serve_state")
@@ -170,7 +170,7 @@ class TestServeOverlayNonBlocking(unittest.TestCase):
         self.assertGreater(thread_pos, copy_pos)
         self.assertGreater(bind_pos, thread_pos)
         # The workspace loop only runs inside the daemon thread body.
-        loop_pos = source.find("for _ws in Workspace.list_all():")
+        loop_pos = source.find("for ws in Workspace.list_all():")
         fn_pos = source.find("def _refresh_overlays_bg")
         self.assertGreater(loop_pos, fn_pos)
         self.assertGreater(thread_pos, loop_pos)

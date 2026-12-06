@@ -79,7 +79,9 @@ import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaA
 import { OnboardingFrame } from "./components/OnboardingFrame";
 import { parseStartRecord, type QuestionPage, type StartAnswers, type StartRecord } from "./onboarding";
 import { currentFace, rememberFace, rollLook, subscribeLooks } from "./activity/appearance";
-import { personaFaceToSvg, updateDocumentFavicon } from "./activity/favicon";
+import { personaFaceToSvg, rasterizeFaceToRgba, updateDocumentFavicon } from "./activity/favicon";
+import { isDesktopRuntime, setTrayIcon } from "./services/desktopApi";
+import { startupMark } from "./startupTrace";
 import {
   applyPersonaName,
   browserSessionStore,
@@ -483,6 +485,12 @@ export function App() {
 
   const bucket = selKey ? chats[selKey] : undefined;
   const openChat = bucket?.items.find((item) => item.id === bucket.openId) ?? bucket?.items[0] ?? null;
+  const firstChatTraceMarked = useRef(false);
+  useEffect(() => {
+    if (!openChat || firstChatTraceMarked.current) return;
+    firstChatTraceMarked.current = true;
+    startupMark("first_chat_render");
+  }, [openChat]);
 
   // Always keep one open draft per bucket: the composer is keyed by chat id,
   // so a draft created by the first keystroke would remount it mid-typing
@@ -1717,9 +1725,19 @@ export function App() {
   useEffect(() => {
     if (!selPersona || !faviconFace) {
       updateDocumentFavicon("/klanker.svg");
-      return;
+    } else {
+      updateDocumentFavicon(personaFaceToSvg(faviconFace, faviconSnapshot.shown));
     }
-    updateDocumentFavicon(personaFaceToSvg(faviconFace, faviconSnapshot.shown));
+    if (!isDesktopRuntime()) return;
+    const timer = window.setTimeout(() => {
+      if (!selPersona || !faviconFace) {
+        void setTrayIcon(new Uint8Array(), 0, 0).catch(() => {});
+        return;
+      }
+      const raster = rasterizeFaceToRgba(faviconFace, faviconSnapshot.shown, 32);
+      if (raster) void setTrayIcon(raster.rgba, raster.width, raster.height).catch(() => {});
+    }, 150);
+    return () => window.clearTimeout(timer);
   }, [selPersona, faviconFace, faviconSnapshot.shown]);
 
   const activityLiveKeys = useMemo(() => {

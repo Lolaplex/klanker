@@ -142,20 +142,17 @@ export function useInstances(args: {
         }
       };
       await add("klanker:serve-state", (ev) => {
-        const payload = ev.payload as { port?: number; pid?: number; state?: string; detail?: string | null } | undefined;
+        const payload = ev.payload as { port?: number; pid?: number; owned?: boolean; state?: string; detail?: string | null } | undefined;
         const p = payload?.port;
         if (p) setLocalServePort(p);
-        const state = (payload?.state as ProcessStatus["state"]) || "running";
-        setHerd((prev) => ({
-          ...prev,
-          local: {
-            is_running: state !== "incompatible",
-            pid: payload?.pid,
-            port: p || 0,
-            state,
-            detail: typeof payload?.detail === "string" ? payload.detail : undefined,
-          },
-        }));
+        const process = serveToProcess({
+          state: payload?.state || "running",
+          pid: payload?.pid,
+          owned: payload?.owned === true,
+          port: p || 0,
+          detail: payload?.detail,
+        });
+        setHerd((prev) => ({ ...prev, local: process }));
       });
       await add(DESKTOP_EVENTS.focusComposer, () => {
         window.dispatchEvent(new Event(DESKTOP_EVENTS.focusComposer));
@@ -212,10 +209,23 @@ export function useInstances(args: {
         }
       }
       for (const inst of instancesRef.current) {
-        const st = await api.getGatewayStatus(inst);
+        const isLocal = inst.id === "local" || inst.kind === "local";
+        // The native serve lifecycle is authoritative for the managed local:
+        // it carries warming/owned/stopped state that a bare /health probe
+        // cannot represent. Remote and browser-local instances still use the
+        // host-agnostic relay probe.
+        const st = isLocal && caps.spawn
+          ? await api.serveStatus()
+            .then(serveToProcess)
+            .catch((): ProcessStatus => ({
+              is_running: false,
+              port: 0,
+              state: "lost",
+              detail: "serve status unavailable",
+            }))
+          : await api.getGatewayStatus(inst);
         if (stop) return;
         setHerd((prev) => {
-          const isLocal = inst.id === "local" || inst.kind === "local";
           if (
             isLocal &&
             prev[inst.id]?.state === "starting" &&

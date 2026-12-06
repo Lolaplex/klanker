@@ -21,7 +21,7 @@ export function linkFromStatus(
   }
   if (!status) return "unknown";
   if (status.state === "incompatible") return "incompatible";
-  if (status.state === "starting") return "connecting";
+  if (status.state === "starting" || status.state === "warming") return "connecting";
   if (status.state === "running" || status.state === "not_owned") return "online";
   return "offline";
 }

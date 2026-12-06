@@ -130,3 +130,10 @@ export async function pickFolder(): Promise<string | null> {
   if (!isDesktopRuntime()) return null;
   return invoke<string | null>("pick_folder");
 }
+
+/** Push RGBA pixels into the desktop tray icon. Browser/dev hosts are a
+ *  no-op; the Rust command remains the validation authority. */
+export async function setTrayIcon(rgba: Uint8Array, width: number, height: number): Promise<void> {
+  if (!isDesktopRuntime()) return;
+  await invoke<void>("set_tray_icon", { rgba: Array.from(rgba), width, height });
+}

@@ -869,6 +869,13 @@ export const api = {
       const version = health && typeof health === "object" && typeof (health as { version?: unknown }).version === "string"
         ? (health as { version: string }).version
         : undefined;
+      const healthObj = health && typeof health === "object" ? health as { ready?: unknown; status?: unknown; port?: unknown } : null;
+      const warming = healthObj?.ready === false
+        || (typeof healthObj?.status === "string" && healthObj.status.toLowerCase() === "warming");
+      if (warming) {
+        const port = typeof healthObj?.port === "number" && healthObj.port > 0 ? healthObj.port : 0;
+        return { is_running: false, port, state: "warming", detail: "serve warming" };
+      }
       // Auth probe: a stale/missing secret must surface as "unauthorized",
       // not look like an empty instance. Probe a protected route —
       // /v1/auth/status is public and answers 200 for everyone.
@@ -2132,6 +2139,20 @@ export const api = {
     if (st.port) localServePort = st.port;
     return st;
   },
+  async serveStop(): Promise<ServeStatus> {
+    const st = await invoke<ServeStatus>("serve_stop");
+    noteProviderEnv(st);
+    if (st.port) localServePort = st.port;
+    return st;
+  },
+  async serveAdopt(token: string): Promise<ServeStatus> {
+    const trimmed = token.trim();
+    const st = await invoke<ServeStatus>("serve_adopt", { token: trimmed });
+    rememberSecret("relay.local", trimmed);
+    noteProviderEnv(st);
+    if (st.port) localServePort = st.port;
+    return st;
+  },
 
   /** Spawn/attach the managed local serve and return the instance plus its
    *  bearer secret in one shot (desktop only). */
@@ -2562,7 +2583,7 @@ export interface AgentAuthSession {
 }
 
 export interface ServeStatus {
-  state: "running" | "starting" | "stopped" | "lost" | "not_found" | "incompatible" | string;
+  state: "running" | "ready" | "starting" | "warming" | "stopped" | "lost" | "not_found" | "incompatible" | string;
   pid?: number;
   owned: boolean;
   port: number;
@@ -2596,11 +2617,13 @@ export interface UpdateInfo {
 
 /** Map a desktop serve_status onto the shared ProcessStatus shape. */
 export function serveToProcess(ss: ServeStatus): ProcessStatus {
-  const state: ProcessStatus["state"] =
-    ss.state === "running"
-      ? "running"
-      : ss.state === "starting"
-        ? "starting"
+  const ready = ss.state === "running" || ss.state === "ready";
+  const state: ProcessStatus["state"] = ready
+    ? "running"
+    : ss.state === "starting"
+      ? "starting"
+      : ss.state === "warming"
+        ? "warming"
         : ss.state === "not_found"
           ? "not_found"
           : ss.state === "lost"
@@ -2609,11 +2632,12 @@ export function serveToProcess(ss: ServeStatus): ProcessStatus {
               ? "incompatible"
               : "stopped";
   return {
-    is_running: ss.state === "running",
+    is_running: ready,
     pid: ss.pid,
     port: ss.port,
     state,
     detail: ss.detail ?? undefined,
+    owned: ss.owned,
   };
 }
 

@@ -105,8 +105,11 @@ export interface ProcessStatus {
   is_running: boolean;
   pid?: number;
   port: number;
-  state: "running" | "stopped" | "port_busy" | "not_owned" | "starting" | "lost" | "not_found" | "incompatible";
+  state: "running" | "stopped" | "port_busy" | "not_owned" | "starting" | "warming" | "lost" | "not_found" | "incompatible";
   detail?: string;
+  /** Desktop serve ownership: true = spawned/managed by this app, false =
+   * adopted or foreign. Absent on plain relay health probes. */
+  owned?: boolean;
 }
 
 /** desktop_bootstrap: managed local relay + its bearer secret (memory only). */
