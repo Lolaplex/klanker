@@ -206,10 +206,20 @@ export type ProviderFilterOptions = {
  * fallback, not a registry row, so it never appears here. */
 export function filterProviderRegistry(rows: ProviderRow[], opts?: ProviderFilterOptions): ProviderRow[] {
   const hidden = new Set(readHiddenProviders());
+  // A canonical `openai` row makes the URL-less `openai.default` env shim a
+  // pure duplicate — both display as "OpenAI", so the registry would show
+  // two rows for one provider. The shim stays only when it carries its own
+  // url/source (not a stub) or when no canonical row exists (old relay) and
+  // host env is active.
+  const hasCanonicalOpenai = rows.some((row) => row.name.toLowerCase() === "openai");
   return rows
     .filter((row) => !hidden.has(row.name))
     .filter((row) => !isTestProviderRow(row))
-    .filter((row) => opts?.envActive || !isUnusableDefaultStub(row));
+    .filter((row) => {
+      if (!isUnusableDefaultStub(row)) return true;
+      if (hasCanonicalOpenai) return false;
+      return !!opts?.envActive;
+    });
 }
 
 /** Central picker visibility rule. Test fixtures are dev scaffolding, never

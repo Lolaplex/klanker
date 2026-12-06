@@ -182,7 +182,7 @@ describe("W11 ProvidersPanel bug fixes", () => {
     models: ["anthropic/claude-sonnet-5.5", "deepseek/deepseek-v4.1-flash-1017"],
   };
 
-  it("opens the Configure subpage, backs out, and saves without losing models", async () => {
+  it("expands Configure inline inside the row, collapses, and saves without losing models", async () => {
     const fx = stubProviderFetch([editableRow]);
     const r = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
     try {
@@ -194,23 +194,31 @@ describe("W11 ProvidersPanel bug fixes", () => {
       const configureButton = [...article.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Configure");
       click(configureButton);
       await flush(5);
-      const page = document.querySelector('[data-testid="configure-provider-page"]');
-      assert.ok(page, "configure subpage missing");
-      assert.equal(document.querySelector('article[data-provider="openrouter.local"]'), null, "subpage must replace the list surface");
-      assert.equal((page.querySelector('textarea[aria-label="Configure manual models"]') as HTMLTextAreaElement).value, editableRow.models?.join("\n"));
-      assert.ok((page.querySelector('input[aria-label="Auto-discover models"]') as HTMLInputElement).checked, "auto-discover checkbox missing or not prefilled");
-      assert.ok(page.textContent?.includes("Probe / Fetch models"), "Probe / Fetch models button missing");
-      assert.ok(page.textContent?.includes("Model discovery error: upstream temporarily unavailable"), "discovery error missing");
-      assert.ok(page.textContent?.includes("Model cache:"), "model cache timestamp missing");
-      click([...page.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Back"));
+      // w27: NO subpage — the editor expands inline and the list never unmounts.
+      assert.equal(document.querySelector('[data-testid="configure-provider-page"]'), null, "jarring configure subpage is back");
+      assert.ok(document.querySelector('article[data-provider="openrouter.local"]'), "provider list must stay visible while configuring inline");
+      const inline = document.querySelector('[data-testid="inline-configure-custom-openrouter.local"]');
+      assert.ok(inline, "inline custom configure missing inside the row");
+      assert.equal(inline.closest('article[data-provider="openrouter.local"]') !== null, true, "inline editor must render inside the provider row");
+      assert.ok((inline.querySelector('input[aria-label="Auto-discover models"]') as HTMLInputElement).checked, "auto-discover checkbox missing or not prefilled");
+      assert.equal(inline.querySelector('textarea[aria-label="Configure manual models"]'), null, "manual models must stay hidden while discovery is on");
+      click(inline.querySelector('input[aria-label="Auto-discover models"]') as HTMLInputElement);
       await flush(5);
-      assert.equal(document.querySelector('[data-testid="configure-provider-page"]'), null, "Back did not return to the list");
-      assert.ok(document.querySelector('article[data-provider="openrouter.local"]'), "provider card missing after Back");
+      const manual = document.querySelector('textarea[aria-label="Configure manual models"]') as HTMLTextAreaElement;
+      assert.ok(manual, "manual models textarea missing when discovery is off");
+      assert.equal(manual.value, editableRow.models?.join("\n"), "manual models not prefilled from the manifest");
+      assert.ok(inline.textContent?.includes("Model discovery error: upstream temporarily unavailable"), "discovery error missing");
+      assert.ok(inline.textContent?.includes("Model cache:"), "model cache timestamp missing");
+      // cancel via the Configure toggle — the row stays put, editor collapses
+      click([...document.querySelectorAll('article[data-provider="openrouter.local"] button')].find((b) => b.textContent?.trim() === "Configure"));
+      await flush(5);
+      assert.equal(document.querySelector('[data-testid="inline-configure-custom-openrouter.local"]'), null, "Configure toggle did not collapse the inline editor");
+      assert.ok(document.querySelector('article[data-provider="openrouter.local"]'), "provider card missing after collapse");
 
       click([...document.querySelectorAll('article[data-provider="openrouter.local"] button')].find((b) => b.textContent?.trim() === "Configure"));
       await flush(5);
-      const reopened = document.querySelector('[data-testid="configure-provider-page"]');
-      assert.ok(reopened, "configure subpage did not reopen");
+      const reopened = document.querySelector('[data-testid="inline-configure-custom-openrouter.local"]');
+      assert.ok(reopened, "inline configure did not reopen");
       click([...reopened.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save"));
       await flush(60);
       const write = fx.calls.find((c) => c.url.includes("/v1/providers") && !c.url.includes("/v1/providers/") && c.init?.method === "POST");
@@ -220,7 +228,7 @@ describe("W11 ProvidersPanel bug fixes", () => {
       assert.equal(body.url, editableRow.url);
       assert.equal(body.model, editableRow.model);
       assert.deepEqual(body.models, editableRow.models);
-      assert.equal(document.querySelector('[data-testid="configure-provider-page"]'), null, "save did not close the subpage");
+      assert.equal(document.querySelector('[data-testid="inline-configure-custom-openrouter.local"]'), null, "save did not collapse the inline editor");
     } finally {
       r.unmount();
       fx.restore();
@@ -249,18 +257,26 @@ describe("W11 ProvidersPanel bug fixes", () => {
       assert.ok(!document.body.textContent?.includes("never in the manifest. Env fallback"), "multi-line key copy is back");
       assert.ok(configured.textContent?.includes("CONFIGURED"), "CONFIGURED pill missing");
       assert.ok(missing.textContent?.includes("missing key"), "missing key badge missing");
-      assert.ok([...configured.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Update key"), "configured row must offer Update key");
-      const setKeyButton = [...missing.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Set API key");
-      assert.ok(setKeyButton, "missing-key row must offer Set API key");
-      click(setKeyButton);
+      // w27: Set API key / Update key are merged into ONE Configure button —
+      // no duplicate key affordance next to it.
+      assert.equal([...missing.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Set API key" || b.textContent?.trim() === "Update key").length, 0, "duplicate key buttons remain next to Configure");
+      const configureButton = [...missing.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Configure");
+      assert.ok(configureButton, "hosted row must offer a single Configure button");
+      click(configureButton);
       await flush(20);
       const keyInput = missing.querySelector('input[aria-label="API key for openai"]') as HTMLInputElement | null;
-      assert.ok(keyInput, "inline API key input missing after clicking Set API key");
+      assert.ok(keyInput, "inline API key input missing after clicking Configure");
       const entry = missing.querySelector('[data-testid="inline-key-entry-openai"]');
       assert.ok(entry?.textContent?.includes("stored in host vault, env fallback OPENAI_API_KEY"), "one-line vault/env copy missing");
       assert.ok((entry?.querySelector('a[href="https://platform.openai.com/api-keys"]') as HTMLAnchorElement | null), "OpenAI key-acquisition link missing");
+      // hosted key-only: NO url/model/manual-models fields in the expansion
+      assert.equal(entry?.querySelector('input[aria-label="Configure base URL"]'), null, "hosted configure must not offer a base URL field");
+      assert.equal(entry?.querySelector('textarea[aria-label="Configure manual models"]'), null, "hosted configure must not offer manual models");
+      assert.equal(missing.querySelector('[data-testid^="inline-configure-custom"]'), null, "hosted row must not render the custom editor");
+      assert.ok(missing.querySelector('[data-testid="inline-key-entry-openai"]'), "hosted key entry must expand inside the row");
+      assert.ok(document.querySelector('article[data-provider="openrouter"]'), "provider list must stay visible while configuring inline");
       setInputValue(keyInput, "sk-openai-test");
-      click([...missing.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save key"));
+      click([...missing.querySelectorAll('[data-testid="inline-key-entry-openai"] button')].find((b) => b.textContent?.trim() === "Save"));
       await flush(60);
       const secretWrite = fx.calls.find((c) => c.url.includes("/v1/providers/secret") && c.init?.method === "POST");
       assert.ok(secretWrite, "hosted key vault write missing");
@@ -323,7 +339,7 @@ describe("W11 ProvidersPanel bug fixes", () => {
       await flush(60);
       assert.equal(document.querySelector('[role="switch"][aria-label="show test providers"]'), null, "test fixture toggle remains");
       assert.equal(document.body.textContent?.includes("echo"), false, "echo leaked behind a real provider");
-      assert.ok(document.body.textContent?.includes("openrouter"), "real provider missing");
+      assert.ok(document.body.textContent?.includes("OpenRouter"), "real provider missing");
     } finally {
       r.unmount();
       fx.restore();
@@ -343,14 +359,21 @@ describe("W11 ProvidersPanel bug fixes", () => {
       assert.ok(!card.textContent?.includes("missing key"), "keyless local must never show missing key");
       click([...card.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Configure"));
       await flush(5);
-      assert.ok(document.body.textContent?.includes("Usually no key required. Set LMSTUDIO_API_KEY only if your server requires one."), "exact LM Studio key guidance missing");
+      // w27: local built-ins expand a lowkey inline base-URL + optional-key
+      // editor right inside the row — never a subpage.
+      const localEditor = card.querySelector('[data-testid="inline-configure-local-lmstudio"]');
+      assert.ok(localEditor, "inline local configure missing inside the LM Studio row");
+      assert.ok(localEditor.querySelector('input[aria-label="Configure base URL"]'), "local base URL input missing");
+      assert.ok(localEditor.textContent?.includes("optional key, stored in host vault"), "optional-key vault hint missing");
+      assert.equal(document.querySelector('[data-testid="configure-provider-page"]'), null, "jarring configure subpage is back");
+      assert.ok(document.querySelector('[data-testid="model-provider-list"]'), "provider list must stay visible while configuring inline");
     } finally {
       r.unmount();
       fx.restore();
     }
   });
 
-  it("orders curated rows first and uses preset cards only as old-relay fallback", async () => {
+  it("orders built-in rows alphabetically by display label and uses preset cards only as old-relay fallback", async () => {
     const rows: ProviderRow[] = [
       { name: "custom.gateway", kind: "openai_compat", source: "file", auto_discover: false, models: ["router/auto"] },
       { name: "ollama", kind: "openai_compat", source: "builtin", key_env: "OLLAMA_API_KEY", key_required: false, auto_discover: true },
@@ -364,7 +387,7 @@ describe("W11 ProvidersPanel bug fixes", () => {
     try {
       await flush(60);
       const names = [...document.querySelectorAll("article[data-provider]")].map((el) => el.getAttribute("data-provider"));
-      assert.deepEqual(names, ["openrouter", "openai", "gemini", "lmstudio", "ollama", "custom.gateway"], "curated ordering broken");
+      assert.deepEqual(names, ["gemini", "lmstudio", "ollama", "openai", "openrouter", "custom.gateway"], "alphabetical built-in ordering broken");
       const list = document.querySelector('[data-testid="model-provider-list"]');
       assert.ok(list, "settings must render one unified model-provider list");
       assert.equal(document.body.textContent?.includes("add model provider"), false, "separate add-provider section remains");

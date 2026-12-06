@@ -915,6 +915,11 @@ class TestGatingAndDocs(unittest.TestCase):
         # drops it breaks deploy health gates.
         runtime_stage = docker.split("stage 3: runtime", 1)[-1]
         self.assertIn("apt-get install -y --no-install-recommends git ca-certificates curl", runtime_stage)
+        # wave-27: user-installed CLIs (pip/npm --user, ACP agents) land in
+        # $HOME/.local/bin on the persistent /data volume — they must be on
+        # PATH without baking INSTALL_DEVIN=1 into the image.
+        self.assertIn('ENV PATH="/data/.local/bin:/opt/venv/bin:$PATH"', runtime_stage)
+        self.assertIn("ARG INSTALL_DEVIN=0", runtime_stage)
         example_env = (root / ".env.example").read_text(encoding="utf-8")
         self.assertIn("# AGENTS_TIMEZONE=UTC", example_env)
         self.assertIn("# TZ=UTC", example_env)

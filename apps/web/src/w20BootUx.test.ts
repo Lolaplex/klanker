@@ -177,6 +177,62 @@ describe("W20A useSidebarTree cache hydration", () => {
     }
   });
 
+  it("prefetches hosts for non-local workspaces on load, never for local ones", async () => {
+    const w27inst = { id: "w27prefetch", kind: "local", label: "local" } as unknown as KlankerInstance;
+    const wsKey = swrKey(w27inst.id, "_root", "workspaces");
+    removeSWR(wsKey);
+    removeSWR(swrKey(w27inst.id, "alpha27", "hosts"));
+    removeSWR(swrKey(w27inst.id, "solo27", "hosts"));
+    const fetched: string[] = [];
+    const origFetch = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async (input: unknown) => {
+      const url = typeof input === "string" ? input : (input as { url: string }).url;
+      fetched.push(url);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (url === "/v1/workspaces") {
+        return json({ workspaces: [
+          { id: "alpha27", label: "Alpha", sync_policy: "synced", sync_hosts: ["dev-a"] },
+          { id: "solo27", label: "Solo", sync_policy: "local" },
+        ] });
+      }
+      if (url.includes("/hosts")) return json({ workspace: "alpha27", hosts: [{ device_id: "dev-a" }, { device_id: "dev-b" }], self_device_id: "dev-a" });
+      return json({ personas: [] });
+    };
+    function Harness27(props: { capture: (tree: ReturnType<typeof useSidebarTree>) => void }) {
+      const [, setSelWs] = useState("");
+      const evCache = useRef(new Map<string, ChatMessage[]>());
+      const tree = useSidebarTree({
+        activeInstance: w27inst,
+        status: { is_running: true, state: "running", port: 1 } as import("./types/klanker.ts").ProcessStatus,
+        chats: {},
+        setSelWs,
+        setWsNote: () => {},
+        evCache,
+        onResetApprovals: () => {},
+        selWs: "",
+      });
+      props.capture(tree);
+      return null;
+    }
+    let tree: ReturnType<typeof useSidebarTree> | null = null;
+    const r = await renderInDom(React.createElement(Harness27, { capture: (t) => { tree = t; } }));
+    try {
+      await act(async () => new Promise((res) => setTimeout(res, 80)));
+      const hostsFetches = fetched.filter((u) => u.includes("/hosts"));
+      assert.ok(hostsFetches.some((u) => u.includes("/v1/workspaces/alpha27/hosts")), "synced workspace hosts not prefetched on load");
+      assert.ok(!hostsFetches.some((u) => u.includes("solo27")), "local workspace hosts must stay lazy");
+      assert.ok(tree, "tree not captured");
+      const hosts = (tree as unknown as ReturnType<typeof useSidebarTree>).wsHosts["alpha27"];
+      assert.ok(hosts, "prefetched hosts never landed in wsHosts state");
+      assert.equal(hosts?.hosts.length, 2, "cloud count must reflect fetched members, not sync_hosts");
+    } finally {
+      r.unmount();
+      (globalThis as { fetch: unknown }).fetch = origFetch;
+      removeSWR(wsKey);
+      removeSWR(swrKey(w27inst.id, "alpha27", "hosts"));
+    }
+  });
+
   it("persists workspaces/personas/sessions lanes into localStorage", () => {
     const srcText = readFileSync("src/hooks/useSidebarTree.ts", "utf-8");
     const wsLane = srcText.match(/swrKey\(inst\.id, "_root", "workspaces"\)[\s\S]{0,400}persist: "local"/);
