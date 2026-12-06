@@ -9,7 +9,11 @@ import { ActivityProvider, type ActivityEnv } from "../activity/context.tsx";
 import { manualScheduler } from "../activity/machine.ts";
 import { activityKey, resetActivityForTests, setActivitySchedulerForTests, sharedMachine } from "../activity/registry.ts";
 import { PersonaActivityAvatar } from "../components/PersonaActivityAvatar.tsx";
+import { useChatSync } from "./useChatSync.ts";
 import { useActivity, type ActivityScope } from "./useActivity.ts";
+import { clearSWRCache, invalidateSWRDomain } from "../services/swrCache.ts";
+import type { ChatBucket, TurnBusy } from "../chatBuckets.ts";
+import type { ChatMessage, KlankerInstance } from "../types/klanker.ts";
 
 function Probe(props: ActivityScope) {
   const snap = useActivity(props);
@@ -22,10 +26,14 @@ function Probe(props: ActivityScope) {
 
 afterEach(() => {
   resetActivityForTests();
+  clearSWRCache();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
 });
 
 async function render(env: ActivityEnv, scopes: ActivityScope[]) {
-  setActivitySchedulerForTests(manualScheduler(0));
+  const clock = manualScheduler(0);
+  setActivitySchedulerForTests(clock);
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -40,6 +48,7 @@ async function render(env: ActivityEnv, scopes: ActivityScope[]) {
   });
   return {
     host,
+    clock,
     unmount: () => {
       act(() => root.unmount());
       host.remove();
@@ -160,6 +169,127 @@ describe("useActivity", () => {
     view.unmount();
     const remounted = sharedMachine(key);
     assert.notEqual(remounted, mounted, "idle machine survived its last scope unmount");
+  });
+
+  it("consumes scoped approval stream frames until every approval resolves", async () => {
+    const env: ActivityEnv = { link: "online", liveKeys: new Set(), notices: {}, approvals: [] };
+    const view = await render(env, [
+      { workspace: "alpha", personaId: "nova", session: "s1", link: "online", awaitingUser: false, live: true, notice: null },
+    ]);
+    try {
+      assert.equal(shown(view.host, "s1")?.shown, "thinking");
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent(TURN_EVENT_NAME, {
+          detail: { type: "approval_wait", approval_id: "ap1", session: "s1" },
+        }));
+      });
+      assert.equal(shown(view.host, "s1")?.shown, "waiting-for-user");
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent(TURN_EVENT_NAME, {
+          detail: { type: "approval_wait", approval_id: "ap2", session: "s1" },
+        }));
+        window.dispatchEvent(new CustomEvent(TURN_EVENT_NAME, {
+          detail: { type: "approval_resolved", approval_id: "ap1", status: "approved", session: "s1" },
+        }));
+      });
+      assert.equal(shown(view.host, "s1")?.shown, "waiting-for-user");
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent(TURN_EVENT_NAME, {
+          detail: { type: "approval_resolved", approval_id: "ap2", status: "approved", session: "s1" },
+        }));
+      });
+      assert.equal(shown(view.host, "s1")?.target, "thinking");
+      await act(async () => {
+        view.clock.advance(320);
+      });
+      assert.equal(shown(view.host, "s1")?.shown, "thinking");
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("gives a watched turn without an attach stream the done flash when remote activity settles", async () => {
+    const inst = {
+      id: "local",
+      kind: "local",
+      name: "klanker",
+      workspace: "",
+      endpoint: { base_url: "http://127.0.0.1:8787" },
+    } as unknown as KlankerInstance;
+    const started = new Date(Date.now() - 1_000).toISOString();
+    let events = [
+      { type: "message", ts: started, metadata: { role: "user", content: "hi" } },
+    ];
+    const origFetch = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async (input: unknown) => {
+      const url = typeof input === "string" ? input : (input as { url: string }).url;
+      if (url.includes("/v1/runs/stream")) return new Response("missing", { status: 404 });
+      if (url.includes("/sessions/s1")) {
+        return new Response(JSON.stringify({ events }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.includes("/v1/traces")) {
+        return new Response(JSON.stringify({ lines: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+
+    const chat = { id: "c1", session: "s1", messages: [] };
+    function WatchedProbe() {
+      const [, setChats] = React.useState<Record<string, ChatBucket>>({
+        "alpha default": { openId: "c1", items: [chat] },
+      });
+      const turnBusyRef = React.useRef<Record<string, TurnBusy>>({});
+      const evCache = React.useRef<Map<string, ChatMessage[]>>(new Map());
+      useChatSync({
+        activeInstance: inst,
+        openChat: chat,
+        selKey: "alpha default",
+        selWs: "alpha",
+        selPersona: "default",
+        setChats,
+        turnBusyRef,
+        evCache,
+        setSessionTitles: () => {},
+        setStreamStatus: () => {},
+      });
+      const snap = useActivity({
+        workspace: "alpha",
+        personaId: "nova",
+        session: "s1",
+        link: "online",
+        awaitingUser: false,
+        live: true,
+        notice: null,
+      });
+      return React.createElement("div", { "data-shown": snap.shown, "data-target": snap.target, "data-session": "s1" });
+    }
+
+    const flush = async (ms = 40) => act(async () => new Promise((res) => setTimeout(res, ms)));
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    setActivitySchedulerForTests(manualScheduler(0));
+    try {
+      await act(async () => {
+        root.render(React.createElement(WatchedProbe));
+      });
+      await flush();
+      assert.equal(shown(host, "s1")?.shown, "thinking");
+
+      events = [
+        ...events,
+        { type: "message", ts: new Date().toISOString(), metadata: { role: "assistant", content: "done" } },
+      ];
+      await act(async () => {
+        invalidateSWRDomain("sessions");
+      });
+      await flush(80);
+      assert.equal(shown(host, "s1")?.shown, "done");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      (globalThis as { fetch: unknown }).fetch = origFetch;
+    }
   });
 
 });

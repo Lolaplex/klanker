@@ -21,6 +21,7 @@ function facts(over: Partial<ActivityFacts> = {}): ActivityFacts {
     link: "online",
     phase: "quiet",
     openTools: [],
+    openApprovals: [],
     sawDelta: false,
     awaitingUser: false,
     reattaching: false,
@@ -104,6 +105,85 @@ describe("turn frames", () => {
     let f = applyTurnEvent(facts(), { type: "tool_start", id: "a" }, seq);
     f = applyTurnEvent(f, { type: "tool_end", id: "a", ok: true }, seq);
     assert.equal(f.phase, "thinking");
+  });
+});
+
+describe("approval stream frames", () => {
+  const seq = { n: 1 };
+
+  it("ranks stream-open approvals with the poll-driven user wait", () => {
+    assert.equal(targetFromFacts(facts({ openApprovals: ["ap1"], phase: "streaming", sawDelta: true })), "waiting-for-user");
+    assert.equal(targetFromFacts(facts({ openApprovals: [], phase: "streaming", sawDelta: true })), "streaming");
+  });
+
+  it("dedupes approval_wait, resolves only the matching id, and clears all without an id", () => {
+    let f = applyTurnEvent(facts(), { type: "approval_wait", approval_id: "ap1", id: "frame1" }, seq);
+    f = applyTurnEvent(f, { type: "approval_wait", approval_id: "ap1", id: "frame2" }, seq);
+    f = applyTurnEvent(f, { type: "approval_wait", id: "ap2" }, seq);
+    assert.deepEqual(f.openApprovals, ["ap1", "ap2"]);
+    f = applyTurnEvent(f, { type: "approval_resolved", approval_id: "missing" }, seq);
+    assert.deepEqual(f.openApprovals, ["ap1", "ap2"]);
+    f = applyTurnEvent(f, { type: "approval_resolved", approval_id: "ap1" }, seq);
+    assert.deepEqual(f.openApprovals, ["ap2"]);
+    f = applyTurnEvent(f, { type: "approval_resolved" }, seq);
+    assert.deepEqual(f.openApprovals, []);
+  });
+
+  it("enters waiting-for-user without dwell and survives a poll that has not caught up", () => {
+    const { m } = machine();
+    m.push({ type: "turn", event: { type: "start" } });
+    m.push({ type: "turn", event: { type: "approval_wait", approval_id: "ap1" } });
+    assert.equal(m.snapshot().shown, "waiting-for-user");
+    assert.deepEqual(m.snapshot().facts.openApprovals, ["ap1"]);
+    m.push({ type: "sync", link: "online", awaiting: false, live: true, notice: null });
+    assert.equal(m.snapshot().shown, "waiting-for-user");
+    assert.deepEqual(m.snapshot().facts.openApprovals, ["ap1"]);
+  });
+
+  it("resolving the last approval clears it at once and resumes the underlying stream phase", () => {
+    const { clock, m } = machine();
+    m.push({ type: "turn", event: { type: "start" } });
+    m.push({ type: "turn", event: { type: "delta", text: "part" } });
+    m.push({ type: "turn", event: { type: "approval_wait", approval_id: "ap1" } });
+    assert.equal(m.snapshot().shown, "waiting-for-user");
+    m.push({ type: "turn", event: { type: "approval_resolved", approval_id: "ap1", status: "approved" } });
+    assert.deepEqual(m.snapshot().facts.openApprovals, []);
+    assert.equal(m.snapshot().target, "streaming");
+    clock.advance(DEFAULT_TIMING.minDwellMs);
+    assert.equal(m.snapshot().shown, "streaming");
+  });
+
+  it("keeps waiting while another approval is still open", () => {
+    const { clock, m } = machine();
+    m.push({ type: "turn", event: { type: "start" } });
+    m.push({ type: "turn", event: { type: "approval_wait", approval_id: "ap1" } });
+    m.push({ type: "turn", event: { type: "approval_wait", approval_id: "ap2" } });
+    m.push({ type: "turn", event: { type: "approval_resolved", approval_id: "ap1" } });
+    assert.deepEqual(m.snapshot().facts.openApprovals, ["ap2"]);
+    assert.equal(m.snapshot().shown, "waiting-for-user");
+    m.push({ type: "turn", event: { type: "approval_resolved", approval_id: "ap2" } });
+    assert.deepEqual(m.snapshot().facts.openApprovals, []);
+    assert.equal(m.snapshot().target, "thinking");
+    clock.advance(DEFAULT_TIMING.minDwellMs);
+    assert.equal(m.snapshot().shown, "thinking");
+  });
+
+  it("clears open approvals on start, error, trailer, and live(false)", () => {
+    for (const ev of [
+      { type: "start" },
+      { type: "error", text: "no" },
+      { type: "trailer", returncode: 0 },
+    ]) {
+      const f = applyTurnEvent(facts({ openApprovals: ["ap1"] }), ev, seq);
+      assert.deepEqual(f.openApprovals, [], ev.type);
+    }
+
+    const { m } = machine();
+    m.push({ type: "turn", event: { type: "approval_wait", approval_id: "ap1" } });
+    assert.equal(m.snapshot().shown, "waiting-for-user");
+    m.push({ type: "live", live: false });
+    assert.deepEqual(m.snapshot().facts.openApprovals, []);
+    assert.equal(m.snapshot().shown, "idle");
   });
 });
 

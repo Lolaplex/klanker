@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Turn-stream approval activity (klanker#191): the web activity machine consumes `approval_wait`/`approval_resolved` frames instantly, keeps stream-open approvals independent of the 3-second approval poll, refreshes the approval card from the turn stream, and flashes done when a watched turn settles without an attach stream.
 - Legacy provider migration (klanker#233): `klanker serve` now rewrites `openrouter.local` references to `openrouter` across workspace configs, personas, relay sessions, and favorites, deduplicating favorite collisions while respecting an explicit `<host>/providers/openrouter.local.json` manifest.
 
 ### Changed

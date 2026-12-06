@@ -19,6 +19,8 @@ export type TurnEvent = {
   user_id?: string;
   returncode?: number;
   id?: string;
+  approval_id?: string;
+  status?: string;
   tool?: string;
   args_preview?: string;
   ok?: boolean;

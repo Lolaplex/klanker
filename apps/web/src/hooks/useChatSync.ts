@@ -69,6 +69,7 @@ export function useChatSync(args: {
       if (first) setSessionTitles((prev) => (prev[ck] ? prev : { ...prev, [ck]: clipTitle(first) }));
     };
     const eventsKey = sessionEventsKey(inst.id, ws, persona, session);
+    let streamedTurnEnd = false;
     const processEvents = (events: NonNullable<Awaited<ReturnType<typeof api.sessionEvents>>>) => {
       // A foreign turn is in flight when the newest trace event is anything
       // but an assistant message (user msg awaiting reply, tool_call, …) and
@@ -78,8 +79,20 @@ export function useChatSync(args: {
       const settled =
         !lastEv || (lastEv.type === "message" && lastEv.metadata?.role === "assistant");
       const active = !settled && Number.isFinite(lastTs) && Date.now() - lastTs < 120_000;
+      const wasRemote = remoteActiveRef.current;
       remoteActiveRef.current = active;
       setRemoteActive(active);
+      if (!wasRemote && active) streamedTurnEnd = false;
+      if (
+        wasRemote &&
+        !active &&
+        settled &&
+        !streamedTurnEnd &&
+        lastEv?.type === "message" &&
+        lastEv.metadata?.role === "assistant"
+      ) {
+        publishTurnEvent({ type: "trailer", session, returncode: 0, activityOnly: true });
+      }
       maybeAttach();
       const restored = attachSessionArtifacts(eventsToMessages(events), detailArtifactsRef.current.get(eventsKey));
       evCache.current.set(ck, restored);
@@ -173,6 +186,7 @@ export function useChatSync(args: {
               setStreamStatus(`${ws}::${session}`, ev.text);
             } else if (ev.type === "trailer" || ev.type === "error") {
               ended = true;
+              streamedTurnEnd = true;
               break;
             }
           }
