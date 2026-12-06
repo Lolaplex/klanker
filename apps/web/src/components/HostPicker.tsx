@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check, Monitor } from "lucide-react";
 import type { HostBinding, HostRow } from "../hostPicker";
 import { bindingText } from "../hostPicker";
-import { Popover } from "./ui/Popover";
+import { AdaptivePopover } from "./ui/AdaptivePopover";
 
 /**
  * Per-chat execution host chip (klanker#152): bound host + live presence
@@ -33,7 +33,7 @@ export function HostPicker({
 
   return (
     <div className="relative">
-      <Popover
+      <AdaptivePopover
         open={open}
         onOpenChange={(v) => {
           if (locked && v) return;
@@ -116,7 +116,7 @@ export function HostPicker({
             {note}
           </div>
         )}
-      </Popover>
+      </AdaptivePopover>
       {/* Checkpoint progress / switch result — visible with the dropdown
           closed too (dropdown shows the same line inside its footer). */}
       {!open && note && (

@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Check, ChevronsUpDown, Cloud, Globe, LayoutGrid, Plus, Settings2, Share2, Users, WifiOff } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge, WsBadgeKind } from "../wsTree";
-import { Popover } from "./ui/Popover";
+import { AdaptivePopover } from "./ui/AdaptivePopover";
 
 const badgeClass = (kind: WsBadgeKind): string => {
   const base = "shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px]";
@@ -145,7 +145,7 @@ export function WorkspaceSwitcherFooter({
   if (iconMode) {
     return (
       <div className="flex shrink-0 justify-center border-t border-subtle p-2" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
-        <Popover
+        <AdaptivePopover
           open={open}
           onOpenChange={setOpen}
           side="top"
@@ -163,7 +163,7 @@ export function WorkspaceSwitcherFooter({
           }
         >
           {menu}
-        </Popover>
+        </AdaptivePopover>
       </div>
     );
   }
@@ -179,7 +179,7 @@ export function WorkspaceSwitcherFooter({
         >
           Workspace settings
         </button>
-        <Popover
+        <AdaptivePopover
           open={open}
           onOpenChange={setOpen}
           side="top"
@@ -197,14 +197,14 @@ export function WorkspaceSwitcherFooter({
           }
         >
           {menu}
-        </Popover>
+        </AdaptivePopover>
       </div>
     );
   }
 
   return (
     <div className="flex h-12 shrink-0 items-stretch border-t border-subtle py-1.5" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
-      <Popover
+      <AdaptivePopover
         open={open}
         onOpenChange={setOpen}
         side="top"
@@ -227,7 +227,7 @@ export function WorkspaceSwitcherFooter({
         }
       >
         {menu}
-      </Popover>
+      </AdaptivePopover>
     </div>
   );
 }

@@ -9,6 +9,8 @@ import React, {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { BottomSheet } from "./BottomSheet";
+import { shouldUseBottomSheet } from "./AdaptivePopover";
 
 export interface ContextMenuItem {
   id: string;
@@ -24,6 +26,7 @@ export interface ContextMenuItem {
 type ContextMenuEventLike = {
   clientX: number;
   clientY: number;
+  pointerType?: string;
   preventDefault: () => void;
   stopPropagation: () => void;
 };
@@ -32,10 +35,11 @@ interface ContextMenuState {
   x: number;
   y: number;
   items: ContextMenuItem[];
+  sheet: boolean;
 }
 
 interface ContextMenuValue {
-  openMenu: (event: ContextMenuEventLike, items: ContextMenuItem[]) => void;
+  openMenu: (event: ContextMenuEventLike, items: ContextMenuItem[], options?: { sheet?: boolean }) => void;
   closeMenu: () => void;
 }
 
@@ -67,10 +71,11 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const closeMenu = useCallback(() => setMenu(null), []);
-  const openMenu = useCallback((event: ContextMenuEventLike, items: ContextMenuItem[]) => {
+  const openMenu = useCallback((event: ContextMenuEventLike, items: ContextMenuItem[], options?: { sheet?: boolean }) => {
     event.preventDefault();
     event.stopPropagation();
-    const next = { x: event.clientX, y: event.clientY, items };
+    const sheet = options?.sheet ?? shouldUseBottomSheet(event.pointerType);
+    const next = { x: event.clientX, y: event.clientY, items, sheet };
     setPos({ x: next.x, y: next.y });
     setMenu(next);
   }, []);
@@ -160,7 +165,7 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("blur", onDismiss);
     window.addEventListener("resize", onDismiss);
-    window.addEventListener("scroll", onDismiss, true);
+    if (!menu.sheet) window.addEventListener("scroll", onDismiss, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointerdown", onPointerDown, true);
@@ -172,57 +177,74 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
 
   const value = useMemo(() => ({ openMenu, closeMenu }), [openMenu, closeMenu]);
 
+  const renderItems = (sheetRows: boolean) => (menu?.items || []).map((item, index) => {
+    if (item.separator) {
+      return <div key={item.id} role="separator" className="mx-1 my-1 h-px bg-subtle" />;
+    }
+    const active = index === activeIndex;
+    return (
+      <button
+        key={item.id}
+        ref={(el) => { itemRefs.current[index] = el; }}
+        type="button"
+        role="menuitem"
+        aria-disabled={item.disabled || undefined}
+        data-menu-item={item.id}
+        disabled={item.disabled}
+        onMouseEnter={() => !item.disabled && setActiveIndex(index)}
+        onClick={() => {
+          if (item.disabled) return;
+          closeMenu();
+          item.onSelect?.();
+        }}
+        className={`flex ${sheetRows ? "min-h-11 px-4 py-2.5 text-[12px]" : "min-h-8 px-3 py-1.5 text-[11px]"} w-full items-center gap-2 text-left font-mono outline-none transition-colors ${
+          item.danger
+            ? "text-danger hover:bg-hover focus:bg-hover"
+            : active
+              ? "bg-hover text-ink-primary"
+              : "text-ink-secondary hover:bg-hover hover:text-ink-primary focus:bg-hover focus:text-ink-primary"
+        } disabled:cursor-not-allowed disabled:opacity-40`}
+      >
+        {item.icon ? <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">{item.icon}</span> : null}
+        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+        {item.shortcut ? <kbd className="shrink-0 text-[9px] text-ink-dim">{item.shortcut}</kbd> : null}
+      </button>
+    );
+  });
+
   return (
     <ContextMenuContext.Provider value={value}>
       {children}
-      {menu && typeof document !== "undefined" ? createPortal(
-        <div className="pointer-events-none fixed inset-0 z-[90]" data-testid="context-menu-layer">
-          <div
-            ref={menuRef}
-            role="menu"
-            aria-label="Context menu"
-            data-testid="context-menu"
-            onContextMenu={(e) => e.preventDefault()}
-            className="pointer-events-auto absolute bg-surface border border-subtle shadow-2xl rounded-md py-1 min-w-[180px] klanker-menu-enter"
-            style={{ left: pos.x, top: pos.y }}
-          >
-            {menu.items.map((item, index) => {
-              if (item.separator) {
-                return <div key={item.id} role="separator" className="mx-1 my-1 h-px bg-subtle" />;
-              }
-              const active = index === activeIndex;
-              return (
-                <button
-                  key={item.id}
-                  ref={(el) => { itemRefs.current[index] = el; }}
-                  type="button"
-                  role="menuitem"
-                  aria-disabled={item.disabled || undefined}
-                  data-menu-item={item.id}
-                  disabled={item.disabled}
-                  onMouseEnter={() => !item.disabled && setActiveIndex(index)}
-                  onClick={() => {
-                    if (item.disabled) return;
-                    closeMenu();
-                    item.onSelect?.();
-                  }}
-                  className={`flex min-h-8 w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] outline-none transition-colors ${
-                    item.danger
-                      ? "text-danger hover:bg-hover focus:bg-hover"
-                      : active
-                        ? "bg-hover text-ink-primary"
-                        : "text-ink-secondary hover:bg-hover hover:text-ink-primary focus:bg-hover focus:text-ink-primary"
-                  } disabled:cursor-not-allowed disabled:opacity-40`}
-                >
-                  {item.icon ? <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">{item.icon}</span> : null}
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {item.shortcut ? <kbd className="shrink-0 text-[9px] text-ink-dim">{item.shortcut}</kbd> : null}
-                </button>
-              );
-            })}
-          </div>
-        </div>,
-        document.body
+      {menu && typeof document !== "undefined" ? (
+        menu.sheet ? (
+          <BottomSheet open onOpenChange={(next) => { if (!next) closeMenu(); }} title="Context menu">
+            <div
+              ref={menuRef}
+              role="menu"
+              aria-label="Context menu"
+              data-testid="context-menu" data-menu-sheet="true"
+              onContextMenu={(e) => e.preventDefault()}
+              className="py-1"
+            >
+              {renderItems(true)}
+            </div>
+          </BottomSheet>
+        ) : createPortal(
+          <div className="pointer-events-none fixed inset-0 z-[90]" data-testid="context-menu-layer">
+            <div
+              ref={menuRef}
+              role="menu"
+              aria-label="Context menu"
+              data-testid="context-menu"
+              onContextMenu={(e) => e.preventDefault()}
+              className="pointer-events-auto absolute bg-surface border border-subtle shadow-2xl rounded-md py-1 min-w-[180px] klanker-menu-enter"
+              style={{ left: pos.x, top: pos.y }}
+            >
+              {renderItems(false)}
+            </div>
+          </div>,
+          document.body
+        )
       ) : null}
     </ContextMenuContext.Provider>
   );

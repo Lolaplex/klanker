@@ -75,3 +75,79 @@ class PersonaCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class W30PersonaCli(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.env = {"AGENTS_HOST_DIR": str(Path(self._tmp.name) / "host")}
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_persona_list_json_outputs_valid_rows(self):
+        import contextlib
+        import io
+        with patch.dict(os.environ, self.env, clear=False):
+            self.assertEqual(cli.main(["persona", "add", "nova", "--role", "Research"]), 0)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli.main(["persona", "list", "--json"])
+            self.assertEqual(rc, 0)
+            rows = json.loads(buf.getvalue())
+            self.assertIsInstance(rows, list)
+            nova = next(row for row in rows if row.get("id") == "nova")
+            self.assertEqual(nova.get("role"), "Research")
+            self.assertIn("accepts_messages", nova)
+
+    def test_persona_ask_json_uses_isolated_routine_session(self):
+        import contextlib
+        import io
+        result = type("TurnResult", (), {"returncode": 0, "reply": "answer text", "stderr": ""})()
+        with patch.dict(os.environ, self.env, clear=False), \
+             patch("agents_relay.loop_client.run_loop_turn", return_value=result) as turn:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli.main(["persona", "ask", "default", "what do you think?", "--json"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["to"], "default")
+            self.assertEqual(payload["reply"], "answer text")
+            self.assertRegex(payload["session"], r"^routine:ask:[0-9a-f]{12}$")
+            kwargs = turn.call_args.kwargs
+            self.assertEqual(kwargs["persona"], "default")
+            self.assertEqual(kwargs["session"], payload["session"])
+            self.assertEqual(kwargs["channel"], "persona.ask")
+
+    def test_persona_ask_refuses_closed_persona(self):
+        with patch.dict(os.environ, self.env, clear=False):
+            self.assertEqual(cli.main(["persona", "add", "closed"]), 0)
+            ws = Host(dir=Path(self.env["AGENTS_HOST_DIR"])).select_workspace()
+            meta = ws.personas / "closed" / "persona.json"
+            data = json.loads(meta.read_text())
+            data["accepts_messages"] = False
+            meta.write_text(json.dumps(data))
+            rc = cli.main(["persona", "ask", "closed", "hello"])
+            self.assertEqual(rc, 2)
+
+    def test_persona_handoff_positional_wake_updates_task(self):
+        import contextlib
+        import io
+        result = type("TurnResult", (), {"returncode": 0, "reply": "done reply", "stderr": ""})()
+        with patch.dict(os.environ, self.env, clear=False), \
+             patch("agents_relay.loop_client.run_loop_turn", return_value=result) as turn:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli.main(["persona", "handoff", "default", "investigate bug", "--wake", "--json"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertTrue(payload["ok"])
+            task = payload["task"]
+            self.assertEqual(task["owner"], "default")
+            self.assertEqual(task["status"], "done")
+            self.assertEqual(task["reply_summary"], "done reply")
+            kwargs = turn.call_args.kwargs
+            self.assertEqual(kwargs["persona"], "default")
+            self.assertTrue(kwargs["session"].startswith("routine:handoff:"))
+            self.assertEqual(kwargs["workspace"], "default")

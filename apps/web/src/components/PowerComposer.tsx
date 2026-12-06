@@ -21,7 +21,7 @@ export const SLASH_COMMANDS = [
   { cmd: "/clear", help: "start a clean chat" },
 ];
 
-type Mention = { kind: "file" | "memory" | "skill"; label: string; insert: string };
+type Mention = { kind: "file" | "memory" | "skill" | "persona"; label: string; insert: string };
 
 export function slashMatches(input: string): typeof SLASH_COMMANDS {
   if (!input.startsWith("/") || input.includes(" ")) return [];
@@ -76,7 +76,7 @@ export function PowerComposer(props: {
   const {
     instance, input, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
     files, setFiles, textareaRef, fileRef, isLoading, sendHold, displaySpeaker,
-    session, workspace, usage, providers = [], pickProvider, onSteer, onStop, steerNote, acpMode = "",
+    session, workspace, persona, usage, providers = [], pickProvider, onSteer, onStop, steerNote, acpMode = "",
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
   } = props;
@@ -146,7 +146,8 @@ export function PowerComposer(props: {
       listWorkspaceFiles(instance, workspace),
       api.listMemory(instance, workspace, mquery),
       api.listSkills(instance, workspace),
-    ]).then(([filesR, memR, skillR]) => {
+      api.listPersonas(instance, workspace),
+    ]).then(([filesR, memR, skillR, personaR]) => {
       if (dead) return;
       const out: Mention[] = [];
       if (filesR.status === "fulfilled") {
@@ -162,10 +163,19 @@ export function PowerComposer(props: {
           if (!q || s.name.toLowerCase().includes(q)) out.push({ kind: "skill", label: s.name, insert: `@skill:${s.name}` });
         }
       }
+      if (personaR.status === "fulfilled") {
+        for (const row of personaR.value) {
+          if (row.id === persona || row.accepts_messages === false) continue;
+          const label = row.name || row.id;
+          if (!q || row.id.toLowerCase().includes(q) || label.toLowerCase().includes(q)) {
+            out.unshift({ kind: "persona", label, insert: `@${row.id}` });
+          }
+        }
+      }
       setMentions(out.slice(0, 8));
     });
     return () => { dead = true; };
-  }, [instance, workspace, mquery]);
+  }, [instance, workspace, persona, mquery]);
 
   const chooseSlash = (cmd: string) => {
     onInput(cmd === "/compress" ? "/compress " : cmd);

@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 export interface LongPressPoint {
   x: number;
@@ -47,6 +47,16 @@ export function useLongPress<T>(
     if (st?.timer) clearTimeout(st.timer);
     stateRef.current = null;
   };
+
+  useEffect(() => {
+    const cancelOnScroll = () => {
+      const st = stateRef.current;
+      if (st?.timer) clearTimeout(st.timer);
+      stateRef.current = null;
+    };
+    window.addEventListener("scroll", cancelOnScroll, true);
+    return () => window.removeEventListener("scroll", cancelOnScroll, true);
+  }, []);
 
   return (meta: T): LongPressHandlers => ({
     onPointerDown: (e) => {

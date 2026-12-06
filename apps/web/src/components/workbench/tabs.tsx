@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AtSign, Copy, ExternalLink, FileText, Folder, GitBranch, Play, RefreshCw, Save, Search, Skull, Trash2 } from "lucide-react";
+import { AtSign, Copy, ExternalLink, FileText, Folder, GitBranch, MoreHorizontal, Play, RefreshCw, Save, Search, Skull, Trash2 } from "lucide-react";
 import type { KlankerInstance } from "../../types/klanker";
 import { api } from "../../services/api";
 import { fetchSWR, prefetchSWR, swrKey, useSWR } from "../../services/swrCache";
@@ -106,18 +106,27 @@ export function ChangesTab({ instance, workspace, session, openDetail, notify, a
       <StateLine loading={false} error={error} empty={data.dirty_files.length === 0} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {data.dirty_files.map((f) => (
-          <button
-            key={`${f.status}:${f.path}`}
-            type="button"
-            onClick={() => openFileDiff(f.path)}
-            onPointerEnter={() => warmFileDiff(f.path)}
-            onFocus={() => warmFileDiff(f.path)}
-            onContextMenu={(e) => openMenu(e, workbenchRowItems(f.path, () => openFileDiff(f.path), notify))}
-            className="flex w-full items-center gap-2 border-b border-subtle px-3 py-2 text-left hover:bg-hover"
-          >
-            <span className="w-7 shrink-0 rounded border border-subtle px-1 text-center text-[9px] uppercase text-ink-muted">{f.status}</span>
-            <span className="min-w-0 flex-1 truncate text-ink-primary">{f.path}</span>
-          </button>
+          <div key={`${f.status}:${f.path}`} className="group/row flex items-center border-b border-subtle hover:bg-hover">
+            <button
+              type="button"
+              onClick={() => openFileDiff(f.path)}
+              onPointerEnter={() => warmFileDiff(f.path)}
+              onFocus={() => warmFileDiff(f.path)}
+              onContextMenu={(e) => openMenu(e, workbenchRowItems(f.path, () => openFileDiff(f.path), notify))}
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left"
+            >
+              <span className="w-7 shrink-0 rounded border border-subtle px-1 text-center text-[9px] uppercase text-ink-muted">{f.status}</span>
+              <span className="min-w-0 flex-1 truncate text-ink-primary">{f.path}</span>
+            </button>
+            <button
+              type="button"
+              aria-label={`Actions for ${f.path}`}
+              onClick={(e) => openMenu(e, workbenchRowItems(f.path, () => openFileDiff(f.path), notify))}
+              className="mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-dim opacity-100 hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 md:opacity-0 md:group-hover/row:opacity-100"
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </button>
+          </div>
         ))}
       </div>
       {data.diff && (
@@ -204,16 +213,30 @@ export function FilesTab({ instance, workspace, openDetail, notify, active = tru
         ) : (
           <>
             {shownPath !== "." && <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-ink-secondary hover:bg-hover" onClick={() => navigate(parent)}><Folder className="h-3.5 w-3.5" />..</button>}
-            {entries.map((e) => (
-              <button key={e.name} type="button" className="flex w-full items-center gap-2 border-b border-subtle px-3 py-2 text-left hover:bg-hover" onClick={() => e.type === "dir" ? navigate(entryPath(e.name)) : openFile(e.name)} onPointerEnter={() => warmEntry(e)} onFocus={() => warmEntry(e)} onContextMenu={(ev) => openMenu(ev, workbenchRowItems(entryPath(e.name), () => {
-                if (e.type === "dir") navigate(entryPath(e.name));
+            {entries.map((e) => {
+              const rowPath = entryPath(e.name);
+              const openRow = () => {
+                if (e.type === "dir") navigate(rowPath);
                 else openFile(e.name);
-              }, notify))}>
-                {e.type === "dir" ? <Folder className="h-3.5 w-3.5 text-ink-dim" /> : <FileText className="h-3.5 w-3.5 text-ink-dim" />}
-                <span className="min-w-0 flex-1 truncate text-ink-primary">{e.name}</span>
-                <span className="text-[9px] text-ink-dim">{e.type === "dir" ? "dir" : `${e.size}b`}</span>
-              </button>
-            ))}
+              };
+              return (
+                <div key={e.name} className="group/row flex items-center border-b border-subtle hover:bg-hover">
+                  <button type="button" className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left" onClick={openRow} onPointerEnter={() => warmEntry(e)} onFocus={() => warmEntry(e)} onContextMenu={(ev) => openMenu(ev, workbenchRowItems(rowPath, openRow, notify))}>
+                    {e.type === "dir" ? <Folder className="h-3.5 w-3.5 text-ink-dim" /> : <FileText className="h-3.5 w-3.5 text-ink-dim" />}
+                    <span className="min-w-0 flex-1 truncate text-ink-primary">{e.name}</span>
+                    <span className="text-[9px] text-ink-dim">{e.type === "dir" ? "dir" : `${e.size}b`}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Actions for ${e.name}`}
+                    onClick={(ev) => openMenu(ev, workbenchRowItems(rowPath, openRow, notify))}
+                    className="mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-dim opacity-100 hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 md:opacity-0 md:group-hover/row:opacity-100"
+                  >
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
           </>
         )}
       </div>

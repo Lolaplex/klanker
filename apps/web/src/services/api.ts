@@ -1698,6 +1698,24 @@ export const api = {
   },
 
   /** Session record + trace events; null when unknown. */
+  /** Relay-native transcript export. Older relays do not mount the route;
+   *  null lets callers fall back to client-side event reconstruction. */
+  async exportSession(
+    inst: KlankerInstance,
+    workspace: string,
+    session: string,
+    format: "md" | "json"
+  ): Promise<string | null> {
+    try {
+      const path = `/v1/workspaces/${encodeURIComponent(workspace)}/sessions/${encodeURIComponent(session)}/export?format=${encodeURIComponent(format)}`;
+      const res = await authedFetch(inst, `${base(inst)}${path}`, { headers: headers(inst) });
+      if (!res.ok) return null;
+      return await res.text();
+    } catch {
+      return null;
+    }
+  },
+
   async sessionEvents(
     inst: KlankerInstance,
     workspace: string,

@@ -8,6 +8,7 @@ import {
   Download,
   FileJson,
   GitBranch,
+  MoreHorizontal,
   Pencil,
   Plus,
   Search,
@@ -20,6 +21,7 @@ import { KlankerMark } from "./KlankerMark";
 import { wsSyncBadge } from "../wsTree";
 import { personaVisibleLabel } from "../firstPersona";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
+import { isCoarsePointer } from "./ui/AdaptivePopover";
 import { WorkspaceSwitcherFooter } from "./WorkspaceSwitcherFooter";
 import { PersonaAvatar } from "./PersonaAvatar";
 import { currentFace, manifestFor, subscribeLooks, type BlockLook, type PersonaPicture } from "../activity/appearance";
@@ -98,6 +100,7 @@ interface KlankerListProps {
   onPrefetchSession?: (ws: string, persona: string, session: string) => void;
   onForkChat?: (ws: string, persona: string, row: SessionRow) => void;
   onExportChat?: (ws: string, persona: string, row: SessionRow, format: "md" | "json") => void;
+  onCopyChat?: (ws: string, persona: string, row: SessionRow, format: "md" | "json") => void;
   onCopySessionId?: (ws: string, persona: string, row: SessionRow) => void;
   onNewWorkspace: () => void;
   onJoinWorkspace?: () => void;
@@ -160,7 +163,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   const {
     workspaces, wsHostsOf, personasOf, sessionRowsOf, selWs, selPersona, openChatId,
     width, collapsed, onResize, onToggleCollapse, onExpandWs, onExpandPersona, onSelectChat,
-    onSelectPersona, onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopySessionId,
+    onSelectPersona, onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopyChat, onCopySessionId,
     onNewWorkspace, onJoinWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
     onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, focusSession, emptyNote, loading = false,
     sessionActivity, personaAvatar, sessionUnread, openSessionKey, attentionRows = [],
@@ -178,6 +181,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   const resizing = useRef(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [desktopViewport, setDesktopViewport] = useState(() => typeof window === "undefined" || window.innerWidth >= 768);
+  const [coarsePointer, setCoarsePointer] = useState(() => isCoarsePointer());
   const expandWsRef = useRef(onExpandWs);
   const expandPersonaRef = useRef(onExpandPersona);
   expandWsRef.current = onExpandWs;
@@ -186,6 +190,15 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
 
   const activeWs = workspaces.find((w) => w.id === selWs) ?? workspaces[0] ?? null;
   const activeWsId = activeWs?.id || "";
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(pointer: coarse)");
+    const sync = () => setCoarsePointer(media.matches);
+    sync();
+    media.addEventListener?.("change", sync);
+    return () => media.removeEventListener?.("change", sync);
+  }, []);
 
   useEffect(() => {
     const syncViewport = () => setDesktopViewport(window.innerWidth >= 768);
@@ -322,6 +335,8 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     { id: "fork-session", label: "Fork session", icon: <CopyPlus className={iconClass} />, disabled: !onForkChat, onSelect: () => onForkChat?.(ws, persona, row) },
     { id: "export-markdown", label: "Export Markdown", icon: <Download className={iconClass} />, disabled: !onExportChat, onSelect: () => onExportChat?.(ws, persona, row, "md") },
     { id: "export-json", label: "Export JSON", icon: <FileJson className={iconClass} />, disabled: !onExportChat, onSelect: () => onExportChat?.(ws, persona, row, "json") },
+    { id: "copy-markdown", label: "Copy as Markdown", icon: <Copy className={iconClass} />, disabled: !onCopyChat, onSelect: () => onCopyChat?.(ws, persona, row, "md") },
+    { id: "copy-json", label: "Copy as JSON", icon: <Copy className={iconClass} />, disabled: !onCopyChat, onSelect: () => onCopyChat?.(ws, persona, row, "json") },
     { id: "copy-session-id", label: "Copy Session ID", icon: <Copy className={iconClass} />, disabled: !onCopySessionId, onSelect: () => onCopySessionId?.(ws, persona, row) },
     { id: "session-separator", separator: true },
     { id: "delete-chat", label: "Delete chat", icon: <X className={iconClass} />, danger: true, onSelect: () => onDeleteChat(ws, persona, row) },
@@ -386,7 +401,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     setDropIndicator(null);
   };
   const dragStartProps = (kind: "persona" | "chat", id: string) => ({
-    draggable: true,
+    draggable: !coarsePointer,
     onDragStart: (e: React.DragEvent) => {
       e.stopPropagation();
       dragRef.current = { kind, id };
@@ -553,6 +568,15 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
             {(s.branch || s.repo) && <span className="sidebar-label-choreo flex min-w-0 items-center gap-1 text-[9px] text-ink-dim"><GitBranch className="h-2.5 w-2.5 shrink-0" /><span className="truncate">{s.branch || "no branch"}{s.repo ? ` · ${s.repo.split("/").pop()}` : ""}</span></span>}
           </button>
         )}
+        <button
+          type="button"
+          aria-label={`Actions for ${s.label}`}
+          title="Chat actions"
+          onClick={(e) => openMenu(e, sessionMenuItems(ws, p.id, s))}
+          className="mr-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-md text-ink-dim opacity-100 transition-opacity hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 md:opacity-0 md:group-hover/session:opacity-100 md:group-focus-within/session:opacity-100"
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" />
+        </button>
       </div>
     );
   };
@@ -606,6 +630,15 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
               </span>
             </span>
           </span>
+        </button>
+        <button
+          type="button"
+          aria-label={`Actions for ${personaVisibleLabel(p)}`}
+          title="Klanker actions"
+          onClick={(e) => openMenu(e, personaMenuItems(ws, p))}
+          className="absolute right-2 top-2 inline-flex h-11 w-11 items-center justify-center rounded-md text-ink-dim opacity-100 transition-opacity hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 md:opacity-0 md:group-hover/persona:opacity-100 md:group-focus-within/persona:opacity-100"
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" />
         </button>
         {expanded && (
           <div className="ml-6 mr-1.5 mb-1.5 mt-0.5 flex flex-col gap-0.5 border-l border-subtle pl-2.5">
@@ -689,6 +722,15 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
               ))}
             </span>
           </span>
+        </button>
+        <button
+          type="button"
+          aria-label={`Actions for ${s.label}`}
+          title="Chat actions"
+          onClick={(e) => openMenu(e, sessionMenuItems(ws, primary.id, s))}
+          className="mr-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-md text-ink-dim opacity-100 transition-opacity hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 md:opacity-0 md:group-hover/session:opacity-100 md:group-focus-within/session:opacity-100"
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" />
         </button>
       </div>
     );
