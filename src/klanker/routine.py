@@ -49,6 +49,7 @@ TURN_TIMEOUT_SLACK_SEC = 30
 # Turn time a routine gets on top of one full approval wait.
 ROUTINE_WORK_SEC = 300
 _HANDLER_READY = False
+_FAILURE_HANDLER_READY = False
 
 TurnFn = Callable[[dict[str, Any]], tuple[int, str]]
 DeliverFn = Callable[[str, str], None]
@@ -702,6 +703,107 @@ def _job_workspace(job: dict[str, Any]) -> "Workspace | None":
         return None
 
 
+def _legacy_telegram_target(channel: str, user: str) -> str:
+    if resolve_channel(channel) != "telegram":
+        return ""
+    try:
+        return f"telegram:dm:{int(str(user).strip())}"
+    except (TypeError, ValueError):
+        return ""
+
+
+def _routine_notification_target(channel: str, user: str, target: str) -> str:
+    return explicit_routine_target(target) or _legacy_telegram_target(channel, user)
+
+
+def _delivery_row_succeeded(row: Any) -> bool:
+    if not isinstance(row, dict):
+        return False
+    status = str(row.get("status") or "")
+    if status in ("sent", "deduped"):
+        try:
+            if "count" in row and int(row.get("count") or 0) <= 0:
+                return False
+        except (TypeError, ValueError):
+            pass
+        return True
+    return any(
+        _delivery_row_succeeded(extra)
+        for extra in row.get("additional") or []
+    )
+
+
+def _external_delivery_succeeded(record: Any) -> bool:
+    if not isinstance(record, dict):
+        return False
+    deliveries = record.get("deliveries")
+    if not isinstance(deliveries, dict):
+        return False
+    return any(_delivery_row_succeeded(row) for row in deliveries.values())
+
+
+def _emit_routine_failure(
+    job: dict[str, Any],
+    reply: str,
+    code: int,
+    minute: str,
+    ws: "Workspace | None",
+) -> None:
+    from .notifsync import emit_klanker_notification
+
+    name = str(job.get("name") or "")
+    emit_klanker_notification(
+        type="failure",
+        title=f"Routine failed: {job.get('name')}",
+        body=(reply or f"exit {code}")[:1000],
+        workspace=ws.id if ws else "",
+        session=str(job.get("session") or ""),
+        source=f"routine:{job.get('name')}",
+        ref_id=name,
+        dedupe_key=f"routine-fail:{name}:{minute}",
+    )
+
+
+def _schedule_failure_notification(
+    schedule: dict[str, Any],
+    result: dict[str, Any],
+    ws: "Workspace | None" = None,
+) -> None:
+    """Harness schedule failure hook: one canonical failure notification."""
+    if str(schedule.get("kind") or "") == "routine":
+        return  # perform_routine already emitted the routine-scoped failure
+    from .notifsync import emit_klanker_notification
+
+    name = str(schedule.get("name") or "")
+    minute = minute_key(schedule)
+    body = str(
+        result.get("stderr_tail")
+        or result.get("stdout_tail")
+        or result.get("reply")
+        or f"exit {result.get('exit_code')}"
+    )[:1000]
+    emit_klanker_notification(
+        type="failure",
+        title=f"Scheduled job failed: {name}",
+        body=body,
+        workspace=str(getattr(ws, "id", "") or schedule.get("workspace") or ""),
+        session=str(schedule.get("session") or ""),
+        source=f"schedule:{name}",
+        ref_id=name,
+        dedupe_key=f"schedule-fail:{name}:{minute}",
+    )
+
+
+def _register_failure_handler_once(sched: Any) -> None:
+    global _FAILURE_HANDLER_READY
+    if _FAILURE_HANDLER_READY:
+        return
+    fn = getattr(sched, "register_failure_handler", None)
+    if callable(fn):
+        fn(_schedule_failure_notification)
+        _FAILURE_HANDLER_READY = True
+
+
 def perform_routine(
     job: dict[str, Any],
     *,
@@ -755,6 +857,7 @@ def perform_routine(
         raise
     if code != 0:
         artifact = _record_run(job, minute, "failed", reply, workspace=ws)
+        _emit_routine_failure(job, reply, code, minute, ws)
         _release()
         return {"status": "failed", "reply": reply, "name": job.get("name"), "artifact": artifact}
     if is_no_update(reply) or not reply.strip():
@@ -767,8 +870,21 @@ def perform_routine(
     target = explicit_routine_target(str(job.get("chat_target") or ""))
     try:
         if deliver is None:
-            if user and relay_can_deliver(channel, user, chat_target=target):
-                deliver_reply(user, reply, channel=channel, chat_target=target)
+            from .notifsync import emit_klanker_notification
+
+            name = str(job.get("name") or "")
+            notification_target = _routine_notification_target(channel, user, target)
+            record = emit_klanker_notification(
+                type="routine",
+                title=f"Routine: {job.get('name')}",
+                body=reply,
+                workspace=ws.id if ws else "",
+                session=str(job.get("session") or ""),
+                source=f"routine:{job.get('name')}",
+                ref_id=name,
+                target=notification_target,
+            )
+            if _external_delivery_succeeded(record):
                 status = "delivered"
             else:
                 if user:
@@ -891,6 +1007,12 @@ def start_ticker() -> threading.Event | None:
     Overlapping ticks are safe: the harness claims each job, and older
     harness builds skip when ``.tick.lock`` is held. ``KLANKER_TICK=0`` disables.
     """
+    try:
+        from runner import schedule as sched
+
+        _register_failure_handler_once(sched)
+    except ImportError:
+        pass
     if not ticker_enabled():
         log.info("schedule ticker disabled (KLANKER_TICK=0)")
         return None

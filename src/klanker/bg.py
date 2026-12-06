@@ -303,11 +303,11 @@ def run_child(bid: str, *, user: str, provider: str) -> int:
         return 2
     meta["status"] = "running"
     _write_meta(meta)
+    ws_ref = str(meta.get("workspace") or "").strip()
     try:
         from agents_workspace import Host
         from .nucleus import Nucleus
 
-        ws_ref = str(meta.get("workspace") or "").strip()
         wd = str(meta.get("workdir") or "").strip()
         ws_obj = None
         if ws_ref:
@@ -334,6 +334,23 @@ def run_child(bid: str, *, user: str, provider: str) -> int:
         meta["rc"] = rc
         meta["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _write_meta(meta)
+        try:
+            from .notifsync import emit_klanker_notification
+
+            task = str(meta.get("task") or "")
+            session = str(meta.get("session") or "")
+            emit_klanker_notification(
+                type="bg_job" if rc == 0 else "failure",
+                title=f"Background task {'finished' if rc == 0 else 'failed'}: {task[:80]}",
+                body=log_tail(bid, lines=20) or f"exit {rc}",
+                workspace=ws_ref,
+                session=session,
+                source=f"bg:{bid}",
+                ref_id=bid,
+                url=f"/?workspace={ws_ref}&session={session}" if ws_ref else "/",
+            )
+        except Exception:  # noqa: BLE001 - notification must never change rc
+            pass
     return rc
 
 

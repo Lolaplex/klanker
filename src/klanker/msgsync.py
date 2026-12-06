@@ -75,7 +75,7 @@ PROJ_ROLES = ("user", "assistant", "system")
 # file import, session binding). ``local_origin_prefixes(node)`` turns
 # them into exact per-host prefixes for ops_since(local_origins=...), so
 # a peer's projections relayed through the hub are never echoed back.
-LOCAL_ACTOR_KINDS = ("proj", "import", "bind")
+LOCAL_ACTOR_KINDS = ("proj", "import", "bind", "notif")
 
 
 def actor(kind: str, node: str, rest: str) -> str:

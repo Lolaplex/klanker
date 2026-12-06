@@ -240,6 +240,14 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     cleanup_state: dict[str, object] = {"sync_rt": None, "ticker_stop": None, "hub_clients": []}
 
     def _cleanup_init() -> None:
+        try:
+            from agents_relay import notifications as _notifs
+            from .notifsync import write_notif_datoms
+
+            if _notifs.on_notification_change_fn is write_notif_datoms:
+                _notifs.on_notification_change_fn = None
+        except Exception:  # noqa: BLE001 - cleanup must never re-raise
+            pass
         for client in cleanup_state.get("hub_clients") or []:
             try:
                 client.stop()
@@ -307,6 +315,13 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             )
             _cc.on_client(lambda c: setattr(c, "on_approval", approval_apply))
             sync_rt.start()
+            try:
+                from agents_relay import notifications as _notifs
+                from .notifsync import write_notif_datoms
+
+                _notifs.on_notification_change_fn = write_notif_datoms
+            except Exception as exc:  # noqa: BLE001 - older relay without notifications
+                log.warning("notification sync projection unavailable: %s", exc)
             # Channel clients must boot only after the on_client hooks above
             # are registered: run_hub_channels applies the hooks at client
             # creation, and a client that connects before attach never syncs.

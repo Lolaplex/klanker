@@ -884,6 +884,17 @@ class WsSync:
                               ("persona:",)):
                 _emit_local_event("persona.changed", {"source": "sync"},
                                   workspace=self.ws_id)
+            if _batch_touches(payload.get("envelopes") or [], ("notif:",)):
+                try:
+                    from .notifsync import materialize_from_envelopes
+
+                    materialize_from_envelopes(
+                        self.ws_id, self.conn, payload.get("envelopes") or [])
+                except Exception:
+                    log.debug("ws %s: notif sync materialize failed",
+                              self.ws_id, exc_info=True)
+                _emit_local_event("notif.changed", {"source": "sync"},
+                                  workspace=self.ws_id)
             _emit_local_event(
                 "store.changed",
                 {"source": "sync", "applied": stats["applied"]},
@@ -2669,6 +2680,10 @@ _RUNTIME = None
 
 
 def _runtime():
+    return _RUNTIME
+
+
+def _get_runtime():
     return _RUNTIME
 
 
