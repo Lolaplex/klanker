@@ -910,6 +910,11 @@ class TestGatingAndDocs(unittest.TestCase):
         self.assertIn("dev-suite.py --emit", docker)
         self.assertIn("CACHE_BUST", docker)
         self.assertIn("SUITE_REF", docker)
+        # wave-26: the runtime stage must keep curl — container platforms run
+        # HTTP healthchecks with curl inside the container; a slim pass that
+        # drops it breaks deploy health gates.
+        runtime_stage = docker.split("stage 3: runtime", 1)[-1]
+        self.assertIn("apt-get install -y --no-install-recommends git ca-certificates curl", runtime_stage)
         example_env = (root / ".env.example").read_text(encoding="utf-8")
         self.assertIn("# AGENTS_TIMEZONE=UTC", example_env)
         self.assertIn("# TZ=UTC", example_env)

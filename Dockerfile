@@ -97,9 +97,10 @@ FROM python:3.12-slim
 # invokes (add -i, send-email, svn/cvs bridges, instaweb). Core git —
 # clone/fetch/worktree/commit/push/rebase — is C and does not need perl, so
 # the perl packages are force-purged in the same layer and the build itself
-# proves the survivors work: a real https clone is the gate. curl is NOT
-# runtime-required (sensing probes degrade gracefully).
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+# proves the survivors work: a real https clone is the gate. curl stays
+# installed: container runtimes and PaaS platforms run HTTP healthchecks with
+# curl inside the container — dropping it breaks deploy health gates.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl \
     && dpkg --force-depends --force-remove-essential -P $(dpkg-query -W -f='${Package}\n' 2>/dev/null | grep -E '^(perl|perl-base|perl-modules-[0-9.]+|libperl[0-9.]+|liberror-perl)$' | tr '\n' ' ') 2>/dev/null || true; \
     rm -rf /var/lib/apt/lists/* \
     && cd /tmp && git clone --depth 1 https://github.com/octocat/Hello-World.git perl-gate \
@@ -127,15 +128,13 @@ RUN rm -rf /usr/local/lib/python3.12/idlelib \
 # devin-cli into the image (AGENTS_ACP_CMD="devin acp"; credentials live
 # on /data or come via WINDSURF_API_KEY/AGENTS_ACP_API_KEY env). Off by
 # default everywhere — release images stay generic; deploys that need it
-# build with --build-arg INSTALL_DEVIN=1 or mount a host binary. curl is
-# installed inside this conditional layer only. The installer's trailing
-# `devin setup` is interactive and fails headless; the binary itself is
-# installed before it, so we verify the binary, not the exit code.
+# build with --build-arg INSTALL_DEVIN=1 or mount a host binary. curl and
+# ca-certificates already ship in the runtime stage above. The installer's
+# trailing `devin setup` is interactive and fails headless; the binary itself
+# is installed before it, so we verify the binary, not the exit code.
 ARG INSTALL_DEVIN=0
 RUN if [ "$INSTALL_DEVIN" = "1" ]; then \
-        apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
-        && rm -rf /var/lib/apt/lists/* \
-        && export HOME=/opt/devin-home \
+        export HOME=/opt/devin-home \
         && mkdir -p "$HOME" && chmod 755 "$HOME" \
         && (curl -fsSL https://cli.devin.ai/install.sh | bash || true) \
         && test -x /opt/devin-home/.local/bin/devin \

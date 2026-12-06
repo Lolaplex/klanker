@@ -915,7 +915,7 @@ export function ProvidersPanel({
       <div className="flex items-center justify-between gap-3">
         <div>
           <div className="text-[10px] uppercase tracking-wider text-ink-muted">providers &amp; agents</div>
-          <div className="mt-0.5 text-[10px] text-ink-dim">{stale ? "offline cache" : "host-scoped model access"}</div>
+          <div className="mt-0.5 text-[10px] text-ink-dim">{stale ? "offline cache" : "host-scoped model access"}{instance.name ? ` · ${instance.name}` : ""}</div>
         </div>
       </div>
       {note ? <p className="rounded-md border border-danger/50 px-2.5 py-2 text-[11px] text-danger">{note}</p> : null}

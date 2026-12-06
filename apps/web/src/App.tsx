@@ -885,7 +885,7 @@ export function App() {
   // bound member reads its own manifest over the relay mount, self/local
   // reads the serving relay's (klanker#152). Stale rows keep an offline
   // host pickable.
-  const refreshProviders = useCallback(() => {
+  const refreshProviders = useCallback((opts?: { forceRemoteRefresh?: boolean }) => {
     const inst = activeInstance;
     if (!inst) return;
     const scope = chatProviderScopeRef.current;
@@ -899,7 +899,9 @@ export function App() {
     };
     const cached = peekSWR<{ rows: ProviderRow[]; stale: boolean }>(cacheKey);
     if (cached) applyRows(cached);
-    const fetcher = () => scope.kind === "remote" ? api.listRemoteProviders(scope.deviceId) : api.listProviders(inst);
+    const fetcher = () => scope.kind === "remote"
+      ? api.listRemoteProviders(scope.deviceId, { refresh: opts?.forceRemoteRefresh === true })
+      : api.listProviders(inst);
     void fetchSWR(cacheKey, fetcher, { ttlMs: 60_000, persist: "session", force: true })
       .then(applyRows)
       .catch(() => {});
@@ -2084,6 +2086,8 @@ export function App() {
                     onRefreshProviders={() => {
                       if (chatProviderScope.kind !== "remote" && activeInstance) {
                         void forceHostProviderRefresh(activeInstance).catch(() => refreshProviders());
+                      } else if (chatProviderScope.kind === "remote") {
+                        refreshProviders({ forceRemoteRefresh: true });
                       } else {
                         refreshProviders();
                       }
