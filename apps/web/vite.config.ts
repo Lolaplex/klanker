@@ -5,6 +5,18 @@ const relay = process.env.VITE_RELAY_URL || "http://localhost:8787";
 
 export default defineConfig({
   plugins: [react()],
+  optimizeDeps: {
+    // Pre-bundle @base-ui/react subpath exports up front so adding a new
+    // subpath never triggers a mid-boot 504 Outdated Optimize Dep in tauri dev.
+    include: [
+      "@base-ui/react/dialog",
+      "@base-ui/react/drawer",
+      "@base-ui/react/popover",
+      "@base-ui/react/select",
+      "@base-ui/react/switch",
+      "@base-ui/react/tabs",
+    ],
+  },
   build: {
     reportCompressedSize: false,
     rollupOptions: {
