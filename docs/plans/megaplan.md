@@ -26,7 +26,7 @@ These are directions from Fabian. The megaplan does not reopen them.
 5. **Greenfield web shell behind a flag.** The replacement for `apps/web` is a fresh web-engine + Svelte-custom-element shell, not a React refactor. The React app remains the temporary compatibility oracle/default until critical parity, then is retired or archived. The duplication is a deliberate migration bridge, not a permanent second UI.
 6. **Dumbo port scope.** Port native resilience, overlay quick-ask, and voice/STT/TTS user flows. Do not port Dumbo's parallel provider configuration, local chat history database, or direct provider-key handling where Klanker, agents-relay, and agents-voice contracts already exist.
 7. **Measured honesty.** Inherited Klanker rules apply: measured claims only, fail closed, no silent fallback, no dishonest degraded path. `unmeasured` remains a complete sentence.
-8. **Epic branch isolation.** This work happens on a fresh epic branch. Do not commit it to `dev` until the epic is declared done by the maintainer.
+8. **Epic branch isolation.** This work happens on `epic/klankerd-abi-empty-shell`. Do not commit it to `dev` until the epic is declared done by the maintainer.
 
 ---
 
