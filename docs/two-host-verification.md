@@ -241,6 +241,15 @@ streamed back on the hub-owned session).
     a `klanker`-shaped equivalent.
 11. Minor: `Alt+Space` global shortcut registration fails when another
     app holds it — logged, overlay silently unavailable.
+12. **Dev-mode restart path is doubly fragile** (reproduced after an
+    explorer.exe crash + taskmgr kill): `KLANKER_PYTHON` lives only in
+    the launching shell's env, and the debug binary's `devUrl` expects
+    Vite at `localhost:1420`. A bare `Klanker.exe` launch gets neither
+    → empty WebView + serve spawn falls back to the dead `klanker`
+    shim. Two fixes worth taking: persist the resolved interpreter at
+    first successful spawn (or ship a bundled interpreter — removes the
+    probe chain entirely), and let the binary fall back to the baked
+    `frontendDist` when `devUrl` is unreachable.
 
 ## PWA surface
 
