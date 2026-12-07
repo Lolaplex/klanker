@@ -54,9 +54,12 @@ Active direction:
 
 Descoped inspiration (do NOT build without a maintainer decision):
 runtime rewrite away from Python (measured non-bottleneck; control-
-plane/worker split already exists), alpine base image (musl wheel
-risk, small marginal win after W24), Eureka-style local fast-tier
-routing (tracked in the #196/#202 provider cluster).
+plane/worker split already exists), Eureka-style local fast-tier
+routing (tracked in the #196/#202 provider cluster). Alpine base
+image graduated from this list 2026-12-07: musl wheels resolved for
+the full suite, ~47% smaller measured (121 vs 227 MB), shipped as
+`Dockerfile.alpine` — opt-in via `KLANKER_BASE_DOCKERFILE`, the
+Debian `Dockerfile` remains the public default.
 
 ## Working rules
 

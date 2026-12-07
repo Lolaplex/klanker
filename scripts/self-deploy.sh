@@ -17,6 +17,9 @@
 #   KLANKER_REGISTRY push target reachable from the NAS (default 127.0.0.1:9500)
 #   KLANKER_DOCKERFILE Dockerfile path relative to $SRC (default Dockerfile;
 #                      e.g. Dockerfile.nas for a deployment-specific overlay)
+#   KLANKER_BASE_DOCKERFILE
+#                    Dockerfile used for the base build in overlay mode
+#                    (default Dockerfile; e.g. Dockerfile.alpine on sigmanas)
 #   GITHUB_TOKEN     needed while any suite repo is private (BuildKit secret mount)
 set -eu
 
@@ -28,6 +31,7 @@ IMAGE="${KLANKER_IMAGE:-klanker}"
 TAGS="${KLANKER_TAGS:-latest}"
 REGISTRY="${KLANKER_REGISTRY:-127.0.0.1:9500}"
 DOCKERFILE="${KLANKER_DOCKERFILE:-Dockerfile}"
+BASE_DOCKERFILE="${KLANKER_BASE_DOCKERFILE:-Dockerfile}"
 LOCAL="${IMAGE}:selfbuild"
 
 echo "self-deploy: fetching $REF in $SRC"
@@ -82,9 +86,9 @@ if [ "$DOCKERFILE" != "Dockerfile" ]; then
     # Overlay mode: the overlay is FROM the registry's previous image, so
     # building it alone ships a stale suite. Build the public image first —
     # that is what tracks $REF — then layer the overlay on the fresh base.
-    echo "self-deploy: building base image first (ref=$REF)"
+    echo "self-deploy: building base image first (ref=$REF, dockerfile=$BASE_DOCKERFILE)"
     # shellcheck disable=SC2086
-    docker build $BUILD_ARGS $SECRET_ARGS -f "$SRC/Dockerfile" -t "$LOCAL" "$SRC"
+    docker build $BUILD_ARGS $SECRET_ARGS -f "$SRC/$BASE_DOCKERFILE" -t "$LOCAL" "$SRC"
     echo "self-deploy: layering overlay $DOCKERFILE on fresh base"
     docker build --build-arg "BASE_IMAGE=$LOCAL" -f "$SRC/$DOCKERFILE" -t "$LOCAL" "$SRC"
 else

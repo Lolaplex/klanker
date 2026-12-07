@@ -1,0 +1,157 @@
+# syntax=docker/dockerfile:1
+# Alpine (musl) runtime variant of Dockerfile — same contract, ~47% smaller
+# measured on sigmanas 2026-12-07: 121 MB vs 227 MB Debian. Keep in lockstep
+# with Dockerfile; differences are apk/apt, adduser/useradd, su-exec/setpriv
+# (entrypoint handles the privilege-drop fallback itself) and no perl purge
+# (alpine git never depended on it). Deploys opt in via
+# KLANKER_BASE_DOCKERFILE=Dockerfile.alpine in self-deploy.sh.
+ARG DOCKER_CLI_IMAGE=docker:28-cli@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d
+ARG PY_ALPINE=python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+
+# --- stage 1: dashboard build (node is discarded, runtime is python-only) ---
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS web
+RUN corepack enable
+WORKDIR /web
+COPY apps/web/package.json apps/web/pnpm-lock.yaml apps/web/pnpm-workspace.yaml ./
+RUN pnpm config set dangerouslyAllowAllBuilds true && pnpm install --frozen-lockfile
+COPY apps/web ./
+ENV NODE_OPTIONS=--max-old-space-size=1536
+RUN pnpm build
+
+# --- stage 2: suite builder — toolchain weight never reaches the runtime ---
+FROM ${PY_ALPINE} AS builder
+# gcc/musl-dev/libffi-dev cover deps without musllinux wheels; the runtime
+# stage never sees them.
+RUN apk add --no-cache git curl ca-certificates gcc musl-dev libffi-dev
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+WORKDIR /app
+
+# Private suite repos authenticate via BuildKit secret mount `id=github_token`
+# during pip install so no token ever enters ARG, ENV, .gitconfig, or image layers.
+COPY pyproject.toml README.md ./
+COPY _build ./_build
+COPY scripts/dev-suite.py ./scripts/dev-suite.py
+
+# SUITE_REF is the default git ref for every suite package. Default is
+# `main` (latest release); pass --build-arg SUITE_REF=dev for lock-step
+# dev builds — self-deploy.sh already forwards KLANKER_REF here.
+# Per-package override: *_REF (e.g. RELAY_REF=main).
+ARG SUITE_REF=main
+ARG WORKSPACE_REF=${SUITE_REF}
+ARG HARNESS_REF=${SUITE_REF}
+ARG RELAY_REF=${SUITE_REF}
+ARG MEMORY_REF=${SUITE_REF}
+ARG TRACES_REF=${SUITE_REF}
+ARG TERMINAL_REF=${SUITE_REF}
+ARG CALENDAR_REF=${SUITE_REF}
+ARG BROWSER_REF=${SUITE_REF}
+ARG SYNC_REF=${SUITE_REF}
+ARG KEYS_REF=${SUITE_REF}
+ARG VOICE_REF=${SUITE_REF}
+ARG STORE_REF=${SUITE_REF}
+
+# See Dockerfile stage 2 for the CACHE_BUST contract.
+ARG CACHE_BUST=6
+RUN --mount=type=secret,id=github_token \
+    set -eu; \
+    if [ -s /run/secrets/github_token ]; then \
+        export GIT_CONFIG_COUNT=1; \
+        export GIT_CONFIG_KEY_0=credential.helper; \
+        export GIT_CONFIG_VALUE_0='!f() { echo username=x-access-token; printf "password=%s\n" "$(tr -d "\r\n" </run/secrets/github_token)"; }; f'; \
+    fi; \
+    echo "klanker-suite cache=${CACHE_BUST} ref=${SUITE_REF}"; \
+    python scripts/dev-suite.py --emit > /tmp/suite-reqs.txt; \
+    pip install --no-cache-dir -r /tmp/suite-reqs.txt
+
+COPY src ./src
+COPY --from=web /web/dist ./src/klanker/_web
+RUN if [ "$SUITE_REF" = "main" ]; then export KLANKER_RELEASE=1; fi; \
+    pip install --no-cache-dir --no-deps .
+
+RUN rm -rf /opt/venv/lib/python3.12/site-packages/pip \
+           /opt/venv/lib/python3.12/site-packages/pip-*.dist-info \
+           /opt/venv/lib/python3.12/site-packages/setuptools \
+           /opt/venv/lib/python3.12/site-packages/setuptools-*.dist-info \
+           /opt/venv/lib/python3.12/site-packages/pkg_resources \
+           /opt/venv/lib/python3.12/site-packages/_distutils_hack \
+           /opt/venv/bin/pip* \
+    && find /opt/venv -type d -name __pycache__ -prune -exec rm -rf {} + \
+    && find /opt/venv -type d -name tests -prune -exec rm -rf {} + 2>/dev/null || true
+
+FROM ${DOCKER_CLI_IMAGE} AS dockercli
+
+# --- stage 3: runtime ---
+FROM ${PY_ALPINE}
+
+# git: session worktrees + drift checks. ca-certificates: TLS to Discord/
+# Telegram/LLM APIs. curl: external healthcheck runners. su-exec:
+# entrypoint's privilege drop (BusyBox setpriv lacks --reuid). Alpine's git
+# has no perl dependency — no purge gate needed. The clone below is the
+# runtime gate proving git+TLS work.
+RUN apk add --no-cache git ca-certificates curl su-exec \
+    && cd /tmp && git clone --depth 1 https://github.com/octocat/Hello-World.git gate \
+    && git -C gate log --oneline -1 \
+    && git -C gate worktree list \
+    && rm -rf /tmp/gate
+
+COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
+
+# Same dead-stdlib prune as the Debian runtime; paths differ slightly on
+# alpine (no ensurepip dir when built --without-ensurepip is not the case
+# here, but every path is -f-guarded anyway).
+RUN rm -rf /usr/local/lib/python3.12/idlelib \
+           /usr/local/lib/python3.12/test \
+           /usr/local/lib/python3.12/tkinter \
+           /usr/local/lib/python3.12/turtledemo.py \
+           /usr/local/lib/python3.12/turtle.py \
+           /usr/local/lib/python3.12/ensurepip \
+           /usr/local/lib/python3.12/lib2to3 \
+           /usr/local/lib/python3.12/pydoc_data \
+           /usr/local/lib/python3.12/venv \
+           /usr/local/lib/python3.12/site-packages/pip \
+           /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
+           /usr/local/lib/python3.12/site-packages/setuptools \
+           /usr/local/lib/python3.12/site-packages/pkg_resources \
+           /usr/local/bin/pip* 2>/dev/null || true
+
+# Optional ACP agent for agents-relay acp-run (devin-cli); see Dockerfile —
+# same contract, INSTALL_DEVIN=0 default.
+ARG INSTALL_DEVIN=0
+RUN if [ "$INSTALL_DEVIN" = "1" ]; then \
+        export HOME=/opt/devin-home \
+        && mkdir -p "$HOME" && chmod 755 "$HOME" \
+        && (curl -fsSL https://cli.devin.ai/install.sh | bash || true) \
+        && test -x /opt/devin-home/.local/bin/devin \
+        && ln -sf /opt/devin-home/.local/bin/devin /usr/local/bin/devin \
+        && /usr/local/bin/devin version; \
+    fi
+
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/data/.local/bin:/opt/venv/bin:$PATH"
+
+WORKDIR /app
+
+RUN adduser -D -h /data klanker && mkdir -p /data/.agents/workspaces /data/.agents/run /data/.agents/cache /data/.agents/keys /data/.agents/logs && chown -R klanker:klanker /data
+
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+# Bake bytecode for the serve-path import closure (~4.5 MB) — the base
+# strips .pyc, so a cold container otherwise pays ~5 s of parse+compile
+# before the first log line on a slow NAS CPU. Closure, not compileall:
+# compiling all of stdlib costs ~25 MB for modules never imported.
+RUN python -c 'import klanker.__main__, klanker.cli, klanker.overlay, klanker.git_identity, agents_relay.web, agents_relay.discord_adapter, agents_relay.telegram_adapter' || true
+
+USER klanker
+ENV HOME=/data \
+    PYTHONUNBUFFERED=1 \
+    RELAY_HOST=0.0.0.0 \
+    RELAY_PORT=8000 \
+    LOOP_PROVIDER=openai.default
+
+EXPOSE 8000
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["python", "-m", "klanker", "serve"]

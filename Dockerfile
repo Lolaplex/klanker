@@ -162,6 +162,12 @@ RUN useradd -m -d /data klanker && mkdir -p /data/.agents/workspaces /data/.agen
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
+# Bake bytecode for the serve-path import closure (~4.5 MB) — the base
+# strips .pyc, so a cold container otherwise pays ~5 s of parse+compile
+# before the first log line on a slow NAS CPU. Closure, not compileall:
+# compiling all of stdlib costs ~25 MB for modules never imported.
+RUN python -c 'import klanker.__main__, klanker.cli, klanker.overlay, klanker.git_identity, agents_relay.web, agents_relay.discord_adapter, agents_relay.telegram_adapter' || true
+
 USER klanker
 ENV HOME=/data \
     PYTHONUNBUFFERED=1 \
