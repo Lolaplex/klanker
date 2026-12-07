@@ -1,0 +1,6 @@
+name: improvement
+kind: inferred
+shape: categorical
+face: in
+membrane: false
+note: the prior was true but unnecessarily expensive — same outcome, cheaper path
