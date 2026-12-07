@@ -68,12 +68,35 @@ if [ -n "${GITHUB_TOKEN:-}" ]; then
     export GIT_CONFIG_VALUE_0='!f() { echo username=x-access-token; echo "password=${GITHUB_TOKEN}"; }; f'
 fi
 SUITE_REQS="$(SUITE_REF="$REF" python "$SRC/scripts/dev-suite.py" --emit)"
-BUST="$(printf '%s\n' "$SUITE_REQS" \
+# One ls-remote per suite repo, in parallel — sequential probes cost ~1 s
+# each against github.com (12 repos ≈ 15 s of a 60 s deploy). Results land
+# in per-repo files, then concat in sorted filename order so the key is a
+# deterministic function of resolutions, not of job completion order.
+PROBE_DIR="$(mktemp -d)"
+printf '%s\n' "$SUITE_REQS" \
     | sed -nE 's|.*github\.com/([^ ]+)\.git@([^ ]+).*|\1 \2|p' \
     | while read -r repo ref; do
-        git ls-remote "https://github.com/${repo}.git" "$ref" 2>/dev/null | cut -f1 || echo "?$ref"
-      done | sha256sum | cut -c1-16)"
+        f=$(printf '%s' "$repo" | tr '/ ' '__')
+        ( git ls-remote "https://github.com/${repo}.git" "$ref" 2>/dev/null | cut -f1 || echo "?$ref" ) > "$PROBE_DIR/$f" &
+      done
+wait
+BUST="$(cat "$PROBE_DIR"/* | sha256sum | cut -c1-16)"
+rm -rf "$PROBE_DIR"
 echo "self-deploy: suite key $BUST"
+
+# No-op short-circuit: when the checkout, suite resolutions, and the files
+# that shape the image are identical to the last deploy, there is nothing
+# to build or push — the registry already holds this exact image.
+RUN_DIR="${AGENTS_HOST_DIR:-/data/.agents}/run"
+STAMP_FILE="$RUN_DIR/self-deploy.stamp"
+STAMP="$(printf '%s\n' "$REF" "$(git -C "$SRC" rev-parse HEAD)" "$BUST" \
+    "$(cat "$SRC/$BASE_DOCKERFILE" "$SRC/$DOCKERFILE" "$SRC/entrypoint.sh" 2>/dev/null | sha256sum | cut -c1-16)" \
+    "$REGISTRY/$IMAGE" | sha256sum | cut -c1-16)"
+mkdir -p "$RUN_DIR" 2>/dev/null || true
+if [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null)" = "$STAMP" ]; then
+    echo "self-deploy: unchanged since last deploy ($STAMP) — nothing to do"
+    exit 0
+fi
 BUILD_ARGS="--build-arg SUITE_REF=$REF --build-arg CACHE_BUST=$BUST --build-arg BUILDKIT_INLINE_CACHE=1 --cache-from $REGISTRY/$IMAGE:latest"
 SECRET_ARGS=""
 if [ -n "${GITHUB_TOKEN:-}" ]; then
@@ -104,4 +127,5 @@ for tag in $TAGS; do
     docker push "$target"
 done
 
+printf '%s\n' "$STAMP" > "$STAMP_FILE" 2>/dev/null || true
 echo "self-deploy: pushed — host pull-latest.sh recreates on digest move"

@@ -34,7 +34,9 @@ compiled deps must be checked for musllinux wheels — the builder stage
 carries gcc/musl-dev so source builds still work, but a dep that
 compiles adds minutes to the suite layer.
 
-Open: docker CLI (43 MB, ~35% of the alpine image) could move to a host
-mount like devin/buildx — static binary, glibc-free, would land ~78 MB.
-Held off because self-deploy runs the CLI inside the container and the
-mount path must exist before the first self-deploy on a fresh host.
+Resolved 2026-12-07: docker CLI is a host mount in the alpine variant —
+`/usr/local/bin/docker:ro` from the host, the same pattern devin/buildx
+already use. The Synology client is a static Go binary (verified running
+on musl, version-matched 24.0.2↔24.0.2), so the mount also dissolves the
+fresh-host bootstrap question: any host running dockerd already has its
+own CLI to lend. Landed ~81 MB.

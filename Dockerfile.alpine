@@ -5,7 +5,6 @@
 # (entrypoint handles the privilege-drop fallback itself) and no perl purge
 # (alpine git never depended on it). Deploys opt in via
 # KLANKER_BASE_DOCKERFILE=Dockerfile.alpine in self-deploy.sh.
-ARG DOCKER_CLI_IMAGE=docker:28-cli@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d
 ARG PY_ALPINE=python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
 
 # --- stage 1: dashboard build (node is discarded, runtime is python-only) ---
@@ -80,8 +79,6 @@ RUN rm -rf /opt/venv/lib/python3.12/site-packages/pip \
     && find /opt/venv -type d -name __pycache__ -prune -exec rm -rf {} + \
     && find /opt/venv -type d -name tests -prune -exec rm -rf {} + 2>/dev/null || true
 
-FROM ${DOCKER_CLI_IMAGE} AS dockercli
-
 # --- stage 3: runtime ---
 FROM ${PY_ALPINE}
 
@@ -96,7 +93,10 @@ RUN apk add --no-cache git ca-certificates curl su-exec \
     && git -C gate worktree list \
     && rm -rf /tmp/gate
 
-COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
+# No docker CLI layer: unlike the Debian Dockerfile, this variant expects
+# the binary via host mount (`-v /usr/local/bin/docker:/usr/local/bin/docker:ro`),
+# the same pattern devin/buildx already use on sigmanas — saves ~43 MB.
+# A statically linked client works on musl regardless of version.
 
 # Same dead-stdlib prune as the Debian runtime; paths differ slightly on
 # alpine (no ensurepip dir when built --without-ensurepip is not the case
