@@ -35,6 +35,7 @@ echo "self-deploy: fetching $REF in $SRC"
 # exception once per boot (git config lives in $HOME=/data, persists on the
 # volume, but this is cheap and idempotent).
 git config --global --add safe.directory "$SRC" 2>/dev/null || true
+SELF_SHA_BEFORE="$(sha256sum "$0" 2>/dev/null | cut -d' ' -f1 || true)"
 git -C "$SRC" fetch origin "$REF"
 # /src is build-only: reset hard, then clear drift — but keep untracked
 # overlay files (Dockerfile.nas, compose.nas.*) that live only on the host.
@@ -43,10 +44,14 @@ git -C "$SRC" clean -fd -e 'Dockerfile.nas' -e 'compose.nas.*'
 
 # sh reads this script lazily — a reset that changed it would leave the rest
 # of the run executing the OLD file (measured 2026-12-07: the suite-key code
-# below shipped but the run still used the timestamp bust). Re-exec once so
-# the remainder always runs the fetched version.
+# below shipped but the run still used the timestamp bust). Re-exec once,
+# only when the reset actually rewrote us.
 if [ "${SELF_DEPLOY_REEXEC:-0}" != "1" ] && [ "$0" != "stdin" ]; then
-    SELF_DEPLOY_REEXEC=1 exec sh "$0" "$@"
+    SELF_SHA_AFTER="$(sha256sum "$0" 2>/dev/null | cut -d' ' -f1 || true)"
+    if [ -n "$SELF_SHA_BEFORE" ] && [ "$SELF_SHA_BEFORE" != "$SELF_SHA_AFTER" ]; then
+        echo "self-deploy: script changed under the reset — re-exec'ing"
+        SELF_DEPLOY_REEXEC=1 exec sh "$0" "$@"
+    fi
 fi
 
 # Key the suite pip layer to what the refs actually resolve to, not to a
