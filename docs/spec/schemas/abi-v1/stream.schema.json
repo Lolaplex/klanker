@@ -6,7 +6,7 @@
   "$defs": {
     "topic": {
       "type": "string",
-      "enum": ["turn", "ui-state", "plugin", "presence", "workshop"]
+      "enum": ["turn", "jobs", "ui-state", "plugin", "presence", "workshop"]
     },
     "subscribe_request": {
       "type": "object",
@@ -60,12 +60,16 @@
     },
     "terminal_event": {
       "type": "object",
-      "required": ["event", "kind", "settled", "operation_id"],
+      "required": ["event", "kind", "settled", "operation_id", "topic", "generation", "seq", "cursor"],
       "properties": {
         "event": {"const": "terminal"},
         "kind": {"type": "string", "enum": ["turn_end", "job_end"]},
         "settled": {"type": "boolean", "description": "Always true on emission; compaction may omit already-streamed payload but the terminal settled event is mandatory."},
         "operation_id": {"type": "string"},
+        "topic": {"$ref": "#/$defs/topic", "description": "Owning topic: turn_end rides turn, job_end rides jobs."},
+        "generation": {"type": "integer", "minimum": 0},
+        "seq": {"type": "integer", "minimum": 0, "description": "Participates in per-topic sequencing so gap detection covers terminals."},
+        "cursor": {"type": "string"},
         "result": {},
         "error": {"$ref": "envelope.schema.json#/$defs/error"}
       },

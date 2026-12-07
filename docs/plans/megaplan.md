@@ -190,7 +190,7 @@ Minimum codes: `unauthorized`, `forbidden`, `not_found`, `invalid_request`, `con
 - A sequence gap, generation mismatch, overflow, or expired cursor causes an explicit baseline replace, not a silent patch attempt.
 - `turn_end` / `job_end` compaction may omit already-streamed payload but must emit a terminal settled event.
 - The browser/web-engine law remains `incremental == recompute`: DOM/state after delta application must equal a fresh render of final persisted state.
-- Topic rollout is incremental: `turn` in A1/P1, `ui-state` and `plugin` in A2/P2, `presence` and `workshop` in A5.
+- Topic rollout is incremental: `turn`+`jobs` in A1/P1, `ui-state` and `plugin` in A2/P2, `presence` and `workshop` in A5. Terminals ride their owning topic (`turn_end`/`jobs`) and participate in per-topic sequencing; see `docs/spec/daemon-abi-v1.md` §8.
 
 ### 4.8 Auth, attenuated grants, and webview security boundary
 

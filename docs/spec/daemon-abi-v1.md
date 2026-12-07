@@ -1,6 +1,6 @@
 # Klankerd Daemon ABI — `abi/v1` (normative)
 
-**Status:** Rev 1 — Wave A0 oracle output. Pinned against `klanker` @ `9ff47304019a55a3d77eee0f55dfd89bac29c21f` and `agents-relay` @ `e2aff3f0ae6f11eb49f1025eca406f43e819d72e`.
+**Status:** Rev 1.1 — Wave A0 oracle output, corrected by P0 conformance-harness findings (state write schemas, blob params, 416 projection, response invariant, terminal sequencing/`jobs` topic, hop limit 8, strict host-only wire boundary). Pinned against `klanker` @ `9ff47304019a55a3d77eee0f55dfd89bac29c21f` and `agents-relay` @ `e2aff3f0ae6f11eb49f1025eca406f43e819d72e`.
 **Machine-readable schemas:** [`schemas/abi-v1/`](schemas/abi-v1/) (JSON Schema draft 2020-12).
 **Canonical architecture context:** [`../plans/megaplan.md`](../plans/megaplan.md) Rev 1; this file is the normative wire/verb contract for Wave A1+ implementation. Where prose and schema disagree, the schema files win.
 
@@ -26,7 +26,7 @@ For waves A1–P5 the ABI mounts through **`klanker`'s existing `mgmt.py` graft 
 | `POST /v1/abi/call` | Unary verb invocation. Body = request envelope; response = response envelope. Long-running verbs return `operation_id` immediately. |
 | `GET /v1/abi/stream` | `stream.subscribe` SSE binding. Query params select topics, cursor, optional operation filter. |
 | `PUT /v1/abi/blobs` | `blob.put` binary upload. Response carries the content-addressed `sha256`. |
-| `GET /v1/abi/blobs/{sha256}` | `blob.get` binary download with `Range` request support (206/416). |
+| `GET /v1/abi/blobs/{sha256}` | `blob.get` binary download with `Range` request support: satisfiable ranges answer 206; an unsatisfiable range answers **HTTP 416 carrying the abi error envelope with code `invalid_request`** and `details.range` echoing the offending range (binding-level projection refinement of the §4 table). |
 | `GET /v1/abi/host-rpc/stream` | Authenticated reverse-RPC SSE downstream for desktop hosts (§9). |
 | `POST /v1/abi/host-rpc/respond` | Reverse-RPC upstream `rpc-res`/`rpc-register` POST channel. |
 | `GET /v1/abi/health` | `system.health` GET-shortcut, unauthenticated probe shape. |
@@ -119,6 +119,8 @@ SSE framing: an `event: error` frame carries `{"event":"error","error":{…same 
 
 The kernel ABI is small, stable, mandatory. Every conforming daemon implementation must understand these. Schemas live in `schemas/abi-v1/<area>.schema.json`.
 
+**Unknown or malformed verbs fail with `invalid_request`** — `missing_capability` is reserved for provider-resolution absence on `capability.invoke`, never for an unrecognized kernel verb.
+
 ### 5.1 `system.*` — [system.schema.json](schemas/abi-v1/system.schema.json)
 - `system.health` → `{status: warming|ready|degraded, checks[], host_id}`. Readiness truth; subsumes `/health` and `klanker doctor`.
 - `system.describe` → `{abi_version, kernel_verbs[], verb_packs[], host_id, device_id, capabilities_summary}`. The discovery verb; subsumes `/v1/discover` and `/v1/capabilities`.
@@ -178,7 +180,7 @@ Core control-plane capabilities are catalogued with schemas and availability, an
 ### 7.1 Forwarding and leases
 
 - Every session carries a **`session:host` binding**. Turn dispatch resolves the binding; when the target host is not this daemon, the kernel forwards the invocation and increments the hop counter.
-- The **`X-Klanker-Hop`** wire header (mirrored as `hop_count` in verb params) is the loop guard: exceeding the limit fails with `hop_limit` (508). This preserves the `/v1/remote/<id>/<path>` proxy behavior.
+- The **`X-Klanker-Hop`** wire header (mirrored as `hop_count` in verb params) is the loop guard: the limit is **8 hops**; `hop_count > 8` fails with `hop_limit` (508). This preserves the `/v1/remote/<id>/<path>` proxy behavior.
 - A bound host that is unreachable fails with **`host_offline` (503)** — fail loud, never silently fall back to local execution.
 - Host switches checkpoint first; unpushed work fails the switch with **`wip_unpushed` (409)** unless the caller explicitly passes `force` (workspace-owner-gated). Failover/takeover is always explicit, never automatic.
 - Concurrent runs on one (workspace, session) pair hold a **run-lock lease**; contention fails with **`lease_conflict` (409)**. Lease acquire/renew/release rides the sync fabric, not the ABI verb surface.
@@ -193,6 +195,8 @@ Core control-plane capabilities are catalogued with schemas and availability, an
 
 `state.*` requires the caller to name the storage class; there is no ambient third state pile. Ephemeral keys marked by `strip` rules never persist into synced-store.
 
+**`host-only` never crosses the wire, for any caller class, in either direction.** The strictest reading is deliberate: network transports (HTTP, reverse-RPC) fail closed with `forbidden` on `host-only` state access even for operator credentials — the never-sync boundary is meaningless if the same secrets are one authenticated HTTP call away. In-process local bindings (CLI, control-plane mediation running inside the daemon host) may access `host-only` state because they already execute within the trust boundary that owns the vault. Plugin caller classes are denied `host-only` on every binding, in-process included.
+
 ## 8. Streaming, cancellation, reconnect
 
 Schema: [stream.schema.json](schemas/abi-v1/stream.schema.json).
@@ -200,9 +204,9 @@ Schema: [stream.schema.json](schemas/abi-v1/stream.schema.json).
 1. `stream.subscribe` opens one multiplexed SSE stream with per-topic filters (`turn`, `ui-state`, `plugin`, `presence`, `workshop`), an optional resume `cursor`, and an optional operation filter.
 2. Each topic opens with a **baseline** carrying `(generation, seq, cursor)` plus a full snapshot; subsequent frames are typed **deltas** (`append|insert|remove|patch|replace`) with monotonically increasing `seq` per generation.
 3. A sequence gap, generation mismatch, overflow, or expired cursor causes an **explicit baseline replace** — never a silent patch attempt.
-4. `turn_end`/`job_end` compaction may omit already-streamed payload but **must** emit a terminal settled event. Cancellation surfaces as a terminal event with the `cancelled` error code.
+4. `turn_end`/`job_end` compaction may omit already-streamed payload but **must** emit a terminal settled event. Terminals ride their **owning topic** (`turn_end` → `turn`, `job_end` → `jobs`) and carry `generation`/`seq`/`cursor` like every frame, so gap detection covers terminals — a client can always tell whether it missed a terminal event. Cancellation surfaces as a terminal event with the `cancelled` error code.
 5. **The law: `incremental == recompute`** — DOM/state after delta application must equal a fresh render of final persisted state. This is a conformance-tested differential property.
-6. Topic rollout is incremental: `turn` in A1/P1, `ui-state`+`plugin` in A2/P2, `presence`+`workshop` in A5.
+6. Topic rollout is incremental: `turn`+`jobs` in A1/P1, `ui-state`+`plugin` in A2/P2, `presence`+`workshop` in A5.
 7. Multi-host reconnect: attaching to a run follows the run's **executing host** (the legacy `/v1/runs/stream` behavior), not the local empty active table.
 
 ## 9. Desktop reverse-RPC wire spec (`host.*`)

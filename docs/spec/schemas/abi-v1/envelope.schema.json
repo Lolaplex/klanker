@@ -87,6 +87,16 @@
         "trace_id": {"type": "string"},
         "error": {"$ref": "#/$defs/error"}
       },
+      "allOf": [
+        {
+          "if": {"properties": {"ok": {"const": true}}, "required": ["ok"]},
+          "then": {"not": {"required": ["error"]}, "description": "Success responses never carry an error object."}
+        },
+        {
+          "if": {"properties": {"ok": {"const": false}}, "required": ["ok"]},
+          "then": {"required": ["error"], "not": {"required": ["result"]}, "description": "Error responses always carry the shared error object and never a result."}
+        }
+      ],
       "additionalProperties": false
     }
   },

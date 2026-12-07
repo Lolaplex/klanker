@@ -26,6 +26,26 @@
       },
       "additionalProperties": false
     },
+    "put_params": {
+      "type": "object",
+      "required": ["data_base64"],
+      "properties": {
+        "data_base64": {"type": "string", "description": "JSON verb projection of binary payload; the canonical HTTP wire binding is binary PUT /v1/abi/blobs instead."},
+        "content_type": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "get_result": {
+      "type": "object",
+      "required": ["sha256", "size", "content_type", "data_base64"],
+      "properties": {
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "size": {"type": "integer", "minimum": 0},
+        "content_type": {"type": "string"},
+        "data_base64": {"type": "string", "description": "JSON verb projection; the HTTP binary binding streams bytes with Range support (206/416) instead."}
+      },
+      "additionalProperties": false
+    },
     "get_params": {
       "type": "object",
       "required": ["sha256"],
