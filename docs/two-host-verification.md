@@ -156,6 +156,92 @@ Generated pair/invite URLs take the public origin from
 `klanker workspace invite` prints an externally redeemable
 `https://klanker-hub.example/#pair=<token>` link.
 
+## Field notes: Windows spoke ↔ NAS hub (2026-12-07)
+
+Real-hardware run of the runbook above — a Windows desktop spoke
+(`Klanker.exe` debug build, dev venv) paired to a Synology NAS hub
+container, wired end-to-end over CLI/HTTP with no UI clicks. Chain
+verified: pair → ws share → collision adopt → session replication →
+`default_host` routing proxied a turn upstream (`UPSTREAM-CHAIN-OK`
+streamed back on the hub-owned session).
+
+### CLI-only recipe deltas
+
+- Desktop instance registry is plain JSON:
+  `~/.agents/clients/desktop/instances.json`. Secrets go to Windows
+  Credential Manager (`agents-host` / `relay.<host:port>`) via
+  `cmdkey` — never into the registry (`strip_secrets` drops them on
+  read).
+- `KLANKER_PYTHON=<venv>\Scripts\python.exe` is the reliable serve
+  resolution on Windows (hurdle 4 below).
+- The HTTP bearer is the minted `RELAY_WEB_TOKEN` (host vault
+  `secrets/host.json`), **not** `GATEWAY_SECRET`.
+- Pair over HTTP: `POST /v1/pair` on the hub (`mode: "remote"`), then
+  `POST /v1/hub/connect {"url","code"}` on the spoke — persists in
+  `hubs.json` + vault and survives serve restarts.
+- Share over HTTP: `PATCH /v1/workspaces/<ws>` with
+  `sync_policy`/`sync_hosts`; the announce then lands as a *collision*
+  on a spoke that already has an independent ws of the same id
+  (klanker#186) — resolve with
+  `POST /v1/workspaces/<ws>/adopt {"hub": "<hub_id>"}`.
+- Route unbound turns upstream: `PATCH /v1/workspaces/<ws>`
+  `{"default_host": "<hub_id>"}` on the spoke.
+
+### Hurdles hit (all reproduced live)
+
+1. **Stale editable checkouts defeat dev-suite.** Six suite repos were
+   on stale branches/versions; klanker's pinned floors
+   (`agents-memory>=1.5.0`, `agents-browser>=0.48`, …) failed to
+   resolve, `dev-suite.py` silently retried with `--no-deps`, and the
+   first serve spawn then died on API skew
+   (`serve_http() got an unexpected keyword argument 'ready_event'` —
+   agents-relay was 17 commits behind). `pip check` surfaces it;
+   dev-suite should fail loud instead of degrading.
+2. **NAS image `.pyc` bake is a silent no-op.** The bake import list
+   is stale (`ModuleNotFoundError: klanker.cli`), swallowed by
+   `|| true` in the Dockerfile — the image builds "fine" but ships
+   without the warm-import optimization.
+3. **`pair_url` minted `https://` on a plain-HTTP serve.** Redeeming
+   the printed URL fails; pass `url` + `code` explicitly (or terminate
+   TLS properly per the proxy section).
+4. **Desktop respawn resolves a dead `klanker` shim.** The console
+   shim exits 0 with no output under `CREATE_NO_WINDOW`; resolution
+   fell through `py -m`/`python -m` (no klanker installed) to the bare
+   shim. `KLANKER_PYTHON` is the fix; the probe could skip shims that
+   produce no output.
+5. **Out-of-process `klanker workspace share` doesn't invalidate the
+   running serve's cached workspace record** — the HTTP-visible policy
+   stayed `local` until the same write went through
+   `PATCH /v1/workspaces/<ws>`. The CLI write also stamped
+   `owner: "local"` (no hub rows in a bare CLI Host context).
+6. **`dev-<id>` remote ids are not device ids.** `workspace share
+   --to dev-7e225dd4b09b` was accepted verbatim into `sync_hosts`;
+   `_hub_announce_to` short-circuits on `device_id not in hosts` so
+   the announce silently never fired. `sync_hosts` wants bare channel
+   device ids (`7e225dd4b09b`); the `dev-` prefix belongs to the
+   auto-registered `/v1/remote/dev-<id>` mount rows. Rejected-or-
+   normalized input would have saved the hunt.
+7. **`session:host` does not cross the ws share.** Synced sessions
+   show `host` in the API view (storeproj union) while `session_view`
+   — which `remote_turn_dispatch._resolve_target` reads — sees
+   `host:""`, so synced sessions dispatch as unbound→local. Dispatch
+   and session-detail disagree about `host`; `default_host` (or an
+   explicit bind) is the working route.
+8. **A spoke with no provider env fails deep in the stream** —
+   `LLM_MODEL required` after the run started, no upfront surface.
+9. **Announce delivery is publish-marked, not receipt-acked.**
+   `_announce_sent` persists hub-side at publish; a frame lost to a
+   dead/restarting spoke is only redelivered when the
+   `(hosts, label)` fingerprint changes. The periodic sweep at connect
+   helps, but there is no spoke-driven "resend my announces" path
+   beyond waiting for a diff.
+10. **No CLI surface for desktop serve lifecycle.** `serve_restart`
+    had to be invoked through the webview via the mcp-bridge
+    (`execute_js` + `__TAURI__.core.invoke`). Headless recovery wants
+    a `klanker`-shaped equivalent.
+11. Minor: `Alt+Space` global shortcut registration fails when another
+    app holds it — logged, overlay silently unavailable.
+
 ## PWA surface
 
 `klanker serve` mints `RELAY_WEB_TOKEN` once (host vault) and prints a
