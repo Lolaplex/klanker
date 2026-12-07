@@ -5,7 +5,7 @@ export interface LaunchDeepLink {
   ws: string;
   persona: string;
   session: string;
-  view: "" | "inbox";
+  view: "" | "inbox" | "workshop";
 }
 
 export function parseLaunchDeepLink(search: string): LaunchDeepLink | null {
@@ -18,7 +18,8 @@ export function parseLaunchDeepLink(search: string): LaunchDeepLink | null {
   const ws = params.get("workspace") || params.get("ws") || "";
   const session = params.get("session") || "";
   const persona = params.get("persona") || "default";
-  const view = params.get("view") === "inbox" ? "inbox" : "";
-  if (!ws && view !== "inbox") return null;
+  const v = params.get("view");
+  const view = v === "inbox" || v === "workshop" ? v : "";
+  if (!ws && !view) return null;
   return { ws, persona, session, view };
 }

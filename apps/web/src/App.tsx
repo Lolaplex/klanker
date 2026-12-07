@@ -14,6 +14,7 @@ import {
   ModelPick,
   NotificationItem,
   ProviderRow,
+  HubLink,
 } from "./types/klanker";
 import { api, caps, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
 import { dialogs } from "./services/dialogs";
@@ -56,6 +57,7 @@ import { Kicker, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
 import { AuthGate } from "./components/AuthGate";
 const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").then((m) => ({ default: m.WorkbenchRail })));
+const WorkshopMap = lazy(() => import("./components/workshop/WorkshopMap").then((m) => ({ default: m.WorkshopMap })));
 const NotificationCenter = lazy(() => import("./components/NotificationCenter").then((m) => ({ default: m.NotificationCenter })));
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 import type { WorkbenchDetail, WorkbenchTabId } from "./components/workbench/types";
@@ -197,6 +199,10 @@ export function App() {
   const [hostSwitching, setHostSwitching] = useState(false);
   const [hostNote, setHostNote] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // Workshop map (docs/plans/klanker-workshop.md) — the home surface: the
+  // center pane swaps between the room map and the chat console.
+  const [mainView, setMainView] = useState<"chat" | "workshop">("chat");
+  const [hubLinks, setHubLinks] = useState<HubLink[]>([]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTabId>("changes");
@@ -697,6 +703,8 @@ export function App() {
     if (link.view === "inbox") {
       const inboxWs = link.ws || selWsRef.current;
       if (inboxWs) setWsModal({ id: inboxWs, tab: "inbox" });
+    } else if (link.view === "workshop") {
+      setMainView("workshop");
     }
     const params = new URLSearchParams(window.location.search);
     for (const key of ["workspace", "ws", "persona", "session", "view"]) params.delete(key);
@@ -706,6 +714,24 @@ export function App() {
     } catch {}
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot launch intent; selectChat/selectPersona are not memoized
   }, [tree.workspacesLoaded]);
+
+  // Workshop map data — hub links are the remote docks. Fetched on entry
+  // and polled while the map is open (links are rare and cheap).
+  useEffect(() => {
+    if (mainView !== "workshop") return;
+    let live = true;
+    const pull = () => {
+      api.fetchHubLinks()
+        .then((rows) => live && setHubLinks(rows))
+        .catch(() => {});
+    };
+    pull();
+    const t = window.setInterval(pull, 30000);
+    return () => {
+      live = false;
+      window.clearInterval(t);
+    };
+  }, [mainView]);
 
   useRelayEvents({
     activeInstance,
@@ -1728,6 +1754,7 @@ export function App() {
       { id: "copy-json", section: "chat", label: "Copy chat as JSON", keywords: "clipboard transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json", "copy") },
       { id: "stop-turn", section: "chat", label: "Stop current turn", shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
       { id: "toggle-sidebar", section: "shell", label: effectiveSidebarCollapsed ? "Show sidebar" : "Hide sidebar", shortcut: "⌘B", run: () => toggleSidebar() },
+      { id: "toggle-workshop", section: "shell", label: mainView === "workshop" ? "Back to chat" : "Open workshop", shortcut: "⌘M", keywords: "map room floor", run: () => setMainView((v) => (v === "workshop" ? "chat" : "workshop")) },
       { id: "toggle-workbench", section: "shell", label: workbenchOpen ? "Hide workbench" : "Show workbench", shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
       { id: "toggle-theme", section: "shell", label: "Toggle dark / white theme", keywords: "light inverted mode", run: toggleTheme },
       { id: "settings", section: "shell", label: "Open settings", run: () => openSettings() },
@@ -1907,6 +1934,58 @@ export function App() {
     if (inst.auth !== "ok" || !onboardingWs || !onboardingPersonas) return;
     for (const persona of onboardingPersonas) tree.expandPersona(onboardingWs.id, persona.id);
   }, [inst.auth, onboardingWs?.id, onboardingPersonaIds]);
+
+  // Workshop map verbs (docs/plans/klanker-workshop.md §5): open enters the
+  // room, assign moves a plate onto a host dock (default_host), the rest
+  // delegate to the existing workspace dialogs. These hooks must live above
+  // the AuthGate early return below.
+  const handleArchiveWorkspace = useCallback(async (ws: string) => {
+    const inst0 = activeInstance;
+    const wsLabel = tree.workspaces.find((row) => row.id === ws)?.label || ws;
+    if (!inst0 || !(await dialogs.confirm(`Archive workspace "${wsLabel}"? You can restore or permanently delete it in Settings → Archive.`, { danger: true }))) return;
+    void api
+      .deleteWorkspace(inst0, ws)
+      .then(() => api.listWorkspaces(inst0))
+      .then((rows) => {
+        tree.setWorkspaces(rows);
+        tree.setTreePersonas((prev) => {
+          const next = { ...prev };
+          delete next[ws];
+          return next;
+        });
+        if (selWs === ws) setSelWs(rows[0]?.id ?? "");
+      })
+      .catch((e) => setWsNote(`workspace: ${e instanceof Error ? e.message : e}`));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers are stable setters
+  }, [activeInstance, selWs]);
+
+  const workshopOpenRoom = useCallback(
+    (ws: string) => {
+      tree.expandWs(ws);
+      setSelWs(ws);
+      setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
+      setMainView("chat");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers are stable
+    [tree.expandWs, tree.personasOf]
+  );
+
+  const workshopAssignHost = useCallback(
+    (ws: string, hostId: string | null) => {
+      const inst0 = activeInstance;
+      if (!inst0) return;
+      void api
+        .updateWorkspace(inst0, ws, { default_host: hostId })
+        .then(() => api.listWorkspaces(inst0))
+        .then((rows) => {
+          tree.setWorkspaces(rows);
+          pushToast(hostId ? "workspace will run on that machine" : "workspace back on this machine");
+        })
+        .catch((e) => pushToast(`assign host: ${e instanceof Error ? e.message : e}`, "error"));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.setWorkspaces is stable
+    [activeInstance, pushToast]
+  );
 
   if (inst.auth !== "ok") {
     return <AuthGate auth={inst.auth} />;
@@ -2098,24 +2177,7 @@ export function App() {
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenSettings={openSettings}
           focusSession={sessionFocus}
-          onDeleteWorkspace={async (ws) => {
-            const inst0 = activeInstance;
-            const wsLabel = tree.workspaces.find((row) => row.id === ws)?.label || ws;
-            if (!inst0 || !(await dialogs.confirm(`Archive workspace "${wsLabel}"? You can restore or permanently delete it in Settings → Archive.`, { danger: true }))) return;
-            void api
-              .deleteWorkspace(inst0, ws)
-              .then(() => api.listWorkspaces(inst0))
-              .then((rows) => {
-                tree.setWorkspaces(rows);
-                tree.setTreePersonas((prev) => {
-                  const next = { ...prev };
-                  delete next[ws];
-                  return next;
-                });
-                if (selWs === ws) setSelWs(rows[0]?.id ?? "");
-              })
-              .catch((e) => setWsNote(`workspace: ${e instanceof Error ? e.message : e}`));
-          }}
+          onDeleteWorkspace={handleArchiveWorkspace}
           onNewPersona={(ws) => openPersonaNameStep(ws)}
           onEditPersona={(ws, persona) => setPersonaEditor({ ws, persona })}
           onDeletePersona={async (ws, persona) => {
@@ -2161,6 +2223,8 @@ export function App() {
           onOpenPalette={() => setPaletteOpen(true)}
           onToggleWorkbench={() => setWorkbenchOpen((v) => !v)}
           workbenchOpen={workbenchOpen}
+          onToggleWorkshop={() => setMainView((v) => (v === "workshop" ? "chat" : "workshop"))}
+          workshopOpen={mainView === "workshop"}
           sidebarCollapsed={effectiveSidebarCollapsed}
           onToggleSidebar={() => toggleSidebar()}
           pendingApprovals={approvals.pendingCount}
@@ -2221,6 +2285,29 @@ export function App() {
                   )}
                 </div>
               )}
+              {mainView === "workshop" ? (
+                <Suspense fallback={<div className="flex-1 flex items-center justify-center text-ink-dim font-mono text-xs">loading workshop…</div>}>
+                  <WorkshopMap
+                    workspaces={tree.workspaces}
+                    hubLinks={hubLinks}
+                    personaCounts={tree.personaCounts}
+                    storageKey={activeInstance.id}
+                    onOpen={workshopOpenRoom}
+                    onNewChat={(ws) => {
+                      newChat(ws, tree.personasOf(ws)?.[0]?.id || "default");
+                      setMainView("chat");
+                    }}
+                    onInbox={(ws) => setWsModal({ id: ws, tab: "inbox" })}
+                    onShare={(ws) => setWsModal({ id: ws, tab: "sharing" })}
+                    onSettings={(ws) => setWsModal({ id: ws })}
+                    onArchive={handleArchiveWorkspace}
+                    onNewWorkspace={() => setNewWsOpen(true)}
+                    onJoinWorkspace={() => setJoinWsOpen(true)}
+                    onAssignHost={workshopAssignHost}
+                    onClose={() => setMainView("chat")}
+                  />
+                </Suspense>
+              ) : (
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
                   <ChatConsole
@@ -2346,6 +2433,7 @@ export function App() {
                   </Suspense>
                 )}
               </div>
+              )}
             </>
           ) : (
             <div className="flex-1 flex items-center justify-center text-ink-dim font-mono text-xs">

@@ -1,5 +1,5 @@
 import React from "react";
-import { Copy, Download, Menu, Minus, MoreHorizontal, PanelRight, Search, Settings, Square, WifiOff, X } from "lucide-react";
+import { Copy, Download, Map, Menu, Minus, MoreHorizontal, PanelRight, Search, Settings, Square, WifiOff, X } from "lucide-react";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 
@@ -23,6 +23,9 @@ interface HeaderProps {
   onOpenPalette: () => void;
   onToggleWorkbench: () => void;
   workbenchOpen?: boolean;
+  /** Workshop map toggle (docs/plans/klanker-workshop.md) — the home room. */
+  onToggleWorkshop?: () => void;
+  workshopOpen?: boolean;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
   workspaceUnread?: number;
@@ -99,6 +102,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenPalette,
   onToggleWorkbench,
   workbenchOpen = false,
+  onToggleWorkshop,
+  workshopOpen = false,
   workspaceUnread = 0,
   pendingApprovals = 0,
   controls,
@@ -231,6 +236,16 @@ export const Header: React.FC<HeaderProps> = ({
               <WifiOff className="h-3.5 w-3.5" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={onToggleWorkshop}
+            aria-label="Toggle workshop map"
+            aria-pressed={workshopOpen}
+            title="Workshop (Ctrl/⌘ M)"
+            className={`${ghostBtn} ${workshopOpen ? "border-subtle bg-elevated text-ink-primary" : ""}`}
+          >
+            <Map className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             onClick={onToggleWorkbench}

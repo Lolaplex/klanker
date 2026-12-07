@@ -30,4 +30,8 @@ describe("parseLaunchDeepLink", () => {
     assert.equal(link?.ws, "main");
     assert.equal(link?.view, "inbox");
   });
+
+  it("view=workshop opens the map surface standalone", () => {
+    assert.deepEqual(parseLaunchDeepLink("?view=workshop"), { ws: "", persona: "default", session: "", view: "workshop" });
+  });
 });
