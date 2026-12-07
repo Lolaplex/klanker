@@ -110,13 +110,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 
 # Strip base-image weight the runtime never uses: pip, idle, the stdlib test
-# package, tkinter/turtle, ensurepip. Saves ~25 MB of dead bytes per pull.
+# package, tkinter/turtle, ensurepip, plus dead stdlib (2to3 was removed in
+# 3.13, pydoc's data files, the venv builder — there is no pip in the image
+# to populate a venv with anyway). Saves ~26 MB of dead bytes per pull.
 RUN rm -rf /usr/local/lib/python3.12/idlelib \
            /usr/local/lib/python3.12/test \
            /usr/local/lib/python3.12/tkinter \
            /usr/local/lib/python3.12/turtledemo.py \
            /usr/local/lib/python3.12/turtle.py \
            /usr/local/lib/python3.12/ensurepip \
+           /usr/local/lib/python3.12/lib2to3 \
+           /usr/local/lib/python3.12/pydoc_data \
+           /usr/local/lib/python3.12/venv \
            /usr/local/lib/python3.12/site-packages/pip \
            /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
            /usr/local/lib/python3.12/site-packages/setuptools \

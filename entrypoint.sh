@@ -23,9 +23,26 @@ if [ "${AGENTS_AUTO_MIGRATE:-0}" = "1" ]; then
     sed 's/^/[migrate] /' /tmp/migrate.log
 fi
 
-python -c "from klanker.overlay import install_overlay; install_overlay()" 2>/dev/null || true
-python -c "from klanker.git_identity import setup_git_identity; setup_git_identity()" 2>/dev/null || true
-chown -R klanker:klanker /data 2>/dev/null || true
+# One interpreter for both setup hooks — a second `python -c` costs a full
+# interpreter start (~150 ms on cold containers).
+python - <<'PY' 2>/dev/null || true
+try:
+    from klanker.overlay import install_overlay
+    install_overlay()
+except Exception:
+    pass
+try:
+    from klanker.git_identity import setup_git_identity
+    setup_git_identity()
+except Exception:
+    pass
+PY
+# Host-side writes can land root-owned on the bind mount; recurse only when
+# the short-circuit probe finds a mismatch, so clean boots skip the chown
+# syscall over every file in /data.
+if [ -n "$(find /data -xdev ! -user klanker -print -quit 2>/dev/null)" ]; then
+    chown -R klanker:klanker /data 2>/dev/null || true
+fi
 chmod 775 /data 2>/dev/null || true
 [ -f /data/.git-credentials ] && chmod 600 /data/.git-credentials 2>/dev/null || true
 [ -f /data/.gitconfig ] && chmod 644 /data/.gitconfig 2>/dev/null || true
