@@ -34,12 +34,14 @@ serve_boot.py):
   ``run_done_hook`` is), so bypassing web.py's ``steer_active`` loses no
   recording behavior; the steer file row format is identical and the steer
   delta rides the kernel bus instead of the legacy SSE bus.
-- Known limitation (honest, additive): control is surface-local.  A turn
-  started through ``/v1/chat/stream`` is cancelled by ``/v1/chat/stop`` and
-  steered by ``/v1/inject``; a turn started through ``turn.submit`` is
-  cancelled/steered by ``turn.cancel``/``turn.steer``.  Cross-surface control
-  requires unifying web.py's ``_ACTIVE`` registry with the kernel turn
-  registry, which is deliberately out of scope for wave A1b.
+- Wave P1a removes the former surface-local control split: klanker's legacy
+  wire adapter (``klanker.legacy_turns``) submits admitted legacy turns to this
+  same provider with the outer relay lease already held, and its stop/inject
+  hooks resolve control operations through the kernel turn registry.  Thus
+  ``/v1/chat/stop``/``/v1/inject`` and ``turn.cancel``/``turn.steer`` are
+  bidirectional control projections over one execution registry.  The relay
+  ``_ACTIVE`` table remains only the legacy SSE replay/attach projection for
+  browser runs, not a second execution registry.
 """
 from __future__ import annotations
 
@@ -56,10 +58,11 @@ log = logging.getLogger(__name__)
 
 
 class _RelayTurnHandle:
-    def __init__(self, cancel: threading.Event, steer_path: str, actor: str):
+    def __init__(self, cancel: threading.Event, steer_path: str, actor: str, *, actor_provider: str = "abi"):
         self._cancel = cancel
         self._steer_path = steer_path
         self._actor = actor
+        self._actor_provider = actor_provider or "abi"
 
     def cancel(self) -> bool:
         # The identical mechanism /v1/chat/stop uses: the run entry's cancel
@@ -81,12 +84,47 @@ class _RelayTurnHandle:
                     self._steer_path,
                     text,
                     actor_display=self._actor,
-                    actor={"kind": "user", "provider": "abi", "subject": self._actor, "display_name": self._actor},
+                    actor={"kind": "user", "provider": self._actor_provider, "subject": self._actor, "display_name": self._actor},
                 )
             )
         except Exception as exc:  # noqa: BLE001 - steer delivery is best-effort control-plane
             log.info("abi steer append failed: %s", exc)
             return False
+
+
+class _RelayBufferedTurnHandle(_RelayTurnHandle):
+    """Cancellation-capable handle for the legacy unary/buffered runner path."""
+
+    def __init__(self, cancel: threading.Event, steer_path: str, actor: str, pid_box: dict[str, int], *, actor_provider: str = "abi"):
+        super().__init__(cancel, steer_path, actor, actor_provider=actor_provider)
+        self._pid_box = pid_box
+
+    def cancel(self) -> bool:
+        self._cancel.set()
+        pid = int(self._pid_box.get("pid") or 0)
+        if pid:
+            try:
+                from agents_relay.jobs import kill_process_tree
+
+                kill_process_tree(pid)
+            except Exception as exc:  # noqa: BLE001 - cancellation is a best-effort signal
+                log.info("buffered turn process kill failed: %s", exc)
+        return True
+
+
+_LEGACY_INPUT_KEY = "_klanker_legacy"
+
+
+def _cleanup_turn_scratch(steer_raw: str) -> None:
+    if not steer_raw:
+        return
+    steer_path = Path(steer_raw)
+    interrupt_path = steer_path.with_name(steer_path.name.replace(".steer.jsonl", ".interrupt"))
+    for path in (steer_path, interrupt_path):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 class RelayLoopTurnProvider:
@@ -116,6 +154,63 @@ class RelayLoopTurnProvider:
 
         return Path(resolve_state_dir(config))
 
+    def _legacy_input(self, request: TurnRequest) -> dict[str, Any]:
+        # ``_klanker_legacy`` is migration mediation for the in-process legacy
+        # wire binding, not a client-extensible abi/v1 execution backdoor.  The
+        # transport label is assigned by the binding inside kernel.invoke, so
+        # remote /v1/abi callers cannot opt into legacy-only fields by copying
+        # this input key.
+        if request.transport != "legacy-http":
+            return {}
+        row = request.input.get(_LEGACY_INPUT_KEY)
+        return dict(row) if isinstance(row, dict) else {}
+
+    @staticmethod
+    def _legacy_str(legacy: dict[str, Any], key: str, default: str = "") -> str:
+        if key not in legacy:
+            return default
+        value = legacy.get(key)
+        return "" if value is None else str(value)
+
+    def _turn_params(self, request: TurnRequest, actor: str, steer_path: Path, legacy: dict[str, Any]):
+        from agents_relay.turn import TurnParams
+
+        def field(key: str, default: str = "") -> str:
+            return self._legacy_str(legacy, key, default)
+
+        attachments = legacy.get("attachments")
+        if not isinstance(attachments, (list, tuple)):
+            attachments = ()
+        actor_row = legacy.get("actor")
+        session = field("session", request.session_id)
+        return TurnParams(
+            channel=field("channel", "abi"),
+            user=field("user", actor),
+            message=request.text,
+            session=session,
+            user_id=field("user_id"),
+            new_session=bool(legacy.get("new_session", False)),
+            provider=field("provider"),
+            model=field("model"),
+            persona=request.persona_id or field("persona"),
+            project=field("project"),
+            workspace=field("workspace", request.workspace_id),
+            workdir=field("workdir"),
+            turn_mode=field("turn_mode"),
+            reasoning=field("reasoning"),
+            acp_mode=field("acp_mode"),
+            thought_level=field("thought_level"),
+            speed=field("speed"),
+            attachments=tuple(str(item) for item in attachments),
+            conversation=field("conversation"),
+            chat_target=field("chat_target") or field("conversation"),
+            actor=dict(actor_row) if isinstance(actor_row, dict) else {},
+            platform_message_id=field("platform_message_id"),
+            room_mode=bool(legacy.get("room_mode", False)),
+            ambient=bool(legacy.get("ambient", False)),
+            steer_file=str(steer_path),
+        )
+
     def start(self, request: TurnRequest, sink):
         if request.input.get("attachments") or request.input.get("context"):
             raise VerbError(
@@ -124,7 +219,7 @@ class RelayLoopTurnProvider:
                 {"surface": "turn.submit.input", "wave": "A1b"},
             )
         try:
-            from agents_relay.turn import TurnParams, iter_loop_stream_live
+            from agents_relay.turn import TurnParams, iter_loop_stream, iter_loop_stream_live  # noqa: F401
         except Exception as exc:  # noqa: BLE001
             raise VerbError(
                 "missing_capability",
@@ -136,40 +231,179 @@ class RelayLoopTurnProvider:
         actor = str((request.caller or {}).get("id") or "abi")
         state_dir = self._state_dir(request.workspace_id, config)
         steer_path = state_dir / "interrupts" / f"abi-{request.operation_id}.steer.jsonl"
-        params = TurnParams(
-            channel="abi",
-            user=actor,
-            message=request.text,
-            session=request.session_id,
-            persona=request.persona_id,
-            workspace=request.workspace_id,
-            steer_file=str(steer_path),
-        )
+        legacy = self._legacy_input(request)
+        params = self._turn_params(request, actor, steer_path, legacy)
         cancel = threading.Event()
-        handle = _RelayTurnHandle(cancel, str(steer_path), actor)
+        surface = str(legacy.get("surface") or "")
+        if legacy:
+            control_actor = str(params.user or actor)
+            control_provider = str(params.channel or "web")
+        else:
+            control_actor = actor
+            control_provider = "abi"
+        if surface == "turn":
+            pid_box: dict[str, int] = {}
+            handle = _RelayBufferedTurnHandle(
+                cancel,
+                str(steer_path),
+                control_actor,
+                pid_box,
+                actor_provider=control_provider,
+            )
+
+            def drive_buffered() -> None:
+                self._drive_buffered(request, params, legacy, config, cancel, pid_box, sink)
+
+            thread = threading.Thread(target=drive_buffered, name=f"abi-turn-{request.turn_id}", daemon=True)
+            thread.start()
+            return handle
+
+        handle = _RelayTurnHandle(cancel, str(steer_path), control_actor, actor_provider=control_provider)
+        try:
+            timeout_sec = int(legacy.get("timeout_sec") or 900)
+        except (TypeError, ValueError):
+            timeout_sec = 900
 
         def drive() -> None:
-            self._drive(request, params, config, cancel, sink)
+            self._drive(request, params, config, cancel, sink, timeout_sec=timeout_sec)
 
         thread = threading.Thread(target=drive, name=f"abi-turn-{request.turn_id}", daemon=True)
         thread.start()
         return handle
 
-    def _drive(self, request: TurnRequest, params, config, cancel: threading.Event, sink) -> None:
+    def _drive_buffered(
+        self,
+        request: TurnRequest,
+        params,
+        legacy: dict[str, Any],
+        config,
+        cancel: threading.Event,
+        pid_box: dict[str, int],
+        sink,
+    ) -> None:
+        """Run the exact buffered unary loop path used by legacy ``/v1/turn``."""
+        try:
+            from agents_relay.loop_client import run_loop_turn
+
+            try:
+                timeout_sec = int(legacy.get("timeout_sec") or 0)
+            except (TypeError, ValueError):
+                timeout_sec = 0
+            extra_env = legacy.get("extra_env")
+            result = run_loop_turn(
+                channel=params.channel,
+                user=params.user,
+                message=params.message,
+                config=config,
+                session=params.session,
+                user_id=params.user_id,
+                new_session=params.new_session,
+                timeout_sec=timeout_sec,
+                attachments=list(params.attachments),
+                provider=params.provider,
+                model=params.model,
+                persona=params.persona,
+                project=params.project,
+                workspace=params.workspace,
+                workdir=params.workdir,
+                turn_mode=params.turn_mode,
+                reasoning=params.reasoning,
+                acp_mode=params.acp_mode,
+                thought_level=params.thought_level,
+                speed=params.speed,
+                interrupt_file=str(legacy.get("interrupt_file") or ""),
+                extra_env=dict(extra_env) if isinstance(extra_env, dict) else None,
+                conversation=params.conversation,
+                chat_target=params.chat_target,
+                actor=dict(params.actor or {}),
+                platform_message_id=params.platform_message_id,
+                room_mode=params.room_mode,
+                steer_file=params.steer_file,
+                on_pid=lambda pid: pid_box.__setitem__("pid", int(pid)),
+            )
+        except Exception as exc:  # noqa: BLE001 - the turn must still reach a terminal
+            log.exception("abi buffered turn driver failed (%s)", request.turn_id)
+            sink.fail("internal", f"turn driver failed: {type(exc).__name__}: {exc}")
+            return
+        finally:
+            _cleanup_turn_scratch(str(params.steer_file or ""))
+
+        if cancel.is_set():
+            sink.cancelled()
+            return
+        reactions = tuple(row for row in (result.reactions or ()) if isinstance(row, dict))
+        trailer = {
+            "session": str(result.session or ""),
+            "user_id": str(result.user_id or ""),
+            "alias": str(result.alias or ""),
+            "returncode": int(result.returncode or 0),
+        }
+        if reactions:
+            trailer["reactions"] = list(reactions)
+        if result.reply:
+            sink.token(result.reply)
+        if int(result.returncode or 0) == 0:
+            sink.complete({"text": result.reply, **trailer})
+            return
+        details = {
+            "returncode": int(result.returncode or 0),
+            "surface": "turn.execution",
+            "trailer": trailer,
+            "reply": result.reply,
+        }
+        sink.fail(
+            "provider_unavailable",
+            str(result.stderr or "") or f"turn subprocess exited {int(result.returncode or 0)}",
+            details,
+        )
+
+    def _drive(self, request: TurnRequest, params, config, cancel: threading.Event, sink, *, timeout_sec: int = 900) -> None:
         """Consume the loop engine and project events onto the kernel bus.
 
         Mirrors agents_relay.web._drive_run's consumption shape; the kernel
         sink owns snapshot mutation, sequencing, and terminal publication.
         """
-        from agents_relay.turn import iter_loop_stream_live
+        from agents_relay.turn import iter_loop_stream, iter_loop_stream_live
 
         reply_parts: list[str] = []
         error_text = ""
         saw_trailer = False
         trailer_session = ""
+        trailer_user_id = ""
+        trailer_alias = ""
+        trailer_data: dict[str, Any] = {}
         returncode = 0
+        legacy = self._legacy_input(request)
+        legacy_surface = str(legacy.get("surface") or "")
+        approval_run_id = request.operation_id
+        if legacy_surface == "chat.stream":
+            approval_run_id = str(legacy.get("run_id") or request.operation_id)
+        elif legacy_surface == "stream":
+            # iter_loop_stream (the legacy /v1/stream engine) never binds an
+            # approval run id; only the browser chat surface does.
+            approval_run_id = ""
         try:
-            for event in iter_loop_stream_live(params, config, cancel=cancel, run_id=request.operation_id):
+            if legacy_surface == "stream":
+                events = iter_loop_stream(
+                    params,
+                    config,
+                    timeout_sec=timeout_sec,
+                    cancel=cancel,
+                )
+            else:
+                events = iter_loop_stream_live(
+                    params,
+                    config,
+                    timeout_sec=timeout_sec,
+                    cancel=cancel,
+                    run_id=approval_run_id,
+                )
+            for event in events:
+                if cancel.is_set():
+                    close_events = getattr(events, "close", None)
+                    if callable(close_events):
+                        close_events()
+                    break
                 etype = event.type
                 if etype == "keepalive":
                     continue
@@ -180,10 +414,12 @@ class RelayLoopTurnProvider:
                 if etype == "trailer":
                     saw_trailer = True
                     trailer_session = str(event.session or "")
+                    trailer_user_id = str(event.user_id or "")
+                    trailer_alias = str(event.alias or "")
                     returncode = int(event.returncode or 0)
-                    data = getattr(event, "data", None) or {}
-                    if str(data.get("error") or ""):
-                        error_text = error_text or str(data.get("error"))
+                    trailer_data = dict(getattr(event, "data", None) or {})
+                    if str(trailer_data.get("error") or ""):
+                        error_text = error_text or str(trailer_data.get("error"))
                     continue
                 if etype == "error":
                     error_text = error_text or (event.text or "turn failed")
@@ -200,25 +436,34 @@ class RelayLoopTurnProvider:
         finally:
             # The harness steer/interrupt files are turn-scoped scratch state;
             # the legacy driver cleans them at run end as well.
-            steer_raw = str(params.steer_file or "")
-            if steer_raw:
-                steer_path = Path(steer_raw)
-                interrupt_path = steer_path.with_name(steer_path.name.replace(".steer.jsonl", ".interrupt"))
-                for path in (steer_path, interrupt_path):
-                    try:
-                        path.unlink(missing_ok=True)
-                    except OSError:
-                        pass
+            _cleanup_turn_scratch(str(params.steer_file or ""))
         if saw_trailer:
             text = "".join(reply_parts)
+            trailer = {
+                "session": trailer_session,
+                "user_id": trailer_user_id,
+                "alias": trailer_alias,
+                "returncode": returncode,
+            }
+            artifacts = trailer_data.get("artifacts")
+            if isinstance(artifacts, list):
+                trailer["artifacts"] = artifacts
+            reactions = trailer_data.get("reactions")
+            if isinstance(reactions, list):
+                trailer["reactions"] = reactions
+            if str(trailer_data.get("error") or ""):
+                trailer["error"] = str(trailer_data.get("error") or "")
             if error_text or returncode != 0:
+                details = {"returncode": returncode, "surface": "turn.execution", "trailer": trailer}
+                if text:
+                    details["reply"] = text
                 sink.fail(
                     "provider_unavailable",
                     error_text or f"turn subprocess exited {returncode}",
-                    {"returncode": returncode, "surface": "turn.execution"},
+                    details,
                 )
                 return
-            sink.complete({"text": text, "session": trailer_session, "returncode": returncode})
+            sink.complete({"text": text, **trailer})
             return
         if cancel.is_set():
             # iter_loop_stream_live kills the process tree and simply returns

@@ -289,7 +289,7 @@ class Kernel:
             self._require_keys(envelope["params"], [], set(), "system.describe")
             return self.system_describe_result()
         if verb == "turn.submit":
-            return self._turn_submit(envelope, caller)
+            return self._turn_submit(envelope, caller, transport=transport)
         if verb == "turn.steer":
             return self._turn_steer(envelope, caller)
         if verb == "turn.cancel":
@@ -452,7 +452,7 @@ class Kernel:
     # ------------------------------------------------------------------
     # turns
 
-    def _turn_submit(self, envelope: dict[str, Any], caller: dict[str, Any]) -> dict[str, Any]:
+    def _turn_submit(self, envelope: dict[str, Any], caller: dict[str, Any], *, transport: str = "inproc") -> dict[str, Any]:
         params = envelope["params"]
         self._require_keys(params, ["session_id", "input"], {"session_id", "host_id", "persona_id", "input", "hop_count", "lease"}, "turn.submit")
         session_id = params.get("session_id")
@@ -494,6 +494,7 @@ class Kernel:
             lease_conf=lease_conf if isinstance(lease_conf, dict) else None,
             caller=caller,
             envelope=envelope,
+            transport=transport,
         )
 
     def _turn_steer(self, envelope: dict[str, Any], caller: dict[str, Any]) -> dict[str, Any]:

@@ -1612,11 +1612,27 @@ def _dispatch(h: Any, method: str) -> bool:
 
 def handler_class(base: type) -> type:
     """Subclass ``base`` (relay TurnHandler) with klanker mgmt routes."""
+    from . import legacy_turns
 
     class KlankerMgmtHandler(base):  # type: ignore[misc]
         # /health surfaces this as `klanker_version` (agents-relay reads
         # it off the handler — flat, additive, no auth change).
         klanker_version = __version__
+
+        # Additive agents-relay execution seams.  They are inert in a bare
+        # relay; in klanker serve they bind the legacy wire to the kernel
+        # turn registry while preserving each endpoint's outer auth,
+        # forwarding, lease, and response behavior.  KLANKER_ABI_TURNS=0
+        # makes the execution hooks fall back to the legacy loop drivers.
+        web_turn_driver_factory = staticmethod(legacy_turns.chat_driver_factory)
+        web_turn_stop_hook = staticmethod(legacy_turns.web_turn_stop_hook)
+        web_turn_steer_hook = staticmethod(legacy_turns.web_turn_steer_hook)
+        legacy_stream_hook = staticmethod(legacy_turns.legacy_stream_hook)
+
+        def _run_turn(self, turn_kwargs: dict):
+            if getattr(self, "turn_hook", None) is not None or not legacy_turns.abi_turns_enabled():
+                return super()._run_turn(turn_kwargs)
+            return legacy_turns.run_unary_turn(self, turn_kwargs)
 
         def do_GET(self) -> None:
             if not _dispatch(self, "GET"):

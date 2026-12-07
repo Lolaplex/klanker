@@ -73,6 +73,7 @@ class TurnRequest:
     host_id: str = ""
     caller: dict[str, Any] = field(default_factory=dict)
     params: dict[str, Any] = field(default_factory=dict)
+    transport: str = ""
 
 
 class LocalTurnRouter:
@@ -215,6 +216,7 @@ class TurnManager:
         lease_conf: dict[str, Any] | None,
         caller: dict[str, Any],
         envelope: dict[str, Any],
+        transport: str = "inproc",
     ) -> dict[str, Any]:
         provider = self.provider
         if provider is None:
@@ -265,6 +267,7 @@ class TurnManager:
             "operation_id": operation_id,
             "workspace_id": workspace_id,
             "session_id": session_id,
+            "persona_id": persona_id,
             "host_id": target_host or self.own_host_id,
             "status": "running",
             "tokens": [],
@@ -288,6 +291,7 @@ class TurnManager:
             host_id=target_host,
             caller=deepcopy_json(caller),
             params=deepcopy_json(envelope.get("params") or {}),
+            transport=str(transport or "inproc"),
         )
         sink = _TurnSink(self, turn_id)
         try:
@@ -469,6 +473,24 @@ class TurnManager:
             if row is None:
                 return None
             return {key: deepcopy_json(value) for key, value in row.items() if key != "handle"}
+
+    def list(self, *, running_only: bool = False) -> list[dict[str, Any]]:
+        """Plain-data registry scan for in-process control-plane adapters.
+
+        This is intentionally not an abi/v1 wire verb: legacy compatibility
+        routes need sweep semantics (``/v1/chat/stop``) that are broader than
+        the kernel's single-turn cancel/steer verbs.  Handles and potentially
+        large token/steer payload buffers remain private execution state and
+        are never exposed here.
+        """
+        omitted = {"handle", "tokens", "steers"}
+        with self._lock:
+            rows = []
+            for row in self._turns.values():
+                if running_only and row.get("status") != "running":
+                    continue
+                rows.append({key: deepcopy_json(value) for key, value in row.items() if key not in omitted})
+            return rows
 
     def steer(self, *, turn_id: str, operation_id: str, text: str) -> dict[str, Any]:
         with self._lock:
