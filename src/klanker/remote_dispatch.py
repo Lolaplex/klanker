@@ -118,6 +118,28 @@ def _resolve_target(session_id: str, ws_id: str) -> str:
     return ""
 
 
+# -- public resolution seams (abi/v1 kernel routing) -------------------------
+#
+# The kernel's multi-host router consults the same binding/reachability truth
+# as the legacy wire dispatch below; these are the supported public accessors
+# for that truth.  Underscored internals stay private.
+
+
+def own_device_ids() -> set[str]:
+    """Device identities that mean 'this host' across paired-hub rows."""
+    return _own_device_ids()
+
+
+def resolve_session_host(session_id: str, ws_id: str) -> str:
+    """session:host binding for a session ("" when unbound or local)."""
+    return _resolve_target(session_id, ws_id)
+
+
+def session_host_state(session_id: str, ws_id: str) -> dict:
+    """Slow binding state for a session, including ``wip_unpushed``."""
+    return _session_state(session_id, ws_id)
+
+
 def _hop(handler) -> int:
     try:
         return max(0, int(handler.headers.get("X-Klanker-Hop") or 0))
@@ -447,6 +469,184 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
     finally:
         resp.close()
     return True
+
+
+# -- abi/v1 unary forwarding ---------------------------------------------------
+
+
+def _abi_envelope_result(payload: dict, host_id: str) -> dict:
+    """Project a remote abi/v1 response envelope into a result or VerbError."""
+    from .kernel.errors import ERROR_CODES, VerbError
+
+    if not isinstance(payload, dict) or payload.get("schema") != "abi/v1":
+        raise VerbError(
+            "provider_unavailable",
+            "forwarded abi call returned a malformed envelope",
+            {"host_id": host_id, "surface": "turn.submit.forward"},
+        )
+    if payload.get("ok"):
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            raise VerbError(
+                "provider_unavailable",
+                "forwarded abi call returned a non-object result",
+                {"host_id": host_id, "surface": "turn.submit.forward"},
+            )
+        return result
+    error = payload.get("error") if isinstance(payload.get("error"), dict) else {}
+    code = str(error.get("code") or "")
+    if code not in ERROR_CODES:
+        code = "provider_unavailable"
+    details = error.get("details") if isinstance(error.get("details"), dict) else None
+    raise VerbError(code, str(error.get("message") or "forwarded abi call failed"), details)
+
+
+def _forward_abi_channel(ch, host_id: str, envelope: dict, hop_count: int) -> dict:
+    """Hub side: unary abi/v1 POST through the live device channel."""
+    import base64
+
+    from .kernel.turns import HostUnreachable
+
+    req = {
+        "method": "POST",
+        "path": "/v1/abi/call",
+        "x_klanker_hop": hop_count,
+        "body_b64": base64.b64encode(json.dumps(envelope).encode()).decode("ascii"),
+        "content_type": "application/json",
+    }
+    frames = None
+    try:
+        frames = ch.rpc_call(host_id, "http", {"req": req}, timeout_sec=120.0)
+        first = next(frames, None)
+    except Exception as exc:  # noqa: BLE001
+        raise HostUnreachable(f"channel rpc to {host_id} failed: {exc}") from exc
+    finally:
+        close = getattr(frames, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001
+                pass
+    if first is None:
+        raise HostUnreachable(f"device {host_id} returned empty rpc")
+    if "error" in first:
+        error = str(first["error"])
+        if error in ("device offline", "device disconnected"):
+            raise HostUnreachable(error)
+        from .kernel.errors import VerbError
+
+        raise VerbError("provider_unavailable", f"forwarded abi call failed: {error}", {"host_id": host_id})
+    raw = b""
+    if "body_b64" in first:
+        raw = base64.b64decode(str(first["body_b64"]))
+    elif "body" in first:
+        raw = str(first["body"]).encode("utf-8")
+    try:
+        payload = json.loads(raw.decode("utf-8")) if raw else {}
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        from .kernel.errors import VerbError
+
+        raise VerbError("provider_unavailable", "forwarded abi call returned non-JSON", {"host_id": host_id}) from exc
+    return _abi_envelope_result(payload, host_id)
+
+
+def _forward_abi_spoke(row: dict, hub_id: str, host_id: str, envelope: dict, hop_count: int) -> dict | None:
+    """Spoke side: unary abi/v1 POST through the paired hub's remote proxy.
+
+    None means this hub row could not reach the target at all (the caller
+    tries remaining rows before declaring the host unreachable)."""
+    import re as _re
+
+    if not _re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", host_id):
+        return None
+    from agents_relay.channel_client import hub_token
+
+    from .kernel.errors import VerbError
+    from .kernel.turns import HostUnreachable
+
+    token = hub_token(hub_id)
+    if not token:
+        return None
+    is_hub_target = (
+        host_id == hub_id
+        or host_id == str(row.get("hub_id") or "").strip()
+        or host_id == str(row.get("host_id") or "").strip()
+    )
+    suffix = "/v1/abi/call" if is_hub_target else f"/v1/remote/{host_id if host_id.startswith('dev-') else 'dev-' + host_id}/v1/abi/call"
+    url = row["hub_url"].rstrip("/") + suffix
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(envelope).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}",
+            "X-Device-Id": str(row.get("device_id") or ""),
+            "X-Klanker-Hop": str(hop_count),
+            **outbound_headers(),
+        },
+        method="POST",
+    )
+    try:
+        resp = urllib.request.urlopen(req, timeout=120)
+        raw = resp.read()
+        resp.close()
+        status = 200
+    except urllib.error.HTTPError as exc:
+        raw = exc.read() or b""
+        status = exc.code
+        exc.close()
+        if status == 404 and b"unknown remote" in raw.lower():
+            return None  # the hub does not know this device — try other rows
+    except Exception as exc:  # noqa: BLE001
+        log.info("abi forward via %s failed: %s", hub_id, exc)
+        return None
+    try:
+        payload = json.loads(raw.decode("utf-8")) if raw else {}
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise VerbError("provider_unavailable", "forwarded abi call returned non-JSON", {"host_id": host_id}) from exc
+    return _abi_envelope_result(payload, host_id)
+
+
+def forward_abi_call(host_id: str, envelope: dict, hop_count: int) -> dict:
+    """Unary abi/v1 verb forwarding to a bound remote host.
+
+    Uses the same transports as the legacy wire dispatch — the live channel
+    hub RPC on the hub side, the paired hub's remote proxy on a spoke — but
+    for the unary abi/v1 envelope rather than raw legacy requests.  Raises
+    ``HostUnreachable`` when no transport path exists; raises ``VerbError``
+    for everything else, including faithful pass-through of the remote abi
+    error envelope.  Turn events stay on the executing host's bus per spec:
+    callers follow the executing host for streaming.
+    """
+    from .kernel.errors import VerbError
+    from .kernel.turns import HostUnreachable
+
+    host_id = str(host_id or "").strip()
+    if not host_id:
+        raise HostUnreachable("empty forward target")
+    try:
+        from agents_relay.channel import hub as _channel_hub
+
+        ch = _channel_hub()
+        if ch.is_connected(host_id):
+            return _forward_abi_channel(ch, host_id, envelope, hop_count)
+    except (HostUnreachable, VerbError):
+        raise
+    except Exception as exc:  # noqa: BLE001 - hub table absent on a spoke
+        log.debug("channel hub unavailable for abi forward: %s", exc)
+    rows = _hub_rows()
+    for hub_id, row in _ordered_hub_rows(rows, host_id):
+        try:
+            out = _forward_abi_spoke(row, hub_id, host_id, envelope, hop_count)
+        except (HostUnreachable, VerbError):
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.info("abi forward via %s failed: %s", hub_id, exc)
+            continue
+        if out is not None:
+            return out
+    raise HostUnreachable(f"no transport path to host {host_id}")
 
 
 # -- leases -----------------------------------------------------------------

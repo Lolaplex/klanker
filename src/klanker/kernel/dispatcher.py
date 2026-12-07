@@ -18,6 +18,7 @@ from .events import StreamHub, deepcopy_json
 from .jobs import JobRegistry
 from .state import StateStore
 from .triggers import TriggerIngress
+from .turns import TurnManager
 
 KERNEL_VERBS = [
     "system.health",
@@ -133,6 +134,7 @@ class Kernel:
             register_operation_cancel=self.register_cancel,
             unregister_operation_cancel=self.unregister_cancel,
         )
+        self.turns = TurnManager(self.hub, self.error_shape, self.host_id)
         self.closed = False
 
         if register_core_capabilities:
@@ -286,12 +288,12 @@ class Kernel:
         if verb == "system.describe":
             self._require_keys(envelope["params"], [], set(), "system.describe")
             return self.system_describe_result()
-        if verb in {"turn.submit", "turn.steer", "turn.cancel"}:
-            raise missing_capability(
-                "turn lifecycle is owned by wave A1b; the legacy remote_dispatch machinery is not being recast as a fake ABI turn engine",
-                wave="A1b",
-                surface=verb,
-            )
+        if verb == "turn.submit":
+            return self._turn_submit(envelope, caller)
+        if verb == "turn.steer":
+            return self._turn_steer(envelope, caller)
+        if verb == "turn.cancel":
+            return self._turn_cancel(envelope, caller)
         if verb == "stream.subscribe":
             raise VerbError("invalid_request", "stream.subscribe uses the streaming binding, not unary call")
         if verb == "jobs.catalog":
@@ -446,6 +448,91 @@ class Kernel:
             affordances=["sync"],
             invoker=lambda _params, _caller, _scope: self.system_describe_result(),
         )
+
+    # ------------------------------------------------------------------
+    # turns
+
+    def _turn_submit(self, envelope: dict[str, Any], caller: dict[str, Any]) -> dict[str, Any]:
+        params = envelope["params"]
+        self._require_keys(params, ["session_id", "input"], {"session_id", "host_id", "persona_id", "input", "hop_count", "lease"}, "turn.submit")
+        session_id = params.get("session_id")
+        if not isinstance(session_id, str) or not session_id:
+            raise VerbError("invalid_request", "turn.submit session_id must be a non-empty string")
+        input_obj = params.get("input")
+        if not isinstance(input_obj, dict) or not isinstance(input_obj.get("text"), str):
+            raise VerbError("invalid_request", "turn.submit input.text is required")
+        for key in ("host_id", "persona_id"):
+            if key in params and not isinstance(params[key], str):
+                raise VerbError("invalid_request", f"turn.submit {key} must be a string")
+        hop_count = params.get("hop_count", 0)
+        if not isinstance(hop_count, int) or isinstance(hop_count, bool) or hop_count < 0:
+            raise VerbError("invalid_request", "turn.submit hop_count must be a non-negative integer")
+        if hop_count > HOP_LIMIT:
+            raise VerbError(
+                "hop_limit",
+                f"turn forwarding hop limit exceeded ({hop_count} > {HOP_LIMIT})",
+                {"hop_count": hop_count, "limit": HOP_LIMIT},
+            )
+        lease_conf = params.get("lease")
+        if lease_conf is not None:
+            if not isinstance(lease_conf, dict) or set(lease_conf) - {"acquire", "ttl_sec"}:
+                raise VerbError("invalid_request", "turn.submit lease must be an object with acquire/ttl_sec")
+            if "acquire" in lease_conf and not isinstance(lease_conf["acquire"], bool):
+                raise VerbError("invalid_request", "turn.submit lease.acquire must be a boolean")
+            if "ttl_sec" in lease_conf and not self._valid_nonnegative_int(lease_conf.get("ttl_sec")):
+                raise VerbError("invalid_request", "turn.submit lease.ttl_sec must be a positive integer")
+        workspace_id = envelope["scope"]["workspace_id"]
+        self._workspace(workspace_id)
+        return self.turns.submit(
+            workspace_id=workspace_id,
+            session_id=session_id,
+            text=input_obj["text"],
+            input_obj=input_obj,
+            persona_id=str(params.get("persona_id") or ""),
+            host_id=str(params.get("host_id") or ""),
+            hop_count=hop_count,
+            lease_conf=lease_conf if isinstance(lease_conf, dict) else None,
+            caller=caller,
+            envelope=envelope,
+        )
+
+    def _turn_steer(self, envelope: dict[str, Any], caller: dict[str, Any]) -> dict[str, Any]:
+        params = envelope["params"]
+        self._require_keys(params, ["turn_id", "input"], {"turn_id", "operation_id", "input"}, "turn.steer")
+        if not isinstance(params.get("turn_id"), str) or not params["turn_id"]:
+            raise VerbError("invalid_request", "turn.steer turn_id must be a non-empty string")
+        input_obj = params.get("input")
+        if not isinstance(input_obj, dict) or not isinstance(input_obj.get("text"), str):
+            raise VerbError("invalid_request", "turn.steer input.text is required")
+        turn = self.turns.peek(params["turn_id"])
+        if turn is not None and turn.get("workspace_id") != envelope["scope"]["workspace_id"]:
+            raise VerbError("forbidden", "turn belongs to a different workspace", {"turn_id": params["turn_id"]})
+        return self.turns.steer(
+            turn_id=params["turn_id"],
+            operation_id=str(params.get("operation_id") or ""),
+            text=input_obj["text"],
+        )
+
+    def _turn_cancel(self, envelope: dict[str, Any], caller: dict[str, Any]) -> dict[str, Any]:
+        params = envelope["params"]
+        if not any(key in params for key in ("turn_id", "operation_id", "session_id")):
+            raise VerbError("invalid_request", "turn.cancel requires turn_id, operation_id, or session_id")
+        extra = sorted(set(params) - {"turn_id", "operation_id", "session_id"})
+        if extra:
+            raise VerbError("invalid_request", f"turn.cancel has unknown param(s): {', '.join(extra)}")
+        for key in ("turn_id", "operation_id", "session_id"):
+            if key in params and not isinstance(params[key], str):
+                raise VerbError("invalid_request", f"turn.cancel {key} must be a string")
+        turn = self.turns._find_turn(params)
+        if turn is None:
+            raise VerbError(
+                "not_found",
+                "turn not found",
+                {key: value for key, value in params.items() if key in {"turn_id", "operation_id", "session_id"}},
+            )
+        if turn.get("workspace_id") != envelope["scope"]["workspace_id"]:
+            raise VerbError("forbidden", "turn belongs to a different workspace", {"turn_id": turn["turn_id"]})
+        return self.turns.cancel(turn)
 
     # ------------------------------------------------------------------
     # jobs

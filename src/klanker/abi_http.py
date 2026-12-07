@@ -42,12 +42,22 @@ def _kernel_key(host) -> str:
 
 
 def kernel_for_host(host, *, relay_config=None, readiness_probe=None) -> Kernel:
-    """Return the per-host kernel singleton used by the in-process binding."""
+    """Return the per-host kernel singleton used by the in-process binding.
+
+    This is the production registration path: kernels serving the ``klanker
+    serve`` wire are wired with the harness/relay-backed turn provider and
+    the remote_dispatch multi-host router.  Bare ``Kernel`` construction
+    (tests, embeddings) deliberately stays provider-less and therefore
+    honestly ``missing_capability`` for turn verbs.
+    """
     key = _kernel_key(host)
     with _KERNELS_LOCK:
         kernel = _KERNELS.get(key)
         if kernel is None or kernel.closed:
             kernel = Kernel(host=host, relay_config=relay_config, readiness_probe=readiness_probe)
+            from .abi_wiring import wire_production_turns
+
+            wire_production_turns(kernel, relay_config=relay_config, host=host)
             _KERNELS[key] = kernel
         return kernel
 

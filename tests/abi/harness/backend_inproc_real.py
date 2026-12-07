@@ -57,7 +57,38 @@ class InprocRealBackend:
         self.closed = False
         self._seed_capabilities()
         self._seed_jobs()
+        self._seed_turns()
         self.approval_id = self._seed_approval()
+
+    def _seed_turns(self) -> None:
+        """Deterministic scripted execution through the real kernel pipeline.
+
+        Multi-host routing uses the PRODUCTION remote_dispatch primitives
+        (binding datoms, hub lease book, hop guard) — only the host-binding
+        fixture data itself is simulated, by writing real session:host datoms
+        into the test workspace store.  ``host-offline`` is genuinely
+        unreachable here because no channel/hub fabric connects it, so the
+        host_offline/host binding error shapes are exercised, never mocked.
+        """
+        from klanker.abi_wiring import RemoteDispatchRouter
+
+        from .scripted_turns import ScriptedTurnProvider
+
+        self.kernel.turns.register_provider(ScriptedTurnProvider())
+        self.kernel.turns.register_router(RemoteDispatchRouter(self.kernel.host_id))
+
+        from agents_store.db import connect
+
+        from klanker.session import bind_session
+
+        conn = None
+        try:
+            ws = self.host.workspace("ws-test")
+            conn = connect(ws.dir / "store.db", check_same_thread=False)
+            bind_session(conn, "s-offline", "host-offline")
+        finally:
+            if conn is not None:
+                conn.close()
 
     # --------------------------------------------------------------
     # legitimate test-extension registrations
@@ -169,9 +200,6 @@ class InprocRealBackend:
 
     def unimplemented_verbs(self) -> dict[str, str]:
         return {
-            "turn.submit": "wave A1b turn lifecycle is not yet implemented by the real kernel",
-            "turn.steer": "wave A1b turn lifecycle is not yet implemented by the real kernel",
-            "turn.cancel": "wave A1b turn lifecycle is not yet implemented by the real kernel",
             "plugin.install": "wave A2/P2 plugin lifecycle is not yet implemented by the real kernel",
             "plugin.list": "wave A2/P2 plugin lifecycle is not yet implemented by the real kernel",
             "plugin.get": "wave A2/P2 plugin lifecycle is not yet implemented by the real kernel",

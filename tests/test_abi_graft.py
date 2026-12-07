@@ -358,3 +358,198 @@ def test_sse_stream_opens_with_schema_shaped_baseline(abi_server):
         assert event["data"] == {"jobs": {}}
     finally:
         response.close()
+
+
+# ---------------------------------------------------------------------------
+# Wave A1b: turn lifecycle over the real HTTP+SSE binding
+
+
+class _GraftScriptedHandle:
+    def __init__(self, record):
+        self._record = record
+
+    def cancel(self):
+        self._record["cancel"].set()
+        return True
+
+    def steer(self, text):
+        self._record["steer"].set()
+        return True
+
+
+class _GraftScriptedProvider:
+    """Deterministic in-process turn provider registered through the kernel's
+    public extension point.  The production relay provider spawns the harness
+    loop subprocess and is smoke-tested separately; this fixture exercises the
+    kernel dispatcher, lease orchestration, event hub, and SSE binding with
+    deterministic output instead of a live model."""
+
+    def start(self, request, sink):
+        import threading as _t
+        import time as _time
+
+        record = {"cancel": _t.Event(), "steer": _t.Event()}
+        hold = request.text.startswith("HOLD")
+
+        def work():
+            try:
+                if not hold:
+                    _time.sleep(0.02)
+                    for token in ("reference-", "output"):
+                        if record["cancel"].is_set():
+                            break
+                        sink.token(token)
+                    if not record["cancel"].is_set():
+                        sink.complete({"text": "reference-output"})
+                        return
+                while not record["cancel"].wait(0.01):
+                    pass
+                sink.cancelled()
+            except Exception as exc:  # fixture worker must still settle
+                sink.fail("internal", f"fixture worker failed: {exc}")
+
+        _t.Thread(target=work, name="graft-fixture-turn", daemon=True).start()
+        return _GraftScriptedHandle(record)
+
+
+def _sse_collect(response, out, stop_kind="terminal", timeout_sec=10.0):
+    """Append SSE frames to ``out`` as they arrive until a stop-kind frame."""
+    import time as _time
+
+    deadline = _time.monotonic() + timeout_sec
+    data_lines = []
+    while _time.monotonic() < deadline:
+        line = response.readline()
+        if not line:
+            break
+        line = line.decode("utf-8").rstrip("\r\n")
+        if line.startswith("data:"):
+            data_lines.append(line.split(":", 1)[1].strip())
+        elif line == "" and data_lines:
+            payload = json.loads("\n".join(data_lines))
+            out.append(payload)
+            data_lines = []
+            if payload.get("event") == stop_kind:
+                return
+    return
+
+
+def _abi_call(abi_server, envelope):
+    return _json(abi_server, "POST", "/v1/abi/call", obj=envelope)
+
+
+def _wait_baseline(frames, timeout_sec=3.0):
+    import time as _time
+
+    deadline = _time.monotonic() + timeout_sec
+    while _time.monotonic() < deadline:
+        if frames:
+            return frames[0]
+        _time.sleep(0.02)
+    raise AssertionError("stream did not open with a baseline")
+
+
+def test_turn_submit_stream_terminal_over_real_http_sse(abi_server):
+    kernel = kernel_for_host(abi_server["host"])
+    kernel.turns.register_provider(_GraftScriptedProvider())
+
+    stream = _open(abi_server, "GET", "/v1/abi/stream?" + urllib.parse.urlencode({"topics": "turn"}))
+    frames: list = []
+    reader = threading.Thread(target=_sse_collect, args=(stream, frames), daemon=True)
+    reader.start()
+    try:
+        baseline = _wait_baseline(frames)
+        assert baseline["event"] == "baseline"
+        assert baseline["topic"] == "turn"
+        assert baseline["data"] == {"turns": {}}
+
+        envelope = _envelope(
+            "turn.submit",
+            {"session_id": "s-http", "input": {"text": "hello over http"}},
+        )
+        envelope["scope"]["session_id"] = "s-http"
+        status, submitted = _abi_call(abi_server, envelope)
+        assert status == 200
+        assert submitted["ok"] is True
+        result = submitted["result"]
+        # submit_result schema is closed: exactly these keys are allowed.
+        assert set(result) <= {"operation_id", "turn_id", "host_id", "stream_cursor"}
+        assert result["operation_id"] and result["turn_id"]
+        assert result["host_id"]
+        assert result["stream_cursor"]
+        assert submitted["operation_id"] == result["operation_id"]
+
+        reader.join(timeout=10)
+        assert frames[0]["event"] == "baseline"
+        tokens = [f for f in frames if f.get("event") == "delta" and (f.get("payload") or {}).get("kind") == "token"]
+        assert [f["payload"]["token"] for f in tokens] == ["reference-", "output"]
+        for frame in tokens:
+            assert frame["op"] == "append"
+            assert frame["payload"]["turn_id"] == result["turn_id"]
+            assert frame["payload"]["operation_id"] == result["operation_id"]
+        terminal = frames[-1]
+        assert terminal["event"] == "terminal"
+        assert terminal["kind"] == "turn_end"
+        assert terminal["settled"] is True
+        assert terminal["operation_id"] == result["operation_id"]
+        assert terminal["topic"] == "turn"
+        assert terminal["result"]["turn_id"] == result["turn_id"]
+        assert terminal["result"]["text"] == "reference-output"
+        # The terminal participates in per-topic sequencing right after the deltas.
+        assert terminal["seq"] == tokens[-1]["seq"] + 1
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            pass
+        reader.join(timeout=3)
+
+
+def test_turn_cancel_over_real_http_produces_terminal_cancelled(abi_server):
+    kernel = kernel_for_host(abi_server["host"])
+    kernel.turns.register_provider(_GraftScriptedProvider())
+
+    stream = _open(abi_server, "GET", "/v1/abi/stream?" + urllib.parse.urlencode({"topics": "turn"}))
+    frames: list = []
+    reader = threading.Thread(target=_sse_collect, args=(stream, frames), daemon=True)
+    reader.start()
+    try:
+        _wait_baseline(frames)
+
+        envelope = _envelope(
+            "turn.submit",
+            {"session_id": "s-http-cancel", "input": {"text": "HOLD until stopped"}},
+        )
+        status, submitted = _abi_call(abi_server, envelope)
+        assert status == 200
+        turn_id = submitted["result"]["turn_id"]
+        operation_id = submitted["result"]["operation_id"]
+
+        status, cancelled = _abi_call(
+            abi_server,
+            _envelope("turn.cancel", {"turn_id": turn_id}),
+        )
+        assert status == 200
+        assert cancelled["result"] == {"cancelled": True, "turn_id": turn_id, "operation_id": operation_id}
+
+        reader.join(timeout=10)
+        terminal = frames[-1]
+        assert terminal["event"] == "terminal"
+        assert terminal["kind"] == "turn_end"
+        assert terminal["error"]["code"] == "cancelled"
+        assert terminal["error"]["retryable"] is False
+        assert terminal["operation_id"] == operation_id
+
+        # Cancelling an unknown turn id is a semantic not_found, not a crash.
+        status, missing = _abi_call(
+            abi_server,
+            _envelope("turn.cancel", {"turn_id": "turn-nope"}),
+        )
+        assert status == 404
+        assert missing["error"]["code"] == "not_found"
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            pass
+        reader.join(timeout=3)
