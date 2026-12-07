@@ -1,0 +1,4 @@
+{"step":"comment","text":"declared trigger input is accepted workspace-locally with at-least-once delivery semantics"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"trigger.emit","scope":{"workspace_id":"ws-test"},"params":{"trigger":"fixture.alert","payload":{"severity":"info","text":"hello"},"dedupe_key":"fixture-1"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"accepted":true,"trigger":"fixture.alert","delivery_id":"delivery-1"}}}
+{"step":"expect_schema","schema":"trigger.schema.json#/$defs/emit_result","target":"last_result"}

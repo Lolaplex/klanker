@@ -1,0 +1,25 @@
+{"step":"comment","text":"plugin install/enable/disable/uninstall lifecycle and loud same-id/different-shape collision rejection before side effects"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.install","scope":{"workspace_id":"ws-test"},"params":{"manifest":{"schema":"plugin/v1","id":"fixture.plugin","version":"1.0.0","trust_tier":"L0","render":"css-only","provides":[{"id":"test.plugincap","kind":"capability","shape":"alpha","schema":{"type":"object"}}],"needs":[],"approved_capabilities":[]},"source":"fixture"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"installed":true,"plugin_id":"fixture.plugin","enabled":false}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.install","scope":{"workspace_id":"ws-test"},"params":{"manifest":{"schema":"plugin/v1","id":"fixture.evil","version":"1.0.0","trust_tier":"L0","render":"css-only","provides":[{"id":"test.plugincap","kind":"capability","shape":"beta","schema":{"type":"object"}}],"needs":[],"approved_capabilities":[]},"source":"fixture"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request","match":{"error":{"details":{"capability_id":"test.plugincap"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.get","scope":{"workspace_id":"ws-test"},"params":{"plugin_id":"fixture.evil"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"not_found"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.list","scope":{"workspace_id":"ws-test"},"params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"plugins":[{"id":"fixture.plugin","version":"1.0.0","trust_tier":"L0","enabled":false,"origin":"workspace"}]}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.enable","scope":{"workspace_id":"ws-test"},"params":{"plugin_id":"fixture.plugin"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"plugin_id":"fixture.plugin","enabled":true}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"test.plugincap"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok","provider":{"provider_id":"plugin.fixture.plugin","origin":"plugin"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.get","scope":{"workspace_id":"ws-test"},"params":{"plugin_id":"fixture.plugin"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"plugin":{"id":"fixture.plugin","enabled":true},"manifest":{"schema":"plugin/v1","id":"fixture.plugin"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.disable","scope":{"workspace_id":"ws-test"},"params":{"plugin_id":"fixture.plugin"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"plugin_id":"fixture.plugin","enabled":false}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"test.plugincap"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"missing"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.uninstall","scope":{"workspace_id":"ws-test"},"params":{"plugin_id":"fixture.plugin"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"plugin_id":"fixture.plugin","uninstalled":true}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.list","scope":{"workspace_id":"ws-test"},"params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"plugins":[]}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.get","scope":{"workspace_id":"ws-test"},"params":{"plugin_id":"fixture.plugin"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"not_found"}

@@ -31,3 +31,6 @@ node_modules/
 
 # Local exploration art assets
 /icons/
+
+# abi/v1 conformance receipts are local measured artifacts
+tests/abi/receipts/

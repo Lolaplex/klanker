@@ -1,0 +1,11 @@
+{"step":"comment","text":"explicit cancellation emits terminal turn_end with the cancelled error code; unknown cancellation is not_found. The subscription is opened before submission for timing determinism."}
+{"step":"subscribe","as":"sub1","topics":["turn"],"cursor":null}
+{"step":"expect_event","as":"sub1","event":"baseline","match":{"topic":"turn","seq":0},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.submit","scope":{"workspace_id":"ws-test","session_id":"s-cancel"},"params":{"session_id":"s-cancel","input":{"text":"HOLD until cancelled"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"operation_id":"op-turn-1","turn_id":"turn-1"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.cancel","scope":{"workspace_id":"ws-test","session_id":"s-cancel"},"params":{"turn_id":"turn-1"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"cancelled":true,"turn_id":"turn-1","operation_id":"op-turn-1"}}}
+{"step":"expect_event","as":"sub1","event":"terminal","match":{"kind":"turn_end","settled":true,"operation_id":"op-turn-1","topic":"turn","generation":1,"seq":1,"cursor":"1:1","error":{"code":"cancelled","retryable":false}},"timeout_ms":3000}
+{"step":"close","as":"sub1"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.cancel","scope":{"workspace_id":"ws-test","session_id":"s-cancel"},"params":{"turn_id":"turn-unknown"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"not_found"}

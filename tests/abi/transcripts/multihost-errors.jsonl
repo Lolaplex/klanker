@@ -1,0 +1,11 @@
+{"step":"comment","text":"multi-host failures use exact spec error shapes: host_offline, lease_conflict, hop_limit"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.submit","scope":{"workspace_id":"ws-test","session_id":"s-offline"},"params":{"session_id":"s-offline","input":{"text":"offline hello"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"host_offline","match":{"error":{"retryable":true,"details":{"host_id":"host-offline","session_id":"s-offline"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.submit","scope":{"workspace_id":"ws-test","session_id":"s-lease"},"params":{"session_id":"s-lease","input":{"text":"HOLD lease"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"operation_id":"op-turn-1","turn_id":"turn-1"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.submit","scope":{"workspace_id":"ws-test","session_id":"s-lease"},"params":{"session_id":"s-lease","input":{"text":"concurrent"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"lease_conflict","match":{"error":{"retryable":true,"details":{"workspace_id":"ws-test","session_id":"s-lease","holder_operation_id":"op-turn-1"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.submit","scope":{"workspace_id":"ws-test","session_id":"s-hop"},"params":{"session_id":"s-hop","input":{"text":"too many hops"},"hop_count":9},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"hop_limit","match":{"error":{"retryable":false,"details":{"hop_count":9,"limit":8}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.cancel","scope":{"workspace_id":"ws-test","session_id":"s-lease"},"params":{"turn_id":"turn-1"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"cancelled":true,"turn_id":"turn-1"}}}

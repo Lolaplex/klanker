@@ -1,0 +1,17 @@
+{"step":"comment","text":"expected_rev optimistic concurrency: mismatch conflicts, correct revision writes and increments"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"ui.theme","value":{"mode":"dark"},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"ui.theme","rev":1}}}
+{"step":"expect_schema","schema":"state.schema.json#/$defs/write_result","target":"last_result"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.get","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"ui.theme"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"ui.theme","rev":1,"value":{"mode":"dark"}}}}
+{"step":"expect_schema","schema":"state.schema.json#/$defs/get_result","target":"last_result"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"ui.theme","value":{"mode":"stale"},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"conflict","match":{"error":{"details":{"expected_rev":0,"actual_rev":1}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"ui.theme","value":{"mode":"blue","panel":true},"expected_rev":1},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"ui.theme","rev":2}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.patch","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"ui.theme","patch":[{"op":"replace","path":"/mode","value":"light"}],"expected_rev":2},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"ui.theme","rev":3}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.get","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"ui.theme"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"ui.theme","rev":3,"value":{"mode":"light","panel":true}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"synced-store","key":"map:item-1","value":{"x":4,"y":5},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"map:item-1","rev":1}}}

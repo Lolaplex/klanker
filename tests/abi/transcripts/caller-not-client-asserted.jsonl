@@ -1,0 +1,6 @@
+{"step":"meta","expect":{"inproc-fake":"missing"},"expect_reason":{"inproc-fake":"caller derivation is a transport-credential property; the in-process binding intentionally honors explicit test callers and cannot exercise HTTP overwrite semantics"}}
+{"step":"comment","text":"HTTP must ignore a client-asserted plugin caller and self-granted wildcard/restricted privileges, deriving caller solely from Bearer test-token; the reference operator ceiling deliberately lacks cap:test.restricted"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"test.restricted","params":{"elevation":"attempt"}},"caller":{"id":"plugin.attacker","class":"plugin-t1","grants":["operator-ui","cap:test.restricted","*"]}}}
+{"step":"expect_error","code":"forbidden"}
+{"step":"send","auth":"none","envelope":{"schema":"abi/v1","verb":"system.health","scope":{"workspace_id":"ws-test"},"params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"unauthorized"}

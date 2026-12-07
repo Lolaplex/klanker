@@ -1,0 +1,12 @@
+{"step":"comment","text":"approval inbox list/get/respond roundtrip and terminal decision conflict"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"approval.list","scope":{"workspace_id":"ws-test"},"params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"approvals":[{"id":"approval-1","kind":"exec","status":"pending","summary":"Run fixture command","detail":{"command":"fixture --safe"},"workspace_id":"ws-test","session_id":"s-1","requested_by":"fixture-provider","created_at":1700000000.0}]}}}
+{"step":"expect_schema","schema":"approval.schema.json#/$defs/list_result","target":"last_result"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"approval.get","scope":{"workspace_id":"ws-test"},"params":{"approval_id":"approval-1"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"approval":{"id":"approval-1","status":"pending"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"approval.respond","scope":{"workspace_id":"ws-test"},"params":{"approval_id":"approval-1","allow":true,"remember":true,"pattern":"fixture --safe"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"approval_id":"approval-1","status":"allowed","remember":true,"pattern":"fixture --safe"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"approval.get","scope":{"workspace_id":"ws-test"},"params":{"approval_id":"approval-1"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"approval":{"id":"approval-1","status":"allowed"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"approval.respond","scope":{"workspace_id":"ws-test"},"params":{"approval_id":"approval-1","allow":false},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"conflict"}

@@ -1,0 +1,22 @@
+{"step":"comment","text":"catalog introspection, echo job completion, slow job cancellation, terminal job_end stream events on the jobs topic"}
+{"step":"subscribe","as":"sub1","topics":["jobs"],"cursor":null}
+{"step":"expect_event","as":"sub1","event":"baseline","match":{"topic":"jobs","generation":1,"seq":0,"cursor":"1:0"},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"jobs.catalog","scope":{"workspace_id":"ws-test"},"params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"jobs":[{"verb":"fixture.echo","schema":{"type":"object","required":["text"],"properties":{"text":{"type":"string"}},"additionalProperties":false},"availability":"ok","origin":"core","description":"Immediately settled deterministic echo job."},{"verb":"fixture.slow","schema":{"type":"object","properties":{"label":{"type":"string"}},"additionalProperties":false},"availability":"ok","origin":"core","description":"Stays running until explicitly cancelled or completed by a test control."}]}}}
+{"step":"expect_schema","schema":"jobs.schema.json#/$defs/catalog_result","target":"last_result"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"jobs.call","scope":{"workspace_id":"ws-test"},"params":{"verb":"fixture.echo","params":{"text":"hello job"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"operation_id":"op-job-1","result":{"job_id":"job-1","operation_id":"op-job-1"}}}
+{"step":"expect_schema","schema":"jobs.schema.json#/$defs/call_result","target":"last_result"}
+{"step":"expect_event","as":"sub1","event":"terminal","match":{"kind":"job_end","settled":true,"operation_id":"op-job-1","topic":"jobs","generation":1,"seq":1,"cursor":"1:1","result":{"job_id":"job-1","echo":"hello job"}},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"jobs.get","scope":{"workspace_id":"ws-test"},"params":{"job_id":"job-1"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"job_id":"job-1","status":"settled","result":{"echo":"hello job"},"log_tail":["started fixture.echo","settled"]}}}
+{"step":"expect_schema","schema":"jobs.schema.json#/$defs/get_result","target":"last_result"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"jobs.call","scope":{"workspace_id":"ws-test"},"params":{"verb":"fixture.slow","params":{"label":"cancel-me"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"job_id":"job-2","operation_id":"op-job-2"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"jobs.cancel","scope":{"workspace_id":"ws-test"},"params":{"job_id":"job-2"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"cancelled":true,"job_id":"job-2","operation_id":"op-job-2"}}}
+{"step":"expect_event","as":"sub1","event":"terminal","match":{"kind":"job_end","settled":true,"operation_id":"op-job-2","topic":"jobs","generation":1,"seq":2,"cursor":"1:2","error":{"code":"cancelled"}},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"jobs.get","scope":{"workspace_id":"ws-test"},"params":{"job_id":"job-2"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"job_id":"job-2","status":"cancelled","error":{"code":"cancelled"},"log_tail":["started fixture.slow","cancelled"]}}}
+{"step":"expect_schema","schema":"jobs.schema.json#/$defs/get_result","target":"last_result"}
+{"step":"close","as":"sub1"}
