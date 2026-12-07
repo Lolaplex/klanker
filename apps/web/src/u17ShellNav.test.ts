@@ -106,6 +106,32 @@ describe("unified 44px shell header", () => {
     }
   });
 
+  it("hides the literal default workspace name and keeps the persona", async () => {
+    const r = await renderInDom(
+      React.createElement(Header, {
+        activeInstance: inst,
+        selWs: "default",
+        workspaceLabel: "default",
+        selPersona: "default",
+        personaLabel: "Nova",
+        chatTitle: "a thread",
+        onOpenSettings: () => {},
+        onOpenWorkspace: () => {},
+        onOpenNav: () => {},
+        onOpenPalette: () => {},
+        onToggleWorkbench: () => {},
+      })
+    );
+    try {
+      const text = document.body.textContent || "";
+      assert.ok(!text.toLowerCase().includes("default"), "header still prints the implicit workspace name");
+      assert.ok(text.includes("Nova"), "persona crumb missing");
+      assert.ok(text.includes("a thread"), "chat crumb missing");
+    } finally {
+      r.unmount();
+    }
+  });
+
   it("ChatConsole no longer renders the duplicate top toolbar", () => {
     const src = readFileSync("src/components/ChatConsole.tsx", "utf-8");
     assert.ok(!src.includes("Console Top Toolbar"), "duplicate chat toolbar remains");

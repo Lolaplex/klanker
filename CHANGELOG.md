@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Legacy provider migration (klanker#233): `klanker serve` now rewrites `openrouter.local` references to `openrouter` across workspace configs, personas, relay sessions, and favorites, deduplicating favorite collisions while respecting an explicit `<host>/providers/openrouter.local.json` manifest.
 
 ### Changed
+- Sessions-first sidebar (klanker#174, #173, #140, #143): threads of the implicit workspace sit at the top, sorted by recency and loaded on startup. The implicit workspace has no row and no heading. Named workspaces are a lower section. The header and the workbench rail no longer show the literal name `default`. A new thread uses the implicit workspace unless a named workspace is open. The relay still receives that workspace id.
 - Fresh-install environment documentation (klanker#232): `.env.example`, `compose.example.yaml`, README, and the runbook now separate zero-env local startup, Docker/VPS settings, optional integrations, and legacy CLI overrides; the bundled web UI and relay token behavior are documented against the actual serve contract.
 
 ### Fixed

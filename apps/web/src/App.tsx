@@ -51,6 +51,7 @@ import {
   runHostSwitch,
 } from "./hostPicker";
 import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
+import { threadWorkspaceId, visibleWorkspaceLabel } from "./wsTree";
 import { filterVisibleProviders, localProviderEnvActive, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
 import { Kicker, runResumableTurn } from "./turnStream";
@@ -1728,7 +1729,7 @@ export function App() {
         setWorkbenchOpen((v) => !v);
       } else if (key === "n") {
         e.preventDefault();
-        if (selWsRef.current) newChat(selWsRef.current, selPersonaRef.current || "default");
+        newChat(threadWorkspaceId(selWsRef.current), selPersonaRef.current || "default");
       } else if (key === ".") {
         if (isLoadingTurn) {
           e.preventDefault();
@@ -1746,7 +1747,7 @@ export function App() {
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const rows: PaletteItem[] = [
-      { id: "new-chat", section: "chat", label: "New chat", shortcut: "⌘N", keywords: "create session", run: () => selWs && newChat(selWs, selPersona || "default") },
+      { id: "new-chat", section: "chat", label: "New thread", shortcut: "⌘N", keywords: "create session new chat", run: () => newChat(threadWorkspaceId(selWs), selPersona || "default") },
       { id: "fork-chat", section: "chat", label: "Fork current chat", keywords: "branch session copy", disabled: !openChat?.session, run: () => openChat?.session && forkChat(selWs, selPersona || "default", { chatId: openChat.id, session: openChat.session, label: headerChatTitle || openChat.session, pending: false }) },
       { id: "export-md", section: "chat", label: "Export chat as Markdown", keywords: "download transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md") },
       { id: "export-json", section: "chat", label: "Export chat as JSON", keywords: "download transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json") },
@@ -2078,6 +2079,8 @@ export function App() {
         }
       : null;
 
+  const shownWorkspaceLabel = visibleWorkspaceLabel(selWs, tree.workspaces.find((w) => w.id === selWs)?.label);
+
   return (
     <ActivityProvider value={activityEnv}>
     {startOpen && (
@@ -2209,7 +2212,7 @@ export function App() {
         <Header
           activeInstance={activeInstance}
           selWs={selWs}
-          workspaceLabel={tree.workspaces.find((w) => w.id === selWs)?.label || undefined}
+          workspaceLabel={shownWorkspaceLabel || undefined}
           selPersona={selPersona}
           personaLabel={personaLabel || undefined}
           chatTitle={headerChatTitle}
@@ -2396,7 +2399,7 @@ export function App() {
                     emptyState={
                       <OnboardingEmpty
                         loading={tree.workspacesLoading}
-                        workspace={tree.workspaces.find((w) => w.id === selWs)?.label || selWs}
+                        workspace={shownWorkspaceLabel}
                         persona={personaLabel || selPersona}
                         hasWorkspace={Boolean(selWs)}
                         hasPersona={Boolean(selPersona)}
@@ -2419,6 +2422,7 @@ export function App() {
                     <WorkbenchRail
                       instance={activeInstance}
                       workspace={selWs || "default"}
+                      workspaceLabel={tree.workspaces.find((w) => w.id === selWs)?.label}
                       session={openChat?.session || ""}
                       sessionTitle={headerChatTitle}
                       notify={pushToast}
@@ -2500,7 +2504,7 @@ export function App() {
           settings={settings}
           instance={activeInstance}
           workspace={selWs}
-          workspaceLabel={tree.workspaces.find((w) => w.id === selWs)?.label || undefined}
+          workspaceLabel={shownWorkspaceLabel || undefined}
           persona={selPersona}
           onWorkspaceRestored={() => tree.refreshWorkspaces()}
           onPersonaRestored={(ws) => tree.refreshPersonas(ws, { force: true })}

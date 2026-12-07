@@ -12,7 +12,17 @@ import {
   type ChatBucket,
   type TurnBusy,
 } from "./chatBuckets.ts";
-import { dedupeWorkspaces, sessionHostPill, wsSyncBadge } from "./wsTree.ts";
+import {
+  dedupeWorkspaces,
+  eagerWorkspaceIds,
+  implicitWorkspace,
+  namedWorkspaces,
+  preferredWorkspaceId,
+  sessionHostPill,
+  threadWorkspaceId,
+  visibleWorkspaceLabel,
+  wsSyncBadge,
+} from "./wsTree.ts";
 import type { WorkspaceHosts, WorkspaceRow } from "./types/klanker.ts";
 
 // Map-backed Storage stub — migrateLegacyStorage iterates key(i)/length.
@@ -301,5 +311,35 @@ describe("migrateLegacyStorage", () => {
     migrateLegacyStorage(s);
     assert.ok(s.getItem(chatsKey("default default")));
     assert.equal(s.getItem("klanker.chats.inst1 default default"), null);
+  });
+});
+
+describe("implicit workspace split", () => {
+  const rows = [
+    { id: "default", label: "default" },
+    { id: "alpha", label: "Alpha" },
+  ];
+
+  it("keeps the implicit id and separates named workspaces", () => {
+    assert.equal(implicitWorkspace(rows)?.id, "default");
+    assert.deepEqual(namedWorkspaces(rows).map((row) => row.id), ["alpha"]);
+    assert.deepEqual(eagerWorkspaceIds(rows), ["default"]);
+    assert.deepEqual(eagerWorkspaceIds([{ id: "alpha" }]), []);
+    assert.equal(preferredWorkspaceId(rows), "default");
+    assert.equal(preferredWorkspaceId([{ id: "alpha" }, { id: "beta" }]), "alpha");
+  });
+
+  it("sends a new thread to the implicit workspace unless a named one is open", () => {
+    assert.equal(threadWorkspaceId(""), "default");
+    assert.equal(threadWorkspaceId("default"), "default");
+    assert.equal(threadWorkspaceId("alpha"), "alpha");
+  });
+
+  it("hides the literal default name and keeps a custom label", () => {
+    assert.equal(visibleWorkspaceLabel("default", "default"), "");
+    assert.equal(visibleWorkspaceLabel("default", ""), "");
+    assert.equal(visibleWorkspaceLabel("default", "Home"), "Home");
+    assert.equal(visibleWorkspaceLabel("alpha", "Alpha"), "Alpha");
+    assert.equal(visibleWorkspaceLabel("alpha", ""), "alpha");
   });
 });
