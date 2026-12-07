@@ -41,8 +41,23 @@ git -C "$SRC" fetch origin "$REF"
 git -C "$SRC" reset --hard "origin/$REF"
 git -C "$SRC" clean -fd -e 'Dockerfile.nas' -e 'compose.nas.*'
 
-BUST="$(date +%Y%m%d%H%M%S)"
-BUILD_ARGS="--build-arg SUITE_REF=$REF --build-arg CACHE_BUST=$BUST"
+# Key the suite pip layer to what the refs actually resolve to, not to a
+# timestamp: when no suite repo moved, the 12-repo clone+wheel layer hits
+# BuildKit cache (~3.5 min saved on a typical deploy); any moved ref changes
+# the key and busts exactly like before.
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+    export GIT_CONFIG_COUNT=1
+    export GIT_CONFIG_KEY_0=credential.helper
+    export GIT_CONFIG_VALUE_0='!f() { echo username=x-access-token; echo "password=${GITHUB_TOKEN}"; }; f'
+fi
+SUITE_REQS="$(SUITE_REF="$REF" python "$SRC/scripts/dev-suite.py" --emit)"
+BUST="$(printf '%s\n' "$SUITE_REQS" \
+    | sed -nE 's|.*github\.com/([^ ]+)\.git@([^ ]+).*|\1 \2|p' \
+    | while read -r repo ref; do
+        git ls-remote "https://github.com/${repo}.git" "$ref" 2>/dev/null | cut -f1 || echo "?$ref"
+      done | sha256sum | cut -c1-16)"
+echo "self-deploy: suite key $BUST"
+BUILD_ARGS="--build-arg SUITE_REF=$REF --build-arg CACHE_BUST=$BUST --build-arg BUILDKIT_INLINE_CACHE=1 --cache-from $REGISTRY/$IMAGE:latest"
 SECRET_ARGS=""
 if [ -n "${GITHUB_TOKEN:-}" ]; then
     SECRET_ARGS="--secret id=github_token,env=GITHUB_TOKEN"

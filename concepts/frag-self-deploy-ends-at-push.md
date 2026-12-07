@@ -62,6 +62,17 @@ secret value hidden, the workflow body itself is infrastructure
 fingerprinting. Deployment wiring lives with the deployment — host cron,
 host scripts, private ops repos — never in product CI.
 
+**Cache keys carry truth or the build is slow forever.** Measured
+2026-12-07 on sigmanas: a floating `python:3.12-slim` republish silently
+invalidated every downstream layer (~316 s of apt), and the timestamp
+`CACHE_BUST` rebuilt all 12 suite wheels (~204 s) even when no repo
+moved. Two rules followed: base images are digest-pinned in the
+Dockerfile (bumped deliberately, never silently), and the suite-layer
+bust key is a hash of `git ls-remote` resolutions — the key changes
+exactly when the code does. Deployment payload that is not product
+contract (devin-cli, buildx) lives on host mounts, so the overlay adds
+one symlink instead of ~330 MB of image plus a 333 MB build context.
+
 Open: whether the drift watch should be a harness schedule (`klanker
 cron` manifest per host) or a routine — a bare scheduled verb fits the
 manifest shape already used for briefings.

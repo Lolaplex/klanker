@@ -2,10 +2,15 @@
 # docker CLI is a static Go binary — copied, never apt-installed. No gnupg,
 # no docker apt repo in the runtime image. ARG must precede the first FROM
 # to be usable in any FROM line.
-ARG DOCKER_CLI_IMAGE=docker:28-cli
+ARG DOCKER_CLI_IMAGE=docker:28-cli@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d
+
+# Base images are digest-pinned: a floating tag (python:3.12-slim) republishes
+# under the same name and silently invalidates every downstream cache layer —
+# measured 2026-12-07 on sigmanas, a base move cost a full ~6 min rebuild of
+# unchanged inputs. Bump digests deliberately, in one commit.
 
 # --- stage 1: dashboard build (node is discarded, runtime is python-only) ---
-FROM node:22-alpine AS web
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS web
 RUN corepack enable
 WORKDIR /web
 COPY apps/web/package.json apps/web/pnpm-lock.yaml apps/web/pnpm-workspace.yaml ./
@@ -15,7 +20,7 @@ ENV NODE_OPTIONS=--max-old-space-size=1536
 RUN pnpm build
 
 # --- stage 2: suite builder — git+curl+pip weight never reaches the runtime ---
-FROM python:3.12-slim AS builder
+FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 RUN python -m venv /opt/venv
@@ -90,7 +95,7 @@ RUN rm -rf /opt/venv/lib/python3.12/site-packages/pip \
 FROM ${DOCKER_CLI_IMAGE} AS dockercli
 
 # --- stage 3: runtime ---
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
 # Runtime needs: git (session worktrees, drift checks) and ca-certificates.
 # Debian git hard-depends on perl (~57 MB) for subcommands klanker never
