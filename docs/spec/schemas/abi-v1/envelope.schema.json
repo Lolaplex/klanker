@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/envelope.schema.json",
+  "title": "abi/v1 envelope, scope, caller, and shared error",
+  "type": "object",
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message", "retryable"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "unauthorized",
+            "forbidden",
+            "not_found",
+            "invalid_request",
+            "conflict",
+            "missing_capability",
+            "ambiguous_capability",
+            "provider_unavailable",
+            "host_offline",
+            "wip_unpushed",
+            "lease_conflict",
+            "hop_limit",
+            "cancelled",
+            "timeout",
+            "internal"
+          ]
+        },
+        "message": {"type": "string"},
+        "details": {"type": "object"},
+        "retryable": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "scope": {
+      "type": "object",
+      "required": ["workspace_id"],
+      "properties": {
+        "workspace_id": {"type": "string", "minLength": 1},
+        "session_id": {"type": "string"},
+        "host_id": {"type": "string"},
+        "device_id": {"type": "string"},
+        "persona_id": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "caller": {
+      "type": "object",
+      "required": ["id", "class", "grants"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "class": {
+          "type": "string",
+          "enum": ["operator-ui", "cli", "mcp-agent", "remote-device", "plugin-t1", "plugin-t2"]
+        },
+        "grants": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Attenuated capability/verb grants; for plugins scoped to (plugin_id, workspace_id, approved_capabilities) server-side."
+        }
+      },
+      "additionalProperties": false
+    },
+    "request": {
+      "type": "object",
+      "required": ["schema", "verb", "scope", "params"],
+      "properties": {
+        "schema": {"const": "abi/v1"},
+        "verb": {"type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_.]*$"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "params": {"type": "object"},
+        "idempotency_key": {"type": "string"},
+        "caller": {"$ref": "#/$defs/caller"}
+      },
+      "additionalProperties": false
+    },
+    "response": {
+      "type": "object",
+      "required": ["schema", "ok", "trace_id"],
+      "properties": {
+        "schema": {"const": "abi/v1"},
+        "ok": {"type": "boolean"},
+        "result": {},
+        "operation_id": {"type": "string"},
+        "trace_id": {"type": "string"},
+        "error": {"$ref": "#/$defs/error"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "description": "Shared envelope definitions. Every verb invocation uses the request envelope; every unary or streaming terminal answer uses the response envelope. Long-running verbs return operation_id; unary reads return result directly."
+}

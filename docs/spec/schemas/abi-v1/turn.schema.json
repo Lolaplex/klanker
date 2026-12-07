@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/turn.schema.json",
+  "title": "abi/v1 turn.submit, turn.steer, turn.cancel",
+  "type": "object",
+  "$defs": {
+    "submit_params": {
+      "type": "object",
+      "required": ["session_id", "input"],
+      "properties": {
+        "session_id": {"type": "string"},
+        "host_id": {"type": "string", "description": "Explicit execution host override; default resolution follows the session:host binding."},
+        "persona_id": {"type": "string"},
+        "input": {
+          "type": "object",
+          "required": ["text"],
+          "properties": {
+            "text": {"type": "string"},
+            "context": {"type": "array", "items": {"type": "object"}, "description": "Explicit input context (e.g. quick-ask selection provenance); never ambient."},
+            "attachments": {"type": "array", "items": {"type": "object"}}
+          }
+        },
+        "hop_count": {"type": "integer", "minimum": 0, "default": 0, "description": "Multi-host forwarding hop counter (X-Klanker-Hop wire equivalent); hop_limit error when the guard trips."},
+        "lease": {
+          "type": "object",
+          "properties": {
+            "acquire": {"type": "boolean", "default": true},
+            "ttl_sec": {"type": "integer", "minimum": 1}
+          },
+          "description": "Run-lock lease for the (workspace, session) pair; lease_conflict when held."
+        }
+      },
+      "additionalProperties": false
+    },
+    "submit_result": {
+      "type": "object",
+      "required": ["operation_id", "turn_id"],
+      "properties": {
+        "operation_id": {"type": "string"},
+        "turn_id": {"type": "string"},
+        "host_id": {"type": "string", "description": "Host the turn was bound to after session:host resolution."},
+        "stream_cursor": {"type": "string", "description": "Cursor for immediate stream.subscribe attach."}
+      },
+      "additionalProperties": false
+    },
+    "steer_params": {
+      "type": "object",
+      "required": ["turn_id", "input"],
+      "properties": {
+        "turn_id": {"type": "string"},
+        "operation_id": {"type": "string"},
+        "input": {
+          "type": "object",
+          "required": ["text"],
+          "properties": {"text": {"type": "string"}}
+        }
+      },
+      "additionalProperties": false,
+      "description": "Mid-run injection; supersedes legacy /v1/inject."
+    },
+    "cancel_params": {
+      "type": "object",
+      "properties": {
+        "turn_id": {"type": "string"},
+        "operation_id": {"type": "string"},
+        "session_id": {"type": "string"}
+      },
+      "anyOf": [
+        {"required": ["turn_id"]},
+        {"required": ["operation_id"]},
+        {"required": ["session_id"]}
+      ],
+      "additionalProperties": false,
+      "description": "Explicit cancellation; closing a browser/EventSource is never the only cancel path. Terminal stream event uses the cancelled error code when the turn was aborted."
+    }
+  },
+  "description": "turn.submit is long-running by default and returns operation_id/turn_id immediately; the result streams on the turn topic. Multi-host: honors session:host forwarding, run-lock leases (lease_conflict 409), wip_unpushed (409), host_offline (503), and the hop-count loop guard (hop_limit 508). Idempotency: retryable submits must carry idempotency_key."
+}

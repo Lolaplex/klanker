@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/approval.schema.json",
+  "title": "abi/v1 approval.list, approval.get, approval.respond",
+  "type": "object",
+  "$defs": {
+    "approval_row": {
+      "type": "object",
+      "required": ["id", "kind", "status", "summary"],
+      "properties": {
+        "id": {"type": "string"},
+        "kind": {"type": "string", "description": "e.g. exec, file-write, secret-release, media-capture."},
+        "status": {"type": "string", "enum": ["pending", "allowed", "denied", "expired"]},
+        "summary": {"type": "string"},
+        "detail": {"type": "object"},
+        "workspace_id": {"type": "string"},
+        "session_id": {"type": "string"},
+        "requested_by": {"type": "string"},
+        "created_at": {"type": "number"}
+      }
+    },
+    "list_result": {
+      "type": "object",
+      "required": ["approvals"],
+      "properties": {
+        "approvals": {"type": "array", "items": {"$ref": "#/$defs/approval_row"}}
+      }
+    },
+    "respond_params": {
+      "type": "object",
+      "required": ["approval_id", "allow"],
+      "properties": {
+        "approval_id": {"type": "string"},
+        "allow": {"type": "boolean"},
+        "remember": {"type": "boolean", "description": "Persist the decision once per workspace into the allowlist, matching the legacy allowlist semantics."},
+        "pattern": {"type": "string", "description": "Optional allowlist pattern when remember is set."}
+      },
+      "additionalProperties": false
+    }
+  },
+  "description": "The approval inbox is core control plane. Harness-side request ingress stays an internal authenticated channel, never an operator or plugin verb. Decisions stream to waiters; long-poll waits of the legacy adapter are replaced by the stream plus approval.get."
+}

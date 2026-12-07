@@ -126,6 +126,7 @@ Potentially long-running verbs return an operation handle. Unary results are res
 Core control-plane capabilities are catalogued with schemas and availability, and invoked through `jobs.call` or `capability.invoke` rather than endlessly expanding the kernel dispatcher. Initial packs:
 
 - `session.*`: list/get/create/archive/fork, `session:host` binding, failover/takeover.
+- `workspace.*`: workspace lifecycle (create/list/get/patch/archive/restore/delete), sharing/membership, sync policy. Core control plane; surfaced by the A0 route inventory which showed workspace CRUD is too large to bury inside `session.*` or `files.*`.
 - `memory.*`: query/write typed memory (`agents-memory`).
 - `skills.*`: list/get/reload (`agents-harness` skill dir).
 - `mcp.*`: list/describe/call external connectors.

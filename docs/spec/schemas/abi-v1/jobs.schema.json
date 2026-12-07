@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/jobs.schema.json",
+  "title": "abi/v1 jobs.catalog, jobs.call, jobs.get, jobs.cancel",
+  "type": "object",
+  "$defs": {
+    "catalog_result": {
+      "type": "object",
+      "required": ["jobs"],
+      "properties": {
+        "jobs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["verb", "schema", "availability"],
+            "properties": {
+              "verb": {"type": "string"},
+              "schema": {"type": "object", "description": "JSON Schema for the job params; schema introspection is mandatory, no hidden shell execution."},
+              "availability": {"type": "string", "enum": ["ok", "missing", "forbidden"]},
+              "origin": {"type": "string", "enum": ["core", "plugin", "workspace"]},
+              "description": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "call_params": {
+      "type": "object",
+      "required": ["verb", "params"],
+      "properties": {
+        "verb": {"type": "string"},
+        "params": {"type": "object"},
+        "workspace_id": {"type": "string"},
+        "schedule": {
+          "type": "object",
+          "properties": {
+            "at": {"type": "string"},
+            "cron": {"type": "string"},
+            "timezone": {"type": "string"}
+          },
+          "description": "Optional scheduling; subsumes klanker routines."
+        }
+      },
+      "additionalProperties": false
+    },
+    "call_result": {
+      "type": "object",
+      "required": ["job_id", "operation_id"],
+      "properties": {
+        "job_id": {"type": "string"},
+        "operation_id": {"type": "string"}
+      }
+    },
+    "get_result": {
+      "type": "object",
+      "required": ["job_id", "status"],
+      "properties": {
+        "job_id": {"type": "string"},
+        "status": {"type": "string", "enum": ["queued", "running", "settled", "cancelled", "failed"]},
+        "result": {},
+        "log_tail": {"type": "array", "items": {"type": "string"}},
+        "error": {"$ref": "envelope.schema.json#/$defs/error"}
+      }
+    },
+    "cancel_params": {
+      "type": "object",
+      "required": ["job_id"],
+      "properties": {"job_id": {"type": "string"}},
+      "additionalProperties": false
+    }
+  },
+  "description": "Kernel job execution: catalog introspection, invocation with operation handles, status reads, explicit cancellation. Plugin-contributed job verbs appear in the catalog but never become kernel ABI by existing. Terminal job state streams as job_end on the stream."
+}

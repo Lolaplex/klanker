@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/system.schema.json",
+  "title": "abi/v1 system.health and system.describe",
+  "type": "object",
+  "$defs": {
+    "health_result": {
+      "type": "object",
+      "required": ["status", "checks", "host_id"],
+      "properties": {
+        "status": {"type": "string", "enum": ["warming", "ready", "degraded"]},
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "ok"],
+            "properties": {
+              "name": {"type": "string"},
+              "ok": {"type": "boolean"},
+              "detail": {"type": "string"}
+            }
+          },
+          "description": "Subsumes the legacy /health payload and klanker doctor report."
+        },
+        "host_id": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "describe_result": {
+      "type": "object",
+      "required": ["abi_version", "kernel_verbs", "verb_packs", "host_id", "device_id", "capabilities_summary"],
+      "properties": {
+        "abi_version": {"const": "abi/v1"},
+        "kernel_verbs": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "e.g. system.health, turn.submit, stream.subscribe, jobs.call, ..."
+        },
+        "verb_packs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "version"],
+            "properties": {
+              "name": {"type": "string", "description": "session, memory, skills, mcp, usage, keyring, secret, files, docs, onboarding, voice, host, workshop, ..."},
+              "version": {"type": "string"}
+            }
+          }
+        },
+        "host_id": {"type": "string"},
+        "device_id": {"type": "string"},
+        "capabilities_summary": {
+          "type": "object",
+          "description": "Count/availability rollup of the capability graph; detail lives in capability.list."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "description": "system.health reports readiness truth (never a dishonest degraded path); system.describe is the ABI version/verb/pack discovery verb."
+}

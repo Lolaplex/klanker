@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/blob.schema.json",
+  "title": "abi/v1 blob.put, blob.get, blob.stat",
+  "type": "object",
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "put_result": {
+      "type": "object",
+      "required": ["sha256", "size"],
+      "properties": {
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "size": {"type": "integer", "minimum": 0},
+        "content_type": {"type": "string"},
+        "deduplicated": {"type": "boolean", "description": "True when the content address already existed."}
+      },
+      "additionalProperties": false
+    },
+    "stat_result": {
+      "type": "object",
+      "required": ["sha256", "size", "content_type"],
+      "properties": {
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "size": {"type": "integer", "minimum": 0},
+        "content_type": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "get_params": {
+      "type": "object",
+      "required": ["sha256"],
+      "properties": {
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "range": {
+          "type": "object",
+          "required": ["start"],
+          "properties": {
+            "start": {"type": "integer", "minimum": 0},
+            "end": {"type": "integer", "minimum": 0}
+          },
+          "description": "Byte-range support; the HTTP binding maps this onto Range requests (206/416)."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "description": "Content-addressed blob store (sha256). Distinct from workspace files/docs/uploads and turn artifacts, which live in the files.*/docs.* packs. HTTP binding: PUT /v1/abi/blobs, GET /v1/abi/blobs/{sha256} with Range support."
+}

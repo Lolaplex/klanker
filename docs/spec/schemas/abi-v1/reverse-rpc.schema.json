@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/reverse-rpc.schema.json",
+  "title": "abi/v1 Desktop -> Daemon reverse-RPC wire frames (host.*)",
+  "type": "object",
+  "$defs": {
+    "rpc_register": {
+      "type": "object",
+      "required": ["frame", "device_id", "capabilities"],
+      "properties": {
+        "frame": {"const": "rpc-register"},
+        "device_id": {"type": "string"},
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["capability_id"],
+            "properties": {
+              "capability_id": {"type": "string", "description": "e.g. host.selection.read, host.overlay.show, host.hotkey.register, host.notify, host.media.*"},
+              "affordances": {"type": "array", "items": {"type": "string"}},
+              "schema": {"type": "object"}
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "Sent by the desktop immediately after the authenticated SSE downstream opens; re-sent on reconnect. Registrations are keyed by device_id and expire with the connection."
+    },
+    "rpc_req": {
+      "type": "object",
+      "required": ["frame", "device_id", "req_id", "capability_id", "params", "timeout_ms"],
+      "properties": {
+        "frame": {"const": "rpc-req"},
+        "device_id": {"type": "string"},
+        "req_id": {"type": "string"},
+        "capability_id": {"type": "string"},
+        "params": {"type": "object"},
+        "timeout_ms": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false,
+      "description": "Daemon -> desktop invocation, delivered on the authenticated SSE downstream."
+    },
+    "rpc_res": {
+      "type": "object",
+      "required": ["frame", "device_id", "req_id", "ok"],
+      "properties": {
+        "frame": {"const": "rpc-res"},
+        "device_id": {"type": "string"},
+        "req_id": {"type": "string"},
+        "ok": {"type": "boolean"},
+        "result": {},
+        "error": {"$ref": "envelope.schema.json#/$defs/error"}
+      },
+      "additionalProperties": false,
+      "description": "Desktop -> daemon answer, POSTed upstream to /v1/abi/host-rpc/respond. Errors use the shared abi/v1 error shape."
+    },
+    "rpc_heartbeat": {
+      "type": "object",
+      "required": ["frame", "device_id", "ts"],
+      "properties": {
+        "frame": {"const": "rpc-heartbeat"},
+        "device_id": {"type": "string"},
+        "ts": {"type": "number"}
+      },
+      "additionalProperties": false,
+      "description": "Liveness in both directions; a missed heartbeat window marks the device providers missing until reconnect."
+    },
+    "rpc_cancel": {
+      "type": "object",
+      "required": ["frame", "device_id", "req_id"],
+      "properties": {
+        "frame": {"const": "rpc-cancel"},
+        "device_id": {"type": "string"},
+        "req_id": {"type": "string"}
+      },
+      "additionalProperties": false,
+      "description": "Daemon -> desktop cancellation of an in-flight rpc-req; the desktop must answer rpc-res with the cancelled error code."
+    }
+  },
+  "description": "Patterned after agents-relay channel.py: one authenticated SSE downstream (GET /v1/abi/host-rpc/stream) carries rpc-req/rpc-cancel/heartbeat frames; POST /v1/abi/host-rpc/respond carries rpc-res upstream. Callers target an explicit device_id; zero connected desktops resolve missing, multiple untargeted matches resolve ambiguous. No second unauthenticated callback bridge (dumbo/server.rs is retired)."
+}

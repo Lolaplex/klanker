@@ -1,0 +1,1351 @@
+{
+  "schema": "abi/v1/route-inventory",
+  "generated_from": {
+    "klanker": "9ff47304019a55a3d77eee0f55dfd89bac29c21f",
+    "agents-relay": "e2aff3f0ae6f11eb49f1025eca406f43e819d72e"
+  },
+  "notes_legend": "owner = repo whose logic implements the route today. klanker grafts /v1/klanker/*, /v1/onboarding, repo-paths, adopt, and the hub-link/session-host hooks onto agents-relay's TurnHandler via src/klanker/mgmt.py install(); the wire registration for hook-backed routes lives in agents-relay http_adapter.py but the implementation is klanker's. classification: kernel = becomes kernel ABI verb surface; adapter = legacy wire route retained as measured compatibility adapter over kernel verbs; core-pack = migrates into a versioned domain verb pack invoked via jobs.call/capability.invoke; reject = dropped or kept wire-internal, never part of the ABI.",
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/v1/auth/login",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:1913",
+      "classification": "adapter",
+      "target_verb_or_pack": "keyring.* / operator auth",
+      "notes": "Cookie session login for the operator web surface. v1 keeps it as a compat adapter; the ABI itself is caller-grant based, not cookie based."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/auth/logout",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:1920",
+      "classification": "adapter",
+      "target_verb_or_pack": "keyring.* / operator auth",
+      "notes": "Cookie session teardown; adapter only."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/auth/status",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4526",
+      "classification": "adapter",
+      "target_verb_or_pack": "system.describe + caller auth",
+      "notes": "Auth probe used by the React shell bootstrap; replaceable by system.describe plus caller class."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/pair/create",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:1924",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.pair.*",
+      "notes": "Master-secret-only credential minting (never device tokens). Pairing is multi-host control plane; needs a host/pairing pack entry, operator grant only."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/pair/redeem",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2046",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.pair.*",
+      "notes": "Single-use code redeem; unauthenticated by design (the code is the credential). ABI pack must preserve the single-use + TTL semantics."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/ws/invite",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:1972",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.pair.* / workspace share",
+      "notes": "ws-share invite mint (klanker#145). klanker mgmt intercepts this path on spokes (mgmt.py:1569) to proxy the mint to the hub — dual implementation is a migration hazard to pin in the ABI."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/remotes",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2256",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.remote.*",
+      "notes": "Register a remote mount (upstream relay reachable through this one). Secrets involved; operator-only."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/remotes",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4868",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.remote.*",
+      "notes": "List remote mounts."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/remotes/{id}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5569",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.remote.*",
+      "notes": "Drop a remote mount, never its secret elsewhere."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/hub/send",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2275",
+      "classification": "kernel",
+      "target_verb_or_pack": "kernel multi-host sync fabric",
+      "notes": "Spoke->hub ws-frame ingress (sync op-log fan-in). Internal multi-host fabric, not an ABI verb; must never become plugin-callable. Classification kernel because the fabric is kernel-owned machinery, but the route itself is wire-internal and never becomes an ABI verb."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/hub/lease",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2288",
+      "classification": "kernel",
+      "target_verb_or_pack": "kernel lease fabric (turn.submit leases)",
+      "notes": "Session run-lock lease acquire/renew/release. ABI kernel owns lease semantics (lease_conflict 409); this wire route stays fabric-internal."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/hub/leases",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4922",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* / host.* lease introspection",
+      "notes": "Lease table read used by klanker session.py holder probes."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/hub/stream",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4879",
+      "classification": "kernel",
+      "target_verb_or_pack": "reverse-rpc / channel fabric",
+      "notes": "SSE downstream channel for hub<->spoke device channel (channel.py); the proven rpc-req/rpc-res pattern the Desktop reverse-RPC spec copies. Wire-internal, authenticated per device."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/hub/peers",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4894",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.* presence",
+      "notes": "Hub peer roster; klanker mgmt spoke_hosts() consumes it. 404 tolerated by spokes (older hubs) — migration note for presence topic."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/hub/devices",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4907",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.device.*",
+      "notes": "Paired device inventory."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/hub/devices/{id}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5584",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.device.*",
+      "notes": "Revoke a paired device (agents-relay#40)."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/hub/links",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:299",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.hub.*",
+      "notes": "klanker-implemented hook (hub_links_fn) wired into relay adapter; public rows + live connected state, never tokens."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/hub/connect",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:343",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.hub.*",
+      "notes": "Redeem invite + persist hubs.json + vault token + live-attach ChannelClient without serve restart. Master-secret only."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/hub/links/{hub_id}",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:400",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.hub.*",
+      "notes": "Retire live client + row + vault secret."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2364",
+      "classification": "core-pack",
+      "target_verb_or_pack": "workspace.*",
+      "notes": "Workspace create. Megaplan §4.2 initial pack list omits a workspace pack — flagged gap; workspace lifecycle needs an explicit core pack or jobs catalog entries."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4557",
+      "classification": "core-pack",
+      "target_verb_or_pack": "workspace.*",
+      "notes": "List workspaces; rows are filtered per caller (_workspace_rows_for_caller) — caller-class attenuation precedent."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/archived",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4545",
+      "classification": "core-pack",
+      "target_verb_or_pack": "workspace.*",
+      "notes": "Operator-only archive listing."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/archived/{archive_id}/restore",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2515",
+      "classification": "core-pack",
+      "target_verb_or_pack": "workspace.*",
+      "notes": "Operator-only restore; emits workspace.changed."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/workspaces/archived/{archive_id}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5677",
+      "classification": "core-pack",
+      "target_verb_or_pack": "workspace.*",
+      "notes": "Permanent purge; destructive, operator-only."
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/workspaces/{id}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5369",
+      "classification": "core-pack",
+      "target_verb_or_pack": "workspace.*",
+      "notes": "Separation/sync-policy settings; klanker ws_policy_changed hook fires share reconciliation on policy flips — sync_policy transitions are multi-host events, not local writes."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/workspaces/{id}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5703",
+      "classification": "core-pack",
+      "target_verb_or_pack": "workspace.*",
+      "notes": "?hard=1 permanent; default archives."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/adopt",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1549",
+      "classification": "core-pack",
+      "target_verb_or_pack": "workspace.* / host.hub.*",
+      "notes": "Operator-only collision adoption for ws-share desired state; 404/409 semantics already ABI-shaped."
+    },
+    {
+      "method": "GET,PUT",
+      "path": "/v1/workspaces/{ws}/repo-paths",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1429",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.* / state.* host-only",
+      "notes": "Host-local checkout paths (host_paths.json) — canonical host-only storage class example; owner device or admin only."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/hosts",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:166",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.* presence",
+      "notes": "Member presence + active leases; klanker spoke_hosts synthesizes degraded self+hub maps when the hub management plane refuses but the SSE channel is live (klanker#183) — honesty edge the ABI presence topic must not regress."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/inbox",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5149",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* inbox",
+      "notes": "Team feed: counts + recent handoffs."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/artifacts",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5174",
+      "classification": "core-pack",
+      "target_verb_or_pack": "files.* artifacts",
+      "notes": "List turn artifacts; distinct from content-addressed blob.* per megaplan §4.2."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/artifacts/{id}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5205",
+      "classification": "core-pack",
+      "target_verb_or_pack": "files.* artifacts",
+      "notes": "Binary download with safe serving headers; ?download=1 forces attachment."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/artifacts/{id}/meta",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5196",
+      "classification": "core-pack",
+      "target_verb_or_pack": "files.* artifacts",
+      "notes": "Public artifact metadata."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/store/append",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2578",
+      "classification": "kernel",
+      "target_verb_or_pack": "state.* (synced-store)",
+      "notes": "Direct datom append into store.db — the synced-store write path state.set/state.patch must subsume with expected_rev optimistic concurrency."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/store/items",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5247",
+      "classification": "kernel",
+      "target_verb_or_pack": "state.get (synced-store)",
+      "notes": "Store item query."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/store/pane/{entity_id}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5269",
+      "classification": "kernel",
+      "target_verb_or_pack": "state.get (synced-store)",
+      "notes": "Entity projection read."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/sessions/{sid}/host",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:412",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* (session:host binding)",
+      "notes": "checkpoint -> rebind -> cleanup; 409 lease_held / wip_unpushed already match ABI multi-host error codes. force= requires workspace owner."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/sessions/{sid}/export",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5029",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* export",
+      "notes": "Session transcript export."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/personas",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4578",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* personas",
+      "notes": "Persona listing."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/personas",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3450",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* personas",
+      "notes": "Create persona {id, ...manifest}."
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/workspaces/{ws}/personas/{p}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5416",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* personas",
+      "notes": "Edit manifest; on ws-share peers materializes a synced-only persona as local override — storage-class subtlety."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/workspaces/{ws}/personas/{p}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5767",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* personas",
+      "notes": "?hard=1 permanent, default archive."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/personas/archived",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5056",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* personas",
+      "notes": "Operator-only archive listing."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/personas/archived/{archive_id}/restore",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2542",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* personas",
+      "notes": "Operator-only restore."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/workspaces/{ws}/personas/archived/{archive_id}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5731",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* personas",
+      "notes": "Permanent purge."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/personas/{p}/sessions",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3460",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* create",
+      "notes": "ws_member callers cannot set workdir/policy fields — attenuation precedent."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/personas/{p}/sessions",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5300",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* list",
+      "notes": "List sessions; include_empty/user filters."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/personas/{p}/sessions/{sid}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5300",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* get",
+      "notes": "Session record read."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/workspaces/{ws}/personas/{p}/sessions/{sid}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5796",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* archive/delete",
+      "notes": "Session deletion."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/personas/{p}/sessions/{sid}/export",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5041",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* export",
+      "notes": "Persona-scoped export variant."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/personas/{p}/inbox",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5291",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* inbox",
+      "notes": "Persona task inbox."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/personas/{p}/inbox",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3482",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* inbox",
+      "notes": "Create task {title, note, user}."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/personas/{p}/inbox/{task}/handoff",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3511",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* inbox handoff",
+      "notes": "Persona-to-persona handoff; emits inbox.changed."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2395",
+      "classification": "kernel",
+      "target_verb_or_pack": "jobs.call",
+      "notes": "Coding-job creation is operator-only today; ABI jobs.call must preserve operator gating and return job_id operation handle."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4594",
+      "classification": "kernel",
+      "target_verb_or_pack": "jobs.catalog + jobs.get",
+      "notes": "List/introspect jobs."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4594",
+      "classification": "kernel",
+      "target_verb_or_pack": "jobs.get",
+      "notes": "Single job status. No explicit wire cancel route today — cancellation rides /v1/chat/stop and steer files; the ABI makes jobs.cancel explicit, a genuine contract improvement."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/traces",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4600",
+      "classification": "core-pack",
+      "target_verb_or_pack": "usage.*",
+      "notes": "Trace/ledger query."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs/stream",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4606",
+      "classification": "adapter",
+      "target_verb_or_pack": "stream.subscribe (topic=turn)",
+      "notes": "SSE re-attach to active run; follows the run's executing host via remote_query_dispatch — multi-host reconnect semantics the ABI stream contract must keep."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/events",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4529",
+      "classification": "adapter",
+      "target_verb_or_pack": "stream.subscribe",
+      "notes": "Workspace-scoped SSE event bus (workspace.changed, persona.changed, inbox.changed, session.bound); precursor of typed topics."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/turn",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3298",
+      "classification": "adapter",
+      "target_verb_or_pack": "turn.submit",
+      "notes": "Canonical unary turn. Honors remote_turn_dispatch forwarding, lease conflict gate, ws_member workdir/policy denial — the exact multi-host behavior the kernel must internalize."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/stream",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3227",
+      "classification": "adapter",
+      "target_verb_or_pack": "turn.submit + stream.subscribe",
+      "notes": "POST that answers with SSE turn stream; splitting submit from subscribe is the core ABI improvement."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/chat/stream",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3080",
+      "classification": "adapter",
+      "target_verb_or_pack": "turn.submit + stream.subscribe",
+      "notes": "Web-chat streaming variant (web.py handle_chat_stream)."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/chat/stop",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3120",
+      "classification": "adapter",
+      "target_verb_or_pack": "turn.cancel",
+      "notes": "Cancel active run for a session."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/inject",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3207",
+      "classification": "adapter",
+      "target_verb_or_pack": "turn.steer",
+      "notes": "Mid-run user injection — steer semantics."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/send",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2791",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* outbound messaging",
+      "notes": "Outbound message to channel (telegram) users."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/alert",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3278",
+      "classification": "adapter",
+      "target_verb_or_pack": "trigger.emit",
+      "notes": "Alert ingress shares the /v1/turn tail; at-least-once trigger semantics apply."
+    },
+    {
+      "method": "POST",
+      "path": "/webhook/alert",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3278",
+      "classification": "adapter",
+      "target_verb_or_pack": "trigger.emit",
+      "notes": "Legacy non-/v1 alias in the same fallthrough — the only non-/v1 API mutation route; candidate for hard deprecation."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/webhook/{hook}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3266",
+      "classification": "adapter",
+      "target_verb_or_pack": "trigger.emit",
+      "notes": "Declared external webhooks; raw body preserved for signature checks."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/model",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4834",
+      "classification": "core-pack",
+      "target_verb_or_pack": "onboarding.* provider config",
+      "notes": "Current model/provider selection read."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/model",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2853",
+      "classification": "core-pack",
+      "target_verb_or_pack": "onboarding.* provider config",
+      "notes": "Model/provider selection write."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/providers",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4713",
+      "classification": "core-pack",
+      "target_verb_or_pack": "onboarding.* + capability.list",
+      "notes": "Provider catalog; ws_member guests see acp-only scrubbed rows (_guest_provider_row) — attenuation precedent."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/providers",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2960",
+      "classification": "core-pack",
+      "target_verb_or_pack": "onboarding.* provider config",
+      "notes": "Provider manifest create/update."
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/providers/{name}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5361",
+      "classification": "core-pack",
+      "target_verb_or_pack": "onboarding.* provider config",
+      "notes": "Provider edit."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/providers/{name}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5549",
+      "classification": "core-pack",
+      "target_verb_or_pack": "onboarding.* provider config",
+      "notes": "File-managed manifests only."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/providers/secret",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2984",
+      "classification": "core-pack",
+      "target_verb_or_pack": "keyring.* / secret.*",
+      "notes": "Provider key write into vault — host-only storage class; never readable back, never in plugin scope."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/providers/hidden",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3017",
+      "classification": "core-pack",
+      "target_verb_or_pack": "onboarding.* provider config",
+      "notes": "Hide/unhide provider rows."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/providers/agents",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4697",
+      "classification": "core-pack",
+      "target_verb_or_pack": "mcp.* connector catalog",
+      "notes": "ACP agent catalog; device tokens denied."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/providers/agents/{id}/install",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4658",
+      "classification": "core-pack",
+      "target_verb_or_pack": "mcp.* install",
+      "notes": "ACP install job status poll."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/providers/agents/{id}/auth/status",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4658",
+      "classification": "core-pack",
+      "target_verb_or_pack": "mcp.* auth",
+      "notes": "ACP auth session status."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/providers/agents/{id}/install",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2904",
+      "classification": "core-pack",
+      "target_verb_or_pack": "mcp.* install",
+      "notes": "Spawns host processes — strictly operator-only (agents-relay#41); 202 job shape."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/providers/agents/{id}/auth/start",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2904",
+      "classification": "core-pack",
+      "target_verb_or_pack": "mcp.* auth",
+      "notes": "Start ACP auth flow."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/providers/agents/{id}/auth/submit",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2904",
+      "classification": "core-pack",
+      "target_verb_or_pack": "mcp.* auth",
+      "notes": "Submit auth code."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/providers/agents/{id}/auth/cancel",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2904",
+      "classification": "core-pack",
+      "target_verb_or_pack": "mcp.* auth",
+      "notes": "Cancel auth flow."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/favorites",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4826",
+      "classification": "kernel",
+      "target_verb_or_pack": "state.get (local-ui)",
+      "notes": "UI favorites — textbook local-ui storage class."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/favorites",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3053",
+      "classification": "kernel",
+      "target_verb_or_pack": "state.set (local-ui)",
+      "notes": "UI favorites write."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/host",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4773",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.* identity",
+      "notes": "Host label/identity read."
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/host",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5452",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.* identity",
+      "notes": "Host label write; master-secret only."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/discover",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4958",
+      "classification": "adapter",
+      "target_verb_or_pack": "system.describe",
+      "notes": "Discovery probe."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/capabilities",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4967",
+      "classification": "adapter",
+      "target_verb_or_pack": "capability.list",
+      "notes": "Current flat capability probe; the ABI resolver output supersedes it."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notifications",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5001",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* notifications inbox",
+      "notes": "Operator notification inbox."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/notifications",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2457",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* notifications",
+      "notes": "Create notification."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/notifications/read-all",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2463",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* notifications",
+      "notes": "Mark all read."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notifications/prefs",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4995",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* notifications prefs",
+      "notes": "Notification preferences read."
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/notifications/prefs",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5491",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* notifications prefs",
+      "notes": "Only wire PUT in agents-relay — a REST outlier; verbs make this uniform."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/notifications",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5014",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* notifications",
+      "notes": "Workspace-scoped notification list."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/notifications",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2487",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* notifications",
+      "notes": "Workspace-scoped create."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/notifications/read-all",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2494",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* notifications",
+      "notes": "Workspace-scoped read-all."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/notifications/{id}/read",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2502",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* notifications",
+      "notes": "Single read mark."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/notifications/{id}/dismiss",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2502",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* notifications",
+      "notes": "Dismiss."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/notifications/{id}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5021",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* notifications",
+      "notes": "Single notification read."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/push/vapid-key",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4632",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.* push",
+      "notes": "Web-push VAPID public key; aliased /v1/push/key."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/push/key",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4632",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.* push",
+      "notes": "Alias of vapid-key — dedupe in ABI."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/push/subscribe",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3140",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.* push",
+      "notes": "Web-push subscription register."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/push/subscribe",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5510",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.* push",
+      "notes": "Unsubscribe."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/push/unsubscribe",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2481",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.* push",
+      "notes": "POST alias of the same unsubscribe — dedupe in ABI."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/push/send",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3150",
+      "classification": "core-pack",
+      "target_verb_or_pack": "host.* push",
+      "notes": "Push fan-out."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/approvals",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4652",
+      "classification": "kernel",
+      "target_verb_or_pack": "approval.list",
+      "notes": "Approval inbox read."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/approvals/request",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2779",
+      "classification": "kernel",
+      "target_verb_or_pack": "approval.* internal ingress",
+      "notes": "Turn-authenticated via Bearer AGENTS_APPROVAL_TOKEN — harness-side ingress, not operator surface; kernel owns the inbox, this stays internal."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/approvals/{id}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2783",
+      "classification": "kernel",
+      "target_verb_or_pack": "approval.respond",
+      "notes": "{allow: true|false} decision."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/approvals/{id}/wait",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5081",
+      "classification": "kernel",
+      "target_verb_or_pack": "approval.get (long-poll)",
+      "notes": "Turn-authenticated long-poll for the decision; ABI prefers the stream topic, keeps long-poll as adapter."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/approvals/allowlist",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:4638",
+      "classification": "kernel",
+      "target_verb_or_pack": "approval.* allowlist",
+      "notes": "Persistent allow-decision patterns."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/approvals/allowlist",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5516",
+      "classification": "kernel",
+      "target_verb_or_pack": "approval.* allowlist",
+      "notes": "Remove allowlist pattern; admin-only."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/voice/transcribe",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2706",
+      "classification": "core-pack",
+      "target_verb_or_pack": "voice.transcribe",
+      "notes": "Batch STT (multipart audio); matches the honest push-to-talk/batch v1 voice scope."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/voice/speak",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:2743",
+      "classification": "core-pack",
+      "target_verb_or_pack": "voice.synthesize",
+      "notes": "TTS synthesis; no duplex — voice.duplex stays missing over SSE."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/a2a/mail",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3214",
+      "classification": "core-pack",
+      "target_verb_or_pack": "mcp.* a2a mail",
+      "notes": "Agent-to-agent mail proxy ingress."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/a2a/peers",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5347",
+      "classification": "core-pack",
+      "target_verb_or_pack": "mcp.* a2a peers",
+      "notes": "Peer listing."
+    },
+    {
+      "method": "GET,POST,DELETE",
+      "path": "/v1/remote/{id}/{upstream-path}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:3161",
+      "classification": "kernel",
+      "target_verb_or_pack": "kernel multi-host forwarder",
+      "notes": "Authenticated remote-mount proxy (all methods proxied). This is the X-Klanker-Hop loop-guard surface; kernel forwarding must preserve hop counting (hop_limit 508)."
+    },
+    {
+      "method": "GET",
+      "path": "/health",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5317",
+      "classification": "adapter",
+      "target_verb_or_pack": "system.health",
+      "notes": "warming/ready truth + host_id + klanker_version; unauthenticated probe by design."
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5309",
+      "classification": "reject",
+      "target_verb_or_pack": "static-asset",
+      "notes": "React shell index + ?token= cookie mint bootstrap; superseded by /next/ shell behind flag, retired at P6 cutover."
+    },
+    {
+      "method": "GET",
+      "path": "/{static-asset}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:5345",
+      "classification": "reject",
+      "target_verb_or_pack": "static-asset",
+      "notes": "Vendored React static serving (web.py serve_static, AGENTS_RELAY_WEB_DIR); /next/* and /plugins/<id>/dist/* replace it with strict CSP + path jail."
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/{any}",
+      "owner": "agents-relay",
+      "source": "src/agents_relay/http_adapter.py:1528",
+      "classification": "adapter",
+      "target_verb_or_pack": "transport CORS",
+      "notes": "CORS preflight for dev origins; transport concern, not a verb."
+    },
+    {
+      "method": "GET,POST",
+      "path": "/v1/onboarding",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:914",
+      "classification": "core-pack",
+      "target_verb_or_pack": "onboarding.*",
+      "notes": "First-run readiness/progress actions; already pack-shaped."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/skills",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:947",
+      "classification": "core-pack",
+      "target_verb_or_pack": "skills.list",
+      "notes": "Skill inventory with file counts/bytes."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/skills/{name}",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:951",
+      "classification": "core-pack",
+      "target_verb_or_pack": "skills.get",
+      "notes": "SKILL.md content read."
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/klanker/skills/{name}",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1384",
+      "classification": "core-pack",
+      "target_verb_or_pack": "skills.* write",
+      "notes": "Atomic SKILL.md write, 512KiB cap; operator-only (device tokens denied)."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/klanker/skills/{name}",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1406",
+      "classification": "core-pack",
+      "target_verb_or_pack": "skills.* delete",
+      "notes": "rmtree of the skill dir — destructive; needs approval flow in ABI."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/recall",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:966",
+      "classification": "core-pack",
+      "target_verb_or_pack": "memory.* config",
+      "notes": "Recall enabled flag read."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/klanker/recall",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1286",
+      "classification": "core-pack",
+      "target_verb_or_pack": "memory.* config",
+      "notes": "Recall flag write into ws config."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/routines",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:972",
+      "classification": "kernel",
+      "target_verb_or_pack": "jobs.catalog",
+      "notes": "Scheduled routines are jobs; catalog unification."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/klanker/routines",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1297",
+      "classification": "kernel",
+      "target_verb_or_pack": "jobs.call (routine schedule)",
+      "notes": "Create cron/at routine."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/klanker/routines/{name}",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1319",
+      "classification": "kernel",
+      "target_verb_or_pack": "jobs.call / jobs.cancel",
+      "notes": "pause/resume/run/remove actions — verb-in-body anti-pattern the ABI normalizes."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/memory",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:977",
+      "classification": "core-pack",
+      "target_verb_or_pack": "memory.* query",
+      "notes": "Memory file listing with substring filter."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/memory/file",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:981",
+      "classification": "core-pack",
+      "target_verb_or_pack": "memory.* read",
+      "notes": "Single memory file read, symlink-confined."
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/klanker/memory/file",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1363",
+      "classification": "core-pack",
+      "target_verb_or_pack": "memory.* write",
+      "notes": "Atomic write, 1MiB cap, reparse/symlink jail."
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/klanker/memory/file",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1416",
+      "classification": "core-pack",
+      "target_verb_or_pack": "memory.* delete",
+      "notes": "Delete memory file."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/doctor",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:993",
+      "classification": "adapter",
+      "target_verb_or_pack": "system.health checks",
+      "notes": "Host diagnostics; folds into system.health checks array."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/git",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:999",
+      "classification": "core-pack",
+      "target_verb_or_pack": "files.* git projection",
+      "notes": "Workspace git status/diff (128KiB bounded); wip_unpushed already surfaced — ties into the multi-host wip_unpushed error."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/sessions/{sid}/git",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1104",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.* + files.* git projection",
+      "notes": "Session-worktree git view with bound-host awareness."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/stats",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1003",
+      "classification": "core-pack",
+      "target_verb_or_pack": "usage.*",
+      "notes": "Trace stats aggregation."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/files",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1028",
+      "classification": "core-pack",
+      "target_verb_or_pack": "files.* list",
+      "notes": "Read-only directory listing of workdir."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/files/read",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1028",
+      "classification": "core-pack",
+      "target_verb_or_pack": "files.* read",
+      "notes": "Offset/limit file read."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/files/grep",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1028",
+      "classification": "core-pack",
+      "target_verb_or_pack": "files.* grep",
+      "notes": "Grep with glob/ignore-case/max-matches."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/bg",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1072",
+      "classification": "kernel",
+      "target_verb_or_pack": "jobs.catalog",
+      "notes": "Background session inventory; jobs unification."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/klanker/bg/{id}/logs",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1083",
+      "classification": "kernel",
+      "target_verb_or_pack": "jobs.get log tail",
+      "notes": "Bounded log tail."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/klanker/bg/{id}/kill",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1272",
+      "classification": "kernel",
+      "target_verb_or_pack": "jobs.cancel",
+      "notes": "Explicit cancel — validates the kernel cancellation model."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/klanker/sessions/checkpoint",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1147",
+      "classification": "kernel",
+      "target_verb_or_pack": "session.* host-switch fabric",
+      "notes": "Spoke side of remote host switch, reached over hub RPC plane on loopback; precursor of host.* reverse-RPC. Never operator-or-plugin surface. Classification kernel because the fabric is kernel-owned machinery, but the route itself is wire-internal and never becomes an ABI verb."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/klanker/sessions/prepare",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1147",
+      "classification": "kernel",
+      "target_verb_or_pack": "session.* host-switch fabric",
+      "notes": "Fetch + materialize worktree on the new host. Classification kernel because the fabric is kernel-owned machinery, but the route itself is wire-internal and never becomes an ABI verb."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/klanker/sessions/cleanup",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1147",
+      "classification": "kernel",
+      "target_verb_or_pack": "session.* host-switch fabric",
+      "notes": "Orphaned worktree cleanup after pushed checkpoint. Classification kernel because the fabric is kernel-owned machinery, but the route itself is wire-internal and never becomes an ABI verb."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/klanker/sessions/fork",
+      "owner": "klanker",
+      "source": "src/klanker/mgmt.py:1240",
+      "classification": "core-pack",
+      "target_verb_or_pack": "session.fork",
+      "notes": "Trace-based session fork with through_message cut."
+    }
+  ]
+}
