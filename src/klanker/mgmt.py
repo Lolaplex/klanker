@@ -1546,6 +1546,10 @@ def _dispatch(h: Any, method: str) -> bool:
         _check_secret, _parse_query, _ws_member_gate)
 
     path, query = _parse_query(h.path)
+    if path.startswith("/v1/abi"):
+        from . import abi_http
+
+        return abi_http.dispatch(h, method)
     if method == "POST" and path.startswith("/v1/workspaces/") \
             and path.rstrip("/").endswith("/adopt"):
         if not _check_secret(h, h.relay_secret, query):

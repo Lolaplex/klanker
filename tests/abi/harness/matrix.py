@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from .backend_http import HttpReferenceBackend
 from .backend_inproc import InprocReferenceBackend
+from .backend_inproc_real import InprocRealBackend
 from .transcript import TranscriptFailure, TranscriptFormatError, load_transcript, TranscriptRunner
 from .validator import AbiSchemaValidator, jsonschema_version
 
@@ -20,6 +21,7 @@ CELL_OUTCOMES = {"pass", "fail", "missing", "forbidden", "unsupported"}
 BACKEND_FACTORIES: dict[str, Callable[[], Any]] = {
     "inproc-fake": InprocReferenceBackend,
     "http-fake": HttpReferenceBackend,
+    "inproc-real": InprocRealBackend,
 }
 
 

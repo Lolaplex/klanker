@@ -13,5 +13,3 @@
 {"step":"expect_response","match":{"ok":true,"result":{"key":"ui.theme","rev":3}}}
 {"step":"send","envelope":{"schema":"abi/v1","verb":"state.get","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"ui.theme"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
 {"step":"expect_response","match":{"ok":true,"result":{"key":"ui.theme","rev":3,"value":{"mode":"light","panel":true}}}}
-{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"synced-store","key":"map:item-1","value":{"x":4,"y":5},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
-{"step":"expect_response","match":{"ok":true,"result":{"key":"map:item-1","rev":1}}}

@@ -1,7 +1,8 @@
+{"step":"meta","expect":{"inproc-real":"missing"},"expect_reason":{"inproc-real":"sequence-gap injection is a reference-oracle test control; the production kernel must not expose a fault-injection control even in tests"}}
 {"step":"comment","text":"fixture-controlled sequence gap must produce an explicit baseline replace, never a silent patch attempt"}
 {"step":"subscribe","as":"sub1","topics":["turn"],"cursor":null,"fault":"gap"}
 {"step":"expect_event","as":"sub1","event":"baseline","match":{"topic":"turn","seq":0,"cursor":"1:0"},"timeout_ms":3000}
-{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.submit","scope":{"workspace_id":"ws-test","session_id":"s-gap"},"params":{"session_id":"s-gap","input":{"text":"gap hello"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
-{"step":"expect_response","match":{"ok":true,"result":{"operation_id":"op-turn-1","turn_id":"turn-1"}}}
-{"step":"expect_event","as":"sub1","event":"baseline","match":{"topic":"turn","generation":1,"seq":2,"cursor":"1:2","data":{"turns":{"turn-1":{"status":"running"}}}},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.submit","scope":{"workspace_id":"ws-test","session_id":"s-gap"},"params":{"session_id":"s-gap","input":{"text":"gap hello"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}},"capture":{"turn_id":"result.turn_id","operation_id":"result.operation_id"}}
+{"step":"expect_response","match":{"ok":true,"result":{"operation_id":"$operation_id","turn_id":"$turn_id"}}}
+{"step":"expect_event","as":"sub1","event":"baseline","match":{"topic":"turn","generation":1,"seq":2,"cursor":"1:2","data":{"turns":{"$turn_id":{"status":"running"}}}},"timeout_ms":3000}
 {"step":"close","as":"sub1"}

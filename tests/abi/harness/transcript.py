@@ -78,6 +78,7 @@ class TranscriptRunner:
         self.validator = validator
         self.last_response: dict[str, Any] | None = None
         self.subscriptions: dict[str, Any] = {}
+        self.variables: dict[str, Any] = {}
         self.events_observed = 0
         self.sends = 0
 
@@ -124,10 +125,67 @@ class TranscriptRunner:
         else:
             raise _fail(step, f"unknown transcript step {kind!r}")
 
+    def _substitute(self, value: Any, step: dict[str, Any]) -> Any:
+        """Resolve exact ``$name`` variable references recursively.
+
+        References are intentionally whole-string only.  That keeps the syntax
+        unambiguous inside ordinary text and makes a missing binding a fixture
+        error rather than a partially interpolated string.
+        """
+        if isinstance(value, str) and value.startswith("$") and len(value) > 1:
+            name = value[1:]
+            if name not in self.variables:
+                raise _fail(step, f"unbound transcript variable ${name}")
+            return copy.deepcopy(self.variables[name])
+        if isinstance(value, dict):
+            out = {}
+            for key, item in value.items():
+                resolved_key = self._substitute(key, step) if isinstance(key, str) else key
+                if not isinstance(resolved_key, str):
+                    raise _fail(step, f"transcript variable in object key did not resolve to a string: {key!r}")
+                out[resolved_key] = self._substitute(item, step)
+            return out
+        if isinstance(value, list):
+            return [self._substitute(item, step) for item in value]
+        return value
+
+    @staticmethod
+    def _resolve_capture_path(obj: Any, path: str) -> Any:
+        current = obj
+        for part in path.split("."):
+            if isinstance(current, dict):
+                if part not in current:
+                    raise KeyError(path)
+                current = current[part]
+            elif isinstance(current, list) and part.isdigit():
+                index = int(part)
+                if index >= len(current):
+                    raise KeyError(path)
+                current = current[index]
+            else:
+                raise KeyError(path)
+        return current
+
+    def _capture_bindings(self, step: dict[str, Any], source: Any) -> None:
+        capture = step.get("capture")
+        if capture is None:
+            return
+        if not isinstance(capture, dict) or not capture:
+            raise _fail(step, "capture must be a non-empty object mapping names to response/event paths")
+        for name, path in capture.items():
+            if not isinstance(name, str) or not name.isidentifier():
+                raise _fail(step, f"capture variable name is invalid: {name!r}")
+            if not isinstance(path, str) or not path:
+                raise _fail(step, f"capture path for {name!r} must be a non-empty string")
+            try:
+                self.variables[name] = copy.deepcopy(self._resolve_capture_path(source, path))
+            except KeyError:
+                raise _fail(step, f"capture path {path!r} for {name!r} is absent") from None
+
     def _step_send(self, step: dict[str, Any]) -> None:
         if "envelope" not in step or not isinstance(step["envelope"], dict):
             raise _fail(step, "send requires an object field 'envelope'")
-        envelope = copy.deepcopy(step["envelope"])
+        envelope = self._substitute(copy.deepcopy(step["envelope"]), step)
         auth = step.get("auth", "test-token")
         if auth == "none":
             auth = None
@@ -151,6 +209,7 @@ class TranscriptRunner:
                 raise _fail(step, "failed response envelope lacks error")
             if "result" in response:
                 raise _fail(step, "failed response envelope must not also carry result")
+        self._capture_bindings(step, response)
 
     def _step_expect_response(self, step: dict[str, Any]) -> None:
         if self.last_response is None:
@@ -159,7 +218,7 @@ class TranscriptRunner:
         if not isinstance(match, dict):
             raise _fail(step, "expect_response requires object field 'match'")
         try:
-            assert_match(match, self.last_response)
+            assert_match(self._substitute(match, step), self.last_response)
         except MatchError as exc:
             raise _fail(step, str(exc)) from exc
 
@@ -179,7 +238,7 @@ class TranscriptRunner:
         try:
             assert_match(expected, self.last_response)
             if extra is not None:
-                assert_match(extra, self.last_response)
+                assert_match(self._substitute(extra, step), self.last_response)
         except MatchError as exc:
             raise _fail(step, str(exc)) from exc
 
@@ -210,10 +269,10 @@ class TranscriptRunner:
             raise _fail(step, f"subscription {name!r} already exists")
         if not isinstance(topics, list) or not topics or not all(isinstance(t, str) for t in topics):
             raise _fail(step, "subscribe requires non-empty string-array field 'topics'")
-        cursor = step.get("cursor")
+        cursor = self._substitute(step.get("cursor"), step)
         if cursor is not None and not isinstance(cursor, str):
             raise _fail(step, "subscribe cursor must be a string or null")
-        operation_id = step.get("operation_id")
+        operation_id = self._substitute(step.get("operation_id"), step)
         if operation_id is not None and not isinstance(operation_id, str):
             raise _fail(step, "subscribe operation_id must be a string when present")
         fault = step.get("fault")
@@ -248,9 +307,10 @@ class TranscriptRunner:
         if not isinstance(match, dict):
             raise _fail(step, "expect_event match must be an object when present")
         try:
-            assert_match(match, event)
+            assert_match(self._substitute(match, step), event)
         except MatchError as exc:
             raise _fail(step, str(exc)) from exc
+        self._capture_bindings(step, event)
 
     def _step_close(self, step: dict[str, Any]) -> None:
         name = step.get("as")

@@ -1,0 +1,4 @@
+{"step":"meta","expect":{"inproc-real":"missing"},"expect_reason":{"inproc-real":"synced-store requires the store.db transactional projection owned by wave A2; the real kernel returns explicit missing_capability rather than a file-backed imitation"}}
+{"step":"comment","text":"positive synced-store write is split from local-ui concurrency because A1a must not fake store.db projection semantics"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"synced-store","key":"map:item-1","value":{"x":4,"y":5},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"map:item-1","rev":1}}}
