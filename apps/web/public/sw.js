@@ -1,12 +1,40 @@
 // Klanker PWA shell. Precaches the app shell only; /v1/* and /health are
-// auth/live data and must never touch the cache.
-const CACHE = "klanker-shell-v12";
+// auth/live data and must never touch the cache. There is no local runtime,
+// so offline means "the shell opens, data calls fail" — not a working app.
+const CACHE = "klanker-shell-v13";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest?v=4", "/klanker.svg?v=4", "/favicon.ico?v=4"];
 
+// Only full same-origin responses are cacheable. res.ok spans 200-299, so
+// it admits 206 partials — replaying a partial as complete corrupts files.
+const cacheable = (res) => res && res.status === 200 && res.type === "basic";
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting())
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    // Tolerant install: one missing file must not fail the whole install —
+    // the runtime fetch rules fill gaps on first use.
+    await Promise.all(SHELL.map(async (path) => {
+      try {
+        const res = await fetch(new Request(path, { cache: "reload" }));
+        if (cacheable(res)) await cache.put(path, res);
+      } catch { /* offline at install: runtime rules fill the cache later */ }
+    }));
+    // Precache the hashed bundle index.html names so install→offline is one
+    // pass instead of "offline after the first asset fetch".
+    try {
+      const html = await (await cache.match("/index.html"))?.text();
+      const assets = [...new Set(
+        [...(html ?? "").matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1])
+      )];
+      await Promise.all(assets.map(async (path) => {
+        try {
+          const res = await fetch(path);
+          if (cacheable(res)) await cache.put(path, res);
+        } catch { /* runtime rules cache them on first use */ }
+      }));
+    } catch { /* runtime rules cache them on first use */ }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", (event) => {
@@ -26,7 +54,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
-          if (res.ok) {
+          if (cacheable(res)) {
             const copy = res.clone();
             caches.open(CACHE).then((cache) => cache.put("/index.html", copy));
           }
@@ -41,7 +69,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     caches.match(event.request).then((hit) => {
       const refresh = fetch(event.request).then((res) => {
-        if (res.ok && url.origin === self.location.origin) {
+        if (cacheable(res)) {
           const copy = res.clone();
           caches.open(CACHE).then((cache) => cache.put(event.request, copy));
         }
