@@ -69,18 +69,22 @@ if [ -n "${GITHUB_TOKEN:-}" ]; then
 fi
 SUITE_REQS="$(SUITE_REF="$REF" python "$SRC/scripts/dev-suite.py" --emit)"
 # One ls-remote per suite repo, in parallel — sequential probes cost ~1 s
-# each against github.com (12 repos ≈ 15 s of a 60 s deploy). Results land
-# in per-repo files, then concat in sorted filename order so the key is a
-# deterministic function of resolutions, not of job completion order.
+# each against github.com (12 repos ≈ 15 s of a 60 s deploy). The repo list
+# goes through a temp file, not a pipe: a `while` loop fed by a pipeline is
+# a subshell, and its background jobs are not the parent's children — `wait`
+# would return instantly and `cat` would read empty files (measured
+# 2026-12-07: key collapsed to the sha256 of nothing, e3b0c44...).
+# Results land in per-repo files, then concat in sorted filename order so
+# the key is a deterministic function of resolutions, not completion order.
 PROBE_DIR="$(mktemp -d)"
 printf '%s\n' "$SUITE_REQS" \
-    | sed -nE 's|.*github\.com/([^ ]+)\.git@([^ ]+).*|\1 \2|p' \
-    | while read -r repo ref; do
-        f=$(printf '%s' "$repo" | tr '/ ' '__')
-        ( git ls-remote "https://github.com/${repo}.git" "$ref" 2>/dev/null | cut -f1 || echo "?$ref" ) > "$PROBE_DIR/$f" &
-      done
+    | sed -nE 's|.*github\.com/([^ ]+)\.git@([^ ]+).*|\1 \2|p' > "$PROBE_DIR/repos"
+while read -r repo ref; do
+    f=$(printf '%s' "$repo" | tr '/ ' '__')
+    ( git ls-remote "https://github.com/${repo}.git" "$ref" 2>/dev/null | cut -f1 || echo "?$ref" ) > "$PROBE_DIR/$f.sha" &
+done < "$PROBE_DIR/repos"
 wait
-BUST="$(cat "$PROBE_DIR"/* | sha256sum | cut -c1-16)"
+BUST="$(cat "$PROBE_DIR"/*.sha | sha256sum | cut -c1-16)"
 rm -rf "$PROBE_DIR"
 echo "self-deploy: suite key $BUST"
 
