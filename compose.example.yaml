@@ -70,9 +70,10 @@ services:
     #   - AGENTS_WS_HOST_DIR=/var/lib/docker/volumes/<volume>/_data/.agents
     # (host-side equivalent of AGENTS_HOST_DIR; skip for bind mounts)
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
+      # curl/wget are not in the slim image; python is the guaranteed probe.
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
       interval: 30s
-      timeout: 5s
+      timeout: 8s
       retries: 3
 
   # Allowlisted docker API for workspace containers — active default sidecar.
