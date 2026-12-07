@@ -29,6 +29,18 @@ export const QUESTION_PAGES = ["name", "vocation", "interests", "goal"] as const
 
 export type QuestionPage = (typeof QUESTION_PAGES)[number];
 
+/** Setup pages inside the setup step. Decision: Fabian, chat, 2026-12-08. */
+export const SETUP_PAGES = ["model", "host"] as const;
+
+export type SetupPage = (typeof SETUP_PAGES)[number];
+
+export const SETUP_LABEL: Record<SetupPage, string> = {
+  model: "Model",
+  host: "Host",
+};
+
+export type HostPlace = "" | "local" | "remote";
+
 export const QUESTION_LABEL: Record<QuestionPage, string> = {
   name: "Name",
   vocation: "Work",
@@ -64,6 +76,19 @@ export interface StartAnswers {
   goal: string;
 }
 
+/** Provider choice for the setup step. The key is never part of this record. */
+export interface SetupAnswers {
+  provider: string;
+  provider_model: string;
+  host_place: HostPlace;
+}
+
+export interface SetupProvider {
+  id: string;
+  label: string;
+  key_env?: string;
+}
+
 export interface StartRecord {
   done: boolean;
   step: StartStep;
@@ -73,6 +98,10 @@ export interface StartRecord {
   pages: QuestionPage[];
   answered: QuestionPage[];
   answers: StartAnswers;
+  setup_page: SetupPage;
+  setup_pages: SetupPage[];
+  setup_answered: SetupPage[];
+  setup: SetupAnswers;
   ambiguous: boolean;
 }
 
@@ -85,6 +114,56 @@ export function emptyAnswers(): StartAnswers {
     interests: [],
     interests_text: "",
     goal: "",
+  };
+}
+
+export function emptySetup(): SetupAnswers {
+  return { provider: "", provider_model: "", host_place: "" };
+}
+
+/** Continue stays off on the model page until a provider id has text. */
+export function providerReady(provider: string): boolean {
+  return provider.trim().length > 0;
+}
+
+export function setupChipState(current: SetupPage, page: SetupPage): "done" | "current" | "later" {
+  const at = SETUP_PAGES.indexOf(current);
+  const index = SETUP_PAGES.indexOf(page);
+  if (index < at) return "done";
+  if (index === at) return "current";
+  return "later";
+}
+
+/**
+ * What a setup submit may persist. The key stays off the onboarding record.
+ * A model answer may also set the workspace model pick and, when the provider
+ * has a key name, write that key through the existing secret route.
+ */
+export function setupSavePlan(
+  page: SetupPage,
+  action: "answer" | "skip",
+  setup: SetupAnswers,
+  secret?: { keyEnv: string; key: string },
+): {
+  page: SetupPage;
+  answers: SetupAnswers;
+  modelPick: { provider: string; model: string } | null;
+  secret: { keyEnv: string; key: string } | null;
+} {
+  const key = secret?.key.trim() ?? "";
+  const keyEnv = secret?.keyEnv.trim() ?? "";
+  return {
+    page,
+    answers: {
+      provider: setup.provider,
+      provider_model: setup.provider_model,
+      host_place: action === "skip" ? "" : setup.host_place,
+    },
+    modelPick:
+      page === "model" && action === "answer"
+        ? { provider: setup.provider.trim(), model: setup.provider_model.trim() }
+        : null,
+    secret: page === "model" && action === "answer" && key && keyEnv ? { keyEnv, key } : null,
   };
 }
 
@@ -129,20 +208,20 @@ export interface SetupCheck {
   later: boolean;
 }
 
-/** Placeholder rows until the setup step has real checks. */
+/** The setup rail. Only the model row is required. */
 export const SHELL_SETUP_CHECKS: SetupCheck[] = [
   {
-    id: "required-check",
-    label: "Required check",
-    detail: "No check is set.",
+    id: "model",
+    label: "Model",
+    detail: "Choose a provider.",
     required: true,
-    status: "pass",
+    status: "wait",
     later: false,
   },
   {
-    id: "optional-item",
-    label: "Optional item",
-    detail: "You can finish this item later.",
+    id: "host",
+    label: "Host",
+    detail: "You can choose this later.",
     required: false,
     status: "wait",
     later: false,
@@ -175,6 +254,10 @@ export function parseStartRecord(raw: unknown): StartRecord {
     pages: [...QUESTION_PAGES],
     answered: ambiguous ? [] : parseAnswered(row.answered),
     answers: ambiguous ? emptyAnswers() : parseAnswers(row.answers),
+    setup_page: ambiguous ? "model" : parseSetupPage(row.setup_page),
+    setup_pages: [...SETUP_PAGES],
+    setup_answered: ambiguous ? [] : parseSetupAnswered(row.setup_answered),
+    setup: ambiguous ? emptySetup() : parseSetup(row.setup),
     ambiguous,
   };
 }
@@ -194,6 +277,10 @@ export function restartRecord(record: StartRecord): StartRecord {
     pages: [...QUESTION_PAGES],
     answered: [],
     answers: emptyAnswers(),
+    setup_page: "model",
+    setup_pages: [...SETUP_PAGES],
+    setup_answered: [],
+    setup: emptySetup(),
     ambiguous: false,
   };
 }
@@ -241,6 +328,14 @@ function isQuestionPage(value: string): value is QuestionPage {
   return (QUESTION_PAGES as readonly string[]).includes(value);
 }
 
+function isSetupPage(value: string): value is SetupPage {
+  return (SETUP_PAGES as readonly string[]).includes(value);
+}
+
+function isHostPlace(value: string): value is HostPlace {
+  return value === "" || value === "local" || value === "remote";
+}
+
 function parsePage(value: unknown): QuestionPage {
   if (value == null) return "name";
   if (typeof value !== "string" || !isQuestionPage(value)) {
@@ -279,6 +374,46 @@ function parseAnswers(value: unknown): StartAnswers {
     interests: textList(row.interests),
     interests_text: text("interests_text"),
     goal: text("goal"),
+  };
+}
+
+function parseSetupPage(value: unknown): SetupPage {
+  if (value == null) return "model";
+  if (typeof value !== "string" || !isSetupPage(value)) {
+    throw new Error("The start record is not valid.");
+  }
+  return value;
+}
+
+function parseSetupAnswered(value: unknown): SetupPage[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new Error("The start record is not valid.");
+  const out: SetupPage[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !isSetupPage(item) || out.includes(item)) {
+      throw new Error("The start record is not valid.");
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+function parseSetup(value: unknown): SetupAnswers {
+  if (value == null) return emptySetup();
+  if (!value || typeof value !== "object") throw new Error("The start record is not valid.");
+  const row = value as Record<string, unknown>;
+  const text = (key: string) => {
+    const item = row[key];
+    if (item == null) return "";
+    if (typeof item !== "string") throw new Error("The start record is not valid.");
+    return item;
+  };
+  const place = text("host_place");
+  if (!isHostPlace(place)) throw new Error("The start record is not valid.");
+  return {
+    provider: text("provider"),
+    provider_model: text("provider_model"),
+    host_place: place,
   };
 }
 

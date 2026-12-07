@@ -1,24 +1,29 @@
 import React, { useEffect, useRef, useState } from "react";
 import { KlankerIntro } from "./KlankerIntro";
 import { Dialog } from "./ui/Dialog";
+import { Switch } from "./ui/Switch";
 import {
   INTEREST_CHOICES,
   QUESTION_LABEL,
   QUESTION_PAGES,
-  SHELL_SETUP_CHECKS,
+  SETUP_LABEL,
+  SETUP_PAGES,
   START_STEPS,
   STEP_LABEL,
   VOCATION_CHOICES,
-  checkStatusLabel,
   chipState,
-  continueLocked,
   emptyAnswers,
-  finishLater,
+  emptySetup,
   nameReady,
+  providerReady,
   questionChipState,
+  setupChipState,
   toggleChoice,
+  type HostPlace,
   type QuestionPage,
-  type SetupCheck,
+  type SetupAnswers,
+  type SetupPage,
+  type SetupProvider,
   type StartAnswers,
   type StartRecord,
 } from "../onboarding";
@@ -35,11 +40,19 @@ export interface OnboardingFrameProps {
   /** Load or save failed. The flow does not start. */
   error?: string | null;
   busy?: boolean;
-  checks?: SetupCheck[];
+  /** Providers this host already knows. The text field still accepts an id. */
+  providers?: SetupProvider[];
   onAdvance?: () => void;
   onBack?: () => void;
   /** Save or skip the open questionnaire page. */
   onSubmit?: (page: QuestionPage, answers: StartAnswers, action: "answer" | "skip") => void;
+  /** Save or skip the open setup page. The key is not part of `setup`. */
+  onSetup?: (
+    page: SetupPage,
+    setup: SetupAnswers,
+    action: "answer" | "skip",
+    secret?: { keyEnv: string; key: string },
+  ) => void;
   onRetry?: () => void;
   onClose?: () => void;
 }
@@ -52,41 +65,55 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
   record,
   error,
   busy = false,
-  checks,
+  providers = [],
   onAdvance,
   onBack,
   onSubmit,
+  onSetup,
   onRetry,
   onClose,
 }) => {
-  const [rows, setRows] = useState<SetupCheck[]>(() => checks ?? SHELL_SETUP_CHECKS);
   const page: QuestionPage = record?.page ?? "name";
+  const setupPage: SetupPage = record?.setup_page ?? "model";
   const answersKey = JSON.stringify(record?.answers ?? null);
+  const setupKey = JSON.stringify(record?.setup ?? null);
   const [draft, setDraft] = useState<StartAnswers>(() => record?.answers ?? emptyAnswers());
+  const [setupDraft, setSetupDraft] = useState<SetupAnswers>(() => record?.setup ?? emptySetup());
+  const [keyText, setKeyText] = useState("");
   const leave = useRef(false);
   const advanceRef = useRef(onAdvance);
   const submitRef = useRef(onSubmit);
+  const setupSubmitRef = useRef(onSetup);
   advanceRef.current = onAdvance;
   submitRef.current = onSubmit;
-  useEffect(() => {
-    if (checks) setRows(checks);
-  }, [checks]);
+  setupSubmitRef.current = onSetup;
   useEffect(() => {
     setDraft(record?.answers ?? emptyAnswers());
   }, [answersKey, record?.page, record?.user]);
+  useEffect(() => {
+    setSetupDraft(record?.setup ?? emptySetup());
+    setKeyText("");
+  }, [setupKey, record?.setup_page, record?.user]);
 
   const ambiguous = !!record?.ambiguous;
   const step = record && !record.done && !ambiguous ? record.step : null;
-  const locked = continueLocked(rows);
   const nameLocked = step === "questionnaire" && page === "name" && !nameReady(draft.name);
+  const keyEnv = providers.find((item) => item.id === setupDraft.provider.trim())?.key_env?.trim() ?? "";
+  const keyBlocked = step === "setup" && setupPage === "model" && keyText.trim().length > 0 && !keyEnv;
+  const setupLocked = step === "setup" && setupPage === "model" && (!providerReady(setupDraft.provider) || keyBlocked);
 
   const go = () => {
     if (leave.current || busy) return;
-    if (step === "setup" && locked) return;
+    if (setupLocked) return;
     if (nameLocked) return;
     leave.current = true;
     if (step === "questionnaire") {
       submitRef.current?.(page, draft, "answer");
+    } else if (step === "setup") {
+      const hostPlace: HostPlace = setupDraft.host_place === "remote" ? "remote" : "local";
+      const setup = setupPage === "host" ? { ...setupDraft, host_place: hostPlace } : setupDraft;
+      const secret = setupPage === "model" && keyText.trim() && keyEnv ? { keyEnv, key: keyText } : undefined;
+      setupSubmitRef.current?.(setupPage, setup, "answer", secret);
     } else {
       advanceRef.current?.();
     }
@@ -97,9 +124,16 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
 
   const skip = () => {
     if (leave.current || busy) return;
-    if (step !== "questionnaire" || page === "name") return;
-    leave.current = true;
-    submitRef.current?.(page, draft, "skip");
+    if (step === "questionnaire") {
+      if (page === "name") return;
+      leave.current = true;
+      submitRef.current?.(page, draft, "skip");
+    } else if (step === "setup" && setupPage === "host") {
+      leave.current = true;
+      setupSubmitRef.current?.(setupPage, { ...setupDraft, host_place: "" }, "skip");
+    } else {
+      return;
+    }
     window.setTimeout(() => {
       leave.current = false;
     }, 0);
@@ -116,7 +150,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
     return () => window.removeEventListener("keydown", skip);
     // `go` closes over the latest step and lock. Re-bind when those change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, busy, locked]);
+  }, [step, busy, setupLocked]);
 
   const title = error ? "Start" : ambiguous ? "Start" : step ? STEP_LABEL[step] : "Start";
 
@@ -129,35 +163,31 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
         onClick={step === "intro" ? () => go() : undefined}
       >
         {step === "setup" && (
-          <aside className="flex w-56 shrink-0 flex-col gap-3 border-r border-subtle p-4" data-setup-rail="true" aria-label="Checks">
-            <div className="text-[10px] uppercase tracking-wider text-ink-dim">Checks</div>
-            <ul className="flex flex-col gap-2">
-              {rows.map((item) => (
-                <li key={item.id} className="rounded-md border border-subtle bg-elevated p-2" data-check={item.id} data-required={item.required ? "true" : "false"} data-check-status={item.status} data-later={item.later ? "true" : "false"}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-ink-primary">{item.label}</span>
-                    <span className="text-[10px] uppercase tracking-wider text-ink-dim">{item.later ? "Later" : checkStatusLabel(item.status)}</span>
-                  </div>
-                  <p className="mt-1 text-[10px] text-ink-dim">{item.detail}</p>
-                  {item.required ? (
-                    <p className="mt-1 text-[10px] uppercase tracking-wider text-ink-muted">Required</p>
-                  ) : (
-                    <button
-                      type="button"
-                      className={`${quietBtn} mt-2`}
-                      disabled={item.later || busy}
-                      data-finish-later={item.id}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setRows((prev) => finishLater(prev, item.id));
-                      }}
-                    >
-                      Finish later
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
+          <aside className="flex w-56 shrink-0 flex-col gap-3 border-r border-subtle p-4" data-setup-rail="true" aria-label="Setup">
+            <div className="text-[10px] uppercase tracking-wider text-ink-dim">Setup</div>
+            <ol className="flex flex-col gap-2">
+              {SETUP_PAGES.map((name) => {
+                const state = setupChipState(setupPage, name);
+                const required = name === "model";
+                return (
+                  <li
+                    key={name}
+                    data-setup-step={name}
+                    data-setup-state={state}
+                    data-required={required ? "true" : "false"}
+                    aria-current={state === "current" ? "step" : undefined}
+                    className={`rounded-md border px-2 py-2 ${
+                      state === "current" ? "border-strong bg-elevated text-ink-primary" : "border-subtle text-ink-dim"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{SETUP_LABEL[name]}</span>
+                      <span className="text-[10px] uppercase tracking-wider">{required ? "Required" : "Optional"}</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
           </aside>
         )}
         <section className="flex min-w-0 flex-1 flex-col">
@@ -197,7 +227,19 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
             {step === "questionnaire" && (
               <QuestionPageView page={page} draft={draft} busy={busy} onDraft={setDraft} onEnter={() => go()} />
             )}
-            {step === "setup" && <p>This page checks the host.</p>}
+            {step === "setup" && (
+              <SetupPageView
+                page={setupPage}
+                draft={setupDraft}
+                providers={providers}
+                keyText={keyText}
+                keyBlocked={keyBlocked}
+                busy={busy}
+                onDraft={setSetupDraft}
+                onKeyText={setKeyText}
+                onEnter={() => go()}
+              />
+            )}
             {step === "persona" && <p>The Klanker setup opens on this step.</p>}
           </div>
           <footer className="flex items-center justify-between gap-2 border-t border-subtle px-4 py-3">
@@ -219,7 +261,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
                   Close
                 </button>
               )}
-              {step === "questionnaire" && page !== "name" && (
+              {((step === "questionnaire" && page !== "name") || (step === "setup" && setupPage !== "model")) && (
                 <button type="button" className={quietBtn} data-skip="true" disabled={busy} onClick={() => skip()}>
                   Skip
                 </button>
@@ -229,7 +271,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
                   type="button"
                   className={solidBtn}
                   data-continue="true"
-                  disabled={busy || (step === "setup" && locked) || nameLocked}
+                  disabled={busy || setupLocked || nameLocked}
                   onClick={() => go()}
                 >
                   Continue
@@ -242,6 +284,136 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
     </Dialog>
   );
 };
+
+function SetupPageView({
+  page,
+  draft,
+  providers,
+  keyText,
+  keyBlocked,
+  busy,
+  onDraft,
+  onKeyText,
+  onEnter,
+}: {
+  page: SetupPage;
+  draft: SetupAnswers;
+  providers: SetupProvider[];
+  keyText: string;
+  keyBlocked: boolean;
+  busy: boolean;
+  onDraft: (next: SetupAnswers) => void;
+  onKeyText: (value: string) => void;
+  onEnter: () => void;
+}) {
+  const enter = (event: React.KeyboardEvent) => {
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    onEnter();
+  };
+  const remote = draft.host_place === "remote";
+  return (
+    <div className="flex w-full max-w-md flex-col gap-4 text-left" data-setup-page={page}>
+      {page === "model" && (
+        <>
+          <div>
+            <p className="text-ink-primary">Choose a provider.</p>
+            <p className="mt-1 text-[10px] text-ink-dim">The provider is required. You can leave the model name and the key empty.</p>
+          </div>
+          {providers.length > 0 && (
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Providers">
+              {providers.map((item) => {
+                const on = draft.provider === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-provider={item.id}
+                    aria-pressed={on}
+                    disabled={busy}
+                    className={`inline-flex min-h-8 items-center rounded-md border px-2.5 py-1 text-[11px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current ${
+                      on
+                        ? "border-strong bg-elevated text-ink-primary"
+                        : "border-subtle bg-surface text-ink-secondary hover:border-strong hover:text-ink-primary"
+                    }`}
+                    onClick={() => onDraft({ ...draft, provider: item.id })}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-provider">
+            Provider
+            <input
+              id="start-provider"
+              data-provider-input="true"
+              className={fieldCls}
+              value={draft.provider}
+              maxLength={80}
+              autoComplete="off"
+              aria-required="true"
+              disabled={busy}
+              onChange={(event) => onDraft({ ...draft, provider: event.target.value })}
+              onKeyDown={enter}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-model">
+            Model name
+            <input
+              id="start-model"
+              data-model-input="true"
+              className={fieldCls}
+              value={draft.provider_model}
+              maxLength={120}
+              autoComplete="off"
+              disabled={busy}
+              onChange={(event) => onDraft({ ...draft, provider_model: event.target.value })}
+              onKeyDown={enter}
+            />
+            <span className="normal-case tracking-normal text-ink-dim">You can leave this empty.</span>
+          </label>
+          <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-provider-key">
+            Key
+            <input
+              id="start-provider-key"
+              data-key-input="true"
+              className={fieldCls}
+              type="password"
+              value={keyText}
+              maxLength={400}
+              autoComplete="off"
+              disabled={busy}
+              onChange={(event) => onKeyText(event.target.value)}
+              onKeyDown={enter}
+            />
+            <span className="normal-case tracking-normal text-ink-dim">You can add a key later.</span>
+          </label>
+          {keyBlocked && <p data-key-note="true">Clear the key. This provider has no key name.</p>}
+        </>
+      )}
+      {page === "host" && (
+        <>
+          <div>
+            <p className="text-ink-primary">Where should this app run?</p>
+            <p className="mt-1 text-[10px] text-ink-dim">Local is this computer. Remote is another computer. You can skip this step.</p>
+          </div>
+          <div className="flex items-center gap-3" data-host-switch="true">
+            <span className={remote ? "text-ink-dim" : "text-ink-primary"}>Local</span>
+            <Switch
+              checked={remote}
+              disabled={busy}
+              ariaLabel="Remote host"
+              onCheckedChange={(on) => onDraft({ ...draft, host_place: on ? "remote" : "local" })}
+            />
+            <span className={remote ? "text-ink-primary" : "text-ink-dim"}>Remote</span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 function QuestionPageView({
   page,
