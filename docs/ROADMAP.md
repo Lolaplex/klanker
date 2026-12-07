@@ -61,6 +61,18 @@ the full suite, ~47% smaller measured (121 vs 227 MB), shipped as
 `Dockerfile.alpine` — opt-in via `KLANKER_BASE_DOCKERFILE`, the
 Debian `Dockerfile` remains the public default.
 
+Deferred PWA surface (noted from the eureka-engine client read,
+PR #201 landed `id` + shortcuts + launch-param consumption; rest is
+maintainer-gated): `protocol_handlers` would let the installed PWA own
+`web+klanker://` links without the Tauri shell; `share_target` is the
+cheap path to "share text/file → new turn"; OPFS is the right home for
+artifact/blob caching when it lands (Range-capable — Cache API can't
+serve partials, which is also why sw.js now caches `status === 200`
+only); and eureka's multi-page pattern (one HTML entry per surface,
+no router) maps naturally onto `w-*` directive pages in the
+web-engine convergence — revisit when the shell port starts
+(`docs/plans/klanker-plugin-architecture.md`).
+
 ## Working rules
 
 - `dev` only. NEVER push to `main` (release = maintainer merge).

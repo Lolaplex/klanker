@@ -20,6 +20,7 @@ import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
 import { Dialog } from "./components/ui/Dialog";
 import { createDeltaQueue } from "./chatPersist";
+import { parseLaunchDeepLink } from "./launchDeepLink";
 import type { SessionFocusTarget, SessionRow, SidebarAttentionRow } from "./components/KlankerList";
 import {
   ChatBucket,
@@ -675,6 +676,36 @@ export function App() {
     }
     setNavOpen(false);
   };
+
+  // Launch deep links: consume ?workspace|?ws, ?persona, ?session and
+  // ?view=inbox once the workspace list is loaded. Notification taps
+  // (sw.js openWindow(data.url)) and manifest shortcuts land here on cold
+  // window opens — without this the params were silently dropped and the
+  // app opened at the last stored selection instead.
+  const deepLinkConsumed = useRef(false);
+  useEffect(() => {
+    if (deepLinkConsumed.current || !tree.workspacesLoaded) return;
+    const link = parseLaunchDeepLink(window.location.search);
+    if (!link) return;
+    deepLinkConsumed.current = true;
+    if (link.session && link.ws) {
+      selectChat(link.ws, link.persona, link.session, true);
+      focusSessionRow(link.ws, link.persona, link.session);
+    } else if (link.ws) {
+      selectPersona(link.ws, link.persona);
+    }
+    if (link.view === "inbox") {
+      const inboxWs = link.ws || selWsRef.current;
+      if (inboxWs) setWsModal({ id: inboxWs, tab: "inbox" });
+    }
+    const params = new URLSearchParams(window.location.search);
+    for (const key of ["workspace", "ws", "persona", "session", "view"]) params.delete(key);
+    const q = params.toString();
+    try {
+      window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : ""));
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot launch intent; selectChat/selectPersona are not memoized
+  }, [tree.workspacesLoaded]);
 
   useRelayEvents({
     activeInstance,
