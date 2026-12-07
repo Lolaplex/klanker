@@ -41,6 +41,14 @@ git -C "$SRC" fetch origin "$REF"
 git -C "$SRC" reset --hard "origin/$REF"
 git -C "$SRC" clean -fd -e 'Dockerfile.nas' -e 'compose.nas.*'
 
+# sh reads this script lazily — a reset that changed it would leave the rest
+# of the run executing the OLD file (measured 2026-12-07: the suite-key code
+# below shipped but the run still used the timestamp bust). Re-exec once so
+# the remainder always runs the fetched version.
+if [ "${SELF_DEPLOY_REEXEC:-0}" != "1" ] && [ "$0" != "stdin" ]; then
+    SELF_DEPLOY_REEXEC=1 exec sh "$0" "$@"
+fi
+
 # Key the suite pip layer to what the refs actually resolve to, not to a
 # timestamp: when no suite repo moved, the 12-repo clone+wheel layer hits
 # BuildKit cache (~3.5 min saved on a typical deploy); any moved ref changes
