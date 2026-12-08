@@ -119,7 +119,7 @@ def probe_host() -> HostCapabilities:
     runtimes = {cmd: _has_cmd(cmd) for cmd in COMMON_RUNTIMES}
     modules = {alias: _has_mod(pkg) for alias, pkg in SUITE_MODULES.items()}
     try:
-        ws_root = Workspace.from_env().root
+        ws_root = Workspace.from_env().dir
     except (ValueError, RuntimeError):
         ws_root = Host.from_env().dir
 

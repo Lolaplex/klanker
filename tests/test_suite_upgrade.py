@@ -352,13 +352,15 @@ class TestRoutines(unittest.TestCase):
         self.assertEqual(ran["status"], "no_update")
 
     def test_routine_workspace_field(self):
-        from agents_workspace import Workspace
+        from agents_workspace import Host
 
-        with tempfile.TemporaryDirectory() as wsdir:
-            old = os.environ.get("AGENTS_WORKSPACES_DIR")
-            os.environ["AGENTS_WORKSPACES_DIR"] = wsdir
+        with tempfile.TemporaryDirectory() as tmp:
+            old_host = os.environ.get("AGENTS_HOST_DIR")
+            old_workspaces = os.environ.get("AGENTS_WORKSPACES_DIR")
+            os.environ["AGENTS_HOST_DIR"] = str(Path(tmp) / "host")
+            os.environ.pop("AGENTS_WORKSPACES_DIR", None)
             try:
-                ws = Workspace.create("demo")
+                ws = Host.from_env().create("demo", label="demo")
                 job = add_routine(
                     name="wsjob",
                     prompt="check",
@@ -371,10 +373,12 @@ class TestRoutines(unittest.TestCase):
                 stored = json.loads(Path(job["_file"]).read_text(encoding="utf-8"))
                 self.assertEqual(stored["workspace"], "demo")
             finally:
-                if old is None:
-                    os.environ.pop("AGENTS_WORKSPACES_DIR", None)
+                if old_host is None:
+                    os.environ.pop("AGENTS_HOST_DIR", None)
                 else:
-                    os.environ["AGENTS_WORKSPACES_DIR"] = old
+                    os.environ["AGENTS_HOST_DIR"] = old_host
+                if old_workspaces is not None:
+                    os.environ["AGENTS_WORKSPACES_DIR"] = old_workspaces
 
     def test_no_update_and_delivery(self):
         job = add_routine(name="pulse", prompt="check", user="7", at="2026-01-01T00:00:00Z")

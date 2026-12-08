@@ -1733,25 +1733,6 @@ fn kill_tree(pid: u32) {
     }
 }
 
-/// Kill the owned child on app exit. Foreign serves are untouched.
-pub fn kill_owned(app: &AppHandle) {
-    let (owned, owned_pid) = {
-        let binding = app.state::<ServeState>();
-        let Ok(state) = binding.0.lock() else {
-            return;
-        };
-        (state.owned, state.pid)
-    };
-    if owned {
-        if let Some(pid) = owned_pid {
-            if pid_alive(pid) {
-                kill_tree(pid);
-            }
-        }
-        remove_pid_file(app, owned_pid);
-    }
-}
-
 // --- commands ------------------------------------------------------------
 
 /// All lifecycle work (TCP probes, tasklist/netstat, kill_tree, spawn
