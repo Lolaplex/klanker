@@ -444,7 +444,7 @@ def _routine_dirs() -> list[tuple[str, Path]]:
         if key in seen:
             continue
         seen.add(key)
-        rows.append((ws.label or ws.id or ws.root.name, path))
+        rows.append((ws.label or ws.id or ws.dir.name, path))
     return rows
 
 
@@ -452,7 +452,7 @@ def list_routines(ws: "Workspace | None" = None) -> list[dict[str, Any]]:
     """All workspaces' routines, or only ``ws``'s when given."""
     rows: list[dict[str, Any]] = []
     dirs = (
-        [(ws.label or ws.id or ws.root.name, ws.schedules)]
+        [(ws.label or ws.id or ws.dir.name, ws.schedules)]
         if ws is not None
         else _routine_dirs()
     )
