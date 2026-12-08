@@ -832,6 +832,7 @@ export function App() {
 
   const selectChat = (ws: string, persona: string, chatId: string, focus = false) => {
     flushDeltas();
+    setNavOpen(false);
     const key = `${ws} ${persona}`;
     const preBucket = normBucket(chatsRef.current[key] ?? loadBucket(key) ?? EMPTY_BUCKET);
     const preHit = preBucket.items.find((i) => i.id === chatId || (i.session && i.session === chatId));
@@ -898,6 +899,7 @@ export function App() {
 
   const newChat = (ws: string, persona: string) => {
     flushDeltas();
+    setNavOpen(false);
     const key = `${ws} ${persona}`;
     setSelWs(ws);
     setSelPersona(persona);
@@ -994,6 +996,7 @@ export function App() {
   };
 
   const openSettings = (tab: SettingsTab = "providers") => {
+    setNavOpen(false);
     setSettingsInitialTab(tab);
     setSettingsOpen(true);
   };
@@ -1987,6 +1990,8 @@ export function App() {
     [activeInstance, pushToast]
   );
 
+  const navSwipe = useRef<{ x: number; y: number } | null>(null);
+
   if (inst.auth !== "ok") {
     return <AuthGate auth={inst.auth} />;
   }
@@ -2058,6 +2063,20 @@ export function App() {
     markFirstPersonaSkipped(selWs, browserSessionStore());
     setPersonaSkipNonce((n) => n + 1);
   };
+  const navTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const t = e.touches[0];
+    navSwipe.current = t ? { x: t.clientX, y: t.clientY } : null;
+  };
+  const navTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = navSwipe.current;
+    navSwipe.current = null;
+    const t = e.changedTouches[0];
+    if (!start || !t) return;
+    const dx = start.x - t.clientX;
+    const dy = Math.abs(start.y - t.clientY);
+    if (dx > 60 && dx > dy * 2) setNavOpen(false);
+  };
+
   const personaNameCard = showCreateNameCard && pendingName
     ? {
         mode: "create" as const,
@@ -2116,12 +2135,14 @@ export function App() {
     >
       {navOpen && (
         <div
-          className="md:hidden fixed inset-0 z-40 bg-black/60"
+          className="md:hidden fixed inset-0 z-40 bg-black/70"
           onClick={() => setNavOpen(false)}
         />
       )}
       <div
-        className={`fixed inset-y-0 left-0 z-50 transform transition-transform md:static md:z-auto md:transform-none ${
+        onTouchStart={navTouchStart}
+        onTouchEnd={navTouchEnd}
+        className={`fixed inset-y-0 left-0 z-50 transform transition-transform duration-300 ease-out md:static md:z-auto md:transform-none ${
           navOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
         }`}
       >
@@ -2154,7 +2175,7 @@ export function App() {
           width={sidebarWidth}
           collapsed={effectiveSidebarCollapsed}
           onResize={setSidebarWidth}
-          onToggleCollapse={() => toggleSidebar()}
+          onToggleCollapse={() => { if (window.innerWidth < 768) setNavOpen(false); else toggleSidebar(); }}
           onExpandWs={tree.expandWs}
           onExpandPersona={tree.expandPersona}
           onSelectChat={(ws, p, id) => { selectChat(ws, p, id); setNavOpen(false); }}
@@ -2173,6 +2194,7 @@ export function App() {
             tree.expandWs(ws);
             setSelWs(ws);
             setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
+            setNavOpen(false);
           }}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenSettings={openSettings}
@@ -2245,6 +2267,12 @@ export function App() {
             </Suspense>
           ) : undefined}
           exportMenu={{ disabled: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
+          mobileHost={activeInstance && wsHosts && hostPickerVisible(wsHosts) ? {
+            rows: hostPickerRows(wsHosts),
+            binding: chatHostBinding,
+            switching: hostSwitching,
+            onSwitch: (id) => void handleSwitchHost(id),
+          } : null}
           controls={activeInstance && wsHosts && hostPickerVisible(wsHosts) ? (
             <HostPicker
               rows={hostPickerRows(wsHosts)}

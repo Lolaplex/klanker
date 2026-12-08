@@ -87,7 +87,7 @@ describe("U19 workbench clipping and resize persistence", () => {
     const tabs = src("src/components/ui/Tabs.tsx");
     assert.ok(tabs.includes("justify-start"), "tabs are not left aligned");
     assert.ok(tabs.includes("overflow-x-auto"), "tab overflow fallback missing");
-    assert.ok(tabs.includes("px-2.5 py-2 text-[11px] shrink-0"), "compact non-shrinking tab classes missing");
+    assert.ok(tabs.includes("px-2.5 py-2 text-[11px]") && tabs.includes("shrink-0 whitespace-nowrap"), "compact non-shrinking tab classes missing");
     const railTabClass = rail.split("tabClassName=", 2)[1]?.split("/>", 1)[0] || "";
     assert.ok(!railTabClass.includes("uppercase"), "workbench tabs must render concise mixed-case labels");
   });

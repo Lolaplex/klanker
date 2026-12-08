@@ -122,7 +122,7 @@ describe("W9A universal context menu", () => {
     return React.createElement("button", {
       type: "button",
       "data-testid": "menu-probe",
-      onContextMenu: (e: React.MouseEvent) => openMenu(e, items),
+      onContextMenu: (e: React.MouseEvent) => openMenu(e, items, { sheet: false }),
     }, "probe");
   }
 

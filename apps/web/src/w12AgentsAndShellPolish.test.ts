@@ -265,7 +265,7 @@ describe("W12D picker and composer ACP split", () => {
 describe("W12D fixed dialogs and shell cleanup", () => {
   it("passes fixedHeight through Settings and Workspace dialogs with a stable frame", () => {
     assert.ok(src("src/components/ui/Dialog.tsx").includes("fixedHeight?: boolean"), "Dialog fixedHeight prop missing");
-    assert.ok(src("src/components/ui/Dialog.tsx").includes("h-[min(82vh,640px)] max-h-[90vh]"), "fixed height class missing");
+    assert.ok(src("src/components/ui/Dialog.tsx").includes("md:h-[min(82vh,640px)] md:max-h-[90vh]"), "fixed height class missing");
     assert.ok(src("src/components/SettingsPanel.tsx").includes('title="SETTINGS" wide fixedHeight'), "SettingsPanel does not pass fixedHeight");
     assert.ok(src("src/components/WorkspaceModal.tsx").includes("wide fixedHeight"), "WorkspaceModal does not pass fixedHeight");
     assert.ok(src("src/components/SettingsPanel.tsx").includes("flex-1 min-h-0 overflow-y-auto"), "Settings tab scroll contract missing");

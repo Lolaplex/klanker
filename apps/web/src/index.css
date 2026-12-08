@@ -197,8 +197,14 @@
 
   html, body, #root {
     height: 100%;
+    height: 100dvh;
     background-color: var(--bg-main);
     overscroll-behavior: none;
+  }
+
+  button, a, input, textarea, select, [role="button"] {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
 
   body {
@@ -753,4 +759,12 @@ input[type="checkbox"]:disabled {
   .motion-bob, .motion-shake, .motion-hop,
   [data-mark-motion],
   [data-mark-motion] > [data-part] { animation: none; }
+}
+
+/* Mobile markdown must scroll inside its own wide blocks, never push the
+   chat page horizontally. */
+.klanker-md a,
+.klanker-md code:not(pre code) {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }

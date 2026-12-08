@@ -1,4 +1,5 @@
 import { Check, FolderPlus, MessageSquarePlus } from "lucide-react";
+import { KlankerMark } from "./KlankerMark";
 
 const STARTERS = [
   "Inspect this workspace and summarize what changed recently.",
@@ -28,12 +29,18 @@ export function OnboardingEmpty({
 }) {
   if (loading && !hasWorkspace) {
     return (
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-4 py-10 font-mono" data-testid="onboarding-loading">
-        <div>
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 py-6 font-mono md:gap-5 md:py-10" data-testid="onboarding-loading">
+        <div className="flex flex-col items-center gap-2 text-center md:hidden">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-subtle bg-surface">
+            <KlankerMark size={44} />
+          </div>
+          <h2 className="text-lg font-semibold text-ink-primary">Starting Klanker…</h2>
+        </div>
+        <div className="hidden md:block">
           <div className="text-[10px] uppercase tracking-[0.24em] text-ink-dim">klanker workbench</div>
           <h2 className="mt-2 text-xl font-semibold text-ink-primary">Starting local Klanker…</h2>
         </div>
-        <div className="grid gap-2 rounded-lg border border-subtle bg-surface p-3 sm:grid-cols-3">
+        <div className="hidden gap-2 rounded-lg border border-subtle bg-surface p-3 sm:grid-cols-3 md:grid">
           <SetupRow done={false} label="workspace" detail="loading…" />
           <SetupRow done={false} label="Klanker" detail="loading…" />
           <SetupRow done={false} label="local shell" detail="starting…" />
@@ -42,8 +49,17 @@ export function OnboardingEmpty({
     );
   }
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-4 py-10 font-mono">
-      <div>
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 py-6 font-mono md:gap-5 md:py-10">
+      <div className="flex flex-col items-center gap-2 pt-3 text-center md:hidden">
+        <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-subtle bg-surface">
+          <KlankerMark size={44} />
+        </div>
+        <h2 className="text-lg font-semibold text-ink-primary">{persona || "Klanker"}</h2>
+        <p className="max-w-xs text-[11px] leading-relaxed text-ink-secondary">
+          {hasWorkspace ? "Ready in this workspace. Pick a starter or write below." : "Create or select a workspace to begin."}
+        </p>
+      </div>
+      <div className="hidden md:block">
         <div className="text-[10px] uppercase tracking-[0.24em] text-ink-dim">klanker workbench</div>
         <h2 className="mt-2 text-xl font-semibold text-ink-primary">Start a focused session</h2>
         <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
@@ -53,7 +69,7 @@ export function OnboardingEmpty({
         </p>
       </div>
 
-      <div className="grid gap-2 rounded-lg border border-subtle bg-surface p-3 sm:grid-cols-3">
+      <div className="hidden gap-2 rounded-lg border border-subtle bg-surface p-3 sm:grid-cols-3 md:grid">
         <SetupRow done={hasWorkspace} label="workspace" detail={hasWorkspace ? workspace || "default" : "missing"} />
         <SetupRow done={hasPersona} label="Klanker" detail={hasPersona ? persona || "Klanker" : "select one"} />
         <SetupRow done label="local shell" detail="ready" />

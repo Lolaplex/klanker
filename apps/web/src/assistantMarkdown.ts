@@ -34,6 +34,13 @@ export function assistantMarkdownComponents(): Components {
         props.children
       );
     },
+    table(props) {
+      return React.createElement(
+        "div",
+        { className: "my-2 max-w-full overflow-x-auto" },
+        React.createElement("table", null, props.children)
+      );
+    },
     img(props) {
       const url = visibleImageSrc(typeof props.src === "string" ? props.src : "");
       if (!url) return React.createElement("span", null, props.alt || "image");

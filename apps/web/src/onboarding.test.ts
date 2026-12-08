@@ -430,7 +430,7 @@ describe("start frame dialog chrome", () => {
       assert.ok(document.querySelector('[role="dialog"]'), "shared dialog role missing");
       assert.ok(document.querySelector('[aria-label="Close"]'), "shared close button missing");
       assert.ok(view.html().includes("max-w-3xl"), "wide onboarding dialog width missing");
-      assert.ok(view.html().includes("bg-black/70"), "shared backdrop missing");
+      assert.ok(view.html().includes("bg-black/75"), "shared backdrop missing");
     } finally {
       view.unmount();
     }

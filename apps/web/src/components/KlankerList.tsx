@@ -12,6 +12,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Settings,
   Settings2,
   Share2,
   X,
@@ -165,7 +166,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     width, collapsed, onResize, onToggleCollapse, onExpandWs, onExpandPersona, onSelectChat,
     onSelectPersona, onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopyChat, onCopySessionId,
     onNewWorkspace, onJoinWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
-    onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, focusSession, emptyNote, loading = false,
+    onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, onOpenSettings, focusSession, emptyNote, loading = false,
     sessionActivity, personaAvatar, sessionUnread, openSessionKey, attentionRows = [],
   } = props;
   const [expandedPersonaId, setExpandedPersonaId] = useState(selPersona || "");
@@ -550,7 +551,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
             onClick={() => onSelectChat(ws, p.id, s.chatId)}
             onDoubleClick={() => startRename(ws, p.id, s)}
             title={s.session}
-            className={`flex min-h-8 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left font-mono text-[11px] ${chatSelected ? "text-ink-primary" : "text-ink-secondary"}`}
+            className={`flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left font-mono text-[11px] md:min-h-8 ${chatSelected ? "text-ink-primary" : "text-ink-secondary"}`}
           >
             <span className="flex min-w-0 items-center gap-1.5">
               {sessionActivity && s.session ? sessionActivity({
@@ -790,21 +791,43 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
 
       <div className="flex h-full min-h-0 flex-col">
         <div
-          className="h-11 shrink-0 border-b border-subtle"
+          className="flex h-11 shrink-0 items-center border-b border-subtle"
           data-testid="sidebar-logo-bar"
           onContextMenu={(e) => openMenu(e, backgroundMenuItems())}
         >
           <button
             type="button"
             onClick={onToggleCollapse}
-            title={iconMode ? "Expand sidebar (Ctrl/⌘ B)" : "Collapse sidebar (Ctrl/⌘ B)"}
-            aria-label={iconMode ? "Expand sidebar" : "Collapse sidebar"}
-            className="flex h-11 w-full items-center outline-none transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
+            title={desktopViewport ? (iconMode ? "Expand sidebar (Ctrl/⌘ B)" : "Collapse sidebar (Ctrl/⌘ B)") : "Close navigation"}
+            aria-label={desktopViewport ? (iconMode ? "Expand sidebar" : "Collapse sidebar") : "Close navigation"}
+            className="flex h-11 min-w-0 flex-1 items-center outline-none transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong md:w-full"
           >
             <span className="flex h-11 w-[52px] shrink-0 items-center justify-center">
               <KlankerMark size={26} className="shrink-0" />
             </span>
           </button>
+          {!desktopViewport && onOpenSettings ? (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title="Settings"
+              aria-label="Settings"
+              className="flex h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 items-center justify-center text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary md:hidden"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+          ) : null}
+          {!desktopViewport ? (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title="Close navigation"
+              aria-label="Close navigation"
+              className="flex h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 items-center justify-center text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary md:hidden"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          ) : null}
         </div>
 
         <div className="border-b border-subtle px-2 py-1.5">

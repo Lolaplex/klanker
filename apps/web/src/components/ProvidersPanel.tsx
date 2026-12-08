@@ -988,12 +988,12 @@ export function ProvidersPanel({
       (row.models?.length ?? 0) === 0;
     return (
       <article key={row.name} className="p-3" data-provider={row.name}>
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="truncate text-[12px] font-medium text-ink-primary">{displayName}</span>
-              {row.kind && row.kind !== "openai_compat" ? <span className="rounded-md border border-strong px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">{row.kind}</span> : null}
-              {pill ? <span className={`rounded-md border px-1.5 py-0.5 text-[9px] uppercase ${pill.cls}`}>{pill.label}</span> : null}
+              {row.kind && row.kind !== "openai_compat" ? <span className="whitespace-nowrap shrink-0 rounded-md border border-strong px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">{row.kind}</span> : null}
+              {pill ? <span className={`whitespace-nowrap shrink-0 rounded-md border px-1.5 py-0.5 text-[9px] uppercase ${pill.cls}`}>{pill.label}</span> : null}
               {row.models?.length ? <span className="text-[10px] text-ink-dim">{modelCountLabel(row.models.length)}</span> : null}
             </div>
             {!firstClass && displayName.toLowerCase() !== row.name.toLowerCase() ? <div className="mt-0.5 truncate text-[10px] font-mono text-ink-dim">{row.name}</div> : null}
@@ -1002,13 +1002,13 @@ export function ProvidersPanel({
             {showDiscoveryError ? <div className="mt-1 text-[10px] text-danger">Model discovery error: {row.models_error}</div> : null}
             {fileOverlay ? <div className="mt-1 text-[9px] text-ink-dim">{reset ? "Reset deletes only the file overlay; the package default returns." : "File overlay — deleting it restores the package default."}</div> : null}
           </div>
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-            <button type="button" onClick={() => void probe(row.name)} disabled={probeBusy === row.name} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-40">{probeBusy === row.name ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}Probe</button>
-            <button type="button" onClick={() => configure(row)} aria-expanded={expanded} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />Configure</button>
+          <div className="grid w-full shrink-0 grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end sm:gap-1.5">
+            <button type="button" onClick={() => void probe(row.name)} disabled={probeBusy === row.name} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary disabled:opacity-40">{probeBusy === row.name ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}Probe</button>
+            <button type="button" onClick={() => configure(row)} aria-expanded={expanded} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />Configure</button>
             {row.source === "file" ? (
-              <button type="button" onClick={() => void drop(row)} title={fileOverlay ? "The package default returns" : undefined} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-danger"><Trash2 className="h-3 w-3" />{reset ? "Reset" : "Delete"}</button>
+              <button type="button" onClick={() => void drop(row)} title={fileOverlay ? "The package default returns" : undefined} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-danger"><Trash2 className="h-3 w-3" />{reset ? "Reset" : "Delete"}</button>
             ) : (
-              <button type="button" onClick={() => void hideProvider(row)} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><EyeOff className="h-3 w-3" />Hide</button>
+              <button type="button" onClick={() => void hideProvider(row)} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><EyeOff className="h-3 w-3" />Hide</button>
             )}
           </div>
         </div>
@@ -1160,17 +1160,17 @@ export function ProvidersPanel({
     const canAuth = curated && agent.installed && !!(agent.authKind || agent.apiKeyEnv);
     return (
       <article key={providerName} className="rounded-xl border border-strong bg-surface p-3" data-coding-agent={agent.id} {...(configured ? { "data-provider": providerName } : {})}>
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <Bot className="h-3.5 w-3.5 text-ink-muted" />
               <span className="truncate text-[12px] text-ink-primary">{agent.label}</span>
-              {agent.installed ? <span className="rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success" title={agent.path || "installed"}>INSTALLED</span> : <span className="rounded-md border border-strong px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">NOT INSTALLED</span>}
-              {configured ? <span className="rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">ENABLED</span> : null}
-              {agent.installed && agent.authenticated === true ? <span className="rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">SIGNED IN</span> : null}
-              {agent.installed && agent.authenticated === false ? <span className="rounded-md border border-warn/50 px-1.5 py-0.5 text-[9px] uppercase text-warn">SIGN IN NEEDED</span> : null}
-              {countLabel ? <span className="rounded-md border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{countLabel}</span> : null}
-              {agent.custom ? <span className="rounded-md border border-subtle px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">custom</span> : null}
+              {agent.installed ? <span className="whitespace-nowrap shrink-0 rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success" title={agent.path || "installed"}>INSTALLED</span> : <span className="whitespace-nowrap shrink-0 rounded-md border border-strong px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">NOT INSTALLED</span>}
+              {configured ? <span className="whitespace-nowrap shrink-0 rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">ENABLED</span> : null}
+              {agent.installed && agent.authenticated === true ? <span className="whitespace-nowrap shrink-0 rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">SIGNED IN</span> : null}
+              {agent.installed && agent.authenticated === false ? <span className="whitespace-nowrap shrink-0 rounded-md border border-warn/50 px-1.5 py-0.5 text-[9px] uppercase text-warn">SIGN IN NEEDED</span> : null}
+              {countLabel ? <span className="whitespace-nowrap shrink-0 rounded-md border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{countLabel}</span> : null}
+              {agent.custom ? <span className="whitespace-nowrap shrink-0 rounded-md border border-subtle px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">custom</span> : null}
             </div>
             <div className="mt-1 truncate font-mono text-[10px] text-ink-dim" title={agent.command}>{agent.command || "no spawn command configured"}</div>
             <div className="mt-1 text-[10px] text-ink-dim">{agent.detectionUnavailable ? "Restart local relay to refresh CLI detection" : agent.hint}</div>
@@ -1180,7 +1180,7 @@ export function ProvidersPanel({
             {agentProbe && agentProbe.status !== "ok" ? <div className="mt-1 text-[10px] text-danger">probe: {probeText(agentProbe)}</div> : null}
             {!agent.error && !probeError && agentProbe?.detail ? <div className="mt-1 text-[10px] text-ink-secondary">{agentProbe.detail}</div> : null}
           </div>
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+          <div className="grid w-full shrink-0 grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end sm:gap-1.5">
             {configured && row ? (
               <>
                 {canInstall ? (
@@ -1188,12 +1188,12 @@ export function ProvidersPanel({
                     {installing ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}{installing ? "Installing…" : "Install"}
                   </button>
                 ) : null}
-                <button type="button" onClick={() => void probe(providerName)} disabled={probeBusy === providerName} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-40">{probeBusy === providerName ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}Probe</button>
+                <button type="button" onClick={() => void probe(providerName)} disabled={probeBusy === providerName} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary disabled:opacity-40">{probeBusy === providerName ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}Probe</button>
                 {canAuth ? (
-                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
+                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
                 ) : null}
-                <button type="button" onClick={() => edit(row)} aria-expanded={editing === providerName} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />Edit</button>
-                <button type="button" onClick={() => void disableAgent(row)} disabled={agentBusy === providerName} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-danger disabled:opacity-40"><Trash2 className="h-3 w-3" />{agentBusy === providerName ? "disabling…" : "Disable"}</button>
+                <button type="button" onClick={() => edit(row)} aria-expanded={editing === providerName} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />Edit</button>
+                <button type="button" onClick={() => void disableAgent(row)} disabled={agentBusy === providerName} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-danger disabled:opacity-40"><Trash2 className="h-3 w-3" />{agentBusy === providerName ? "disabling…" : "Disable"}</button>
               </>
             ) : canInstall ? (
               <>
@@ -1201,14 +1201,14 @@ export function ProvidersPanel({
                   {installing ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}{installing ? "Installing…" : "Install"}
                 </button>
                 {canAuth ? (
-                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
+                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
                 ) : null}
               </>
             ) : (
               <>
                 <button type="button" onClick={() => void enableAgent(agent.id, agent.command)} disabled={agentBusy === agent.id || !agent.command.trim() || installBlocked} className="shrink-0 rounded-md bg-accent px-3 py-2 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{agentBusy === agent.id ? "enabling…" : "Enable"}</button>
                 {canAuth ? (
-                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
+                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
                 ) : null}
               </>
             )}
