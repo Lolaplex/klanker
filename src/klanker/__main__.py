@@ -47,7 +47,10 @@ def _maybe_generate_web_token(no_auth: bool) -> str:
     """
     no_auth = no_auth or os.environ.get("RELAY_NO_AUTH", "").strip().lower() in (
         "1", "true", "yes")
-    if os.environ.get("RELAY_WEB_TOKEN") or no_auth:
+    if os.environ.get("RELAY_WEB_TOKEN"):
+        return ""
+    if no_auth:
+        os.environ["RELAY_NO_AUTH"] = "1"
         return ""
     import secrets
 

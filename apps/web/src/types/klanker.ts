@@ -572,6 +572,13 @@ export interface InboxTask {
   wake?: boolean;
 }
 
+export interface WorkspaceAdoptResult {
+  ok?: boolean;
+  workspace?: string;
+  adopted?: boolean;
+  error?: string;
+}
+
 /** GET /v1/workspaces/<ws>/hosts payload. */
 export interface WorkspaceHosts {
   workspace: string;

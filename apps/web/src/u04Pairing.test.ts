@@ -486,6 +486,163 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
   });
 });
 
+describe("WorkspaceModal collision adopt action", () => {
+  const adoptInst = { ...inst, endpoint: { base_url: "" } } as KlankerInstance;
+  const row = (): WorkspaceRow =>
+    ({
+      id: "alpha",
+      label: "alpha",
+      sync_policy: "synced",
+      sync_hosts: [],
+      repos: [],
+      execution: { failover: "none" },
+    }) as unknown as WorkspaceRow;
+  const baseHosts = (): WorkspaceHosts => ({
+    workspace: "alpha",
+    sync_policy: "synced",
+    owner: "dev-me",
+    default_host: "dev-me",
+    hub_offline: false,
+    self_device_id: "dev-me",
+    hosts: [
+      { device_id: "dev-me", label: "devbox", role: "owner", self: true, online: true, via: "local", last_seen: 0, status: "online", leases: [] },
+    ],
+  });
+  const jsonResponse = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+  function installFetch(opts: { collision: boolean; adoptStatus?: number }) {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+    let collision = opts.collision;
+    const orig = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async (input: unknown, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : ((input as { url?: string })?.url || "");
+      const method = init?.method || "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url, method, body });
+      if (url === "/v1/workspaces/alpha/adopt" && method === "POST") {
+        if ((opts.adoptStatus || 200) !== 200) {
+          return jsonResponse({ ok: false, workspace: "alpha", error: "pending collision exists but its hub link is not attached" }, opts.adoptStatus || 409);
+        }
+        collision = false;
+        return jsonResponse({ ok: true, workspace: "alpha", adopted: true });
+      }
+      if (url === "/v1/workspaces/alpha/hosts") {
+        return jsonResponse({
+          ...baseHosts(),
+          ...(collision ? { sync_rejected: true, sync_error: "workspace id collides on hub" } : {}),
+        });
+      }
+      if (url === "/v1/workspaces") {
+        return jsonResponse({ workspaces: [{ id: "alpha", label: "adopted alpha", sync_policy: "synced" }] });
+      }
+      if (url === "/v1/hub/devices") return jsonResponse({ devices: [] });
+      if (url === "/v1/host") return jsonResponse({ host_id: "host-me", host_label: "devbox" });
+      return jsonResponse({});
+    };
+    return {
+      calls,
+      restore: () => {
+        (globalThis as { fetch: unknown }).fetch = orig;
+      },
+    };
+  }
+
+  async function settle() {
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        await new Promise((res) => setTimeout(res, 0));
+      });
+    }
+  }
+
+  async function renderSharing(onSaved: (row: WorkspaceRow) => void = () => {}) {
+    const rendered = await renderInDom(
+      React.createElement(WorkspaceModal, {
+        instance: adoptInst,
+        workspace: row(),
+        initialTab: "sharing",
+        onSaved,
+        onClose: () => {},
+      } as never)
+    );
+    await settle();
+    return rendered;
+  }
+
+  async function click(el: Element) {
+    await act(async () => {
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await new Promise((res) => setTimeout(res, 10));
+    });
+    await settle();
+  }
+
+  const adoptButton = () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Adopt remote workspace")) as HTMLButtonElement | undefined;
+
+  it("renders Adopt only for sync_rejected and POSTs the exact backend payload on click", async () => {
+    const fx = installFetch({ collision: true });
+    const saved: WorkspaceRow[] = [];
+    try {
+      const r = await renderSharing((savedRow) => saved.push(savedRow));
+      try {
+        const button = adoptButton();
+        assert.ok(button, "adopt button missing on collision");
+        assert.ok((button.className || "").includes("min-h-[40px]"), "touch sizing missing");
+        await click(button);
+        const posts = fx.calls.filter((c) => c.url === "/v1/workspaces/alpha/adopt");
+        assert.equal(posts.length, 1);
+        assert.equal(posts[0].method, "POST");
+        assert.deepEqual(posts[0].body, {});
+        assert.ok(fx.calls.some((c) => c.url === "/v1/workspaces" && c.method === "GET"), "workspace list not refreshed");
+        assert.ok(fx.calls.filter((c) => c.url === "/v1/workspaces/alpha/hosts").length >= 2, "sync status not refreshed");
+        assert.equal(saved[0]?.label, "adopted alpha");
+        assert.equal(adoptButton(), undefined, "adopt button remains after successful adoption");
+      } finally {
+        r.unmount();
+      }
+    } finally {
+      fx.restore();
+    }
+  });
+
+  it("surfaces a concise inline error when adoption fails", async () => {
+    const fx = installFetch({ collision: true, adoptStatus: 409 });
+    try {
+      const r = await renderSharing();
+      try {
+        const button = adoptButton();
+        assert.ok(button, "adopt button missing on collision");
+        await click(button);
+        const err = document.querySelector('[data-testid="ws-adopt-error"]');
+        assert.ok(err, "inline adoption error missing");
+        assert.ok((err.textContent || "").includes("409: pending collision exists"), "backend error not surfaced");
+        assert.ok(adoptButton(), "adopt action must remain available after failure");
+      } finally {
+        r.unmount();
+      }
+    } finally {
+      fx.restore();
+    }
+  });
+
+  it("does not render Adopt on a healthy non-colliding workspace", async () => {
+    const fx = installFetch({ collision: false });
+    try {
+      const r = await renderSharing();
+      try {
+        assert.equal(adoptButton(), undefined, "healthy workspace rendered adopt action");
+        assert.equal(document.querySelector('[data-testid="ws-sync-rejected"]'), null, "healthy workspace rendered collision banner");
+      } finally {
+        r.unmount();
+      }
+    } finally {
+      fx.restore();
+    }
+  });
+});
+
 describe("api.setHostLabel wire contract", () => {
   it("PATCHes /v1/host with { label }, never { host_label }", async () => {
     const calls: { url: string; init?: RequestInit }[] = [];

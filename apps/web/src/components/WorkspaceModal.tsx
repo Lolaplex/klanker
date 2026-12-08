@@ -76,6 +76,8 @@ export const WorkspaceModal: React.FC<Props> = ({
   const approvalMode = workspace.approval_mode || "";
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [adoptBusy, setAdoptBusy] = useState(false);
+  const [adoptError, setAdoptError] = useState<string | null>(null);
 
   const showSharing = instance.kind === "local" || instance.id === "local";
   // Legacy rows may read `shared` from disk — the backend enforces it
@@ -230,6 +232,21 @@ export const WorkspaceModal: React.FC<Props> = ({
     syncPolicy === "shared" ||
     String(workspace.sync_policy || "").trim().toLowerCase() === "shared";
 
+  const adoptRemoteWorkspace = async () => {
+    if (adoptBusy) return;
+    setAdoptBusy(true);
+    setAdoptError(null);
+    try {
+      await api.adoptWorkspace(workspace.id);
+      const rows = await api.listWorkspaces(instance).catch(() => [] as WorkspaceRow[]);
+      onSaved(rows.find((row) => row.id === workspace.id) || workspace);
+      await hostsSwr.refresh().catch(() => undefined);
+    } catch (e) {
+      setAdoptError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAdoptBusy(false);
+    }
+  };
 
   const save = async () => {
     if (busy) return;
@@ -412,9 +429,24 @@ export const WorkspaceModal: React.FC<Props> = ({
                 <p className="text-[10px] text-amber-500">hub offline — member devices are unreachable right now.</p>
               )}
               {wsHosts?.sync_rejected && (
-                <p className="text-[10px] text-danger" data-testid="ws-sync-rejected">
-                  {wsHosts.sync_error || "Hub rejected sync for this workspace — its ID may collide with a local workspace on the hub."}
-                </p>
+                <div className="flex flex-col gap-2 rounded-md border border-danger/50 px-2.5 py-2" data-testid="ws-sync-rejected">
+                  <p className="text-[10px] text-danger">
+                    {wsHosts.sync_error || "Hub rejected sync for this workspace — its ID may collide with a local workspace on the hub."}
+                  </p>
+                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void adoptRemoteWorkspace()}
+                      disabled={adoptBusy}
+                      className="inline-flex min-h-[40px] items-center justify-center rounded-md border border-danger/50 px-3 text-[10px] text-danger hover:bg-hover disabled:opacity-50 sm:h-8 sm:min-h-0"
+                    >
+                      {adoptBusy ? "adopting…" : "Adopt remote workspace"}
+                    </button>
+                    {adoptError && (
+                      <p className="text-[10px] text-danger" data-testid="ws-adopt-error">{adoptError}</p>
+                    )}
+                  </div>
+                </div>
               )}
               {!wsHosts?.hub_offline && !wsHosts?.sync_rejected && wsHosts?.peers_degraded && (
                 <p className="text-[10px] text-amber-500">

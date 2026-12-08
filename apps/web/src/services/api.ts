@@ -37,6 +37,7 @@ import type {
   StoreListResult,
   StorePaneResult,
   TracePage,
+  WorkspaceAdoptResult,
   WorkspaceHosts,
   WorkspacePolicyPatch,
   WorkspaceRow,
@@ -2708,6 +2709,14 @@ export const api = {
   async fetchWorkspaceHosts(ws: string): Promise<WorkspaceHosts> {
     return localRelayJson<WorkspaceHosts>(
       `/v1/workspaces/${encodeURIComponent(ws)}/hosts`
+    );
+  },
+
+  async adoptWorkspace(ws: string, hub = ""): Promise<WorkspaceAdoptResult> {
+    return localRelayJson<WorkspaceAdoptResult>(
+      `/v1/workspaces/${encodeURIComponent(ws)}/adopt`,
+      "POST",
+      hub.trim() ? { hub: hub.trim() } : {}
     );
   },
 
