@@ -1,0 +1,148 @@
+import "./testing/domSetup.ts";
+import assert from "node:assert/strict";
+import { beforeEach, describe, it } from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { WorkspaceSwitcherFooter } from "./components/WorkspaceSwitcherFooter.tsx";
+import { WORKSPACE_ORDER_STORAGE_KEY } from "./lib/workspaceOrder.ts";
+import type { WorkspaceRow } from "./types/klanker.ts";
+
+async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => void }> {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => {
+    root.render(el);
+  });
+  return {
+    unmount: () => {
+      act(() => root.unmount());
+      host.remove();
+    },
+  };
+}
+
+function ws(id: string, label?: string): WorkspaceRow {
+  return { id, label } as WorkspaceRow;
+}
+
+function renderFooter(workspaces: WorkspaceRow[], activeWs = workspaces[0] || null) {
+  return renderInDom(React.createElement(WorkspaceSwitcherFooter, {
+    workspaces,
+    activeWs,
+    badgeOf: () => ({ kind: "local" as const, count: 0, tooltip: "" }),
+    iconMode: false,
+    onSwitchWorkspace: () => {},
+    onNewWorkspace: () => {},
+    onWorkspaceSettings: () => {},
+  }));
+}
+
+async function click(el: Element) {
+  await act(async () => {
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await new Promise((res) => setTimeout(res, 30));
+  });
+}
+
+async function fireDrag(type: string, el: Element) {
+  await act(async () => {
+    el.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+    await new Promise((res) => setTimeout(res, 20));
+  });
+}
+
+async function openSwitcher() {
+  const trigger = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
+  assert.ok(trigger, "workspace switcher trigger missing");
+  await click(trigger);
+}
+
+function rowIds(): string[] {
+  return [...document.querySelectorAll('[data-workspace-row="true"]')].map((el) => el.getAttribute("data-workspace-id") || "");
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  document.documentElement.style.removeProperty("--klanker-workspace-switcher-width");
+});
+
+describe("WorkspaceSwitcherFooter ordering", () => {
+  it("renders workspaces alphabetically by display label by default", async () => {
+    const rows = [ws("sync-test"), ws("sync-testung"), ws("web-engine"), ws("ws_0458a6092b45", "mainpc")];
+    const r = await renderFooter(rows, rows[0]);
+    try {
+      await openSwitcher();
+      assert.deepEqual(rowIds(), ["ws_0458a6092b45", "sync-test", "sync-testung", "web-engine"]);
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("drag-and-drop reorders rows, shows the sidebar accent indicator, and persists", async () => {
+    const rows = [ws("alpha"), ws("beta"), ws("gamma")];
+    const r = await renderFooter(rows, rows[0]);
+    try {
+      await openSwitcher();
+      assert.deepEqual(rowIds(), ["alpha", "beta", "gamma"]);
+      const alpha = document.querySelector('[data-workspace-id="alpha"]') as HTMLElement;
+      const gamma = document.querySelector('[data-workspace-id="gamma"]') as HTMLElement;
+      assert.ok(alpha && gamma, "workspace rows missing");
+      await fireDrag("dragstart", gamma);
+      await fireDrag("dragover", alpha);
+      assert.ok(alpha.querySelector('[data-drop-indicator="bottom"]'), "accent insertion line missing");
+      await fireDrag("drop", alpha);
+      assert.deepEqual(rowIds(), ["alpha", "gamma", "beta"]);
+      assert.deepEqual(JSON.parse(localStorage.getItem(WORKSPACE_ORDER_STORAGE_KEY) || "[]"), ["alpha", "gamma", "beta"]);
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("Alt+ArrowDown and Alt+ArrowUp reorder the focused row accessibly", async () => {
+    const rows = [ws("alpha"), ws("beta"), ws("gamma")];
+    const r = await renderFooter(rows, rows[0]);
+    try {
+      await openSwitcher();
+      const alpha = document.querySelector('[data-workspace-id="alpha"]') as HTMLElement;
+      alpha.focus();
+      assert.equal(document.activeElement, alpha, "workspace row did not receive focus");
+      await act(async () => {
+        alpha.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true, cancelable: true }));
+        await new Promise((res) => setTimeout(res, 20));
+      });
+      assert.deepEqual(rowIds(), ["beta", "alpha", "gamma"]);
+      await act(async () => {
+        alpha.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true, cancelable: true }));
+        await new Promise((res) => setTimeout(res, 20));
+      });
+      assert.deepEqual(rowIds(), ["alpha", "beta", "gamma"]);
+      assert.deepEqual(JSON.parse(localStorage.getItem(WORKSPACE_ORDER_STORAGE_KEY) || "[]"), ["alpha", "beta", "gamma"]);
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("measures the expanded footer and wires the desktop popover to that width", async () => {
+    const rows = [ws("alpha"), ws("beta")];
+    const r = await renderFooter(rows, rows[0]);
+    try {
+      const footer = document.querySelector('[data-testid="workspace-switcher-footer"]') as HTMLElement;
+      assert.ok(footer, "footer missing");
+      Object.defineProperty(footer, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ x: 0, y: 0, top: 0, left: 0, right: 272, bottom: 48, width: 272, height: 48, toJSON: () => ({}) }),
+      });
+      await openSwitcher();
+      assert.equal(document.documentElement.style.getPropertyValue("--klanker-workspace-switcher-width"), "272px");
+      const row = document.querySelector('[data-workspace-row="true"]') as HTMLElement;
+      assert.ok(row, "popover row missing");
+      let popup = row.parentElement;
+      while (popup && !popup.className.includes("klanker-menu-enter")) popup = popup.parentElement;
+      assert.ok(popup, "popover panel missing");
+      assert.ok(popup.className.includes("w-[var(--klanker-workspace-switcher-width,15rem)]"), `width variable class missing: ${popup.className}`);
+    } finally {
+      r.unmount();
+    }
+  });
+});

@@ -1,7 +1,8 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { quietLocalProxyOptions } from "./src/lib/viteProxy";
 
-const relay = process.env.VITE_RELAY_URL || "http://localhost:8787";
+const relay = process.env.VITE_RELAY_URL || "http://127.0.0.1:8787";
 
 export default defineConfig({
   plugins: [react()],
@@ -48,8 +49,8 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     proxy: {
-      "/v1": relay,
-      "/health": relay,
+      "/v1": quietLocalProxyOptions(relay),
+      "/health": quietLocalProxyOptions(relay),
     },
   },
 });
