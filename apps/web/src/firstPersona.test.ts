@@ -595,7 +595,7 @@ describe("FirstPersonaCard dialog shell", () => {
     try {
       const html = r.html();
       assert.ok(html.includes('role="dialog"'), "dialog role missing");
-      assert.ok(html.includes("bg-black/70"), "shared dark backdrop missing");
+      assert.ok(html.includes("bg-black/75"), "shared dark backdrop missing");
       assert.ok(html.includes('data-testid="first-persona-card"'), "card test id missing");
       assert.equal((html.match(/Name your first Klanker/g) || []).length, 1, "duplicate card title rendered");
       assert.ok(!html.includes('id="first-persona-title"'), "internal standalone title leaked into dialog");

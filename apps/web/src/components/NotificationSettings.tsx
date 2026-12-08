@@ -531,16 +531,16 @@ export function NotificationSettings({
             const enabled = st ? (st.configured && effectivePrefs.channels[m.id]) : effectivePrefs.channels[m.id];
             return (
               <article key={m.id} className="p-3" data-notif-channel={m.id}>
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-col gap-3 min-[480px]:flex-row min-[480px]:items-center min-[480px]:justify-between">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[12px] font-medium text-ink-primary">{m.label}</span>
                       {configured ? (
-                        <span className="rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">
+                        <span className="whitespace-nowrap shrink-0 rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">
                           CONFIGURED
                         </span>
                       ) : (
-                        <span className="rounded-md border border-strong px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">
+                        <span className="whitespace-nowrap shrink-0 rounded-md border border-strong px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">
                           NOT CONFIGURED
                         </span>
                       )}
@@ -554,13 +554,13 @@ export function NotificationSettings({
                       </div>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     {st?.configured ? (
                       <button
                         type="button"
                         onClick={() => void testExternalChannel(m.id)}
                         disabled={isTesting || isBusy}
-                        className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-40"
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-md border border-strong px-2 text-[10px] min-[480px]:h-8 min-[480px]:min-h-0 text-ink-secondary hover:text-ink-primary disabled:opacity-40"
                       >
                         {isTesting ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
                         Test
@@ -570,7 +570,7 @@ export function NotificationSettings({
                       type="button"
                       onClick={() => openConfigure(m.id)}
                       aria-expanded={expanded}
-                      className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"
+                      className="inline-flex min-h-[40px] items-center gap-1 rounded-md border border-strong px-2 text-[10px] min-[480px]:h-8 min-[480px]:min-h-0 text-ink-secondary hover:text-ink-primary"
                     >
                       <Pencil className="h-3 w-3" />
                       Configure

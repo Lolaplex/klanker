@@ -228,7 +228,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   };
 
   return (
-    <Dialog open onClose={onClose} title="SETTINGS" wide fixedHeight>
+    <Dialog open onClose={onClose} title="SETTINGS" wide fixedHeight mobileFullScreen>
         <Tabs
           value={tab}
           onValueChange={(v) => setTab(v as typeof tab)}

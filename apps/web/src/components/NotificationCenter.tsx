@@ -29,7 +29,7 @@ export function relativeNotificationTime(item: NotificationItem, now = Date.now(
 }
 
 const bellBtn =
-  "relative inline-flex h-10 min-w-10 items-center justify-center gap-1 rounded-md border border-subtle bg-transparent px-2 text-[11px] font-mono text-ink-secondary transition-colors hover:bg-hover hover:border-strong hover:text-ink-primary md:h-8 md:min-w-8";
+  "relative inline-flex h-11 min-h-[44px] w-11 min-w-[44px] items-center justify-center gap-1 rounded-full border border-transparent bg-transparent text-[11px] font-mono text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:min-h-0 md:w-8 md:min-w-8 md:rounded-md md:border-subtle md:px-2 md:hover:border-strong";
 
 const rowIconBtn =
   "inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-transparent text-ink-dim transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary md:min-h-9 md:min-w-9";
@@ -81,7 +81,7 @@ export function NotificationCenter({
             <span
               data-testid="notif-badge"
               aria-label={`${unreadCount} unread notifications`}
-              className="absolute -right-1 -top-1 min-w-4 rounded-full border border-strong bg-accent px-1 py-px text-center text-[9px] leading-3 text-accent-ink"
+              className="absolute right-0.5 top-0.5 min-w-4 rounded-full border border-strong bg-accent px-1 py-px text-center text-[9px] leading-3 text-accent-ink"
             >
               {unreadCount > 99 ? "99+" : unreadCount}
             </span>

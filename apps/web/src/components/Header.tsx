@@ -1,6 +1,8 @@
 import React from "react";
-import { Copy, Download, Map, Menu, Minus, MoreHorizontal, PanelRight, Search, Settings, Square, WifiOff, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, Map, Menu, Minus, Monitor, MoreHorizontal, PanelRight, Search, Settings, Square, WifiOff, X } from "lucide-react";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
+import { BottomSheet } from "./ui/BottomSheet";
+import { bindingText, type HostBinding, type HostRow } from "../hostPicker";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 
 interface HeaderProps {
@@ -32,6 +34,14 @@ interface HeaderProps {
   pendingApprovals?: number;
   /** Host/provider pickers and turn controls moved out of the chat stream. */
   controls?: React.ReactNode;
+  /** Mobile overflow-sheet host section. This is the data behind the desktop
+   *  host chip, without nesting one sheet inside another. */
+  mobileHost?: {
+    rows: HostRow[];
+    binding: HostBinding;
+    switching: boolean;
+    onSwitch: (deviceId: string) => void;
+  } | null;
   /** Persona cube for the open chat. The shell owns the state. */
   personaMark?: React.ReactNode;
   /** Unified notification center trigger/popover. Kept distinct from the
@@ -79,13 +89,48 @@ export function linkDegraded(status: ProcessStatus | null | undefined): boolean 
 }
 
 const iconBtn =
-  "inline-flex h-10 min-w-10 items-center justify-center gap-1 rounded-md border border-subtle bg-transparent px-2 text-[11px] font-mono text-ink-secondary transition-colors hover:bg-hover hover:border-strong hover:text-ink-primary md:h-8 md:min-w-8";
+  "inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md border border-subtle bg-transparent px-2 text-[11px] font-mono text-ink-secondary transition-colors hover:bg-hover hover:border-strong hover:text-ink-primary";
 
 const ghostBtn =
-  "inline-flex h-10 w-10 items-center justify-center rounded-md border border-transparent bg-transparent text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8";
+  "inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent bg-transparent text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary";
 
-/** Unified 44px shell header (klanker#171): one navigation row, breadcrumb
- *  context in the center, chat/host controls and shell commands on the right. */
+const mobileIconBtn =
+  "inline-flex h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary";
+
+const sheetRow =
+  "flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-45";
+
+function SheetRow({
+  icon,
+  label,
+  detail,
+  onClick,
+  expanded,
+  disabled,
+  testId,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  detail?: string;
+  onClick: () => void;
+  expanded?: boolean;
+  disabled?: boolean;
+  testId?: string;
+}) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} aria-expanded={expanded} data-testid={testId} className={sheetRow}>
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center text-ink-muted">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium text-ink-primary">{label}</span>
+        {detail ? <span className="block truncate text-[10px] text-ink-dim">{detail}</span> : null}
+      </span>
+      {expanded !== undefined ? <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} /> : null}
+    </button>
+  );
+}
+
+/** Unified shell header (klanker#171). Mobile is a native four-target app
+ *  bar; desktop keeps the dense command-row ergonomics unchanged. */
 export const Header: React.FC<HeaderProps> = ({
   activeInstance,
   selWs,
@@ -107,6 +152,7 @@ export const Header: React.FC<HeaderProps> = ({
   workspaceUnread = 0,
   pendingApprovals = 0,
   controls,
+  mobileHost = null,
   personaMark,
   notificationCenter,
   exportMenu,
@@ -125,23 +171,60 @@ export const Header: React.FC<HeaderProps> = ({
   if (hubOffline) degradedReasons.push("hub offline — synced members unreachable");
   const degraded = Boolean(activeInstance) && degradedReasons.length > 0;
   const [exportOpen, setExportOpen] = React.useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const [mobileHostOpen, setMobileHostOpen] = React.useState(false);
+  const [mobileExportOpen, setMobileExportOpen] = React.useState(false);
+
+  const workspaceText = workspaceLabel || selWs || activeInstance?.name || "workspace";
+  const klankerText = personaLabel || selPersona || "Klanker";
+  const hostText = mobileHost?.binding.label || "";
+  const mobileMeta = hostText ? `${workspaceText} · ${hostText}` : workspaceText;
+  const mobileAction = (fn: () => void) => () => {
+    setMobileMenuOpen(false);
+    fn();
+  };
+  const hostSwitchLocked = mobileHost?.binding.kind === "locked" || mobileHost?.switching;
 
   return (
-    <header
-      data-tauri-drag-region
-      className="h-11 shrink-0 select-none border-b border-subtle bg-main z-30 touch-none"
-      style={{ height: "calc(2.75rem + env(safe-area-inset-top, 0px))" }}
-    >
-      <div className="grid h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 md:gap-2" data-tauri-drag-region>
-        <div className="flex min-w-0 items-center gap-1">
-          <button
-            onClick={onOpenNav}
-            className="md:hidden inline-flex h-10 w-10 items-center justify-center text-ink-secondary hover:text-ink-primary"
-            aria-label="Open navigation"
-          >
-            <Menu className="w-4 h-4" />
-          </button>
-        </div>
+    <header data-tauri-drag-region className="app-header-shell shrink-0 select-none border-b border-subtle bg-main z-30">
+      {/* Mobile native app bar: menu, context title, notifications, overflow. */}
+      <div className="grid h-14 grid-cols-[44px_minmax(0,1fr)_44px_44px] items-center gap-1 px-2 md:hidden" data-tauri-drag-region>
+        <button
+          type="button"
+          onClick={onOpenNav}
+          className={mobileIconBtn}
+          aria-label="Open navigation"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenWorkspace}
+          aria-label="Open workspace settings"
+          className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
+        >
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center">{personaMark}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-semibold leading-5 text-ink-primary">{klankerText}</span>
+            <span className="block truncate text-[10px] leading-4 text-ink-muted">{mobileMeta}</span>
+          </span>
+        </button>
+
+        <div className="flex h-11 w-11 items-center justify-center">{notificationCenter}</div>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className={mobileIconBtn}
+          aria-label="More actions"
+        >
+          <MoreHorizontal className="h-5 w-5" />
+        </button>
+      </div>
+
+      {/* Dense desktop command row (>=768px), intentionally unchanged in ergonomics. */}
+      <div className="hidden h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-2 md:grid" data-tauri-drag-region>
+        <div className="flex min-w-0 items-center gap-1" />
 
         <nav aria-label="Current context" className="flex min-w-0 items-center justify-center gap-1 font-mono text-[11px]" data-tauri-drag-region>
           {activeInstance ? (
@@ -175,7 +258,7 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </nav>
 
-        <div className="flex max-w-[48vw] items-center gap-1 overflow-x-auto no-scrollbar md:max-w-none">
+        <div className="flex max-w-none items-center gap-1">
           {pendingApprovals > 0 && (
             <span className="rounded-full border border-strong bg-accent px-1.5 py-0.5 font-mono text-[9px] text-accent-ink" title="Pending approvals">
               {pendingApprovals}
@@ -275,6 +358,117 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
       </div>
+
+      <BottomSheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen} title="More actions">
+        <div className="px-2 pb-2" data-testid="mobile-overflow-menu">
+          <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">More actions</div>
+          {degraded ? (
+            <SheetRow
+              icon={<WifiOff className="h-4 w-4" />}
+              label="Connection problem"
+              detail={degradedReasons.join(" · ")}
+              onClick={mobileAction(() => onOpenDevices?.())}
+              testId="mobile-action-devices"
+            />
+          ) : null}
+          {mobileHost && mobileHost.rows.length > 0 ? (
+            <div>
+              <SheetRow
+                icon={<Monitor className="h-4 w-4" />}
+                label="Switch host"
+                detail={bindingText(mobileHost.binding)}
+                expanded={mobileHostOpen}
+                onClick={() => setMobileHostOpen((v) => !v)}
+                testId="mobile-action-host"
+              />
+              {mobileHostOpen ? (
+                <div className="mx-2 mb-1 overflow-hidden rounded-lg border border-subtle bg-main">
+                  {mobileHost.rows.map((row) => {
+                    const selected = mobileHost.binding.kind !== "unbound" && row.deviceId === mobileHost.binding.host;
+                    return (
+                      <button
+                        key={row.deviceId}
+                        type="button"
+                        disabled={hostSwitchLocked || selected}
+                        onClick={mobileAction(() => mobileHost.onSwitch(row.deviceId))}
+                        aria-label={`Switch host to ${row.label}`}
+                        className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-45"
+                      >
+                        <span className="flex w-4 shrink-0 justify-center">{selected ? <Check className="h-3.5 w-3.5" /> : null}</span>
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${row.online ? "bg-accent" : "bg-hover"}`} aria-hidden="true" />
+                        <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                        <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
+                          {row.self ? "self" : row.online ? row.role : "offline"}{row.leased ? " · run" : ""}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <SheetRow
+            icon={<Search className="h-4 w-4" />}
+            label="Command palette / Search"
+            detail="chats, actions, settings"
+            onClick={mobileAction(onOpenPalette)}
+            testId="mobile-action-search"
+          />
+          {exportMenu && !exportMenu.disabled ? (
+            <div>
+              <SheetRow
+                icon={<Download className="h-4 w-4" />}
+                label="Export chat"
+                detail="download or copy transcript"
+                expanded={mobileExportOpen}
+                onClick={() => setMobileExportOpen((v) => !v)}
+                testId="mobile-action-export"
+              />
+              {mobileExportOpen ? (
+                <div className="mx-2 mb-1 overflow-hidden rounded-lg border border-subtle bg-main">
+                  {([
+                    ["download", "md", "Export Markdown", Download],
+                    ["download", "json", "Export JSON", Download],
+                    ["copy", "md", "Copy as Markdown", Copy],
+                    ["copy", "json", "Copy as JSON", Copy],
+                  ] as const).map(([action, fmt, rowLabel, Icon]) => (
+                    <button
+                      key={`mobile-${action}-${fmt}`}
+                      type="button"
+                      onClick={mobileAction(() => exportMenu.onExport(fmt, action))}
+                      className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      {rowLabel}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <SheetRow
+            icon={<Map className="h-4 w-4" />}
+            label="Workshop map"
+            detail={workshopOpen ? "currently open" : "rooms and workspaces"}
+            onClick={mobileAction(() => onToggleWorkshop?.())}
+            testId="mobile-action-workshop"
+          />
+          <SheetRow
+            icon={<PanelRight className="h-4 w-4" />}
+            label="Workbench"
+            detail={workbenchOpen ? "currently open" : "changes, artifacts, traces"}
+            onClick={mobileAction(onToggleWorkbench)}
+            testId="mobile-action-workbench"
+          />
+          <SheetRow
+            icon={<Settings className="h-4 w-4" />}
+            label="Settings"
+            detail="providers, devices, notifications"
+            onClick={mobileAction(onOpenSettings)}
+            testId="mobile-action-settings"
+          />
+        </div>
+      </BottomSheet>
     </header>
   );
 };

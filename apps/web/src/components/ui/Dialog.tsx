@@ -15,6 +15,7 @@ export function Dialog({
   wide = false,
   fixedHeight = false,
   maxWidth,
+  mobileFullScreen = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -25,24 +26,31 @@ export function Dialog({
   /** Stable tab-modal height — the tab bar never jumps between panes. */
   fixedHeight?: boolean;
   maxWidth?: string;
+  /** Native mobile geometry: edge-to-edge on <768px, unchanged desktop dialog. */
+  mobileFullScreen?: boolean;
 }) {
+  const compactWidth = maxWidth === "max-w-3xl" ? "sm:max-w-3xl" : maxWidth === "max-w-lg" ? "sm:max-w-lg" : wide ? "sm:max-w-2xl" : "sm:max-w-md";
+  const desktopWidth = maxWidth === "max-w-3xl" ? "md:max-w-3xl" : maxWidth === "max-w-lg" ? "md:max-w-lg" : wide ? "md:max-w-2xl" : "md:max-w-md";
+  const desktopHeight = fixedHeight ? "md:h-[min(82vh,640px)] md:max-h-[90vh]" : "md:h-auto md:max-h-[90vh]";
+  const popupClass = mobileFullScreen
+    ? `h-[100dvh] max-h-none w-full max-w-none rounded-none border-0 bg-surface pb-[env(safe-area-inset-bottom)] font-mono text-xs flex flex-col outline-none klanker-modal-enter md:rounded-lg md:border md:border-strong ${desktopWidth} ${desktopHeight}`
+    : `max-h-[90vh] w-full max-w-[calc(100vw-2rem)] ${compactWidth} bg-surface border border-strong rounded-lg font-mono text-xs flex flex-col ${fixedHeight ? "h-[min(82vh,640px)]" : ""} outline-none klanker-modal-enter`;
+
   return (
     <BaseDialog.Root open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-[60] bg-black/70 klanker-backdrop-enter" />
-        <BaseDialog.Viewport className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-          <BaseDialog.Popup
-            className={`w-full ${maxWidth || (wide ? "max-w-2xl" : "max-w-md")} bg-surface border border-strong rounded-lg font-mono text-xs flex flex-col ${fixedHeight ? "h-[min(82vh,640px)] max-h-[90vh]" : "max-h-[90vh]"} outline-none klanker-modal-enter`}
-          >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-subtle shrink-0">
-              <BaseDialog.Title className="text-ink-primary tracking-wider uppercase truncate">
+        <BaseDialog.Backdrop className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-[2px] klanker-backdrop-enter" />
+        <BaseDialog.Viewport className={`fixed inset-0 z-[60] flex items-center justify-center ${mobileFullScreen ? "p-0 md:p-4" : "p-4"}`}>
+          <BaseDialog.Popup className={popupClass}>
+            <div className={`sticky top-0 z-10 flex min-h-14 shrink-0 items-center justify-between border-b border-subtle bg-surface px-4 py-2 md:min-h-0 md:py-3 ${mobileFullScreen ? "pt-[env(safe-area-inset-top)] md:pt-3" : ""}`}>
+              <BaseDialog.Title className="truncate text-ink-primary tracking-wider uppercase">
                 {title}
               </BaseDialog.Title>
               <BaseDialog.Close
                 aria-label="Close"
-                className="text-ink-dim hover:text-ink-primary cursor-pointer"
+                className="inline-flex h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-dim hover:bg-hover hover:text-ink-primary md:h-8 md:min-h-0 md:w-8 md:min-w-0"
               >
-                <X className="w-4 h-4" />
+                <X className="h-5 w-5 md:h-4 md:w-4" />
               </BaseDialog.Close>
             </div>
             {children}

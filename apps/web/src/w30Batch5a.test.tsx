@@ -62,7 +62,7 @@ describe("W30 #234 adaptive bottom sheets", () => {
       const html = document.body.innerHTML;
       assert.ok(html.includes("bg-black/70"), "scrim missing");
       assert.ok(html.includes("rounded-t-2xl"), "rounded sheet missing");
-      assert.ok(html.includes("max-h-[85dvh]"), "sheet height cap missing");
+      assert.ok(html.includes("max-h-[82dvh]"), "sheet height cap missing");
       assert.ok(html.includes("role=\"dialog\""), "drawer dialog missing");
     } finally { r.unmount(); }
   });

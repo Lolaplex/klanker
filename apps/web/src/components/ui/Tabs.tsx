@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { Tabs as BaseTabs } from "@base-ui/react/tabs";
 
 /**
@@ -18,14 +18,23 @@ export function Tabs({
   ariaLabel?: string;
   tabClassName?: string;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const active = listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (active && typeof active.scrollIntoView === "function") {
+      active.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    }
+  }, [value]);
+
   return (
     <BaseTabs.Root value={value} onValueChange={(v) => onValueChange(v as string)}>
-      <BaseTabs.List aria-label={ariaLabel} className="flex items-center justify-start gap-1 border-b border-subtle px-1 overflow-x-auto overflow-y-hidden no-scrollbar">
+      <BaseTabs.List ref={listRef} aria-label={ariaLabel} className="flex items-center justify-start gap-1 border-b border-subtle px-1 overflow-x-auto overflow-y-hidden no-scrollbar scroll-px-4">
         {tabs.map((t) => (
           <BaseTabs.Tab
             key={t.value}
             value={t.value}
-            className={tabClassName || "px-2.5 py-2 text-[11px] shrink-0 uppercase tracking-wider whitespace-nowrap text-ink-muted hover:text-ink-primary data-[active]:text-ink-primary border-b-2 border-transparent data-[active]:border-accent transition-colors cursor-pointer outline-none focus-visible:text-ink-primary -mb-px"}
+            className={tabClassName || "min-h-11 shrink-0 whitespace-nowrap border-b-2 border-transparent px-2.5 py-2 text-[11px] uppercase tracking-wider text-ink-muted transition-colors hover:text-ink-primary data-[active]:border-accent data-[active]:text-ink-primary -mb-px cursor-pointer outline-none focus-visible:text-ink-primary md:min-h-0"}
           >
             {t.label}
           </BaseTabs.Tab>

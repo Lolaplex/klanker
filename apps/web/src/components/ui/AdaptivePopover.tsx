@@ -18,7 +18,22 @@ export function isCoarsePointer(): boolean {
 /** Direct evidence wins: touch/pen means sheet, an explicit mouse click means
  *  popover even on a touch-capable laptop. Unknown keyboard/programmatic
  *  activation falls back to the coarse-pointer media query. */
+export function isNarrowMobileViewport(): boolean {
+  try {
+    if (typeof window === "undefined") return false;
+    if (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 767px)").matches) return true;
+    return window.innerWidth < 768;
+  } catch {
+    return false;
+  }
+}
+
+/** Direct evidence wins on desktop: touch/pen means sheet, an explicit mouse
+ *  click means popover. Narrow viewports always mean sheet — hybrid devices
+ *  and mobile emulation often report a precise pointer while still needing
+ *  the native thumb-driven presentation. */
 export function shouldUseBottomSheet(pointerType?: string): boolean {
+  if (isNarrowMobileViewport()) return true;
   if (pointerType === "touch" || pointerType === "pen") return true;
   if (pointerType === "mouse") return false;
   return isCoarsePointer();
@@ -101,7 +116,7 @@ export function AdaptivePopover({
     return (
       <>
         {sheetTrigger}
-        <BottomSheet open={open} onOpenChange={onOpenChange} title={title} widthClass="w-full sm:max-w-xl">
+        <BottomSheet open={open} onOpenChange={onOpenChange} title={title} widthClass="w-full">
           {renderChildren(children, helpers)}
         </BottomSheet>
       </>

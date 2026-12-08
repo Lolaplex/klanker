@@ -301,7 +301,7 @@ export const WorkspaceModal: React.FC<Props> = ({
   const dirtyTab = tab === "general" || tab === "sharing";
 
   return (
-    <Dialog open onClose={onClose} title={<>workspace · {workspace.label || workspace.id}</>} wide fixedHeight>
+    <Dialog open onClose={onClose} title={<>workspace · {workspace.label || workspace.id}</>} wide fixedHeight mobileFullScreen>
         <Tabs
           value={tab}
           onValueChange={(v) => setTab(v as typeof tab)}

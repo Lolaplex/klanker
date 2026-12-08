@@ -94,7 +94,8 @@ describe("unified 44px shell header", () => {
     );
     try {
       const html = r.html();
-      assert.ok(html.includes('class="h-11 shrink-0'), "header must be exactly 44px (h-11)");
+      assert.ok(html.includes('md:hidden" data-tauri-drag-region'), "mobile app bar missing");
+      assert.ok(html.includes('hidden h-11 grid-cols-'), "desktop header must stay exactly 44px (h-11)");
       assert.ok(html.includes("Alpha"), "workspace breadcrumb missing");
       assert.ok(html.includes("Nova"), "persona breadcrumb missing");
       assert.ok(html.includes("fix the shell navigation"), "chat breadcrumb missing");
@@ -116,13 +117,11 @@ describe("unified 44px shell header", () => {
 
   it("grows the opaque header shell by the iOS safe-area inset while the inner row stays 44px", () => {
     const src = readFileSync("src/components/Header.tsx", "utf-8");
-    assert.ok(
-      src.includes('calc(2.75rem + env(safe-area-inset-top, 0px))'),
-      "header shell height must be 44px + safe-area inset, otherwise the 44px row bleeds into the chat in the PWA"
-    );
     assert.ok(src.includes("bg-main"), "header must stay opaque — no transparent overlay over chat text");
-    assert.ok(src.includes("max-w-[48vw]"), "mobile right rail needs a width cap so breadcrumb keeps room");
-    assert.ok(src.includes("h-10 w-10"), "mobile nav trigger must be a 40px thumb target");
+    assert.ok(src.includes('grid-cols-[44px_minmax(0,1fr)_44px_44px]'), "mobile header must reserve exactly four 44px target columns");
+    assert.ok(src.includes('aria-label="Open navigation"'), "mobile navigation trigger missing");
+    assert.ok(src.includes('aria-label="More actions"'), "mobile overflow trigger missing");
+    assert.ok(src.includes("min-h-[44px]"), "mobile tap targets must be 44px");
     const css = readFileSync("src/index.css", "utf-8");
     assert.ok(/header\s*\{[^}]*padding-top:\s*env\(safe-area-inset-top/.test(css), "header safe-area padding missing in index.css");
   });
