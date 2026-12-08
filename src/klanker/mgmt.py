@@ -247,6 +247,8 @@ def spoke_hosts(ws_id: str) -> dict | None:
         default_host = str(getattr(ws, "default_host", "") or "")
     except Exception:  # noqa: BLE001
         pass
+    sync_rejected = False
+    sync_error = ""
     if ws_id and sync_policy != "local":
         st, ws_payload = _http_json(
             f"{hub_url}/v1/workspaces/{urllib.parse.quote(ws_id)}/hosts",
@@ -258,6 +260,13 @@ def spoke_hosts(ws_id: str) -> dict | None:
             for raw in ws_payload.get("hosts") or []:
                 if isinstance(raw, dict):
                     _merge_host_row(hosts, raw)
+        elif st == 403:
+            sync_rejected = True
+            sync_error = (
+                f"Hub rejected sync for workspace '{ws_id}' (403) — "
+                "its ID may collide with an existing local workspace on the hub."
+            )
+            hosts = [h for h in hosts if h.get("role") != "hub"]
 
     self_row = None
     rest: list[dict] = []
@@ -288,12 +297,16 @@ def spoke_hosts(ws_id: str) -> dict | None:
         "role": str(self_row.get("role") or "host"),
         "self": True, "online": True, "via": "local",
         "status": "online"})
-    return {"ok": True, "workspace": ws_id, "sync_policy": sync_policy,
-            "owner": owner, "default_host": default_host,
-            "hub_offline": False, "self_device_id": own_device_id,
-            "hosts": [self_row, *rest],
-            "peers_synthesized": synthesized,
-            "peers_degraded": peers_degraded}
+    out = {"ok": True, "workspace": ws_id, "sync_policy": sync_policy,
+           "owner": owner, "default_host": default_host,
+           "hub_offline": False, "self_device_id": own_device_id,
+           "hosts": [self_row, *rest],
+           "peers_synthesized": synthesized,
+           "peers_degraded": peers_degraded}
+    if sync_rejected:
+        out["sync_rejected"] = True
+        out["sync_error"] = sync_error
+    return out
 
 
 def hub_links() -> dict:

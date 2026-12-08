@@ -256,7 +256,8 @@ describe("W11 ProvidersPanel bug fixes", () => {
       assert.ok(!document.body.textContent?.includes("Vault-first by default"), "vault-first footer paragraph is back");
       assert.ok(!document.body.textContent?.includes("never in the manifest. Env fallback"), "multi-line key copy is back");
       assert.ok(configured.textContent?.includes("CONFIGURED"), "CONFIGURED pill missing");
-      assert.ok(missing.textContent?.includes("missing key"), "missing key badge missing");
+      assert.ok(missing.textContent?.includes("NOT CONFIGURED"), "NOT CONFIGURED badge missing");
+      assert.ok(!missing.textContent?.includes("missing key"), "amber missing key badge must be replaced by neutral NOT CONFIGURED");
       // w27: Set API key / Update key are merged into ONE Configure button —
       // no duplicate key affordance next to it.
       assert.equal([...missing.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Set API key" || b.textContent?.trim() === "Update key").length, 0, "duplicate key buttons remain next to Configure");
@@ -346,9 +347,43 @@ describe("W11 ProvidersPanel bug fixes", () => {
     }
   });
 
-  it("never calls keyless LM Studio missing-key and shows the exact local key guidance in Configure", async () => {
+  it("shows unconfigured local LM Studio as NOT CONFIGURED without red discovery error and keeps local key guidance in Configure", async () => {
     const rows: ProviderRow[] = [
-      { name: "lmstudio", kind: "openai_compat", source: "builtin", url: "http://127.0.0.1:1234/v1", key_env: "LMSTUDIO_API_KEY", key_required: false, key_configured: false, auto_discover: true },
+      {
+        name: "lmstudio",
+        kind: "openai_compat",
+        source: "builtin",
+        url: "http://127.0.0.1:1234/v1",
+        key_env: "LMSTUDIO_API_KEY",
+        key_required: false,
+        key_configured: true,
+        auto_discover: true,
+        models: [],
+        models_error: "provider models request failed",
+      },
+      {
+        name: "openrouter",
+        kind: "openai_compat",
+        source: "builtin",
+        url: "https://openrouter.ai/api/v1",
+        key_env: "OPENROUTER_API_KEY",
+        key_required: true,
+        key_configured: true,
+        auto_discover: true,
+        models: ["anthropic/claude-sonnet-4", "openai/gpt-5"],
+        models_error: "provider models request failed",
+      },
+      {
+        name: "gemini",
+        label: "Google Gemini",
+        kind: "openai_compat",
+        source: "builtin",
+        url: "https://generativelanguage.googleapis.com/v1beta/openai",
+        key_env: "GEMINI_API_KEY",
+        key_required: true,
+        key_configured: false,
+        auto_discover: true,
+      },
     ];
     const fx = stubProviderFetch(rows);
     const r = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
@@ -356,7 +391,18 @@ describe("W11 ProvidersPanel bug fixes", () => {
       await flush(60);
       const card = document.querySelector('article[data-provider="lmstudio"]');
       assert.ok(card, "LM Studio card missing");
+      assert.ok(card.textContent?.includes("NOT CONFIGURED"), "untouched local daemon must show neutral NOT CONFIGURED");
       assert.ok(!card.textContent?.includes("missing key"), "keyless local must never show missing key");
+      assert.ok(!card.textContent?.includes("Model discovery error"), "unconfigured local must not yell red discovery error");
+      assert.ok(!card.textContent?.includes("http://127.0.0.1:1234/v1"), "default localhost URL must not clutter collapsed built-in row");
+      assert.ok(!card.textContent?.includes("lmstudio"), "redundant slug subtitle must not render on built-in row");
+      const openrouter = document.querySelector('article[data-provider="openrouter"]');
+      assert.ok(openrouter?.textContent?.includes("CONFIGURED"), "OpenRouter CONFIGURED pill missing");
+      assert.ok(openrouter?.textContent?.includes("2 models"), "cached models count missing");
+      assert.ok(!openrouter?.textContent?.includes("Model discovery error"), "cached-model row must suppress stale red discovery error");
+      const gemini = document.querySelector('article[data-provider="gemini"]');
+      assert.ok(gemini?.textContent?.includes("NOT CONFIGURED"), "Google Gemini NOT CONFIGURED pill missing");
+      assert.ok(!gemini?.textContent?.includes("gemini"), "redundant lowercase slug must not render under Google Gemini");
       click([...card.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Configure"));
       await flush(5);
       // w27: local built-ins expand a lowkey inline base-URL + optional-key
@@ -373,11 +419,12 @@ describe("W11 ProvidersPanel bug fixes", () => {
     }
   });
 
-  it("orders built-in rows alphabetically by display label and uses preset cards only as old-relay fallback", async () => {
+  it("orders built-in rows alphabetically by display label including Anthropic and uses preset cards only as old-relay fallback", async () => {
     const rows: ProviderRow[] = [
       { name: "custom.gateway", kind: "openai_compat", source: "file", auto_discover: false, models: ["router/auto"] },
       { name: "ollama", kind: "openai_compat", source: "builtin", key_env: "OLLAMA_API_KEY", key_required: false, auto_discover: true },
       { name: "gemini", kind: "openai_compat", source: "builtin", key_env: "GEMINI_API_KEY", key_required: true, key_configured: false, auto_discover: true },
+      { name: "anthropic", kind: "openai_compat", source: "builtin", key_env: "ANTHROPIC_API_KEY", key_required: true, key_configured: false, auto_discover: true },
       { name: "openai", kind: "openai_compat", source: "builtin", key_env: "OPENAI_API_KEY", key_required: true, key_configured: true, auto_discover: true },
       { name: "lmstudio", kind: "openai_compat", source: "builtin", key_env: "LMSTUDIO_API_KEY", key_required: false, auto_discover: true },
       { name: "openrouter", kind: "openai_compat", source: "builtin", key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: true, auto_discover: true },
@@ -387,7 +434,7 @@ describe("W11 ProvidersPanel bug fixes", () => {
     try {
       await flush(60);
       const names = [...document.querySelectorAll("article[data-provider]")].map((el) => el.getAttribute("data-provider"));
-      assert.deepEqual(names, ["gemini", "lmstudio", "ollama", "openai", "openrouter", "custom.gateway"], "alphabetical built-in ordering broken");
+      assert.deepEqual(names, ["anthropic", "gemini", "lmstudio", "ollama", "openai", "openrouter", "custom.gateway"], "alphabetical built-in ordering broken");
       const list = document.querySelector('[data-testid="model-provider-list"]');
       assert.ok(list, "settings must render one unified model-provider list");
       assert.equal(document.body.textContent?.includes("add model provider"), false, "separate add-provider section remains");
@@ -396,7 +443,7 @@ describe("W11 ProvidersPanel bug fixes", () => {
       assert.equal(document.querySelectorAll('[data-testid="add-custom-provider-row"]').length, 1, "duplicate custom-provider rows rendered");
       assert.equal(list.lastElementChild, customAdd, "custom provider row must be the bottom row of the single list");
       assert.equal(customAdd.textContent?.includes("+ Custom OpenAI-compatible"), true, "custom row label regressed");
-      for (const id of ["openrouter", "openai", "gemini", "lmstudio", "ollama"]) {
+      for (const id of ["anthropic", "openrouter", "openai", "gemini", "lmstudio", "ollama"]) {
         assert.equal(document.querySelector(`[data-testid="preset-card-${id}"]`), null, `curated row ${id} must configure in the main list, not as a duplicate preset card`);
       }
     } finally {

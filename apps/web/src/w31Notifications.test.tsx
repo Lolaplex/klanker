@@ -168,7 +168,7 @@ describe("W31 notification relay API", () => {
     }
   });
 
-  it("GETs and PUTs notification prefs and posts push unsubscribe to the relay route", async () => {
+  it("GETs and PUTs wrapped relay notification prefs and posts push unsubscribe to the relay route", async () => {
     const calls: { url: string; method: string; body?: unknown }[] = [];
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -176,21 +176,39 @@ describe("W31 notification relay API", () => {
       const method = init?.method || "GET";
       calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
       if (url.endsWith("/v1/notifications/prefs") && method === "GET") {
-        return new Response(JSON.stringify(prefsFixture()), { status: 200 });
+        const fixture = prefsFixture();
+        fixture.channels.telegram = true;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            prefs: fixture,
+            channel_status: {
+              telegram: { configured: true, token_configured: true, token_source: "env", target: "12345" },
+              discord: { configured: false, token_configured: false },
+            },
+            host: { id: "host_vps", label: "VPS" },
+          }),
+          { status: 200 }
+        );
       }
       if (url.endsWith("/v1/notifications/prefs") && method === "PUT") {
-        return new Response(JSON.stringify(prefsFixture()), { status: 200 });
+        const sent = init?.body ? JSON.parse(String(init.body)) : prefsFixture();
+        return new Response(JSON.stringify({ ok: true, prefs: { ...prefsFixture(), ...sent } }), { status: 200 });
       }
       if (url.endsWith("/v1/push/unsubscribe")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
       return new Response("missing", { status: 404 });
     };
     try {
-      const prefs = await api.getNotificationPrefs(inst);
-      assert.equal(prefs?.channels.in_app, true);
-      assert.equal(prefs?.types.bg_job?.telegram, false);
-      const patch = { channels: { ...prefsFixture().channels, telegram: true } };
+      const bundle = await api.getNotificationSettings(inst);
+      assert.equal(bundle?.prefs.channels.in_app, true);
+      assert.equal(bundle?.prefs.channels.telegram, true, "wrapped .prefs envelope must unwrap telegram=true");
+      assert.equal(bundle?.prefs.types.bg_job?.telegram, false);
+      assert.equal(bundle?.channel_status?.telegram?.configured, true);
+      assert.equal(bundle?.host?.label, "VPS");
+      const patch = { channels: { ...prefsFixture().channels, telegram: true, discord: true } };
       const saved = await api.saveNotificationPrefs(inst, patch);
-      assert.equal(saved.channels.in_app, true);
+      assert.equal(saved.channels.telegram, true);
+      assert.equal(saved.channels.discord, true, "PUT response .prefs envelope must preserve discord=true");
       const put = calls.find((c) => c.method === "PUT");
       assert.deepEqual(put?.body, patch);
       await api.pushUnsubscribe(inst, "https://push.example/sub/1", "alpha");
@@ -397,19 +415,47 @@ describe("W31 useNotifications live feed", () => {
 });
 
 describe("W31 Settings notifications tab", () => {
-  async function renderSettings(pushEnv = false) {
+  async function renderSettings(
+    pushEnv = false,
+    opts: { telegramConfigured?: boolean; discordConfigured?: boolean } = { telegramConfigured: true, discordConfigured: false }
+  ) {
     if (pushEnv) installPushEnvironment();
-    const originalPrefs = api.getNotificationPrefs;
-    const originalSave = api.saveNotificationPrefs;
+    const originalGetSettings = api.getNotificationSettings;
+    const originalSaveSettings = api.saveNotificationSettings;
+    const originalConfigure = api.configureNotificationChannel;
+    const originalTest = api.testNotificationChannel;
     const originalPushUnsub = api.pushUnsubscribe;
     const originalHost = api.fetchHostInfo;
     const saved: Partial<NotificationPrefs>[] = [];
+    const configuredCalls: { platform: string; payload: unknown }[] = [];
+    const testedCalls: string[] = [];
     const serverUnsub: string[] = [];
-    api.getNotificationPrefs = (async () => prefsFixture()) as typeof api.getNotificationPrefs;
-    api.saveNotificationPrefs = (async (_inst: KlankerInstance, next: Partial<NotificationPrefs>) => {
+    const makeBundle = (nextPrefs?: Partial<NotificationPrefs>, tgConf = !!opts.telegramConfigured, dcConf = !!opts.discordConfigured) => ({
+      prefs: { ...prefsFixture(), ...(nextPrefs || {}) } as NotificationPrefs,
+      channel_status: {
+        in_app: { configured: true },
+        desktop: { configured: true },
+        web_push: { configured: true, subscriptions: pushEnv ? 1 : 0 },
+        telegram: { configured: tgConf, token_configured: tgConf, token_source: tgConf ? "env" : "", target: tgConf ? "12345" : "" },
+        discord: { configured: dcConf, token_configured: dcConf, token_source: dcConf ? "vault" : "", target: dcConf ? "999" : "" },
+      },
+      host: { id: "host_vps", label: "VPS" },
+    });
+    api.getNotificationSettings = (async () => makeBundle()) as typeof api.getNotificationSettings;
+    api.saveNotificationSettings = (async (_inst: KlankerInstance, next: Partial<NotificationPrefs>) => {
       saved.push(JSON.parse(JSON.stringify(next)) as Partial<NotificationPrefs>);
-      return { ...prefsFixture(), ...next } as NotificationPrefs;
-    }) as typeof api.saveNotificationPrefs;
+      return makeBundle(next);
+    }) as typeof api.saveNotificationSettings;
+    api.configureNotificationChannel = (async (_inst: KlankerInstance, platform: "telegram" | "discord", payload) => {
+      configuredCalls.push({ platform, payload });
+      const next = prefsFixture();
+      if (platform === "discord") next.channels.discord = true;
+      return makeBundle(next, platform === "telegram" ? true : !!opts.telegramConfigured, platform === "discord" ? true : !!opts.discordConfigured);
+    }) as typeof api.configureNotificationChannel;
+    api.testNotificationChannel = (async (_inst: KlankerInstance, channel) => {
+      testedCalls.push(channel);
+      return { ok: true, channel, result: { status: "sent" } };
+    }) as typeof api.testNotificationChannel;
     api.pushUnsubscribe = (async (_inst: KlankerInstance, endpoint: string) => {
       serverUnsub.push(endpoint);
     }) as typeof api.pushUnsubscribe;
@@ -429,34 +475,69 @@ describe("W31 Settings notifications tab", () => {
     return {
       r,
       saved,
+      configuredCalls,
+      testedCalls,
       serverUnsub,
       restore() {
-        api.getNotificationPrefs = originalPrefs;
-        api.saveNotificationPrefs = originalSave;
+        api.getNotificationSettings = originalGetSettings;
+        api.saveNotificationSettings = originalSaveSettings;
+        api.configureNotificationChannel = originalConfigure;
+        api.testNotificationChannel = originalTest;
         api.pushUnsubscribe = originalPushUnsub;
         api.fetchHostInfo = originalHost;
       },
     };
   }
 
-  it("renders channels, categories, quiet hours, honest PWA copy and saves matrix prefs", async () => {
-    const session = await renderSettings(false);
+  it("renders grouped Klanker + External Messengers layout, inline configure, test and saves matrix prefs", async () => {
+    const session = await renderSettings(false, { telegramConfigured: true, discordConfigured: false });
     try {
-      assert.ok(text().includes("Delivery Channels"), "channels card missing");
-      assert.ok(text().includes("One notification event — pick which channels deliver it."), "channels subtitle missing");
+      assert.ok(text().includes("Klanker Notifications"), "Klanker app card missing");
+      assert.ok(text().includes("External Messengers"), "External Messengers card missing");
+      assert.ok(text().includes("VPS"), "host chip missing");
       assert.ok(text().includes("Event Categories"), "categories card missing");
       assert.ok(text().includes("Background job"), "background job category missing");
       assert.ok(text().includes("Quiet Hours"), "quiet hours card missing");
-      assert.ok(text().includes("This Device — Web Push (PWA)"), "push card missing");
+      assert.ok(text().includes("This browser (Web Push)"), "browser Web Push section missing");
       assert.ok(text().includes("iOS Safari: add Klanker to your Home Screen first (iOS 16.4+), then open the installed app to enable Web Push."), "iOS hint missing");
+
+      const tgRow = document.querySelector('article[data-notif-channel="telegram"]') as HTMLElement;
+      const dcRow = document.querySelector('article[data-notif-channel="discord"]') as HTMLElement;
+      assert.ok(tgRow?.textContent?.includes("CONFIGURED"), "Telegram CONFIGURED pill missing");
+      assert.ok(dcRow?.textContent?.includes("NOT CONFIGURED"), "Discord NOT CONFIGURED pill missing");
 
       await click(document.querySelector('[aria-label="Telegram notification channel"]') as Element);
       await flush(60);
-      assert.equal(session.saved[0]?.channels?.telegram, true, "channel toggle did not PUT prefs");
+      assert.equal(session.saved[0]?.channels?.telegram, true, "configured Telegram toggle did not PUT prefs");
 
+      // Clicking unconfigured Discord switch opens inline Configure instead of snapping silently
+      await click(document.querySelector('[aria-label="Discord notification channel"]') as Element);
+      await flush(40);
+      const dcForm = document.querySelector('[data-testid="inline-configure-channel-discord"]');
+      assert.ok(dcForm, "unconfigured Discord toggle must expand inline Configure");
+      const tokenEl = dcForm.querySelector('input[aria-label="Discord bot token"]') as HTMLInputElement;
+      const targetEl = dcForm.querySelector('input[aria-label="Discord Channel ID"]') as HTMLInputElement;
+      await act(async () => {
+        const setVal = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        setVal?.call(tokenEl, "dc-tok-123");
+        tokenEl.dispatchEvent(new window.Event("input", { bubbles: true }));
+        setVal?.call(targetEl, "999888777");
+        targetEl.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      await click([...dcForm.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save") as Element);
+      await flush(60);
+      assert.equal(session.configuredCalls.length, 1);
+      assert.equal(session.configuredCalls[0]?.platform, "discord");
+
+      // Test button on configured Telegram fires POST /v1/notifications/test
+      await click([...tgRow.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Test") as Element);
+      await flush(60);
+      assert.deepEqual(session.testedCalls, ["telegram"]);
+
+      // Discord was just enabled via Configure above, so toggling Approval on Discord flips it off.
       await click(document.querySelector('[aria-label="Approval on Discord"]') as Element);
       await flush(60);
-      assert.equal(session.saved[1]?.types?.approval?.discord, true, "matrix toggle did not PUT prefs");
+      assert.equal(session.saved[1]?.types?.approval?.discord, false, "matrix toggle did not PUT prefs");
 
       await click(document.querySelector('[aria-label="Quiet hours"]') as Element);
       await flush(60);
@@ -491,7 +572,8 @@ describe("W31 Settings notifications tab", () => {
     const session = await renderSettings(false);
     try {
       assert.ok(text().includes("Desktop uses native OS notifications directly — browser Web Push isn't needed here."), "Tauri honesty note missing");
-      assert.ok(text().includes("Delivery Channels"), "channels hidden on desktop");
+      assert.ok(text().includes("Klanker Notifications"), "app notifications card hidden on desktop");
+      assert.ok(text().includes("External Messengers"), "external messengers hidden on desktop");
       assert.ok(text().includes("Event Categories"), "categories hidden on desktop");
       assert.ok(text().includes("Quiet Hours"), "quiet hours hidden on desktop");
     } finally {

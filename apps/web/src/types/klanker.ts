@@ -374,6 +374,30 @@ export interface NotificationItem {
   resolved_at?: string;
 }
 
+export interface NotificationChannelStatusEntry {
+  configured: boolean;
+  token_configured?: boolean;
+  token_source?: string;
+  target?: string;
+  target_saved?: string;
+  default_targets?: string[];
+  polling_active?: boolean;
+  restart_required?: boolean;
+  subscriptions?: number;
+  reason?: string;
+}
+
+export interface NotificationHostMeta {
+  id: string;
+  label: string;
+}
+
+export interface NotificationSettingsBundle {
+  prefs: NotificationPrefs;
+  channel_status?: Partial<Record<NotificationChannel, NotificationChannelStatusEntry>>;
+  host?: NotificationHostMeta;
+}
+
 export interface NotificationPrefs {
   channels: Record<NotificationChannel, boolean>;
   types: Record<string, Record<NotificationChannel, boolean>>;
@@ -564,6 +588,9 @@ export interface WorkspaceHosts {
   peers_degraded?: boolean;
   /** Rows were synthesized locally (self+hub) instead of relayed. */
   peers_synthesized?: boolean;
+  /** Spoke-side: hub explicitly returned 403 for this workspace (e.g. ID collision). */
+  sync_rejected?: boolean;
+  sync_error?: string;
 }
 
 export interface WorkspaceHost {

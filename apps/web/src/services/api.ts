@@ -17,8 +17,12 @@ import type {
   JobRow,
   KlankerInstance,
   ModelPick,
+  NotificationChannel,
+  NotificationChannelStatusEntry,
+  NotificationHostMeta,
   NotificationItem,
   NotificationPrefs,
+  NotificationSettingsBundle,
   PairCreateResult,
   PendingApproval,
   ProcessStatus,
@@ -416,6 +420,45 @@ function notificationsPath(workspace = "", suffix = ""): string {
     ? `/v1/workspaces/${encodeURIComponent(workspace.trim())}/notifications`
     : "/v1/notifications";
   return `${basePath}${suffix}`;
+}
+
+function parseNotificationSettingsBundle(raw: unknown): NotificationSettingsBundle {
+  const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const prefsSource = obj.prefs && typeof obj.prefs === "object" ? obj.prefs : obj;
+  const prefs = normalizeNotificationPrefs(prefsSource);
+  let channel_status: NotificationSettingsBundle["channel_status"];
+  if (obj.channel_status && typeof obj.channel_status === "object") {
+    const out: Partial<Record<NotificationChannel, NotificationChannelStatusEntry>> = {};
+    for (const key of ["in_app", "web_push", "desktop", "telegram", "discord"] as NotificationChannel[]) {
+      const entry = (obj.channel_status as Record<string, unknown>)[key];
+      if (entry && typeof entry === "object") {
+        const rec = entry as Record<string, unknown>;
+        out[key] = {
+          configured: Boolean(rec.configured),
+          token_configured: typeof rec.token_configured === "boolean" ? rec.token_configured : undefined,
+          token_source: typeof rec.token_source === "string" ? rec.token_source : undefined,
+          target: typeof rec.target === "string" ? rec.target : undefined,
+          target_saved: typeof rec.target_saved === "string" ? rec.target_saved : undefined,
+          default_targets: Array.isArray(rec.default_targets)
+            ? rec.default_targets.map((v) => String(v))
+            : undefined,
+          polling_active: typeof rec.polling_active === "boolean" ? rec.polling_active : undefined,
+          restart_required: typeof rec.restart_required === "boolean" ? rec.restart_required : undefined,
+          subscriptions: typeof rec.subscriptions === "number" ? rec.subscriptions : undefined,
+          reason: typeof rec.reason === "string" ? rec.reason : undefined,
+        };
+      }
+    }
+    channel_status = out;
+  }
+  let host: NotificationHostMeta | undefined;
+  if (obj.host && typeof obj.host === "object") {
+    const h = obj.host as Record<string, unknown>;
+    const id = typeof h.id === "string" ? h.id : "";
+    const label = typeof h.label === "string" ? h.label : id;
+    if (id || label) host = { id, label: label || id };
+  }
+  return { prefs, channel_status, host };
 }
 
 function load<T>(key: string, fallback: T): T {
@@ -1796,23 +1839,71 @@ export const api = {
     return count;
   },
 
-  async getNotificationPrefs(inst: KlankerInstance): Promise<NotificationPrefs | null> {
+  async getNotificationSettings(inst: KlankerInstance): Promise<NotificationSettingsBundle | null> {
     try {
-      const r = await req<unknown>(inst, "/v1/notifications/prefs", { headers: headers(inst) });
-      return normalizeNotificationPrefs(r);
+      const r = await req<Record<string, unknown>>(inst, "/v1/notifications/prefs", { headers: headers(inst) });
+      return parseNotificationSettingsBundle(r);
     } catch (e) {
       if (e instanceof Error && (e.message.startsWith("403") || e.message.startsWith("404"))) return null;
       throw e;
     }
   },
 
-  async saveNotificationPrefs(inst: KlankerInstance, prefs: Partial<NotificationPrefs>): Promise<NotificationPrefs> {
-    const r = await req<unknown>(inst, "/v1/notifications/prefs", {
+  async saveNotificationSettings(
+    inst: KlankerInstance,
+    prefs: Partial<NotificationPrefs>
+  ): Promise<NotificationSettingsBundle> {
+    const r = await req<Record<string, unknown>>(inst, "/v1/notifications/prefs", {
       method: "PUT",
       headers: headers(inst, true),
       body: JSON.stringify(prefs),
     });
-    return normalizeNotificationPrefs(r);
+    return parseNotificationSettingsBundle(r);
+  },
+
+  async configureNotificationChannel(
+    inst: KlankerInstance,
+    platform: "telegram" | "discord",
+    payload: { bot_token?: string; clear_token?: boolean; target?: string; enabled?: boolean }
+  ): Promise<NotificationSettingsBundle> {
+    const r = await req<Record<string, unknown>>(inst, `/v1/notifications/channels/${encodeURIComponent(platform)}`, {
+      method: "POST",
+      headers: headers(inst, true),
+      body: JSON.stringify(payload),
+    });
+    return parseNotificationSettingsBundle(r);
+  },
+
+  async testNotificationChannel(
+    inst: KlankerInstance,
+    channel: "in_app" | "web_push" | "telegram" | "discord"
+  ): Promise<{ ok: boolean; channel: string; result: { status: string; error?: string; count?: number; target?: string } }> {
+    const r = await req<Record<string, unknown>>(inst, "/v1/notifications/test", {
+      method: "POST",
+      headers: headers(inst, true),
+      body: JSON.stringify({ channel }),
+    });
+    const res = (r && typeof r.result === "object" && r.result ? r.result : {}) as Record<string, unknown>;
+    return {
+      ok: r?.ok !== false,
+      channel: typeof r?.channel === "string" ? r.channel : channel,
+      result: {
+        status: typeof res.status === "string" ? res.status : "unknown",
+        error: typeof res.error === "string" ? res.error : undefined,
+        count: typeof res.count === "number" ? res.count : undefined,
+        target: typeof res.target === "string" ? res.target : undefined,
+      },
+    };
+  },
+
+  async getNotificationPrefs(inst: KlankerInstance): Promise<NotificationPrefs | null> {
+    const bundle = await this.getNotificationSettings(inst);
+    return bundle ? bundle.prefs : null;
+  },
+
+  async saveNotificationPrefs(inst: KlankerInstance, prefs: Partial<NotificationPrefs>): Promise<NotificationPrefs> {
+    const bundle = await this.saveNotificationSettings(inst, prefs);
+    return bundle.prefs;
   },
 
   /** Session record + trace events; null when unknown. */

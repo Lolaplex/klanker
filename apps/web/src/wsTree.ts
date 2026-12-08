@@ -52,6 +52,13 @@ export function wsSyncBadge(
   if (hosts?.hub_offline) {
     return { kind: "offline", count: 0, tooltip: "offline — no connected devices on the hub" };
   }
+  if (hosts?.sync_rejected) {
+    return {
+      kind: "offline",
+      count: 0,
+      tooltip: hosts.sync_error || "sync rejected by hub — workspace ID may collide",
+    };
+  }
   const n = hosts?.hosts?.length ?? ws.sync_hosts?.length ?? 0;
   return {
     kind: "synced",

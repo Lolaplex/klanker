@@ -33,6 +33,15 @@ export type AcpAgentInfo = AcpAgentPreset & {
 
 export const CURATED_PROVIDER_PRESETS: ProviderPreset[] = [
   {
+    id: "anthropic",
+    label: "Anthropic",
+    url: "https://api.anthropic.com/v1",
+    keyEnv: "ANTHROPIC_API_KEY",
+    keyRequired: true,
+    keyUrl: "https://console.anthropic.com/settings/keys",
+    hint: "Claude models through the OpenAI-compatible endpoint",
+  },
+  {
     id: "openrouter",
     label: "OpenRouter",
     url: "https://openrouter.ai/api/v1",

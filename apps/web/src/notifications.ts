@@ -72,7 +72,10 @@ function normalizeChannelMap(raw: unknown, fallback: Record<NotificationChannel,
 }
 
 export function normalizeNotificationPrefs(raw: unknown): NotificationPrefs {
-  const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const outer = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const source = (
+    outer.prefs && typeof outer.prefs === "object" ? outer.prefs : outer
+  ) as Record<string, unknown>;
   const base = defaultNotificationPrefs(str((source.quiet_hours as Record<string, unknown> | undefined)?.timezone));
   const channels = normalizeChannelMap(source.channels, base.channels);
   const rawTypes = (source.types && typeof source.types === "object" ? source.types : {}) as Record<string, unknown>;

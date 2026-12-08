@@ -1,23 +1,56 @@
 import { useEffect, useMemo, useState } from "react";
-import type { KlankerInstance, NotificationChannel, NotificationPrefs } from "../types/klanker";
+import { Pencil, Play, RefreshCw } from "lucide-react";
+import type {
+  KlankerInstance,
+  NotificationChannel,
+  NotificationChannelStatusEntry,
+  NotificationHostMeta,
+  NotificationPrefs,
+} from "../types/klanker";
 import { api } from "../services/api";
 import {
-  NOTIFICATION_CHANNELS,
   NOTIFICATION_TYPE_ORDER,
   defaultNotificationPrefs,
   notificationChannelEnabled,
 } from "../notifications";
-import { getPushSubscription, isIosNeedsHomeScreen, isTauriDesktop, pushUnavailableReason, subscribePush, unsubscribePush } from "../push";
+import {
+  getPushSubscription,
+  isIosNeedsHomeScreen,
+  isTauriDesktop,
+  pushUnavailableReason,
+  subscribePush,
+  unsubscribePush,
+} from "../push";
 import { Switch } from "./ui/Switch";
 import { inputClass, labelClass } from "./ui/inputClass";
 
-const CHANNEL_LABEL: Record<NotificationChannel, string> = {
-  in_app: "In-App",
-  web_push: "Web Push",
-  desktop: "Desktop OS",
-  telegram: "Telegram",
-  discord: "Discord",
-};
+type ExternalMessenger = "telegram" | "discord";
+
+const EXTERNAL_MESSENGERS: {
+  id: ExternalMessenger;
+  label: string;
+  targetLabel: string;
+  targetPlaceholder: string;
+  tokenPlaceholder: string;
+  setupHint: string;
+}[] = [
+  {
+    id: "telegram",
+    label: "Telegram",
+    targetLabel: "Chat ID",
+    targetPlaceholder: "e.g. 123456789",
+    tokenPlaceholder: "Bot token from @BotFather",
+    setupHint: "Outbound alerts start immediately. Interactive bot replies poll on one host only (recommended: VPS) after serve restart.",
+  },
+  {
+    id: "discord",
+    label: "Discord",
+    targetLabel: "Channel ID",
+    targetPlaceholder: "e.g. 123456789012345678",
+    tokenPlaceholder: "Discord bot token",
+    setupHint: "Outbound alerts start immediately. Interactive bot replies require serve restart on the host running the Discord bot.",
+  },
+];
 
 const TYPE_LABEL: Record<string, string> = {
   approval: "Approval",
@@ -50,9 +83,10 @@ function channelRow(
   return notificationChannelEnabled(prefs, type, channel);
 }
 
-/** Unified notification preferences plus the honest per-device Web Push
- *  control. Relay prefs are server-side delivery policy; the push toggle only
- *  controls this browser's endpoint. */
+/** Unified notification preferences grouped cleanly by mental model:
+ *  1) Klanker (in-app + system notifications for this app & your devices)
+ *  2) External Messengers (Telegram / Discord with inline Configure + Test)
+ *  3) Event Categories & Quiet Hours. */
 export function NotificationSettings({
   instance,
   workspace,
@@ -64,11 +98,25 @@ export function NotificationSettings({
 }) {
   const fallbackPrefs = useMemo(() => defaultNotificationPrefs(localTimezone()), []);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
+  const [channelStatus, setChannelStatus] = useState<
+    Partial<Record<NotificationChannel, NotificationChannelStatusEntry>> | undefined
+  >(undefined);
+  const [hostMeta, setHostMeta] = useState<NotificationHostMeta | undefined>(undefined);
   const [prefsLoading, setPrefsLoading] = useState(false);
   const [prefsUnsupported, setPrefsUnsupported] = useState(false);
   const [prefsBusy, setPrefsBusy] = useState(false);
   const [prefsNote, setPrefsNote] = useState<string | null>(null);
   const [prefsNoteError, setPrefsNoteError] = useState(false);
+
+  const [configuring, setConfiguring] = useState<ExternalMessenger | "">("");
+  const [tokenInput, setTokenInput] = useState("");
+  const [targetInput, setTargetInput] = useState("");
+  const [channelBusy, setChannelBusy] = useState<ExternalMessenger | "">("");
+  const [testingChannel, setTestingChannel] = useState<ExternalMessenger | "">("");
+  const [channelFeedback, setChannelFeedback] = useState<
+    Partial<Record<ExternalMessenger, { text: string; error?: boolean }>>
+  >({});
+
   const [pushOn, setPushOn] = useState<boolean | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushNote, setPushNote] = useState<string | null>(null);
@@ -76,9 +124,27 @@ export function NotificationSettings({
   const desktop = isTauriDesktop();
   const pushBlockedReason = pushUnavailableReason();
 
+  const applyBundle = (bundle: {
+    prefs: NotificationPrefs;
+    channel_status?: Partial<Record<NotificationChannel, NotificationChannelStatusEntry>>;
+    host?: NotificationHostMeta;
+  }) => {
+    setPrefs({
+      ...bundle.prefs,
+      quiet_hours: {
+        ...bundle.prefs.quiet_hours,
+        timezone: bundle.prefs.quiet_hours.timezone || localTimezone(),
+      },
+    });
+    if (bundle.channel_status) setChannelStatus(bundle.channel_status);
+    if (bundle.host) setHostMeta(bundle.host);
+  };
+
   useEffect(() => {
     if (!instance) {
       setPrefs(null);
+      setChannelStatus(undefined);
+      setHostMeta(undefined);
       setPrefsUnsupported(false);
       return;
     }
@@ -86,20 +152,18 @@ export function NotificationSettings({
     setPrefsLoading(true);
     setPrefsNote(null);
     setPrefsNoteError(false);
-    void api.getNotificationPrefs(instance)
-      .then((row) => {
+    setConfiguring("");
+    setChannelFeedback({});
+    void api.getNotificationSettings(instance)
+      .then((bundle) => {
         if (stop) return;
-        if (row) {
-          setPrefs({
-            ...row,
-            quiet_hours: {
-              ...row.quiet_hours,
-              timezone: row.quiet_hours.timezone || localTimezone(),
-            },
-          });
+        if (bundle) {
+          applyBundle(bundle);
           setPrefsUnsupported(false);
         } else {
           setPrefs(null);
+          setChannelStatus(undefined);
+          setHostMeta(undefined);
           setPrefsUnsupported(true);
         }
       })
@@ -138,8 +202,12 @@ export function NotificationSettings({
 
   const effectivePrefs = prefs || fallbackPrefs;
   const prefsDisabled = !instance || prefsLoading || prefsBusy || prefsUnsupported || !prefs;
+  const hostDisplay = hostMeta?.label || instance?.name || "this host";
+  const webPushRelayReason = channelStatus?.web_push?.configured === false
+    ? channelStatus.web_push.reason || ""
+    : "";
 
-  const savePrefs = async (next: NotificationPrefs, successNote = "notification preferences saved") => {
+  const savePrefs = async (next: NotificationPrefs, successNote = "Notification preferences saved") => {
     if (!instance || !prefs) return;
     const before = prefs;
     setPrefs(next);
@@ -147,18 +215,12 @@ export function NotificationSettings({
     setPrefsNote(null);
     setPrefsNoteError(false);
     try {
-      const saved = await api.saveNotificationPrefs(instance, next);
-      setPrefs({
-        ...saved,
-        quiet_hours: {
-          ...saved.quiet_hours,
-          timezone: saved.quiet_hours.timezone || next.quiet_hours.timezone || localTimezone(),
-        },
-      });
+      const saved = await api.saveNotificationSettings(instance, next);
+      applyBundle(saved);
       setPrefsNote(successNote);
     } catch (e) {
       setPrefs(before);
-      setPrefsNote(`save failed: ${e instanceof Error ? e.message : e}`);
+      setPrefsNote(`Save failed: ${e instanceof Error ? e.message : e}`);
       setPrefsNoteError(true);
     } finally {
       setPrefsBusy(false);
@@ -171,6 +233,13 @@ export function NotificationSettings({
     void savePrefs(next);
   };
 
+  const updateSystemChannel = (checked: boolean) => {
+    const next = clonePrefs(effectivePrefs);
+    next.channels.desktop = checked;
+    next.channels.web_push = checked;
+    void savePrefs(next);
+  };
+
   const updateTypeChannel = (type: string, channel: NotificationChannel, checked: boolean) => {
     const next = clonePrefs(effectivePrefs);
     next.types[type] = {
@@ -179,6 +248,123 @@ export function NotificationSettings({
       [channel]: checked,
     };
     void savePrefs(next);
+  };
+
+  const updateTypeSystem = (type: string, checked: boolean) => {
+    const next = clonePrefs(effectivePrefs);
+    next.types[type] = {
+      ...next.channels,
+      ...(next.types[type] || {}),
+      desktop: checked,
+      web_push: checked,
+    };
+    void savePrefs(next);
+  };
+
+  const openConfigure = (platform: ExternalMessenger) => {
+    if (configuring === platform) {
+      setConfiguring("");
+      setTokenInput("");
+      setTargetInput("");
+      return;
+    }
+    const st = channelStatus?.[platform];
+    setConfiguring(platform);
+    setTokenInput("");
+    setTargetInput(st?.target_saved || st?.target || effectivePrefs.targets[platform] || "");
+    setChannelFeedback((prev) => ({ ...prev, [platform]: undefined }));
+  };
+
+  const toggleExternalChannel = (platform: ExternalMessenger, checked: boolean) => {
+    const st = channelStatus?.[platform];
+    if (checked && st && !st.configured) {
+      setConfiguring(platform);
+      setTokenInput("");
+      setTargetInput(st.target_saved || st.target || effectivePrefs.targets[platform] || "");
+      const noun = platform === "telegram" ? "Bot Token and Chat ID" : "Bot Token and Channel ID";
+      setChannelFeedback((prev) => ({
+        ...prev,
+        [platform]: { text: `Add a ${noun} below to enable ${platform === "telegram" ? "Telegram" : "Discord"}.` },
+      }));
+      return;
+    }
+    updateChannel(platform, checked);
+  };
+
+  const saveExternalConfig = async (platform: ExternalMessenger, opts: { clearToken?: boolean } = {}) => {
+    if (!instance) return;
+    setChannelBusy(platform);
+    setChannelFeedback((prev) => ({ ...prev, [platform]: undefined }));
+    try {
+      const bundle = await api.configureNotificationChannel(instance, platform, {
+        ...(opts.clearToken ? { clear_token: true } : tokenInput.trim() ? { bot_token: tokenInput.trim() } : {}),
+        target: targetInput.trim(),
+        ...(opts.clearToken ? { enabled: false } : { enabled: true }),
+      });
+      applyBundle(bundle);
+      setTokenInput("");
+      const st = bundle.channel_status?.[platform];
+      if (opts.clearToken) {
+        setChannelFeedback((prev) => ({
+          ...prev,
+          [platform]: { text: "Saved bot token removed from host vault." },
+        }));
+      } else if (st?.configured) {
+        setConfiguring("");
+        setChannelFeedback((prev) => ({
+          ...prev,
+          [platform]: {
+            text: st.restart_required
+              ? "Saved — outbound alerts are active now (restart serve for interactive bot replies)."
+              : "Saved and connected.",
+          },
+        }));
+      } else {
+        const missing = !st?.token_configured
+          ? "bot token"
+          : platform === "telegram"
+            ? "chat ID"
+            : "channel ID";
+        setChannelFeedback((prev) => ({
+          ...prev,
+          [platform]: { text: `Saved, but still needs a ${missing} to deliver alerts.` },
+        }));
+      }
+    } catch (e) {
+      setChannelFeedback((prev) => ({
+        ...prev,
+        [platform]: { text: e instanceof Error ? e.message : String(e), error: true },
+      }));
+    } finally {
+      setChannelBusy("");
+    }
+  };
+
+  const testExternalChannel = async (platform: ExternalMessenger) => {
+    if (!instance) return;
+    setTestingChannel(platform);
+    setChannelFeedback((prev) => ({ ...prev, [platform]: undefined }));
+    try {
+      const out = await api.testNotificationChannel(instance, platform);
+      if (out.result.status === "sent") {
+        setChannelFeedback((prev) => ({
+          ...prev,
+          [platform]: { text: "Test notification sent." },
+        }));
+      } else {
+        setChannelFeedback((prev) => ({
+          ...prev,
+          [platform]: { text: out.result.error || `Test failed (${out.result.status}).`, error: true },
+        }));
+      }
+    } catch (e) {
+      setChannelFeedback((prev) => ({
+        ...prev,
+        [platform]: { text: e instanceof Error ? e.message : String(e), error: true },
+      }));
+    } finally {
+      setTestingChannel("");
+    }
   };
 
   const updateQuietLocal = (patch: Partial<NotificationPrefs["quiet_hours"]>) => {
@@ -235,77 +421,305 @@ export function NotificationSettings({
     return <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>;
   }
 
+  const systemChannelOn = desktop ? effectivePrefs.channels.desktop : effectivePrefs.channels.web_push;
+
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-3" data-testid="notification-settings">
-      <section className="rounded-md border border-subtle p-3" data-testid="notification-channels-card">
-        <div className="flex items-start justify-between gap-2">
+    <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4" data-testid="notification-settings">
+      {prefsLoading && <p className="text-[10px] text-ink-dim">loading notification preferences…</p>}
+      {prefsUnsupported && (
+        <p className="rounded-md border border-subtle px-2.5 py-2 text-[11px] text-ink-dim" data-testid="notification-prefs-unsupported">
+          Notification preferences are unavailable on this relay — older relay or workspace guest access.
+        </p>
+      )}
+
+      <section className="space-y-2" data-testid="notification-app-card">
+        <div className="flex items-center justify-between gap-2">
           <div>
-            <h3 className="text-[10px] uppercase tracking-wider text-ink-muted">Delivery Channels</h3>
-            <p className="mt-1 text-[10px] text-ink-dim">One notification event — pick which channels deliver it.</p>
+            <h3 className="text-[10px] uppercase tracking-wider text-ink-muted">Klanker Notifications</h3>
+            <p className="mt-0.5 text-[10px] text-ink-dim">One unified feed across your desktop app and browser.</p>
           </div>
           {prefsBusy && <span className="text-[10px] text-ink-dim">saving…</span>}
         </div>
-        {prefsLoading && <p className="mt-3 text-[10px] text-ink-dim">loading notification preferences…</p>}
-        {prefsUnsupported && (
-          <p className="mt-3 rounded-md border border-subtle px-2.5 py-2 text-[11px] text-ink-dim" data-testid="notification-prefs-unsupported">
-            Notification preferences are unavailable on this relay — older relay or workspace guest access.
-          </p>
-        )}
-        <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
-          {NOTIFICATION_CHANNELS.map((channel) => (
-            <label
-              key={channel}
-              className="flex min-h-11 items-center justify-between gap-3 rounded-md border border-subtle bg-surface px-3 py-2 text-[11px] text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary md:min-h-9"
-            >
-              <span>{CHANNEL_LABEL[channel]}</span>
+        <div className="overflow-hidden rounded-xl border border-strong bg-surface divide-y divide-subtle">
+          <label className="flex min-h-11 items-center justify-between gap-3 px-3 py-2.5 text-[11px] text-ink-secondary hover:text-ink-primary">
+            <span className="min-w-0">
+              <span className="block text-[12px] font-medium text-ink-primary">In-App</span>
+              <span className="block text-[10px] text-ink-dim">Notification bell, unread badge, and focused toasts</span>
+            </span>
+            <Switch
+              checked={effectivePrefs.channels.in_app}
+              onCheckedChange={(checked) => updateChannel("in_app", checked)}
+              disabled={prefsDisabled}
+              ariaLabel="In-App notification channel"
+            />
+          </label>
+          <div className="px-3 py-2.5 space-y-2">
+            <label className="flex min-h-9 items-center justify-between gap-3 text-[11px] text-ink-secondary hover:text-ink-primary">
+              <span className="min-w-0">
+                <span className="block text-[12px] font-medium text-ink-primary">System Notifications</span>
+                <span className="block text-[10px] text-ink-dim">
+                  {desktop
+                    ? "Native OS banners when Klanker is in the background"
+                    : "OS & browser alerts while Klanker is unfocused or closed"}
+                </span>
+              </span>
               <Switch
-                checked={effectivePrefs.channels[channel]}
-                onCheckedChange={(checked) => updateChannel(channel, checked)}
+                checked={systemChannelOn}
+                onCheckedChange={(checked) => updateSystemChannel(checked)}
                 disabled={prefsDisabled}
-                ariaLabel={`${CHANNEL_LABEL[channel]} notification channel`}
+                ariaLabel="System notification channel"
               />
             </label>
-          ))}
+            {desktop ? (
+              <p className="text-[10px] text-ink-dim" data-testid="notification-tauri-note">
+                Desktop uses native OS notifications directly — browser Web Push isn't needed here.
+              </p>
+            ) : (
+              <div className="rounded-lg border border-subtle bg-main p-2.5 space-y-1.5" data-testid="notification-push-card">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-medium text-ink-primary">This browser (Web Push)</div>
+                    <div className="text-[10px] text-ink-dim">
+                      {pushOn
+                        ? "Active on this browser — alerts arrive even when the tab is closed."
+                        : "Off on this browser — enable to receive alerts while the app is closed."}
+                    </div>
+                  </div>
+                  <Switch
+                    checked={!!pushOn}
+                    onCheckedChange={(checked) => void togglePush(checked)}
+                    disabled={pushBusy || pushOn === null || !!pushBlockedReason}
+                    ariaLabel="Web Push on this device"
+                  />
+                </div>
+                {webPushRelayReason && (
+                  <p className="text-[10px] text-ink-muted">{webPushRelayReason}</p>
+                )}
+                <p className="text-[10px] text-ink-dim" data-testid="notification-ios-hint">
+                  iOS Safari: add Klanker to your Home Screen first (iOS 16.4+), then open the installed app to enable Web Push.
+                </p>
+                {pushBlockedReason && (
+                  <p className="text-[10px] text-danger">{pushBlockedReason}</p>
+                )}
+                {isIosNeedsHomeScreen() && (
+                  <p className="text-[10px] text-ink-muted">This device is not running as an installed Home Screen app yet.</p>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
-      <details open className="rounded-md border border-subtle p-3" data-testid="notification-categories-card">
+      <section className="space-y-2" data-testid="notification-messengers-card">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-[10px] uppercase tracking-wider text-ink-muted">External Messengers</h3>
+            <p className="mt-0.5 text-[10px] text-ink-dim">Optional bot delivery configured on {hostDisplay}.</p>
+          </div>
+          <span className="rounded-md border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="notification-host-chip">
+            {hostDisplay}
+          </span>
+        </div>
+        <div className="overflow-hidden rounded-xl border border-strong bg-surface divide-y divide-subtle">
+          {EXTERNAL_MESSENGERS.map((m) => {
+            const st = channelStatus?.[m.id];
+            const configured = st ? st.configured : effectivePrefs.channels[m.id];
+            const expanded = configuring === m.id;
+            const feedback = channelFeedback[m.id];
+            const isBusy = channelBusy === m.id;
+            const isTesting = testingChannel === m.id;
+            const enabled = st ? (st.configured && effectivePrefs.channels[m.id]) : effectivePrefs.channels[m.id];
+            return (
+              <article key={m.id} className="p-3" data-notif-channel={m.id}>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[12px] font-medium text-ink-primary">{m.label}</span>
+                      {configured ? (
+                        <span className="rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">
+                          CONFIGURED
+                        </span>
+                      ) : (
+                        <span className="rounded-md border border-strong px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">
+                          NOT CONFIGURED
+                        </span>
+                      )}
+                      {st?.configured && st.target ? (
+                        <span className="text-[10px] text-ink-dim font-mono truncate">{st.target}</span>
+                      ) : null}
+                    </div>
+                    {feedback ? (
+                      <div className={`mt-1 text-[10px] ${feedback.error ? "text-danger" : "text-ink-dim"}`}>
+                        {feedback.text}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {st?.configured ? (
+                      <button
+                        type="button"
+                        onClick={() => void testExternalChannel(m.id)}
+                        disabled={isTesting || isBusy}
+                        className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-40"
+                      >
+                        {isTesting ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                        Test
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => openConfigure(m.id)}
+                      aria-expanded={expanded}
+                      className="inline-flex h-8 items-center gap-1 rounded-md border border-strong px-2 text-[10px] text-ink-secondary hover:text-ink-primary"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      Configure
+                    </button>
+                    <Switch
+                      checked={enabled}
+                      onCheckedChange={(checked) => toggleExternalChannel(m.id, checked)}
+                      disabled={prefsDisabled || isBusy}
+                      ariaLabel={`${m.label} notification channel`}
+                    />
+                  </div>
+                </div>
+                {expanded ? (
+                  <div className="mt-2.5 space-y-2 rounded-lg border border-subtle bg-main p-2.5" data-testid={`inline-configure-channel-${m.id}`}>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <label className="block space-y-1">
+                        <span className={labelClass}>Bot Token</span>
+                        <input
+                          type="password"
+                          autoFocus
+                          value={tokenInput}
+                          onChange={(e) => setTokenInput(e.target.value)}
+                          placeholder={
+                            st?.token_configured
+                              ? `Saved (${st.token_source || "host"}) — leave blank to keep`
+                              : m.tokenPlaceholder
+                          }
+                          aria-label={`${m.label} bot token`}
+                          spellCheck={false}
+                          className={inputClass}
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className={labelClass}>{m.targetLabel}</span>
+                        <input
+                          value={targetInput}
+                          onChange={(e) => setTargetInput(e.target.value)}
+                          placeholder={m.targetPlaceholder}
+                          aria-label={`${m.label} ${m.targetLabel}`}
+                          spellCheck={false}
+                          className={inputClass}
+                        />
+                      </label>
+                    </div>
+                    <p className="text-[9px] text-ink-dim">
+                      Stored in host vault on {hostDisplay}. {m.setupHint}
+                    </p>
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <div>
+                        {st?.token_source === "vault" ? (
+                          <button
+                            type="button"
+                            onClick={() => void saveExternalConfig(m.id, { clearToken: true })}
+                            disabled={isBusy}
+                            className="rounded-md px-2 py-1 text-[10px] text-ink-muted hover:text-danger disabled:opacity-40"
+                          >
+                            Remove token
+                          </button>
+                        ) : null}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfiguring("")}
+                          className="rounded-md px-3 py-1.5 text-[10px] text-ink-muted hover:text-ink-primary"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void saveExternalConfig(m.id)}
+                          disabled={isBusy || (!tokenInput.trim() && !st?.token_configured && !targetInput.trim())}
+                          className="rounded-md bg-accent px-3 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim"
+                        >
+                          {isBusy ? "saving…" : "Save"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      <details className="rounded-xl border border-subtle bg-surface p-3" data-testid="notification-categories-card">
         <summary className="cursor-pointer select-none text-[10px] uppercase tracking-wider text-ink-muted">Event Categories</summary>
-        <p className="mt-1 text-[10px] text-ink-dim">Per-category delivery switches for each channel.</p>
+        <p className="mt-1 text-[10px] text-ink-dim">Choose which event types trigger each channel.</p>
         <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-[31rem] border-collapse text-left text-[10px]">
+          <table className="w-full min-w-[26rem] border-collapse text-left text-[10px]">
             <thead>
               <tr className="text-ink-dim">
                 <th className="py-1 pr-2 font-normal uppercase tracking-wider">Event</th>
-                {NOTIFICATION_CHANNELS.map((channel) => (
-                  <th key={channel} className="px-1 py-1 text-center font-normal uppercase tracking-wider">
-                    {CHANNEL_LABEL[channel]}
-                  </th>
-                ))}
+                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">In-App</th>
+                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">System</th>
+                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">Telegram</th>
+                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">Discord</th>
               </tr>
             </thead>
             <tbody>
-              {NOTIFICATION_TYPE_ORDER.map((type) => (
-                <tr key={type} className="border-t border-subtle" data-testid={`notification-type-${type}`}>
-                  <th className="py-1.5 pr-2 font-normal text-ink-secondary">{TYPE_LABEL[type] || type}</th>
-                  {NOTIFICATION_CHANNELS.map((channel) => (
-                    <td key={channel} className="px-1 py-1.5 text-center">
+              {NOTIFICATION_TYPE_ORDER.map((type) => {
+                const sysOn = desktop
+                  ? channelRow(effectivePrefs, type, "desktop")
+                  : channelRow(effectivePrefs, type, "web_push");
+                return (
+                  <tr key={type} className="border-t border-subtle" data-testid={`notification-type-${type}`}>
+                    <th className="py-1.5 pr-2 font-normal text-ink-secondary">{TYPE_LABEL[type] || type}</th>
+                    <td className="px-1 py-1.5 text-center">
                       <Switch
-                        checked={channelRow(effectivePrefs, type, channel)}
-                        onCheckedChange={(checked) => updateTypeChannel(type, channel, checked)}
+                        checked={channelRow(effectivePrefs, type, "in_app")}
+                        onCheckedChange={(checked) => updateTypeChannel(type, "in_app", checked)}
                         disabled={prefsDisabled}
-                        ariaLabel={`${TYPE_LABEL[type] || type} on ${CHANNEL_LABEL[channel]}`}
+                        ariaLabel={`${TYPE_LABEL[type] || type} on In-App`}
                       />
                     </td>
-                  ))}
-                </tr>
-              ))}
+                    <td className="px-1 py-1.5 text-center">
+                      <Switch
+                        checked={sysOn}
+                        onCheckedChange={(checked) => updateTypeSystem(type, checked)}
+                        disabled={prefsDisabled}
+                        ariaLabel={`${TYPE_LABEL[type] || type} on System`}
+                      />
+                    </td>
+                    <td className="px-1 py-1.5 text-center">
+                      <Switch
+                        checked={channelRow(effectivePrefs, type, "telegram")}
+                        onCheckedChange={(checked) => updateTypeChannel(type, "telegram", checked)}
+                        disabled={prefsDisabled}
+                        ariaLabel={`${TYPE_LABEL[type] || type} on Telegram`}
+                      />
+                    </td>
+                    <td className="px-1 py-1.5 text-center">
+                      <Switch
+                        checked={channelRow(effectivePrefs, type, "discord")}
+                        onCheckedChange={(checked) => updateTypeChannel(type, "discord", checked)}
+                        disabled={prefsDisabled}
+                        ariaLabel={`${TYPE_LABEL[type] || type} on Discord`}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       </details>
 
-      <section className="rounded-md border border-subtle p-3" data-testid="notification-quiet-card">
+      <section className="rounded-xl border border-subtle bg-surface p-3" data-testid="notification-quiet-card">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h3 className="text-[10px] uppercase tracking-wider text-ink-muted">Quiet Hours</h3>
@@ -346,7 +760,7 @@ export function NotificationSettings({
             />
           </label>
         </div>
-        <label className="mt-3 flex min-h-11 items-center justify-between gap-3 rounded-md border border-subtle bg-surface px-3 py-2 text-[11px] text-ink-secondary md:min-h-9">
+        <label className="mt-3 flex min-h-11 items-center justify-between gap-3 rounded-md border border-subtle bg-main px-3 py-2 text-[11px] text-ink-secondary md:min-h-9">
           <span>Allow urgent &amp; approvals during quiet hours</span>
           <Switch
             checked={effectivePrefs.quiet_hours.allow_urgent}
@@ -357,53 +771,20 @@ export function NotificationSettings({
         </label>
       </section>
 
-      <section className="rounded-md border border-subtle p-3" data-testid="notification-push-card">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h3 className="text-[10px] uppercase tracking-wider text-ink-muted">This Device — Web Push (PWA)</h3>
-            <p className="mt-1 text-[10px] text-ink-dim">
-              {pushOn
-                ? "Web Push is active on this browser — enabled notification categories reach this device while the app is closed."
-                : "Web Push is off on this browser. Enable it to receive enabled categories while the app is closed."}
+      {(pushNote || prefsNote) && (
+        <div aria-live="polite" className="space-y-1">
+          {pushNote && (
+            <p className={`rounded-md border px-2.5 py-2 text-[11px] ${pushNoteError ? "border-danger/50 text-danger" : "border-subtle text-ink-dim"}`}>
+              {pushNote}
             </p>
-          </div>
-          <Switch
-            checked={!!pushOn}
-            onCheckedChange={(checked) => void togglePush(checked)}
-            disabled={pushBusy || pushOn === null || !!pushBlockedReason}
-            ariaLabel="Web Push on this device"
-          />
+          )}
+          {prefsNote && (
+            <p className={`rounded-md border px-2.5 py-2 text-[11px] ${prefsNoteError ? "border-danger/50 text-danger" : "border-subtle text-ink-dim"}`}>
+              {prefsNote}
+            </p>
+          )}
         </div>
-        {desktop ? (
-          <p className="mt-2 rounded-md border border-subtle px-2.5 py-2 text-[10px] text-ink-dim" data-testid="notification-tauri-note">
-            Desktop uses native OS notifications directly — browser Web Push isn't needed here.
-          </p>
-        ) : (
-          <p className="mt-2 rounded-md border border-subtle px-2.5 py-2 text-[10px] text-ink-dim" data-testid="notification-ios-hint">
-            iOS Safari: add Klanker to your Home Screen first (iOS 16.4+), then open the installed app to enable Web Push.
-          </p>
-        )}
-        {!desktop && pushBlockedReason && (
-          <p className="mt-2 text-[10px] text-danger">{pushBlockedReason}</p>
-        )}
-        {isIosNeedsHomeScreen() && !desktop && (
-          <p className="mt-2 text-[10px] text-ink-muted">This device is not running as an installed Home Screen app yet.</p>
-        )}
-        {(pushNote || prefsNote) && (
-          <div aria-live="polite" className="mt-2 space-y-1">
-            {pushNote && (
-              <p className={`rounded-md border px-2.5 py-2 text-[11px] ${pushNoteError ? "border-danger/50 text-danger" : "border-subtle text-ink-dim"}`}>
-                {pushNote}
-              </p>
-            )}
-            {prefsNote && (
-              <p className={`rounded-md border px-2.5 py-2 text-[11px] ${prefsNoteError ? "border-danger/50 text-danger" : "border-subtle text-ink-dim"}`}>
-                {prefsNote}
-              </p>
-            )}
-          </div>
-        )}
-      </section>
+      )}
     </div>
   );
 }
