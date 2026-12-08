@@ -77,6 +77,16 @@ describe("wsSyncBadge", () => {
     });
   });
 
+  it("reports offline warning instead of fake cloud count when hub rejects sync", () => {
+    const out = wsSyncBadge(
+      { sync_policy: "synced", sync_hosts: ["dev_self"] },
+      hosts({ sync_rejected: true, sync_error: "ID collides on hub" })
+    );
+    assert.equal(out.kind, "offline");
+    assert.equal(out.count, 0);
+    assert.ok(out.tooltip.includes("ID collides on hub"));
+  });
+
   it("counts member hosts for synced and normalizes legacy shared rows", () => {
     const h = hosts({
       hosts: [

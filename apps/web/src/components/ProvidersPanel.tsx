@@ -85,13 +85,16 @@ const emptyConfigureForm: ConfigureForm = {
   models: "",
 };
 
-const FIRST_CLASS_ORDER = ["openrouter", "openai", "gemini", "lmstudio", "ollama"] as const;
+const FIRST_CLASS_ORDER = ["anthropic", "openrouter", "openai", "gemini", "lmstudio", "ollama"] as const;
 const presetById = new Map(CURATED_PROVIDER_PRESETS.map((preset) => [preset.id, preset]));
 
 function pillFor(status: string): { label: string; cls: string } {
   const s = status.toLowerCase();
   if (s === "ok" || s === "configured") return { label: s === "configured" ? "CONFIGURED" : s, cls: "border-success/50 text-success" };
-  if (s === "auth" || s === "missing-key" || s === "missing-url") return { label: s === "missing-key" ? "missing key" : s, cls: "border-warn/50 text-warn" };
+  if (s === "not-configured" || s === "missing-key" || s === "missing-url") {
+    return { label: "NOT CONFIGURED", cls: "border-strong text-ink-muted" };
+  }
+  if (s === "auth") return { label: s, cls: "border-warn/50 text-warn" };
   if (s === "error") return { label: s, cls: "border-danger/50 text-danger" };
   return { label: status || "unknown", cls: "border-strong text-ink-muted" };
 }
@@ -136,7 +139,7 @@ function isFirstClassProvider(row: ProviderRow): boolean {
 /** Hosted built-ins configure by key alone — URL/model/discovery are fixed
  * curated preset values, so the inline configure surface is just the key. */
 function isHostedBuiltin(row: ProviderRow): boolean {
-  return row.name === "openrouter" || row.name === "openai" || row.name === "gemini";
+  return row.name === "anthropic" || row.name === "openrouter" || row.name === "openai" || row.name === "gemini";
 }
 
 /** Local built-ins (lmstudio/ollama) configure a base URL plus an optional
@@ -150,11 +153,16 @@ function legacyUpgradeCandidate(row: ProviderRow): boolean {
 }
 
 function keyStatusFor(row: ProviderRow): string {
+  if (isLocalBuiltin(row)) {
+    const hasModels = (row.models?.length ?? 0) > 0;
+    if (hasModels || row.source === "file" || row.key_present === true) return "configured";
+    return "not-configured";
+  }
   const keyEnv = keyEnvFor(row);
   if (!keyEnv) return "";
-  if (!keyRequiredFor(row)) return row.key_configured === true || row.key_present === true ? "configured" : "";
+  if (!keyRequiredFor(row)) return row.key_configured === true || row.key_present === true ? "configured" : "not-configured";
   if (row.key_configured === true || row.key_present === true) return "configured";
-  if (row.key_configured === false) return "missing-key";
+  if (row.key_configured === false) return "not-configured";
   return "unknown";
 }
 
@@ -972,6 +980,12 @@ export function ProvidersPanel({
     const reset = row.shadows_builtin === true;
     const fileOverlay = row.source === "file" && isFirstClassProvider(row);
     const expanded = configuringProvider === row.name;
+    const firstClass = isFirstClassProvider(row);
+    const showDiscoveryError =
+      !!row.models_error &&
+      !expanded &&
+      rowStatus !== "not-configured" &&
+      (row.models?.length ?? 0) === 0;
     return (
       <article key={row.name} className="p-3" data-provider={row.name}>
         <div className="flex items-start justify-between gap-3">
@@ -982,10 +996,10 @@ export function ProvidersPanel({
               {pill ? <span className={`rounded-md border px-1.5 py-0.5 text-[9px] uppercase ${pill.cls}`}>{pill.label}</span> : null}
               {row.models?.length ? <span className="text-[10px] text-ink-dim">{modelCountLabel(row.models.length)}</span> : null}
             </div>
-            {displayName.toLowerCase() !== row.name.toLowerCase() ? <div className="mt-0.5 truncate text-[10px] font-mono text-ink-dim">{row.name}</div> : null}
-            {!isHostedBuiltin(row) && (row.url || row.model) ? <div className="mt-1 truncate text-[10px] text-ink-dim" title={row.url || row.model || ""}>{row.url || row.model}</div> : null}
+            {!firstClass && displayName.toLowerCase() !== row.name.toLowerCase() ? <div className="mt-0.5 truncate text-[10px] font-mono text-ink-dim">{row.name}</div> : null}
+            {!firstClass && (row.url || row.model) ? <div className="mt-1 truncate text-[10px] text-ink-dim" title={row.url || row.model || ""}>{row.url || row.model}</div> : null}
             {probed ? <div className="mt-1 text-[10px] text-ink-secondary">{probeText(probed)}</div> : row.error ? <div className="mt-1 text-[10px] text-danger">{row.error}</div> : null}
-            {row.models_error && !expanded ? <div className="mt-1 text-[10px] text-danger">Model discovery error: {row.models_error}</div> : null}
+            {showDiscoveryError ? <div className="mt-1 text-[10px] text-danger">Model discovery error: {row.models_error}</div> : null}
             {fileOverlay ? <div className="mt-1 text-[9px] text-ink-dim">{reset ? "Reset deletes only the file overlay; the package default returns." : "File overlay — deleting it restores the package default."}</div> : null}
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">

@@ -365,3 +365,31 @@ def test_spoke_hosts_none_on_transport_failure(host, monkeypatch):
     _spoke_setup(host, monkeypatch, connected=True)
     monkeypatch.setattr(mgmt, "_http_json", lambda url, **_kw: (0, {}))
     assert mgmt.spoke_hosts("missing-ws") is None
+
+
+def test_spoke_hosts_flags_sync_rejected_on_workspace_hosts_403(host, monkeypatch):
+    _spoke_setup(host, monkeypatch, connected=True)
+    host.create("default", label="mainpc")
+    host.update_workspace(
+        "default",
+        sync_policy="synced",
+        sync_hosts=["dev-me"],
+        execution={"owner": "dev-me"},
+    )
+
+    def fake_http(url, **_kw):
+        if url.endswith("/v1/hub/peers"):
+            return 200, {"peers": [
+                {"device_id": "dev-me", "label": "devbox",
+                 "role": "host", "online": True}]}
+        if url.endswith("/v1/workspaces/default/hosts"):
+            return 403, {"error": "forbidden"}
+        return 500, {}
+
+    monkeypatch.setattr(mgmt, "_http_json", fake_http)
+    out = mgmt.spoke_hosts("default")
+    assert out is not None
+    assert out.get("sync_rejected") is True
+    assert "collide" in str(out.get("sync_error") or "").lower()
+    roles = [r.get("role") for r in out["hosts"]]
+    assert "hub" not in roles

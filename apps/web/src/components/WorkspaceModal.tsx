@@ -411,7 +411,12 @@ export const WorkspaceModal: React.FC<Props> = ({
               {wsHosts?.hub_offline && (
                 <p className="text-[10px] text-amber-500">hub offline — member devices are unreachable right now.</p>
               )}
-              {!wsHosts?.hub_offline && wsHosts?.peers_degraded && (
+              {wsHosts?.sync_rejected && (
+                <p className="text-[10px] text-danger" data-testid="ws-sync-rejected">
+                  {wsHosts.sync_error || "Hub rejected sync for this workspace — its ID may collide with a local workspace on the hub."}
+                </p>
+              )}
+              {!wsHosts?.hub_offline && !wsHosts?.sync_rejected && wsHosts?.peers_degraded && (
                 <p className="text-[10px] text-amber-500">
                   peer list unavailable — hub link is live; showing only this device and the hub.
                 </p>
