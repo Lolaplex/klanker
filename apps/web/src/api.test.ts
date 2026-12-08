@@ -217,6 +217,26 @@ test("fetchWorkspaceHosts returns the member/presence payload", async () => {
   }
 });
 
+test("adoptWorkspace POSTs the workspace collision adoption contract", async () => {
+  const { calls, restore } = stubFetch(async (url) => {
+    assert.equal(url, "/v1/workspaces/w1/adopt");
+    return jsonRes({ ok: true, workspace: "w1", adopted: true });
+  });
+  try {
+    const plain = await api.adoptWorkspace("w1");
+    assert.equal(plain.ok, true);
+    assert.equal(plain.adopted, true);
+    const scoped = await api.adoptWorkspace("w1", "hub-1");
+    assert.equal(scoped.workspace, "w1");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].init?.method, "POST");
+    assert.deepEqual(JSON.parse(String(calls[0].init?.body)), {});
+    assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { hub: "hub-1" });
+  } finally {
+    restore();
+  }
+});
+
 test("switchSessionHost POSTs host+force and returns 409 conflicts parsed", async () => {
   let respondConflict = false;
   const { calls, restore } = stubFetch(async (url, init) => {

@@ -109,6 +109,55 @@ class TestKlanker(unittest.TestCase):
                 self.assertEqual(_maybe_generate_web_token(False), "")
                 self.assertNotIn("RELAY_WEB_TOKEN", os.environ)
 
+    def test_no_auth_sets_relay_no_auth_env(self):
+        import os
+        from unittest.mock import patch
+
+        from klanker.__main__ import _maybe_generate_web_token
+
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("RELAY_WEB_TOKEN", "RELAY_NO_AUTH")}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(_maybe_generate_web_token(True), "")
+            self.assertEqual(os.environ.get("RELAY_NO_AUTH"), "1")
+            self.assertNotIn("RELAY_WEB_TOKEN", os.environ)
+
+    def test_no_auth_explicit_web_token_wins_without_setting_no_auth(self):
+        import os
+        from unittest.mock import patch
+
+        from klanker.__main__ import _maybe_generate_web_token
+
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("RELAY_WEB_TOKEN", "RELAY_NO_AUTH")}
+        env["RELAY_WEB_TOKEN"] = "explicit-token"
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(_maybe_generate_web_token(True), "")
+            self.assertEqual(os.environ.get("RELAY_WEB_TOKEN"), "explicit-token")
+            self.assertNotIn("RELAY_NO_AUTH", os.environ)
+
+    def test_token_autogen_never_sets_relay_no_auth(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from klanker.__main__ import _maybe_generate_web_token
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_home = Path(td) / "home"
+            fake_home.mkdir()
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("RELAY_WEB_TOKEN", "RELAY_NO_AUTH", "RELAY_HOST", "RELAY_PORT")}
+            env["AGENTS_HOST_DIR"] = str(Path(td) / "host")
+            with patch.dict(os.environ, env, clear=True), \
+                 patch("pathlib.Path.home", return_value=fake_home):
+                self.assertTrue(
+                    _maybe_generate_web_token(False).startswith(
+                        "http://127.0.0.1:8787/?token="))
+                self.assertTrue(os.environ.get("RELAY_WEB_TOKEN"))
+                self.assertNotIn("RELAY_NO_AUTH", os.environ)
+
     def test_web_token_uses_host_vault_and_never_writes_klanker_dir(self):
         import json
         import os
