@@ -46,6 +46,16 @@ pub(crate) fn startup_trace_mark(mark: &str, bit: u8) {
     eprintln!("[startup-trace] {} +{}ms", mark, elapsed.as_millis());
 }
 
+fn startup_trace_url(mut url: tauri::Url) -> tauri::Url {
+    let already_enabled = url.query_pairs().any(|(key, value)| {
+        key == "startup_trace" && matches!(value.as_ref(), "1" | "true" | "yes" | "on")
+    });
+    if !already_enabled {
+        url.query_pairs_mut().append_pair("startup_trace", "1");
+    }
+    url
+}
+
 pub(crate) fn desktop_host_dir_with(env_override: Option<&str>) -> Result<PathBuf, String> {
     if let Some(val) = env_override.map(str::trim).filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(val));
@@ -187,6 +197,22 @@ pub fn run() {
     #[cfg(debug_assertions)]
     let builder = builder.plugin(tauri_plugin_mcp_bridge::init());
     builder
+        .on_page_load(|webview, payload| {
+            if webview.label() != "main"
+                || payload.event() != tauri::webview::PageLoadEvent::Started
+            {
+                return;
+            }
+            if !startup_trace_enabled() {
+                return;
+            }
+            let traced = startup_trace_url(payload.url().clone());
+            if traced != *payload.url() {
+                if let Err(err) = webview.navigate(traced) {
+                    eprintln!("startup-trace webview navigation failed: {err}");
+                }
+            }
+        })
         .setup(|app| {
             if let Ok(hd) = desktop_host_dir() {
                 secrets::migrate_legacy_openrouter_key(&hd);
@@ -241,4 +267,25 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running klanker desktop application");
+}
+
+#[cfg(test)]
+mod startup_trace_tests {
+    use super::startup_trace_url;
+
+    #[test]
+    fn startup_trace_query_is_added_without_dropping_existing_query() {
+        let url = tauri::Url::parse("http://localhost:1420/?view=chat").unwrap();
+        let traced = startup_trace_url(url);
+        assert_eq!(
+            traced.as_str(),
+            "http://localhost:1420/?view=chat&startup_trace=1"
+        );
+    }
+
+    #[test]
+    fn startup_trace_query_is_not_duplicated() {
+        let url = tauri::Url::parse("http://localhost:1420/?startup_trace=1").unwrap();
+        assert_eq!(startup_trace_url(url.clone()), url);
+    }
 }

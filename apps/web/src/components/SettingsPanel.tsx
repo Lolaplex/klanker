@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 
 const NotificationSettings = lazy(() => import("./NotificationSettings").then((m) => ({ default: m.NotificationSettings })));
@@ -97,6 +97,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [quickAskShortcut, setQuickAskShortcut] = useState("Alt+Space");
   const [quickAskBusy, setQuickAskBusy] = useState(false);
   const [quickAskError, setQuickAskError] = useState<string | null>(null);
+  const quickAskShortcutInputRef = useRef<HTMLInputElement | null>(null);
   const [relayRestartBusy, setRelayRestartBusy] = useState(false);
   const [relayRestartNote, setRelayRestartNote] = useState<string | null>(null);
   const [relayStopBusy, setRelayStopBusy] = useState(false);
@@ -180,6 +181,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     } finally {
       setQuickAskBusy(false);
     }
+  };
+
+  const quickAskRegistrationError = quickAsk.registration_error?.trim() ? quickAsk.registration_error.trim() : null;
+  const quickAskConflict = quickAsk.enabled && (Boolean(quickAskRegistrationError) || quickAsk.registered === false);
+  const quickAskActive = quickAsk.enabled && quickAsk.registered === true && !quickAskRegistrationError;
+  const quickAskConflictReason = quickAskRegistrationError
+    ? quickAskRegistrationError.replace(/^register global shortcut [^:]+:\s*/, "")
+    : `${quickAsk.shortcut} is not registered`;
+  const focusQuickAskShortcut = () => {
+    const input = quickAskShortcutInputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
   };
 
   const restartLocalRelay = async () => {
@@ -339,6 +353,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     <div className="text-[10px] uppercase tracking-wider text-ink-dim">Global hotkey</div>
                     <div className="flex items-center gap-2">
                       <input
+                        ref={quickAskShortcutInputRef}
                         value={quickAskShortcut}
                         onChange={(e) => setQuickAskShortcut(e.target.value)}
                         onKeyDown={(e) => {
@@ -359,6 +374,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       >
                         {quickAskBusy ? "saving…" : "apply"}
                       </button>
+                      {quickAskActive && (
+                        <span data-testid="quick-ask-hotkey-active" className="text-[10px] text-ink-dim">
+                          Active
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
                       {["Alt+Space", "Ctrl+Shift+K", "Alt+K"].map((preset) => (
@@ -380,6 +400,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         </button>
                       ))}
                     </div>
+                    {quickAskConflict && (
+                      <div className="rounded-md border border-danger/50 bg-main px-2.5 py-2" data-testid="quick-ask-hotkey-conflict">
+                        <div className="text-[10px] uppercase tracking-wider text-danger">Hotkey not active</div>
+                        <p className="mt-1 text-[10px] text-danger">
+                          {quickAsk.shortcut} could not be registered: {quickAskConflictReason}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={focusQuickAskShortcut}
+                          className="mt-2 inline-flex min-h-7 items-center rounded-md border border-danger/50 bg-surface px-2.5 py-1 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated"
+                        >
+                          Change shortcut
+                        </button>
+                      </div>
+                    )}
                     {quickAskError && <p className="text-[10px] text-danger">{quickAskError}</p>}
                     <p className="text-[10px] text-ink-dim">
                       Live-registers without restart. When Quick-Ask is off, the same hotkey raises the main window composer.
