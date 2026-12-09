@@ -254,7 +254,7 @@ export function QuickAskApp() {
                 onChange={chooseWorkspace}
                 options={workspaces.map((w) => ({ value: w.id, label: w.label || w.id }))}
                 ariaLabel="Workspace"
-                className="h-8 min-h-0 px-2 py-1 text-[11px]"
+                variant="compact"
               />
             </div>
             <div className="w-28 max-w-32">
@@ -263,7 +263,7 @@ export function QuickAskApp() {
                 onChange={choosePersona}
                 options={personas.map((p) => ({ value: p.id, label: p.name || p.id }))}
                 ariaLabel="Klanker"
-                className="h-8 min-h-0 px-2 py-1 text-[11px]"
+                variant="compact"
               />
             </div>
             <button

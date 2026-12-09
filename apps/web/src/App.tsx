@@ -2,10 +2,6 @@ import { useState, useRef, useCallback, useEffect, useMemo, useSyncExternalStore
 import { Header } from "./components/Header";
 import { KlankerList } from "./components/KlankerList";
 import { ChatConsole, type ChatPick } from "./components/ChatConsole";
-import { InstanceSheet } from "./components/InstanceSheet";
-import { ConnectDeviceModal } from "./components/ConnectDeviceModal";
-import { JoinWorkspaceModal } from "./components/JoinWorkspaceModal";
-import { NewWorkspaceModal } from "./components/NewWorkspaceModal";
 import type { SettingsTab } from "./components/SettingsPanel";
 import {
   DesktopSettings,
@@ -60,9 +56,18 @@ const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").
 const WorkshopMap = lazy(() => import("./components/workshop/WorkshopMap").then((m) => ({ default: m.WorkshopMap })));
 const NotificationCenter = lazy(() => import("./components/NotificationCenter").then((m) => ({ default: m.NotificationCenter })));
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
+const WorkspaceModal = lazy(() => import("./components/WorkspaceModal").then((m) => ({ default: m.WorkspaceModal })));
+const PersonaEditorModal = lazy(() => import("./components/PersonaEditorModal").then((m) => ({ default: m.PersonaEditorModal })));
+const InstanceSheet = lazy(() => import("./components/InstanceSheet").then((m) => ({ default: m.InstanceSheet })));
+const ConnectDeviceModal = lazy(() => import("./components/ConnectDeviceModal").then((m) => ({ default: m.ConnectDeviceModal })));
+const JoinWorkspaceModal = lazy(() => import("./components/JoinWorkspaceModal").then((m) => ({ default: m.JoinWorkspaceModal })));
+const NewWorkspaceModal = lazy(() => import("./components/NewWorkspaceModal").then((m) => ({ default: m.NewWorkspaceModal })));
+const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
+const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })));
+const OnboardingFrame = lazy(() => import("./components/OnboardingFrame").then((m) => ({ default: m.OnboardingFrame })));
+const FirstPersonaCard = lazy(() => import("./components/FirstPersonaCard").then((m) => ({ default: m.FirstPersonaCard })));
 import type { WorkbenchDetail, WorkbenchTabId } from "./components/workbench/types";
-import { WorkspaceModal, type WorkspaceTab } from "./components/WorkspaceModal";
-import { PersonaEditorModal } from "./components/PersonaEditorModal";
+import type { WorkspaceTab } from "./components/WorkspaceModal";
 import { useKeyboardViewport } from "./hooks/useKeyboardViewport";
 import { useInstances } from "./hooks/useInstances";
 import { usePersistChats } from "./hooks/usePersistChats";
@@ -73,18 +78,16 @@ import { useApprovals } from "./hooks/useApprovals";
 import { useNotifications, type NotificationToast } from "./hooks/useNotifications";
 import { useRelayCompat } from "./hooks/useRelayCompat";
 import { HostPicker } from "./components/HostPicker";
-import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
-import { ShortcutsModal, isEditableTarget } from "./components/ShortcutsModal";
+import type { PaletteItem } from "./components/CommandPalette";
+import { isEditableTarget } from "./lib/editableTarget";
 import { ToastStack, type ToastItem } from "./components/ToastStack";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { OnboardingEmpty } from "./components/OnboardingEmpty";
-import { FirstPersonaCard } from "./components/FirstPersonaCard";
 import { ActivityProvider, type ActivityEnv } from "./activity/context";
 import { activityKey, sharedMachine } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
 import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
-import { OnboardingFrame } from "./components/OnboardingFrame";
 import { parseStartRecord, type QuestionPage, type StartAnswers, type StartRecord } from "./onboarding";
 import { currentFace, rememberFace, rollLook, subscribeLooks } from "./activity/appearance";
 import { personaFaceToSvg, rasterizeFaceToRgba, updateDocumentFavicon } from "./activity/favicon";
@@ -2202,16 +2205,18 @@ export function App() {
   return (
     <ActivityProvider value={activityEnv}>
     {startOpen && (
-      <OnboardingFrame
-        record={startRecord}
-        error={startManualOpen && startError && !startErrorClosed ? startError : null}
-        busy={startBusy}
-        onAdvance={() => void changeStart("advance")}
-        onBack={() => void changeStart("back")}
-        onSubmit={(page, answers, action) => void changeStart(action, { page, answers })}
-        onRetry={() => void loadStart()}
-        onClose={dismissStart}
-      />
+      <Suspense fallback={null}>
+        <OnboardingFrame
+          record={startRecord}
+          error={startManualOpen && startError && !startErrorClosed ? startError : null}
+          busy={startBusy}
+          onAdvance={() => void changeStart("advance")}
+          onBack={() => void changeStart("back")}
+          onSubmit={(page, answers, action) => void changeStart(action, { page, answers })}
+          onRetry={() => void loadStart()}
+          onClose={dismissStart}
+        />
+      </Suspense>
     )}
     <div
       data-kb={kbBox ? "open" : undefined}
@@ -2581,56 +2586,66 @@ export function App() {
         </div>
       </div>
 
-      {activeInstance && (
-        <NewWorkspaceModal
-          instance={activeInstance}
-          open={newWsOpen}
-          onClose={() => setNewWsOpen(false)}
-          onCreated={(wsId) => {
-            setSelWs(wsId);
-            void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
-          }}
-        />
-      )}
-      <JoinWorkspaceModal
-        open={joinWsOpen}
-        onClose={() => setJoinWsOpen(false)}
-        onJoined={() => {
-          if (!activeInstance) return;
-          void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
-        }}
-      />
-      {personaNameCard && activeInstance && (
-        <Dialog
-          open
-          onClose={personaNameCard.onSkip}
-          title={personaNameCard.mode === "create" ? "Name this Klanker" : "Name your first Klanker"}
-        >
-          <FirstPersonaCard
-            key={`${personaNameCard.mode}:${personaNameCard.workspaceId}:${personaNameCard.personaId}`}
-            inDialog
-            mode={personaNameCard.mode}
+      {newWsOpen && activeInstance && (
+        <Suspense fallback={null}>
+          <NewWorkspaceModal
             instance={activeInstance}
-            workspaceId={personaNameCard.workspaceId}
-            personaId={personaNameCard.personaId}
-            initialName={personaNameCard.initialName}
-            mark={personaNameCard.mark}
-            onNamed={onPersonaNamed}
-            onSkip={personaNameCard.onSkip}
+            open={newWsOpen}
+            onClose={() => setNewWsOpen(false)}
+            onCreated={(wsId) => {
+              setSelWs(wsId);
+              void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
+            }}
           />
-        </Dialog>
+        </Suspense>
+      )}
+      {joinWsOpen && (
+        <Suspense fallback={null}>
+          <JoinWorkspaceModal
+            open={joinWsOpen}
+            onClose={() => setJoinWsOpen(false)}
+            onJoined={() => {
+              if (!activeInstance) return;
+              void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
+            }}
+          />
+        </Suspense>
+      )}
+      {personaNameCard && activeInstance && (
+        <Suspense fallback={null}>
+          <Dialog
+            open
+            onClose={personaNameCard.onSkip}
+            title={personaNameCard.mode === "create" ? "Name this Klanker" : "Name your first Klanker"}
+          >
+            <FirstPersonaCard
+              key={`${personaNameCard.mode}:${personaNameCard.workspaceId}:${personaNameCard.personaId}`}
+              inDialog
+              mode={personaNameCard.mode}
+              instance={activeInstance}
+              workspaceId={personaNameCard.workspaceId}
+              personaId={personaNameCard.personaId}
+              initialName={personaNameCard.initialName}
+              mark={personaNameCard.mark}
+              onNamed={onPersonaNamed}
+              onSkip={personaNameCard.onSkip}
+            />
+          </Dialog>
+        </Suspense>
       )}
       {instanceSheetInst && (
-        <InstanceSheet
-          instance={inst.instances.find((i) => i.id === instanceSheetInst.id) ?? instanceSheetInst}
-          status={inst.herd[instanceSheetInst.id] ?? null}
-          onSave={handleSaveInstance}
-          onDelete={(id) => {
-            handleDeleteInstance(id);
-            setInstanceSheetInst(null);
-          }}
-          onClose={() => setInstanceSheetInst(null)}
-        />
+        <Suspense fallback={null}>
+          <InstanceSheet
+            instance={inst.instances.find((i) => i.id === instanceSheetInst.id) ?? instanceSheetInst}
+            status={inst.herd[instanceSheetInst.id] ?? null}
+            onSave={handleSaveInstance}
+            onDelete={(id) => {
+              handleDeleteInstance(id);
+              setInstanceSheetInst(null);
+            }}
+            onClose={() => setInstanceSheetInst(null)}
+          />
+        </Suspense>
       )}
       {settingsOpen && (
         <Suspense fallback={null}>
@@ -2668,54 +2683,68 @@ export function App() {
         </Suspense>
       )}
       {wsModal && activeInstance && (
-        <WorkspaceModal
-          instance={activeInstance}
-          workspace={tree.workspaces.find((w) => w.id === wsModal.id) ?? { id: wsModal.id }}
-          initialTab={wsModal.tab}
-          onOpenStoreInspector={storeSupported ? () => { setWsModal(null); setWorkbenchOpen(true); } : undefined}
-          onOpenSession={(ws, persona, session) => {
-            setWsModal(null);
-            selectChat(ws, persona, session, true);
-          }}
-          treePersonas={(tree.treePersonas[wsModal.id] || []).map((p) => ({ id: p.id, name: p.name }))}
-          onOpenInboxChat={(ws, persona) => {
-            const sessions = tree.sessionRowsOf(ws, persona) || [];
-            const newest = sessions.find((r) => r.session)?.session;
-            if (newest) selectChat(ws, persona, newest, true);
-            else newChat(ws, persona);
-          }}
-          onSaved={(row) => {
-            tree.setWorkspaces((tree.workspaces || []).map((w) => (w.id === row.id ? { ...w, ...row } : w)));
-            // Policy/default_host may have changed — refresh the hosts
-            // payload instead of waiting for workspace.changed.
-            tree.refreshHosts(row.id);
-          }}
-          onClose={() => setWsModal(null)}
-          onNamePersona={(workspaceId, suggestedName) => openPersonaNameStep(workspaceId, suggestedName)}
-        />
+        <Suspense fallback={null}>
+          <WorkspaceModal
+            instance={activeInstance}
+            workspace={tree.workspaces.find((w) => w.id === wsModal.id) ?? { id: wsModal.id }}
+            initialTab={wsModal.tab}
+            onOpenStoreInspector={storeSupported ? () => { setWsModal(null); setWorkbenchOpen(true); } : undefined}
+            onOpenSession={(ws, persona, session) => {
+              setWsModal(null);
+              selectChat(ws, persona, session, true);
+            }}
+            treePersonas={(tree.treePersonas[wsModal.id] || []).map((p) => ({ id: p.id, name: p.name }))}
+            onOpenInboxChat={(ws, persona) => {
+              const sessions = tree.sessionRowsOf(ws, persona) || [];
+              const newest = sessions.find((r) => r.session)?.session;
+              if (newest) selectChat(ws, persona, newest, true);
+              else newChat(ws, persona);
+            }}
+            onSaved={(row) => {
+              tree.setWorkspaces((tree.workspaces || []).map((w) => (w.id === row.id ? { ...w, ...row } : w)));
+              // Policy/default_host may have changed — refresh the hosts
+              // payload instead of waiting for workspace.changed.
+              tree.refreshHosts(row.id);
+            }}
+            onClose={() => setWsModal(null)}
+            onNamePersona={(workspaceId, suggestedName) => openPersonaNameStep(workspaceId, suggestedName)}
+          />
+        </Suspense>
       )}
       {personaEditor && activeInstance && (
-        <PersonaEditorModal
-          instance={activeInstance}
-          workspace={personaEditor.ws}
-          persona={personaEditor.persona}
-          onSaved={() => tree.refreshPersonas(personaEditor.ws, { force: true })}
-          onClose={() => setPersonaEditor(null)}
-        />
+        <Suspense fallback={null}>
+          <PersonaEditorModal
+            instance={activeInstance}
+            workspace={personaEditor.ws}
+            persona={personaEditor.persona}
+            onSaved={() => tree.refreshPersonas(personaEditor.ws, { force: true })}
+            onClose={() => setPersonaEditor(null)}
+          />
+        </Suspense>
       )}
       {connectDevice && devicesInst && (
-        <ConnectDeviceModal
-          instance={devicesInst}
-          initialMode={connectDevice.mode}
-          onClose={() => setConnectDevice(null)}
-          onConnected={() => {
-            invalidateSWR(swrKey("local", "devices-panel"));
-            void inst.refreshInstances();
-          }}
-        />
+        <Suspense fallback={null}>
+          <ConnectDeviceModal
+            instance={devicesInst}
+            initialMode={connectDevice.mode}
+            onClose={() => setConnectDevice(null)}
+            onConnected={() => {
+              invalidateSWR(swrKey("local", "devices-panel"));
+              void inst.refreshInstances();
+            }}
+          />
+        </Suspense>
       )}
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
+        </Suspense>
+      )}
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        </Suspense>
+      )}
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
       <DialogHost />
     </div>

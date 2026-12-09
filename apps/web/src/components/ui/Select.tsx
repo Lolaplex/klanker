@@ -1,7 +1,6 @@
 import React from "react";
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { Check, ChevronDown } from "lucide-react";
-import { twMerge } from "tailwind-merge";
 
 export interface SelectOption {
   value: string;
@@ -32,10 +31,15 @@ export function Select({
   className?: string;
   placeholder?: string;
   testId?: string;
-  variant?: "default" | "pill";
+  variant?: "default" | "pill" | "compact";
 }) {
   const hasWidth = /\bw-/.test(className);
   const selectedOption = options.find((o) => o.value === value);
+  const variantClass = variant === "pill"
+    ? "inline-flex items-center justify-between gap-1.5 rounded-full border border-subtle bg-transparent px-2.5 text-[11px] font-mono text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary focus:border-strong outline-none transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed h-11 md:h-8 whitespace-nowrap"
+    : variant === "compact"
+      ? `${hasWidth ? "" : "w-full "}h-8 min-h-0 bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2 py-1 text-[11px] text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`
+      : `${hasWidth ? "" : "w-full "}bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`;
   return (
     <BaseSelect.Root
       value={value}
@@ -45,12 +49,7 @@ export function Select({
       <BaseSelect.Trigger
         aria-label={ariaLabel}
         data-testid={testId}
-        className={twMerge(
-          variant === "pill"
-            ? "inline-flex items-center justify-between gap-1.5 rounded-full border border-subtle bg-transparent px-2.5 text-[11px] font-mono text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary focus:border-strong outline-none transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed h-11 md:h-8 whitespace-nowrap"
-            : `${hasWidth ? "" : "w-full "}bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`,
-          className
-        )}
+        className={[variantClass, className].filter(Boolean).join(" ")}
       >
         <BaseSelect.Value placeholder={placeholder}>
           {selectedOption ? selectedOption.label : placeholder}

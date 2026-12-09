@@ -1,7 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { QuickAskApp } from "./components/QuickAskApp";
 import { kbDebugEnabled } from "./kbDebug";
 import { migrateLegacyStorage } from "./chatBuckets";
 import { migrateLegacyTurnMode } from "./services/turnMode";
@@ -10,6 +9,8 @@ import { ContextMenuProvider } from "./components/ui/ContextMenu";
 import { bootstrapTheme } from "./theme";
 import { closeSplash } from "./services/desktopApi";
 import "./index.css";
+
+const QuickAskApp = React.lazy(() => import("./components/QuickAskApp").then((m) => ({ default: m.QuickAskApp })));
 
 // Apply the persisted/system theme before first paint — no dark flash in
 // light mode, no light flash in dark mode.
@@ -60,7 +61,9 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <ThemeRoot>
       <ContextMenuProvider>
         {quickAskView ? (
-          <QuickAskApp />
+          <React.Suspense fallback={null}>
+            <QuickAskApp />
+          </React.Suspense>
         ) : (
           <>
             <SplashCloser />
