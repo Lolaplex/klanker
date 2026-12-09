@@ -21,7 +21,7 @@ import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
 import { Dialog } from "./components/ui/Dialog";
 import { createDeltaQueue } from "./chatPersist";
-import { parseLaunchDeepLink } from "./launchDeepLink";
+import { appendComposerDraft, parseLaunchDeepLink } from "./launchDeepLink";
 import type { SessionFocusTarget, SessionRow, SidebarAttentionRow } from "./components/KlankerList";
 import {
   ChatBucket,
@@ -77,6 +77,7 @@ import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { ShortcutsModal, isEditableTarget } from "./components/ShortcutsModal";
 import { ToastStack, type ToastItem } from "./components/ToastStack";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { OfflineBanner } from "./components/OfflineBanner";
 import { OnboardingEmpty } from "./components/OnboardingEmpty";
 import { FirstPersonaCard } from "./components/FirstPersonaCard";
 import { ActivityProvider, type ActivityEnv } from "./activity/context";
@@ -113,6 +114,14 @@ import { readAcpPref, readReasoningLevel } from "./services/turnMode";
 import { markSessionRead, sessionReadKey } from "./readState";
 import { newestSession } from "./sidebarTime";
 import { readThemePreference, resolveMode, setThemePreference } from "./theme";
+import { useBackDismiss } from "./hooks/useBackDismiss";
+import { hapticTap } from "./lib/haptics";
+import {
+  readOfflineMetadata,
+  resolveConnectionState,
+  useReconnectRefresh,
+  writeOfflineMetadata,
+} from "./lib/connectionState";
 
 const DEFAULT_SETTINGS: DesktopSettings = { workspace: "", autostart: false, hub_mode: false };
 const SIDEBAR_AUTO_COLLAPSE_WIDTH = 1160;
@@ -221,6 +230,7 @@ export function App() {
   const [allowExpandedOnNarrow, setAllowExpandedOnNarrow] = useState(false);
   const [sessionFocus, setSessionFocus] = useState<SessionFocusTarget | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [offlineMeta, setOfflineMeta] = useState(() => readOfflineMetadata());
   const effectiveSidebarCollapsed = narrowViewport ? sidebarCollapsed || !allowExpandedOnNarrow : sidebarCollapsed;
   const focusSessionRow = useCallback((ws: string, persona: string, id: string) => {
     setSessionFocus({ nonce: Date.now() + Math.random(), ws, persona, id });
@@ -236,6 +246,7 @@ export function App() {
   }, [effectiveSidebarCollapsed, narrowViewport]);
 
   const { kbBox, idleH } = useKeyboardViewport();
+  useBackDismiss(navOpen, () => setNavOpen(false));
 
   const activeIdRef = useRef<string | null>(null);
   const chatsRef = useRef(chats);
@@ -652,6 +663,53 @@ export function App() {
     onToast: pushNotificationToast,
   });
 
+  const refreshLiveLanes = async () => {
+    const current = activeInstance;
+    if (current) {
+      void api.getGatewayStatus(current)
+        .then((status) => inst.setHerd((prev) => ({ ...prev, [current.id]: status })))
+        .catch(() => {});
+    }
+    tree.refreshWorkspaces();
+    tree.refreshPersonas(undefined, { force: true });
+    tree.refreshSessions();
+    tree.refreshHosts();
+    tree.refreshInbox();
+    await notifications.refresh();
+  };
+
+  const deviceOnline = useReconnectRefresh(() => {
+    void refreshLiveLanes();
+  });
+  const connectionState = resolveConnectionState({ deviceOnline, status: herdStatus });
+
+  useEffect(() => {
+    if (!tree.workspaces.length) return;
+    setOfflineMeta(writeOfflineMetadata(tree.workspaces, tree.treePersonas));
+  }, [tree.workspaces, tree.treePersonas]);
+
+  const offlineShell = connectionState === "device_offline" || connectionState === "relay_unreachable";
+  const offlineCacheActive = Boolean(
+    offlineShell
+    && (tree.workspaces.length > 0 || offlineMeta?.workspaces.length)
+  );
+  const navWorkspaces = useMemo(
+    () => offlineCacheActive && tree.workspaces.length === 0 && offlineMeta
+      ? offlineMeta.workspaces.map((ws) => ({ ...ws }))
+      : tree.workspaces,
+    [offlineCacheActive, offlineMeta, tree.workspaces]
+  );
+  const navPersonasOf = useCallback((ws: string) => {
+    const live = tree.personasOf(ws);
+    if (live !== undefined) return live;
+    if (!offlineCacheActive || !offlineMeta) return live;
+    return offlineMeta.klankers[ws] ?? [];
+  }, [offlineCacheActive, offlineMeta, tree]);
+  const navSessionRowsOf = useCallback((ws: string, persona: string) => {
+    if (offlineCacheActive) return [];
+    return tree.sessionRowsOf(ws, persona);
+  }, [offlineCacheActive, tree]);
+
   const openNotificationTarget = (item: NotificationItem) => {
     let ws = item.workspace || selWsRef.current;
     let persona = item.persona || "";
@@ -691,23 +749,42 @@ export function App() {
   const deepLinkConsumed = useRef(false);
   useEffect(() => {
     if (deepLinkConsumed.current || !tree.workspacesLoaded) return;
-    const link = parseLaunchDeepLink(window.location.search);
-    if (!link) return;
     deepLinkConsumed.current = true;
-    if (link.session && link.ws) {
-      selectChat(link.ws, link.persona, link.session, true);
-      focusSessionRow(link.ws, link.persona, link.session);
-    } else if (link.ws) {
-      selectPersona(link.ws, link.persona);
-    }
-    if (link.view === "inbox") {
-      const inboxWs = link.ws || selWsRef.current;
-      if (inboxWs) setWsModal({ id: inboxWs, tab: "inbox" });
-    } else if (link.view === "workshop") {
-      setMainView("workshop");
+    const link = parseLaunchDeepLink(window.location.search);
+    if (link) {
+      const targetWs = link.ws || selWsRef.current;
+      const targetPersona = link.ws || link.personaExplicit
+        ? link.persona
+        : selPersonaRef.current || "default";
+      const injectDraft = () => {
+        if (link.draft && targetWs) {
+          appendDraftToChat(`${targetWs} ${targetPersona || "default"}`, link.draft);
+          window.setTimeout(() => window.dispatchEvent(new Event("klanker:focus-composer")), 0);
+        }
+      };
+      if (link.session && link.ws) {
+        selectChat(link.ws, link.persona, link.session, true);
+        focusSessionRow(link.ws, link.persona, link.session);
+        injectDraft();
+      } else if (link.ws) {
+        selectPersona(link.ws, link.persona, injectDraft);
+      } else if (link.personaExplicit && selWsRef.current) {
+        selectPersona(selWsRef.current, link.persona, injectDraft);
+      } else {
+        injectDraft();
+      }
+      if (link.view === "inbox") {
+        const inboxWs = link.ws || selWsRef.current;
+        if (inboxWs) setWsModal({ id: inboxWs, tab: "inbox" });
+      } else if (link.view === "workshop") {
+        setMainView("workshop");
+      }
     }
     const params = new URLSearchParams(window.location.search);
-    for (const key of ["workspace", "ws", "persona", "session", "view"]) params.delete(key);
+    for (const key of [
+      "workspace", "ws", "persona", "klanker", "session", "view",
+      "share_title", "share_text", "share_url", "protocol", "prompt", "text",
+    ]) params.delete(key);
     const q = params.toString();
     try {
       window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : ""));
@@ -917,7 +994,7 @@ export function App() {
     });
   };
 
-  const selectPersona = (ws: string, persona: string) => {
+  const selectPersona = (ws: string, persona: string, onSelected?: () => void) => {
     flushDeltas();
     setSelWs(ws);
     setSelPersona(persona);
@@ -925,10 +1002,12 @@ export function App() {
     const newest = newestSession(rows);
     if (newest) {
       selectChat(ws, persona, newest.chatId || newest.session);
+      onSelected?.();
       return;
     }
     if (rows) {
       newChat(ws, persona);
+      onSelected?.();
       return;
     }
     const inst0 = activeInstance;
@@ -939,8 +1018,9 @@ export function App() {
         const latest = newestSession(serverRows);
         if (latest) selectChat(ws, persona, latest.id);
         else newChat(ws, persona);
+        onSelected?.();
       })
-      .catch(() => {});
+      .catch(() => onSelected?.());
   };
 
   const updateSettings = useCallback((mutate: (current: DesktopSettings) => DesktopSettings) => {
@@ -1521,6 +1601,28 @@ export function App() {
       };
     });
   }, [selKey]);
+
+  const appendDraftToChat = useCallback((key: string, draft: string) => {
+    if (!key || !draft.trim()) return;
+    setChats((prev) => {
+      const b = normBucket(prev[key] ?? loadBucket(key) ?? EMPTY_BUCKET);
+      const open = b.items.find((i) => i.id === b.openId);
+      if (open) {
+        return {
+          ...prev,
+          [key]: {
+            ...b,
+            items: b.items.map((i) => (i.id === open.id ? { ...i, input: appendComposerDraft(i.input || "", draft) } : i)),
+          },
+        };
+      }
+      const id = crypto.randomUUID();
+      return {
+        ...prev,
+        [key]: { openId: id, items: [...b.items, { id, session: "", messages: [], draft: true, input: draft }] },
+      };
+    });
+  }, []);
 
   const deliverChatExport = useCallback((fmt: "md" | "json", stem: string, text: string, action: "download" | "copy") => {
     if (action === "copy") {
@@ -2150,10 +2252,12 @@ export function App() {
           key={activeInstance?.id ?? "none"}
           loading={tree.workspacesLoading}
           emptyNote={herdStatus?.state === "incompatible" ? herdStatus.detail || "incompatible relay" : undefined}
-          workspaces={tree.workspaces}
+          workspaces={navWorkspaces}
           wsHostsOf={tree.wsHostsOf}
-          personasOf={tree.personasOf}
-          sessionRowsOf={tree.sessionRowsOf}
+          personasOf={navPersonasOf}
+          sessionRowsOf={navSessionRowsOf}
+          onRefresh={refreshLiveLanes}
+          offlineCached={offlineCacheActive}
           selWs={selWs}
           selPersona={selPersona}
           openChatId={openChat?.id ?? null}
@@ -2241,7 +2345,7 @@ export function App() {
           onOpenSettings={() => openSettings()}
           onOpenWorkspace={() => selWs && setWsModal({ id: selWs })}
           workspaceUnread={Object.values(tree.personaCounts[selWs] || {}).reduce((n, c) => n + (c.unread ?? c.open ?? 0) + (c.running ?? 0), 0)}
-          onOpenNav={() => setNavOpen(true)}
+          onOpenNav={() => { hapticTap(); setNavOpen(true); }}
           onOpenPalette={() => setPaletteOpen(true)}
           onToggleWorkbench={() => setWorkbenchOpen((v) => !v)}
           workbenchOpen={workbenchOpen}
@@ -2261,6 +2365,7 @@ export function App() {
               onMarkRead={(id, read) => notifications.markRead(id, read)}
               onDismiss={(id) => notifications.dismiss(id)}
               onMarkAllRead={() => notifications.markAllRead()}
+              onRefresh={() => notifications.refresh()}
               onOpenSettings={() => openSettings("notifications")}
               onNavigate={openNotificationTarget}
             />
@@ -2286,6 +2391,11 @@ export function App() {
 
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           <div className="shrink-0 px-3 pt-2 empty:hidden">
+            <OfflineBanner
+              state={connectionState}
+              onRetry={() => void refreshLiveLanes()}
+              cachedMeta={offlineShell ? offlineMeta : null}
+            />
             <UpdateBanner />
           </div>
           {activeInstance ? (

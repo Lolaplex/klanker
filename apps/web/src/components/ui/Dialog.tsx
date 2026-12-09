@@ -1,6 +1,7 @@
 import React from "react";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
+import { useBackDismiss } from "../../hooks/useBackDismiss";
 
 /**
  * Monochrome dialog shell on @base-ui/react (klanker#162 U07): Esc close,
@@ -29,6 +30,7 @@ export function Dialog({
   /** Native mobile geometry: edge-to-edge on <768px, unchanged desktop dialog. */
   mobileFullScreen?: boolean;
 }) {
+  useBackDismiss(open, onClose);
   const compactWidth = maxWidth === "max-w-3xl" ? "sm:max-w-3xl" : maxWidth === "max-w-lg" ? "sm:max-w-lg" : wide ? "sm:max-w-2xl" : "sm:max-w-md";
   const desktopWidth = maxWidth === "max-w-3xl" ? "md:max-w-3xl" : maxWidth === "max-w-lg" ? "md:max-w-lg" : wide ? "md:max-w-2xl" : "md:max-w-md";
   const desktopHeight = fixedHeight ? "md:h-[min(82vh,640px)] md:max-h-[90vh]" : "md:h-auto md:max-h-[90vh]";

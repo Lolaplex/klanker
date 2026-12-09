@@ -26,5 +26,11 @@
     { "src": "/icons/icon-512.png?v=4", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-512-maskable.png?v=4", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
     { "src": "/klanker.svg?v=4", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
-  ]
+  ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": { "title": "share_title", "text": "share_text", "url": "share_url" }
+  },
+  "protocol_handlers": [{ "protocol": "web+klanker", "url": "./?protocol=%s" }]
 }

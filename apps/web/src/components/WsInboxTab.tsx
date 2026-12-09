@@ -5,6 +5,8 @@ import { api } from "../services/api";
 import { swrKey, useSWR } from "../services/swrCache";
 import { Select } from "./ui/Select";
 import { inputClass, labelClass } from "./ui/inputClass";
+import { PullToRefreshIndicator } from "./PullToRefreshIndicator";
+import { usePullToRefresh } from "../hooks/usePullToRefresh";
 
 
 const STATUS_STYLE: Record<string, string> = {
@@ -90,6 +92,7 @@ export function WsInboxTab({
       setNote(e instanceof Error ? e.message : String(e));
     });
   }, [inboxSwr.refresh]);
+  const pull = usePullToRefresh(load);
 
   const wsLeased = leases.length > 0;
 
@@ -159,7 +162,8 @@ export function WsInboxTab({
   );
 
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={pull.ref} className="flex flex-col gap-3" {...pull.bind}>
+      <PullToRefreshIndicator distance={pull.distance} armed={pull.armed} refreshing={pull.refreshing} />
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] uppercase tracking-wider text-ink-dim">
           {totalOpen > 0 ? `${totalOpen} open handoff${totalOpen === 1 ? "" : "s"}` : "team inbox"}
