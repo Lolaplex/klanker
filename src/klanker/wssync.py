@@ -895,6 +895,17 @@ class WsSync:
                               self.ws_id, exc_info=True)
                 _emit_local_event("notif.changed", {"source": "sync"},
                                   workspace=self.ws_id)
+            if _batch_touches(payload.get("envelopes") or [], ("notif_pref:",)):
+                try:
+                    from .notifsync import apply_replicated_notif_prefs
+
+                    apply_replicated_notif_prefs(self.ws_dir)
+                except Exception:
+                    log.debug("ws %s: notif prefs sync apply failed",
+                              self.ws_id, exc_info=True)
+                _emit_local_event(
+                    "notif.changed", {"source": "sync", "prefs": True},
+                    workspace=self.ws_id)
             _emit_local_event(
                 "store.changed",
                 {"source": "sync", "applied": stats["applied"]},

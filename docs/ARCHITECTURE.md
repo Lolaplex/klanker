@@ -70,6 +70,9 @@ Host-local by contract — no sync path may carry them:
 - `<host>/users.json`, `<host>/host_paths.json`, `<host>/agents.json`
 - hub tokens / pairing secrets (vault-resident), `<host>/clients/hubs.json`
 - provider manifests `<host>/providers/*` and ACP config
+- notification delivery host state: global channel switches, chat targets,
+  bot tokens, webhook URLs, VAPID keys/subscriptions (only the portable
+  category matrix and quiet hours may become `notif_pref:*` datoms)
 - ephemeral `<ws>/run/` state (delegates, procs, lockfiles)
 
 Enforcement is at two ends: `agents_sync/domains.py` blocks names,
@@ -227,6 +230,13 @@ web bundle). `klanker serve` is where the layers join:
   `agents-traces` (`origin_class="first_party"`, replicated via opdist
   v2 `op="events"` envelopes); these store rows are a queryable
   overlay only — dropping or regenerating them loses nothing durable.
+- `notifsync.py` — notification projection plus portable preference sync.
+  Relay `save_prefs` hooks project one canonical
+  `notif_pref:user_prefs` entity into every sync-eligible workspace after
+  `extract_portable_prefs` allowlisting; inbound replicas pick the newest
+  semantic `updated_at` snapshot from the op log and merge through
+  `merge_portable_prefs` without touching host-local channels, targets,
+  vault secrets, or re-firing the save hook.
 - `migrate.py` — `klanker migrate --to-store`: folds `personas/`,
   `config.json`, `memory/` into `persona:<id>` / `cfg:<key>` /
   `mem:<slug>` datoms (`origin_actor="import@<host>:store"`). The store
@@ -234,9 +244,10 @@ web bundle). `klanker serve` is where the layers join:
   embedded credentials are redacted; only env-indirection names survive.
   `--archive` moves sources to `<ws>/archive/pre-store/` unchanged.
 - `store_domains.py` — `ensure_domains` registers the full attr set
-  (`MSG_ATTRS + MIGRATE_ATTRS`) on hub AND spokes before any sync or
-  import runs; `ingest` refuses unknown attrs, so a half-registered
-  host turns remote datoms into `unknown_attr` refusals.
+  (`MSG_ATTRS + MIGRATE_ATTRS + NOTIF_ATTRS + NOTIF_PREF_ATTRS`) on hub
+  AND spokes before any sync or import runs; `ingest` refuses unknown
+  attrs, so a half-registered host turns remote datoms into
+  `unknown_attr` refusals.
 
 ## Lifecycle invariants
 
