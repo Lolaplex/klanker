@@ -25,6 +25,8 @@ export function haptic(pattern: VibratePattern): boolean {
   if (prefersReducedMotion()) return false;
   const nav = navigatorWithVibrate();
   if (!nav || typeof nav.vibrate !== "function") return false;
+  const ua = (nav as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation;
+  if (ua && ua.hasBeenActive === false) return false;
   try {
     return nav.vibrate(pattern);
   } catch {
