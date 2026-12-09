@@ -7,6 +7,9 @@
 export interface QuickAskConfig {
   enabled: boolean;
   shortcut: string;
+  registered?: boolean;
+  registered_shortcut?: string | null;
+  registration_error?: string | null;
 }
 
 export interface OpenMainSessionPayload {

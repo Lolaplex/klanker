@@ -1,9 +1,10 @@
 //! Pre-warmed quick-ask spotlight window, persisted config, and the global hotkey.
 //!
 //! The window is created hidden at app setup so the first hotkey press is a
-//! focus operation, not a webview cold start. The same hotkey always stays
-//! registered: with quick-ask disabled it falls back to raising the main
-//! workbench and focusing its composer.
+//! focus operation, not a webview cold start. The same hotkey stays registered
+//! when quick-ask is disabled as the main-workbench fallback; the IPC state
+//! reports quick-ask itself as inactive in that mode rather than hiding the
+//! fallback registration behind a silent second shortcut.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -36,9 +37,73 @@ impl Default for QuickAskConfig {
     }
 }
 
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct QuickAskConfigResponse {
+    pub enabled: bool,
+    pub shortcut: String,
+    pub registered: bool,
+    pub registered_shortcut: Option<String>,
+    pub registration_error: Option<String>,
+}
+
+impl Default for QuickAskConfigResponse {
+    fn default() -> Self {
+        let config = QuickAskConfig::default();
+        Self {
+            enabled: config.enabled,
+            shortcut: config.shortcut,
+            registered: false,
+            registered_shortcut: None,
+            registration_error: None,
+        }
+    }
+}
+
 struct QuickAskRuntime {
     config: QuickAskConfig,
+    registered: bool,
     registered_shortcut: Option<String>,
+    registration_error: Option<String>,
+}
+
+impl QuickAskRuntime {
+    fn response(&self) -> QuickAskConfigResponse {
+        let active = self.config.enabled
+            && self.registered
+            && self.registered_shortcut.as_deref() == Some(self.config.shortcut.as_str());
+        QuickAskConfigResponse {
+            enabled: self.config.enabled,
+            shortcut: self.config.shortcut.clone(),
+            registered: active,
+            registered_shortcut: if self.config.enabled {
+                self.registered_shortcut.clone()
+            } else {
+                None
+            },
+            registration_error: if self.config.enabled {
+                self.registration_error.clone()
+            } else {
+                None
+            },
+        }
+    }
+
+    fn apply_saved_config(&mut self, config: QuickAskConfig, registration: Result<(), String>) {
+        let shortcut = config.shortcut.clone();
+        self.config = config;
+        match registration {
+            Ok(()) => {
+                self.registered = true;
+                self.registered_shortcut = Some(shortcut);
+                self.registration_error = None;
+            }
+            Err(err) => {
+                self.registered = false;
+                self.registered_shortcut = None;
+                self.registration_error = Some(err);
+            }
+        }
+    }
 }
 
 pub struct QuickAskState(Mutex<QuickAskRuntime>);
@@ -287,28 +352,27 @@ pub fn toggle_quick_ask(app: &AppHandle) {
 /// the settings command retries and surfaces the registration error loudly.
 pub fn setup_quick_ask(app: &AppHandle) -> Result<(), String> {
     let config = initial_config();
-    let registered_shortcut = match register_shortcut(app, &config.shortcut) {
-        Ok(()) => Some(config.shortcut.clone()),
-        Err(err) => {
-            eprintln!("quick-ask: {err}");
-            None
-        }
-    };
+    let (registered, registered_shortcut, registration_error) =
+        match register_shortcut(app, &config.shortcut) {
+            Ok(()) => (true, Some(config.shortcut.clone()), None),
+            Err(err) => {
+                eprintln!("quick-ask: {err}");
+                (false, None, Some(err))
+            }
+        };
     app.manage(QuickAskState(Mutex::new(QuickAskRuntime {
         config,
+        registered,
         registered_shortcut,
+        registration_error,
     })));
     ensure_quick_ask_window(app)?;
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_quick_ask_config(state: State<'_, QuickAskState>) -> QuickAskConfig {
-    state
-        .0
-        .lock()
-        .map(|rt| rt.config.clone())
-        .unwrap_or_default()
+pub fn get_quick_ask_config(state: State<'_, QuickAskState>) -> QuickAskConfigResponse {
+    state.0.lock().map(|rt| rt.response()).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -317,7 +381,7 @@ pub fn set_quick_ask_config(
     state: State<'_, QuickAskState>,
     enabled: bool,
     shortcut: String,
-) -> Result<QuickAskConfig, String> {
+) -> Result<QuickAskConfigResponse, String> {
     let shortcut = validate_shortcut(&shortcut)?;
     let next = QuickAskConfig { enabled, shortcut };
     let old_shortcut = {
@@ -327,33 +391,28 @@ pub fn set_quick_ask_config(
             .map_err(|_| "quick-ask state lock poisoned".to_string())?;
         rt.registered_shortcut.clone()
     };
-    let needs_register = old_shortcut.as_deref() != Some(next.shortcut.as_str());
-    if needs_register {
-        register_shortcut(&app, &next.shortcut)?;
-    }
 
     let host_dir = crate::desktop_host_dir()?;
-    if let Err(err) = save_config_at(&host_dir, &next) {
-        if needs_register {
-            unregister_shortcut(&app, &next.shortcut);
-        }
-        return Err(err);
-    }
+    save_config_at(&host_dir, &next)?;
 
-    {
-        let mut rt = state
-            .0
-            .lock()
-            .map_err(|_| "quick-ask state lock poisoned".to_string())?;
-        rt.config = next.clone();
-        rt.registered_shortcut = Some(next.shortcut.clone());
-    }
+    let needs_register = old_shortcut.as_deref() != Some(next.shortcut.as_str());
+    let registration = if needs_register {
+        register_shortcut(&app, &next.shortcut)
+    } else {
+        Ok(())
+    };
     if needs_register {
         if let Some(old) = old_shortcut {
             unregister_shortcut(&app, &old);
         }
     }
-    Ok(next)
+
+    let mut rt = state
+        .0
+        .lock()
+        .map_err(|_| "quick-ask state lock poisoned".to_string())?;
+    rt.apply_saved_config(next, registration);
+    Ok(rt.response())
 }
 
 #[tauri::command]
@@ -478,6 +537,125 @@ mod tests {
     fn missing_config_loads_defaults() {
         let tmp = TempDir::new("missing");
         assert_eq!(load_config_at(&tmp.0).unwrap(), QuickAskConfig::default());
+    }
+
+    fn runtime(config: QuickAskConfig) -> QuickAskRuntime {
+        QuickAskRuntime {
+            config,
+            registered: false,
+            registered_shortcut: None,
+            registration_error: None,
+        }
+    }
+
+    #[test]
+    fn healthy_registration_is_reported_additively() {
+        let config = QuickAskConfig::default();
+        let mut rt = runtime(config.clone());
+        rt.apply_saved_config(config.clone(), Ok(()));
+        let response = rt.response();
+        assert!(response.registered);
+        assert_eq!(response.registered_shortcut.as_deref(), Some("Alt+Space"));
+        assert_eq!(response.registration_error, None);
+        let wire = serde_json::to_value(&response).unwrap();
+        assert_eq!(wire["enabled"], true);
+        assert_eq!(wire["shortcut"], "Alt+Space");
+        assert_eq!(wire["registered"], true);
+        assert_eq!(wire["registered_shortcut"], "Alt+Space");
+        assert_eq!(wire["registration_error"], Value::Null);
+    }
+
+    #[test]
+    fn conflicted_registration_is_state_not_a_silent_fallback() {
+        let config = QuickAskConfig::default();
+        let mut rt = runtime(config.clone());
+        let err = "register global shortcut Alt+Space: HotKey already registered".to_string();
+        rt.apply_saved_config(config, Err(err.clone()));
+        let response = rt.response();
+        assert!(!response.registered);
+        assert_eq!(response.registered_shortcut, None);
+        assert_eq!(response.registration_error.as_deref(), Some(err.as_str()));
+    }
+
+    #[test]
+    fn successful_save_clears_prior_registration_error() {
+        let config = QuickAskConfig {
+            enabled: true,
+            shortcut: "Ctrl+Shift+K".to_string(),
+        };
+        let mut rt = runtime(config.clone());
+        rt.apply_saved_config(
+            config.clone(),
+            Err("register global shortcut Ctrl+Shift+K: HotKey already registered".to_string()),
+        );
+        assert!(rt.registration_error.is_some());
+        rt.apply_saved_config(config, Ok(()));
+        let response = rt.response();
+        assert!(response.registered);
+        assert_eq!(
+            response.registered_shortcut.as_deref(),
+            Some("Ctrl+Shift+K")
+        );
+        assert_eq!(response.registration_error, None);
+    }
+
+    #[test]
+    fn disabling_reports_inactive_and_hides_error_state() {
+        let mut rt = runtime(QuickAskConfig::default());
+        rt.apply_saved_config(
+            QuickAskConfig::default(),
+            Err("register global shortcut Alt+Space: HotKey already registered".to_string()),
+        );
+        rt.apply_saved_config(
+            QuickAskConfig {
+                enabled: false,
+                shortcut: "Alt+Space".to_string(),
+            },
+            Err("register global shortcut Alt+Space: HotKey already registered".to_string()),
+        );
+        let response = rt.response();
+        assert!(!response.enabled);
+        assert!(!response.registered);
+        assert_eq!(response.registered_shortcut, None);
+        assert_eq!(response.registration_error, None);
+        assert!(rt.registration_error.is_some());
+    }
+
+    #[test]
+    fn disabled_main_fallback_registration_is_not_reported_as_quick_ask_active() {
+        let mut rt = runtime(QuickAskConfig::default());
+        rt.apply_saved_config(
+            QuickAskConfig {
+                enabled: false,
+                shortcut: "Alt+Space".to_string(),
+            },
+            Ok(()),
+        );
+        assert!(rt.registered);
+        assert_eq!(rt.registered_shortcut.as_deref(), Some("Alt+Space"));
+        let response = rt.response();
+        assert!(!response.registered);
+        assert_eq!(response.registered_shortcut, None);
+        assert_eq!(response.registration_error, None);
+    }
+
+    #[test]
+    fn legacy_disk_config_without_runtime_fields_stays_compatible() {
+        let tmp = TempDir::new("legacy-runtime-fields");
+        fs::write(
+            tmp.0.join("desktop.json"),
+            r#"{"quick_ask":{"enabled":true,"shortcut":"Alt+Space"}}"#,
+        )
+        .unwrap();
+        assert_eq!(load_config_at(&tmp.0).unwrap(), QuickAskConfig::default());
+        save_config_at(&tmp.0, &QuickAskConfig::default()).unwrap();
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(tmp.0.join("desktop.json")).unwrap()).unwrap();
+        let quick = saved["quick_ask"].as_object().unwrap();
+        assert_eq!(
+            quick.keys().map(String::as_str).collect::<Vec<_>>(),
+            vec!["enabled", "shortcut"]
+        );
     }
 
     #[test]
