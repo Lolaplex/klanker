@@ -419,13 +419,14 @@ def add_routine(
         target = ws.schedules
         target.mkdir(parents=True, exist_ok=True)
     else:
-        target = schedules_dir()
         if (workspace or "").strip():
             resolved = Workspace.resolve(workspace)
             if resolved is None:
                 raise ValueError(f"unknown workspace: {workspace}")
             target = resolved.schedules
             target.mkdir(parents=True, exist_ok=True)
+        else:
+            target = schedules_dir()
     path = target / f"{slug}.json"
     path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     manifest["_file"] = str(path)

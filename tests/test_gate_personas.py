@@ -44,15 +44,19 @@ class _Relay:
     def close(self):
         self.server.shutdown()
         self.thread.join(timeout=2)
+        self.server.server_close()
 
     def request(self, method, path, body=None):
         conn = HTTPConnection(self.host, self.port, timeout=10)
-        payload = json.dumps(body) if body is not None else None
-        headers = {"Content-Type": "application/json"} if payload else {}
-        headers["X-Relay-Secret"] = "expected"
-        conn.request(method, path, body=payload, headers=headers)
-        resp = conn.getresponse()
-        return resp.status, json.loads(resp.read().decode())
+        try:
+            payload = json.dumps(body) if body is not None else None
+            headers = {"Content-Type": "application/json"} if payload else {}
+            headers["X-Relay-Secret"] = "expected"
+            conn.request(method, path, body=payload, headers=headers)
+            resp = conn.getresponse()
+            return resp.status, json.loads(resp.read().decode())
+        finally:
+            conn.close()
 
 
 class PersonaGate(unittest.TestCase):
@@ -73,7 +77,7 @@ class PersonaGate(unittest.TestCase):
             # first persona 'default' comes with the workspace
             self.assertEqual(cli.main(["persona", "add", "cos"]), 0)
             ws = Host(dir=self.host_dir).select_workspace()
-            self.assertEqual(ws.id, "default")
+            self.assertEqual(ws.default_persona, "default")
             self.assertTrue(
                 (ws.personas / "default" / "persona.json").is_file())
             self.assertTrue(

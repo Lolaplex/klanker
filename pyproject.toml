@@ -54,3 +54,4 @@ klanker = ["modules/*.json", "_web/**/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+filterwarnings = ["error"]

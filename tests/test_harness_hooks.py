@@ -76,8 +76,6 @@ def test_content_backend_skips_when_traces_is_missing(monkeypatch):
 def test_clipped_trace_is_recovered_via_read_content(monkeypatch, tmp_path):
     pytest.importorskip("agents_traces")
     pytest.importorskip("runner")
-    monkeypatch.setenv("AGENTS_TRACES_DIR", str(tmp_path / "traces"))
-    monkeypatch.setenv("AGENTS_CONTENT_DIR", str(tmp_path / "content"))
     monkeypatch.setenv("AGENTS_NO_UPDATE_CHECK", "1")
 
     from agents_traces.content import INLINE_CONTENT_CHARS
@@ -122,13 +120,6 @@ def test_clipped_trace_is_recovered_via_read_content(monkeypatch, tmp_path):
 
 def test_saved_claim_without_receipt_triggers_revision_flag(monkeypatch, tmp_path, capsys):
     pytest.importorskip("runner")
-    monkeypatch.setenv("AGENTS_TRACES_DIR", str(tmp_path / "traces"))
-    monkeypatch.setenv("AGENTS_CONTENT_DIR", str(tmp_path / "content"))
-    monkeypatch.setenv("AGENTS_IDENTITY_PATH", str(tmp_path / "identity.json"))
-    monkeypatch.setenv("AGENTS_HOME", str(tmp_path / "agents"))
-    monkeypatch.setenv("AGENTS_MODULES_DIR", str(tmp_path / "modules"))
-    monkeypatch.setenv("AGENTS_SKILLS_DIR", str(tmp_path / "skills"))
-    monkeypatch.setenv("AGENTS_MCP_CONFIG", str(tmp_path / "mcp.json"))
     monkeypatch.setenv("AGENTS_NO_UPDATE_CHECK", "1")
 
     from runner.providers import CompletionResult
@@ -152,24 +143,28 @@ def test_saved_claim_without_receipt_triggers_revision_flag(monkeypatch, tmp_pat
     from runner.retrieve import clear_content_backend
 
     try:
-        code = main(
-            [
-                "--channel",
-                "local",
-                "--user",
-                "tester",
-                "--session",
-                "ses_flag",
-                "--detached-session",
-                "--message",
-                "hello",
-                "--complete",
-                "--deliver",
-                "buffered",
-                "--provider",
-                "sticky",
-            ]
-        )
+        import os
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {}, clear=False):
+            code = main(
+                [
+                    "--channel",
+                    "local",
+                    "--user",
+                    "tester",
+                    "--session",
+                    "ses_flag",
+                    "--detached-session",
+                    "--message",
+                    "hello",
+                    "--complete",
+                    "--deliver",
+                    "buffered",
+                    "--provider",
+                    "sticky",
+                ]
+            )
         captured = capsys.readouterr()
     finally:
         clear_content_backend()

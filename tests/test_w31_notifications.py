@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from agents_workspace import Workspace
 
 
 def test_notif_domains_registered_and_actor_kind(tmp_path):
@@ -254,7 +255,7 @@ def test_perform_routine_emits_routine_notification_for_local(tmp_path, monkeypa
     assert row["type"] == "routine"
     assert row["title"] == "Routine: local_pulse"
     assert row["body"] == "hello"
-    assert row["workspace"] == "default"
+    assert row["workspace"] == Workspace.from_env().id
     assert row["session"] == "routine:local_pulse"
     assert row["source"] == "routine:local_pulse"
     assert row["ref_id"] == "local_pulse"
@@ -278,7 +279,7 @@ def test_perform_routine_emits_failure_notification(tmp_path, monkeypatch):
     assert row["type"] == "failure"
     assert row["title"] == "Routine failed: broken_pulse"
     assert row["body"] == "boom"
-    assert row["workspace"] == "default"
+    assert row["workspace"] == Workspace.from_env().id
     assert row["source"] == "routine:broken_pulse"
     assert row["ref_id"] == "broken_pulse"
     assert row["dedupe_key"] == "routine-fail:broken_pulse:2026-01-01T00:01"

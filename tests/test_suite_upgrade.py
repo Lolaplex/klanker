@@ -237,21 +237,20 @@ class TestShim(unittest.TestCase):
 
 class TestRoutines(unittest.TestCase):
     def setUp(self):
+        from agents_workspace import Host
+
         self.tmp = tempfile.TemporaryDirectory()
-        self._old = os.environ.get("AGENTS_SCHEDULES_DIR")
-        self._old_runs = os.environ.get("AGENTS_ROUTINE_RUNS_DIR")
-        os.environ["AGENTS_SCHEDULES_DIR"] = self.tmp.name
-        os.environ["AGENTS_ROUTINE_RUNS_DIR"] = str(Path(self.tmp.name) / "runs")
+        self._old_workspace = os.environ.get("AGENTS_WORKSPACE")
+        self.ws = Host.from_env().create("routines")
+        self.ws.schedules.mkdir(parents=True, exist_ok=True)
+        self.ws.routine_runs.mkdir(parents=True, exist_ok=True)
+        os.environ["AGENTS_WORKSPACE"] = self.ws.id
 
     def tearDown(self):
-        if self._old is None:
-            os.environ.pop("AGENTS_SCHEDULES_DIR", None)
+        if self._old_workspace is None:
+            os.environ.pop("AGENTS_WORKSPACE", None)
         else:
-            os.environ["AGENTS_SCHEDULES_DIR"] = self._old
-        if self._old_runs is None:
-            os.environ.pop("AGENTS_ROUTINE_RUNS_DIR", None)
-        else:
-            os.environ["AGENTS_ROUTINE_RUNS_DIR"] = self._old_runs
+            os.environ["AGENTS_WORKSPACE"] = self._old_workspace
         self.tmp.cleanup()
 
     def test_add_list_remove(self):
@@ -431,7 +430,7 @@ class TestRoutines(unittest.TestCase):
         import fcntl
 
         ran: list[int] = []
-        lock = Path(self.tmp.name) / ".tick.lock"
+        lock = self.ws.schedules / ".tick.lock"
         fh = open(lock, "a+b")
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
@@ -451,7 +450,7 @@ class TestRoutines(unittest.TestCase):
         import types
 
         ran: list[int] = []
-        lock = Path(self.tmp.name) / ".tick.lock"
+        lock = self.ws.schedules / ".tick.lock"
         fh = open(lock, "a+b")
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
@@ -591,6 +590,7 @@ class TestRoutines(unittest.TestCase):
         self.assertEqual(job["channel"], "http")
 
     def test_routine_turn_uses_channel_and_detached_flag(self):
+        import klanker.nucleus
         from klanker.routine import default_turn
 
         job = add_routine(
@@ -696,15 +696,18 @@ class TestGatingAndDocs(unittest.TestCase):
             {"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_ALLOWED_CHAT_IDS": "", "KLANKER_TELEGRAM_OPEN": "1"},
         ):
             os.environ.pop("AGENTS_RELAY_ALLOW_ANYONE", None)
-            self.assertIsNone(telegram_refusal(no_telegram=False))
+            with self.assertWarnsRegex(DeprecationWarning, "KLANKER_TELEGRAM_OPEN is deprecated"):
+                self.assertIsNone(telegram_refusal(no_telegram=False))
             os.environ.pop("AGENTS_APPROVAL_CMD", None)
             os.environ.pop("AGENTS_APPROVAL_MODE", None)
-            apply_approval_env(telegram=True)
+            with self.assertWarnsRegex(DeprecationWarning, "KLANKER_TELEGRAM_OPEN is deprecated"):
+                apply_approval_env(telegram=True)
             self.assertEqual(os.environ["AGENTS_RELAY_ALLOW_ANYONE"], "1")
             self.assertNotIn("AGENTS_APPROVAL_CMD", os.environ)
             self.assertNotIn("AGENTS_APPROVAL_MODE", os.environ)
             os.environ["AGENTS_RELAY_ALLOW_ANYONE"] = "0"
-            apply_approval_env(telegram=True)
+            with self.assertWarnsRegex(DeprecationWarning, "KLANKER_TELEGRAM_OPEN is deprecated"):
+                apply_approval_env(telegram=True)
             self.assertEqual(os.environ["AGENTS_RELAY_ALLOW_ANYONE"], "0")
 
     def test_opt_in_wires_cmd_without_telegram_poll(self):
@@ -822,10 +825,13 @@ class TestGatingAndDocs(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            skill = root / "skills" / "demo"
+            from agents_workspace import Host
+
+            ws = Host.from_env().create("sense")
+            skill = ws.skills / "demo"
             skill.mkdir(parents=True)
             (skill / "SKILL.md").write_text("---\nname: demo\n---\n", encoding="utf-8")
-            with patch.dict(os.environ, {"AGENTS_MCP_CONFIG": str(cfg), "AGENTS_SKILLS_DIR": str(root / "skills")}):
+            with patch.dict(os.environ, {"AGENTS_MCP_CONFIG_FILE": str(cfg), "AGENTS_WORKSPACE": ws.id}):
                 report = mcp_report()
                 self.assertEqual(report["mcp_servers"][0]["health"], "missing-command")
                 self.assertEqual(

@@ -661,6 +661,7 @@ class TestTurnStoreAndActorDid(unittest.TestCase):
                 os.environ["AGENTS_WORKSPACE"] = "ws-a"
                 rc1 = turn.main(["--persona", "researcher"])
                 os.environ.pop("AGENTS_ACTOR_DID", None)
+                os.environ.pop("AGENTS_MODULES_DIR", None)
                 os.environ["AGENTS_WORKSPACE"] = "ws-b"
                 rc2 = turn.main([])
 
