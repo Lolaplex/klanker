@@ -70,7 +70,19 @@ NOTIF_ATTRS = {
     "notif:origin_host": ("text", "one"),
 }
 
-ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS}
+# Portable notification preferences (klanker#242). Exactly one canonical
+# entity, ``notif_pref:user_prefs``, carries the user-level category matrix
+# and quiet hours. Host-local channel master switches, targets, bot tokens,
+# webhook URLs, VAPID keys, and vault material are outside this schema.
+NOTIF_PREF_ATTRS = {
+    "notif_pref:key": ("text", "one"),
+    "notif_pref:categories_json": ("text", "one"),
+    "notif_pref:quiet_hours_json": ("text", "one"),
+    "notif_pref:updated_at": ("text", "one"),
+    "notif_pref:origin_host": ("text", "one"),
+}
+
+ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS}
 
 
 def ensure_domains(conn) -> None:

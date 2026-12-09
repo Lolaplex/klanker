@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -21,7 +22,7 @@ from agents_store.db import connect
 from agents_store.ingest import ingest
 
 from .msgsync import _redact_local_paths, actor, local_node_id, next_seq
-from .store_domains import NOTIF_ATTRS, ensure_domains
+from .store_domains import NOTIF_ATTRS, NOTIF_PREF_ATTRS, ensure_domains
 
 log = logging.getLogger("klanker.notifsync")
 
@@ -117,6 +118,284 @@ def _desired_datoms(record: dict[str, Any], ws) -> dict[str, str]:
         if value:
             desired[f"notif:{key}"] = value
     return desired
+
+
+NOTIF_PREF_ENTITY = "notif_pref:user_prefs"
+NOTIF_PREF_KEY = "user_prefs"
+_PORTABLE_PREF_KEYS = {"categories", "quiet_hours", "updated_at"}
+
+
+def _pref_timestamp(value: Any) -> float:
+    try:
+        ts = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return ts if math.isfinite(ts) and ts >= 0 else 0.0
+
+
+def _canonical_json(value: Any) -> str:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _store_db_path(ws, *, host=None) -> Path | None:
+    if ws is None:
+        return None
+    store_db = getattr(ws, "store_db", None)
+    if store_db:
+        return Path(store_db)
+    ws_dir = getattr(ws, "dir", None)
+    if ws_dir:
+        return Path(ws_dir) / "store.db"
+    if isinstance(ws, (str, os.PathLike)):
+        text = str(ws)
+        if host is not None:
+            try:
+                if host.workspace_exists(text):
+                    return Path(host.workspace(text).store_db)
+            except Exception:  # noqa: BLE001 - fall through to env/path resolution
+                pass
+        resolved = _workspace(text)
+        if resolved is not None:
+            return Path(resolved.store_db)
+        path = Path(text)
+        return path if path.suffix == ".db" else path / "store.db"
+    return None
+
+
+def _sanitize_portable_prefs(portable_prefs: dict[str, Any]) -> dict[str, Any] | None:
+    """Fail closed through relay's allowlist — never project host-local state."""
+    if not isinstance(portable_prefs, dict):
+        return None
+    try:
+        from agents_relay.notifications import extract_portable_prefs
+    except Exception:  # noqa: BLE001 - older relay has no portable prefs
+        return None
+    try:
+        clean = extract_portable_prefs(portable_prefs)
+    except Exception:  # noqa: BLE001 - malformed input never enters store.db
+        return None
+    if not isinstance(clean, dict) or set(clean) != _PORTABLE_PREF_KEYS:
+        return None
+    return clean
+
+
+def _workspace_syncable(ws) -> bool:
+    syncable = getattr(ws, "is_syncable", None)
+    if callable(syncable):
+        try:
+            return bool(syncable())
+        except Exception:  # noqa: BLE001 - fail closed
+            return False
+    return str(getattr(ws, "sync_policy", "local") or "local").strip().lower() in ("synced", "shared")
+
+
+def project_notif_prefs(ws, portable_prefs: dict[str, Any], *, origin_host: str = "") -> bool:
+    """Project the sanitized portable prefs snapshot into one workspace store.
+
+    The wire shape is intentionally narrower than ``notification_prefs.json``:
+    relay's ``extract_portable_prefs`` is the only allowed input transform, so
+    channel master switches, targets, tokens, webhook endpoints, VAPID keys and
+    host vault data have no representation here. Semantic last-writer-wins is
+    guarded on the embedded ``updated_at`` rather than raw HLC arrival order.
+    """
+    portable = _sanitize_portable_prefs(portable_prefs)
+    path = _store_db_path(ws)
+    if portable is None or path is None:
+        return False
+    conn = None
+    datoms: list[tuple[str, str, str, bool]] = []
+    try:
+        conn = _connect(path)
+        ensure_domains(conn)
+        node = local_node_id()
+        updated_at = _pref_timestamp(portable.get("updated_at"))
+        desired = {
+            "notif_pref:key": NOTIF_PREF_KEY,
+            "notif_pref:categories_json": _canonical_json(portable["categories"]),
+            "notif_pref:quiet_hours_json": _canonical_json(portable["quiet_hours"]),
+            "notif_pref:updated_at": str(updated_at),
+            "notif_pref:origin_host": str(origin_host or node)[:200],
+        }
+        with _WRITE_LOCK:
+            current = {
+                a: v for a, v in conn.execute(
+                    "SELECT a, v FROM v_current WHERE e = ? AND a LIKE 'notif_pref:%'",
+                    (NOTIF_PREF_ENTITY,),
+                )
+            }
+            current_ts = _pref_timestamp(current.get("notif_pref:updated_at"))
+            if current.get("notif_pref:key") == NOTIF_PREF_KEY and current_ts > updated_at:
+                return True
+            if current.get("notif_pref:key") == NOTIF_PREF_KEY and current_ts == updated_at:
+                return True
+            changed = any(
+                current.get(attr) != wanted
+                for attr, wanted in desired.items()
+            )
+            if changed:
+                # Preference snapshots are small and must be self-contained:
+                # conflict resolution may hide the HLC-losing row in
+                # v_current, but the op log still has to carry one complete
+                # semantic LWW candidate per transaction.
+                datoms = [
+                    (NOTIF_PREF_ENTITY, attr, desired[attr], True)
+                    for attr in NOTIF_PREF_ATTRS
+                ]
+            if datoms:
+                origin_actor = actor("notif", node, "prefs:user_prefs")
+                seq = next_seq(conn, origin_actor)
+                hlc = _clock(conn, node).tick()
+                ingest(conn, origin_actor, seq, hlc, datoms)
+        if datoms:
+            try:
+                from .wssync import _get_runtime
+
+                rt = _get_runtime()
+                if rt:
+                    rt.notify()
+            except Exception:  # noqa: BLE001 - the next tick still drains
+                log.debug("notif prefs sync wake failed", exc_info=True)
+        return True
+    except Exception:  # noqa: BLE001 - projection is best-effort by contract
+        log.debug("notification prefs projection failed", exc_info=True)
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def project_notif_prefs_to_shared_workspaces(host, portable_prefs: dict[str, Any]) -> int:
+    """Project one local prefs save into every sync-eligible local workspace."""
+    try:
+        workspaces = host.list_workspaces()
+    except Exception:  # noqa: BLE001 - prefs save hooks must never crash relay
+        log.debug("workspace enumeration for prefs projection failed", exc_info=True)
+        return 0
+    count = 0
+    for ws in workspaces:
+        if not _workspace_syncable(ws):
+            continue
+        if project_notif_prefs(ws, portable_prefs):
+            count += 1
+    return count
+
+
+def project_current_host_notif_prefs(portable_prefs: dict[str, Any]) -> int:
+    """Relay ``save_prefs`` hook entrypoint used by ``klanker serve``."""
+    try:
+        from agents_workspace import Host
+
+        return project_notif_prefs_to_shared_workspaces(Host.from_env(), portable_prefs)
+    except Exception:  # noqa: BLE001 - relay catches hook errors, this is belt-and-braces
+        log.debug("current-host prefs projection failed", exc_info=True)
+        return 0
+
+
+def _portable_pref_row_from_store(conn) -> tuple[dict[str, Any], str] | None:
+    rows = conn.execute(
+        "SELECT tx, a, v FROM datom"
+        " WHERE e = ? AND a LIKE 'notif_pref:%' AND added = 1"
+        " ORDER BY tx, rowid",
+        (NOTIF_PREF_ENTITY,),
+    ).fetchall()
+    snapshots: dict[int, dict[str, str]] = {}
+    for tx, attr, value in rows:
+        snapshots.setdefault(int(tx), {})[str(attr)] = str(value)
+
+    best: tuple[float, int, dict[str, Any], str] | None = None
+    for tx, attrs in snapshots.items():
+        if attrs.get("notif_pref:key") != NOTIF_PREF_KEY:
+            continue
+        try:
+            categories = json.loads(str(attrs.get("notif_pref:categories_json") or ""))
+            quiet_hours = json.loads(str(attrs.get("notif_pref:quiet_hours_json") or ""))
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if not isinstance(categories, dict) or not isinstance(quiet_hours, dict):
+            continue
+        portable = _sanitize_portable_prefs({
+            "categories": categories,
+            "quiet_hours": quiet_hours,
+            "updated_at": _pref_timestamp(attrs.get("notif_pref:updated_at")),
+        })
+        if portable is None:
+            continue
+        updated_at = _pref_timestamp(portable.get("updated_at"))
+        origin = str(attrs.get("notif_pref:origin_host") or "")
+        if best is None or (updated_at, tx) > (best[0], best[1]):
+            best = (updated_at, tx, portable, origin)
+    if best is None:
+        return None
+    return best[2], best[3]
+
+
+def _host_dir(host) -> Path | None:
+    if host is None:
+        return None
+    return Path(getattr(host, "dir", host))
+
+
+def apply_replicated_notif_prefs(ws, *, host=None) -> bool:
+    """Apply the newest replicated portable prefs snapshot to the local host.
+
+    ``merge_portable_prefs`` writes ``notification_prefs.json`` directly and
+    never invokes the save hook, so inbound sync cannot echo itself. If a
+    lower-timestamp replica transiently wins HLC conflict resolution, the
+    newer local snapshot is re-projected once; strict timestamp LWW then
+    converges without a hook loop.
+    """
+    path = _store_db_path(ws, host=host)
+    if path is None:
+        return False
+    conn = None
+    try:
+        conn = _connect(path)
+        replica = _portable_pref_row_from_store(conn)
+    except Exception:  # noqa: BLE001 - malformed replica never stalls sync
+        log.debug("notification prefs replica read failed", exc_info=True)
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+    if replica is None:
+        return False
+    portable, replica_origin = replica
+    try:
+        from agents_relay.notifications import merge_portable_prefs
+    except Exception:  # noqa: BLE001 - older relay has no portable prefs
+        return False
+    try:
+        merged, changed = merge_portable_prefs(portable, host_dir=_host_dir(host))
+    except Exception:  # noqa: BLE001 - bad replica never writes local prefs
+        log.debug("notification prefs replica apply failed", exc_info=True)
+        return False
+    local_portable = _sanitize_portable_prefs(merged)
+    if changed:
+        if local_portable is not None:
+            project_notif_prefs(
+                ws,
+                local_portable,
+                origin_host=replica_origin or local_node_id(),
+            )
+        return True
+    if (
+        local_portable is not None
+        and _pref_timestamp(local_portable.get("updated_at"))
+        >= _pref_timestamp(portable.get("updated_at"))
+    ):
+        project_notif_prefs(ws, local_portable, origin_host=local_node_id())
+    return False
 
 
 def write_notif_datoms(record: dict[str, Any]) -> bool:

@@ -242,10 +242,16 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     def _cleanup_init() -> None:
         try:
             from agents_relay import notifications as _notifs
-            from .notifsync import write_notif_datoms
+            from .notifsync import project_current_host_notif_prefs, write_notif_datoms
 
             if _notifs.on_notification_change_fn is write_notif_datoms:
                 _notifs.on_notification_change_fn = None
+            set_prefs_hook = getattr(_notifs, "set_prefs_saved_hook", None)
+            if (
+                callable(set_prefs_hook)
+                and getattr(_notifs, "on_prefs_saved_fn", None) is project_current_host_notif_prefs
+            ):
+                set_prefs_hook(None)
         except Exception:  # noqa: BLE001 - cleanup must never re-raise
             pass
         for client in cleanup_state.get("hub_clients") or []:
@@ -317,9 +323,14 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             sync_rt.start()
             try:
                 from agents_relay import notifications as _notifs
-                from .notifsync import write_notif_datoms
+                from .notifsync import project_current_host_notif_prefs, write_notif_datoms
 
                 _notifs.on_notification_change_fn = write_notif_datoms
+                set_prefs_hook = getattr(_notifs, "set_prefs_saved_hook", None)
+                if callable(set_prefs_hook):
+                    set_prefs_hook(project_current_host_notif_prefs)
+                else:
+                    log.warning("notification prefs sync unavailable: relay lacks set_prefs_saved_hook")
             except Exception as exc:  # noqa: BLE001 - older relay without notifications
                 log.warning("notification sync projection unavailable: %s", exc)
             # Channel clients must boot only after the on_client hooks above
