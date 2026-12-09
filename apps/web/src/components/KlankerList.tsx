@@ -24,6 +24,8 @@ import { personaVisibleLabel } from "../firstPersona";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { isCoarsePointer } from "./ui/AdaptivePopover";
 import { WorkspaceSwitcherFooter } from "./WorkspaceSwitcherFooter";
+import { PullToRefreshIndicator } from "./PullToRefreshIndicator";
+import { usePullToRefresh } from "../hooks/usePullToRefresh";
 import { PersonaAvatar } from "./PersonaAvatar";
 import { currentFace, manifestFor, subscribeLooks, type BlockLook, type PersonaPicture } from "../activity/appearance";
 import { formatRelativeTime, newestSession } from "../sidebarTime";
@@ -122,6 +124,12 @@ interface KlankerListProps {
    * (cached or live) exist yet — renders a calm loading state instead of
    * the genuine empty state. */
   loading?: boolean;
+  /** Refresh workspaces/personas/sessions. Mobile pull-to-refresh uses it;
+   *  absent in tests and dense desktop surfaces. */
+  onRefresh?: () => void | Promise<void>;
+  /** Rows are the whitelisted offline metadata projection, not live relay
+   *  data. Renders the explicit cache badge and suppresses creation affordances. */
+  offlineCached?: boolean;
   /** Small status dot for one session row. Absent in tests that do not
    *  mount the activity provider. */
   sessionActivity?: (row: { workspace: string; personaId: string; personaName: string; session: string }) => React.ReactNode;
@@ -167,6 +175,8 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     onSelectPersona, onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopyChat, onCopySessionId,
     onNewWorkspace, onJoinWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
     onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, onOpenSettings, focusSession, emptyNote, loading = false,
+    onRefresh,
+    offlineCached = false,
     sessionActivity, personaAvatar, sessionUnread, openSessionKey, attentionRows = [],
   } = props;
   const [expandedPersonaId, setExpandedPersonaId] = useState(selPersona || "");
@@ -183,6 +193,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [desktopViewport, setDesktopViewport] = useState(() => typeof window === "undefined" || window.innerWidth >= 768);
   const [coarsePointer, setCoarsePointer] = useState(() => isCoarsePointer());
+  const sidebarPull = usePullToRefresh(() => onRefresh?.(), { enabled: !desktopViewport && Boolean(onRefresh) });
   const expandWsRef = useRef(onExpandWs);
   const expandPersonaRef = useRef(onExpandPersona);
   expandWsRef.current = onExpandWs;
@@ -591,9 +602,11 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     const rows = sortSessionRows((allRows || []).filter((s) => !q || match(q, activeWs.label, activeWs.id, p.name, p.id, s.label, s.session, s.branch, s.repo, s.host, s.last_message)));
     const newest = newestSession(allRows);
     const lastMessage = newest?.last_message ? oneLine(newest.last_message) : "";
-    const preview = lastMessage
-      ? `${newest?.last_role === "user" ? "You: " : ""}${lastMessage}`
-      : newest?.label || p.role || "No chats yet";
+    const preview = offlineCached
+      ? "cached — live chats unavailable"
+      : lastMessage
+        ? `${newest?.last_role === "user" ? "You: " : ""}${lastMessage}`
+        : newest?.label || p.role || "No chats yet";
     const latestTs = newest?.last_active;
     const unreadChat = Boolean(newest && unreadRow(ws, p.id, newest));
     const handoffCount = p.unread ?? 0;
@@ -643,7 +656,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
         </button>
         {expanded && (
           <div className="ml-6 mr-1.5 mb-1.5 mt-0.5 flex flex-col gap-0.5 border-l border-subtle pl-2.5">
-            <button type="button" onClick={() => onNewChat(ws, p.id)} className="rounded-md px-2 py-1.5 text-left font-mono text-[11px] text-ink-muted hover:bg-hover hover:text-ink-primary">+ new chat</button>
+            {!offlineCached && <button type="button" onClick={() => onNewChat(ws, p.id)} className="rounded-md px-2 py-1.5 text-left font-mono text-[11px] text-ink-muted hover:bg-hover hover:text-ink-primary">+ new chat</button>}
             {rows.map((s) => renderSession(ws, p, s, rows.map((r) => r.chatId)))}
             {allRows === undefined && <div className="px-2 py-1 font-mono text-[11px] text-ink-dim">…</div>}
           </div>
@@ -875,10 +888,18 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
           </div>
         ) : (
           <div
+            ref={sidebarPull.ref}
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain py-1"
             data-sidebar-scroll="true"
             onContextMenu={onBackgroundContextMenu}
+            {...sidebarPull.bind}
           >
+            <PullToRefreshIndicator distance={sidebarPull.distance} armed={sidebarPull.armed} refreshing={sidebarPull.refreshing} />
+            {offlineCached && (
+              <div className="mx-1.5 mb-1 rounded-md border border-amber-500/50 px-2 py-1 font-mono text-[9px] uppercase tracking-wider text-amber-500" data-testid="sidebar-offline-cached">
+                OFFLINE · CACHED
+              </div>
+            )}
             {attentionRows.length > 0 && !q && (
               <div className="mx-1.5 mb-1 rounded-lg border border-subtle bg-surface px-2 py-1.5">
                 <div className="pb-1 font-mono text-[9px] uppercase tracking-wider text-ink-dim">
@@ -922,7 +943,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
               </div>
             )}
             {activeWs && (prefs.view !== "flat" || q) && sortedPersonas.map(renderPersona)}
-            {activeWs && !q && (
+            {activeWs && !q && !offlineCached && (
               <button
                 type="button"
                 onClick={() => onNewPersona(activeWs.id)}

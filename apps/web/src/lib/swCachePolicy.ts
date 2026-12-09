@@ -1,0 +1,35 @@
+// Mirror of the runtime rules in public/sw.js. The service worker file is
+// served unbundled, so the pure boundary lives here for unit tests and the
+// worker carries the same dependency-free logic verbatim.
+export interface ShellRequestLike {
+  url: string;
+  method?: string;
+  mode?: string;
+}
+
+export function isNeverCachePath(pathname: string): boolean {
+  return pathname.startsWith("/v1/") || pathname === "/health";
+}
+
+export function isStaticShellPath(pathname: string): boolean {
+  return pathname === "/"
+    || pathname === "/index.html"
+    || pathname === "/manifest.webmanifest"
+    || pathname === "/klanker.svg"
+    || pathname === "/favicon.ico"
+    || pathname.startsWith("/assets/")
+    || pathname.startsWith("/icons/");
+}
+
+export function isShellCacheableRequest(request: ShellRequestLike, serviceWorkerOrigin: string): boolean {
+  if ((request.method || "GET") !== "GET") return false;
+  let url: URL;
+  try {
+    url = new URL(request.url, serviceWorkerOrigin);
+  } catch {
+    return false;
+  }
+  if (url.origin !== serviceWorkerOrigin) return false;
+  if (isNeverCachePath(url.pathname)) return false;
+  return request.mode === "navigate" || isStaticShellPath(url.pathname);
+}

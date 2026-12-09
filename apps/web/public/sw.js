@@ -1,12 +1,38 @@
 // Klanker PWA shell. Precaches the app shell only; /v1/* and /health are
 // auth/live data and must never touch the cache. There is no local runtime,
 // so offline means "the shell opens, data calls fail" — not a working app.
-const CACHE = "klanker-shell-v13";
-const SHELL = ["/", "/index.html", "/manifest.webmanifest?v=4", "/klanker.svg?v=4", "/favicon.ico?v=4"];
+const CACHE = "klanker-shell-v14";
+const SHELL = [
+  "/",
+  "/index.html",
+  "/manifest.webmanifest?v=4",
+  "/klanker.svg?v=4",
+  "/favicon.ico?v=4",
+  "/icons/icon-192.png?v=4",
+  "/icons/icon-512.png?v=4",
+];
 
 // Only full same-origin responses are cacheable. res.ok spans 200-299, so
 // it admits 206 partials — replaying a partial as complete corrupts files.
 const cacheable = (res) => res && res.status === 200 && res.type === "basic";
+
+// Security boundary: the worker exists for the static shell only. Live relay
+// data, auth-bearing API routes, mutations, and cross-origin requests never
+// enter respondWith/cache storage. Keep in sync with src/lib/swCachePolicy.ts.
+const neverCachePath = (pathname) => pathname.startsWith("/v1/") || pathname === "/health";
+const staticShellPath = (pathname) =>
+  pathname === "/"
+  || pathname === "/index.html"
+  || pathname === "/manifest.webmanifest"
+  || pathname === "/klanker.svg"
+  || pathname === "/favicon.ico"
+  || pathname.startsWith("/assets/")
+  || pathname.startsWith("/icons/");
+const cacheableRequest = (request, url) =>
+  request.method === "GET"
+  && url.origin === self.location.origin
+  && !neverCachePath(url.pathname)
+  && (request.mode === "navigate" || staticShellPath(url.pathname));
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -47,9 +73,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.pathname.startsWith("/v1/") || url.pathname === "/health") {
-    return;
-  }
+  if (!cacheableRequest(event.request, url)) return;
   if (event.request.mode === "navigate") {
     event.respondWith(
       fetch(event.request)

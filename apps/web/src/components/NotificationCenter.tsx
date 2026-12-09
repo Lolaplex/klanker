@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { Bell, Check, CheckCheck, Settings2, X } from "lucide-react";
 import type { NotificationItem } from "../types/klanker";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
+import { PullToRefreshIndicator } from "./PullToRefreshIndicator";
+import { usePullToRefresh } from "../hooks/usePullToRefresh";
 
 const TYPE_LABEL: Record<string, string> = {
   approval: "approval",
@@ -44,6 +46,7 @@ export function NotificationCenter({
   onMarkAllRead,
   onOpenSettings,
   onNavigate,
+  onRefresh,
 }: {
   items: NotificationItem[];
   unreadCount: number;
@@ -54,9 +57,11 @@ export function NotificationCenter({
   onMarkAllRead: () => void | Promise<void>;
   onOpenSettings: () => void;
   onNavigate?: (item: NotificationItem) => void;
+  onRefresh?: () => void | Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<"all" | "unread">("all");
+  const pull = usePullToRefresh(() => onRefresh?.(), { enabled: Boolean(onRefresh) });
   const visible = useMemo(
     () => items.filter((item) => !item.dismissed && (filter === "all" || !item.read)),
     [items, filter]
@@ -141,7 +146,12 @@ export function NotificationCenter({
             </div>
           )}
 
-          <div className="max-h-[60vh] overflow-y-auto overscroll-y-contain">
+          <div
+            ref={pull.ref}
+            className="max-h-[60vh] overflow-y-auto overscroll-y-contain"
+            {...pull.bind}
+          >
+            <PullToRefreshIndicator distance={pull.distance} armed={pull.armed} refreshing={pull.refreshing} />
             {visible.length === 0 ? (
               <div className="px-4 py-8 text-center text-ink-dim" data-testid="notif-empty">
                 {filter === "unread" ? "All caught up" : "No notifications yet"}

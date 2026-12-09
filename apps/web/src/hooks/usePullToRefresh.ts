@@ -1,0 +1,130 @@
+import { useCallback, useRef, useState } from "react";
+import type { TouchEvent as ReactTouchEvent } from "react";
+import { hapticTap } from "../lib/haptics";
+
+export interface PullToRefreshOptions {
+  threshold?: number;
+  maxDistance?: number;
+  enabled?: boolean;
+}
+
+export interface PullToRefreshController {
+  ref: (node: HTMLElement | null) => void;
+  distance: number;
+  armed: boolean;
+  refreshing: boolean;
+  bind: {
+    onTouchStart: (event: ReactTouchEvent<HTMLElement>) => void;
+    onTouchMove: (event: ReactTouchEvent<HTMLElement>) => void;
+    onTouchEnd: (event: ReactTouchEvent<HTMLElement>) => void;
+    onTouchCancel: (event: ReactTouchEvent<HTMLElement>) => void;
+  };
+}
+
+function scrollContainerFor(el: HTMLElement | null): HTMLElement | null {
+  if (!el) return null;
+  let node: HTMLElement | null = el;
+  while (node) {
+    let overflowY = "";
+    try {
+      overflowY = window.getComputedStyle(node).overflowY;
+    } catch {}
+    if (overflowY === "auto" || overflowY === "scroll") return node;
+    node = node.parentElement;
+  }
+  return el;
+}
+
+/** Deliberate touch-only pull-to-refresh. The gesture can arm only when the
+ *  nearest scroll lane is exactly at scrollTop === 0; upward reading scrolls
+ *  and mouse/wheel interaction never pass through this hook. */
+export function usePullToRefresh(
+  onRefresh: () => void | Promise<void>,
+  opts: PullToRefreshOptions = {},
+): PullToRefreshController {
+  const threshold = opts.threshold ?? 64;
+  const maxDistance = opts.maxDistance ?? 112;
+  const enabled = opts.enabled !== false;
+  const [distance, setDistance] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const nodeRef = useRef<HTMLElement | null>(null);
+  const startY = useRef<number | null>(null);
+  const distanceRef = useRef(0);
+  const refreshingRef = useRef(false);
+  const callbackRef = useRef(onRefresh);
+  callbackRef.current = onRefresh;
+
+  const setPullDistance = useCallback((value: number) => {
+    const next = Math.max(0, value);
+    const wasArmed = distanceRef.current >= threshold;
+    distanceRef.current = next;
+    setDistance(next);
+    if (!wasArmed && next >= threshold) hapticTap();
+  }, [threshold]);
+
+  const reset = useCallback(() => {
+    startY.current = null;
+    distanceRef.current = 0;
+    setDistance(0);
+  }, []);
+
+  const ref = useCallback((node: HTMLElement | null) => {
+    nodeRef.current = node;
+  }, []);
+
+  const onTouchStart = useCallback((event: ReactTouchEvent<HTMLElement>) => {
+    if (!enabled || refreshingRef.current || event.touches.length !== 1) return;
+    const scroller = scrollContainerFor(nodeRef.current);
+    if (!scroller || scroller.scrollTop !== 0) return;
+    startY.current = event.touches[0]?.clientY ?? null;
+  }, [enabled]);
+
+  const onTouchMove = useCallback((event: ReactTouchEvent<HTMLElement>) => {
+    if (startY.current === null) return;
+    const scroller = scrollContainerFor(nodeRef.current);
+    if (!scroller || scroller.scrollTop !== 0) {
+      reset();
+      return;
+    }
+    const y = event.touches[0]?.clientY;
+    if (typeof y !== "number") return;
+    const delta = y - startY.current;
+    if (delta <= 0) {
+      if (distanceRef.current) reset();
+      return;
+    }
+    if (event.cancelable && delta > 8) event.preventDefault();
+    setPullDistance(Math.min(maxDistance, delta * 0.5));
+  }, [maxDistance, reset, setPullDistance]);
+
+  const finishRefresh = useCallback(() => {
+    const shouldRefresh = distanceRef.current >= threshold;
+    reset();
+    if (!shouldRefresh || refreshingRef.current) return;
+    refreshingRef.current = true;
+    setRefreshing(true);
+    Promise.resolve()
+      .then(() => callbackRef.current())
+      .catch(() => {})
+      .finally(() => {
+        refreshingRef.current = false;
+        setRefreshing(false);
+      });
+  }, [reset, threshold]);
+
+  const onTouchEnd = useCallback((_event: ReactTouchEvent<HTMLElement>) => {
+    finishRefresh();
+  }, [finishRefresh]);
+
+  const onTouchCancel = useCallback((_event: ReactTouchEvent<HTMLElement>) => {
+    reset();
+  }, [reset]);
+
+  return {
+    ref,
+    distance,
+    armed: distance >= threshold,
+    refreshing,
+    bind: { onTouchStart, onTouchMove, onTouchEnd, onTouchCancel },
+  };
+}

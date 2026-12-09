@@ -926,7 +926,13 @@ export const api = {
   async getGatewayStatus(inst: KlankerInstance): Promise<ProcessStatus> {
     try {
       const res = await fetch(base(inst) + "/health", { headers: headers(inst) });
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) {
+        const starting = await res.json().catch(() => null) as { starting?: unknown } | null;
+        if (res.status === 503 && starting?.starting === true) {
+          return { is_running: false, port: 0, state: "starting", detail: "backend_starting" };
+        }
+        throw new Error(String(res.status));
+      }
       const health = await res.json().catch(() => null);
       const version = health && typeof health === "object" && typeof (health as { version?: unknown }).version === "string"
         ? (health as { version: string }).version

@@ -1,5 +1,7 @@
 import React, { useEffect, useId } from "react";
 import { Drawer } from "@base-ui/react/drawer";
+import { useBackDismiss } from "../../hooks/useBackDismiss";
+import { hapticTap } from "../../lib/haptics";
 
 const SHEET_EVENT = "klanker:bottom-sheet-open";
 
@@ -19,9 +21,11 @@ export function BottomSheet({
   widthClass?: string;
 }) {
   const id = useId();
+  useBackDismiss(open, () => onOpenChange(false));
 
   useEffect(() => {
     if (!open) return;
+    hapticTap();
     window.dispatchEvent(new CustomEvent(SHEET_EVENT, { detail: { id } }));
   }, [id, open]);
 
