@@ -100,6 +100,9 @@ jobs:
       - name: Build
         run: pnpm --dir apps/web run build
 
+      - name: Bundle budget
+        run: pnpm --dir apps/web run check:budget
+
   rust:
     name: Rust (desktop src-tauri tests)
     runs-on: ubuntu-latest
