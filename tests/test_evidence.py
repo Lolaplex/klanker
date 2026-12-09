@@ -12,6 +12,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from agents_workspace import Host
+
 from klanker.__main__ import parse_cli_args
 from klanker.evidence import (
     asks_permission_for_read,
@@ -53,16 +55,15 @@ BAD_REPLY = (
 
 
 def _isolate(monkeypatch, tmp_path: Path) -> tuple[Path, Path, Path, Path]:
-    runs = tmp_path / "routine-runs"
-    work = tmp_path / "workspace"
-    sched = tmp_path / "schedules"
-    memory = tmp_path / "memory"
-    for path in (work, sched, memory):
-        path.mkdir()
-    monkeypatch.setenv("AGENTS_ROUTINE_RUNS_DIR", str(runs))
-    monkeypatch.setenv("AGENTS_WORKSPACE_DIR", str(work))
-    monkeypatch.setenv("AGENTS_SCHEDULES_DIR", str(sched))
-    monkeypatch.setenv("AGENTS_HOME", str(tmp_path / "agents-home"))
+    """Use the canonical workspace layout: no domain override warnings."""
+    ws = Host.from_env().create("evidence")
+    monkeypatch.setenv("AGENTS_WORKSPACE", ws.id)
+    runs = ws.routine_runs
+    work = ws.workdir
+    sched = ws.schedules
+    memory = ws.memory
+    for path in (runs, work, sched, memory):
+        path.mkdir(parents=True, exist_ok=True)
     return runs, work, sched, memory
 
 
@@ -362,7 +363,6 @@ def test_evidence_cli_json_lists_gaps(monkeypatch, tmp_path, capsys):
 
 def test_perform_routine_records_a_findable_run(monkeypatch, tmp_path):
     runs, work, sched, _memory = _isolate(monkeypatch, tmp_path)
-    monkeypatch.setenv("AGENTS_SCHEDULES_DIR", str(sched))
     job = add_routine(name="daily", prompt="check", user="local-user", cron="0 8 * * *", channel="local")
     with patch("klanker.routine.minute_key", return_value="2026-10-20T08:00"):
         result = perform_routine(

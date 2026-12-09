@@ -98,7 +98,8 @@ def test_env_override_only_affects_selected_workspace(host, monkeypatch):
     a = _ws(host, "alpha")
     env = a.env()
     env["AGENTS_MEMORY_DIR"] = str(override)
-    a2 = Workspace.from_env(env)
+    with pytest.warns(UserWarning, match="domain env overrides are test/debug only"):
+        a2 = Workspace.from_env(env)
     assert a2.memory == override
     b = _ws(host, "beta")
     assert b.memory == b.dir / "memory"

@@ -285,6 +285,7 @@ class DaemonTests(unittest.TestCase):
 
     def test_read_pid_precedence_and_legacy_fallbacks(self):
         """serve.json > <host>/run/serve.pid > ~/.klanker/daemon.pid."""
+        import warnings
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             state_json = root / "run" / "serve.json"
@@ -294,7 +295,9 @@ class DaemonTests(unittest.TestCase):
             klanker_pid.write_text("1001", encoding="utf-8")
             with patch.object(daemon, "serve_state_path", return_value=state_json), \
                  patch.object(daemon, "_legacy_host_pid_path", return_value=host_pid), \
-                 patch.object(daemon, "_legacy_pid_path", return_value=klanker_pid):
+                 patch.object(daemon, "_legacy_pid_path", return_value=klanker_pid), \
+                 warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
                 daemon._legacy_pid_warned = False
                 self.assertEqual(daemon._read_pid(), 1001)
                 host_pid.write_text("2002", encoding="utf-8")
@@ -303,6 +306,9 @@ class DaemonTests(unittest.TestCase):
                 self.assertEqual(daemon._read_pid(), 3003)
                 state_json.write_text(json.dumps({"pid": 4004, "port": 8787}), encoding="utf-8")
                 self.assertEqual(daemon._read_pid(), 4004)
+            self.assertTrue(
+                any("legacy daemon pid file" in str(item.message) for item in caught)
+            )
 
     def test_stop_daemon_reads_legacy_pid_once(self):
         """Legacy ~/.klanker/daemon.pid still stops, with one warning."""

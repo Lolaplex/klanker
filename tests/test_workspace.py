@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import warnings
 from collections.abc import Mapping
 from typing import Any
 from unittest.mock import patch
@@ -31,10 +32,7 @@ def test_prompt_names_edit_and_write():
 def test_git_workspace_adds_coding_block(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
-    # workspace_path() prefers AGENTS_WORKDIR over the legacy alias —
-    # clear both so no earlier test's leaked selection decides the path.
-    monkeypatch.delenv("AGENTS_WORKDIR", raising=False)
-    monkeypatch.setenv("AGENTS_WORKSPACE_DIR", str(repo))
+    monkeypatch.setenv("AGENTS_WORKDIR", str(repo))
     text = build_system_prompt(probe_host())
     assert "Coding workspace" in text
     assert repo.as_posix() in text
@@ -62,7 +60,7 @@ def test_turn_env_passes_gh_token(tmp_path, monkeypatch):
 def test_non_git_workspace_has_no_coding_block(tmp_path, monkeypatch):
     work = tmp_path / "work"
     work.mkdir()
-    monkeypatch.setenv("AGENTS_WORKSPACE_DIR", str(work))
+    monkeypatch.setenv("AGENTS_WORKDIR", str(work))
     text = build_system_prompt(probe_host())
     assert "Coding workspace" not in text
 
@@ -197,9 +195,14 @@ def test_prompt_subcommand_shows_coding_block(tmp_path, monkeypatch, capsys):
     (repo / ".git").mkdir(parents=True)
     monkeypatch.delenv("AGENTS_WORKSPACE", raising=False)
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "home"))
-    with patch("klanker.updates.check_for_updates", return_value=None):
+    with patch("klanker.updates.check_for_updates", return_value=None), warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         rc = cli.main(["prompt", "--workspace", str(repo)])
     assert rc == 0
+    assert any(
+        item.category is DeprecationWarning and "--workspace <dir> is deprecated" in str(item.message)
+        for item in caught
+    )
     out = capsys.readouterr().out
     assert "Coding workspace" in out
     assert repo.as_posix() in out

@@ -2,6 +2,7 @@
 import json
 import os
 import time
+import warnings
 
 from agents_store.db import connect
 from agents_store.store import Store
@@ -882,8 +883,14 @@ def test_cli_workspace_accepts_directory(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(
         sys, "argv",
         ["klanker", "migrate", "--to-store", "--workspace", str(ws)])
-    rc = cli.main()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        rc = cli.main()
     assert rc in (0, None)
+    assert any(
+        item.category is DeprecationWarning and "--workspace <dir> is deprecated" in str(item.message)
+        for item in caught
+    )
     assert (ws / "store.db").is_file()
 
 

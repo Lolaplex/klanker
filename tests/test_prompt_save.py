@@ -12,8 +12,11 @@ def test_save_system_prompt_uses_host_run(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(host))
     monkeypatch.delenv("AGENTS_DIR", raising=False)
     path = save_system_prompt(probe_host())
-    assert path == host / "run" / "klanker_prompt_default.txt"
-    assert path.is_file()
+    assert path.parent == host / "run"
+    assert path.name.startswith("klanker_prompt_")
+    assert path.suffix == ".txt"
+    ws_id = path.stem.removeprefix("klanker_prompt_")
+    assert (host / "workspaces" / ws_id).is_dir()
     assert "Klanker" in path.read_text(encoding="utf-8")
 
 
@@ -24,10 +27,12 @@ def test_save_system_prompt_default_without_env(tmp_path, monkeypatch):
     fake_home.mkdir()
     monkeypatch.setattr("klanker.prompt.Path.home", lambda: fake_home)
     path = save_system_prompt(probe_host())
-    # first start creates the default workspace under the default host
-    assert path == (
-        fake_home / ".agents" / "run" / "klanker_prompt_default.txt"
-    )
+    # first start creates the entry workspace under the default host
+    assert path.parent == fake_home / ".agents" / "run"
+    assert path.name.startswith("klanker_prompt_")
+    assert path.suffix == ".txt"
+    ws_id = path.stem.removeprefix("klanker_prompt_")
+    assert (fake_home / ".agents" / "workspaces" / ws_id).is_dir()
     assert path.is_file()
 
 

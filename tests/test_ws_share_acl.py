@@ -20,14 +20,13 @@ def host(tmp_path, monkeypatch):
 
 # -- hub approval callback: member ok, stranger dropped --------------------
 
-def test_approval_apply_accepts_member_drops_stranger(host, monkeypatch):
+def test_approval_apply_accepts_member_drops_stranger(host):
     """Oracle: the approval-req callback works for a ws member and
     rejects an unauthorized device (klanker#155)."""
     host.create("w1")
     ws = host.update_workspace("w1", sync_policy="shared",
                                sync_hosts=["dev-member"])
     assert ws.allows_device("dev-member")  # member gate sanity
-    monkeypatch.setenv("AGENTS_RELAY_DIR", str(host.dir / "relay"))
     from agents_relay.approvals import read_approval
     from agents_relay.config import RelayConfig
 
@@ -46,9 +45,8 @@ def test_approval_apply_accepts_member_drops_stranger(host, monkeypatch):
     assert rec is None or rec.get("status") in (None, "")
 
 
-def test_approval_apply_unknown_ws_drops(host, monkeypatch):
+def test_approval_apply_unknown_ws_drops(host):
     """A frame naming a ws this host cannot resolve fails closed."""
-    monkeypatch.setenv("AGENTS_RELAY_DIR", str(host.dir / "relay"))
     wssync.approval_apply(
         "approval-req",
         {"id": "ap-nows", "ws": "no-such-ws",

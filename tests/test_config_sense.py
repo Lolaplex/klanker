@@ -44,3 +44,22 @@ def test_mcp_report_control_plane_ws_overlay(tmp_path, monkeypatch):
     from klanker.config_sense import mcp_report
     names = {r["name"] for r in mcp_report()["mcp_servers"]}
     assert names == {"a", "d"}
+
+def test_mcp_config_legacy_alias_warns(tmp_path, monkeypatch):
+    """AGENTS_MCP_CONFIG still resolves, but both readers assert the sunset."""
+    import warnings
+
+    from runner.mcp_client import mcp_config_path as harness_path
+    from klanker.config_sense import mcp_config_path as klanker_path
+
+    cfg = tmp_path / "legacy-mcp.json"
+    monkeypatch.delenv("AGENTS_MCP_CONFIG_FILE", raising=False)
+    monkeypatch.setenv("AGENTS_MCP_CONFIG", str(cfg))
+    for reader in (klanker_path, harness_path):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            assert reader() == cfg
+        assert any(
+            item.category is DeprecationWarning and "AGENTS_MCP_CONFIG is deprecated" in str(item.message)
+            for item in caught
+        )

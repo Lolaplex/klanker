@@ -148,6 +148,7 @@ class W30PersonaCli(unittest.TestCase):
             self.assertEqual(task["status"], "done")
             self.assertEqual(task["reply_summary"], "done reply")
             kwargs = turn.call_args.kwargs
+            ws = Host(dir=Path(self.env["AGENTS_HOST_DIR"])).select_workspace()
             self.assertEqual(kwargs["persona"], "default")
             self.assertTrue(kwargs["session"].startswith("routine:handoff:"))
-            self.assertEqual(kwargs["workspace"], "default")
+            self.assertEqual(kwargs["workspace"], ws.id)

@@ -66,15 +66,15 @@ def _serve(host_dir, port: int, token: str, env_extra: dict | None = None):
     })
     if env_extra:
         env.update(env_extra)
-    log = open(
-        os.path.join(
-            os.environ.get("KLANKER_E2E_LOG_DIR") or
-            __import__("tempfile").gettempdir(),
-            f"e2e-serve-{port}.log"), "w")
-    return subprocess.Popen(
-        [sys.executable, "-m", "klanker", "serve"],
-        env=env, stdout=log, stderr=subprocess.STDOUT,
-        text=True)
+    log_path = os.path.join(
+        os.environ.get("KLANKER_E2E_LOG_DIR") or
+        __import__("tempfile").gettempdir(),
+        f"e2e-serve-{port}.log")
+    with open(log_path, "w") as log:
+        return subprocess.Popen(
+            [sys.executable, "-m", "klanker", "serve"],
+            env=env, stdout=log, stderr=subprocess.STDOUT,
+            text=True)
 
 
 def _klanker(args: list[str], host_dir, timeout: float = 30.0):

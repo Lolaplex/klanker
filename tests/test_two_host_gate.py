@@ -29,10 +29,16 @@ def test_gate_env_drops_inherited_parent_session(monkeypatch):
     assert "AGENTS_PARENT_SESSION" not in GATE_MOD.base_env()
 
 
-def test_two_host_gate():
+def test_two_host_gate(tmp_path):
     pytest.importorskip("agents_relay.channel_client")
     pytest.importorskip("agents_store.db")
+    from agents_workspace import Host
+
+    gate_root = tmp_path / "gate"
+    for name in ("hub", "spokeA", "spokeB"):
+        Host(dir=gate_root / f"host-{name}").create("default", label="Default")
     env = dict(os.environ)
+    env["KLANKER_GATE_DIR"] = str(gate_root)
     env.setdefault("KLANKER_GATE_TICK", "4")
     scenarios = [
         s.strip()
