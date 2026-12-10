@@ -223,7 +223,9 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {/* Dense desktop command row (>=768px), intentionally unchanged in ergonomics. */}
-      <div className="hidden h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-2 md:grid" data-tauri-drag-region>
+      {/* 1fr|auto|1fr keeps the breadcrumb centered on the window axis no
+          matter how wide the right-hand controls cluster grows. */}
+      <div className="hidden h-11 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-2 md:grid" data-tauri-drag-region>
         <div className="flex min-w-0 items-center gap-1" />
 
         <nav aria-label="Current context" className="flex min-w-0 items-center justify-center gap-1 font-mono text-[11px]" data-tauri-drag-region>
@@ -258,7 +260,7 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </nav>
 
-        <div className="flex max-w-none items-center gap-1">
+        <div className="flex max-w-none items-center justify-self-end gap-1">
           {pendingApprovals > 0 && (
             <span className="rounded-full border border-strong bg-accent px-1.5 py-0.5 font-mono text-[9px] text-accent-ink" title="Pending approvals">
               {pendingApprovals}

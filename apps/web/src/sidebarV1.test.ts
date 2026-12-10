@@ -206,9 +206,11 @@ describe("Sidebar V1 persona contacts", () => {
       assert.ok(!sessionRows.some((text) => text.includes("beta release thread")), "inactive persona expanded by default");
       const activeContact = document.querySelector('button[title="Nova"]') as HTMLButtonElement;
       await click(activeContact);
-      assert.equal(document.querySelector('[data-session-row]'), null, "active persona drawer did not collapse");
-      await click(activeContact);
-      assert.ok(document.querySelector('[data-session-row]'), "active persona drawer did not reopen");
+      const novaDrawer = () => document.querySelector('[data-persona-id="nova"] [data-sessions-drawer]');
+      assert.equal(novaDrawer()?.getAttribute("data-sessions-drawer"), "closed", "active persona drawer did not collapse");
+      const contactAgain = document.querySelector('button[title="Nova"]') as HTMLButtonElement;
+      await click(contactAgain);
+      assert.equal(novaDrawer()?.getAttribute("data-sessions-drawer"), "open", "active persona drawer did not reopen");
       const input = document.querySelector('input[aria-label="Filter sidebar"]') as HTMLInputElement;
       await act(async () => {
         setInputValue(input, "release");
@@ -216,6 +218,39 @@ describe("Sidebar V1 persona contacts", () => {
       });
       sessionRows = Array.from(document.querySelectorAll("[data-session-row]")).map((el) => el.textContent || "");
       assert.ok(sessionRows.some((text) => text.includes("beta release thread")), "search did not expand matching session");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("keeps Klankers in one list and opens chats in a capped drawer under the expanded card", async () => {
+    const r = await renderList(baseProps({
+      personasOf: () => [{ id: "nova", name: "Nova" }, { id: "rex", name: "Rex" }],
+      sessionRowsOf: (): SessionRow[] => [{ chatId: "c1", session: "ses1", label: "deep thread", pending: false, channel: "telegram" }],
+    }));
+    try {
+      const list = document.querySelector('[data-klankers-scroll]') as HTMLElement;
+      assert.ok(list, "personas scroll region missing");
+      assert.ok(list.className.includes("flex-1"), "personas list does not fill the sidebar");
+      assert.ok(list.className.includes("overflow-y-auto"), "personas list cannot scroll when it overflows");
+      // Nova's chats open in a drawer nested under her card, inside the same list.
+      const nova = list.querySelector('[data-persona-id="nova"]') as HTMLElement;
+      const rex = list.querySelector('[data-persona-id="rex"]') as HTMLElement;
+      assert.ok(nova && rex, "persona cards missing from the list");
+      const drawer = nova.querySelector('[data-sessions-drawer="open"]') as HTMLElement;
+      assert.ok(drawer, "expanded Klanker drawer missing");
+      const scrollable = drawer.firstElementChild as HTMLElement;
+      assert.ok(scrollable.className.includes("overflow-hidden"), "drawer track cannot collapse");
+      const rowsBox = scrollable.firstElementChild as HTMLElement;
+      assert.ok(rowsBox.className.includes("max-h-"), "chat drawer lost its height cap");
+      assert.ok(rowsBox.className.includes("overflow-y-auto"), "chat drawer cannot scroll when too long");
+      const row = drawer.querySelector('[data-session-row]');
+      assert.ok(row, "session row missing from the expanded drawer");
+      const pill = row!.querySelector('[data-channel-pill="telegram"]');
+      assert.ok(pill, "channel-origin pill missing on telegram session row");
+      // Collapsed Klanker keeps its drawer closed in the same list flow.
+      const rexDrawer = rex.querySelector('[data-sessions-drawer]');
+      assert.ok(rexDrawer && rexDrawer.getAttribute("data-sessions-drawer") === "closed", "collapsed Klanker drawer not closed");
     } finally {
       r.unmount();
     }
