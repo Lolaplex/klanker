@@ -29,14 +29,17 @@ export const QUESTION_PAGES = ["name", "vocation", "interests", "goal"] as const
 
 export type QuestionPage = (typeof QUESTION_PAGES)[number];
 
-/** Setup pages inside the setup step. Decision: Fabian, chat, 2026-12-08. */
-export const SETUP_PAGES = ["model", "host"] as const;
+/** Setup pages inside the setup step. Decisions: Fabian, chat,
+ *  2026-12-08 (model, host); board klanker#195 mockups, 2026-12-10
+ *  (agents — a review surface before the flow ends). */
+export const SETUP_PAGES = ["model", "host", "agents"] as const;
 
 export type SetupPage = (typeof SETUP_PAGES)[number];
 
 export const SETUP_LABEL: Record<SetupPage, string> = {
-  model: "Model",
+  model: "LLM",
   host: "Host",
+  agents: "Agents",
 };
 
 export type HostPlace = "" | "local" | "remote";
@@ -87,6 +90,21 @@ export interface SetupProvider {
   id: string;
   label: string;
   key_env?: string;
+  /** Host reports the key is already in env or vault. */
+  key_configured?: boolean;
+  /** The provider refuses to run without a key. */
+  key_required?: boolean;
+  /** Resolved endpoint (for display only — editing lives in Settings). */
+  url?: string;
+}
+
+/** One ACP agent row on the agents review page. */
+export interface SetupAgent {
+  id: string;
+  label: string;
+  installed: boolean;
+  authenticated?: boolean | null;
+  hint?: string;
 }
 
 export interface StartRecord {
@@ -132,6 +150,72 @@ export function setupChipState(current: SetupPage, page: SetupPage): "done" | "c
   if (index < at) return "done";
   if (index === at) return "current";
   return "later";
+}
+
+/**
+ * The setup rail groups (board klanker#195 mockups): services with
+ * status dots, one agents row, and the channel rows this shell plans
+ * to surface. Rows without a `page` are not set up yet — the follow-up
+ * issues klanker#196–#202 give each a real panel. A row's dot reports
+ * test status: pass / fail / wait (not tested) / unset (not set up).
+ */
+export interface SetupRailRow {
+  id: string;
+  label: string;
+  /** The real page this row reports on; absent rows are placeholders. */
+  page?: SetupPage;
+  required?: boolean;
+}
+
+export interface SetupRailGroup {
+  title: string;
+  rows: SetupRailRow[];
+}
+
+export const SETUP_RAIL: SetupRailGroup[] = [
+  {
+    title: "Services",
+    rows: [
+      { id: "llm", label: "LLM", page: "model", required: true },
+      { id: "stt", label: "STT" },
+      { id: "tts", label: "TTS" },
+      { id: "vectordb", label: "Vector DB" },
+      { id: "mcp", label: "MCP / Skills" },
+      { id: "host", label: "Host", page: "host" },
+    ],
+  },
+  {
+    title: "Agents",
+    rows: [{ id: "agents", label: "Agents", page: "agents" }],
+  },
+  {
+    title: "Channels",
+    rows: [
+      { id: "telegram", label: "Telegram" },
+      { id: "agents-terminal", label: "agents-terminal" },
+      { id: "policies", label: "Policies" },
+      { id: "workflows", label: "Workflows & schedules" },
+    ],
+  },
+];
+
+/**
+ * The dot on a rail row. `checks` carries probe outcomes keyed by page;
+ * a real row with no probe result is "wait" (not tested) once the flow
+ * has touched it and "unset" (not set up) while it is still ahead.
+ * Placeholder rows are always "unset".
+ */
+export function railRowState(
+  row: SetupRailRow,
+  current: SetupPage,
+  answered: readonly SetupPage[],
+  checks: Partial<Record<SetupPage, CheckStatus>>,
+): CheckStatus | "unset" {
+  if (!row.page) return "unset";
+  const probe = checks[row.page];
+  if (probe === "pass" || probe === "fail") return probe;
+  if (row.page === current || answered.includes(row.page)) return "wait";
+  return "unset";
 }
 
 /**
@@ -197,6 +281,13 @@ export interface ActivationPlan {
 }
 
 export type CheckStatus = "pass" | "fail" | "wait";
+
+/** Result of a per-panel "Test connection" probe. */
+export interface SetupTestResult {
+  ok: boolean;
+  detail: string;
+  models?: number;
+}
 
 export interface SetupCheck {
   id: string;

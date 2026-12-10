@@ -386,16 +386,29 @@ def test_model_page_requires_a_provider_and_drops_a_key():
 def test_host_place_is_optional_and_back_returns_to_the_model():
     row = _setup_row("host")
     skipped = apply_action(row, "skip", page="host")
-    assert skipped["step"] == "persona"
+    assert skipped["setup_page"] == "agents"
     assert skipped["setup"]["host_place"] == ""
     assert skipped["setup"]["provider"] == "echo"
     chosen = apply_action(row, "answer", page="host", answers={"host_place": "remote"})
-    assert chosen["step"] == "persona"
+    assert chosen["setup_page"] == "agents"
     assert chosen["setup"]["host_place"] == "remote"
     assert back_record(row)["setup_page"] == "model"
     assert back_record(_setup_row())["step"] == "questionnaire"
     with pytest.raises(OnboardingError, match="Choose local or remote."):
         apply_action(row, "answer", page="host", answers={"host_place": "cloud"})
+
+
+def test_agents_page_stores_nothing_and_finishes_setup():
+    row = _setup_row("host")
+    row["setup_page"] = "agents"
+    row["setup_answered"] = ["model", "host"]
+    skipped = apply_action(row, "skip", page="agents")
+    assert skipped["step"] == "persona"
+    assert skipped["setup_answered"] == ["model", "host", "agents"]
+    answered = apply_action(row, "answer", page="agents", answers={})
+    assert answered["step"] == "persona"
+    # The review page owns no fields — the stored setup is untouched.
+    assert answered["setup"] == {"provider": "echo", "provider_model": "", "host_place": ""}
 
 
 def test_setup_choice_resumes_after_a_later_read(tmp_path, monkeypatch):
@@ -408,7 +421,9 @@ def test_setup_choice_resumes_after_a_later_read(tmp_path, monkeypatch):
     assert saved["setup_page"] == "host"
     assert read_progress()["setup"]["provider"] == "echo"
     assert read_progress()["setup_page"] == "host"
-    done = apply_progress("skip", page="host")
+    next_page = apply_progress("skip", page="host")
+    assert next_page["setup_page"] == "agents"
+    done = apply_progress("skip", page="agents")
     assert done["step"] == "persona"
     assert read_progress()["setup"]["host_place"] == ""
     assert read_progress()["setup"]["provider"] == "echo"

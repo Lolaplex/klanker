@@ -48,7 +48,7 @@ import {
 } from "./hostPicker";
 import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
 import { threadWorkspaceId, visibleWorkspaceLabel } from "./wsTree";
-import { filterVisibleProviders, localProviderEnvActive, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
+import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
 import { Kicker, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
@@ -95,6 +95,7 @@ import {
   type QuestionPage,
   type SetupAnswers,
   type SetupPage,
+  type SetupAgent,
   type SetupProvider,
   type StartAnswers,
   type StartRecord,
@@ -204,6 +205,7 @@ export function App() {
   const [startErrorClosed, setStartErrorClosed] = useState(false);
   const [startBusy, setStartBusy] = useState(false);
   const [setupProviders, setSetupProviders] = useState<SetupProvider[]>([]);
+  const [setupAgents, setSetupAgents] = useState<SetupAgent[]>([]);
   const [startManualOpen, setStartManualOpen] = useState(false);
   const [startDismissed, setStartDismissed] = useState(() => {
     try {
@@ -2081,17 +2083,35 @@ export function App() {
   useEffect(() => {
     if (!startOpen || startRecord?.step !== "setup" || !activeInstance) return;
     let stop = false;
-    void api.listProviders(activeInstance).then((result) => {
+    const inst = activeInstance;
+    void api.listProviders(inst).then(async (result) => {
       if (stop) return;
       setSetupProviders(
         result.rows.map((row) => ({
           id: row.name,
           label: (row.label || row.name).trim() || row.name,
           key_env: row.key_env || "",
+          key_configured: row.key_configured === true || row.key_present === true,
+          key_required: row.key_required !== false,
+          url: row.url || "",
+        })),
+      );
+      const agentRows = await api.listProviderAgents(inst).catch(() => null);
+      if (stop) return;
+      setSetupAgents(
+        mergeCodingAgentCatalog(agentRows, agentRows !== null, result.rows).map((agent) => ({
+          id: agent.id,
+          label: agent.label,
+          installed: agent.installed,
+          authenticated: agent.authenticated,
+          hint: agent.hint,
         })),
       );
     }).catch(() => {
-      if (!stop) setSetupProviders([]);
+      if (!stop) {
+        setSetupProviders([]);
+        setSetupAgents([]);
+      }
     });
     return () => {
       stop = true;
@@ -2274,6 +2294,18 @@ export function App() {
           error={startManualOpen && startError && !startErrorClosed ? startError : null}
           busy={startBusy}
           providers={setupProviders}
+          agents={setupAgents}
+          onTest={
+            activeInstance
+              ? async (name) => {
+                  const out = await api.probeProvider(activeInstance, name);
+                  if (!out) return { ok: false, detail: "This host cannot test providers." };
+                  const ok = out.status === "ok" || out.status === "configured";
+                  const models = Array.isArray(out.models) ? out.models.length : undefined;
+                  return { ok, detail: out.detail || (ok ? "ok" : "unreachable"), models };
+                }
+              : undefined
+          }
           onAdvance={() => void changeStart("advance")}
           onBack={() => void changeStart("back")}
           onSubmit={(page, answers, action) => void changeStart(action, { page, answers })}

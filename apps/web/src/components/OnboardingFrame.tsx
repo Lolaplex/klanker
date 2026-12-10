@@ -6,8 +6,7 @@ import {
   INTEREST_CHOICES,
   QUESTION_LABEL,
   QUESTION_PAGES,
-  SETUP_LABEL,
-  SETUP_PAGES,
+  SETUP_RAIL,
   START_STEPS,
   STEP_LABEL,
   VOCATION_CHOICES,
@@ -17,13 +16,17 @@ import {
   nameReady,
   providerReady,
   questionChipState,
+  railRowState,
   setupChipState,
   toggleChoice,
+  type CheckStatus,
   type HostPlace,
   type QuestionPage,
+  type SetupAgent,
   type SetupAnswers,
   type SetupPage,
   type SetupProvider,
+  type SetupTestResult,
   type StartAnswers,
   type StartRecord,
 } from "../onboarding";
@@ -42,6 +45,10 @@ export interface OnboardingFrameProps {
   busy?: boolean;
   /** Providers this host already knows. The text field still accepts an id. */
   providers?: SetupProvider[];
+  /** ACP agents detected on this host, for the agents review page. */
+  agents?: SetupAgent[];
+  /** "Test connection" probe for a provider id. Absent: no test buttons. */
+  onTest?: (provider: string) => Promise<SetupTestResult>;
   onAdvance?: () => void;
   onBack?: () => void;
   /** Save or skip the open questionnaire page. */
@@ -66,6 +73,8 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
   error,
   busy = false,
   providers = [],
+  agents = [],
+  onTest,
   onAdvance,
   onBack,
   onSubmit,
@@ -80,6 +89,8 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
   const [draft, setDraft] = useState<StartAnswers>(() => record?.answers ?? emptyAnswers());
   const [setupDraft, setSetupDraft] = useState<SetupAnswers>(() => record?.setup ?? emptySetup());
   const [keyText, setKeyText] = useState("");
+  /** Probe outcomes per setup page — feeds the rail dots. */
+  const [checks, setChecks] = useState<Partial<Record<SetupPage, CheckStatus>>>({});
   const leave = useRef(false);
   const advanceRef = useRef(onAdvance);
   const submitRef = useRef(onSubmit);
@@ -93,6 +104,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
   useEffect(() => {
     setSetupDraft(record?.setup ?? emptySetup());
     setKeyText("");
+    setChecks({});
   }, [setupKey, record?.setup_page, record?.user]);
 
   const ambiguous = !!record?.ambiguous;
@@ -152,7 +164,15 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, busy, setupLocked]);
 
-  const title = error ? "Start" : ambiguous ? "Start" : step ? STEP_LABEL[step] : "Start";
+  const title = error
+    ? "Start"
+    : ambiguous
+      ? "Start"
+      : step === "setup"
+        ? "Set up this host"
+        : step
+          ? STEP_LABEL[step]
+          : "Start";
 
   return (
     <Dialog open onClose={() => onClose?.()} title={title} maxWidth="max-w-3xl">
@@ -163,31 +183,50 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
         onClick={step === "intro" ? () => go() : undefined}
       >
         {step === "setup" && (
-          <aside className="flex w-56 shrink-0 flex-col gap-3 border-r border-subtle p-4" data-setup-rail="true" aria-label="Setup">
-            <div className="text-[10px] uppercase tracking-wider text-ink-dim">Setup</div>
-            <ol className="flex flex-col gap-2">
-              {SETUP_PAGES.map((name) => {
-                const state = setupChipState(setupPage, name);
-                const required = name === "model";
-                return (
-                  <li
-                    key={name}
-                    data-setup-step={name}
-                    data-setup-state={state}
-                    data-required={required ? "true" : "false"}
-                    aria-current={state === "current" ? "step" : undefined}
-                    className={`rounded-md border px-2 py-2 ${
-                      state === "current" ? "border-strong bg-elevated text-ink-primary" : "border-subtle text-ink-dim"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span>{SETUP_LABEL[name]}</span>
-                      <span className="text-[10px] uppercase tracking-wider">{required ? "Required" : "Optional"}</span>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
+          <aside className="flex w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-subtle p-4" data-setup-rail="true" aria-label="Setup">
+            {SETUP_RAIL.map((group) => (
+              <div key={group.title} className="flex flex-col gap-1.5" data-setup-group={group.title.toLowerCase()}>
+                <div className="text-[10px] uppercase tracking-wider text-ink-dim">{group.title}</div>
+                <ol className="flex flex-col gap-1">
+                  {group.rows.map((row) => {
+                    const state = row.page ? setupChipState(setupPage, row.page) : "none";
+                    const dot = railRowState(row, setupPage, record?.setup_answered ?? [], checks);
+                    return (
+                      <li
+                        key={row.id}
+                        data-setup-step={row.page ?? row.id}
+                        data-setup-state={state}
+                        data-dot-state={dot}
+                        data-required={row.required ? "true" : "false"}
+                        aria-current={state === "current" ? "step" : undefined}
+                        className={`flex items-center gap-2 rounded-md border px-2 py-2 ${
+                          state === "current"
+                            ? "border-strong bg-elevated text-ink-primary"
+                            : row.page
+                              ? "border-subtle text-ink-secondary"
+                              : "border-transparent text-ink-dim"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`h-2 w-2 shrink-0 rounded-full ${
+                            dot === "pass"
+                              ? "bg-success"
+                              : dot === "fail"
+                                ? "bg-danger"
+                                : dot === "wait"
+                                  ? "bg-ink-dim"
+                                  : "border border-ink-dim"
+                          }`}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                        {row.required && <span className="text-[10px] uppercase tracking-wider text-ink-dim">Required</span>}
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            ))}
           </aside>
         )}
         <section className="flex min-w-0 flex-1 flex-col">
@@ -232,18 +271,29 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
                 page={setupPage}
                 draft={setupDraft}
                 providers={providers}
+                agents={agents}
                 keyText={keyText}
                 keyBlocked={keyBlocked}
                 busy={busy}
                 onDraft={setSetupDraft}
                 onKeyText={setKeyText}
+                onCheck={(name, status) => setChecks((cur) => ({ ...cur, [name]: status }))}
+                onTest={onTest}
                 onEnter={() => go()}
               />
             )}
             {step === "persona" && <p>The Klanker setup opens on this step.</p>}
           </div>
           <footer className="flex items-center justify-between gap-2 border-t border-subtle px-4 py-3">
-            <div>
+            <div className="flex items-center gap-3">
+              {step === "setup" && (
+                <div className="flex items-center gap-3 text-[10px] text-ink-dim" data-check-legend="true">
+                  <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-success" />Passed</span>
+                  <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-danger" />Failed</span>
+                  <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-ink-dim" />Not tested</span>
+                  <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full border border-ink-dim" />Not set up</span>
+                </div>
+              )}
               {step && step !== "intro" && !(step === "questionnaire" && page === "name") && (
                 <button type="button" className={quietBtn} data-back="true" disabled={busy} onClick={() => onBack?.()}>
                   Back
@@ -263,7 +313,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
               )}
               {((step === "questionnaire" && page !== "name") || (step === "setup" && setupPage !== "model")) && (
                 <button type="button" className={quietBtn} data-skip="true" disabled={busy} onClick={() => skip()}>
-                  Skip
+                  {step === "setup" ? "Finish later" : "Skip"}
                 </button>
               )}
               {step && step !== "intro" && (
@@ -285,41 +335,81 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
   );
 };
 
+const PANEL_HEAD: Record<SetupPage, { title: string; blurb: string }> = {
+  model: { title: "LLM", blurb: "Choose how this host uses a language model. Then test the connection." },
+  host: {
+    title: "Host",
+    blurb: "Where should this app run? Local is this computer. Remote is another computer. You can skip this step.",
+  },
+  agents: { title: "Agents", blurb: "Provider credentials and ACP agents on this host. You can test each row." },
+};
+
 function SetupPageView({
   page,
   draft,
   providers,
+  agents,
   keyText,
   keyBlocked,
   busy,
   onDraft,
   onKeyText,
+  onCheck,
+  onTest,
   onEnter,
 }: {
   page: SetupPage;
   draft: SetupAnswers;
   providers: SetupProvider[];
+  agents: SetupAgent[];
   keyText: string;
   keyBlocked: boolean;
   busy: boolean;
   onDraft: (next: SetupAnswers) => void;
   onKeyText: (value: string) => void;
+  onCheck: (page: SetupPage, status: CheckStatus) => void;
+  onTest?: (provider: string) => Promise<SetupTestResult>;
   onEnter: () => void;
 }) {
+  const [test, setTest] = useState<{ state: "idle" | "running"; } | { state: "pass" | "fail"; detail: string; models?: number }>({ state: "idle" });
+  const [rowTests, setRowTests] = useState<Record<string, SetupTestResult | "running">>({});
+  useEffect(() => {
+    setTest({ state: "idle" });
+    setRowTests({});
+  }, [page]);
   const enter = (event: React.KeyboardEvent) => {
     if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
     onEnter();
   };
   const remote = draft.host_place === "remote";
+  const endpoint = providers.find((item) => item.id === draft.provider.trim())?.url?.trim() ?? "";
+  const runTest = async (provider: string, row?: string) => {
+    if (!onTest) return;
+    const key = row ?? "__panel__";
+    setRowTests((cur) => ({ ...cur, [key]: "running" }));
+    if (!row) setTest({ state: "running" });
+    try {
+      const out = await onTest(provider);
+      setRowTests((cur) => ({ ...cur, [key]: out }));
+      if (!row) setTest({ state: out.ok ? "pass" : "fail", detail: out.detail, models: out.models });
+      onCheck(page, out.ok ? "pass" : "fail");
+    } catch (e) {
+      const out = { ok: false, detail: e instanceof Error ? e.message : String(e) };
+      setRowTests((cur) => ({ ...cur, [key]: out }));
+      if (!row) setTest({ state: "fail", detail: out.detail });
+      onCheck(page, "fail");
+    }
+  };
+  const panelTest = rowTests["__panel__"];
   return (
     <div className="flex w-full max-w-md flex-col gap-4 text-left" data-setup-page={page}>
+      <div>
+        <p className="text-ink-primary">{PANEL_HEAD[page].title}</p>
+        <p className="mt-1 text-[10px] text-ink-dim">{PANEL_HEAD[page].blurb}</p>
+      </div>
       {page === "model" && (
         <>
-          <div>
-            <p className="text-ink-primary">Choose a provider.</p>
-            <p className="mt-1 text-[10px] text-ink-dim">The provider is required. You can leave the model name and the key empty.</p>
-          </div>
           {providers.length > 0 && (
             <div className="flex flex-wrap gap-1" role="group" aria-label="Providers">
               {providers.map((item) => {
@@ -358,6 +448,9 @@ function SetupPageView({
               onChange={(event) => onDraft({ ...draft, provider: event.target.value })}
               onKeyDown={enter}
             />
+            <span className="normal-case tracking-normal text-ink-dim" data-endpoint="true">
+              {endpoint ? `Endpoint ${endpoint}` : "The provider is required."}
+            </span>
           </label>
           <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-model">
             Model name
@@ -391,24 +484,119 @@ function SetupPageView({
             <span className="normal-case tracking-normal text-ink-dim">You can add a key later.</span>
           </label>
           {keyBlocked && <p data-key-note="true">Clear the key. This provider has no key name.</p>}
+          {onTest && (
+            <button
+              type="button"
+              data-test-connection="true"
+              className={quietBtn}
+              disabled={busy || !providerReady(draft.provider) || test.state === "running" || panelTest === "running"}
+              onClick={() => void runTest(draft.provider.trim())}
+            >
+              {test.state === "running" || panelTest === "running" ? "Testing…" : "Test connection"}
+            </button>
+          )}
+          {(test.state === "pass" || test.state === "fail") && (
+            <p
+              data-test-result={test.state}
+              className={`rounded-md border px-2.5 py-2 text-[11px] ${
+                test.state === "pass" ? "border-success/60 text-success" : "border-danger/60 text-danger"
+              }`}
+            >
+              {test.state === "pass"
+                ? `The connection is good.${typeof test.models === "number" && test.models > 0 ? ` The host found ${test.models} models.` : ""}`
+                : `The test failed. ${test.detail}`}
+            </p>
+          )}
         </>
       )}
       {page === "host" && (
+        <div className="flex items-center gap-3" data-host-switch="true">
+          <span className={remote ? "text-ink-dim" : "text-ink-primary"}>Local</span>
+          <Switch
+            checked={remote}
+            disabled={busy}
+            ariaLabel="Remote host"
+            onCheckedChange={(on) => onDraft({ ...draft, host_place: on ? "remote" : "local" })}
+          />
+          <span className={remote ? "text-ink-primary" : "text-ink-dim"}>Remote</span>
+        </div>
+      )}
+      {page === "agents" && (
         <>
           <div>
-            <p className="text-ink-primary">Where should this app run?</p>
-            <p className="mt-1 text-[10px] text-ink-dim">Local is this computer. Remote is another computer. You can skip this step.</p>
+            <div className="text-[10px] uppercase tracking-wider text-ink-dim">Provider credentials</div>
+            <ol className="mt-1 flex flex-col gap-1" data-agent-credentials="true">
+              {providers.map((item) => {
+                const row = rowTests[item.id];
+                const running = row === "running";
+                const out = row && row !== "running" ? row : null;
+                const keyed = item.key_configured === true;
+                const needsKey = item.key_required !== false && !!item.key_env;
+                const status = out
+                  ? out.ok
+                    ? `Pass · ${out.detail || "ok"}`
+                    : `Fail · ${out.detail || "unreachable"}`
+                  : keyed
+                    ? "Key saved · Not tested"
+                    : needsKey
+                      ? "No key · Not set up"
+                      : "No key needed · Not tested";
+                return (
+                  <li
+                    key={item.id}
+                    data-agent-provider={item.id}
+                    className="flex items-center gap-2 rounded-md border border-subtle px-2.5 py-2"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        out ? (out.ok ? "bg-success" : "bg-danger") : keyed || !needsKey ? "bg-ink-dim" : "border border-ink-dim"
+                      }`}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    <span className="shrink-0 text-[10px] text-ink-dim" data-agent-provider-status="true">{status}</span>
+                    {onTest && (
+                      <button
+                        type="button"
+                        className={quietBtn}
+                        data-agent-test={item.id}
+                        disabled={busy || running}
+                        onClick={() => void runTest(item.id, item.id)}
+                      >
+                        {running ? "Testing…" : "Test"}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+              {providers.length === 0 && <li className="text-[10px] text-ink-dim">No provider is set.</li>}
+            </ol>
           </div>
-          <div className="flex items-center gap-3" data-host-switch="true">
-            <span className={remote ? "text-ink-dim" : "text-ink-primary"}>Local</span>
-            <Switch
-              checked={remote}
-              disabled={busy}
-              ariaLabel="Remote host"
-              onCheckedChange={(on) => onDraft({ ...draft, host_place: on ? "remote" : "local" })}
-            />
-            <span className={remote ? "text-ink-primary" : "text-ink-dim"}>Remote</span>
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-ink-dim">ACP agents</div>
+            <ol className="mt-1 flex flex-col gap-1" data-acp-agents="true">
+              {agents.map((agent) => (
+                <li
+                  key={agent.id}
+                  data-acp-agent={agent.id}
+                  className="flex items-center gap-2 rounded-md border border-subtle px-2.5 py-2"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      agent.installed ? (agent.authenticated === true ? "bg-success" : "bg-ink-dim") : "border border-ink-dim"
+                    }`}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{agent.label}</span>
+                  <span className="shrink-0 text-[10px] text-ink-dim">
+                    {agent.installed ? (agent.authenticated === true ? "Signed in" : "Installed") : "Not installed"}
+                  </span>
+                </li>
+              ))}
+              {agents.length === 0 && <li className="text-[10px] text-ink-dim">No ACP agent is set.</li>}
+            </ol>
           </div>
+          <p className="text-[10px] text-ink-dim">You can add keys and agents later in Settings.</p>
         </>
       )}
     </div>

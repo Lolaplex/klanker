@@ -9,6 +9,7 @@ import { OnboardingFrame } from "./components/OnboardingFrame.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import {
   SHELL_SETUP_CHECKS,
+  SETUP_RAIL,
   START_STEPS,
   activationPlan,
   chipState,
@@ -20,6 +21,7 @@ import {
   parseStartRecord,
   providerReady,
   questionChipState,
+  railRowState,
   restartRecord,
   resumeStep,
   setupChipState,
@@ -43,7 +45,7 @@ function record(step: StartRecord["step"], extra: Partial<StartRecord> = {}): St
     answered: [],
     answers: emptyAnswers(),
     setup_page: "model",
-    setup_pages: ["model", "host"],
+    setup_pages: ["model", "host", "agents"],
     setup_answered: [],
     setup: emptySetup(),
     ambiguous: false,
@@ -191,6 +193,25 @@ describe("setup rail", () => {
     assert.equal(chipState("setup", "persona"), "later");
     assert.equal(setupChipState("host", "model"), "done");
     assert.equal(setupChipState("model", "host"), "later");
+    assert.equal(setupChipState("host", "agents"), "later");
+  });
+
+  it("groups the rail into services, agents, and channels with dot states", () => {
+    const titles = SETUP_RAIL.map((group) => group.title);
+    assert.deepEqual(titles, ["Services", "Agents", "Channels"]);
+    const llm = SETUP_RAIL[0].rows[0];
+    assert.equal(llm.page, "model");
+    assert.equal(llm.required, true);
+    const stt = SETUP_RAIL[0].rows.find((row) => row.id === "stt")!;
+    assert.equal(stt.page, undefined);
+    // A placeholder row is always "not set up"; a real untouched row too.
+    assert.equal(railRowState(stt, "model", [], {}), "unset");
+    assert.equal(railRowState(llm, "agents", ["model"], {}), "wait");
+    assert.equal(railRowState(llm, "agents", ["model"], { model: "pass" }), "pass");
+    assert.equal(railRowState(llm, "agents", ["model"], { model: "fail" }), "fail");
+    const agents = SETUP_RAIL[1].rows[0];
+    assert.equal(agents.page, "agents");
+    assert.equal(railRowState(agents, "model", [], {}), "unset");
   });
 
   it("keeps a provider key off the saved record", () => {
@@ -258,7 +279,7 @@ describe("start frame", () => {
       })
     );
     try {
-      assert.ok(view.html().includes("Choose a provider."));
+      assert.ok(view.html().includes("Choose how this host uses a language model."));
       assert.ok(!view.html().includes("What is your name?"));
       assert.equal(document.querySelector("[data-setup-step='model']")?.getAttribute("data-setup-state"), "current");
       assert.equal(document.querySelector("[data-setup-step='model']")?.getAttribute("data-required"), "true");
@@ -433,6 +454,86 @@ describe("start frame", () => {
       });
       await act(async () => (document.querySelector("[data-skip]") as HTMLButtonElement).click());
       assert.deepEqual(saved, { action: "skip", place: "" });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("tests the model connection and feeds the rail dot", async () => {
+    let probed = "";
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: record("setup"),
+        providers: [{ id: "echo", label: "Echo", key_env: "ECHO_API_KEY", url: "https://echo.example/v1" }],
+        onTest: async (name) => {
+          probed = name;
+          return { ok: true, detail: "3 model(s) discovered", models: 3 };
+        },
+      })
+    );
+    try {
+      // The endpoint of the selected provider is shown, and the rail has
+      // the grouped services/agents/channels sections from the mockups.
+      assert.ok(view.html().includes("Set up this host"));
+      assert.ok(document.querySelector('[data-setup-group="services"]'));
+      assert.ok(document.querySelector('[data-setup-group="agents"]'));
+      assert.ok(document.querySelector('[data-setup-group="channels"]'));
+      assert.equal(document.querySelector("[data-setup-step='stt']")?.getAttribute("data-dot-state"), "unset");
+      assert.equal(document.querySelector("[data-setup-step='model']")?.getAttribute("data-dot-state"), "wait");
+      await act(async () => (document.querySelector("[data-provider='echo']") as HTMLButtonElement).click());
+      assert.ok(view.html().includes("Endpoint https://echo.example/v1"));
+      const test = document.querySelector("[data-test-connection]") as HTMLButtonElement;
+      await act(async () => test.click());
+      assert.equal(probed, "echo");
+      assert.ok(view.html().includes("The connection is good. The host found 3 models."));
+      assert.equal(document.querySelector("[data-setup-step='model']")?.getAttribute("data-dot-state"), "pass");
+      assert.ok(document.querySelector("[data-check-legend]"), "footer legend missing");
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("shows provider credentials and ACP agents on the agents page", async () => {
+    let probed = "";
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: record("setup", {
+          setup_page: "agents",
+          setup_answered: ["model", "host"],
+          setup: { provider: "echo", provider_model: "", host_place: "local" },
+        }),
+        providers: [
+          { id: "echo", label: "Echo", key_env: "ECHO_API_KEY", key_configured: true, key_required: true },
+          { id: "ollama", label: "Ollama", key_required: false },
+        ],
+        agents: [
+          { id: "devin", label: "Devin CLI", installed: true, authenticated: true },
+          { id: "codex", label: "Codex CLI", installed: false },
+        ],
+        onTest: async (name) => {
+          probed = name;
+          return { ok: false, detail: "ECHO_API_KEY rejected by the endpoint (HTTP 401)" };
+        },
+      })
+    );
+    try {
+      assert.ok(view.html().includes("Provider credentials"));
+      const echo = document.querySelector("[data-agent-provider='echo']");
+      assert.ok(echo?.textContent?.includes("Key saved · Not tested"));
+      const ollama = document.querySelector("[data-agent-provider='ollama']");
+      assert.ok(ollama?.textContent?.includes("No key needed · Not tested"));
+      assert.ok(document.querySelector("[data-acp-agent='devin']")?.textContent?.includes("Signed in"));
+      assert.ok(document.querySelector("[data-acp-agent='codex']")?.textContent?.includes("Not installed"));
+      // The rail shows the earlier pages as touched and agents as current.
+      assert.equal(document.querySelector("[data-setup-step='model']")?.getAttribute("data-dot-state"), "wait");
+      assert.equal(document.querySelector("[data-setup-step='agents']")?.getAttribute("data-dot-state"), "wait");
+      const test = document.querySelector("[data-agent-test='echo']") as HTMLButtonElement;
+      await act(async () => test.click());
+      assert.equal(probed, "echo");
+      assert.ok(document.querySelector("[data-agent-provider='echo']")?.textContent?.includes("Fail · ECHO_API_KEY rejected"));
+      // Finish later skips this optional page.
+      const skip = document.querySelector("[data-skip]") as HTMLButtonElement;
+      assert.equal(skip.textContent, "Finish later");
     } finally {
       view.unmount();
     }

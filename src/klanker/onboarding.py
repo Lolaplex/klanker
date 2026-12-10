@@ -20,7 +20,8 @@ Steps, in order: intro, questionnaire, setup, persona.
 ``advance`` still moves one whole step. The questionnaire pages and the
 setup pages use ``answer`` and ``skip``.
 Questionnaire pages, in order: name, vocation, interests, goal.
-Setup pages, in order: model, host. Decision: Fabian, chat, 2026-12-08.
+Setup pages, in order: model, host, agents. Decisions: Fabian, chat,
+2026-12-08 (model, host); board klanker#195 mockups, 2026-12-10 (agents).
 
 The name page is required. Submitting it mints a did:key with the
 existing key tool and stores the name and the did on this same record.
@@ -29,7 +30,10 @@ stays in the host key directory. Only the public did is stored here.
 
 The model page is required. It stores the provider id and an optional
 model name. A provider key is never stored on this record. The host
-page stores ``local`` or ``remote``, and it can be skipped.
+page stores ``local`` or ``remote``, and it can be skipped. The agents
+page is a review surface — provider credentials and ACP agents are
+shown there so the user can test them; it stores nothing and can be
+skipped.
 
 TODO: a temporary visitor has no durable user id. Do not mint a key for
 a visitor, and do not write a visitor record. That path is later work.
@@ -49,7 +53,7 @@ ONBOARDING_ATTR = "user:onboarding"
 USER_ID_ATTR = "user:id"
 STEPS = ("intro", "questionnaire", "setup", "persona")
 QUESTION_PAGES = ("name", "vocation", "interests", "goal")
-SETUP_PAGES = ("model", "host")
+SETUP_PAGES = ("model", "host", "agents")
 HOST_PLACES = ("local", "remote")
 VOCATION_CHOICES = ("build", "research", "write", "operate", "learn", "design")
 INTEREST_CHOICES = ("code", "writing", "research", "operations", "design", "data")
@@ -256,6 +260,8 @@ def submit_setup(
             raise OnboardingError("Choose a provider.")
         stored["provider"] = _provider(answers.get("provider"))
         stored["provider_model"] = _model_name(answers.get("provider_model"))
+    elif page == "agents":
+        pass  # Review surface — nothing is stored for this page.
     elif skip:
         stored["host_place"] = ""
     else:
