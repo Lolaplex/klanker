@@ -36,9 +36,13 @@ unless that step is still the intro. Settings can restart the flow
 from the first step.
 
 The frame is one centred card on a dark scrim. Back is hidden on the
-first step. The setup page carries the side rail: one status per row,
-Finish later on optional rows, and Continue stays off until every
-required row passes.
+first step. The setup page carries a step rail (Fabian, chat,
+2026-12-08). The model row is required: the user chooses a provider.
+The model name and the key can stay empty. The key is not stored on
+the user record. The host row is optional. A switch chooses Local or
+Remote, and Skip leaves that choice empty. Continue stays off until
+the provider has text. A later launch resumes the last unanswered
+setup page. The choices sit on the same user record.
 
 The questionnaire is four pages in that same card (Fabian, chat,
 2026-11-30). Each page is one question, with short chips for Name,

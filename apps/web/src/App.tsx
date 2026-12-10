@@ -88,7 +88,16 @@ import { ActivityProvider, type ActivityEnv } from "./activity/context";
 import { activityKey, sharedMachine } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
 import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
-import { parseStartRecord, type QuestionPage, type StartAnswers, type StartRecord } from "./onboarding";
+import {
+  parseStartRecord,
+  setupSavePlan,
+  type QuestionPage,
+  type SetupAnswers,
+  type SetupPage,
+  type SetupProvider,
+  type StartAnswers,
+  type StartRecord,
+} from "./onboarding";
 import { currentFace, DRAFT_PERSONA_ID, rememberFace, rollLook, subscribeLooks } from "./activity/appearance";
 import { personaFaceToSvg, rasterizeFaceToRgba, updateDocumentFavicon } from "./activity/favicon";
 import { isDesktopRuntime, setTrayIcon } from "./services/desktopApi";
@@ -193,6 +202,7 @@ export function App() {
   const [startError, setStartError] = useState<string | null>(null);
   const [startErrorClosed, setStartErrorClosed] = useState(false);
   const [startBusy, setStartBusy] = useState(false);
+  const [setupProviders, setSetupProviders] = useState<SetupProvider[]>([]);
   const [startManualOpen, setStartManualOpen] = useState(false);
   const [startDismissed, setStartDismissed] = useState(() => {
     try {
@@ -468,12 +478,23 @@ export function App() {
 
   const changeStart = useCallback(async (
     action: "advance" | "back" | "restart" | "answer" | "skip",
-    detail?: { page: QuestionPage; answers: StartAnswers },
+    detail?: {
+      page: QuestionPage | SetupPage;
+      answers: StartAnswers | SetupAnswers;
+      modelPick?: { provider: string; model: string } | null;
+      secret?: { keyEnv: string; key: string } | null;
+    },
   ) => {
     const gen = ++startGen.current;
     setStartBusy(true);
     setStartError(null);
     try {
+      if (detail?.secret && activeInstance) {
+        await api.setProviderSecret(activeInstance, detail.secret.keyEnv, detail.secret.key);
+      }
+      if (detail?.modelPick && activeInstance && selWs) {
+        await api.setModelPick(activeInstance, selWs, detail.modelPick.provider, detail.modelPick.model);
+      }
       const row = parseStartRecord(await api.updateOnboarding(action, selWs, startRecord?.user || "", detail));
       if (gen !== startGen.current) return;
       setStartRecord(row);
@@ -486,7 +507,7 @@ export function App() {
     } finally {
       if (gen === startGen.current) setStartBusy(false);
     }
-  }, [selWs, startRecord?.user]);
+  }, [activeInstance, selWs, startRecord?.user]);
 
   const dismissStart = useCallback(() => {
     try {
@@ -2055,6 +2076,26 @@ export function App() {
   const isFreshEmptyHost = tree.workspacesLoaded && tree.workspaces.length <= 1 && (!onboardingWs || (onboardingSessionsSettled && totalServerSessions === 0)) && !hasNonDefaultNamedPersona;
   const startAutoOpen = !startDismissed && !!startRecord && !startRecord.done && isFreshEmptyHost;
   const startOpen = startManualOpen || startAutoOpen;
+
+  useEffect(() => {
+    if (!startOpen || startRecord?.step !== "setup" || !activeInstance) return;
+    let stop = false;
+    void api.listProviders(activeInstance).then((result) => {
+      if (stop) return;
+      setSetupProviders(
+        result.rows.map((row) => ({
+          id: row.name,
+          label: (row.label || row.name).trim() || row.name,
+          key_env: row.key_env || "",
+        })),
+      );
+    }).catch(() => {
+      if (!stop) setSetupProviders([]);
+    });
+    return () => {
+      stop = true;
+    };
+  }, [startOpen, startRecord?.step, activeInstance]);
   const onboardingPersonaIds = (onboardingPersonas || []).map((p) => p.id).join(",");
 
   useEffect(() => {
@@ -2229,9 +2270,19 @@ export function App() {
           record={startRecord}
           error={startManualOpen && startError && !startErrorClosed ? startError : null}
           busy={startBusy}
+          providers={setupProviders}
           onAdvance={() => void changeStart("advance")}
           onBack={() => void changeStart("back")}
           onSubmit={(page, answers, action) => void changeStart(action, { page, answers })}
+          onSetup={(page, setup, action, secret) => {
+            const plan = setupSavePlan(page, action, setup, secret);
+            void changeStart(action, {
+              page: plan.page,
+              answers: plan.answers,
+              modelPick: plan.modelPick,
+              secret: plan.secret,
+            });
+          }}
           onRetry={() => void loadStart()}
           onClose={dismissStart}
         />

@@ -13,17 +13,23 @@ source of user ids.
 
 Decision: Fabian, chat, 2026-11-30. The flow runs once per user. A later
 launch resumes the last step. Inside the questionnaire, a later launch
-resumes the last unanswered page. Settings can restart it.
+resumes the last unanswered page. Inside setup, a later launch resumes
+the last unanswered setup page. Settings can restart it.
 
 Steps, in order: intro, questionnaire, setup, persona.
-``advance`` still moves one whole step. The questionnaire pages use
-``answer`` and ``skip``.
+``advance`` still moves one whole step. The questionnaire pages and the
+setup pages use ``answer`` and ``skip``.
 Questionnaire pages, in order: name, vocation, interests, goal.
+Setup pages, in order: model, host. Decision: Fabian, chat, 2026-12-08.
 
 The name page is required. Submitting it mints a did:key with the
 existing key tool and stores the name and the did on this same record.
-The other three pages can be skipped. The private key stays in the host
-key directory. Only the public did is stored here.
+The other three questionnaire pages can be skipped. The private key
+stays in the host key directory. Only the public did is stored here.
+
+The model page is required. It stores the provider id and an optional
+model name. A provider key is never stored on this record. The host
+page stores ``local`` or ``remote``, and it can be skipped.
 
 TODO: a temporary visitor has no durable user id. Do not mint a key for
 a visitor, and do not write a visitor record. That path is later work.
@@ -43,13 +49,18 @@ ONBOARDING_ATTR = "user:onboarding"
 USER_ID_ATTR = "user:id"
 STEPS = ("intro", "questionnaire", "setup", "persona")
 QUESTION_PAGES = ("name", "vocation", "interests", "goal")
+SETUP_PAGES = ("model", "host")
+HOST_PLACES = ("local", "remote")
 VOCATION_CHOICES = ("build", "research", "write", "operate", "learn", "design")
 INTEREST_CHOICES = ("code", "writing", "research", "operations", "design", "data")
 NAME_LIMIT = 80
 NOTE_LIMIT = 240
 GOAL_LIMIT = 500
+PROVIDER_LIMIT = 80
+MODEL_LIMIT = 120
 _USER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
 _KEY_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
+_PROVIDER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 _DID_KEY = re.compile(r"^did:key:z[1-9A-HJ-NP-Za-km-z]+$")
 _ACTIONS = ("advance", "back", "restart", "answer", "skip")
 
@@ -71,6 +82,15 @@ def empty_answers() -> dict[str, Any]:
     }
 
 
+def empty_setup() -> dict[str, Any]:
+    """Setup choices before the user has submitted a setup page."""
+    return {
+        "provider": "",
+        "provider_model": "",
+        "host_place": "",
+    }
+
+
 def fresh_record(user_id: str) -> dict[str, Any]:
     """A user who has not started."""
     return {
@@ -81,6 +101,9 @@ def fresh_record(user_id: str) -> dict[str, Any]:
         "page": "name",
         "answered": [],
         "answers": empty_answers(),
+        "setup_page": "model",
+        "setup_answered": [],
+        "setup": empty_setup(),
     }
 
 
@@ -125,6 +148,10 @@ def back_record(record: dict[str, Any]) -> dict[str, Any]:
         if index == 0:
             return current
         return {**current, "page": QUESTION_PAGES[index - 1], "done": False}
+    if current["step"] == "setup":
+        index = SETUP_PAGES.index(current["setup_page"])
+        if index > 0:
+            return {**current, "setup_page": SETUP_PAGES[index - 1], "done": False}
     index = STEPS.index(current["step"])
     if index == 0:
         return current
@@ -151,10 +178,12 @@ def apply_action(
         return back_record(record)
     if action == "restart":
         return restart_record(record)
-    if action == "answer":
-        return submit_page(record, page, answers or {}, skip=False, host=host)
-    if action == "skip":
-        return submit_page(record, page, {}, skip=True, host=host)
+    if action in ("answer", "skip"):
+        current = _plain(record)
+        posted = {} if action == "skip" else (answers or {})
+        if current["step"] == "setup":
+            return submit_setup(record, page, posted, skip=action == "skip")
+        return submit_page(record, page, posted, skip=action == "skip", host=host)
     raise OnboardingError("The action is not valid.")
 
 
@@ -205,6 +234,42 @@ def submit_page(
     return {**nxt, "step": "setup", "page": page}
 
 
+def submit_setup(
+    record: dict[str, Any],
+    page: str,
+    answers: dict[str, Any],
+    *,
+    skip: bool,
+) -> dict[str, Any]:
+    """Store one setup page. The provider is required. The host place is not.
+
+    A client may post a key beside the choice. This record does not keep it.
+    """
+    current = _plain(record)
+    if current["done"] or current["step"] != "setup":
+        raise OnboardingError("The page is not open.")
+    if page not in SETUP_PAGES or page != current["setup_page"]:
+        raise OnboardingError("The page is not open.")
+    stored = dict(current["setup"])
+    if page == "model":
+        if skip:
+            raise OnboardingError("Choose a provider.")
+        stored["provider"] = _provider(answers.get("provider"))
+        stored["provider_model"] = _model_name(answers.get("provider_model"))
+    elif skip:
+        stored["host_place"] = ""
+    else:
+        stored["host_place"] = _host_place(answers.get("host_place"))
+    answered = list(current["setup_answered"])
+    if page not in answered:
+        answered.append(page)
+    nxt = {**current, "setup": stored, "setup_answered": answered, "done": False}
+    index = SETUP_PAGES.index(page)
+    if index + 1 < len(SETUP_PAGES):
+        return {**nxt, "setup_page": SETUP_PAGES[index + 1]}
+    return {**nxt, "step": "persona", "setup_page": page}
+
+
 def key_slug(user_id: str) -> str:
     """Key-tool slug for this user. The display name is not the slug."""
     slug = _check_user(user_id).lower()
@@ -241,6 +306,7 @@ def mint_user_did(host, user_id: str) -> str:
 
 def public_view(record: dict[str, Any], *, ambiguous: bool = False) -> dict[str, Any]:
     blank = empty_answers()
+    blank_setup = empty_setup()
     if ambiguous:
         return {
             "ok": True,
@@ -252,6 +318,10 @@ def public_view(record: dict[str, Any], *, ambiguous: bool = False) -> dict[str,
             "pages": list(QUESTION_PAGES),
             "answered": [],
             "answers": blank,
+            "setup_page": "model",
+            "setup_pages": list(SETUP_PAGES),
+            "setup_answered": [],
+            "setup": blank_setup,
             "ambiguous": True,
         }
     plain = _plain(record)
@@ -265,6 +335,10 @@ def public_view(record: dict[str, Any], *, ambiguous: bool = False) -> dict[str,
         "pages": list(QUESTION_PAGES),
         "answered": list(plain["answered"]),
         "answers": dict(plain["answers"]),
+        "setup_page": plain["setup_page"],
+        "setup_pages": list(SETUP_PAGES),
+        "setup_answered": list(plain["setup_answered"]),
+        "setup": dict(plain["setup"]),
         "ambiguous": False,
     }
 
@@ -348,6 +422,9 @@ def _plain(record: dict[str, Any]) -> dict[str, Any]:
     page = record.get("page", "name")
     if page not in QUESTION_PAGES:
         raise OnboardingError("The start record is not valid.")
+    setup_page = record.get("setup_page", "model")
+    if setup_page not in SETUP_PAGES:
+        raise OnboardingError("The start record is not valid.")
     return {
         "v": 1,
         "done": done,
@@ -356,6 +433,9 @@ def _plain(record: dict[str, Any]) -> dict[str, Any]:
         "page": page,
         "answered": _answered(record.get("answered", [])),
         "answers": _answers(record.get("answers")),
+        "setup_page": setup_page,
+        "setup_answered": _setup_answered(record.get("setup_answered", [])),
+        "setup": _setup(record.get("setup")),
     }
 
 
@@ -410,6 +490,61 @@ def _bounded(raw: Any, limit: int) -> str:
     if any(ord(ch) < 32 and ch not in "\n\t" for ch in text):
         raise OnboardingError("The answer is not valid.")
     return text
+
+
+def _provider(raw: Any) -> str:
+    if not isinstance(raw, str):
+        raise OnboardingError("Choose a provider.")
+    text = raw.strip()
+    if not text or len(text) > PROVIDER_LIMIT or not _PROVIDER_ID.match(text):
+        raise OnboardingError("Choose a provider.")
+    return text
+
+
+def _model_name(raw: Any) -> str:
+    if raw in (None, ""):
+        return ""
+    if not isinstance(raw, str):
+        raise OnboardingError("The model name is not valid.")
+    text = raw.strip()
+    if len(text) > MODEL_LIMIT or any(ord(ch) < 32 for ch in text):
+        raise OnboardingError("The model name is not valid.")
+    return text
+
+
+def _host_place(raw: Any) -> str:
+    if not isinstance(raw, str) or raw not in HOST_PLACES:
+        raise OnboardingError("Choose local or remote.")
+    return raw
+
+
+def _setup_answered(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise OnboardingError("The start record is not valid.")
+    out: list[str] = []
+    for item in raw:
+        if item not in SETUP_PAGES or item in out:
+            raise OnboardingError("The start record is not valid.")
+        out.append(item)
+    return out
+
+
+def _setup(raw: Any) -> dict[str, Any]:
+    base = empty_setup()
+    if raw is None:
+        return base
+    if not isinstance(raw, dict):
+        raise OnboardingError("The start record is not valid.")
+    provider = raw.get("provider", "")
+    if provider not in ("", None):
+        base["provider"] = _provider(provider)
+    base["provider_model"] = _model_name(raw.get("provider_model", ""))
+    place = raw.get("host_place", "")
+    if place not in ("", None):
+        base["host_place"] = _host_place(place)
+    return base
 
 
 def _choices(raw: Any, allowed: tuple[str, ...]) -> list[str]:
