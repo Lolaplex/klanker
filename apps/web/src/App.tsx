@@ -2605,6 +2605,17 @@ export function App() {
                         workspace={selectedWsRow?.label || selWs}
                         persona={personaLabel || selPersona}
                         personaRole={selectedPersonaRow?.role || ""}
+                        contextFolder={(() => {
+                          const raw = selectedWsRow?.workdir || selectedWsRow?.folders?.[0] || selectedWsRow?.repos?.[0]?.slug || selectedWsRow?.repos?.[0]?.url || "";
+                          return raw ? raw.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || raw : "";
+                        })()}
+                        recentChats={(() => {
+                          if (!selWs || !selPersona) return [];
+                          return (tree.sessionRowsOf(selWs, selPersona) || [])
+                            .filter((r) => !r.pending && r.chatId !== openChat?.id)
+                            .slice(0, 3)
+                            .map((r) => ({ chatId: r.chatId, label: r.label, lastActive: r.last_active }));
+                        })()}
                         avatar={
                           selWs && selPersona ? (
                             <PersonaActivityAvatar
@@ -2636,6 +2647,10 @@ export function App() {
                         onOpenInbox={() => {
                           if (!selWs) return;
                           setWsModal({ id: selWs, tab: "inbox" });
+                        }}
+                        onSelectRecentChat={(chatId) => {
+                          if (!selWs || !selPersona) return;
+                          selectChat(selWs, selPersona, chatId, true);
                         }}
                       />
                     }

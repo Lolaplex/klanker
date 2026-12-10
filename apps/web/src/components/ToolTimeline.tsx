@@ -168,7 +168,9 @@ function icon(step: TimelineStep) {
 export function ToolTimeline({ steps, usage, defaultOpen = false, scopeLabel = "latest turn" }: { steps: TimelineStep[]; usage?: UsageStats; defaultOpen?: boolean; scopeLabel?: string }) {
   const [open, setOpen] = useState(defaultOpen);
   useEffect(() => setOpen(defaultOpen), [defaultOpen]);
-  const rows = useMemo(() => steps.slice(-80), [steps]);
+  // Render the Tool timeline only when actual tool/file/error activity ran —
+  // never wrap a zero-tool conversational LLM reply in a "Tool timeline" box.
+  const rows = useMemo(() => steps.filter((s) => s.kind !== "llm").slice(-80), [steps]);
   if (!rows.length) return null;
   return (
     <section className="mb-3 rounded-md border border-subtle bg-surface text-[11px]" data-testid="tool-timeline">

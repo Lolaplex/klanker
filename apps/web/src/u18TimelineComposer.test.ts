@@ -59,6 +59,14 @@ describe("U18 ordered tool timeline projection", () => {
     assert.ok(html.includes("exit 2"));
     assert.ok(html.includes("5 tok"));
   });
+
+  it("hides ToolTimeline when only bare llm_call steps exist with zero real tools", async () => {
+    const html = await htmlOf(React.createElement(ToolTimeline, {
+      steps: [{ id: "llm:1", kind: "llm", title: "deepseek-v4.1-flash", status: "ok", durationMs: 350 }],
+      defaultOpen: true,
+    }));
+    assert.equal(html.includes("tool-timeline"), false, "bare LLM turn must not render a Tool timeline box");
+  });
 });
 
 describe("U18 power composer contracts", () => {

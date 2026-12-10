@@ -446,7 +446,7 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
         }}
         className="flex-1 overflow-y-auto overscroll-y-contain p-4 space-y-4 select-text"
       >
-        <div className="mx-auto w-full max-w-3xl space-y-4">
+        <div className={messages.length === 0 ? "mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center space-y-4" : "mx-auto w-full max-w-3xl space-y-4"}>
         {steerEvents.length ? (
           <div className="flex flex-col gap-1" data-testid="steer-events">
             {steerEvents.map((s) => (
