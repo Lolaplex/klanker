@@ -107,7 +107,7 @@ jobs:
         shell: bash
         run: |
           cd klanker
-          python -m pip install --upgrade pip build
+          python -m pip install --upgrade pip build setuptools
           python apps/desktop/scripts/bundle-runtime.py \
             --target "${TARGET_TRIPLE}" \
             --suite-root "$GITHUB_WORKSPACE/suite"
