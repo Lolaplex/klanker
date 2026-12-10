@@ -51,6 +51,7 @@ klanker migrate --to-store          # fold personas/config/memory into <ws>/stor
 - `src/klanker/remote_dispatch.py` — remote turn/query dispatch on `session:host`, run-lock leases, fail-loud offline handling.
 - `src/klanker/mgmt.py` — live hub-link + session host management hooks wired into `agents_relay.http_adapter`.
 - `src/klanker/migrate.py` — `klanker migrate --to-store` (file domains → scrubbed datoms).
+- `src/klanker/usermigrate.py` — automatic user-plane migration on serve boot: moves personal memory/rules/skills/calendar into `<host>/users/<uid>/` and tombstone-scrubs their `mem:*` datoms from workspace stores (`klanker migrate --user-split`).
 - `src/klanker/msgsync.py` — trace events → `msg:*`/`session:*`/`frame:*` store projections (`msg_cursors.json` offsets).
 - `src/klanker/store_domains.py` — shared store attr registry (`ensure_domains`) so hub and spokes accept the same datoms.
 

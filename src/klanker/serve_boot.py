@@ -14,6 +14,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -303,6 +304,29 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                     )
             except Exception as exc:  # never block serve on a best-effort migration
                 log.warning("legacy provider reference migration failed: %s", exc)
+
+            # Automatic user-plane migration MUST finish before the sync
+            # runtimes start: project_memory ticking during the file move
+            # could re-datom moved memory files, and scrub tombstones must
+            # already sit in the op-log before any peer drain runs.
+            try:
+                from .usermigrate import run_auto_user_split
+
+                t0 = time.monotonic()
+                umig = run_auto_user_split(host)
+                delay_ms = (time.monotonic() - t0) * 1000
+                if umig.get("_locked"):
+                    log.info("user-split: skipped (lock held: %s)", umig["_locked"])
+                else:
+                    for ws_id, st in umig.items():
+                        log.info(
+                            "user-split: %s %s (files=%d scrubbed=%d)",
+                            ws_id, st.get("status"), st.get("files_moved", 0),
+                            st.get("entities_scrubbed", 0),
+                        )
+                log.info("user-split migration took %.1f ms", delay_ms)
+            except Exception as exc:  # never block serve on the migration
+                log.warning("user-split migration failed: %s", exc)
 
             if has_harness:
                 from .routine import start_ticker

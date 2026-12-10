@@ -279,6 +279,35 @@ web bundle). `klanker serve` is where the layers join:
   copy is scrubbed — secret-named keys, credential-shaped values and
   embedded credentials are redacted; only env-indirection names survive.
   `--archive` moves sources to `<ws>/archive/pre-store/` unchanged.
+- `usermigrate.py` — automatic user-plane migration, run once per
+  serve boot inside the init thread strictly BEFORE
+  `sync_rt.start()`/`user_rt.start()` (a `project_memory` tick during
+  the file move could re-datom moved memory; sequencing eliminates the
+  race). Per workspace, entry/default first: (1) files leg —
+  `agents_workspace.migrate.execute_user_split` moves USER.md,
+  PROJECTS.md, scan.json, chats-index.md, ingest.json,
+  active_skills.json, LAYOUT.md, the memory subdirs (concepts/,
+  entities/, workflows/, notes/, projects/, staging/, orphans/,
+  rituals/, ingest/) plus `<ws>/rules`, `<ws>/skills` and
+  `calendar.json` into `<host>/users/<uid>/` — conflicts are
+  quarantined under `<host>/conflicts/<stamp>/`, never overwritten,
+  byte-identical dupes are dropped; (2) scrub leg — every live `mem:*`
+  entity whose `mem:file` (or slug-derived fallback path) is one of
+  those entries is physically redacted via
+  `agents_store.scrub.scrub_entity` (tombstoned: peers replay the scrub,
+  late datoms with `ord <= T` die). Before any scrub the entity's full
+  datom history is dumped to `<host>/logs/user-split-scrub-*.json`
+  (host-local) — no data loss is possible. Custom workspace memory
+  outside those paths is never scrubbed. Shared workspaces
+  (`ws.is_shared()`) are never touched. rules/skills/calendar carry no
+  datom representation in the ws store domain registry, so nothing
+  outside `mem:*` is redacted. Guarantees: per-workspace isolation (one
+  failure never blocks others or serve), cross-process lock
+  `<host>/run/user-split.lock` (a live holder means silent skip), state
+  in `<host>/run/user-split-state.json` — a scrub failure after a
+  successful file move records `"scrub": "failed"` and retries next
+  boot; the files leg is naturally idempotent. CLI:
+  `klanker migrate --user-split [--workspace <id>] [--dry-run]`.
 - `store_domains.py` — `ensure_domains` registers the full attr set
   (`MSG_ATTRS + MIGRATE_ATTRS + NOTIF_ATTRS + NOTIF_PREF_ATTRS`) on hub
   AND spokes before any sync or import runs; `ingest` refuses unknown
