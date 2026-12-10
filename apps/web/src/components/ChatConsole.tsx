@@ -446,7 +446,7 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
         }}
         className="flex-1 overflow-y-auto overscroll-y-contain p-4 space-y-4 select-text"
       >
-        <div className={messages.length === 0 ? "mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center space-y-4" : "mx-auto w-full max-w-3xl space-y-4"}>
+        <div className={messages.length === 0 ? "mx-auto flex min-h-full w-full max-w-3xl flex-col space-y-4" : "mx-auto w-full max-w-3xl space-y-4"}>
         {steerEvents.length ? (
           <div className="flex flex-col gap-1" data-testid="steer-events">
             {steerEvents.map((s) => (
@@ -458,9 +458,9 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
           </div>
         ) : null}
         {messages.length === 0 && emptyState ? (
-          emptyState
+          <div className="my-auto w-full">{emptyState}</div>
         ) : messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center p-6 text-ink-dim">
+          <div className="my-auto flex flex-col items-center justify-center text-center p-6 text-ink-dim">
             <div className="w-12 h-12 border border-subtle rounded-full flex items-center justify-center mb-3">
               <Bot className="w-6 h-6 text-ink-muted" />
             </div>
