@@ -1,0 +1,15 @@
+{"step":"meta","expect":{"http-fake":"missing"},"expect_reason":{"http-fake":"the pinned reference HTTP credential derives only operator-ui, plugin-caller attenuation requires the explicit-caller in-process binding, and the reference HTTP binding fails closed for all host-only state access"}}
+{"step":"comment","text":"plugins can write only their own local-ui scope; host-only is forbidden to plugin callers ever; synced-store requires an explicit grant"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"prefs","plugin_id":"plugin.fixture","value":{"open":true},"expected_rev":0},"caller":{"id":"plugin.fixture","class":"plugin-t1","grants":[]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"prefs","rev":1}}}
+{"step":"expect_schema","schema":"state.schema.json#/$defs/write_result","target":"last_result"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"host-only","key":"vault/probe","plugin_id":"plugin.fixture","value":"never","expected_rev":0},"caller":{"id":"plugin.fixture","class":"plugin-t1","grants":[]}}}
+{"step":"expect_error","code":"forbidden"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"host-only","key":"vault/probe-t2","plugin_id":"plugin.fixture","value":"never","expected_rev":0},"caller":{"id":"plugin.fixture","class":"plugin-t2","grants":[]}}}
+{"step":"expect_error","code":"forbidden"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"synced-store","key":"map:item","plugin_id":"plugin.fixture","value":{"x":1},"expected_rev":0},"caller":{"id":"plugin.fixture","class":"plugin-t1","grants":[]}}}
+{"step":"expect_error","code":"forbidden"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"prefs","plugin_id":"plugin.other","value":{"open":false},"expected_rev":0},"caller":{"id":"plugin.fixture","class":"plugin-t1","grants":[]}}}
+{"step":"expect_error","code":"forbidden"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"host-only","key":"vault/probe","value":{"operator":"allowed"},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"vault/probe","rev":1}}}

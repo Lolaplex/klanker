@@ -35,3 +35,12 @@ serde_json = "1"
 dirs = "5.0"
 uuid = { version = "1.10", features = ["v4", "fast-rng"] }
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
+# reqwest is already compiled for tauri-plugin-updater — reusing it for the
+# host-rpc SSE client costs no second HTTP stack. blocking+rustls-tls only:
+# the supervisor owns plain std threads, no tokio dependency is taken.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
+tauri-plugin-deep-link = "2"
+
+[target.'cfg(windows)'.dependencies]
+# Same UIA crate+version dumbo ported from (selection.rs port source).
+uiautomation = "0.4"

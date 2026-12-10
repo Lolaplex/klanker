@@ -1,0 +1,10 @@
+{"step":"meta","expect":{"http-fake":"missing"},"expect_reason":{"http-fake":"reference HTTP auth derives only the operator-ui credential from the Bearer token; plugin caller classes can only be passed on in-process bindings"}}
+{"step":"comment","text":"wave A4 control-plane grant gating: pack verbs carry requires_grant operator:control-plane, so a plugin caller never resolves or invokes them"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"memory.list"},"caller":{"id":"plugin:x","class":"plugin-t1","grants":[]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"forbidden","reason":"<any>"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"voice.status"},"caller":{"id":"plugin:x","class":"plugin-t1","grants":[]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"forbidden","reason":"<any>"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"secret.set","params":{"key":"K","value":"v"}},"caller":{"id":"plugin:x","class":"plugin-t2","grants":[]}}}
+{"step":"expect_error","code":"forbidden"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"memory.list","params":{}},"caller":{"id":"plugin:x","class":"plugin-t1","grants":[]}}}
+{"step":"expect_error","code":"forbidden"}

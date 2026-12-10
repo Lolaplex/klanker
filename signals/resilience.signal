@@ -1,0 +1,6 @@
+name: resilience
+kind: inferred
+shape: categorical
+face: in
+membrane: false
+note: Resilience-class signal — failure-mode handling and recovery semantics; fires when detection, recovery bounds, watchdog/supervisor behavior, or fail-closed degradation changes what the system does under fault.

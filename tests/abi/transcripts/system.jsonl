@@ -1,0 +1,7 @@
+{"step":"comment","text":"system.health and system.describe discovery conformance"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"system.health","scope":{"workspace_id":"ws-test"},"params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"schema":"abi/v1","ok":true,"result":{"status":"ready","host_id":"<any>"},"trace_id":"<any>"}}
+{"step":"expect_schema","schema":"system.schema.json#/$defs/health_result","target":"last_result"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"system.describe","scope":{"workspace_id":"ws-test"},"params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"abi_version":"abi/v1","kernel_verbs":"<any>","verb_packs":"<any>","host_id":"<any>","device_id":"<any>","capabilities_summary":"<any>"}}}
+{"step":"expect_schema","schema":"system.schema.json#/$defs/describe_result","target":"last_result"}

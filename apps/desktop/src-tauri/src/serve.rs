@@ -54,6 +54,13 @@ pub struct ServeStatus {
     /// LOOP_PROVIDER). The web keeps that host default and does not fall
     /// back to Echo.
     pub provider_env: bool,
+    /// The local serve's web bearer — the ONLY credential IPC ever hands
+    /// the webview (abi/v1 §3.4: no generic keyring read). The frontend
+    /// presents this token on every loopback call by design, so Rust
+    /// resolves and returns it here rather than exposing `secret_get`.
+    /// `None` when no real token exists (the minted-UUID fallback cannot
+    /// authenticate and is never a usable web token).
+    pub token: Option<String>,
 }
 
 impl ServeStatus {
@@ -67,7 +74,19 @@ impl ServeStatus {
             klanker_version: state.klanker_version.clone(),
             detail: state.detail.clone(),
             provider_env: provider_env_active(),
+            token: None,
         }
+    }
+
+    /// Resolve the local serve token fresh — applied only on the IPC
+    /// boundary (serve_status/ensure/restart/adopt), never on the
+    /// `snapshot()` path background supervisors poll.
+    pub(crate) fn with_local_token(mut self) -> Self {
+        let (token, vault_tok, keyring_tok) = resolved_token();
+        if vault_tok.is_some() || keyring_tok.is_some() {
+            self.token = Some(token);
+        }
+        self
     }
 }
 
@@ -100,6 +119,17 @@ impl Default for Serve {
 }
 
 pub struct ServeState(pub Mutex<Serve>);
+
+impl ServeState {
+    /// Non-blocking-ish snapshot for background supervisors (host-rpc) —
+    /// the lock is held only to clone the status fields.
+    pub(crate) fn snapshot(&self) -> ServeStatus {
+        match self.0.lock() {
+            Ok(s) => ServeStatus::of(&s),
+            Err(_) => ServeStatus::of(&Serve::default()),
+        }
+    }
+}
 
 // --- filesystem ---------------------------------------------------------
 
@@ -1114,7 +1144,7 @@ fn sync_vault_to_keyring() {
     }
 }
 
-fn resolved_token() -> (String, Option<String>, Option<String>) {
+pub(crate) fn resolved_token() -> (String, Option<String>, Option<String>) {
     let vault_tok = crate::secrets::read_host_vault_secret("RELAY_WEB_TOKEN")
         .or_else(|| crate::secrets::read_host_vault_secret("RELAY_SECRET"));
     let keyring_tok = crate::secrets::get(&crate::secrets::relay_account("local"));
@@ -1748,7 +1778,7 @@ pub async fn serve_status(app: AppHandle) -> Result<ServeStatus, String> {
         } else {
             crate::tray::update_tray_tooltip(&app, &st);
         }
-        Ok(st)
+        Ok(st.with_local_token())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1762,7 +1792,7 @@ pub async fn serve_status(app: AppHandle) -> Result<ServeStatus, String> {
 pub async fn serve_ensure_local(app: AppHandle, hub_mode: Option<bool>) -> Result<ServeStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _cycle = LIFECYCLE.lock().map_err(|e| e.to_string())?;
-        do_ensure(&app, hub_mode.unwrap_or(false), false)
+        do_ensure(&app, hub_mode.unwrap_or(false), false).map(ServeStatus::with_local_token)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1802,7 +1832,7 @@ pub async fn serve_restart(app: AppHandle, hub_mode: Option<bool>) -> Result<Ser
             remove_pid_file(&app, Some(pid));
         }
         let target_hub_mode = resolve_restart_hub_mode(hub_mode, &prev_host);
-        do_ensure(&app, target_hub_mode, true)
+        do_ensure(&app, target_hub_mode, true).map(ServeStatus::with_local_token)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1952,7 +1982,7 @@ pub async fn serve_adopt(app: AppHandle, token: String) -> Result<ServeStatus, S
         };
         crate::startup_trace_mark("serve_health_ready", crate::TRACE_SERVE_READY);
         emit_serve_state(&app, &st);
-        Ok(st)
+        Ok(st.with_local_token())
     })
     .await
     .map_err(|e| e.to_string())?

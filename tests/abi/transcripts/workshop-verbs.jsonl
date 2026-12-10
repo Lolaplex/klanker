@@ -1,0 +1,26 @@
+{"step":"comment","text":"wave A5 workshop pack + secret.mediate: catalog-level resolve/invoke truth on every backend"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.snapshot"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok","provider":{"provider_id":"core.workshop.snapshot","origin":"core","rank":10}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.hosts"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok","provider":{"provider_id":"core.workshop.hosts"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.map.get"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok","provider":{"provider_id":"core.workshop.map.get"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.map.set"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok","provider":{"provider_id":"core.workshop.map.set"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.map.remove"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok","provider":{"provider_id":"core.workshop.map.remove"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"secret.mediate"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok","provider":{"provider_id":"core.secret.mediate"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"secret.mediate.revoke"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok","provider":{"provider_id":"core.secret.mediate.revoke"}}}}
+{"step":"comment","text":"settled invokes through the resolved provider — the real kernel runs the live aggregate and the store.db map write; the reference echoes"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.snapshot","params":{}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"provider_id":"core.workshop.snapshot","output":"<any>"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.hosts","params":{}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"provider_id":"core.workshop.hosts","output":"<any>"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.map.set","params":{"object_id":"node-1","kind":"session","ref":"session:s-1","x":1,"y":2}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"provider_id":"core.workshop.map.set","output":"<any>"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.map.get","params":{}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"provider_id":"core.workshop.map.get","output":"<any>"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.map.remove","params":{"object_id":"node-1"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"provider_id":"core.workshop.map.remove","output":"<any>"}}}

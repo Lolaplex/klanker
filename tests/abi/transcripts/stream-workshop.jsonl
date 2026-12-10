@@ -1,0 +1,5 @@
+{"step":"comment","text":"presence + workshop topics exist on every backend and open with a schema-valid baseline"}
+{"step":"subscribe","as":"sub1","topics":["presence","workshop"],"cursor":null}
+{"step":"expect_event","as":"sub1","event":"baseline","match":{"topic":"presence","seq":0,"generation":1,"cursor":"1:0"},"timeout_ms":3000}
+{"step":"expect_event","as":"sub1","event":"baseline","match":{"topic":"workshop","seq":0,"generation":1,"cursor":"1:0"},"timeout_ms":3000}
+{"step":"close","as":"sub1"}

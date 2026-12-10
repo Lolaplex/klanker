@@ -1,0 +1,13 @@
+{"step":"comment","text":"abi/v1 §9.6: plugins cannot invoke host capabilities without a grant covering them; operator callers are unaffected"}
+{"step":"meta","expect":{"http-fake":"missing"},"expect_reason":{"http-fake":"reference HTTP auth derives only operator-ui; this fixture requires plugin caller classes which only in-process bindings can pass"}}
+{"step":"host_rpc_register","device_id":"dev-desktop-a","capabilities":[{"capability_id":"host.echo","affordances":["sync"]}]}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"host.echo"},"caller":{"id":"plugin.ungranted","class":"plugin-t2","grants":[]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"forbidden","reason":"<any>"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"host.echo","params":{"x":1}},"caller":{"id":"plugin.ungranted","class":"plugin-t2","grants":[]}}}
+{"step":"expect_error","code":"forbidden"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"host.echo"},"caller":{"id":"plugin.granted","class":"plugin-t2","grants":["cap:host.echo"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok","provider":{"device_id":"dev-desktop-a"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"host.echo","params":{"x":1}},"caller":{"id":"plugin.granted","class":"plugin-t2","grants":["cap:host.echo"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"provider_id":"host.dev-desktop-a","output":{"echo":{"x":1}}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"host.echo"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok"}}}

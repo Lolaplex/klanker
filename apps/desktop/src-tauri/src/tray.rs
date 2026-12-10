@@ -27,6 +27,11 @@ pub fn is_quitting() -> bool {
 /// open calls `show_overlay_window` (`Lolaplex/dumbo` `src-tauri/src/overlay.rs`),
 /// and the splash is only `show_splash` during setup.
 pub fn show_main(app: &AppHandle) {
+    // Watchdog gate: a dead/gated webview is never painted as a blank
+    // window the user cannot close (dumbo allow_show semantics).
+    if !crate::watchdog::allow_show(app, MAIN_LABEL) {
+        return;
+    }
     if let Some(window) = app.get_webview_window(MAIN_LABEL) {
         let _ = window.unminimize();
         let _ = window.show();

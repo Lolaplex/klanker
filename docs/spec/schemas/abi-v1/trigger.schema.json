@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/trigger.schema.json",
+  "title": "abi/v1 trigger.emit",
+  "type": "object",
+  "$defs": {
+    "emit_params": {
+      "type": "object",
+      "required": ["trigger", "payload"],
+      "properties": {
+        "trigger": {"type": "string", "minLength": 1, "description": "Declared trigger name; subsumes /v1/webhook/<hook>, /v1/alert, /webhook/alert."},
+        "payload": {"type": "object"},
+        "dedupe_key": {"type": "string", "description": "Caller-supplied dedupe hint; delivery remains at-least-once regardless."}
+      },
+      "additionalProperties": false
+    },
+    "emit_result": {
+      "type": "object",
+      "required": ["accepted", "trigger"],
+      "properties": {
+        "accepted": {"type": "boolean"},
+        "trigger": {"type": "string"},
+        "delivery_id": {"type": "string"}
+      }
+    }
+  },
+  "description": "Declared external event input. Delivery is at-least-once and workspace-local; consumers must tolerate duplicates. The trigger catalog/scheduler is core infrastructure even when trigger payloads originate from plugins."
+}

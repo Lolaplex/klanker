@@ -16,7 +16,7 @@ pub fn relay_account(id: &str) -> String {
     format!("relay.{id}")
 }
 
-/// Accounts accessible from the Tauri webview IPC commands (`secret_get`/`set`/`delete`).
+/// Accounts accessible from the Tauri webview IPC commands (`secret_status`/`set`/`delete`).
 /// Restricts key access strictly to scoped `relay.<id|host>` accounts without path traversal.
 pub fn valid_account(account: &str) -> bool {
     let Some(suffix) = account.strip_prefix("relay.") else {

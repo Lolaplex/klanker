@@ -1,14 +1,19 @@
 pub mod autostart;
+pub mod deep_link;
 pub mod discovery;
+pub mod host_rpc;
 pub mod migrate;
+pub mod overlay;
 pub mod provision;
 pub mod quick_ask;
 pub mod registry;
 pub mod secrets;
+pub mod selection;
 pub mod serve;
 pub mod splash;
 pub mod tray;
 pub mod updater;
+pub mod watchdog;
 
 use serde_json::{Map, Value};
 use std::fs;
@@ -120,12 +125,35 @@ pub(crate) fn desktop_host_id_at(host_dir: &Path) -> Result<String, String> {
     Ok(minted)
 }
 
+/// abi/v1 §3.4: raw keyring reads are NOT webview-accessible. The webview
+/// may only learn presence (`secret_status`) and write (`secret_set` /
+/// `secret_delete`); Rust mediates reads itself for serve/auth flows.
+///
+/// `legacy_account` names a superseded account (the pre-#56 id-keyed
+/// `relay.<id>` slot): when `account` is absent but `legacy_account`
+/// holds a value, the secret is migrated account-to-account inside the
+/// keyring — presence is still the only thing the webview ever learns.
 #[tauri::command]
-fn secret_get(account: String) -> Option<String> {
+fn secret_status(account: String, legacy_account: Option<String>) -> bool {
     if !secrets::valid_account(&account) {
-        return None;
+        return false;
     }
-    secrets::get(&account)
+    if secrets::present(&account) {
+        return true;
+    }
+    if let Some(legacy) = legacy_account
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty() && a != &account)
+        .filter(|a| secrets::valid_account(a))
+    {
+        if let Some(value) = secrets::get(&legacy) {
+            if secrets::set(&account, &value).is_ok() {
+                secrets::delete(&legacy);
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[tauri::command]
@@ -181,9 +209,16 @@ async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
 pub fn run() {
     startup_trace_mark("process_start", TRACE_PROCESS_START);
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // A `klanker://<surface>` activation launches a second process
+            // whose only argv is the URL — forward it into the deep-link
+            // pipeline (emits `deep-link://new-url` for configured schemes),
+            // then raise the main window for plain re-launches too.
+            use tauri_plugin_deep_link::DeepLinkExt;
+            app.deep_link().handle_cli_arguments(argv.iter());
             tray::show_main(app);
         }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -222,6 +257,15 @@ pub fn run() {
             // by seconds.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || serve::init(&handle));
+            // klanker://<surface> deep links: runtime scheme registration +
+            // route onto the React workbench's launch-param contract (live
+            // URLs via single-instance argv forwarding; cold-start via
+            // get_current).
+            deep_link::setup(app.handle());
+            // Reverse-RPC client (abi/v1 §9): enrolls a paired-device
+            // credential Rust-side and serves host.* providers over the
+            // authenticated SSE + POST channel. Polls until serve is ready.
+            host_rpc::start(app.handle());
             // Splash first: it must paint before quick-ask spawns a second
             // WebView2 (whose Win32 message pump can mount main early).
             if let Err(err) = splash::setup_splash(app.handle()) {
@@ -234,6 +278,9 @@ pub fn run() {
             if let Err(err) = quick_ask::setup_quick_ask(app.handle()) {
                 eprintln!("quick-ask setup failed: {err}");
             }
+            // Webview resilience supervisor (dumbo watchdog port): injected
+            // heartbeat, sleep/resume recovery, single-attempt gate.
+            watchdog::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -247,7 +294,7 @@ pub fn run() {
             provision::klanker_upgrade,
             updater::check_for_updates,
             updater::install_update,
-            secret_get,
+            secret_status,
             secret_set,
             secret_delete,
             autostart::autostart_is_enabled,
@@ -261,13 +308,36 @@ pub fn run() {
             quick_ask::set_quick_ask_config,
             quick_ask::hide_quick_ask,
             quick_ask::open_main_session,
+            overlay::set_overlay_height,
+            overlay::begin_overlay_drag,
+            overlay::end_overlay_drag,
             splash::close_splash,
             tray::set_tray_icon,
+            watchdog::webview_pulse,
+            watchdog::watchdog_status,
+            watchdog::watchdog_recover,
             pick_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running klanker desktop application");
 }
+
+// `cargo test --lib` binaries carry no application manifest: tauri-winres
+// links `resource.lib` (version info + comctl32-v6 activation) into `bin`
+// targets only (`cargo:rustc-link-arg-bins`). That is load-time fatal when
+// any surviving dependency object statically imports a comctl32-v6-only
+// symbol — `muda`'s Windows message dialog references `TaskDialogIndirect`,
+// and which dependency objects survive linker GC into the test exe depends
+// on CGU assignment luck. The unmanifested exe dies at load with
+// STATUS_ENTRYPOINT_NOT_FOUND before a single test runs.
+//
+// `#[link]` on a link-only extern block resolves only when this item is
+// compiled — `cfg(test)` scoping embeds the manifest in the lib test binary
+// while the shipped bin keeps exactly one copy via tauri-winres. Unit
+// tests then run under the same loader context as the shipped exe.
+#[cfg(all(test, windows))]
+#[link(name = "resource", kind = "static")]
+extern "C" {}
 
 #[cfg(test)]
 mod startup_trace_tests {

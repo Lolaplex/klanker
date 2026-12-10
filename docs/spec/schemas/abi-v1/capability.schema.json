@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/capability.schema.json",
+  "title": "abi/v1 capability.list/resolve/invoke/pin/unpin",
+  "type": "object",
+  "$defs": {
+    "resolution_status": {
+      "type": "string",
+      "enum": ["ok", "missing", "ambiguous", "forbidden"]
+    },
+    "provider_entry": {
+      "type": "object",
+      "required": ["provider_id", "rank"],
+      "properties": {
+        "provider_id": {"type": "string"},
+        "rank": {"type": "integer", "description": "Resolver ordering rank; core providers are non-removable and plugins cannot replace them."},
+        "origin": {"type": "string", "enum": ["core", "plugin", "workspace", "host"]},
+        "affordances": {"type": "array", "items": {"type": "string"}, "description": "e.g. stream, batch, sync; resolution can require an affordance."},
+        "device_id": {"type": "string", "description": "Set for host-provided capabilities reachable over reverse-RPC."},
+        "workspace_override": {"type": "boolean", "description": "True when this entry is a workspace-scoped override of a wider provider."}
+      }
+    },
+    "list_result": {
+      "type": "object",
+      "required": ["capabilities"],
+      "properties": {
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "providers"],
+            "properties": {
+              "id": {"type": "string"},
+              "affordances": {"type": "array", "items": {"type": "string"}},
+              "providers": {"type": "array", "items": {"$ref": "#/$defs/provider_entry"}}
+            }
+          }
+        }
+      }
+    },
+    "resolve_params": {
+      "type": "object",
+      "required": ["capability_id"],
+      "properties": {
+        "capability_id": {"type": "string"},
+        "affordance": {"type": "string"},
+        "device_id": {"type": "string", "description": "Explicit host targeting; absent device targeting resolves to the sole active local desktop or ambiguous."}
+      },
+      "additionalProperties": false
+    },
+    "resolve_result": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": {"$ref": "#/$defs/resolution_status"},
+        "provider": {"$ref": "#/$defs/provider_entry"},
+        "candidates": {"type": "array", "items": {"$ref": "#/$defs/provider_entry"}, "description": "Populated for ambiguous; UI projections render a picker, non-UI callers receive structured ambiguity."},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "invoke_params": {
+      "type": "object",
+      "required": ["capability_id", "params"],
+      "properties": {
+        "capability_id": {"type": "string"},
+        "affordance": {"type": "string"},
+        "device_id": {"type": "string"},
+        "params": {"type": "object"},
+        "timeout_ms": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false,
+      "description": "Performs resolution, permission checks, workspace overrides, secret/media/device mediation, then dispatch. Side-effecting unlike resolve."
+    },
+    "pin_params": {
+      "type": "object",
+      "required": ["capability_id", "provider_id"],
+      "properties": {
+        "capability_id": {"type": "string"},
+        "provider_id": {"type": "string"},
+        "workspace_id": {"type": "string", "description": "Pin scope; workspace pins are workspace overrides."}
+      },
+      "additionalProperties": false
+    },
+    "unpin_params": {
+      "type": "object",
+      "required": ["capability_id"],
+      "properties": {
+        "capability_id": {"type": "string"},
+        "workspace_id": {"type": "string"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "description": "The resolver is explicit and auditable. Results are exactly ok/missing/ambiguous/forbidden — absence is never disguised as empty data. First use of permission-gated providers prompts once per workspace and persists the decision."
+}

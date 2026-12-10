@@ -82,7 +82,46 @@ NOTIF_PREF_ATTRS = {
     "notif_pref:origin_host": ("text", "one"),
 }
 
-ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS}
+# Workshop map projection (klanker-workshop §2.2): one node = one
+# ``map:<id>`` entity. Placement is a synced datom set so every share peer
+# renders the same map; unplace is a restorable ``map:archived`` tombstone,
+# never a physical delete. ``map:x``/``map:y`` are ``json``-typed so both
+# integer grid slots and fractional canvas positions validate on the wire.
+MAP_ATTRS = {
+    "map:id": ("text", "one"),
+    "map:kind": ("text", "one"),
+    "map:ref": ("ref", "one"),
+    "map:x": ("json", "one"),
+    "map:y": ("json", "one"),
+    "map:dock": ("text", "one"),
+    "map:archived": ("bool", "one"),
+}
+
+# Board overlay pin (klanker-workshop §6): ``board:project`` asserted on
+# the ``ws:<id>`` entity pins a lolaplex-board project id to the workspace
+# as a synced attr — the pin travels with the datom log, the bearer never
+# does (mediation mints in-process tickets instead).
+BOARD_ATTRS = {
+    "board:project": ("text", "one"),
+}
+
+# abi/v1 ``state.*`` synced-store projection (maintainer chrome-state
+# ruling): one ``state:<scope>/<key>`` entity per (scope, key) where the
+# scope is ``"workspace"`` or a plugin id. ``state:value``/``state:rev``
+# carry the JSON-encoded value and the optimistic-concurrency revision;
+# ``state:deleted`` is the restorable tombstone reserved for a future
+# state.del verb — reads treat it as absent.  Per-device keys are never
+# datoms at all: the ``dev:`` key prefix is bound to the ``local-ui``
+# class, so device state stays in the never-synced ``<ws>/.local/`` pile.
+STATE_ATTRS = {
+    "state:scope": ("text", "one"),
+    "state:key": ("text", "one"),
+    "state:value": ("json", "one"),
+    "state:rev": ("int", "one"),
+    "state:deleted": ("bool", "one"),
+}
+
+ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS}
 
 
 def ensure_domains(conn) -> None:

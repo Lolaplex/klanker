@@ -906,6 +906,23 @@ class WsSync:
                 _emit_local_event(
                     "notif.changed", {"source": "sync", "prefs": True},
                     workspace=self.ws_id)
+            if _batch_touches(payload.get("envelopes") or [], ("state:",)):
+                # Remote synced-store chrome rows: re-read the touched
+                # entities as committed and fan them onto the local relay
+                # bus so the kernel folds them into the ui-state topic —
+                # same incremental == recompute slice as a local write.
+                try:
+                    entries = self._synced_state_entries(
+                        payload.get("envelopes") or [])
+                except Exception:
+                    log.debug("ws %s: uistate entry projection failed",
+                              self.ws_id, exc_info=True)
+                    entries = []
+                if entries:
+                    _emit_local_event(
+                        "uistate.changed",
+                        {"source": "sync", "entries": entries},
+                        workspace=self.ws_id)
             _emit_local_event(
                 "store.changed",
                 {"source": "sync", "applied": stats["applied"]},
@@ -926,6 +943,28 @@ class WsSync:
         return ingest(
             self.conn, actor, seq, hlc, datoms, op=op, note=note,
             clock=self.store._clock, local_node_id=self.node_id)
+
+    def _synced_state_entries(self, envelopes: list) -> list[dict]:
+        """Committed rows for every ``state:<scope>/<key>`` entity a batch
+        touched — the payload ``uistate.changed`` carries to the kernel."""
+        from .kernel.state import synced_entity_row
+
+        entities = {
+            str(d.get("e"))
+            for env in envelopes
+            for d in (env.get("datoms") or [])
+            if isinstance(d, dict)
+            and isinstance(d.get("a"), str)
+            and str(d.get("a")).startswith("state:")
+            and isinstance(d.get("e"), str)
+        }
+        entries = []
+        with self._db:
+            for entity in sorted(entities):
+                row = synced_entity_row(self.conn, entity)
+                if row is not None:
+                    entries.append(row)
+        return entries
 
 
 class SyncRuntime:

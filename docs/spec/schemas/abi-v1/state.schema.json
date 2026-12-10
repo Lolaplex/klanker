@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/state.schema.json",
+  "title": "abi/v1 state.get, state.set, state.patch",
+  "type": "object",
+  "$defs": {
+    "storage_class": {
+      "type": "string",
+      "enum": ["local-ui", "synced-store", "host-only"],
+      "description": "local-ui: workspace ui/plugin JSON, never synced. synced-store: store.db datoms under workspace sync_policy. host-only: never-sync boundary, strictly forbidden across the wire."
+    },
+    "key": {
+      "type": "object",
+      "required": ["storage_class", "key"],
+      "properties": {
+        "storage_class": {"$ref": "#/$defs/storage_class"},
+        "key": {"type": "string", "minLength": 1},
+        "plugin_id": {"type": "string", "description": "Plugin scope; plugins only ever address their own local-ui scope plus explicitly granted synced-store projections."}
+      }
+    },
+    "get_params": {
+      "allOf": [{"$ref": "#/$defs/key"}],
+      "unevaluatedProperties": false
+    },
+    "get_result": {
+      "type": "object",
+      "required": ["key", "rev"],
+      "properties": {
+        "key": {"type": "string"},
+        "value": {},
+        "rev": {"type": "integer", "minimum": 0, "description": "Optimistic concurrency revision."},
+        "strip": {
+          "type": "object",
+          "description": "Ephemeral-strip rule metadata: keys matching strip rules are transient local-ui projections and never persist to synced-store."
+        }
+      }
+    },
+    "set_params": {
+      "allOf": [
+        {"$ref": "#/$defs/key"},
+        {
+          "type": "object",
+          "required": ["value"],
+          "properties": {
+            "value": {},
+            "expected_rev": {"type": "integer", "minimum": 0, "description": "Optimistic concurrency guard; mismatch yields conflict."}
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "patch_params": {
+      "allOf": [
+        {"$ref": "#/$defs/key"},
+        {
+          "type": "object",
+          "required": ["patch"],
+          "properties": {
+            "patch": {"type": "array", "items": {"type": "object"}, "description": "JSON-Patch-style op list."},
+            "expected_rev": {"type": "integer", "minimum": 0}
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "write_result": {
+      "type": "object",
+      "required": ["key", "rev"],
+      "properties": {
+        "key": {"type": "string"},
+        "rev": {"type": "integer", "minimum": 0}
+      }
+    }
+  },
+  "description": "Scoped optimistic concurrency over three explicit storage classes. No plugin may access host-only storage. Writes are atomic (atomic rename for local-ui files, datom append for synced-store)."
+}

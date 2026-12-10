@@ -1,0 +1,15 @@
+{"step":"comment","text":"content-addressed sha256 put/stat/get roundtrip; range maps to 206 and unsatisfiable range to the explicit 416 projection"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"blob.put","scope":{"workspace_id":"ws-test"},"params":{"data_base64":"aGVsbG8gYmxvYiB3b3JsZA==","content_type":"text/plain"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"sha256":"6293e2522b2787b8689bf7eb38156940208f9c665a6bb11b505dd0bff62ad41c","size":16,"content_type":"text/plain","deduplicated":false}}}
+{"step":"expect_schema","schema":"blob.schema.json#/$defs/put_result","target":"last_result"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"blob.put","scope":{"workspace_id":"ws-test"},"params":{"data_base64":"aGVsbG8gYmxvYiB3b3JsZA==","content_type":"text/plain"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"sha256":"6293e2522b2787b8689bf7eb38156940208f9c665a6bb11b505dd0bff62ad41c","size":16,"deduplicated":true}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"blob.stat","scope":{"workspace_id":"ws-test"},"params":{"sha256":"6293e2522b2787b8689bf7eb38156940208f9c665a6bb11b505dd0bff62ad41c"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"sha256":"6293e2522b2787b8689bf7eb38156940208f9c665a6bb11b505dd0bff62ad41c","size":16,"content_type":"text/plain"}}}
+{"step":"expect_schema","schema":"blob.schema.json#/$defs/stat_result","target":"last_result"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"blob.get","scope":{"workspace_id":"ws-test"},"params":{"sha256":"6293e2522b2787b8689bf7eb38156940208f9c665a6bb11b505dd0bff62ad41c"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"size":16,"content_type":"text/plain","data_base64":"aGVsbG8gYmxvYiB3b3JsZA==","http_status":200}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"blob.get","scope":{"workspace_id":"ws-test"},"params":{"sha256":"6293e2522b2787b8689bf7eb38156940208f9c665a6bb11b505dd0bff62ad41c","range":{"start":6,"end":9}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"size":4,"data_base64":"YmxvYg==","http_status":206,"content_range":"bytes 6-9/16"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"blob.get","scope":{"workspace_id":"ws-test"},"params":{"sha256":"6293e2522b2787b8689bf7eb38156940208f9c665a6bb11b505dd0bff62ad41c","range":{"start":99}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request","match":{"error":{"details":{"http_status":416}}}}

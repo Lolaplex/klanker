@@ -2276,7 +2276,6 @@ export function App() {
               session={row.session}
               size={row.size}
               slot="sidebar"
-              allowSleep={false}
               fallbackLook={row.appearance}
               fallbackAvatar={row.avatar ?? null}
             />

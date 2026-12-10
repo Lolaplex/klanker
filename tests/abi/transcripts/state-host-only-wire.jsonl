@@ -1,0 +1,4 @@
+{"step":"meta","expect":{"inproc-fake":"missing","inproc-real":"missing"},"expect_reason":{"inproc-fake":"host-only wire denial is transport-specific; the in-process reference binding intentionally permits local operator control-plane access so plugin attenuation can be exercised","inproc-real":"host-only wire denial is transport-specific; inproc-real is the local in-process binding and does not exercise HTTP wire denial"}}
+{"step":"comment","text":"fail closed on the never-sync boundary: even the authenticated operator credential cannot move host-only state across the HTTP wire"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"host-only","key":"vault/probe","value":{"secret":"never-on-wire"},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"forbidden","match":{"error":{"details":{"storage_class":"host-only"}}}}

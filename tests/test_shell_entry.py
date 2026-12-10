@@ -1,5 +1,6 @@
 """Entry routing: bare `klanker` on a TTY reaches the agent shell."""
 
+import os
 import sys
 import unittest
 from unittest.mock import patch
@@ -75,9 +76,25 @@ class ShellEntryTests(unittest.TestCase):
         self.assertTrue(calls["no_gateway"])
 
     def test_piped_stdin_still_runs_local_turn(self):
+        # Wave P1c: the local turn now executes through the in-process kernel
+        # projection; the interception seam moved to cli_turns.run_kernel_chat_turn.
+        turns = []
+        with patch.object(sys, "stdin", _PipeStdin("hello there")), \
+             patch("klanker.overlay.ensure_default_overlay", return_value=None), \
+             patch(
+                 "klanker.cli_turns.run_kernel_chat_turn",
+                 side_effect=lambda **kwargs: turns.append(kwargs) or 0,
+             ):
+            rc = cli.main([])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(turns[0]["message"], "hello there")
+
+    def test_piped_stdin_escape_hatch_uses_legacy_executor(self):
         nucleus = _FakeNucleus()
         with patch.object(cli, "Nucleus", return_value=nucleus), \
              patch.object(sys, "stdin", _PipeStdin("hello there")), \
+             patch.dict(os.environ, {"KLANKER_ABI_TURNS": "0"}), \
              patch("klanker.overlay.ensure_default_overlay", return_value=None):
             rc = cli.main([])
         self.assertEqual(rc, 0)

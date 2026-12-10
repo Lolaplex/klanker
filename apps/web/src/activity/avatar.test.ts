@@ -436,3 +436,20 @@ describe("launch timeline", () => {
     assert.equal(shouldPlayLaunch(null), false);
   });
 });
+
+describe("server face notes", () => {
+  it("an avatar-less observation never drops a picture already seen live", async () => {
+    const { noteServerFace, currentFace, manifestFor } = await import("./appearance.ts");
+    const ws = "merge-ws";
+    const pid = "merge-persona";
+    const look = { seed: 5, hue: 120, eye: 1.0 };
+    const picture = { renderer: "image", mime: "image/png", data: "aGVsbG8=" };
+    const withPic = noteServerFace(ws, pid, look, picture);
+    assert.equal(withPic?.avatar?.renderer, "image");
+    const stripped = noteServerFace(ws, pid, look, undefined);
+    assert.equal(stripped?.avatar?.renderer, "image", "stripped row must not clobber");
+    assert.equal(manifestFor(currentFace(ws, pid), look as never).renderer, "image");
+    const swapped = noteServerFace(ws, pid, look, { renderer: "image", mime: "image/png", data: "d29ybGQ=" });
+    assert.equal(swapped?.avatar?.data, "d29ybGQ=", "a real picture still replaces");
+  });
+});

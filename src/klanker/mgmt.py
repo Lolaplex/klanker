@@ -795,17 +795,19 @@ def _workspace_git_target(ws: Any) -> Path | None:
     return cand if rc_git == 0 else None
 
 
-def _write_git_status(
-    h: Any,
+def _git_status_payload(
     target: Path | None,
     rel_file: str,
     *,
     view: dict[str, Any] | None = None,
     bound: str = "",
-) -> None:
+) -> tuple[dict[str, Any] | None, tuple[int, str] | None]:
+    """The JSON payload behind ``/v1/klanker/git`` — shared with the abi/v1
+    ``files.git`` provider so both surfaces emit the identical projection.
+    Returns ``(payload, None)`` or ``(None, (status, message))``."""
     view = view or {}
     if target is None:
-        h._write_json(
+        return (
             {
                 "ok": True,
                 "is_git": False,
@@ -817,9 +819,8 @@ def _write_git_status(
                 "diff": "",
                 "diff_truncated": False,
             },
-            200,
+            None,
         )
-        return
     rel_posix = ""
     if rel_file:
         from agents_terminal.readonly import ReadonlyError, resolve_path
@@ -828,12 +829,9 @@ def _write_git_status(
             resolved_file = resolve_path(target, rel_file, follow_final=True)
             rel_posix = resolved_file.relative_to(target.resolve()).as_posix()
         except ReadonlyError as exc:
-            st, msg = _readonly_error_status(exc)
-            h.send_error(st, msg)
-            return
+            return None, _readonly_error_status(exc)
         except ValueError:
-            h.send_error(403, "path escapes git root")
-            return
+            return None, (403, "path escapes git root")
     rc_b, branch_out, _ = _git_utf8(target, "rev-parse", "--abbrev-ref", "HEAD")
     branch = branch_out.strip() if rc_b == 0 else str(view.get("branch") or "")
     _, status_out, _ = _git_utf8(target, "status", "--porcelain")
@@ -843,7 +841,7 @@ def _write_git_status(
         if len(ln) >= 4
     ]
     diff_text, diff_truncated = _git_diff_bounded(target, rel_posix)
-    h._write_json(
+    return (
         {
             "ok": True,
             "is_git": True,
@@ -855,8 +853,23 @@ def _write_git_status(
             "diff": diff_text,
             "diff_truncated": diff_truncated,
         },
-        200,
+        None,
     )
+
+
+def _write_git_status(
+    h: Any,
+    target: Path | None,
+    rel_file: str,
+    *,
+    view: dict[str, Any] | None = None,
+    bound: str = "",
+) -> None:
+    payload, error = _git_status_payload(target, rel_file, view=view, bound=bound)
+    if error is not None:
+        h.send_error(error[0], error[1])
+        return
+    h._write_json(payload, 200)
 
 
 def _skill_md_path(ws: Any, name: str) -> tuple[Path | None, int, str]:
@@ -1546,9 +1559,150 @@ def _ws_invite_proxy_route(h: Any) -> bool:
     return True
 
 
+# --- plugin dist statics: ``/plugins/<id>/dist/*`` -------------------------
+#
+# Plugin dist trees are untrusted content on a trusted origin, so they get
+# the strict L2 baseline; ``connect-src 'self'`` for delta-stream SSE is a
+# later addition once a plugin actually needs it. The graft owns the mount
+# outright — matched requests never fall through to the relay's static
+# catch-all. Static files stay public like the ``_web`` surface (auth lives
+# on ``/v1/*`` + the login cookie); the only gate is ``web_enabled`` —
+# ``--no-auth`` means no static surface at all, so the branch answers a
+# loud 404 rather than silently serving.
+_PLUGIN_DIST_CSP = "default-src 'none'; script-src 'self'; connect-src 'none'"
+
+# Mirrors agents_relay.web._MIME (which lacks .mjs) — the graft owns its own
+# response so an upstream gap cannot downgrade vendored ESM to octet-stream.
+_STATIC_MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".txt": "text/plain; charset=utf-8",
+    ".woff2": "font/woff2",
+}
+_STATIC_NO_CACHE = frozenset({".html", ".js", ".mjs", ".css", ".webmanifest"})
+
+
+def _web_statics_enabled(h: Any) -> bool:
+    """Mirror the relay static gate: ``RELAY_WEB_TOKEN`` set -> statics on."""
+    try:
+        from agents_relay.web import web_enabled
+
+        cfg = h._cfg() if hasattr(h, "_cfg") else None
+        return bool(cfg is not None and web_enabled(cfg))
+    except Exception:  # noqa: BLE001 - fail closed like a disabled surface
+        return False
+
+
+def _send_static_file(h: Any, target: Path, *, csp: str) -> None:
+    try:
+        data = target.read_bytes()
+    except OSError:
+        h.send_error(404)
+        return
+    suffix = target.suffix.lower()
+    cache = ("no-cache" if suffix in _STATIC_NO_CACHE
+             else "public, max-age=86400")
+    h.send_response(200)
+    h.send_header("Content-Type",
+                  _STATIC_MIME.get(suffix, "application/octet-stream"))
+    h.send_header("Content-Length", str(len(data)))
+    h.send_header("Cache-Control", cache)
+    if csp:
+        h.send_header("Content-Security-Policy", csp)
+    h.send_header("X-Content-Type-Options", "nosniff")
+    h.end_headers()
+    h.wfile.write(data)
+
+
+def _serve_jailed(h: Any, root: Path, rel: str, *, csp: str) -> None:
+    """Serve ``root/<rel>`` confined by ``_safe_write_rel``.
+
+    Directory requests resolve to ``index.html`` (``serve_static``
+    semantics); there is deliberately no SPA fallback."""
+    rel = rel.strip("/")
+    if not rel:
+        rel = "index.html"
+    target, status, err = _safe_write_rel(root, rel)
+    if target is None:
+        h.send_error(status, err)
+        return
+    if target.is_dir():
+        target = target / "index.html"
+    # _safe_write_rel only walks the components of ``rel``; a symlinked
+    # index.html appended above would slip past it, so re-check the final
+    # file (spec: symlinks/reparse points denied).
+    if _is_reparse_or_symlink(target):
+        h.send_error(403, "symlink/reparse component denied")
+        return
+    if not target.is_file():
+        h.send_error(404)
+        return
+    _send_static_file(h, target, csp=csp)
+
+
+def _handle_token_query(h: Any, token: str) -> bool:
+    from agents_relay.web import handle_token_query
+
+    return bool(handle_token_query(h, token))
+
+
+def _serve_plugin_dist(h: Any, path: str, query: dict[str, str]) -> bool:
+    """``/plugins/<id>/dist/*`` -> ``<ws>/plugins/<id>/dist/``.
+
+    Workspace-resolution ruling (spec is silent): the request maps to the
+    workspace exactly like the rest of the klanker graft — ``?workspace=<id>``
+    when present, else ``Workspace.from_env()`` (the ws ``klanker serve``
+    exported into ``AGENTS_WORKSPACE`` at boot). No ``?ws=`` alias, no host-
+    header magic: one named selector, the same as ``/v1/klanker/*``.
+    """
+    rest = path[len("/plugins/"):]
+    plugin_id, _, tail = rest.partition("/")
+    if tail != "dist" and not tail.startswith("dist/"):
+        h.send_error(404)
+        return True
+    from .kernel.plugins import MANIFEST_FILENAME, _PLUGIN_ID_RE, _plugins_root
+
+    if not _PLUGIN_ID_RE.match(plugin_id):
+        h.send_error(400, f"invalid plugin id: {plugin_id!r}")
+        return True
+    try:
+        ws = _resolve_ws(str(query.get("workspace") or ""))
+    except Exception:  # noqa: BLE001 - unresolvable selector is a 404
+        h.send_error(404, "unknown workspace")
+        return True
+    plugin_dir = _plugins_root(ws) / plugin_id
+    # An "installed" plugin is a manifest-bearing dir, matching
+    # PluginManager._scan_workspace — a bare/stray dir is not servable.
+    if not plugin_dir.is_dir() \
+            or not (plugin_dir / MANIFEST_FILENAME).is_file():
+        h.send_error(404, "unknown plugin")
+        return True
+    _serve_jailed(h, plugin_dir / "dist", tail[len("dist"):],
+                  csp=_PLUGIN_DIST_CSP)
+    return True
+
+
+def _serve_plugin_statics(h: Any, path: str, query: dict[str, str]) -> bool:
+    """GET branch for ``/plugins/<id>/dist/*``.  True when the request was
+    consumed."""
+    if path == "/plugins" or path.startswith("/plugins/"):
+        if not _web_statics_enabled(h):
+            h.send_error(404)
+            return True
+        return _serve_plugin_dist(h, path, query)
+    return False
+
+
 def _dispatch(h: Any, method: str) -> bool:
-    """Handle ``/v1/klanker/*`` + ``/v1/workspaces/<ws>/repo-paths``;
-    returns True when the request was consumed.
+    """Handle ``/v1/klanker/*``, ``/v1/workspaces/<ws>/repo-paths`` and the
+    jailed plugin-static mount; returns True when the request was consumed.
 
     ``_check_secret`` admits ANY paired device token (revocable channel
     credential) — this surface mints routines, deletes skills/memory and
@@ -1559,6 +1713,12 @@ def _dispatch(h: Any, method: str) -> bool:
         _check_secret, _parse_query, _ws_member_gate)
 
     path, query = _parse_query(h.path)
+    if path.startswith("/v1/abi"):
+        from . import abi_http
+
+        return abi_http.dispatch(h, method)
+    if method == "GET" and _serve_plugin_statics(h, path, query):
+        return True
     if method == "POST" and path.startswith("/v1/workspaces/") \
             and path.rstrip("/").endswith("/adopt"):
         if not _check_secret(h, h.relay_secret, query):
@@ -1621,11 +1781,27 @@ def _dispatch(h: Any, method: str) -> bool:
 
 def handler_class(base: type) -> type:
     """Subclass ``base`` (relay TurnHandler) with klanker mgmt routes."""
+    from . import legacy_turns
 
     class KlankerMgmtHandler(base):  # type: ignore[misc]
         # /health surfaces this as `klanker_version` (agents-relay reads
         # it off the handler — flat, additive, no auth change).
         klanker_version = __version__
+
+        # Additive agents-relay execution seams.  They are inert in a bare
+        # relay; in klanker serve they bind the legacy wire to the kernel
+        # turn registry while preserving each endpoint's outer auth,
+        # forwarding, lease, and response behavior.  KLANKER_ABI_TURNS=0
+        # makes the execution hooks fall back to the legacy loop drivers.
+        web_turn_driver_factory = staticmethod(legacy_turns.chat_driver_factory)
+        web_turn_stop_hook = staticmethod(legacy_turns.web_turn_stop_hook)
+        web_turn_steer_hook = staticmethod(legacy_turns.web_turn_steer_hook)
+        legacy_stream_hook = staticmethod(legacy_turns.legacy_stream_hook)
+
+        def _run_turn(self, turn_kwargs: dict):
+            if getattr(self, "turn_hook", None) is not None or not legacy_turns.abi_turns_enabled():
+                return super()._run_turn(turn_kwargs)
+            return legacy_turns.run_unary_turn(self, turn_kwargs)
 
         def do_GET(self) -> None:
             if not _dispatch(self, "GET"):

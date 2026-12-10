@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/packs.schema.json",
+  "title": "abi/v1 §6 domain verb packs — catalog and per-verb params",
+  "type": "object",
+  "$defs": {
+    "availability": {
+      "type": "string",
+      "enum": ["ok", "missing", "forbidden"],
+      "description": "ok = a real provider registered; missing = no provider satisfies it in this environment (uninstalled adapter, unconfigured credential, or a transport the spec says cannot exist); forbidden = deliberately absent for security/policy (secret.get)."
+    },
+    "pack_verb": {
+      "type": "object",
+      "required": ["verb", "availability"],
+      "properties": {
+        "verb": {"type": "string", "description": "Capability id, e.g. memory.list"},
+        "description": {"type": "string"},
+        "availability": {"$ref": "#/$defs/availability"},
+        "provider_id": {"type": "string", "description": "Present when availability is ok."},
+        "reason": {"type": "string", "description": "Present for missing/forbidden."}
+      }
+    },
+    "pack_entry": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"type": "string"},
+        "version": {"type": "string"},
+        "verbs": {"type": "array", "items": {"$ref": "#/$defs/pack_verb"}},
+        "mediation": {"type": "string", "description": "For spec-declared packs with no verb rows yet: reverse-rpc or missing."},
+        "reason": {"type": "string"}
+      }
+    },
+    "verb_packs_result": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/pack_entry"},
+      "description": "system.describe verb_packs — the §6 catalog with honest per-verb availability. Provider truth is capability.list; a verb absent from the graph resolves missing regardless of how it is catalogued."
+    },
+    "describe_verb_packs_container": {
+      "type": "object",
+      "required": ["verb_packs"],
+      "properties": {"verb_packs": {"$ref": "#/$defs/verb_packs_result"}}
+    },
+
+    "session_list_params": {"type": "object", "properties": {"include_deleted": {"type": "boolean"}}},
+    "session_get_params": {"type": "object", "required": ["session_id"], "properties": {"session_id": {"type": "string"}}},
+    "session_fork_params": {"type": "object", "required": ["source_session"], "properties": {"source_session": {"type": "string"}, "new_session": {"type": "string"}, "through_message": {"type": "integer"}}},
+    "session_switch_params": {"type": "object", "required": ["session_id", "host_id"], "properties": {"session_id": {"type": "string"}, "host_id": {"type": "string"}, "force": {"type": "boolean"}}, "description": "Explicit failover/takeover: checkpoint -> rebind -> cleanup; 409 lease_conflict/wip_unpushed semantics."},
+    "session_notifications_params": {"type": "object", "properties": {"unread_only": {"type": "boolean"}, "notif_type": {"type": "string"}, "include_dismissed": {"type": "boolean"}, "limit": {"type": "integer", "minimum": 1}}},
+
+    "memory_list_params": {"type": "object", "properties": {"q": {"type": "string"}}},
+    "memory_read_params": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}, "description": "path is confined to the workspace memory root."},
+    "memory_write_params": {"type": "object", "required": ["path", "content"], "properties": {"path": {"type": "string"}, "content": {"type": "string"}}},
+    "memory_delete_params": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}},
+    "memory_recall_set_params": {"type": "object", "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}}},
+    "memory_query_params": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "project": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}}, "description": "agents-memory typed store; ambient-workspace bound — missing_capability when the scope workspace is not the ambient store."},
+    "memory_add_params": {"type": "object", "required": ["fact"], "properties": {"fact": {"type": "string"}, "kind": {"type": "string"}, "name": {"type": "string"}, "project": {"type": "string"}, "collection": {"type": "string"}}},
+
+    "skills_get_params": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}},
+    "skills_write_params": {"type": "object", "required": ["name", "content"], "properties": {"name": {"type": "string"}, "content": {"type": "string"}}},
+    "skills_delete_params": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}, "description": "Destructive; the approval UX lands in wave P4 — the verb itself is operator-gated."},
+    "skills_enable_params": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "intensity": {"type": "string"}}, "description": "Ambient-workspace bound like memory.query."},
+    "skills_disable_params": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}},
+
+    "mcp_describe_params": {"type": "object", "required": ["server"], "properties": {"server": {"type": "string"}}},
+    "mcp_call_params": {"type": "object", "required": ["server", "tool"], "properties": {"server": {"type": "string"}, "tool": {"type": "string"}, "arguments": {"type": "object"}}},
+    "mcp_peers_params": {"type": "object", "properties": {"project": {"type": "string"}}},
+    "mcp_mail_params": {"type": "object", "properties": {"verb": {"type": "string", "enum": ["mail.put", "mail.get", "peers"]}, "to": {"type": "string"}, "body": {"type": "object"}, "project": {"type": "string"}}},
+
+    "usage_stats_params": {"type": "object", "properties": {"session": {"type": "string"}, "days": {"type": "integer", "minimum": 1, "maximum": 365}}},
+    "usage_sessions_params": {"type": "object", "properties": {"days": {"type": "integer", "minimum": 1}, "limit": {"type": "integer", "minimum": 1}}},
+
+    "secret_set_params": {"type": "object", "required": ["key", "value"], "properties": {"key": {"type": "string"}, "value": {"type": "string"}, "scope": {"type": "string", "enum": ["host", "workspace"]}}, "description": "Write-only: the value enters the vault once and is never read back over the wire."},
+    "secret_delete_params": {"type": "object", "required": ["key"], "properties": {"key": {"type": "string"}, "scope": {"type": "string", "enum": ["host", "workspace"]}}},
+
+    "files_list_params": {"type": "object", "properties": {"path": {"type": "string"}}},
+    "files_read_params": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}}},
+    "files_grep_params": {"type": "object", "required": ["q"], "properties": {"q": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string"}, "ignore_case": {"type": "boolean"}, "max_matches": {"type": "integer"}}},
+    "files_git_params": {"type": "object", "properties": {"file": {"type": "string"}}, "description": "Identical projection to the legacy /v1/klanker/git route."},
+    "docs_artifacts_params": {"type": "object", "properties": {"session": {"type": "string"}, "run": {"type": "string"}}},
+
+    "onboarding_get_params": {"type": "object", "properties": {"user": {"type": "string"}}},
+    "onboarding_apply_params": {"type": "object", "required": ["action"], "properties": {"action": {"type": "string"}, "user": {"type": "string"}, "page": {"type": "string"}, "answers": {"type": "object"}}},
+
+    "voice_transcribe_params": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}, "description": "Batch STT; path confined to the workspace dir."},
+    "voice_synthesize_params": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "voice": {"type": "string"}, "model": {"type": "string"}}, "description": "Batch TTS; audio returns base64."},
+    "voice_synthesize_result": {"type": "object", "required": ["audio_base64", "format"], "properties": {"audio_base64": {"type": "string"}, "format": {"type": "string"}, "bytes": {"type": "integer"}}}
+  },
+  "description": "Wave A4 verb packs (spec §6). Verbs are invoked through capability.invoke after capability.resolve; control-plane packs are operator:control-plane mediated. voice.duplex stays missing over SSE (no mic upstream); secret.get stays forbidden (no read-back verb). Pack verbs are never kernel verbs — the dispatcher's verb list is unchanged."
+}

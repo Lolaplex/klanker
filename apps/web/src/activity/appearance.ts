@@ -154,11 +154,15 @@ export function currentFace(workspace: string, personaId: string): PersonaFace |
   return memory.get(faceKey(workspace, personaId)) ?? null;
 }
 
-/** Take a server row. A missing look does not invent a stored one. */
+/** Take a server row. A missing look does not invent a stored one. An
+ *  avatar-less observation merges — persisted sidebar rows strip picture
+ *  bytes for localStorage quota, so absence here never clears a picture
+ *  already seen live. */
 export function noteServerFace(workspace: string, personaId: string, appearance: unknown, avatar: unknown): PersonaFace | null {
   const look = parseLook(appearance);
   if (!look) return null;
-  const face = { appearance: look, avatar: parsePicture(avatar) };
+  const picture = parsePicture(avatar) ?? memory.get(faceKey(workspace, personaId))?.avatar ?? null;
+  const face = { appearance: look, avatar: picture };
   rememberFace(workspace, personaId, face);
   return face;
 }

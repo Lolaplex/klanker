@@ -1,0 +1,10 @@
+{"step":"comment","text":"local-ui writes project onto the ui-state topic: an empty baseline then keyed patch deltas carrying workspace/scope/key/rev/value"}
+{"step":"subscribe","as":"ui","topics":["ui-state"],"cursor":null}
+{"step":"expect_event","as":"ui","event":"baseline","match":{"topic":"ui-state","generation":1,"seq":0,"cursor":"1:0","data":{}},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"prefs","value":{"open":true},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"prefs","rev":1}}}
+{"step":"expect_event","as":"ui","event":"delta","match":{"topic":"ui-state","op":"patch","generation":1,"seq":1,"cursor":"1:1","payload":{"workspace_id":"ws-test","scope":"workspace","key":"prefs","rev":1,"value":{"open":true}}},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"prefs","value":{"open":false},"expected_rev":1},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"prefs","rev":2}}}
+{"step":"expect_event","as":"ui","event":"delta","match":{"topic":"ui-state","op":"patch","generation":1,"seq":2,"cursor":"1:2","payload":{"workspace_id":"ws-test","scope":"workspace","key":"prefs","rev":2,"value":{"open":false}}},"timeout_ms":3000}
+{"step":"close","as":"ui"}

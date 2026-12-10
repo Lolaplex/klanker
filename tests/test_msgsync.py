@@ -283,6 +283,26 @@ def test_persona_and_user_projected(ws):
     assert view["msg:user"] == "telegram:5712"
 
 
+def test_room_actor_projects_user_name_and_conversation(ws):
+    ws_dir, conn = ws
+    ev = _ev("2026-11-22T10:00:00Z", "user", "anyone up?")
+    ev.metadata["alias"] = "discord:238"
+    ev.metadata["conversation"] = "discord:g1:c1"
+    ev.metadata["actor"] = {
+        "kind": "user", "provider": "discord", "subject": "238",
+        "username": "ada_lovelace", "display_name": "Ada",
+    }
+    project_session(conn, ws_dir, "s1", [ev], node="h")
+    view = _view(conn, message_entity("s1", "2026-11-22T10:00:00Z", "user", "anyone up?"))
+    assert view["msg:user"] == "discord:238"
+    assert view["msg:user_name"] == "Ada"
+    # the session is marked as a room — one durable record per channel
+    sess = _view(conn, "session:s1")
+    assert sess["session:conversation"] == "discord:g1:c1"
+    from klanker.msgsync import session_summary
+    assert session_summary(conn, "s1")["user_name"] == "Ada"
+
+
 def test_host_local_paths_redacted_from_synced_text(ws):
     ws_dir, conn = ws
     tdir = ws_dir / "traces"

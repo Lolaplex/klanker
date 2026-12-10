@@ -265,28 +265,18 @@ export async function hydrateSecret(inst: KlankerInstance, force = false): Promi
   if (!force && inst.secret) return;
   const account = secretAccount(inst);
   const cached = secretCache.get(account);
-  if (cached && !force) {
-    inst.secret = cached;
-    inst.has_secret = true;
-    return;
-  }
+  inst.secret = cached || undefined;
   try {
-    let s = await invoke<string | null>("secret_get", { account });
-    if (!s && account !== `relay.${inst.id}`) {
-      // Legacy id-keyed entry — adopt it under the endpoint account so
-      // pre-#56 installs keep working without re-entering the secret.
-      s = await invoke<string | null>("secret_get", { account: `relay.${inst.id}` });
-      if (s) {
-        try {
-          await invoke("secret_set", { account, secret: s });
-          await invoke("secret_delete", { account: `relay.${inst.id}` });
-        } catch {}
-      }
-    }
-    inst.secret = s || undefined;
-    inst.has_secret = !!s;
-    if (s) secretCache.set(account, s);
-  } catch {}
+    // abi/v1 §3.4: the webview can never read keyring values — presence +
+    // Rust-side legacy-account migration is all secret_status exposes.
+    const present = await invoke<boolean>("secret_status", {
+      account,
+      legacyAccount: account !== `relay.${inst.id}` ? `relay.${inst.id}` : null,
+    });
+    inst.has_secret = present || !!inst.secret;
+  } catch {
+    inst.has_secret = !!inst.secret;
+  }
 }
 
 /** Fired when a same-origin call answers 401 in a browser context: the
@@ -2318,8 +2308,9 @@ export const api = {
 
   // --- desktop (Tauri) only ---------------------------------------------------
 
-  async secretGet(account: string): Promise<string | null> {
-    return invoke<string | null>("secret_get", { account });
+  /** Presence only — abi/v1 §3.4 forbids keyring reads from the webview. */
+  async secretStatus(account: string): Promise<boolean> {
+    return invoke<boolean>("secret_status", { account });
   },
   async secretSet(account: string, secret: string): Promise<void> {
     await invoke("secret_set", { account, secret });
@@ -2331,6 +2322,7 @@ export const api = {
   async serveStatus(): Promise<ServeStatus> {
     const st = await invoke<ServeStatus>("serve_status");
     noteProviderEnv(st);
+    noteServeToken(st);
     if (st.port) localServePort = st.port;
     return st;
   },
@@ -2339,12 +2331,14 @@ export const api = {
   async serveEnsureLocal(hubMode?: boolean): Promise<ServeStatus> {
     const st = await invoke<ServeStatus>("serve_ensure_local", { hubMode });
     noteProviderEnv(st);
+    noteServeToken(st);
     if (st.port) localServePort = st.port;
     return st;
   },
   async serveRestart(hubMode?: boolean): Promise<ServeStatus> {
     const st = await invoke<ServeStatus>("serve_restart", { hubMode });
     noteProviderEnv(st);
+    noteServeToken(st);
     if (st.port) localServePort = st.port;
     return st;
   },
@@ -2359,6 +2353,7 @@ export const api = {
     const st = await invoke<ServeStatus>("serve_adopt", { token: trimmed });
     rememberSecret("relay.local", trimmed);
     noteProviderEnv(st);
+    noteServeToken(st);
     if (st.port) localServePort = st.port;
     return st;
   },
@@ -2384,7 +2379,9 @@ export const api = {
     const settings = await this.loadSettings();
     const st = await this.serveEnsureLocal(settings.hub_mode);
     const inst = desktopLocalInstance();
-    const secret = (await this.secretGet(secretAccount(inst))) || "";
+    // The managed serve's bearer arrives scoped on ServeStatus — the one
+    // credential IPC returns (Rust resolves it; no keyring read here).
+    const secret = st.token || secretCache.get("relay.local") || "";
     if (secret) rememberSecret(secretAccount(inst), secret);
     const base_url = inst.endpoint?.base_url || "";
     return { instance: inst, base_url, secret, status: serveToProcess(st) };
@@ -2812,10 +2809,17 @@ export interface ServeStatus {
    * explicit LOOP_PROVIDER). Echo stays the fallback only when this is false
    * and no provider manifest is configured. */
   provider_env?: boolean;
+  /** The managed serve's web bearer — the single credential IPC returns
+   * (abi/v1 §3.4). Always cache it: rotation lands on every status call. */
+  token?: string | null;
 }
 
 function noteProviderEnv(st: ServeStatus): void {
   if (typeof st.provider_env === "boolean") setLocalProviderEnvActive(st.provider_env);
+}
+
+function noteServeToken(st: ServeStatus): void {
+  if (st.token) secretCache.set("relay.local", st.token);
 }
 
 export interface ProvisionStatus {
@@ -3062,10 +3066,15 @@ async function localRelayFetch(
 ): Promise<Response | null> {
   if (!caps.keyring) return null;
   try {
-    const secret =
-      secretCache.get("relay.local") ||
-      (await invoke<string | null>("secret_get", { account: "relay.local" }).catch(() => null)) ||
-      "";
+    let secret = secretCache.get("relay.local") || "";
+    if (!secret) {
+      // abi/v1 §3.4: no keyring reads from the webview — the mediated
+      // equivalent of the old secret_get fallback is serve_status, which
+      // carries the managed serve's bearer scoped on ServeStatus.token.
+      const st = await invoke<ServeStatus>("serve_status").catch(() => null);
+      if (st) noteServeToken(st);
+      secret = st?.token || "";
+    }
     return await fetch(`${localRelayBaseUrl()}${path}`, {
       method,
       headers: {

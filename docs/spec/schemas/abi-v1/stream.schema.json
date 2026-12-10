@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/stream.schema.json",
+  "title": "abi/v1 stream.subscribe and SSE event frames",
+  "type": "object",
+  "$defs": {
+    "topic": {
+      "type": "string",
+      "enum": ["turn", "jobs", "ui-state", "plugin", "presence", "workshop"]
+    },
+    "subscribe_request": {
+      "type": "object",
+      "required": ["schema", "verb", "scope", "params"],
+      "properties": {
+        "schema": {"const": "abi/v1"},
+        "verb": {"const": "stream.subscribe"},
+        "scope": {"$ref": "envelope.schema.json#/$defs/scope"},
+        "params": {
+          "type": "object",
+          "required": ["topics"],
+          "properties": {
+            "topics": {
+              "type": "array",
+              "minItems": 1,
+              "items": {"$ref": "#/$defs/topic"}
+            },
+            "cursor": {"type": "string", "description": "Resume cursor from a prior subscription; absent or expired cursor starts with a fresh baseline."},
+            "operation_id": {"type": "string", "description": "Optional filter: only events for one operation/turn/job."}
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "baseline_event": {
+      "type": "object",
+      "required": ["event", "generation", "seq", "cursor", "topic", "data"],
+      "properties": {
+        "event": {"const": "baseline"},
+        "generation": {"type": "integer", "minimum": 0},
+        "seq": {"type": "integer", "minimum": 0},
+        "cursor": {"type": "string"},
+        "topic": {"$ref": "#/$defs/topic"},
+        "data": {"description": "Full topic snapshot; replaces all prior client state for this topic."}
+      },
+      "additionalProperties": false
+    },
+    "delta_event": {
+      "type": "object",
+      "required": ["event", "op", "generation", "seq", "cursor", "topic", "payload"],
+      "properties": {
+        "event": {"const": "delta"},
+        "op": {"type": "string", "enum": ["append", "insert", "remove", "patch", "replace"]},
+        "generation": {"type": "integer", "minimum": 0},
+        "seq": {"type": "integer", "minimum": 0},
+        "cursor": {"type": "string"},
+        "topic": {"$ref": "#/$defs/topic"},
+        "payload": {}
+      },
+      "additionalProperties": false
+    },
+    "terminal_event": {
+      "type": "object",
+      "required": ["event", "kind", "settled", "operation_id", "topic", "generation", "seq", "cursor"],
+      "properties": {
+        "event": {"const": "terminal"},
+        "kind": {"type": "string", "enum": ["turn_end", "job_end"]},
+        "settled": {"type": "boolean", "description": "Always true on emission; compaction may omit already-streamed payload but the terminal settled event is mandatory."},
+        "operation_id": {"type": "string"},
+        "topic": {"$ref": "#/$defs/topic", "description": "Owning topic: turn_end rides turn, job_end rides jobs."},
+        "generation": {"type": "integer", "minimum": 0},
+        "seq": {"type": "integer", "minimum": 0, "description": "Participates in per-topic sequencing so gap detection covers terminals."},
+        "cursor": {"type": "string"},
+        "result": {},
+        "error": {"$ref": "envelope.schema.json#/$defs/error"}
+      },
+      "additionalProperties": false
+    },
+    "error_event": {
+      "type": "object",
+      "required": ["event", "error"],
+      "properties": {
+        "event": {"const": "error"},
+        "error": {"$ref": "envelope.schema.json#/$defs/error"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "description": "stream.subscribe opens one multiplexed SSE stream. Per-topic baselines carry (generation, seq, cursor); deltas follow. Any sequence gap, generation mismatch, overflow, or expired cursor triggers an explicit baseline replace — never a silent patch attempt. Topic rollout: turn in A1/P1, ui-state+plugin in A2/P2, presence+workshop in A5. Invariant: incremental == recompute."
+}

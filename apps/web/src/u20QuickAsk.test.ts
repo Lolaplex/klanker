@@ -6,6 +6,9 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { readFileSync } from "node:fs";
 import { quickAskShortcutFormatError } from "./services/desktopApi.ts";
+// Pre-warm the lazily-chunked markdown renderer — the flow assertions
+// measure stream->render, not code-split import latency.
+import "./components/MarkdownRenderer.tsx";
 
 const src = (path: string) => readFileSync(path, "utf-8");
 
@@ -21,9 +24,11 @@ function installTauriMock(invokeCalls: InvokeCall[]) {
           invokeCalls.push({ cmd, args });
           if (cmd === "legacy_state") return {};
           if (cmd === "serve_ensure_local") {
-            return { state: "running", pid: 4321, owned: true, port: 8787, host: "127.0.0.1", klanker_version: "test", detail: null };
+            // abi/v1 §3.4: the managed serve's bearer arrives scoped on
+            // ServeStatus — the webview never reads keyring values.
+            return { state: "running", pid: 4321, owned: true, port: 8787, host: "127.0.0.1", klanker_version: "test", detail: null, token: "test-token" };
           }
-          if (cmd === "secret_get") return "test-token";
+          if (cmd === "secret_status") return true;
           if (cmd === "get_quick_ask_config") return { enabled: true, shortcut: "Alt+Space" };
           return null;
         },
@@ -89,23 +94,39 @@ describe("U20 desktop quick-ask bridge contracts", () => {
   });
 
   it("keeps quick-ask, splash, and hotkey OS glue in the thin Rust shell", () => {
+    const overlay = src("../desktop/src-tauri/src/overlay.rs");
     const quick = src("../desktop/src-tauri/src/quick_ask.rs");
     const splash = src("../desktop/src-tauri/src/splash.rs");
     const lib = src("../desktop/src-tauri/src/lib.rs");
     const conf = src("../desktop/src-tauri/tauri.conf.json");
+    // The frameless overlay window is built in overlay.rs; the quick-ask
+    // hotkey/config/session glue stays in quick_ask.rs.
     for (const needle of [
       'WebviewUrl::App("index.html?view=quick-ask".into())',
-      ".inner_size(640.0, 420.0)",
+      ".inner_size(OVERLAY_WIDTH, OVERLAY_MIN_HEIGHT)",
+      ".decorations(false)",
+      ".transparent(true)",
       ".always_on_top(true)",
       ".skip_taskbar(true)",
+      ".shadow(false)",
       ".visible(false)",
-      'app.emit("klanker:quick-ask-open", ())',
+      '"klanker:overlay-ready"',
+      '"klanker:overlay-hidden"',
+      '"klanker:quick-ask-open"',
+      "WindowEvent::Focused(false)",
+      "pub fn set_overlay_height",
+      "pub fn begin_overlay_drag",
+      "pub fn end_overlay_drag",
+    ]) {
+      assert.ok(overlay.includes(needle), `overlay.rs missing ${needle}`);
+    }
+    for (const needle of [
       'app.emit("klanker:open-session", payload)',
-      'WindowEvent::Focused(false)',
-      'pub fn get_quick_ask_config',
-      'pub fn set_quick_ask_config',
-      'pub fn hide_quick_ask',
-      'pub fn open_main_session',
+      "pub fn get_quick_ask_config",
+      "pub fn set_quick_ask_config",
+      "pub fn hide_quick_ask",
+      "pub fn open_main_session",
+      "pub(crate) fn validate_shortcut",
     ]) {
       assert.ok(quick.includes(needle), `quick_ask.rs missing ${needle}`);
     }
@@ -115,6 +136,9 @@ describe("U20 desktop quick-ask bridge contracts", () => {
     assert.ok(splash.includes('pub fn close_splash'), "close_splash command missing");
     for (const cmd of ["get_quick_ask_config", "set_quick_ask_config", "hide_quick_ask", "open_main_session", "close_splash"]) {
       assert.ok(lib.includes(`quick_ask::${cmd}`) || lib.includes(`splash::${cmd}`), `${cmd} not registered`);
+    }
+    for (const cmd of ["set_overlay_height", "begin_overlay_drag", "end_overlay_drag"]) {
+      assert.ok(lib.includes(`overlay::${cmd}`), `${cmd} not registered`);
     }
     assert.ok(conf.includes('"visible": false'), "main window must stay hidden until splash handoff");
   });

@@ -36,6 +36,54 @@ def note_custom_loop_cmd() -> None:
     )
 
 
+def _cli_chat_turn(
+    nucleus,
+    *,
+    message: str,
+    user: str,
+    provider: str | None = None,
+    seal: bool = False,
+    workdir: str = "",
+    persona: str = "",
+    session: str = "",
+    detached: bool = False,
+) -> int:
+    """Route one operator chat turn to its execution fabric.
+
+    Default: the in-process abi/v1 kernel projection — a ``cli``-class caller
+    submits ``turn.submit``, the turn rides the kernel registry and the
+    (workspace, session) lease fabric exactly like HTTP turns, and rendering
+    is a bus subscription (``klanker.cli_turns``).  ``KLANKER_ABI_TURNS=0``
+    escapes to the legacy direct-subprocess executor, which remains the
+    contract ``bg`` sessions and other ``Nucleus.run_turn`` callers use.
+    """
+    from .legacy_turns import abi_turns_enabled
+
+    if abi_turns_enabled():
+        from .cli_turns import run_kernel_chat_turn
+
+        return run_kernel_chat_turn(
+            message=message,
+            user=user,
+            provider=provider,
+            seal=seal,
+            workdir=workdir,
+            persona=persona,
+            session=session,
+            detached=detached,
+        )
+    return nucleus.run_turn(
+        message=message,
+        user=user,
+        provider=provider,
+        seal=seal,
+        workdir=workdir,
+        persona=persona,
+        session=session or None,
+        detached=detached,
+    )
+
+
 def _maybe_generate_web_token(no_auth: bool) -> str:
     """Secure-by-default web token: mint once per host, print URL, else "".
 
@@ -1063,11 +1111,12 @@ def main(argv: list[str] | None = None) -> int:
                     return 2
                 print(f"forked session -> {session}")
                 detached = True
-            return nucleus.run_turn(
+            return _cli_chat_turn(
+                nucleus,
                 message=msg, user=user, provider=provider, seal=seal,
                 workdir=cli_workdir,
                 persona=getattr(args, "persona", "") or "",
-                session=session or None,
+                session=session,
                 detached=detached,
             )
 
@@ -1079,7 +1128,8 @@ def main(argv: list[str] | None = None) -> int:
 
                 ensure_default_overlay()
                 cli_workdir = os.environ.get("AGENTS_WORKDIR", "") or os.getcwd()
-                return nucleus.run_turn(
+                return _cli_chat_turn(
+                    nucleus,
                     message=piped_msg, user=user, provider=provider, seal=seal,
                     workdir=cli_workdir,
                 )

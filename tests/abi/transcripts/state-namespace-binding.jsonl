@@ -1,0 +1,13 @@
+{"step":"comment","text":"domain namespaces bind to their declared storage class (invalid_request on mismatch); state-level prefixes keep the declared class"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"ui:prefs","value":{"open":true},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request","match":{"error":{"details":{"namespace":"ui","bound_storage_class":"synced-store"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"plugins:manifest","value":{"x":1},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request","match":{"error":{"details":{"namespace":"plugins","bound_storage_class":"synced-store"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"keys:token","value":{"secret":"nope"},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request","match":{"error":{"details":{"namespace":"keys","bound_storage_class":"host-only"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"synced-store","key":"blobs:cache","value":{"hot":true},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request","match":{"error":{"details":{"namespace":"blobs","bound_storage_class":"local-ui"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.set","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"map:poi-1","value":{"lat":1,"lon":2},"expected_rev":0},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"map:poi-1","rev":1}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"state.get","scope":{"workspace_id":"ws-test"},"params":{"storage_class":"local-ui","key":"map:poi-1"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"key":"map:poi-1","rev":1,"value":{"lat":1,"lon":2}}}}

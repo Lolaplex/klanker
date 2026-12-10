@@ -1,0 +1,13 @@
+{"step":"comment","text":"plugin topic baselines the installed table and carries insert/patch/remove deltas for every lifecycle transition"}
+{"step":"subscribe","as":"plug","topics":["plugin"],"cursor":null}
+{"step":"expect_event","as":"plug","event":"baseline","match":{"topic":"plugin","generation":1,"seq":0,"cursor":"1:0","data":{"plugins":{}}},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.install","scope":{"workspace_id":"ws-test"},"params":{"manifest":{"schema":"plugin/v1","id":"fixture.stream-plugin","version":"1.0.0","trust_tier":"L0","render":"css-only","provides":[],"needs":[],"approved_capabilities":[]},"source":"fixture"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"installed":true,"plugin_id":"fixture.stream-plugin","enabled":false}}}
+{"step":"expect_event","as":"plug","event":"delta","match":{"topic":"plugin","op":"insert","generation":1,"seq":1,"cursor":"1:1","payload":{"workspace_id":"ws-test","plugin_id":"fixture.stream-plugin","plugin":{"id":"fixture.stream-plugin","enabled":false,"origin":"workspace"}}},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.enable","scope":{"workspace_id":"ws-test"},"params":{"plugin_id":"fixture.stream-plugin"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"plugin_id":"fixture.stream-plugin","enabled":true}}}
+{"step":"expect_event","as":"plug","event":"delta","match":{"topic":"plugin","op":"patch","generation":1,"seq":2,"cursor":"1:2","payload":{"workspace_id":"ws-test","plugin_id":"fixture.stream-plugin","plugin":{"id":"fixture.stream-plugin","enabled":true}}},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"plugin.uninstall","scope":{"workspace_id":"ws-test"},"params":{"plugin_id":"fixture.stream-plugin"},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"plugin_id":"fixture.stream-plugin","uninstalled":true}}}
+{"step":"expect_event","as":"plug","event":"delta","match":{"topic":"plugin","op":"remove","generation":1,"seq":3,"cursor":"1:3","payload":{"workspace_id":"ws-test","plugin_id":"fixture.stream-plugin"}},"timeout_ms":3000}
+{"step":"close","as":"plug"}

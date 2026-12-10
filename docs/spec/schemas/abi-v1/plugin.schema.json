@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://klanker.spec/schemas/abi-v1/plugin.schema.json",
+  "title": "abi/v1 plugin lifecycle verbs",
+  "type": "object",
+  "$defs": {
+    "trust_tier": {
+      "type": "string",
+      "enum": ["L0", "L1", "L2"],
+      "description": "L0 = css-only or first-party bundled shadow-wc; L1 = workspace agent-generated shadow-wc (agents-design compiled-ir, host-recomputed irSha256, zero plugin-authored JS; executable code limited to host-pinned first-party runtime); L2 = third-party/MCP-app/custom-JS, mandatory sandboxed iframe without allow-same-origin."
+    },
+    "render_kind": {
+      "type": "string",
+      "enum": ["css-only", "shadow-wc", "iframe-mcp"]
+    },
+    "manifest": {
+      "type": "object",
+      "required": ["schema", "id", "version", "trust_tier"],
+      "properties": {
+        "schema": {"const": "plugin/v1"},
+        "id": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]*$"},
+        "version": {"type": "string"},
+        "trust_tier": {"$ref": "#/$defs/trust_tier"},
+        "render": {"$ref": "#/$defs/render_kind"},
+        "provides": {"type": "array", "items": {"type": "object"}, "description": "Capability/job declarations; identical declarations dedupe, same id with different shape is a collision and fails install loud before side effects."},
+        "needs": {"type": "array", "items": {"type": "string"}},
+        "approved_capabilities": {"type": "array", "items": {"type": "string"}},
+        "ir_sha256": {"type": "string", "description": "Mandatory for L1 compiled-ir verification."}
+      },
+      "additionalProperties": false
+    },
+    "plugin_row": {
+      "type": "object",
+      "required": ["id", "version", "trust_tier", "enabled"],
+      "properties": {
+        "id": {"type": "string"},
+        "version": {"type": "string"},
+        "trust_tier": {"$ref": "#/$defs/trust_tier"},
+        "enabled": {"type": "boolean"},
+        "origin": {"type": "string", "enum": ["first-party", "workspace", "third-party"]}
+      }
+    },
+    "install_params": {
+      "type": "object",
+      "required": ["manifest"],
+      "properties": {
+        "manifest": {"$ref": "#/$defs/manifest"},
+        "source": {"type": "string", "description": "Provenance reference; verified before registration."}
+      }
+    },
+    "id_params": {
+      "type": "object",
+      "required": ["plugin_id"],
+      "properties": {"plugin_id": {"type": "string"}},
+      "additionalProperties": false
+    }
+  },
+  "description": "The plugin manager is core-owned even when rendered through plugin mechanics. Install validates plugin/v1, verifies provenance/grants, then atomically registers provides rows. enable/disable/uninstall must be fully reversible: DOM, CSS, listeners, subscriptions, and network work disappear at teardown (disposer semantics). Plugins never receive operator bearer tokens; every plugin call carries a scoped (plugin_id, workspace_id, approved_capabilities) grant enforced server-side."
+}

@@ -1,0 +1,18 @@
+{"step":"meta","expect":{"http-fake":"missing"},"expect_reason":{"http-fake":"reference HTTP auth derives only the operator-ui credential from the Bearer token; plugin caller classes can only be passed on in-process bindings"}}
+{"step":"comment","text":"wave A5 grant gating: workshop verbs carry the control-plane grant; secret.mediate carries plugin_requires_grant cap:secret.use"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.snapshot"},"caller":{"id":"plugin:x","class":"plugin-t1","grants":[]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"forbidden","reason":"<any>"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.map.set"},"caller":{"id":"plugin:x","class":"plugin-t1","grants":[]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"forbidden","reason":"<any>"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.map.set","params":{"object_id":"n"}},"caller":{"id":"plugin:x","class":"plugin-t1","grants":[]}}}
+{"step":"expect_error","code":"forbidden"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.snapshot","params":{}},"caller":{"id":"plugin:x","class":"plugin-t1","grants":[]}}}
+{"step":"expect_error","code":"forbidden"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"secret.mediate"},"caller":{"id":"plugin:x","class":"plugin-t1","grants":[]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"forbidden","reason":"<any>"}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"secret.mediate","params":{"key":"X","purpose":"board.mcp"}},"caller":{"id":"plugin:x","class":"plugin-t1","grants":[]}}}
+{"step":"expect_error","code":"forbidden"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"secret.mediate"},"caller":{"id":"plugin:x","class":"plugin-t1","grants":["cap:secret.use"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok","provider":{"provider_id":"core.secret.mediate"}}}}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.resolve","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"secret.mediate.revoke"},"caller":{"id":"plugin:x","class":"plugin-t1","grants":["cap:secret.use"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"status":"ok","provider":{"provider_id":"core.secret.mediate.revoke"}}}}

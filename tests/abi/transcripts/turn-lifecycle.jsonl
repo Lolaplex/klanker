@@ -1,0 +1,13 @@
+{"step":"comment","text":"submit returns a handle immediately; steer and scripted token deltas arrive on the turn topic before terminal turn_end. The subscription is opened before submission so the fixture is timing-deterministic."}
+{"step":"subscribe","as":"sub1","topics":["turn"],"cursor":null}
+{"step":"expect_event","as":"sub1","event":"baseline","match":{"topic":"turn","generation":1,"seq":0,"cursor":"1:0"},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.submit","scope":{"workspace_id":"ws-test","session_id":"s-1"},"params":{"session_id":"s-1","input":{"text":"HOLD-UNTIL-STEER hello fixture"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}},"capture":{"turn_id":"result.turn_id","operation_id":"result.operation_id"}}
+{"step":"expect_response","match":{"ok":true,"operation_id":"$operation_id","result":{"operation_id":"$operation_id","turn_id":"$turn_id","host_id":"<any>","stream_cursor":"<any>"}}}
+{"step":"expect_schema","schema":"turn.schema.json#/$defs/submit_result","target":"last_result"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.steer","scope":{"workspace_id":"ws-test","session_id":"s-1"},"params":{"turn_id":"$turn_id","input":{"text":"steer now"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"accepted":true,"turn_id":"$turn_id"}}}
+{"step":"expect_event","as":"sub1","event":"delta","match":{"op":"append","seq":1,"payload":{"kind":"steer","text":"steer now","turn_id":"$turn_id"}},"timeout_ms":3000}
+{"step":"expect_event","as":"sub1","event":"delta","match":{"op":"append","seq":2,"payload":{"kind":"token","token":"reference-","turn_id":"$turn_id"}},"timeout_ms":3000}
+{"step":"expect_event","as":"sub1","event":"delta","match":{"op":"append","seq":3,"payload":{"kind":"token","token":"output","turn_id":"$turn_id"}},"timeout_ms":3000}
+{"step":"expect_event","as":"sub1","event":"terminal","match":{"kind":"turn_end","settled":true,"operation_id":"$operation_id","topic":"turn","generation":1,"seq":4,"cursor":"1:4","result":{"turn_id":"$turn_id","text":"reference-output"}},"timeout_ms":3000}
+{"step":"close","as":"sub1"}

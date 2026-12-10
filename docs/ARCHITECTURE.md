@@ -74,6 +74,12 @@ Host-local by contract — no sync path may carry them:
   bot tokens, webhook URLs, VAPID keys/subscriptions (only the portable
   category matrix and quiet hours may become `notif_pref:*` datoms)
 - ephemeral `<ws>/run/` state (delegates, procs, lockfiles)
+- `<ws>/.local/` per-device UI state — the `local-ui` file piles and
+  `dev:*` chrome keys (window geometry, overlay flags). A dotted dir
+  fails `agents_sync.is_path_safe` and sits outside the file-sync
+  domain allowlist, so the pile is per-device by construction; synced
+  UI state lives as `state:*` datoms in `<ws>/store.db` instead (ops
+  sync, raw .db never does).
 
 Enforcement is at two ends: `agents_sync/domains.py` blocks names,
 parts and extensions (`FORBIDDEN_*`, `is_path_safe`) before collection,

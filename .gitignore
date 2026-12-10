@@ -22,6 +22,8 @@ apps/web/dist/
 apps/web/test-results/
 apps/web/playwright-report/
 src/klanker/_web/
+apps/web-shell/dist/
+src/klanker/_web_next/
 
 # Tauri desktop shell
 apps/desktop/src-tauri/target/
@@ -31,3 +33,6 @@ node_modules/
 
 # Local exploration art assets
 /icons/
+
+# abi/v1 conformance receipts are local measured artifacts
+tests/abi/receipts/

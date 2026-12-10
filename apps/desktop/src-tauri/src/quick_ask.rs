@@ -1,4 +1,11 @@
-//! Pre-warmed quick-ask spotlight window, persisted config, and the global hotkey.
+//! Quick-ask persisted config and the global hotkey.
+//!
+//! Window mechanics (frameless overlay, fractional positioning, drag
+//! persistence, blur-hide, present flow) live in `crate::overlay` — the
+//! dumbo port of Wave P3b. This module keeps what the overlay consumes:
+//! the `quick_ask` section of `desktop.json`, the shared desktop.json
+//! read/update helpers (the `overlay` anchor section rides the same file),
+//! and the validated single-hotkey registration.
 //!
 //! The window is created hidden at app setup so the first hotkey press is a
 //! focus operation, not a webview cold start. The same hotkey stays registered
@@ -12,10 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
-use tauri::{
-    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent,
-};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub const QUICK_ASK_LABEL: &str = "quick-ask";
@@ -130,48 +134,35 @@ fn config_from_map(map: &Map<String, Value>) -> Result<QuickAskConfig, String> {
     validate_shortcut(shortcut).map(|shortcut| QuickAskConfig { enabled, shortcut })
 }
 
-pub(crate) fn load_config_at(host_dir: &Path) -> Result<QuickAskConfig, String> {
+/// Read `desktop.json` as a mutable top-level object. Missing/empty file →
+/// empty map; corrupt JSON or a non-object root → Err, so no caller ever
+/// overwrites a broken file with a fresh one.
+pub(crate) fn read_desktop_json_at(host_dir: &Path) -> Result<Map<String, Value>, String> {
     let path = config_path_at(host_dir);
     if !path.exists() {
-        return Ok(QuickAskConfig::default());
+        return Ok(Map::new());
     }
     let raw = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     if raw.trim().is_empty() {
-        return Ok(QuickAskConfig::default());
+        return Ok(Map::new());
     }
-    let value: Value =
-        serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?;
-    let map = value
+    serde_json::from_str::<Value>(&raw)
+        .map_err(|e| format!("parse {}: {e}", path.display()))?
         .as_object()
-        .ok_or_else(|| format!("parse {}: root must be an object", path.display()))?;
-    config_from_map(map)
+        .cloned()
+        .ok_or_else(|| format!("parse {}: root must be an object", path.display()))
 }
 
-pub(crate) fn save_config_at(host_dir: &Path, config: &QuickAskConfig) -> Result<(), String> {
-    validate_shortcut(&config.shortcut)?;
+/// Read-modify-write `desktop.json` atomically (temp file + rename). Every
+/// section (`quick_ask`, `overlay`) rides this so unrelated keys survive.
+pub(crate) fn update_desktop_json_at(
+    host_dir: &Path,
+    update: impl FnOnce(&mut Map<String, Value>),
+) -> Result<(), String> {
     fs::create_dir_all(host_dir).map_err(|e| format!("create host dir: {e}"))?;
     let path = config_path_at(host_dir);
-    let mut map: Map<String, Value> = if path.exists() {
-        let raw = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        if raw.trim().is_empty() {
-            Map::new()
-        } else {
-            serde_json::from_str::<Value>(&raw)
-                .map_err(|e| format!("parse {}: {e}", path.display()))?
-                .as_object()
-                .cloned()
-                .ok_or_else(|| format!("parse {}: root must be an object", path.display()))?
-        }
-    } else {
-        Map::new()
-    };
-    map.insert(
-        CONFIG_KEY.to_string(),
-        serde_json::json!({
-            "enabled": config.enabled,
-            "shortcut": config.shortcut,
-        }),
-    );
+    let mut map = read_desktop_json_at(host_dir)?;
+    update(&mut map);
     let mut payload =
         serde_json::to_string_pretty(&Value::Object(map)).map_err(|e| e.to_string())?;
     payload.push('\n');
@@ -191,6 +182,31 @@ pub(crate) fn save_config_at(host_dir: &Path, config: &QuickAskConfig) -> Result
     Ok(())
 }
 
+pub(crate) fn load_config_at(host_dir: &Path) -> Result<QuickAskConfig, String> {
+    let path = config_path_at(host_dir);
+    if !path.exists() {
+        return Ok(QuickAskConfig::default());
+    }
+    let map = read_desktop_json_at(host_dir)?;
+    if map.is_empty() {
+        return Ok(QuickAskConfig::default());
+    }
+    config_from_map(&map)
+}
+
+pub(crate) fn save_config_at(host_dir: &Path, config: &QuickAskConfig) -> Result<(), String> {
+    validate_shortcut(&config.shortcut)?;
+    update_desktop_json_at(host_dir, |map| {
+        map.insert(
+            CONFIG_KEY.to_string(),
+            serde_json::json!({
+                "enabled": config.enabled,
+                "shortcut": config.shortcut,
+            }),
+        );
+    })
+}
+
 fn canonical_key(code: tauri_plugin_global_shortcut::Code) -> String {
     let raw = code.to_string();
     if raw.len() == 4 && raw.starts_with("Key") {
@@ -204,13 +220,43 @@ fn canonical_key(code: tauri_plugin_global_shortcut::Code) -> String {
 
 fn canonical_modifier(token: &str) -> Option<&'static str> {
     match token.trim().to_ascii_lowercase().as_str() {
-        "alt" | "option" => Some("Alt"),
-        "ctrl" | "control" => Some("Ctrl"),
-        "shift" => Some("Shift"),
-        "cmd" | "command" | "super" => Some("Super"),
+        "alt" | "option" | "altgr" => Some("Alt"),
+        "ctrl" | "control" | "strg" | "steuerung" => Some("Ctrl"),
+        "shift" | "umschalt" => Some("Shift"),
+        "cmd" | "command" | "super" | "win" | "windows" | "meta" => Some("Super"),
         "cmdorctrl" | "cmdorcontrol" | "commandorctrl" | "commandorcontrol" => Some("CmdOrCtrl"),
         _ => None,
     }
+}
+
+/// English key-name synonyms the plugin parser also needs canonicalized —
+/// dumbo `normalize_hotkey` accepted German modifiers AND key names
+/// ("Leer(taste)" = Space); the parser only speaks the English spellings.
+fn canonical_key_token(token: &str) -> String {
+    match token.trim().to_ascii_lowercase().as_str() {
+        "leer" | "leertaste" | "space" | "spacebar" => "Space".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Normalize a user-typed accelerator into plugin-parseable English tokens
+/// before validation — dumbo `normalize_hotkey`'s EN/DE tolerance, folded
+/// into the validated path so a German "Strg+Leer" registers like the EN
+/// "Ctrl+Space" instead of failing the parser outright.
+fn normalize_shortcut_input(input: &str) -> String {
+    let tokens: Vec<&str> = input.trim().split('+').map(str::trim).collect();
+    if tokens.len() < 2 || tokens.iter().any(|t| t.is_empty()) {
+        return input.trim().to_string();
+    }
+    let mut out: Vec<String> = Vec::with_capacity(tokens.len());
+    for token in &tokens[..tokens.len() - 1] {
+        let normalized = canonical_modifier(token)
+            .map(str::to_string)
+            .unwrap_or_else(|| token.to_string());
+        out.push(normalized);
+    }
+    out.push(canonical_key_token(tokens[tokens.len() - 1]));
+    out.join("+")
 }
 
 /// Validate and canonicalize the user-facing accelerator. Validation is
@@ -222,12 +268,13 @@ pub(crate) fn validate_shortcut(input: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err("shortcut is empty".to_string());
     }
-    let parsed =
-        Shortcut::from_str(trimmed).map_err(|e| format!("invalid shortcut '{trimmed}': {e}"))?;
+    let normalized = normalize_shortcut_input(trimmed);
+    let parsed = Shortcut::from_str(&normalized)
+        .map_err(|e| format!("invalid shortcut '{trimmed}': {e}"))?;
     if parsed.mods.is_empty() {
         return Err("shortcut needs at least one modifier".to_string());
     }
-    let tokens: Vec<&str> = trimmed.split('+').map(str::trim).collect();
+    let tokens: Vec<&str> = normalized.split('+').map(str::trim).collect();
     if tokens.len() < 2 || tokens.iter().any(|t| t.is_empty()) {
         return Err(format!("invalid shortcut '{trimmed}'"));
     }
@@ -273,83 +320,26 @@ fn unregister_shortcut(app: &AppHandle, shortcut: &str) {
     }
 }
 
-/// Create or reuse the hidden pre-warmed spotlight window.
-pub fn ensure_quick_ask_window(app: &AppHandle) -> Result<WebviewWindow, String> {
-    if let Some(window) = app.get_webview_window(QUICK_ASK_LABEL) {
-        return Ok(window);
-    }
-    let window = WebviewWindowBuilder::new(
-        app,
-        QUICK_ASK_LABEL,
-        WebviewUrl::App("index.html?view=quick-ask".into()),
-    )
-    .title("Klanker Quick Ask")
-    .inner_size(640.0, 420.0)
-    .resizable(false)
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .visible(false)
-    .center()
-    .focused(false)
-    .build()
-    .map_err(|e| format!("create quick-ask window: {e}"))?;
-
-    let blurred = window.clone();
-    window.on_window_event(move |event| match event {
-        WindowEvent::Focused(false) => {
-            let _ = blurred.hide();
-        }
-        WindowEvent::CloseRequested { api, .. } => {
-            api.prevent_close();
-            let _ = blurred.hide();
-        }
-        _ => {}
-    });
-    Ok(window)
-}
-
 fn quick_ask_enabled(app: &AppHandle) -> bool {
     app.try_state::<QuickAskState>()
         .and_then(|state| state.0.lock().ok().map(|rt| rt.config.enabled))
         .unwrap_or(true)
 }
 
-fn present_quick_ask(app: &AppHandle) {
-    match ensure_quick_ask_window(app) {
-        Ok(window) => {
-            let _ = window.center();
-            let _ = window.unminimize();
-            let _ = window.show();
-            let _ = window.set_focus();
-            let _ = app.emit("klanker:quick-ask-open", ());
-        }
-        Err(err) => eprintln!("quick-ask: {err}"),
-    }
-}
-
+/// Hotkey callback: enabled gate → dumbo `on_hotkey` semantics (visible →
+/// hide, else the capture-before-focus present flow in `crate::overlay`);
+/// disabled → raise the main workbench like before.
 pub fn toggle_quick_ask(app: &AppHandle) {
     if !quick_ask_enabled(app) {
         crate::tray::show_main(app);
         return;
     }
-    match ensure_quick_ask_window(app) {
-        Ok(window) => {
-            let visible = window.is_visible().unwrap_or(false);
-            let focused = window.is_focused().unwrap_or(false);
-            if visible && focused {
-                let _ = window.hide();
-            } else {
-                present_quick_ask(app);
-            }
-        }
-        Err(err) => eprintln!("quick-ask: {err}"),
-    }
+    crate::overlay::toggle(app);
 }
 
-/// Install state, pre-warm the window, and register the configured hotkey.
-/// Hotkey registration failure is non-fatal (another OS app may own the key);
-/// the settings command retries and surfaces the registration error loudly.
+/// Install state, pre-warm the overlay window, and register the configured
+/// hotkey. Hotkey registration failure is non-fatal (another OS app may own
+/// the key); the settings command retries and surfaces the error loudly.
 pub fn setup_quick_ask(app: &AppHandle) -> Result<(), String> {
     let config = initial_config();
     let (registered, registered_shortcut, registration_error) =
@@ -366,8 +356,7 @@ pub fn setup_quick_ask(app: &AppHandle) -> Result<(), String> {
         registered_shortcut,
         registration_error,
     })));
-    ensure_quick_ask_window(app)?;
-    Ok(())
+    crate::overlay::setup_overlay(app)
 }
 
 #[tauri::command]
@@ -417,9 +406,7 @@ pub fn set_quick_ask_config(
 
 #[tauri::command]
 pub fn hide_quick_ask(app: AppHandle) {
-    if let Some(window) = app.get_webview_window(QUICK_ASK_LABEL) {
-        let _ = window.hide();
-    }
+    let _ = crate::overlay::hide_overlay(&app);
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -445,9 +432,7 @@ pub fn open_main_session(
     persona: Option<String>,
     session: Option<String>,
 ) {
-    if let Some(window) = app.get_webview_window(QUICK_ASK_LABEL) {
-        let _ = window.hide();
-    }
+    let _ = crate::overlay::hide_overlay(&app);
     if let Some(window) = app.get_webview_window(crate::tray::MAIN_LABEL) {
         let _ = window.unminimize();
         let _ = window.show();
@@ -693,13 +678,37 @@ mod tests {
     }
 
     #[test]
-    fn app_url_query_join_keeps_quick_ask_view() {
-        let base = tauri::Url::parse("http://localhost:1420").unwrap();
-        let joined = base.join("index.html?view=quick-ask").unwrap();
+    fn shortcut_validation_accepts_german_modifier_and_key_names() {
+        // dumbo normalize_hotkey parity: DE spellings register like EN ones.
+        for (input, expected) in [
+            ("Strg+Leer", "Ctrl+Space"),
+            ("Strg+Umschalt+A", "Ctrl+Shift+A"),
+            ("Steuerung+Leertaste", "Ctrl+Space"),
+            ("Ctrl+Leer", "Ctrl+Space"),
+        ] {
+            let canonical = validate_shortcut(input).unwrap();
+            assert_eq!(canonical, expected);
+            assert!(
+                Shortcut::from_str(&canonical).is_ok(),
+                "canonical shortcut no longer parses: {canonical}"
+            );
+        }
+    }
+
+    #[test]
+    fn overlay_url_join_resolves_under_both_origins() {
+        // WebviewUrl::App("index.html?view=quick-ask") must resolve under the
+        // dev server AND the bundled tauri:// origin — the overlay is a
+        // React workbench view, not a separate document.
+        let dev = tauri::Url::parse("http://localhost:1420/").unwrap();
         assert_eq!(
-            joined.as_str(),
+            dev.join("index.html?view=quick-ask").unwrap().as_str(),
             "http://localhost:1420/index.html?view=quick-ask"
         );
-        assert_eq!(joined.query(), Some("view=quick-ask"));
+        let bundled = tauri::Url::parse("tauri://localhost/").unwrap();
+        assert_eq!(
+            bundled.join("index.html?view=quick-ask").unwrap().as_str(),
+            "tauri://localhost/index.html?view=quick-ask"
+        );
     }
 }

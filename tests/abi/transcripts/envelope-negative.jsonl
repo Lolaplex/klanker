@@ -1,0 +1,15 @@
+{"step":"comment","text":"malformed envelopes fail loud as invalid_request; unknown verbs are semantic request rejections"}
+{"step":"send","envelope":{"schema":"abi/v0","verb":"system.health","scope":{"workspace_id":"ws-test"},"params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"system.health","params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"system.health","scope":{"workspace_id":"ws-test"},"params":{},"caller":{"id":"operator","class":"not-a-class","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"system.no_such_verb","scope":{"workspace_id":"ws-test"},"params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"system.health","scope":{"workspace_id":"ws-test","session_id":7},"params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"system.health","scope":{"workspace_id":"ws-test"},"params":{},"idempotency_key":7,"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_error","code":"invalid_request"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"system.health","scope":{"workspace_id":"ws-test"},"params":{},"caller":{"id":"operator","class":"operator-ui","grants":["*"]},"unexpected":true}}
+{"step":"expect_error","code":"invalid_request"}

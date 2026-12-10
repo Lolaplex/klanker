@@ -1,0 +1,9 @@
+{"step":"comment","text":"turn topic opens with a schema-valid baseline then monotonically sequenced typed deltas and a terminal event"}
+{"step":"subscribe","as":"sub1","topics":["turn"],"cursor":null}
+{"step":"expect_event","as":"sub1","event":"baseline","match":{"topic":"turn","generation":1,"seq":0,"cursor":"1:0"},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.submit","scope":{"workspace_id":"ws-test","session_id":"s-stream"},"params":{"session_id":"s-stream","input":{"text":"stream hello"}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}},"capture":{"turn_id":"result.turn_id","operation_id":"result.operation_id"}}
+{"step":"expect_response","match":{"ok":true,"result":{"operation_id":"$operation_id","turn_id":"$turn_id"}}}
+{"step":"expect_event","as":"sub1","event":"delta","match":{"topic":"turn","op":"append","generation":1,"seq":1,"cursor":"1:1","payload":{"kind":"token","token":"reference-"}},"timeout_ms":3000}
+{"step":"expect_event","as":"sub1","event":"delta","match":{"topic":"turn","op":"append","generation":1,"seq":2,"cursor":"1:2","payload":{"kind":"token","token":"output"}},"timeout_ms":3000}
+{"step":"expect_event","as":"sub1","event":"terminal","match":{"kind":"turn_end","settled":true,"operation_id":"$operation_id","topic":"turn","generation":1,"seq":3,"cursor":"1:3"},"timeout_ms":3000}
+{"step":"close","as":"sub1"}

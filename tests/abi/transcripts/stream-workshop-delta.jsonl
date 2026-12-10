@@ -1,0 +1,8 @@
+{"step":"meta","expect":{"inproc-fake":"missing","http-fake":"missing"},"expect_reason":{"inproc-fake":"reference oracle has no store.db map substrate — workshop deltas are kernel-side only","http-fake":"reference oracle has no store.db map substrate — workshop deltas are kernel-side only"}}
+{"step":"comment","text":"workshop.map.set lands as a bounded patch delta on the workshop topic (real kernel only)"}
+{"step":"subscribe","as":"sub1","topics":["workshop"],"cursor":null}
+{"step":"expect_event","as":"sub1","event":"baseline","match":{"topic":"workshop","seq":0,"cursor":"1:0"},"timeout_ms":3000}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"capability.invoke","scope":{"workspace_id":"ws-test"},"params":{"capability_id":"workshop.map.set","params":{"object_id":"node-9","kind":"session","x":3,"y":4}},"caller":{"id":"operator","class":"operator-ui","grants":["*"]}}}
+{"step":"expect_response","match":{"ok":true,"result":{"provider_id":"core.workshop.map.set","output":"<any>"}}}
+{"step":"expect_event","as":"sub1","event":"delta","match":{"topic":"workshop","op":"patch","seq":1,"cursor":"1:1","payload":{"kind":"map.object","workspace_id":"ws-test","object":{"id":"node-9","kind":"session","x":3,"y":4}}},"timeout_ms":3000}
+{"step":"close","as":"sub1"}

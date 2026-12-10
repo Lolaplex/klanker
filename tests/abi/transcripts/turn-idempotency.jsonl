@@ -1,0 +1,6 @@
+{"step":"comment","text":"retrying turn.submit with the same idempotency key returns the original operation handle, not a duplicate turn"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.submit","scope":{"workspace_id":"ws-test","session_id":"s-idem"},"params":{"session_id":"s-idem","input":{"text":"idempotent hello"}},"idempotency_key":"fixture-turn-submit-1","caller":{"id":"operator","class":"operator-ui","grants":["*"]}},"capture":{"turn_id":"result.turn_id","operation_id":"result.operation_id"}}
+{"step":"expect_response","match":{"ok":true,"operation_id":"$operation_id","result":{"operation_id":"$operation_id","turn_id":"$turn_id"}}}
+{"step":"expect_schema","schema":"turn.schema.json#/$defs/submit_result","target":"last_result"}
+{"step":"send","envelope":{"schema":"abi/v1","verb":"turn.submit","scope":{"workspace_id":"ws-test","session_id":"s-idem"},"params":{"session_id":"s-idem","input":{"text":"idempotent hello"}},"idempotency_key":"fixture-turn-submit-1","caller":{"id":"operator","class":"operator-ui","grants":["*"]}},"capture":{"turn_id":"result.turn_id","operation_id":"result.operation_id"}}
+{"step":"expect_response","match":{"ok":true,"operation_id":"$operation_id","result":{"operation_id":"$operation_id","turn_id":"$turn_id","host_id":"<any>"}}}

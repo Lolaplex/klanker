@@ -1,0 +1,7 @@
+name: verification
+kind: inferred
+shape: categorical
+face: in
+membrane: false
+route:
+note: Verification-class signal — measured evidence, oracle health, and conformance truth; fires when a gate, harness, or receipt changes what may be claimed.

@@ -963,6 +963,46 @@ def test_on_op_persona_batch_emits_persona_changed(link, open_bus):
     assert [e for e in bus if e["kind"] == "store.changed"]
 
 
+def test_on_op_state_batch_emits_uistate_changed(link, open_bus):
+    """Incoming ``state:*`` datoms (synced-store chrome) fan out as
+    ``uistate.changed`` with the committed entity rows — the kernel folds
+    them onto the ui-state topic for connected shells."""
+    from agents_relay import events as relay_events
+    from agents_store.ingest import ingest
+
+    from klanker.msgsync import _fresh_ord, actor, next_seq
+
+    entity = "state:workspace/shell:chrome"
+    origin = actor("state", link.a.local_node, "workspace/shell:chrome")
+    ingest(
+        link.a.conn, origin, next_seq(link.a.conn, origin),
+        _fresh_ord(link.a.conn, link.a.local_node),
+        [
+            (entity, "state:scope", "workspace", True),
+            (entity, "state:key", "shell:chrome", True),
+            (entity, "state:value", json.dumps({"activeTabId": "chat"}), True),
+            (entity, "state:rev", "1", True),
+        ])
+    sub = relay_events.subscribe()
+    try:
+        link.a.drain()
+        link.pump()
+        bus = _drain_bus(sub)
+    finally:
+        relay_events.unsubscribe(sub)
+    evs = [e for e in bus if e["kind"] == "uistate.changed"]
+    assert evs, "state:* datoms ingested without uistate.changed"
+    assert evs[0]["workspace"] == "ws1"
+    assert evs[0]["payload"]["source"] == "sync"
+    entries = evs[0]["payload"]["entries"]
+    row = next(e for e in entries if e["key"] == "shell:chrome")
+    assert row["scope"] == "workspace"
+    assert row["rev"] == 1
+    assert row["value"] == {"activeTabId": "chat"}
+    assert row["deleted"] is False
+    assert [e for e in bus if e["kind"] == "store.changed"]
+
+
 def test_on_op_non_msg_batch_emits_only_store_changed(link, open_bus):
     """A batch without msg:/session: attrs still invalidates the store
     lane but must not cry session.changed — the sidebar would re-pull

@@ -36,6 +36,10 @@ export function useInstances(args: {
   instancesRef.current = instances;
   const selectRef = useRef(onSelectInstance);
   selectRef.current = onSelectInstance;
+  // First-selection latch: the boot listKlankers can lose the serve-start
+  // race (401 on a cold token cache); the bootstrap path is the second
+  // chance to land on `local` — whichever runs first wins exactly once.
+  const didSelectRef = useRef(false);
   const loadSettingsRef = useRef(loadSettings);
   loadSettingsRef.current = loadSettings;
   const wsNoteRef = useRef(setWsNote);
@@ -73,6 +77,12 @@ export function useInstances(args: {
             // remotes merged in by endpoint host are accurate.
             const list = await api.listKlankers();
             setInstances(list);
+            if (!didSelectRef.current) {
+              didSelectRef.current = true;
+              selectRef.current(
+                list.find((i) => i.id === "local") ?? boot.instance
+              );
+            }
           } catch (e) {
             wsNoteRef.current(
               `local relay unavailable: ${e instanceof Error ? e.message : String(e)}`
@@ -101,7 +111,10 @@ export function useInstances(args: {
         const initial =
           list.find((i) => i.id === "local" || i.kind === "local") ??
           (caps.spawn ? null : localInstance());
-        if (initial) selectRef.current(initial);
+        if (initial && !didSelectRef.current) {
+          didSelectRef.current = true;
+          selectRef.current(initial);
+        }
       } catch (e) {
         console.error("Failed to load instances:", e);
       }

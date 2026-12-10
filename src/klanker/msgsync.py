@@ -40,8 +40,14 @@ MSG_ATTRS = {
     "msg:host": ("text", "one"),
     "msg:persona": ("text", "one"),
     "msg:user": ("text", "one"),
+    # display name of the human actor (room sessions): msg:user stays the
+    # portable alias; user_name is what UI and prompts render.
+    "msg:user_name": ("text", "one"),
     "msg:frame_id": ("text", "one"),
     "msg:deleted": ("bool", "one"),
+    # room binding: a session carrying conversation is a durable room —
+    # one record per channel, shared by every participant.
+    "session:conversation": ("text", "one"),
     # session binding state (klanker#136) -- slow fields only; the run
     # lock itself lives in hub leases, never in the log.
     "session:host": ("text", "one"),
@@ -75,7 +81,8 @@ PROJ_ROLES = ("user", "assistant", "system")
 # file import, session binding). ``local_origin_prefixes(node)`` turns
 # them into exact per-host prefixes for ops_since(local_origins=...), so
 # a peer's projections relayed through the hub are never echoed back.
-LOCAL_ACTOR_KINDS = ("proj", "import", "bind", "notif")
+# ``state`` is the abi/v1 synced-store chrome lane (kernel/state.py).
+LOCAL_ACTOR_KINDS = ("proj", "import", "bind", "notif", "map", "board", "state")
 
 
 def actor(kind: str, node: str, rest: str) -> str:
@@ -458,6 +465,23 @@ def project_event(conn, node: str, ev, *, traces_dir=None) -> str:
     user = str(meta.get("alias") or meta.get("user") or "")
     if user:
         datoms.append((e, "msg:user", user, True))
+    actor_meta = meta.get("actor") if isinstance(meta.get("actor"), dict) else {}
+    user_name = str(
+        actor_meta.get("display_name")
+        or actor_meta.get("server_nick")
+        or actor_meta.get("username")
+        or meta.get("user_name")
+        or "")
+    if user_name:
+        datoms.append((e, "msg:user_name", user_name, True))
+    conv = str(meta.get("conversation") or "")
+    if conv:
+        se = f"session:{session_id}"
+        cur = conn.execute(
+            "SELECT v FROM v_current WHERE e = ? AND a = 'session:conversation'",
+            (se,)).fetchone()
+        if not cur or str(cur[0]) != conv:
+            datoms.append((se, "session:conversation", conv, True))
     cover = _covering_frame(conn, session_id, ts)
     if cover:
         # dead on arrival: the frame covering this span already landed
@@ -582,9 +606,10 @@ def session_summary(conn, session_id: str) -> dict:
             (e,)):
         out[a.split(":", 1)[1]] = v
     for r in _live_msgs(conn, session_id):
-        if r.get("persona") or r.get("user"):
+        if r.get("persona") or r.get("user") or r.get("user_name"):
             out.setdefault("persona", str(r.get("persona") or ""))
             out.setdefault("user", str(r.get("user") or ""))
+            out.setdefault("user_name", str(r.get("user_name") or ""))
             break
     if not out.get("title") or not out.get("last_active"):
         live = _live_msgs(conn, session_id)
