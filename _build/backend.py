@@ -31,17 +31,22 @@ def _stamped_pyproject():
         finally:
             _depth -= 1
         return
-    original = PYPROJECT.read_text(encoding="utf-8")
+    original_bytes = PYPROJECT.read_bytes()
+    original = original_bytes.decode("utf-8")
     target = version_for_build()
     stamped = render_project_version(original, target)
+    stamped_bytes = stamped.encode("utf-8")
     _depth = 1
-    if stamped != original:
-        PYPROJECT.write_text(stamped, encoding="utf-8")
+    if stamped_bytes != original_bytes:
+        PYPROJECT.write_bytes(stamped_bytes)
     try:
         yield
     finally:
-        if stamped != original:
-            PYPROJECT.write_text(original, encoding="utf-8")
+        # Restore the exact bytes: a text round-trip normalizes CRLF to LF,
+        # which leaves pyproject.toml permanently modified on autocrlf
+        # checkouts and makes every later hook stamp ".dirty".
+        if stamped_bytes != original_bytes:
+            PYPROJECT.write_bytes(original_bytes)
         _depth = 0
 
 
