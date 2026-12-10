@@ -175,6 +175,7 @@ def apply_action(
     page: str = "",
     answers: dict[str, Any] | None = None,
     host=None,
+    workspace: str = "",
 ) -> dict[str, Any]:
     if action == "advance":
         return advance_record(record)
@@ -187,7 +188,7 @@ def apply_action(
         posted = {} if action == "skip" else (answers or {})
         if current["step"] == "setup":
             return submit_setup(record, page, posted, skip=action == "skip")
-        return submit_page(record, page, posted, skip=action == "skip", host=host)
+        return submit_page(record, page, posted, skip=action == "skip", host=host, workspace=workspace)
     raise OnboardingError("The action is not valid.")
 
 
@@ -198,6 +199,7 @@ def submit_page(
     *,
     skip: bool,
     host,
+    workspace: str = "",
 ) -> dict[str, Any]:
     """Store one questionnaire page and open the next unanswered page."""
     current = _plain(record)
@@ -212,6 +214,7 @@ def submit_page(
         stored["name"] = _name(answers.get("name"))
         if not stored["did"]:
             stored["did"] = mint_user_did(host, current["user"])
+        _write_profile_name(host, workspace, stored["name"])
     elif page == "vocation":
         if skip:
             stored["vocation"] = []
@@ -236,6 +239,50 @@ def submit_page(
     if index + 1 < len(QUESTION_PAGES):
         return {**nxt, "page": QUESTION_PAGES[index + 1]}
     return {**nxt, "step": "setup", "page": page}
+
+
+def _write_profile_name(host, workspace: str, name: str) -> None:
+    """Fill the canonical ``## Who`` ``- Name:`` line in workspace USER.md.
+
+    The submitted name is the user's explicit naming claim — it fills the
+    blank template line (or corrects a stale one) so every local turn can
+    stamp it on recorded events instead of rendering ``USER``. Targets the
+    workspace the flow ran in, or every workspace on the host when the
+    caller passes none.
+    """
+    raw = (workspace or "").strip()
+    if raw:
+        targets = [Path(host.workspace(raw).dir)]
+    else:
+        root = Path(host.workspaces_dir)
+        targets = [c for c in sorted(root.iterdir()) if c.is_dir()] if root.is_dir() else []
+    for ws_dir in targets:
+        _merge_profile_name(Path(ws_dir) / "memory" / "USER.md", name)
+
+
+def _merge_profile_name(path: Path, name: str) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    who = next((i for i, l in enumerate(lines) if l.strip().lower() == "## who"), -1)
+    if who >= 0:
+        end = next((i for i in range(who + 1, len(lines)) if lines[i].lstrip().startswith("##")), len(lines))
+        name_row = next(
+            (i for i in range(who + 1, end) if re.match(r"^\s*-\s*Name\s*:", lines[i])),
+            -1,
+        )
+        if name_row >= 0:
+            lines[name_row] = f"- Name: {name}"
+        else:
+            lines.insert(who + 1, f"- Name: {name}")
+    else:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.extend(["## Who", f"- Name: {name}"])
+    if not lines or not lines[0].strip().startswith("#"):
+        lines[0:0] = ["# Agent profile", ""]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def submit_setup(
@@ -384,7 +431,7 @@ def apply_progress(
     current = read_progress(workspace=workspace, user=user)
     if current.get("ambiguous"):
         raise OnboardingError("Name the user.")
-    nxt = apply_action(current, action, page=page, answers=answers, host=host)
+    nxt = apply_action(current, action, page=page, answers=answers, host=host, workspace=workspace)
     _save(host, nxt)
     return public_view(nxt)
 

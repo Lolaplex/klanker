@@ -321,6 +321,27 @@ def test_answer_refuses_a_closed_page(tmp_path, monkeypatch):
         apply_progress("answer", page="vocation", answers={"vocation": ["pilot"]})
 
 
+def test_name_submit_fills_workspace_user_profile(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    host.create("default")
+    host.create("lab")
+    _patch_keys(monkeypatch)
+    apply_progress("advance")
+    apply_progress("answer", page="name", answers={"name": "Ada"}, workspace="default")
+    profile = (host.workspace("default").memory / "USER.md").read_text(encoding="utf-8")
+    assert "- Name: Ada" in profile
+    # An unnamed call reaches every workspace on the host, not just one.
+    apply_progress("restart")
+    apply_progress("advance")
+    apply_progress("answer", page="name", answers={"name": "Bo"})
+    for ws_id in ("default", "lab"):
+        text = (host.workspace(ws_id).memory / "USER.md").read_text(encoding="utf-8")
+        who = text.split("## Who", 1)[1]
+        assert f"- Name: Bo" in who
+        assert "- Name: Ada" not in who
+
+
 def test_route_round_trip_and_device_token_denied(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     host = _host(tmp_path)
