@@ -127,7 +127,7 @@ jobs:
         run: |
           cat > src-tauri/tauri.canary.conf.json <<EOF
           {
-            "version": "0.3.0-canary.${GITHUB_RUN_NUMBER}",
+            "version": "0.3.0-${GITHUB_RUN_NUMBER}",
             "bundle": {
               "createUpdaterArtifacts": true,
               "resources": ["resources/runtime"]
