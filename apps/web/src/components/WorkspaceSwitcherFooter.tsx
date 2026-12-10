@@ -75,6 +75,13 @@ export function WorkspaceSwitcherFooter({
     [workspaces, savedOrder],
   );
   const named = orderedWorkspaces;
+  const soloGeneratedLocal = Boolean(
+    workspaces.length === 1
+    && activeWs
+    && workspaces[0]?.id === activeWs.id
+    && /^ws_[0-9a-f]{12}$/i.test(activeWs.id)
+    && (!activeWs.sync_policy || activeWs.sync_policy === "local")
+  );
   const orderedIds = useMemo(() => orderedWorkspaces.map((ws) => ws.id), [orderedWorkspaces]);
   const activeNamed = activeWs && !isImplicitWorkspace(activeWs.id) ? activeWs : null;
   const wsLabel = activeNamed?.label || activeNamed?.id || "Workspaces";
@@ -316,7 +323,7 @@ export function WorkspaceSwitcherFooter({
         align="start"
         widthClass={measuredWidthClass}
         trigger={
-          named.length > 0 ? (
+          named.length > 0 && !soloGeneratedLocal ? (
             <button
               type="button"
               aria-label="Switch workspace"
