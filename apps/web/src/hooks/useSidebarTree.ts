@@ -12,7 +12,7 @@ import type { PersonaRow, SessionRow } from "../components/KlankerList";
 import type { ChatBucket } from "../chatBuckets";
 import { LS_TITLES, clipTitle } from "../chatBuckets";
 import { eventsToMessages } from "../chatSync";
-import { dedupeWorkspaces, eagerWorkspaceIds, preferredWorkspaceId, sessionHostPill } from "../wsTree";
+import { dedupeWorkspaces, sessionHostPill } from "../wsTree";
 import { fetchSWR, invalidateSWR, peekSWR, subscribeSWR, swrKey } from "../services/swrCache";
 import { sessionEventsKey, sessionListKey, type SidebarSession } from "../services/sessionCache";
 import { noteServerFace } from "../activity/appearance";
@@ -179,7 +179,7 @@ export function useSidebarTree(args: {
     const prime = peekSWR<WorkspaceRow[]>(workspacesKey);
     if (prime) {
       setWorkspaces(prime);
-      setSelWs((cur) => (cur && prime.some((r) => r.id === cur) ? cur : preferredWorkspaceId(prime)));
+      setSelWs((cur) => cur || prime[0]?.id || "");
     } else {
       setWorkspaces([]);
     }
@@ -191,10 +191,7 @@ export function useSidebarTree(args: {
         const applyRows = (rows: WorkspaceRow[]) => {
           if (stop) return;
           setWorkspaces(rows);
-          setSelWs((cur) => (cur && rows.some((r) => r.id === cur) ? cur : preferredWorkspaceId(rows)));
-          // Sessions of the implicit workspace are the top of the sidebar.
-          // Load that one workspace now. Named workspaces stay lazy (#169).
-          for (const id of eagerWorkspaceIds(rows)) expandWsRef.current(id);
+          setSelWs((cur) => cur || rows[0]?.id || "");
         };
         subscribeCache<WorkspaceRow[]>(workspacesKey, applyRows);
         const cached = peekSWR<WorkspaceRow[]>(workspacesKey);
@@ -222,8 +219,10 @@ export function useSidebarTree(args: {
             })
             .catch(() => {});
         }
-        // Named workspaces stay lazy (klanker#169). applyRows already
-        // loads the implicit workspace, whose threads sit at the top.
+        // No eager expandWs for every row (klanker#169 U15): 3 requests
+        // per workspace fired even for collapsed rows. Details lazy-load
+        // via KlankerList expand/selection; the selected row is expanded
+        // by KlankerList's mount effect.
       } catch (e) {
         if (!stop) setWsNote(`workspaces: ${e instanceof Error ? e.message : e}`);
       }
@@ -243,10 +242,9 @@ export function useSidebarTree(args: {
     // Scope: only workspaces whose details are loaded (expanded at least
     // once) plus the selected one — collapsed rows stay lazy (klanker#169).
     const refresh = () => {
-      const eager = new Set(eagerWorkspaceIds(workspacesRef.current));
       for (const ws of workspacesRef.current) {
         const loaded = !!treePersonasRef.current[ws.id];
-        if (!loaded && ws.id !== selWsRef.current && !eager.has(ws.id)) continue;
+        if (!loaded && ws.id !== selWsRef.current) continue;
         void api
           .listPersonas(inst, ws.id)
           .then((rows) => {
@@ -354,40 +352,30 @@ export function useSidebarTree(args: {
   };
 
   useEffect(() => {
-    if (status?.state !== "running") return;
-    const ids = new Set<string>();
-    if (selWs) ids.add(selWs);
-    for (const id of eagerWorkspaceIds(workspaces)) ids.add(id);
-    for (const id of ids) {
-      const rows = treePersonas[id];
-      if (!rows?.length) continue;
-      for (const persona of rows.slice(0, 20)) expandPersona(id, persona.id);
-    }
+    if (!selWs || status?.state !== "running") return;
+    const rows = treePersonas[selWs];
+    if (!rows?.length) return;
+    for (const persona of rows.slice(0, 20)) expandPersona(selWs, persona.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instId, status?.state, selWs, workspaces, treePersonas]);
+  }, [instId, status?.state, selWs, treePersonas]);
 
   // Cached personas + sessions hydrate before "running" too — the sidebar
   // and the cached last chat appear together on frame 1, refreshed later
   // by the live fetchers once the relay answers.
   useEffect(() => {
     const inst = activeInstance;
-    if (!inst) return;
-    const ids = new Set<string>();
-    if (selWs) ids.add(selWs);
-    for (const id of eagerWorkspaceIds(workspaces)) ids.add(id);
-    for (const id of ids) {
-      const personasKey = swrKey(inst.id, id, "personas");
-      const cached = peekSWR<PersonaRow[]>(personasKey);
-      if (!cached) continue;
-      hydratePersonaFaces(id, cached);
-      setTreePersonas((prev) => (prev[id] ? prev : { ...prev, [id]: cached }));
-      for (const persona of cached.slice(0, 20)) {
-        const rows = peekSWR<SidebarSession[]>(sessionListKey(inst.id, id, persona.id));
-        if (rows) applySessionList(id, persona.id, rows);
-      }
+    if (!inst || !selWs) return;
+    const personasKey = swrKey(inst.id, selWs, "personas");
+    const cached = peekSWR<PersonaRow[]>(personasKey);
+    if (!cached) return;
+    hydratePersonaFaces(selWs, cached);
+    setTreePersonas((prev) => (prev[selWs] ? prev : { ...prev, [selWs]: cached }));
+    for (const persona of cached.slice(0, 20)) {
+      const rows = peekSWR<SidebarSession[]>(sessionListKey(inst.id, selWs, persona.id));
+      if (rows) applySessionList(selWs, persona.id, rows);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instId, selWs, workspaces]);
+  }, [instId, selWs]);
 
   const prefetchSession = (ws: string, persona: string, session: string) => {
     const inst = activeInstance;
@@ -442,7 +430,6 @@ export function useSidebarTree(args: {
           last_active: remote?.last_active ?? last?.timestamp,
           last_message: last?.content ?? remote?.last_message,
           last_role: last ? (last.role === "user" ? "user" : "assistant") : remote?.last_role,
-          channel: remote?.channel,
         };
       });
     const covered = new Set(localRows.map((r) => r.session));
@@ -460,7 +447,6 @@ export function useSidebarTree(args: {
         last_active: s.last_active,
         last_message: s.last_message,
         last_role: s.last_role,
-        channel: s.channel,
       }));
     return [...localRows, ...remoteRows];
   };
@@ -471,14 +457,16 @@ export function useSidebarTree(args: {
     const workspacesKey = swrKey(inst.id, "_root", "workspaces");
     subscribeCache<WorkspaceRow[]>(workspacesKey, (rows) => {
       setWorkspaces(rows);
-      setSelWs((cur) => (cur && rows.some((r) => r.id === cur) ? cur : preferredWorkspaceId(rows)));
-      for (const id of eagerWorkspaceIds(rows)) expandWsRef.current(id);
+      setSelWs((cur) => cur || rows[0]?.id || "");
     });
     void fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "local" })
       .then((rows) => {
         setWorkspaces(rows);
-        setSelWs((cur) => (cur && rows.some((r) => r.id === cur) ? cur : preferredWorkspaceId(rows)));
-        for (const id of eagerWorkspaceIds(rows)) expandWsRef.current(id);
+        setSelWs((cur) => cur || rows[0]?.id || "");
+        // No eager expandWs for every row (klanker#169 U15): 3 requests
+        // per workspace fired even for collapsed rows. Details lazy-load
+        // via KlankerList expand/selection; the selected row is expanded
+        // by KlankerList's mount effect.
       })
       .catch(() => {});
   };

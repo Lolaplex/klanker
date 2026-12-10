@@ -167,28 +167,6 @@ describe("workbench rail shell", () => {
     }
   });
 
-  it("does not print the literal default workspace name", async () => {
-    const fx = stubFetch(() => ({ ok: true }));
-    const r = await renderInDom(React.createElement(WorkbenchRail, {
-      instance: inst,
-      workspace: "default",
-      workspaceLabel: "default",
-      session: "ses_1",
-      sessionTitle: "a thread",
-      onClose: () => {},
-      notify: () => {},
-    }));
-    try {
-      await flush(20);
-      const text = document.body.textContent || "";
-      assert.ok(!text.toLowerCase().includes("default"), "rail still prints the implicit workspace name");
-      assert.ok(text.includes("a thread"), "session title missing from the rail");
-    } finally {
-      r.unmount();
-      fx.restore();
-    }
-  });
-
   it("App mounts the rail and Ctrl/Cmd+J toggles it", () => {
     const src = readFileSync("src/App.tsx", "utf-8");
     assert.ok(src.includes("WorkbenchRail"), "rail not mounted in App");

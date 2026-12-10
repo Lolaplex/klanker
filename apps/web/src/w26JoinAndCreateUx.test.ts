@@ -282,8 +282,8 @@ describe("W26 sidebar join entry", () => {
       })
     );
     try {
-      const trigger = document.querySelector('button[aria-label="Workspace menu"]') as HTMLButtonElement;
-      assert.ok(trigger, "workspace menu missing");
+      const trigger = Array.from(document.querySelectorAll("button")).find((el) => el.textContent?.includes("alpha"));
+      assert.ok(trigger, "switcher trigger missing");
       await act(async () => {
         trigger.click();
         await new Promise((res) => setTimeout(res, 20));

@@ -5,7 +5,6 @@ import { api } from "../services/api";
 import { swrKey, useSWR } from "../services/swrCache";
 import { dialogs } from "../services/dialogs";
 import { friendlyHostName } from "../hostPicker";
-import { visibleWorkspaceLabel } from "../wsTree";
 
 export interface ArchivePanelProps {
   instance: KlankerInstance;
@@ -61,14 +60,13 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
   onWorkspaceRestored,
   onPersonaRestored,
 }) => {
-  const activeWorkspace = workspace.trim();
-  const archiveKey = swrKey(instance.id, activeWorkspace || "_root", "archive");
+  const archiveKey = swrKey(instance.id, workspace || "default", "archive");
   const archiveSwr = useSWR(
     archiveKey,
     async (): Promise<ArchiveData> => {
       const settled = await Promise.allSettled([
         api.listArchivedWorkspaces(instance),
-        activeWorkspace ? api.listArchivedPersonas(instance, activeWorkspace) : Promise.resolve([]),
+        api.listArchivedPersonas(instance, workspace || "default"),
       ]);
       const errors = settled.filter((row): row is PromiseRejectedResult => row.status === "rejected").map((row) => row.reason);
       if (errors.some(missingArchiveEndpoint)) {
@@ -88,7 +86,7 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
   const data = archiveSwr.data;
   const archivedWorkspaces = data?.workspaces ?? [];
   const archivedPersonas = data?.personas ?? [];
-  const activeWorkspaceLabel = visibleWorkspaceLabel(workspace, workspaceLabel);
+  const activeWorkspaceLabel = workspaceLabel || workspace || "default";
 
   const refresh = async () => {
     setNote(null);
@@ -135,10 +133,9 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
     setBusyId(key);
     setNote(null);
     try {
-      if (!activeWorkspace) return;
-      await api.restoreArchivedPersona(instance, activeWorkspace, row.archive_id);
+      await api.restoreArchivedPersona(instance, workspace || "default", row.archive_id);
       await archiveSwr.refresh();
-      onPersonaRestored?.(activeWorkspace);
+      onPersonaRestored?.(workspace || "default");
     } catch (error) {
       setNote(conflictText(error, "Klanker"));
     } finally {
@@ -154,10 +151,9 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
     setBusyId(key);
     setNote(null);
     try {
-      if (!activeWorkspace) return;
-      await api.purgeArchivedPersona(instance, activeWorkspace, row.archive_id);
+      await api.purgeArchivedPersona(instance, workspace || "default", row.archive_id);
       await archiveSwr.refresh();
-      onPersonaRestored?.(activeWorkspace);
+      onPersonaRestored?.(workspace || "default");
     } catch (error) {
       setNote(errText(error));
     } finally {
@@ -222,7 +218,7 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
             <section className="space-y-2" aria-label="Archived Klankers">
               <div className="flex items-center gap-2">
                 <div className="text-[10px] uppercase tracking-wider text-ink-muted">Archived Klankers</div>
-                {activeWorkspaceLabel && <span className="px-1.5 py-0.5 rounded-full border border-strong text-[9px] text-ink-muted">{activeWorkspaceLabel}</span>}
+                <span className="px-1.5 py-0.5 rounded-full border border-strong text-[9px] text-ink-muted">{activeWorkspaceLabel}</span>
               </div>
               {!data && !archiveSwr.error && <div className="text-ink-dim text-[11px]">…</div>}
               {data && archivedPersonas.length === 0 && <div className="text-ink-dim text-[11px]">No archived Klankers in this workspace.</div>}

@@ -4,7 +4,6 @@ import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { BottomSheet } from "./ui/BottomSheet";
 import { bindingText, type HostBinding, type HostRow } from "../hostPicker";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
-import { visibleWorkspaceLabel } from "../wsTree";
 
 interface HeaderProps {
   activeInstance: KlankerInstance | null;
@@ -175,25 +174,8 @@ export const Header: React.FC<HeaderProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [mobileHostOpen, setMobileHostOpen] = React.useState(false);
   const [mobileExportOpen, setMobileExportOpen] = React.useState(false);
-  const [mobileBreakpoint, setMobileBreakpoint] = React.useState(() =>
-    typeof window !== "undefined" ? window.innerWidth < 768 : false
-  );
 
-  React.useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia("(max-width: 767px)");
-    const update = () => setMobileBreakpoint(query.matches);
-    update();
-    if (typeof query.addEventListener === "function") {
-      query.addEventListener("change", update);
-      return () => query.removeEventListener("change", update);
-    }
-    query.addListener(update);
-    return () => query.removeListener(update);
-  }, []);
-
-  const workspaceCrumb = visibleWorkspaceLabel(selWs, workspaceLabel);
-  const workspaceText = workspaceCrumb || activeInstance?.name || "workspace";
+  const workspaceText = workspaceLabel || selWs || activeInstance?.name || "workspace";
   const klankerText = personaLabel || selPersona || "Klanker";
   const hostText = mobileHost?.binding.label || "";
   const mobileMeta = hostText ? `${workspaceText} · ${hostText}` : workspaceText;
@@ -229,7 +211,7 @@ export const Header: React.FC<HeaderProps> = ({
           </span>
         </button>
 
-        <div className="flex h-11 w-11 items-center justify-center">{mobileBreakpoint ? notificationCenter : null}</div>
+        <div className="flex h-11 w-11 items-center justify-center">{notificationCenter}</div>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(true)}
@@ -247,11 +229,9 @@ export const Header: React.FC<HeaderProps> = ({
         <nav aria-label="Current context" className="flex min-w-0 items-center justify-center gap-1 font-mono text-[11px]" data-tauri-drag-region>
           {activeInstance ? (
             <>
-              {workspaceCrumb && (
-                <button type="button" onClick={onOpenWorkspace} className="max-w-32 truncate rounded px-1 py-1 text-left font-semibold text-ink-primary hover:bg-hover" title="Workspace settings">
-                  {workspaceCrumb}
-                </button>
-              )}
+              <button type="button" onClick={onOpenWorkspace} className="max-w-32 truncate rounded px-1 py-1 text-left font-semibold text-ink-primary hover:bg-hover" title="Workspace settings">
+                {workspaceLabel || selWs || activeInstance.name}
+              </button>
               {workspaceUnread > 0 && (
                 <span className="rounded-full bg-accent px-1 text-[9px] text-accent-ink" aria-label={`${workspaceUnread} open handoffs`}>
                   {workspaceUnread}
@@ -259,7 +239,7 @@ export const Header: React.FC<HeaderProps> = ({
               )}
               {selPersona && (
                 <>
-                  {workspaceCrumb && <span className="text-ink-dim">/</span>}
+                  <span className="text-ink-dim">/</span>
                   <span className="inline-flex min-w-0 items-center gap-1">
                     {personaMark}
                     <span className="max-w-24 truncate text-ink-secondary">{personaLabel || selPersona}</span>
@@ -268,7 +248,7 @@ export const Header: React.FC<HeaderProps> = ({
               )}
               {chatTitle && (
                 <>
-                  {(workspaceCrumb || selPersona) && <span className="hidden md:inline text-ink-dim">/</span>}
+                  <span className="hidden md:inline text-ink-dim">/</span>
                   <span className="hidden md:inline max-w-64 truncate text-ink-dim">{chatTitle}</span>
                 </>
               )}
@@ -285,7 +265,7 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           )}
           {controls}
-          {mobileBreakpoint ? null : notificationCenter}
+          {notificationCenter}
           {exportMenu ? (
             <AdaptivePopover
               open={exportOpen}

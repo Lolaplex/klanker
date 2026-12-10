@@ -62,7 +62,7 @@ describe("U19 border hierarchy and monochrome chrome", () => {
     assert.ok(header.includes("border-b border-subtle"), "header divider still heavy");
     assert.ok(header.includes("border border-subtle bg-transparent"), "header controls still boxed");
     assert.ok(list.includes("border-r border-subtle") && list.includes("border-b border-subtle"), "sidebar structural hairlines missing");
-    assert.ok(list.includes('aria-label="New thread"') && list.includes("border-subtle bg-elevated") && list.includes("hover:border-strong"), "new thread restraint missing");
+    assert.ok(list.includes('aria-label="New chat"') && list.includes("border-subtle bg-elevated") && list.includes("hover:border-strong"), "+ new chat restraint missing");
     assert.ok(composer.includes("max-w-3xl") && composer.includes("border-t border-subtle"), "composer centering/top hairline missing");
     const picker = src("src/components/ProviderModelPicker.tsx");
     assert.ok(picker.includes('aria-label="Refresh providers"') && picker.includes("RefreshCw"), "provider refresh picker icon missing");

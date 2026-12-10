@@ -1,7 +1,7 @@
 /** Sidebar view/sort preferences (klanker#171 W21C): per-workspace,
  *  localStorage-persisted view mode, sort mode and custom drag orders. */
 
-export type SidebarSortMode = "last_active" | "custom" | "name" | "channel";
+export type SidebarSortMode = "last_active" | "custom" | "name";
 export type SidebarViewMode = "grouped" | "flat";
 
 export interface SidebarPrefs {
@@ -43,9 +43,7 @@ export function loadSidebarPrefs(ws: string): SidebarPrefs {
     return {
       view: parsed.view === "flat" ? "flat" : "grouped",
       sort:
-        parsed.sort === "custom" || parsed.sort === "name" || parsed.sort === "channel"
-          ? parsed.sort
-          : "last_active",
+        parsed.sort === "custom" || parsed.sort === "name" ? parsed.sort : "last_active",
       personaOrder: Array.isArray(parsed.personaOrder)
         ? parsed.personaOrder.filter((x): x is string => typeof x === "string")
         : [],
