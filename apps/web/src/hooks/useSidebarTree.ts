@@ -442,6 +442,7 @@ export function useSidebarTree(args: {
           last_active: remote?.last_active ?? last?.timestamp,
           last_message: last?.content ?? remote?.last_message,
           last_role: last ? (last.role === "user" ? "user" : "assistant") : remote?.last_role,
+          channel: remote?.channel,
         };
       });
     const covered = new Set(localRows.map((r) => r.session));
@@ -459,6 +460,7 @@ export function useSidebarTree(args: {
         last_active: s.last_active,
         last_message: s.last_message,
         last_role: s.last_role,
+        channel: s.channel,
       }));
     return [...localRows, ...remoteRows];
   };

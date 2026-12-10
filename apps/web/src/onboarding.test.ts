@@ -405,6 +405,90 @@ describe("start frame", () => {
     }
   });
 
+  it("keeps an unsubmitted answer when the user goes back and forward again", async () => {
+    const order: QuestionPage[] = ["name", "vocation", "interests", "goal"];
+    const Harness = () => {
+      const [rec, setRec] = React.useState<StartRecord>(() =>
+        atPage("interests", { name: "Ada", did: "did:key:z6Mkada" })
+      );
+      return React.createElement(OnboardingFrame, {
+        record: rec,
+        onBack: () => setRec((cur) => ({ ...cur, page: "vocation" })),
+        onSubmit: (page, answers, action) => {
+          setRec((cur) => {
+            if (action !== "answer") return cur;
+            const stored = { ...cur.answers };
+            if (page === "vocation") {
+              stored.vocation = answers.vocation;
+              stored.vocation_text = answers.vocation_text;
+            }
+            if (page === "interests") {
+              stored.interests = answers.interests;
+              stored.interests_text = answers.interests_text;
+            }
+            const next = order[order.indexOf(page) + 1] ?? "goal";
+            return { ...cur, answers: stored, page: next, answered: [...cur.answered, page] };
+          });
+        },
+      });
+    };
+    const view = await renderInDom(React.createElement(Harness));
+    try {
+      const note = document.querySelector("[data-free-text]") as HTMLInputElement;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        setter?.call(note, "maps");
+        note.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => (document.querySelector("[data-back]") as HTMLButtonElement).click());
+      assert.equal(document.querySelector("[data-question-page]")?.getAttribute("data-question-page"), "vocation");
+      await act(async () => (document.querySelector("[data-continue]") as HTMLButtonElement).click());
+      assert.equal(document.querySelector("[data-question-page]")?.getAttribute("data-question-page"), "interests");
+      assert.equal((document.querySelector("[data-free-text]") as HTMLInputElement).value, "maps");
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("keeps an unsubmitted host choice when going back and forward again", async () => {
+    const order = ["model", "host", "agents"] as const;
+    const Harness = () => {
+      const [rec, setRec] = React.useState<StartRecord>(() =>
+        record("setup", { setup_page: "host", setup: { provider: "echo", provider_model: "", host_place: "" } })
+      );
+      return React.createElement(OnboardingFrame, {
+        record: rec,
+        onBack: () => setRec((cur) => ({ ...cur, setup_page: "model" })),
+        onSetup: (page, setup, action) => {
+          setRec((cur) => {
+            if (action !== "answer") return cur;
+            const stored = { ...cur.setup };
+            if (page === "model") {
+              stored.provider = setup.provider;
+              stored.provider_model = setup.provider_model;
+            }
+            if (page === "host") stored.host_place = setup.host_place;
+            const next = order[order.indexOf(page as (typeof order)[number]) + 1] ?? "agents";
+            return { ...cur, setup: stored, setup_page: next, setup_answered: [...cur.setup_answered, page] };
+          });
+        },
+      });
+    };
+    const view = await renderInDom(React.createElement(Harness));
+    try {
+      const toggle = () => document.querySelector('[role="switch"][aria-label="Remote host"]') as HTMLButtonElement;
+      assert.equal(toggle().getAttribute("aria-checked"), "false");
+      await act(async () => toggle().click());
+      await act(async () => (document.querySelector("[data-back]") as HTMLButtonElement).click());
+      assert.equal(document.querySelector("[data-setup-page]")?.getAttribute("data-setup-page"), "model");
+      await act(async () => (document.querySelector("[data-continue]") as HTMLButtonElement).click());
+      assert.equal(document.querySelector("[data-setup-page]")?.getAttribute("data-setup-page"), "host");
+      assert.equal(toggle().getAttribute("aria-checked"), "true", "remote choice lost after back/forward");
+    } finally {
+      view.unmount();
+    }
+  });
+
   it("skips the goal page without an answer", async () => {
     let action = "";
     const view = await renderInDom(

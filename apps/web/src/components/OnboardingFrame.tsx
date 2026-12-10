@@ -98,11 +98,59 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
   advanceRef.current = onAdvance;
   submitRef.current = onSubmit;
   setupSubmitRef.current = onSetup;
+  // Fields the user edited but has not submitted yet. Back/Continue page
+  // moves and the record echo that follows a save must not clobber them.
+  const dirtyRef = useRef(new Set<keyof StartAnswers>());
+  const setupDirtyRef = useRef(new Set<keyof SetupAnswers>());
+  const trackDraft = (next: StartAnswers) => {
+    setDraft((cur) => {
+      for (const key of Object.keys(next) as (keyof StartAnswers)[]) {
+        if (next[key] !== cur[key]) dirtyRef.current.add(key);
+      }
+      return next;
+    });
+  };
+  const trackSetupDraft = (next: SetupAnswers) => {
+    setSetupDraft((cur) => {
+      for (const key of Object.keys(next) as (keyof SetupAnswers)[]) {
+        if (next[key] !== cur[key]) setupDirtyRef.current.add(key);
+      }
+      return next;
+    });
+  };
   useEffect(() => {
-    setDraft(record?.answers ?? emptyAnswers());
-  }, [answersKey, record?.page, record?.user]);
+    const saved = record?.answers ?? emptyAnswers();
+    const dirty = dirtyRef.current;
+    if (JSON.stringify(saved) === JSON.stringify(emptyAnswers())) {
+      dirty.clear();
+      setDraft(saved);
+      return;
+    }
+    setDraft((cur) => {
+      const merged = { ...saved };
+      dirty.forEach((key) => {
+        if (cur[key] === saved[key]) dirty.delete(key);
+        else (merged as Record<string, unknown>)[key] = cur[key];
+      });
+      return merged;
+    });
+  }, [answersKey, record?.user]);
   useEffect(() => {
-    setSetupDraft(record?.setup ?? emptySetup());
+    const saved = record?.setup ?? emptySetup();
+    const dirty = setupDirtyRef.current;
+    if (JSON.stringify(saved) === JSON.stringify(emptySetup())) {
+      dirty.clear();
+      setSetupDraft(saved);
+    } else {
+      setSetupDraft((cur) => {
+        const merged = { ...saved };
+        dirty.forEach((key) => {
+          if (cur[key] === saved[key]) dirty.delete(key);
+          else (merged as Record<string, unknown>)[key] = cur[key];
+        });
+        return merged;
+      });
+    }
     setKeyText("");
     setChecks({});
   }, [setupKey, record?.setup_page, record?.user]);
@@ -264,7 +312,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
               </>
             )}
             {step === "questionnaire" && (
-              <QuestionPageView page={page} draft={draft} busy={busy} onDraft={setDraft} onEnter={() => go()} />
+              <QuestionPageView page={page} draft={draft} busy={busy} onDraft={trackDraft} onEnter={() => go()} />
             )}
             {step === "setup" && (
               <SetupPageView
@@ -275,7 +323,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
                 keyText={keyText}
                 keyBlocked={keyBlocked}
                 busy={busy}
-                onDraft={setSetupDraft}
+                onDraft={trackSetupDraft}
                 onKeyText={setKeyText}
                 onCheck={(name, status) => setChecks((cur) => ({ ...cur, [name]: status }))}
                 onTest={onTest}

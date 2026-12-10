@@ -2314,6 +2314,7 @@ export function App() {
         workspaceId: pendingName.workspaceId,
         personaId: pendingName.personaId,
         initialName: pendingName.suggestedName || nextDefaultPersonaLabel(tree.personasOf(pendingName.workspaceId)),
+        initialInstruction: "",
         mark: createMark,
         onSkip: skipPendingPersonaCard,
       }
@@ -2323,6 +2324,7 @@ export function App() {
           workspaceId: selWs,
           personaId: firstPersonaRow.id,
           initialName: UNNAMED_PERSONA_LABEL,
+          initialInstruction: startRecord?.answers.goal || "",
           mark: firstMark,
           onSkip: skipFirstPersonaCard,
         }
@@ -2817,6 +2819,7 @@ export function App() {
               workspaceId={personaNameCard.workspaceId}
               personaId={personaNameCard.personaId}
               initialName={personaNameCard.initialName}
+              initialInstruction={personaNameCard.initialInstruction}
               mark={personaNameCard.mark}
               onNamed={onPersonaNamed}
               onSkip={personaNameCard.onSkip}
