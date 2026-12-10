@@ -57,8 +57,31 @@ export function friendlyHostName(id: string, label?: string | null): string {
   if (m) return `host·${m[1].toLowerCase()}`;
   const bare = raw.match(/^([0-9a-f]{6})[0-9a-f]{4,}$/i);
   if (bare) return `host·${bare[1].toLowerCase()}`;
+  const did = raw.match(/^did:key:(z[1-9A-HJ-NP-Za-km-z]{5})/);
+  if (did) return `did·${did[1]}`;
   if (raw.length > 24) return `${raw.slice(0, 12)}…`;
   return raw;
+}
+
+/** Label for an *origin* host id (`origin_host_id`, legacy `session:host`
+ *  bindings): checks the caller's own host first, then the ws hosts map —
+ *  rows match on device_id OR host_id so legacy `host_<hex>` bindings
+ *  still resolve to the machine's real label when a row carries it.
+ *  Falls back to the shortened-id form when no label is known. */
+export function originHostLabel(
+  originHostId: string,
+  opts: {
+    selfHostId?: string | null;
+    selfLabel?: string | null;
+    hosts?: WorkspaceHosts | null;
+  }
+): string {
+  const id = (originHostId || "").trim();
+  if (!id) return "";
+  if (opts.selfHostId === id && opts.selfLabel) return String(opts.selfLabel);
+  const row = hostRowFor(opts.hosts, id);
+  if (row?.label) return row.label;
+  return friendlyHostName(id);
 }
 
 /** The chat host picker only carries information when a choice exists:
