@@ -14,7 +14,7 @@ import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
 import { ThinkingAccordion } from "./ThinkingAccordion";
 import { ToolTimeline, applyLiveTurnEvent, stepsFromSessionEvents, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
-import { useContextMenu } from "./ui/ContextMenu";
+import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 
 export interface OutAttachment {
   data: string;
@@ -561,6 +561,17 @@ export function TurnStatusInline({ status, mark }: { status?: string | null; mar
   );
 }
 
+/** Compact per-turn metrics for the right-click menu: latency, tokens,
+ *  cost joined with dots — null when the turn carries none. */
+export function formatMessageMetrics(m: ChatMessage): string | null {
+  const parts: string[] = [];
+  if (m.elapsed_ms) parts.push(`${Math.round(m.elapsed_ms)}ms`);
+  const totalTok = (m.tokens_in || 0) + (m.tokens_out || 0);
+  if (totalTok > 0) parts.push(totalTok >= 1000 ? `${(totalTok / 1000).toFixed(1)}k tok` : `${totalTok} tok`);
+  if (m.cost_usd && m.cost_usd > 0) parts.push(`$${m.cost_usd < 0.01 ? m.cost_usd.toFixed(4) : m.cost_usd.toFixed(2)}`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
 const MessageBubble = React.memo(function MessageBubble({
   instance,
   message,
@@ -616,12 +627,18 @@ const MessageBubble = React.memo(function MessageBubble({
     void navigator.clipboard?.writeText(message.content || "");
   };
   const openMessageMenu = (e: React.MouseEvent) => {
-    openMenu(e, [
+    const items: ContextMenuItem[] = [
       { id: "copy-markdown", label: "Copy Markdown", icon: <Copy className="h-3 w-3" />, disabled: !message.content, onSelect: copyMarkdown },
       { id: "fork-from-here", label: "Fork from here", icon: <GitFork className="h-3 w-3" />, disabled: !onFork, onSelect: () => onFork?.() },
       { id: "regenerate", label: "Regenerate", icon: <RotateCcw className="h-3 w-3" />, disabled: !onRegenerate, onSelect: () => onRegenerate?.() },
       { id: "read-aloud", label: "Read aloud", icon: <Volume2 className="h-3 w-3" />, disabled: !spokenText.trim(), onSelect: () => void speak() },
-    ]);
+    ];
+    const metricsLabel = !mine ? formatMessageMetrics(message) : null;
+    if (metricsLabel) {
+      items.push({ id: "sep-metrics", separator: true });
+      items.push({ id: "message-metrics", label: metricsLabel, disabled: true });
+    }
+    openMenu(e, items);
   };
   return (
     <div onContextMenu={openMessageMenu} className={`group flex w-full ${mine ? "justify-end" : "justify-start"}`}>
@@ -640,20 +657,6 @@ const MessageBubble = React.memo(function MessageBubble({
           )}
           <span>•</span>
           <span>{new Date(message.timestamp).toLocaleTimeString()}</span>
-          {message.elapsed_ms ? (
-            <>
-              <span>•</span>
-              <span className="text-ink-muted">{message.elapsed_ms}ms</span>
-            </>
-          ) : null}
-          {!mine && message.tier ? (
-            <>
-              <span>•</span>
-              <span data-testid="turn-tier" title={message.turn_mode ? `turn mode: ${message.turn_mode}` : "turn tier"} className="rounded-full border border-subtle px-1 py-px font-mono text-[8px] uppercase tracking-wide text-ink-dim">
-                {message.tier}
-              </span>
-            </>
-          ) : null}
           {(message.content || onRegenerate || onFork) ? (
             <div data-testid="message-actions" className="ml-1 inline-flex shrink-0 items-center gap-0.5 rounded-md border border-subtle bg-surface px-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
               {message.content ? (

@@ -30,6 +30,7 @@ export type TurnEvent = {
   tokens_in?: number;
   tokens_out?: number;
   est_cost_usd?: number;
+  cost_usd?: number;
   model?: string;
   tier?: "fast" | "agent" | "deep" | string;
   mode?: string;

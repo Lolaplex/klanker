@@ -206,6 +206,70 @@ describe("mergeMessages", () => {
     assert.notEqual(messageKey(alice), messageKey(bob));
     assert.equal(mergeMessages([], [alice, bob]).length, 2);
   });
+
+  it("preserves client-side per-message metrics when the server sync replaces a streaming message", () => {
+    const local: ChatMessage[] = [
+      {
+        id: "local-assistant",
+        role: "klanker",
+        content: "streamed answer",
+        timestamp: "2026-01-01T00:00:05Z",
+        elapsed_ms: 4321,
+        thinking: "deep thoughts",
+        tokens_in: 1200,
+        tokens_out: 340,
+        cost_usd: 0.0042,
+      },
+    ];
+    // Server carries a fresh eventId the local streaming bubble never saw.
+    const server: ChatMessage[] = [
+      {
+        id: "evt_9",
+        role: "klanker",
+        content: "streamed answer",
+        timestamp: "2026-01-01T00:00:06Z",
+        eventId: "evt_9",
+      },
+    ];
+    const merged = mergeMessages(local, server);
+    assert.equal(merged.length, 1, "server row must replace the streaming bubble, not duplicate it");
+    const row = merged[0];
+    assert.equal(row.eventId, "evt_9");
+    assert.equal(row.elapsed_ms, 4321, "latency lost in sync");
+    assert.equal(row.thinking, "deep thoughts", "thinking lost in sync");
+    assert.equal(row.tokens_in, 1200, "input tokens lost in sync");
+    assert.equal(row.tokens_out, 340, "output tokens lost in sync");
+    assert.equal(row.cost_usd, 0.0042, "cost lost in sync");
+  });
+
+  it("never overwrites server-provided metrics", () => {
+    const local: ChatMessage[] = [
+      { id: "l1", role: "klanker", content: "answer", timestamp: "2026-01-01T00:00:05Z", elapsed_ms: 100, tokens_in: 50 },
+    ];
+    const server: ChatMessage[] = [
+      { id: "s1", role: "klanker", content: "answer", timestamp: "2026-01-01T00:00:07Z", eventId: "s1", elapsed_ms: 9999 },
+    ];
+    const merged = mergeMessages(local, server);
+    const row = merged.find((m) => m.eventId === "s1");
+    assert.equal(row?.elapsed_ms, 9999, "server-provided metrics must win over the donor");
+    assert.equal(row?.tokens_in, 50, "missing keys still fill from the donor");
+  });
+
+  it("consumes fallback donors once in order so duplicate replies do not cross-contaminate", () => {
+    const local: ChatMessage[] = [
+      { id: "l1", role: "klanker", content: "same", timestamp: "2026-01-01T00:00:05Z", elapsed_ms: 100 },
+      { id: "l2", role: "klanker", content: "same", timestamp: "2026-01-01T00:00:06Z", elapsed_ms: 200 },
+    ];
+    const server: ChatMessage[] = [
+      { id: "s1", role: "klanker", content: "same", timestamp: "2026-01-01T00:00:07Z", eventId: "s1" },
+      { id: "s2", role: "klanker", content: "same", timestamp: "2026-01-01T00:00:08Z", eventId: "s2" },
+    ];
+    const merged = mergeMessages(local, server);
+    const s1 = merged.find((m) => m.eventId === "s1");
+    const s2 = merged.find((m) => m.eventId === "s2");
+    assert.equal(s1?.elapsed_ms, 100, "first donor must land on the first server row");
+    assert.equal(s2?.elapsed_ms, 200, "second donor must land on the second server row — never reused");
+  });
 });
 
 describe("reaction count rendering", () => {

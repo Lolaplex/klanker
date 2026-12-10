@@ -1415,6 +1415,9 @@ export function App() {
 
     let replyBuf = "";
     let thoughtBuf = "";
+    let turnTokensIn = 0;
+    let turnTokensOut = 0;
+    let turnCostUsd = 0;
     try {
       // Provider = raw host manifest name (acp.devin, lmstudio.local, …);
       // "" = host default. The relay resolves session pick > ws pick > env.
@@ -1491,6 +1494,18 @@ export function App() {
                   ),
                 }))
               );
+            } else if (ev.type === "usage") {
+              turnTokensIn += ev.tokens_in || 0;
+              turnTokensOut += ev.tokens_out || 0;
+              turnCostUsd += ev.est_cost_usd || ev.cost_usd || 0;
+              setChats((prev) =>
+                mapChat(prev, selKey, chatId, (item) => ({
+                  ...item,
+                  messages: item.messages.map((m) =>
+                    m.id === assistantId ? { ...m, tokens_in: turnTokensIn, tokens_out: turnTokensOut, cost_usd: turnCostUsd } : m
+                  ),
+                }))
+              );
             } else if (ev.type === "delta" && ev.text) {
               replyBuf += ev.text;
               deltas.push(ev.text);
@@ -1507,7 +1522,16 @@ export function App() {
                   ...item,
                   session: ev.session || item.session,
                   messages: item.messages.map((m) =>
-                    m.id === assistantId ? { ...m, elapsed_ms: Date.now() - started, thinking: thoughtBuf || undefined } : m
+                    m.id === assistantId
+                      ? {
+                          ...m,
+                          elapsed_ms: Date.now() - started,
+                          thinking: thoughtBuf || undefined,
+                          tokens_in: turnTokensIn || undefined,
+                          tokens_out: turnTokensOut || undefined,
+                          cost_usd: turnCostUsd || undefined,
+                        }
+                      : m
                   ),
                 }))
               );
@@ -1523,6 +1547,9 @@ export function App() {
             deltas.flush();
             replyBuf = "";
             thoughtBuf = "";
+            turnTokensIn = 0;
+            turnTokensOut = 0;
+            turnCostUsd = 0;
             turnFailure = "";
             lastEventAt = Date.now();
             setChats((prev) =>
