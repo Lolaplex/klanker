@@ -11,6 +11,9 @@ export type SidebarSession = {
   last_active?: string;
   last_message?: string;
   last_role?: "user" | "assistant";
+  /** Origin channel (telegram/discord/web/local) — projected sessions
+   *  carry it via session:channel; local records from the session file. */
+  channel?: string;
 };
 
 /** Canonical per-persona session-list cache key. The persona is part of the

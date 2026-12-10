@@ -58,6 +58,10 @@ MSG_ATTRS = {
     # last_active = newest live message ts (maintained by _refresh_session).
     "session:title": ("text", "one"),
     "session:last_active": ("instant", "one"),
+    # origin channel (telegram/discord/web/local) — projected sessions
+    # keep their platform so peers can badge and group them; local
+    # records carry channel on the session file, synced-only rows do not.
+    "session:channel": ("text", "one"),
     # session tombstone (agents-relay#45): written via the same ingest
     # path by relay storeproj; without this registration replicated
     # deletion datoms die as unknown_attr refusals on every peer, so a
@@ -445,18 +449,42 @@ def project_event(conn, node: str, ev, *, traces_dir=None) -> str:
         body, Path(traces_dir).parent if traces_dir else None)
     ts = str(getattr(ev, "ts", "") or "")
     e = message_entity(session_id, ts, role, body)
+    # Session-level attrs ride along on every projected message — and are
+    # still written when the msg entity already exists, so a rescan
+    # back-fills them on data projected before the attrs existed.
+    se = f"session:{session_id}"
+    sess_datoms: list[tuple] = []
+    conv = str(meta.get("conversation") or "")
+    if conv:
+        cur = conn.execute(
+            "SELECT v FROM v_current WHERE e = ? AND a = 'session:conversation'",
+            (se,)).fetchone()
+        if not cur or str(cur[0]) != conv:
+            sess_datoms.append((se, "session:conversation", conv, True))
+    channel = str(meta.get("channel") or meta.get("source") or "")
+    if channel:
+        cur = conn.execute(
+            "SELECT v FROM v_current WHERE e = ? AND a = 'session:channel'",
+            (se,)).fetchone()
+        if not cur or str(cur[0]) != channel:
+            sess_datoms.append((se, "session:channel", channel, True))
     # Same event already present (own earlier projection, or a peer's
-    # synced projection of the same trace line): nothing to do.
+    # synced projection of the same trace line): only session attrs land.
     if conn.execute(
             "SELECT 1 FROM datom WHERE e = ? AND a = 'msg:text' LIMIT 1",
             (e,)).fetchone():
-        return "skipped"
+        if not sess_datoms:
+            return "skipped"
+        origin = actor("proj", node, session_id)
+        res = ingest(conn, origin, next_seq(conn, origin), _proj_hlc(ts), sess_datoms)
+        return "projected" if res.applied else "skipped"
     origin = actor("proj", node, session_id)
     datoms = [(e, "msg:session", session_id, True),
               (e, "msg:role", role, True),
               (e, "msg:text", body, True),
               (e, "msg:ts", ts, True),
               (e, "msg:host", node, True)]
+    datoms.extend(sess_datoms)
     persona = str(meta.get("persona") or "")
     if persona:
         datoms.append((e, "msg:persona", persona, True))
@@ -474,14 +502,6 @@ def project_event(conn, node: str, ev, *, traces_dir=None) -> str:
         or "")
     if user_name:
         datoms.append((e, "msg:user_name", user_name, True))
-    conv = str(meta.get("conversation") or "")
-    if conv:
-        se = f"session:{session_id}"
-        cur = conn.execute(
-            "SELECT v FROM v_current WHERE e = ? AND a = 'session:conversation'",
-            (se,)).fetchone()
-        if not cur or str(cur[0]) != conv:
-            datoms.append((se, "session:conversation", conv, True))
     cover = _covering_frame(conn, session_id, ts)
     if cover:
         # dead on arrival: the frame covering this span already landed

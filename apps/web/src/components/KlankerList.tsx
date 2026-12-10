@@ -53,6 +53,7 @@ export interface SessionRow {
   last_active?: string;
   last_message?: string;
   last_role?: "user" | "assistant";
+  channel?: string;
 }
 
 export interface PersonaRow {
@@ -374,8 +375,22 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
       (sessionRowsOf(w.id, p.id) || []).reduce((best, s) => Math.max(best, timeMs(s.last_active)), 0);
     return sortByMode(visible, prefs.sort, prefs.personaOrder, (p) => p.id, ts, (p) => personaVisibleLabel(p));
   };
+  // Channel-major ordering: rows group by origin channel (alphabetical,
+  // unknown channel last), newest first inside each group. Applied to
+  // session rows only — personas have no channel axis and fall back to
+  // recency when the mode is picked.
+  const channelKey = (ch: string | undefined) => (ch || "￿").toLowerCase();
+  const byChannel = <T,>(rows: T[], chan: (r: T) => string | undefined, idTs: (r: T) => number, lbl: (r: T) => string) =>
+    [...rows].sort((a, b) => {
+      const ca = channelKey(chan(a)), cb = channelKey(chan(b));
+      if (ca !== cb) return ca.localeCompare(cb);
+      const dt = idTs(b) - idTs(a);
+      return dt !== 0 ? dt : lbl(a).localeCompare(lbl(b));
+    });
   const sortSessionRows = (rows: SessionRow[]) =>
-    sortByMode(rows, prefs.sort, prefs.chatOrder, (s) => s.chatId, (s) => timeMs(s.last_active), (s) => s.label);
+    prefs.sort === "channel"
+      ? byChannel(rows, (s) => s.channel, (s) => timeMs(s.last_active), (s) => s.label)
+      : sortByMode(rows, prefs.sort, prefs.chatOrder, (s) => s.chatId, (s) => timeMs(s.last_active), (s) => s.label);
   const flatRowsOf = (w: WorkspaceRow, people: PersonaRow[]): FlatChatRow[] => {
     const bySession = new Map<string, FlatChatRow>();
     for (const p of people) {
@@ -391,7 +406,9 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
         }
       }
     }
-    return sortByMode([...bySession.values()], prefs.sort, prefs.chatOrder, (r) => r.row.chatId, (r) => timeMs(r.row.last_active), (r) => r.row.label);
+    return prefs.sort === "channel"
+      ? byChannel([...bySession.values()], (r) => r.row.channel, (r) => timeMs(r.row.last_active), (r) => r.row.label)
+      : sortByMode([...bySession.values()], prefs.sort, prefs.chatOrder, (r) => r.row.chatId, (r) => timeMs(r.row.last_active), (r) => r.row.label);
   };
   // Threads of the implicit workspace are always a flat recency list.
   // The default persona stays in that list. It is not a hidden row.
@@ -713,6 +730,9 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
             <span className="flex min-w-0 items-center gap-1.5">
               {unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" data-unread-dot="true" />}
               <span className="sidebar-label-choreo min-w-0 flex-1 truncate">{s.label}</span>
+              {s.channel && s.channel !== "web" && s.channel !== "local" && (
+                <span className="shrink-0 rounded-full border border-strong px-1 text-[8px] uppercase text-ink-dim" title={`via ${s.channel}`}>{s.channel}</span>
+              )}
               {time && <span className="shrink-0 text-[9px] text-ink-dim">{time}</span>}
             </span>
             <span className="flex min-w-0 items-center gap-1" data-flat-badges="true">
@@ -755,6 +775,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
       { id: "sort-last-active", label: "Last chatted", icon: check(prefs.sort === "last_active"), onSelect: () => updatePrefs((cur) => ({ ...cur, sort: "last_active" })) },
       { id: "sort-custom", label: "Custom (drag order)", icon: check(prefs.sort === "custom"), onSelect: () => updatePrefs((cur) => ({ ...cur, sort: "custom" })) },
       { id: "sort-name", label: "Name (A–Z)", icon: check(prefs.sort === "name"), onSelect: () => updatePrefs((cur) => ({ ...cur, sort: "name" })) },
+      { id: "sort-channel", label: "Channel", icon: check(prefs.sort === "channel"), onSelect: () => updatePrefs((cur) => ({ ...cur, sort: "channel" })) },
     ];
     if (activeWs) {
       items.push(
