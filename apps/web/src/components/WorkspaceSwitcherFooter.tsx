@@ -323,7 +323,7 @@ export function WorkspaceSwitcherFooter({
         align="start"
         widthClass={measuredWidthClass}
         trigger={
-          named.length > 0 && !soloGeneratedLocal ? (
+          named.length === 1 && !soloGeneratedLocal ? (
             <button
               type="button"
               aria-label="Switch workspace"
