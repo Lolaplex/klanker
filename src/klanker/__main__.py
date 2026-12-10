@@ -476,8 +476,17 @@ def build_parser() -> argparse.ArgumentParser:
     migrate_p = sub.add_parser(
         "migrate", help="Migrate file domains into store.db datoms")
     migrate_p.add_argument(
-        "--to-store", action="store_true", required=True,
+        "--to-store", action="store_true",
         help="Import personas/config/memory into <ws>/store.db")
+    migrate_p.add_argument(
+        "--user-split", action="store_true",
+        help="Move personal memory/rules/skills/calendar into the user plane"
+             " and scrub their mem:* datoms from workspace stores"
+             " (all workspaces unless --workspace is given)")
+    migrate_p.add_argument(
+        "--dry-run", action="store_true",
+        help="With --user-split: print the plan (incl. mem entities that"
+             " would be scrubbed) without touching anything")
     migrate_p.add_argument(
         "--workspace", default="", help="Data workspace id (default: env)")
     migrate_p.add_argument(
@@ -868,6 +877,39 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     elif args.command == "migrate":
+        if getattr(args, "user_split", False):
+            from .usermigrate import run_auto_user_split
+
+            stats = run_auto_user_split(
+                workspace=getattr(args, "workspace", "") or "",
+                dry_run=bool(getattr(args, "dry_run", False)),
+            )
+            if stats.get("_locked"):
+                print(f"user-split: skipped (migration lock held: {stats['_locked']})")
+                return 0
+            if stats.get("_error"):
+                print(f"Error: {stats['_error']}", file=sys.stderr)
+                return 2
+            verb = "would scrub" if args.dry_run else "scrubbed"
+            for ws_id, st in stats.items():
+                line = (f"{ws_id}: {st.get('status')}"
+                        f" files_moved={st.get('files_moved', 0)}"
+                        f" entities_{verb}={st.get('entities_scrubbed', 0)}")
+                if args.dry_run:
+                    line += f" (files_pending={st.get('files_pending', 0)}"
+                    line += f" entities_pending={st.get('entities_pending', 0)})"
+                print(line)
+                if args.dry_run:
+                    for ent in st.get("entities") or []:
+                        print(f"  {verb} mem entity: {ent}")
+                if st.get("error") or st.get("scrub_error"):
+                    print(f"  error: {st.get('error') or st.get('scrub_error')}",
+                          file=sys.stderr)
+            return 0
+        if not getattr(args, "to_store", False):
+            print("Error: migrate requires --to-store or --user-split",
+                  file=sys.stderr)
+            return 2
         from agents_workspace import Workspace
 
         from .migrate import migrate_to_store
