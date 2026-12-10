@@ -434,6 +434,14 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selWs, selPersona, tree.treePersonas, tree.workspaces]);
 
+  // Workshop shows every workspace's plate — persona faces must hydrate for
+  // all of them, not just the selected/expanded ones (else plates fall back
+  // to generated blobs until the sidebar happens to load that workspace).
+  useEffect(() => {
+    if (mainView === "workshop") tree.refreshPersonas();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mainView]);
+
   const activeIsLocal = activeInstance?.kind === "local" || activeInstance?.id === "local";
   const onboardingInstanceReady = !!activeInstance && inst.auth === "ok" && (!activeIsLocal || herdStatus?.state === "running" || tree.workspacesLoaded);
 

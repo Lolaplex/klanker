@@ -306,21 +306,25 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
             <div className="truncate text-[12px] font-medium text-ink-primary leading-tight">{ws.label || ws.id}</div>
             <div className="truncate text-[10px] text-ink-dim leading-tight">{hostLabel(ws)}</div>
           </div>
-          {c.running > 0 && (
-            <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full bg-emerald-400 animate-pulse" title={`${c.running} running`} />
-          )}
+          <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
+            {c.running > 0 && (
+              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" title={`${c.running} running`} />
+            )}
+            {synced && <Share2 className="h-3 w-3 text-ink-muted" aria-label={`sync ${ws.sync_policy}`} />}
+            {ws.origin_host_id && <Globe2 className="h-3 w-3 text-ink-muted" aria-label="from a paired host" />}
+          </div>
         </div>
-        <div className="mt-1.5 flex items-center gap-2 text-[10px] text-ink-dim">
-          {c.unread > 0 && <span className="rounded bg-elevated px-1 py-px text-amber-300">{c.unread} unread</span>}
-          {c.running > 0 && <span className="text-emerald-400/90">{c.running} live</span>}
-          {synced && <Share2 className="h-3 w-3 text-ink-muted" aria-label={`sync ${ws.sync_policy}`} />}
-          {ws.origin_host_id && <Globe2 className="h-3 w-3 text-ink-muted" aria-label="from a paired host" />}
-        </div>
+        {(c.unread > 0 || c.running > 0) && (
+          <div className="mt-1.5 flex items-center gap-2 text-[10px] text-ink-dim">
+            {c.unread > 0 && <span className="rounded bg-elevated px-1 py-px text-amber-300">{c.unread} unread</span>}
+            {c.running > 0 && <span className="text-emerald-400/90">{c.running} live</span>}
+          </div>
+        )}
       </div>
     );
   };
 
-  const Region: React.FC<{ def: RegionDef; wide?: boolean }> = ({ def, wide }) => {
+  const Region: React.FC<{ def: RegionDef; wide?: boolean }> = ({ def }) => {
     const bucket = placed.get(def.id) ?? { set: [], mat: [] };
     const isDrop = dropRegion === def.id && drag && regionOf(workspaces.find((w) => w.id === drag.ws)!) !== def.id;
     return (
@@ -343,7 +347,7 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
             </span>
           )}
         </div>
-        <div className={`relative min-h-[180px] ${wide ? "" : ""}`}>
+        <div className="workshop-floor relative min-h-[180px]">
           {bucket.set.map((ws) => (
             <Plate key={ws.id} ws={ws} />
           ))}

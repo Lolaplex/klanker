@@ -231,6 +231,15 @@
     padding-top: env(safe-area-inset-top);
   }
 
+  /* Workshop floor: faint grid so free-placed plates read as positioned
+     objects on a surface instead of floating on a void. */
+  .workshop-floor {
+    background-image:
+      linear-gradient(to right, rgb(var(--border-subtle-rgb) / 0.5) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(var(--border-subtle-rgb) / 0.5) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
   @media (max-width: 767px), (pointer: coarse) {
     .app-shell {
       transition: height var(--kb-dur, 0.28s) cubic-bezier(0.32, 0.72, 0, 1);
