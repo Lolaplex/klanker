@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, RotateCcw, X } from "lucide-react";
 import { api, caps, desktopLocalInstance, localInstance } from "../services/api";
-import { DESKTOP_EVENTS, hideQuickAsk, listenDesktopEvent, openMainSession } from "../services/desktopApi";
+import { DESKTOP_EVENTS, beginOverlayDrag, endOverlayDrag, hideQuickAsk, listenDesktopEvent, openMainSession, setOverlayHeight } from "../services/desktopApi";
 import type { KlankerInstance, WorkspaceRow } from "../types/klanker";
 import { mintSessionId } from "../chatBuckets";
 import { KlankerMark } from "./KlankerMark";
@@ -46,6 +46,8 @@ export function QuickAskApp() {
   const [error, setError] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
   const activeRunRef = useRef("");
 
   const focusInput = useCallback(() => {
@@ -65,6 +67,24 @@ export function QuickAskApp() {
   useEffect(() => {
     resizeInput();
   }, [input, resizeInput]);
+
+  // The window is non-resizable: the document is content-sized and reports
+  // its height to the shell, which clamps it into [108, 640] (dumbo parity).
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    const report = () => void setOverlayHeight(Math.ceil(root.getBoundingClientRect().height));
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+
+  // Keep the tail of the streamed answer visible as it grows.
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [question, answer, status, error]);
 
   useEffect(() => {
     focusInput();
@@ -240,9 +260,14 @@ export function QuickAskApp() {
   const busyLabel = streaming ? status || "thinking…" : null;
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-main text-ink-primary">
-      <div className="flex h-full flex-col overflow-hidden border border-strong bg-surface shadow-2xl">
-        <div data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 border-b border-subtle px-3">
+    <div ref={rootRef} className="w-screen overflow-hidden bg-main text-ink-primary">
+      <div className="flex flex-col overflow-hidden border border-strong bg-surface shadow-2xl">
+        <div
+          data-tauri-drag-region
+          className="flex h-12 shrink-0 items-center gap-2 border-b border-subtle px-3"
+          onPointerDown={() => void beginOverlayDrag()}
+          onPointerUp={() => void endOverlayDrag()}
+        >
           <div data-tauri-drag-region className="flex min-w-0 items-center gap-2">
             <KlankerMark size={18} />
             <span data-tauri-drag-region className="text-[10px] uppercase tracking-[0.18em] text-ink-muted">quick ask</span>
@@ -289,7 +314,7 @@ export function QuickAskApp() {
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div ref={transcriptRef} className="max-h-[420px] overflow-y-auto px-5 py-4">
           {hasTranscript ? (
             <div className="space-y-4">
               {question && (
@@ -334,7 +359,7 @@ export function QuickAskApp() {
               )}
             </div>
           ) : (
-            <div className="flex h-full items-center justify-center">
+            <div className="flex min-h-16 items-center justify-center">
               <div className="text-center">
                 <div className="text-[13px] text-ink-secondary">Ask klanker anything.</div>
                 <div className="mt-1 text-[11px] text-ink-dim">enter send · esc close</div>

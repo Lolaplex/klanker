@@ -78,6 +78,27 @@ export async function hideQuickAsk(): Promise<void> {
   await invoke<void>("hide_quick_ask");
 }
 
+/** Overlay self-resize: report the measured content height; the shell clamps
+ *  to [108, 640] logical and refits the window in the work area. */
+export async function setOverlayHeight(height: number): Promise<void> {
+  if (!isDesktopRuntime()) return;
+  await invoke<void>("set_overlay_height", { height });
+}
+
+/** Pointer down on the drag handle, right before the OS drag starts:
+ *  suppresses blur-hide and clears the moved flag. */
+export async function beginOverlayDrag(): Promise<void> {
+  if (!isDesktopRuntime()) return;
+  await invoke<void>("begin_overlay_drag");
+}
+
+/** Pointer up on the drag handle: finishes the drag (persists the anchor if
+ *  the window moved) and refocuses. */
+export async function endOverlayDrag(): Promise<void> {
+  if (!isDesktopRuntime()) return;
+  await invoke<void>("end_overlay_drag");
+}
+
 export async function openMainSession(payload: OpenMainSessionPayload): Promise<void> {
   if (!isDesktopRuntime()) return;
   await invoke<void>("open_main_session", {
