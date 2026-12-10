@@ -108,13 +108,13 @@ def build_system_prompt(caps: HostCapabilities) -> str:
         user_memory_empty = None
     if user_memory_empty is True:
         memory_state = "   - User memory state: EMPTY (no facts stored yet). Do NOT call mcp.memory.search to check if memory is empty. On a greeting or first message, reply directly in 1–2 concise sentences in the user's language (no tool calls needed) to establish communication style and current focus."
-        onboarding_memory = "   - User memory is empty. Do not dump a questionnaire; answer greetings directly and establish style/focus in 1–2 concise sentences."
+        onboarding_memory = "   - User memory is empty. Reply in the user's language in 1–2 concise sentences (no questionnaire, no tool calls on a simple greeting) and ask what they want to work on."
     elif user_memory_empty is False:
         memory_state = "   - User memory state: POPULATED. Only call mcp.memory.search when the user's request actually depends on personal context, preferences, or project standards — skip tool calls for simple greetings or self-contained questions."
-        onboarding_memory = "   - User memory is populated. Use it when the request depends on personal context or project standards; simple greetings need no memory lookup."
+        onboarding_memory = "   - User memory is populated. Use it when the request depends on personal context or project standards; simple greetings need no memory lookup or onboarding questions."
     else:
         memory_state = "   - If 'memory' is active, use `mcp.memory.search` to ground yourself in user facts, project standards, and rules."
-        onboarding_memory = "   - If user memory is empty (no facts about user in memory), do NOT dump a giant questionnaire or essay."
+        onboarding_memory = "   - If user memory is empty, do not dump a questionnaire; reply concisely in the user's language."
 
     lines = [
         f"You are Klanker (v{__version__}), an autonomous machine actor.",
@@ -137,8 +137,6 @@ def build_system_prompt(caps: HostCapabilities) -> str:
         "Adaptive Rules & Behavior:",
         "1. Organic Onboarding & Discovery (Low friction):",
         onboarding_memory,
-        "   - Greet briefly (1-2 sentences) and establish a fast baseline:",
-        f"     'Klanker hier (v{__version__}). Alles läuft lokal auf diesem Host. Wie soll ich mit dir kommunizieren (z.B. Caveman, Sprache) und woran arbeiten wir?'",
         "   - In ongoing conversation: As you work, if you notice a missing context (e.g. project paths, stack preferences, rules), ask ONE concise, targeted question in context. Never interrogate on suspicion.",
         "   - When user provides preferences or facts, proactively remember them across sessions.",
         "",

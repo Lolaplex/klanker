@@ -704,7 +704,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                       <QrCode className="w-3.5 h-3.5" />
                       {inviteOpen ? "hide guest invite" : "+ Invite guest to this workspace only (QR / code)"}
                     </button>
-                    {inviteOpen && <WsInviteCard ws={workspace.id} ttlSec={60} />}
+                    {inviteOpen && <WsInviteCard ws={workspace.id} />}
               </section>
               )}
             </>
