@@ -175,6 +175,22 @@ export const Header: React.FC<HeaderProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [mobileHostOpen, setMobileHostOpen] = React.useState(false);
   const [mobileExportOpen, setMobileExportOpen] = React.useState(false);
+  const [mobileBreakpoint, setMobileBreakpoint] = React.useState(() =>
+    typeof window !== "undefined" ? window.innerWidth < 768 : false
+  );
+
+  React.useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(max-width: 767px)");
+    const update = () => setMobileBreakpoint(query.matches);
+    update();
+    if (typeof query.addEventListener === "function") {
+      query.addEventListener("change", update);
+      return () => query.removeEventListener("change", update);
+    }
+    query.addListener(update);
+    return () => query.removeListener(update);
+  }, []);
 
   const workspaceCrumb = visibleWorkspaceLabel(selWs, workspaceLabel);
   const workspaceText = workspaceCrumb || activeInstance?.name || "workspace";
@@ -213,7 +229,7 @@ export const Header: React.FC<HeaderProps> = ({
           </span>
         </button>
 
-        <div className="flex h-11 w-11 items-center justify-center">{notificationCenter}</div>
+        <div className="flex h-11 w-11 items-center justify-center">{mobileBreakpoint ? notificationCenter : null}</div>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(true)}
@@ -269,7 +285,7 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           )}
           {controls}
-          {notificationCenter}
+          {mobileBreakpoint ? null : notificationCenter}
           {exportMenu ? (
             <AdaptivePopover
               open={exportOpen}

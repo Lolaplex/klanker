@@ -179,7 +179,7 @@ export function useSidebarTree(args: {
     const prime = peekSWR<WorkspaceRow[]>(workspacesKey);
     if (prime) {
       setWorkspaces(prime);
-      setSelWs((cur) => cur || preferredWorkspaceId(prime));
+      setSelWs((cur) => (cur && prime.some((r) => r.id === cur) ? cur : preferredWorkspaceId(prime)));
     } else {
       setWorkspaces([]);
     }
@@ -191,7 +191,7 @@ export function useSidebarTree(args: {
         const applyRows = (rows: WorkspaceRow[]) => {
           if (stop) return;
           setWorkspaces(rows);
-          setSelWs((cur) => cur || preferredWorkspaceId(rows));
+          setSelWs((cur) => (cur && rows.some((r) => r.id === cur) ? cur : preferredWorkspaceId(rows)));
           // Sessions of the implicit workspace are the top of the sidebar.
           // Load that one workspace now. Named workspaces stay lazy (#169).
           for (const id of eagerWorkspaceIds(rows)) expandWsRef.current(id);
@@ -469,13 +469,13 @@ export function useSidebarTree(args: {
     const workspacesKey = swrKey(inst.id, "_root", "workspaces");
     subscribeCache<WorkspaceRow[]>(workspacesKey, (rows) => {
       setWorkspaces(rows);
-      setSelWs((cur) => cur || preferredWorkspaceId(rows));
+      setSelWs((cur) => (cur && rows.some((r) => r.id === cur) ? cur : preferredWorkspaceId(rows)));
       for (const id of eagerWorkspaceIds(rows)) expandWsRef.current(id);
     });
     void fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "local" })
       .then((rows) => {
         setWorkspaces(rows);
-        setSelWs((cur) => cur || preferredWorkspaceId(rows));
+        setSelWs((cur) => (cur && rows.some((r) => r.id === cur) ? cur : preferredWorkspaceId(rows)));
         for (const id of eagerWorkspaceIds(rows)) expandWsRef.current(id);
       })
       .catch(() => {});

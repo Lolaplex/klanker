@@ -198,9 +198,9 @@ describe("U20 QuickAskApp live relay flow", () => {
     try {
       await act(async () => new Promise((res) => setTimeout(res, 60)));
       assert.ok(document.body.textContent?.includes("quick ask"), "spotlight chrome missing");
-      // Bootstrap is deferred until the first open (hotkey) event — the
-      // pre-warmed hidden window must not race App over the LIFECYCLE mutex.
-      assert.equal(invokeCalls.some((c) => c.cmd === "serve_ensure_local"), false, "bootstrap raced ahead of the first open event");
+      // Boot starts on mount: the first open event may fire before this lazy
+      // chunk has installed its listener.
+      assert.equal(invokeCalls.some((c) => c.cmd === "serve_ensure_local"), true, "bootstrap did not start on mount");
       await act(async () => {
         listeners.get("klanker:quick-ask-open")?.({});
         await new Promise((res) => setTimeout(res, 60));

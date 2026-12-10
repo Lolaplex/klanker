@@ -540,3 +540,50 @@ def test_wssync_notif_pref_batch_applies_and_emits(tmp_path, monkeypatch):
     assert applied == [tmp_path / "ws"]
     assert ("notif.changed", {"source": "sync", "prefs": True}) in events
     assert any(kind == "store.changed" for kind, _payload in events)
+
+
+def test_millisecond_future_updated_at_is_ignored_and_local_projection_recovers(tmp_path):
+    from agents_relay.notifications import default_prefs
+    from klanker.notifsync import apply_replicated_notif_prefs, project_notif_prefs
+
+    host = Host(dir=tmp_path / "host")
+    ws = _shared_workspace(host, "alpha")
+    local = default_prefs()
+    local["updated_at"] = 0.0
+    local["quiet_hours"].update({"enabled": False, "start": "23:00", "end": "07:00"})
+    _write_prefs(host, local)
+    before = _read_prefs(host)
+
+    _ingest_portable(ws.store_db, _portable(1796855000000.0, start="18:00"), seq=1)
+    assert apply_replicated_notif_prefs(ws, host=host) is False
+    assert _read_prefs(host)["updated_at"] == before["updated_at"]
+    assert _read_prefs(host)["quiet_hours"]["start"] == before["quiet_hours"]["start"]
+
+    now = time.time()
+    assert project_notif_prefs(ws, _portable(now, start="22:10"), origin_host="host-a") is True
+    rows = _pref_attrs(ws.store_db)
+    assert float(rows["notif_pref:updated_at"]) == pytest.approx(now)
+    assert json.loads(rows["notif_pref:quiet_hours_json"])["start"] == "22:10"
+
+
+def test_applied_replicated_prefs_fan_out_to_other_synced_workspaces(tmp_path):
+    from agents_relay.notifications import default_prefs
+    from klanker.notifsync import apply_replicated_notif_prefs
+
+    host = Host(dir=tmp_path / "host")
+    ws1 = _shared_workspace(host, "alpha")
+    ws2 = _shared_workspace(host, "beta")
+    local = default_prefs()
+    local["updated_at"] = 0.0
+    _write_prefs(host, local)
+
+    remote_ts = time.time()
+    _ingest_portable(ws1.store_db, _portable(remote_ts, start="21:40"), seq=1)
+    assert apply_replicated_notif_prefs(ws1, host=host) is True
+
+    rows1 = _pref_attrs(ws1.store_db)
+    rows2 = _pref_attrs(ws2.store_db)
+    assert float(rows1["notif_pref:updated_at"]) == pytest.approx(remote_ts)
+    assert float(rows2["notif_pref:updated_at"]) == pytest.approx(remote_ts)
+    assert json.loads(rows2["notif_pref:quiet_hours_json"])["start"] == "21:40"
+    assert rows2["notif_pref:origin_host"] == "evil-host"

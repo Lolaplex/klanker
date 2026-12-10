@@ -9,7 +9,6 @@ import { MarkdownMessage } from "./MarkdownMessage";
 import { CopyButton } from "./CopyButton";
 import { Select } from "./ui/Select";
 
-const DEFAULT_WS = "default";
 const DEFAULT_PERSONA = "default";
 const LS_WS = "klanker.quickask.workspace";
 const LS_PERSONA = "klanker.quickask.persona";
@@ -34,9 +33,9 @@ function errorText(e: unknown): string {
 
 export function QuickAskApp() {
   const [inst, setInst] = useState<KlankerInstance>(() => (caps.spawn ? desktopLocalInstance() : localInstance()));
-  const [workspaces, setWorkspaces] = useState<WorkspaceRow[]>([{ id: DEFAULT_WS, label: DEFAULT_WS }]);
-  const [personas, setPersonas] = useState<{ id: string; name?: string; role?: string }[]>([{ id: DEFAULT_PERSONA }]);
-  const [workspace, setWorkspace] = useState(DEFAULT_WS);
+  const [workspaces, setWorkspaces] = useState<WorkspaceRow[]>([]);
+  const [personas, setPersonas] = useState<{ id: string; name?: string; role?: string }[]>([]);
+  const [workspace, setWorkspace] = useState("");
   const [persona, setPersona] = useState(DEFAULT_PERSONA);
   const [session, setSession] = useState("");
   const [input, setInput] = useState("");
@@ -128,35 +127,36 @@ export function QuickAskApp() {
         }
         const rows = await api.listWorkspaces(active);
         if (dead) return;
-        const next = rows.length ? rows : [{ id: DEFAULT_WS, label: DEFAULT_WS }];
-        setWorkspaces(next);
+        setWorkspaces(rows);
         const preferred = stored(LS_WS);
-        const ws = next.find((w) => w.id === preferred)?.id || next.find((w) => w.id === DEFAULT_WS)?.id || next[0].id;
+        const ws = rows.find((w) => w.id === preferred)?.id || rows[0]?.id || "";
         setWorkspace(ws);
-        await loadPersonas(active, ws, stored(LS_PERSONA));
+        if (ws) await loadPersonas(active, ws, stored(LS_PERSONA));
+        else {
+          setPersonas([]);
+          setPersona("");
+        }
       } catch (e) {
         if (!dead) setError(errorText(e));
       }
     };
     let unlisten: (() => void) | undefined;
     let cancelled = false;
+    let bootStarted = false;
+    const startBoot = () => {
+      if (bootStarted) return;
+      bootStarted = true;
+      void boot();
+    };
     if (caps.spawn) {
-      // Desktop: the pre-warmed quick-ask window is hidden on mount. Booting
-      // here would race App over the LIFECYCLE mutex on every cold start, so
-      // bootstrap waits for the first open (hotkey) event instead.
-      void listenDesktopEvent(DESKTOP_EVENTS.quickAskOpen, () => {
-        if (unlisten) {
-          unlisten();
-          unlisten = undefined;
-        }
-        void boot();
-      }).then((fn) => {
+      // Boot immediately: the first open event can fire before this lazy chunk
+      // has mounted its listener. The event remains a backup trigger.
+      void listenDesktopEvent(DESKTOP_EVENTS.quickAskOpen, startBoot).then((fn) => {
         if (cancelled) fn();
         else unlisten = fn;
       });
-    } else {
-      void boot();
     }
+    startBoot();
     return () => {
       dead = true;
       cancelled = true;
@@ -191,7 +191,7 @@ export function QuickAskApp() {
 
   const submit = async () => {
     const text = input.trim();
-    if (!text || streaming) return;
+    if (!text || streaming || !workspace) return;
     const targetSession = session || mintSessionId();
     const run = crypto.randomUUID().replace(/-/g, "");
     activeRunRef.current = run;
@@ -241,7 +241,7 @@ export function QuickAskApp() {
   };
 
   const openInMain = () => {
-    if (!session) return;
+    if (!session || !workspace) return;
     void openMainSession({ workspace, persona, session });
   };
 
@@ -387,8 +387,9 @@ export function QuickAskApp() {
               }
             }}
             rows={1}
-            placeholder="Ask klanker…"
+            placeholder={workspace ? "Ask klanker…" : "Resolving workspace…"}
             aria-label="Quick ask prompt"
+            disabled={!workspace}
             className="max-h-32 w-full resize-none rounded-md border border-subtle bg-elevated px-3 py-2 text-[13px] text-ink-primary outline-none placeholder:text-ink-dim hover:border-strong focus:border-strong"
           />
         </form>

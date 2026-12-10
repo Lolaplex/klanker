@@ -595,6 +595,8 @@ export interface WorkspaceHosts {
   peers_degraded?: boolean;
   /** Rows were synthesized locally (self+hub) instead of relayed. */
   peers_synthesized?: boolean;
+  /** Durable hub announce collisions awaiting explicit adoption on this spoke. */
+  pending_collisions?: Array<{ hub: string; [key: string]: unknown }>;
   /** Spoke-side: hub explicitly returned 403 for this workspace (e.g. ID collision). */
   sync_rejected?: boolean;
   sync_error?: string;
