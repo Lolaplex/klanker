@@ -1,19 +1,21 @@
 import { Bot, Copy, GitFork, Paperclip, RotateCcw, User, Volume2 } from "lucide-react";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { focusWithoutScroll, shouldSubmitOnEnter } from "../chatUi";
 import type { HostBinding, HostRow } from "../hostPicker";
 import { api } from "../services/api";
+import { sessionEventsKey } from "../services/sessionCache";
 import { injectSteer, speakText } from "../services/streamExtrasApi";
+import { fetchSWR, peekSWR, subscribeSWR } from "../services/swrCache";
 import { splitThinking } from "../thinkingParse";
 import { TURN_EVENT_NAME, asSteerEvent, type TurnEvent } from "../turnStream";
-import { ChatMessage, KlankerInstance, ModelPick, PendingApproval, ProviderRow } from "../types/klanker";
+import { ChatMessage, KlankerInstance, ModelPick, PendingApproval, ProviderRow, SessionEvent } from "../types/klanker";
 import { ApprovalReview } from "./ApprovalReview";
 import { ArtifactStrip } from "./ArtifactStrip";
 import { CopyButton } from "./CopyButton";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
 import { ThinkingAccordion } from "./ThinkingAccordion";
-import { ToolTimeline, applyLiveTurnEvent, stepsFromSessionEvents, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
+import { ToolTimeline, applyLiveTurnEvent, groupEventsByTurn, stepsFromSessionEvents, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 
 export interface OutAttachment {
@@ -131,6 +133,7 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageCacheRef = useRef(new Map<string, string>());
   const [timelineSteps, setTimelineSteps] = useState<TimelineStep[]>([]);
+  const [sessionEvents, setSessionEvents] = useState<SessionEvent[]>([]);
   const [timelineScope, setTimelineScope] = useState<"latest turn" | "session total">("latest turn");
   const [usage, setUsage] = useState<UsageStats>({ tokensIn: 0, tokensOut: 0, costUsd: 0 });
   const [liveThought, setLiveThought] = useState("");
@@ -240,17 +243,49 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
     };
   }, []);
 
+  // Session trace events ride the shared SWR cache key useChatSync already
+  // revalidates (turn trailers and store.changed invalidate the sessions
+  // domain), so a just-finished turn's tool/llm rows land here without a
+  // dedicated poll — they feed both the fallback panel and the per-message
+  // turn timelines.
   useEffect(() => {
-    if (!activeSession || !wsId) return;
+    if (!activeSession || !wsId) {
+      setSessionEvents([]);
+      return;
+    }
     let dead = false;
-    void api.sessionEvents(instance, wsId, personaId, activeSession).then((events) => {
-      if (!dead && events && !liveTimelineRef.current) {
-        setTimelineScope("session total");
-        setTimelineSteps(stepsFromSessionEvents(events));
-      }
-    });
-    return () => { dead = true; };
+    setSessionEvents([]);
+    const key = sessionEventsKey(instance.id, wsId, personaId, activeSession);
+    const update = () => {
+      const events = peekSWR<SessionEvent[]>(key);
+      if (events && !dead) setSessionEvents(events);
+    };
+    update();
+    const off = subscribeSWR(key, update);
+    void fetchSWR(
+      key,
+      async () => {
+        const detail = await api.sessionDetail(instance, wsId, personaId, activeSession);
+        return detail ? detail.events : null;
+      },
+      { ttlMs: 15_000, persist: "session" }
+    ).then((events) => {
+      if (events && !dead) setSessionEvents(events);
+    }).catch(() => {});
+    return () => { dead = true; off(); };
   }, [instance, activeSession, wsId, personaId]);
+
+  // Fallback panel: whole-session history, but only until a live turn takes
+  // over the panel — a live in-progress turn is never overwritten here.
+  useEffect(() => {
+    if (sessionEvents.length && !liveTimelineRef.current) {
+      setTimelineScope("session total");
+      setTimelineSteps(stepsFromSessionEvents(sessionEvents));
+    }
+  }, [sessionEvents]);
+
+  /** Per-turn tool/usage projections keyed by assistant message ts. */
+  const turnTimelines = useMemo(() => groupEventsByTurn(sessionEvents), [sessionEvents]);
 
   useEffect(() => {
     if (!steerNote) return;
@@ -470,7 +505,9 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
             </p>
           </div>
         ) : (
-          messages.map((m, i) => (
+          messages.map((m, i) => {
+            const turn = m.role === "klanker" ? turnTimelines.get(m.timestamp) : undefined;
+            return (
             <React.Fragment key={m.id}>
               {m.id === timelineTargetId ? timelineNode : null}
               <MessageBubble
@@ -485,9 +522,19 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
                 imageFor={(name) => imageCacheRef.current.get(name) || null}
                 onRegenerate={i === lastAssistantIdx && !isLoading ? regenerate : undefined}
                 onFork={forkFrom(m)}
+                metricsFallback={turn ? {
+                  elapsed_ms: turn.elapsedMs,
+                  tokens_in: turn.usage.tokensIn || undefined,
+                  tokens_out: turn.usage.tokensOut || undefined,
+                  cost_usd: turn.usage.costUsd || undefined,
+                } : undefined}
               />
+              {turn && m.id !== timelineTargetId ? (
+                <ToolTimeline steps={turn.steps} usage={turn.usage} defaultOpen={false} scopeLabel="turn" />
+              ) : null}
             </React.Fragment>
-          ))
+            );
+          })
         )}
 
         {!timelineTargetId && messages.length > 0 ? timelineNode : null}
@@ -561,14 +608,29 @@ export function TurnStatusInline({ status, mark }: { status?: string | null; mar
   );
 }
 
+/** Per-turn metrics shape the context menu falls back to when the message
+ *  row itself lost its client-side usage fields (server sync/reload). */
+export type MessageMetricsFallback = {
+  elapsed_ms?: number;
+  tokens_in?: number;
+  tokens_out?: number;
+  cost_usd?: number;
+};
+
 /** Compact per-turn metrics for the right-click menu: latency, tokens,
- *  cost joined with dots — null when the turn carries none. */
-export function formatMessageMetrics(m: ChatMessage): string | null {
+ *  cost joined with dots — null when the turn carries none. The message's
+ *  own fields win; `fallback` (aggregated from session trace events for
+ *  the turn this message closes) fills anything the row itself lacks. */
+export function formatMessageMetrics(m: ChatMessage, fallback?: MessageMetricsFallback): string | null {
   const parts: string[] = [];
-  if (m.elapsed_ms) parts.push(`${Math.round(m.elapsed_ms)}ms`);
-  const totalTok = (m.tokens_in || 0) + (m.tokens_out || 0);
+  const elapsed = m.elapsed_ms ?? fallback?.elapsed_ms;
+  const tokensIn = m.tokens_in ?? fallback?.tokens_in;
+  const tokensOut = m.tokens_out ?? fallback?.tokens_out;
+  const cost = m.cost_usd ?? fallback?.cost_usd;
+  if (elapsed) parts.push(`${Math.round(elapsed)}ms`);
+  const totalTok = (tokensIn || 0) + (tokensOut || 0);
   if (totalTok > 0) parts.push(totalTok >= 1000 ? `${(totalTok / 1000).toFixed(1)}k tok` : `${totalTok} tok`);
-  if (m.cost_usd && m.cost_usd > 0) parts.push(`$${m.cost_usd < 0.01 ? m.cost_usd.toFixed(4) : m.cost_usd.toFixed(2)}`);
+  if (cost && cost > 0) parts.push(`$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}`);
   return parts.length ? parts.join(" · ") : null;
 }
 
@@ -584,6 +646,7 @@ const MessageBubble = React.memo(function MessageBubble({
   imageFor,
   onRegenerate,
   onFork,
+  metricsFallback,
 }: {
   instance: KlankerInstance;
   message: ChatMessage;
@@ -603,6 +666,9 @@ const MessageBubble = React.memo(function MessageBubble({
    *  user message (klanker#163 U08). */
   onRegenerate?: () => void;
   onFork?: () => void;
+  /** Turn usage aggregated from session trace events — fills the metrics
+   *  line when the message row lost its client-side usage fields. */
+  metricsFallback?: MessageMetricsFallback;
 }) {
   const mine = message.role === "user";
   const speakerLabel = mine
@@ -633,7 +699,7 @@ const MessageBubble = React.memo(function MessageBubble({
       { id: "regenerate", label: "Regenerate", icon: <RotateCcw className="h-3 w-3" />, disabled: !onRegenerate, onSelect: () => onRegenerate?.() },
       { id: "read-aloud", label: "Read aloud", icon: <Volume2 className="h-3 w-3" />, disabled: !spokenText.trim(), onSelect: () => void speak() },
     ];
-    const metricsLabel = !mine ? formatMessageMetrics(message) : null;
+    const metricsLabel = !mine ? formatMessageMetrics(message, metricsFallback) : null;
     if (metricsLabel) {
       items.push({ id: "sep-metrics", separator: true });
       items.push({ id: "message-metrics", label: metricsLabel, disabled: true });

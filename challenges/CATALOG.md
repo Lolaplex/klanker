@@ -19,18 +19,22 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | cold-start-auth | serve | — | web | open | M |
 | deepseek-chat-demo-harvest | serve | — | web | open | D |
 | desktop-updater-and-bundled-runtime | serve | — | any | landed | M |
+| e2e-oplog-encryption | wire | oplog-frame-signing, pairing-challenge-response, ws-invite-signed-grants | any | open | M |
 | generative-spaces | serve | — | web | open | D |
 | goblin-harvest | serve | — | desktop | open | D |
 | intent-ui | serve | — | web | open | D |
+| oplog-frame-signing | wire | pairing-challenge-response | any | open | M |
+| pairing-challenge-response | wire | — | any | open | M |
 | persona-synced-lifecycle | serve | — | daemon | open | M |
 | room-conversation-context | relay | — | relay | open | M |
 | sandboxed-desktop-stream | serve | — | web | open | D |
 | sync-tombstone-propagation | wire | — | any | open | M |
 | unified-session-history | serve | — | web | open | D |
+| ws-invite-signed-grants | wire | — | any | open | M |
 
 ## Unblocked now (all needs landed/waived)
 
-```agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, persona-synced-lifecycle, room-conversation-context, sandboxed-desktop-stream, sync-tombstone-propagation, unified-session-history
+```agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, pairing-challenge-response, persona-synced-lifecycle, room-conversation-context, sandboxed-desktop-stream, sync-tombstone-propagation, unified-session-history, ws-invite-signed-grants
 ```
 
 <!-- board:end -->
