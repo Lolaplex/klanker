@@ -176,7 +176,7 @@ describe("DevicesPanel herd vs guests", () => {
       const html = r.html();
       assert.ok(html.includes(">hub</span>"), "hub badge missing");
       assert.ok(!html.includes(">relay</span>"), "stale relay badge remains");
-      assert.ok(html.includes("your herd"), "herd heading missing");
+      assert.ok(html.includes("your instances"), "instances heading missing");
       assert.ok(html.includes("workspace guests"), "guests heading missing");
       assert.ok(html.includes("never other workspaces"), "guest restriction subtitle missing");
       const herd = document.querySelector('[data-testid="devices-herd"]');
@@ -212,6 +212,42 @@ describe("DevicesPanel herd vs guests", () => {
     try {
       await flush(80);
       assert.equal(document.querySelector('[data-testid="devices-guests"]'), null, "empty guests section rendered");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
+
+  it("filters out self-host device rows that duplicate the this-device row", async () => {
+    const fx = stubFetch((url) => {
+      if (url.includes("/v1/hub/devices")) {
+        return {
+          devices: [
+            { id: "dev-self", label: "klanker-desktop-WORKSTATION", host_id: "host_local_1", role: "host", created_at: 1, last_seen: 2, has_token: true, connected: true, workspaces: [] },
+            { id: "dev-phone", label: "phone", host_id: "host-phone", role: "host", created_at: 1, last_seen: 2, has_token: true, connected: true, workspaces: [] },
+            { id: "dev-nohost", label: "browser-tab", role: "host", created_at: 1, last_seen: 2, has_token: true, connected: true, workspaces: [] },
+          ],
+        };
+      }
+      if (url.includes("/v1/host")) return { ok: true, host_id: "host_local_1", host_label: "devbox" };
+      return payloads(url);
+    });
+    const r = await renderInDom(
+      React.createElement(DevicesPanel, {
+        instance: localInst,
+        status: { is_running: true, port: 8787, state: "running" },
+        instances: [localInst],
+        onEditInstance: () => {},
+        onConnect: () => {},
+      } as never)
+    );
+    try {
+      await flush(80);
+      const herd = document.querySelector('[data-testid="devices-herd"]');
+      assert.ok(herd, "herd section missing");
+      assert.ok(!herd.textContent?.includes("klanker-desktop-WORKSTATION"), "self-host device rendered as duplicate row");
+      assert.ok(herd.textContent?.includes("phone"), "unrelated device with different host_id must still render");
+      assert.ok(herd.textContent?.includes("browser-tab"), "device without host_id must still render");
     } finally {
       r.unmount();
       fx.restore();

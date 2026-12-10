@@ -398,8 +398,8 @@ export const WorkspaceModal: React.FC<Props> = ({
             <>
               <section className="flex flex-col gap-3 border border-subtle rounded-md p-3" aria-label="Your paired devices">
                 <div className="border-b border-subtle pb-1">
-                  <div className="text-[10px] uppercase tracking-wider text-ink-muted">Your paired devices — own herd</div>
-                  <p className="text-[10px] text-ink-dim">Sync this workspace with machines already linked to your herd.</p>
+                  <div className="text-[10px] uppercase tracking-wider text-ink-muted">Your paired devices — own instances</div>
+                  <p className="text-[10px] text-ink-dim">Sync this workspace with machines already linked to your instances.</p>
                 </div>
               <label className="flex flex-col gap-1">
                 <span className={labelClass}>sync policy</span>

@@ -83,7 +83,7 @@ describe("W13C pairing and hub-join UX", () => {
     assert.doesNotMatch(s, /Link a device|Join a hub|paired hub links|connected & paired devices/);
     assert.match(s, /isLoopbackOrigin\(serveUrl\)/);
     assert.match(s, /aria-label="Refresh devices"/);
-    assert.match(s, /advanced \/ ops remotes/);
+    assert.doesNotMatch(s, /advanced \/ ops remotes/);
   });
 
   it("separates phone QR-first pairing from desktop code-first pairing and guards loopback QR", () => {
