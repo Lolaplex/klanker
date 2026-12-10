@@ -1,5 +1,6 @@
-import React, { useSyncExternalStore } from "react";
+import React, { useEffect, useReducer, useSyncExternalStore } from "react";
 import { activityKey } from "../activity/registry.ts";
+import { idleQuiet } from "../activity/quiet.ts";
 import { sessionAwaitsUser } from "../activity/wait.ts";
 import { currentFace, manifestFor, subscribeLooks, type BlockLook, type PersonaPicture } from "../activity/appearance.ts";
 import { useActivityEnv } from "../activity/context.tsx";
@@ -53,6 +54,15 @@ export const PersonaActivityAvatar: React.FC<BoundProps & Pick<PersonaAvatarProp
   const face = useFace(props.workspace, props.personaId);
   const look = face?.appearance ?? props.fallbackLook ?? QUIET_LOOK;
   const effectiveFace = face ?? (props.fallbackLook || props.fallbackAvatar ? { appearance: look, avatar: props.fallbackAvatar ?? null } : null);
+  const key = activityKey(props.workspace, props.personaId, props.session);
+  const idle = snap.shown === "idle";
+  const { quiet, waitMs } = idleQuiet(key, idle);
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (quiet || !idle) return;
+    const t = window.setTimeout(bump, waitMs + 30);
+    return () => window.clearTimeout(t);
+  }, [key, idle, quiet, waitMs]);
   return (
     <PersonaAvatar
       state={snap.shown}
@@ -60,6 +70,7 @@ export const PersonaActivityAvatar: React.FC<BoundProps & Pick<PersonaAvatarProp
       size={props.size}
       slot={props.slot}
       allowSleep={props.allowSleep}
+      quiet={quiet}
       manifest={manifestFor(effectiveFace, look)}
     />
   );
