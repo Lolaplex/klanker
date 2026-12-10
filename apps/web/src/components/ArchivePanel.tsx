@@ -5,7 +5,6 @@ import { api } from "../services/api";
 import { swrKey, useSWR } from "../services/swrCache";
 import { dialogs } from "../services/dialogs";
 import { friendlyHostName } from "../hostPicker";
-import { visibleWorkspaceLabel } from "../wsTree";
 
 export interface ArchivePanelProps {
   instance: KlankerInstance;
@@ -88,7 +87,7 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
   const data = archiveSwr.data;
   const archivedWorkspaces = data?.workspaces ?? [];
   const archivedPersonas = data?.personas ?? [];
-  const activeWorkspaceLabel = visibleWorkspaceLabel(workspace, workspaceLabel);
+  const activeWorkspaceLabel = workspaceLabel || activeWorkspace || "workspace";
 
   const refresh = async () => {
     setNote(null);
@@ -222,7 +221,7 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
             <section className="space-y-2" aria-label="Archived Klankers">
               <div className="flex items-center gap-2">
                 <div className="text-[10px] uppercase tracking-wider text-ink-muted">Archived Klankers</div>
-                {activeWorkspaceLabel && <span className="px-1.5 py-0.5 rounded-full border border-strong text-[9px] text-ink-muted">{activeWorkspaceLabel}</span>}
+                <span className="px-1.5 py-0.5 rounded-full border border-strong text-[9px] text-ink-muted">{activeWorkspaceLabel}</span>
               </div>
               {!data && !archiveSwr.error && <div className="text-ink-dim text-[11px]">…</div>}
               {data && archivedPersonas.length === 0 && <div className="text-ink-dim text-[11px]">No archived Klankers in this workspace.</div>}

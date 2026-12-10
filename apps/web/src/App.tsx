@@ -47,7 +47,6 @@ import {
   runHostSwitch,
 } from "./hostPicker";
 import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
-import { threadWorkspaceId, visibleWorkspaceLabel } from "./wsTree";
 import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
 import { Kicker, runResumableTurn } from "./turnStream";
@@ -1913,7 +1912,7 @@ export function App() {
         setWorkbenchOpen((v) => !v);
       } else if (key === "n") {
         e.preventDefault();
-        newChat(threadWorkspaceId(selWsRef.current), selPersonaRef.current || "default");
+        if (selWsRef.current) newChat(selWsRef.current, selPersonaRef.current || "default");
       } else if (key === ".") {
         if (isLoadingTurn) {
           e.preventDefault();
@@ -1931,7 +1930,7 @@ export function App() {
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const rows: PaletteItem[] = [
-      { id: "new-chat", section: "chat", label: "New thread", shortcut: "⌘N", keywords: "create session new chat", run: () => newChat(threadWorkspaceId(selWs), selPersona || "default") },
+      { id: "new-chat", section: "chat", label: "New chat", shortcut: "⌘N", keywords: "create session", run: () => selWs && newChat(selWs, selPersona || "default") },
       { id: "fork-chat", section: "chat", label: "Fork current chat", keywords: "branch session copy", disabled: !openChat?.session, run: () => openChat?.session && forkChat(selWs, selPersona || "default", { chatId: openChat.id, session: openChat.session, label: headerChatTitle || openChat.session, pending: false }) },
       { id: "export-md", section: "chat", label: "Export chat as Markdown", keywords: "download transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md") },
       { id: "export-json", section: "chat", label: "Export chat as JSON", keywords: "download transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json") },
@@ -2330,8 +2329,6 @@ export function App() {
         }
       : null;
 
-  const shownWorkspaceLabel = visibleWorkspaceLabel(selWs, tree.workspaces.find((w) => w.id === selWs)?.label);
-
   return (
     <ActivityProvider value={activityEnv}>
     {startOpen && (
@@ -2491,7 +2488,7 @@ export function App() {
         <Header
           activeInstance={activeInstance}
           selWs={selWs}
-          workspaceLabel={shownWorkspaceLabel || undefined}
+          workspaceLabel={tree.workspaces.find((w) => w.id === selWs)?.label || undefined}
           selPersona={selPersona}
           personaLabel={personaLabel || undefined}
           chatTitle={headerChatTitle}
@@ -2687,61 +2684,61 @@ export function App() {
                           .catch(() => {});
                       }
                     }}
-                    emptyState={
-                      <OnboardingEmpty
-                        loading={tree.workspacesLoading}
-                        workspace={shownWorkspaceLabel}
-                        persona={personaLabel || selPersona}
-                        personaRole={selectedPersonaRow?.role || ""}
-                        contextFolder={(() => {
-                          const raw = selectedWsRow?.workdir || selectedWsRow?.folders?.[0] || selectedWsRow?.repos?.[0]?.slug || selectedWsRow?.repos?.[0]?.url || "";
-                          return raw ? raw.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || raw : "";
-                        })()}
-                        recentChats={(() => {
-                          if (!selWs || !selPersona) return [];
-                          return (tree.sessionRowsOf(selWs, selPersona) || [])
-                            .filter((r) => !r.pending && r.chatId !== openChat?.id)
-                            .slice(0, 3)
-                            .map((r) => ({ chatId: r.chatId, label: r.label, lastActive: r.last_active }));
-                        })()}
-                        avatar={
-                          selWs && selPersona ? (
-                            <PersonaActivityAvatar
-                              workspace={selWs}
-                              personaId={selPersona}
-                              personaName={personaLabel || selPersona}
-                              session={openSession}
-                              size={56}
-                              slot="header"
-                              fallbackLook={selectedPersonaRow?.appearance}
-                              fallbackAvatar={selectedPersonaRow?.avatar ?? null}
-                            />
-                          ) : undefined
-                        }
-                        hasWorkspace={Boolean(selWs)}
-                        hasPersona={Boolean(selPersona)}
-                        hasRepo={Boolean(
-                          selectedWsRow?.workdir ||
-                          (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
-                          (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
-                        )}
-                        pendingApprovals={approvals.pendingCount}
-                        openHandoffs={selectedPersonaRow?.unread ?? 0}
-                        onPrompt={(text) => {
-                          setOpenChatInput(text);
-                          window.dispatchEvent(new Event("klanker:focus-composer"));
-                        }}
-                        onNewWorkspace={() => tree.workspaces.length === 0 && setNewWsOpen(true)}
-                        onOpenInbox={() => {
-                          if (!selWs) return;
-                          setWsModal({ id: selWs, tab: "inbox" });
-                        }}
-                        onSelectRecentChat={(chatId) => {
-                          if (!selWs || !selPersona) return;
-                          selectChat(selWs, selPersona, chatId, true);
-                        }}
-                      />
-                    }
+                    emptyState={(() => {
+                      const rawWorkdir = (selectedWsRow?.workdir || "").trim().replace(/[\\/]+$/, "");
+                      const isInternalScratchWorkdir = /(?:^|[\\/])workspaces[\\/][^\\/]+[\\/]work$/i.test(rawWorkdir);
+                      const explicitWorkdir = rawWorkdir && !isInternalScratchWorkdir ? rawWorkdir : "";
+                      const linkedSource =
+                        explicitWorkdir ||
+                        selectedWsRow?.folders?.[0] ||
+                        selectedWsRow?.repos?.[0]?.slug ||
+                        selectedWsRow?.repos?.[0]?.url ||
+                        "";
+                      const linkedFolderLabel = linkedSource
+                        ? linkedSource.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || linkedSource
+                        : "";
+                      return (
+                        <OnboardingEmpty
+                          loading={tree.workspacesLoading}
+                          workspace={selectedWsRow?.label || selWs}
+                          persona={personaLabel || selPersona}
+                          personaRole={selectedPersonaRow?.role || ""}
+                          contextFolder={linkedFolderLabel}
+                          avatar={
+                            selWs && selPersona ? (
+                              <PersonaActivityAvatar
+                                workspace={selWs}
+                                personaId={selPersona}
+                                personaName={personaLabel || selPersona}
+                                session={openSession}
+                                size={56}
+                                slot="header"
+                                fallbackLook={selectedPersonaRow?.appearance}
+                                fallbackAvatar={selectedPersonaRow?.avatar ?? null}
+                              />
+                            ) : undefined
+                          }
+                          hasWorkspace={Boolean(selWs)}
+                          hasPersona={Boolean(selPersona)}
+                          hasRepo={Boolean(
+                            explicitWorkdir ||
+                            (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
+                            (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
+                          )}
+                          pendingApprovals={approvals.pendingCount}
+                          openHandoffs={selectedPersonaRow?.unread ?? 0}
+                          onPrompt={(text) => {
+                            setOpenChatInput(text);
+                            window.dispatchEvent(new Event("klanker:focus-composer"));
+                          }}
+                          onNewWorkspace={() => tree.workspaces.length === 0 && setNewWsOpen(true)}
+                          onOpenInbox={() => {
+                            if (!selWs) return;
+                            setWsModal({ id: selWs, tab: "inbox" });
+                          }}
+                        />
+                      );
+                    })()}
                     approvalQueue={{ index: 1, total: approvals.pendingCount }}
                     pending={approvals.pending}
                     deciding={approvals.deciding}
@@ -2754,7 +2751,6 @@ export function App() {
                     <WorkbenchRail
                       instance={activeInstance}
                       workspace={effectiveSelWs}
-                      workspaceLabel={tree.workspaces.find((w) => w.id === effectiveSelWs)?.label}
                       session={openChat?.session || ""}
                       sessionTitle={headerChatTitle}
                       notify={pushToast}
@@ -2847,7 +2843,7 @@ export function App() {
           settings={settings}
           instance={activeInstance}
           workspace={selWs}
-          workspaceLabel={shownWorkspaceLabel || undefined}
+          workspaceLabel={tree.workspaces.find((w) => w.id === selWs)?.label || undefined}
           persona={selPersona}
           onWorkspaceRestored={() => tree.refreshWorkspaces()}
           onPersonaRestored={(ws) => tree.refreshPersonas(ws, { force: true })}

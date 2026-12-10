@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { X } from "lucide-react";
 import type { KlankerInstance } from "../../types/klanker";
 import { shortId } from "../../wsShare";
-import { visibleWorkspaceLabel } from "../../wsTree";
 import { Tabs } from "../ui/Tabs";
 import { UnifiedDiffView } from "../UnifiedDiffView";
 import type { WorkbenchDetail, WorkbenchTabId } from "./types";
@@ -26,7 +25,6 @@ export function WorkbenchRail({
   workspace,
   session,
   sessionTitle,
-  workspaceLabel,
   onClose,
   notify,
   width = 420,
@@ -40,8 +38,6 @@ export function WorkbenchRail({
   workspace: string;
   session: string;
   sessionTitle?: string;
-  /** Visible name. The implicit workspace id is not a name. */
-  workspaceLabel?: string;
   onClose: () => void;
   notify: (message: string, kind?: "info" | "success" | "error") => void;
   width?: number;
@@ -75,8 +71,6 @@ export function WorkbenchRail({
   };
   const tabProps = { instance, workspace, session, openDetail, notify };
   const sessionLabel = session ? (sessionTitle?.trim() && sessionTitle.trim() !== session ? sessionTitle.trim() : shortId(session)) : "";
-  const shownWorkspace = visibleWorkspaceLabel(workspace, workspaceLabel);
-  const railTitle = [shownWorkspace, sessionLabel].filter(Boolean).join(" · ");
   const [visitedTabs, setVisitedTabs] = useState<Set<WorkbenchTabId>>(() => new Set([tab]));
 
   useEffect(() => {
@@ -126,7 +120,7 @@ export function WorkbenchRail({
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-subtle px-3">
         <div className="min-w-0">
           <div className="text-[10px] uppercase tracking-[0.2em] text-ink-dim">workbench</div>
-          <div className="truncate text-[11px] text-ink-primary" title={session || undefined}>{railTitle}</div>
+          <div className="truncate text-[11px] text-ink-primary" title={session || undefined}>{workspace || "default"}{sessionLabel ? ` · ${sessionLabel}` : ""}</div>
         </div>
         <button type="button" onClick={onClose} aria-label="Close workbench" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary">
           <X className="h-4 w-4" />

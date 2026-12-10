@@ -189,7 +189,7 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
       assert.ok(aside.className.includes("md:w-[52px]"), "52px collapsed width missing");
       assert.ok(aside.className.includes("transition") || aside.style.transition.includes("0.34s"), "340ms width transition missing");
       assert.equal(aside.querySelector('[data-testid="sidebar-icon-rail"]'), null, "overlay icon rail remains");
-      for (const title of ["Expand sidebar (Ctrl/⌘ B)", "Search (⌘K)", "New thread"]) {
+      for (const title of ["Expand sidebar (Ctrl/⌘ B)", "Search (⌘K)", "New chat"]) {
         assert.ok(aside.querySelector(`[title="${title}"]`), `${title} icon action missing`);
       }
       assert.equal(aside.querySelector('[title="Settings"]'), null, "bottom rail Settings duplicate remains");
@@ -218,7 +218,7 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
         contextClick(buttonWithText(expanded, "Alpha"));
       });
       let menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      for (const label of ["New thread", "New Klanker", "Workspace settings", "Share / Invite", "Archive workspace"]) {
+      for (const label of ["New chat", "New Klanker", "Workspace settings", "Share / Invite", "Archive workspace"]) {
         assert.ok((menu.textContent || "").includes(label), `workspace menu missing ${label}`);
       }
       await act(async () => key("Escape"));
@@ -227,7 +227,7 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
         contextClick(buttonWithText(expanded, "Nova"));
       });
       menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      for (const label of ["New thread", "Edit Klanker", "Archive Klanker"]) {
+      for (const label of ["New chat", "Edit Klanker", "Archive Klanker"]) {
         assert.ok((menu.textContent || "").includes(label), `persona menu missing ${label}`);
       }
       await act(async () => key("Escape"));
@@ -281,6 +281,56 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
       r.unmount();
       if (old) proto.scrollIntoView = old;
       else delete proto.scrollIntoView;
+    }
+  });
+
+  it("does not re-run focusSession effect in an infinite loop when onSelectWorkspace is recreated per render", async () => {
+    let expandCalls = 0;
+    const focus = { nonce: 1, ws: "alpha", persona: "default", id: "c1" };
+    let bump: (() => void) | null = null;
+    function Harness() {
+      const [, setTick] = React.useState(0);
+      bump = () => setTick((n) => n + 1);
+      return React.createElement(
+        ContextMenuProvider,
+        null,
+        React.createElement(KlankerList, {
+          workspaces: [{ id: "alpha", label: "Alpha", sync_policy: "local" as const }],
+          wsHostsOf: () => undefined,
+          personasOf: () => [{ id: "default", name: "Klanker #1" }],
+          sessionRowsOf: () => [{ chatId: "c1", session: "s1", label: "hello", pending: false, channel: "telegram" }],
+          selWs: "alpha",
+          selPersona: "default",
+          openChatId: "c1",
+          width: 240,
+          collapsed: false,
+          onResize: () => {},
+          onToggleCollapse: () => {},
+          onExpandWs: () => { expandCalls += 1; },
+          onExpandPersona: () => { expandCalls += 1; },
+          onSelectChat: () => {},
+          onSelectWorkspace: () => {},
+          onNewChat: () => {},
+          onDeleteChat: () => {},
+          onNewWorkspace: () => {},
+          onDeleteWorkspace: () => {},
+          onWorkspaceSettings: () => {},
+          onNewPersona: () => {},
+          onDeletePersona: () => {},
+          focusSession: focus,
+        }),
+      );
+    }
+    const r = await renderInDom(React.createElement(Harness));
+    try {
+      const initial = expandCalls;
+      await act(async () => { bump?.(); });
+      await act(async () => { bump?.(); });
+      assert.equal(expandCalls, initial, "focusSession effect must not re-fire when inline onSelectWorkspace changes");
+      const badge = document.querySelector('[title="via telegram"]');
+      assert.ok(badge && badge.textContent === "telegram", "foreign-channel badge missing on grouped session row");
+    } finally {
+      r.unmount();
     }
   });
 

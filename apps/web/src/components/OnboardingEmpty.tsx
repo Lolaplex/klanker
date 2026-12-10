@@ -1,18 +1,11 @@
 import React from "react";
-import { ArrowUpRight, Check, Folder, FolderPlus, History, Inbox, ShieldAlert, Sparkles } from "lucide-react";
+import { ArrowUpRight, Check, Folder, FolderPlus, Inbox, ShieldAlert, Sparkles } from "lucide-react";
 import { KlankerMark } from "./KlankerMark";
-import { formatRelativeTime } from "../sidebarTime";
 
 interface StarterChip {
   title: string;
   hint: string;
   prompt: string;
-}
-
-export interface RecentChatChip {
-  chatId: string;
-  label: string;
-  lastActive?: string;
 }
 
 const REPO_STARTERS: StarterChip[] = [
@@ -67,7 +60,6 @@ export function OnboardingEmpty({
   personaRole = "",
   avatar,
   contextFolder = "",
-  recentChats = [],
   hasWorkspace,
   hasRepo = false,
   pendingApprovals = 0,
@@ -76,14 +68,12 @@ export function OnboardingEmpty({
   onPrompt,
   onNewWorkspace,
   onOpenInbox,
-  onSelectRecentChat,
 }: {
   workspace: string;
   persona: string;
   personaRole?: string;
   avatar?: React.ReactNode;
   contextFolder?: string;
-  recentChats?: RecentChatChip[];
   hasWorkspace: boolean;
   hasPersona: boolean;
   hasRepo?: boolean;
@@ -95,7 +85,6 @@ export function OnboardingEmpty({
   onPrompt: (text: string) => void;
   onNewWorkspace: () => void;
   onOpenInbox?: () => void;
-  onSelectRecentChat?: (chatId: string) => void;
 }) {
   if (loading && !hasWorkspace) {
     return (
@@ -139,7 +128,6 @@ export function OnboardingEmpty({
   const roleLine = personaRole.trim();
   const displayName = persona || workspace || "Klanker";
   const folderLabel = contextFolder.trim();
-  const visibleRecent = recentChats.slice(0, 3);
 
   return (
     <div
@@ -218,31 +206,6 @@ export function OnboardingEmpty({
           </button>
         ))}
       </div>
-
-      {visibleRecent.length > 0 && onSelectRecentChat && (
-        <div className="flex w-full flex-col gap-2" data-testid="empty-chat-recent">
-          <div className="flex items-center gap-1.5 px-1 text-[10px] uppercase tracking-wider text-ink-dim">
-            <History className="h-3 w-3 shrink-0" />
-            <span>Jump back in</span>
-          </div>
-          <div className="flex flex-col gap-1 rounded-xl border border-subtle bg-surface/60 p-1.5">
-            {visibleRecent.map((item) => {
-              const rel = formatRelativeTime(item.lastActive);
-              return (
-                <button
-                  key={item.chatId}
-                  type="button"
-                  onClick={() => onSelectRecentChat(item.chatId)}
-                  className="flex min-h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary"
-                >
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {rel && <span className="shrink-0 text-[10px] text-ink-dim">{rel}</span>}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
