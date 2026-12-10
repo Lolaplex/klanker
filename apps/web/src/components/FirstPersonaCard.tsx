@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import type { KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
-import { currentFace, rememberFace, rollLook } from "../activity/appearance";
+import { currentFace, DRAFT_PERSONA_ID, rememberFace, rollLook } from "../activity/appearance";
 import { PersonaFaceControls } from "./PersonaFaceControls";
 import {
   PERSONA_GOAL_MAX,
@@ -51,6 +51,10 @@ export const FirstPersonaCard: React.FC<{
   const [instruction, setInstruction] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  // Create mode arrives with personaId="" — rememberFace drops empty ids,
+  // so the draft face lives under a slug-impossible key until Start moves
+  // it onto the derived real id.
+  const faceId = personaId || DRAFT_PERSONA_ID;
 
   const save = async () => {
     if (busy) return;
@@ -75,7 +79,7 @@ export const FirstPersonaCard: React.FC<{
         ? uniquePersonaId(slugifyPersonaId(effectiveName), rows)
         : personaId;
       const current = rows.find((row) => row.id === id);
-      const stored = currentFace(workspaceId, personaId) || currentFace(workspaceId, id);
+      const stored = currentFace(workspaceId, faceId) || currentFace(workspaceId, id);
       const appearance = stored?.appearance || current?.appearance || rollLook();
       const avatar = stored ? stored.avatar : current?.avatar;
       const fields = personaSaveFields(
@@ -124,7 +128,7 @@ export const FirstPersonaCard: React.FC<{
         <PersonaFaceControls
           instance={instance}
           workspace={workspaceId}
-          personaId={personaId}
+          personaId={faceId}
           disabled={busy}
           persist={mode !== "create"}
         />

@@ -89,7 +89,7 @@ import { activityKey, sharedMachine } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
 import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
 import { parseStartRecord, type QuestionPage, type StartAnswers, type StartRecord } from "./onboarding";
-import { currentFace, rememberFace, rollLook, subscribeLooks } from "./activity/appearance";
+import { currentFace, DRAFT_PERSONA_ID, rememberFace, rollLook, subscribeLooks } from "./activity/appearance";
 import { personaFaceToSvg, rasterizeFaceToRgba, updateDocumentFavicon } from "./activity/favicon";
 import { isDesktopRuntime, setTrayIcon } from "./services/desktopApi";
 import { startupMark } from "./startupTrace";
@@ -1930,7 +1930,7 @@ export function App() {
   useEffect(() => {
     if (!activeInstance) return;
     const creating = showCreateNameCard && pendingName
-      ? { ws: pendingName.workspaceId, id: pendingName.personaId, post: false }
+      ? { ws: pendingName.workspaceId, id: pendingName.personaId || DRAFT_PERSONA_ID, post: false }
       : null;
     const first = !creating && showFirstPersonaCard && selWs && firstPersonaRow && !firstPersonaRow.appearance
       ? { ws: selWs, id: firstPersonaRow.id, post: true }
@@ -1938,7 +1938,9 @@ export function App() {
     const target = creating || first;
     if (!target) return;
     const key = `${target.ws}\u0000${target.id}`;
-    if (rolledFace.current.has(key) || currentFace(target.ws, target.id)) return;
+    // Create mode re-rolls every card open — the draft key is session
+    // memory only, so a saved face must never leak into the next create.
+    if (target.post && (rolledFace.current.has(key) || currentFace(target.ws, target.id))) return;
     rolledFace.current.add(key);
     const appearance = rollLook();
     rememberFace(target.ws, target.id, { appearance, avatar: null });
@@ -2170,7 +2172,7 @@ export function App() {
       )
     : null;
   const createMark = pendingName
-    ? openAvatar("orb", pendingName.personaId, pendingName.personaId, "", 64, false)
+    ? openAvatar("orb", pendingName.personaId || DRAFT_PERSONA_ID, pendingName.personaId, "", 64, false)
     : null;
 
   const skipPendingPersonaCard = () => {

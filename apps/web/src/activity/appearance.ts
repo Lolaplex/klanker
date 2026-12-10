@@ -65,6 +65,12 @@ export function faceKey(workspace: string, personaId: string): string {
   return `${workspace || "default"}:${personaId}`;
 }
 
+/** Face-store key for a persona that has no id yet — the id-free create
+ *  flow names it only at save. The slug alphabet (a-z0-9-) can never
+ *  produce this value, so it collides with no real persona. Memory-map
+ *  only: never persisted to the instance store. */
+export const DRAFT_PERSONA_ID = "__draft__";
+
 const PRESET_LIST = Object.values(BODY_PRESETS);
 
 export function rollLook(rng: () => number = Math.random): BlockLook {
