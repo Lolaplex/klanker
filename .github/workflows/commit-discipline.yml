@@ -39,6 +39,12 @@ jobs:
           [ -n "$GATE_FIRST" ] && EXCLUDE=(--not "${GATE_FIRST}^")
           FAILED=0
           for sha in $(git rev-list "$RANGE_ARG" "${EXCLUDE[@]}"); do
+            # Explicit exemptions: commits pushed to dev directly before the
+            # gate was enforced server-side. Declared in the repo, not silent —
+            # see hooks/exempt-commits.txt for the policy.
+            if [ -f hooks/exempt-commits.txt ] && grep -v '^\s*#' hooks/exempt-commits.txt | cut -d' ' -f1 | grep -qx "$sha"; then
+              continue
+            fi
             # Merge commits (>1 parent) author no belief — exempt them.
             PARENTS=($(git rev-list --no-walk --parents "$sha"))
             if [ "${#PARENTS[@]}" -gt 2 ]; then

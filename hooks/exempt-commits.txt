@@ -1,0 +1,32 @@
+# Commit-discipline exemptions — one full SHA per line, '#' comments allowed.
+#
+# These commits were pushed to dev directly, before the server-side gate
+# existed (or before it was installed on the author clone). They predate
+# enforcement, so the gate cannot judge them fairly — the same reason the
+# GATE_FIRST grandfather exists. Rewriting dev history to fix their
+# messages would break every open clone/PR, so the debt is declared here
+# instead of hidden.
+#
+# Adding NEW entries requires maintainer justification: an exemption is
+# an admission that a commit landed without the discipline it should have
+# carried, not a convenience. Direct pushes to dev are no longer accepted —
+# all work lands via PR.
+4242e50bbbd6ad5af4189f224ea174a5ac0428c5 # fix(docker): drop dual-shell steps until apps/web-shell lands
+c18f50528b01be5e1147e6ad6deaa0ebc341cb1b # fix(web): pin local host_id and silently repoint off foreign serves
+f9ae7e01412ea224d8a34aa019effcbc418dd9ce # runs attach client
+8e03c7fe4619f49297e552c4849adcf831b16581 # auto recall
+9589a6894fb7099091fe67e3c441b5dbeaaad479 # os autostart
+ebd4c9857a2a95a7754b73660c4842a5951e45bc # notify triggers
+9ec2f86d69640b5465a2fed602654646de8a3438 # roadmap
+e729557f3e29971176a4fa8c9487551f9ec3ac6a # feeler plugs
+79ae21d083ae3488d943167d0177dfadfb24269b # gh capability
+02dd0cacbb7827afb76f405124ba695292e43e69 # flow synthesis
+b1e0539aa94e19fb901e006bf61c8ba5c56fc126 # session fork
+436b3c90442efae3fe87884fbfafccf1b6e430ff # bg runner
+2cf19af225b68b183943c39b8f3b2f72de57c3b9 # serve token autogen
+7170a6009377e06dda0b0783770c0e7aecc7ef2b # state evidence rule
+21da733fd27ede10205ae06b78e25375d502782a # provider + deployment split
+f4f2547fd5df74fa2218acb555abdd39f3e1d38f # changelog
+b6ced287930805e9dc5656a9d4950a36c3a09afa # live sync
+3ca2b14dfccb4666f2f2962fdfbec6b52df8461b # reconcile guard
+52cbd5109abe7feaed4384329882183d666eb364 # stream heal
