@@ -28,6 +28,113 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** LLM-level Cordis envelope tools: the real module (e.g. `mcp.memory.read`)
+ *  sits inside the arguments (`{name, arguments}`), never in `e.tool`. */
+const ENVELOPE_TOOLS = new Set(["call_job", "load_schema", "clarify"]);
+
+const INNER_NAME_RE = /["'](?:module|job|name|tool)["']\s*:\s*["']([A-Za-z0-9_.\-]+)["']/;
+
+function parseArgsObject(args: unknown): Record<string, unknown> | null {
+  if (args && typeof args === "object") return args as Record<string, unknown>;
+  if (typeof args !== "string" || !args.trim()) return null;
+  try {
+    const parsed = JSON.parse(args) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null; // truncated args_preview or python-repr dict — regex path below
+  }
+}
+
+/** Resolve the display label for a tool step. The harness exposes one
+ *  LLM-level envelope tool (`call_job`); the real module name is inside its
+ *  arguments. Chain: parsed args (`module`/`job`/`name`/`tool` keys) →
+ *  regex over a truncated args_preview string → the raw tool name.
+ *  Non-envelope tools already carry a meaningful name and pass through. */
+export function resolveToolLabel(tool: string, args: unknown): string {
+  const raw = (tool || "").trim();
+  if (raw && !ENVELOPE_TOOLS.has(raw)) return raw;
+  const obj = parseArgsObject(args);
+  if (obj) {
+    for (const key of ["module", "job", "name", "tool"]) {
+      const value = obj[key];
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+  }
+  if (typeof args === "string" && args) {
+    const m = INNER_NAME_RE.exec(args);
+    if (m) return m[1];
+  }
+  return raw || "tool";
+}
+
+/** Aggregate token/cost usage of llm_call rows in one event slice. */
+export function usageFromSessionEvents(events: SessionEvent[]): UsageStats {
+  const out: UsageStats = { tokensIn: 0, tokensOut: 0, costUsd: 0 };
+  for (const e of events || []) {
+    if (String(e.type || "") !== "llm_call") continue;
+    out.tokensIn += num(e.tokens_in) ?? 0;
+    out.tokensOut += num(e.tokens_out) ?? 0;
+    out.costUsd += num(e.cost_usd) ?? 0;
+    const model = str(e.model);
+    if (model) out.model = model;
+  }
+  return out;
+}
+
+export type TurnTimeline = {
+  /** Assistant message event ts — joins onto ChatMessage.timestamp. */
+  key: string;
+  steps: TimelineStep[];
+  usage: UsageStats;
+  /** First turn event → assistant message ts, when both parse. */
+  elapsedMs?: number;
+};
+
+/** Group session trace events per turn, keyed by the ts of the assistant
+ *  message event that closes the turn — the same value eventsToMessages
+ *  copies onto ChatMessage.timestamp, so a group joins onto the rendered
+ *  bubble exactly. Tool/llm/file/error rows accumulate into a buffer that
+ *  flushes onto the NEXT assistant message; a user message drops orphans
+ *  of a turn that never produced an answer. Events after the last
+ *  assistant message (in-progress foreign turn) have no anchor and are
+ *  not grouped — the live panel covers those. */
+export function groupEventsByTurn(events: SessionEvent[]): Map<string, TurnTimeline> {
+  const sorted = [...(events || [])].sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
+  const out = new Map<string, TurnTimeline>();
+  let buffer: SessionEvent[] = [];
+  const flush = (endTs: string) => {
+    if (!buffer.length || !endTs) {
+      buffer = [];
+      return;
+    }
+    const steps = stepsFromSessionEvents(buffer);
+    const usage = usageFromSessionEvents(buffer);
+    const starts = buffer
+      .map((e) => Date.parse(String(e.ts || "")))
+      .filter((t) => Number.isFinite(t));
+    const end = Date.parse(endTs);
+    const elapsedMs = starts.length && Number.isFinite(end) && end >= Math.min(...starts)
+      ? end - Math.min(...starts)
+      : undefined;
+    out.set(endTs, { key: endTs, steps, usage, elapsedMs });
+    buffer = [];
+  };
+  for (const e of sorted) {
+    const type = String(e.type || "");
+    if (type === "message") {
+      const role = str((e.metadata as Record<string, unknown> | undefined)?.role);
+      if (role === "user") {
+        buffer = [];
+      } else if (role === "assistant") {
+        flush(str(e.ts));
+      }
+      continue;
+    }
+    if (["tool_call", "file_edit", "llm_call", "error"].includes(type)) buffer.push(e);
+  }
+  return out;
+}
+
 /** Historical U13 trace projection. Ordered by the trace order/timestamp and
  * keeps tool_call, file_edit, llm_call and error rows instead of discarding
  * them as plain chat history does. */
@@ -47,7 +154,7 @@ export function stepsFromSessionEvents(events: SessionEvent[]): TimelineStep[] {
       durationMs: num(e.duration_ms),
     };
     if (type === "tool_call") {
-      out.push({ ...common, kind: "tool", title: str(e.tool) || "tool", status: error || status === "error" ? "error" : "ok" });
+      out.push({ ...common, kind: "tool", title: resolveToolLabel(str(e.tool), e.args), status: error || status === "error" ? "error" : "ok" });
     } else if (type === "file_edit") {
       const plus = num(e.lines_added) ?? 0;
       const minus = num(e.lines_removed) ?? 0;
@@ -55,7 +162,7 @@ export function stepsFromSessionEvents(events: SessionEvent[]): TimelineStep[] {
     } else if (type === "llm_call") {
       out.push({ ...common, kind: "llm", title: str(e.model) || "model", status: "ok", result: `${num(e.tokens_in) ?? 0} in / ${num(e.tokens_out) ?? 0} out${num(e.cost_usd) ? ` · $${num(e.cost_usd)?.toFixed(6)}` : ""}` });
     } else {
-      out.push({ ...common, kind: "error", title: str(e.tool) || "error", status: "error", error: error || str(e.message) });
+      out.push({ ...common, kind: "error", title: resolveToolLabel(str(e.tool), e.args) || "error", status: "error", error: error || str(e.message) });
     }
   });
   return out.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
@@ -66,7 +173,7 @@ export function applyLiveTurnEvent(steps: TimelineStep[], ev: TurnEvent): Timeli
   if (ev.type === "tool_start") {
     const id = ev.id || `live:${steps.length}`;
     if (steps.some((s) => s.id === id)) return steps;
-    return [...steps, { id, kind: "tool", title: ev.tool || "tool", status: "running", args: ev.args_preview || "" }];
+    return [...steps, { id, kind: "tool", title: resolveToolLabel(ev.tool || "", ev.args_preview || ""), status: "running", args: ev.args_preview || "" }];
   }
   if (ev.type === "tool_end") {
     const id = ev.id || "";
@@ -74,7 +181,7 @@ export function applyLiveTurnEvent(steps: TimelineStep[], ev: TurnEvent): Timeli
     const nextStep: TimelineStep = {
       id: id || `live-end:${steps.length}`,
       kind: "tool",
-      title: ev.tool || steps[idx]?.title || "tool",
+      title: steps[idx]?.title || resolveToolLabel(ev.tool || "", undefined),
       status: ev.ok === false || ev.error ? "error" : "ok",
       args: steps[idx]?.args,
       result: ev.result_preview || steps[idx]?.result,

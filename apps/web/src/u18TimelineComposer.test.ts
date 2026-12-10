@@ -5,7 +5,8 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { readFileSync } from "node:fs";
-import { applyLiveTurnEvent, stepsFromSessionEvents, usageFromTurnEvent, ToolTimeline } from "./components/ToolTimeline.tsx";
+import { applyLiveTurnEvent, groupEventsByTurn, resolveToolLabel, stepsFromSessionEvents, usageFromSessionEvents, usageFromTurnEvent, ToolTimeline } from "./components/ToolTimeline.tsx";
+import { formatMessageMetrics } from "./components/ChatConsole.tsx";
 import { mentionQuery, slashMatches, SLASH_COMMANDS } from "./components/PowerComposer.tsx";
 
 async function htmlOf(el: React.ReactElement): Promise<string> {
@@ -66,6 +67,114 @@ describe("U18 ordered tool timeline projection", () => {
       defaultOpen: true,
     }));
     assert.equal(html.includes("tool-timeline"), false, "bare LLM turn must not render a Tool timeline box");
+  });
+});
+
+describe("call_job envelope label resolution", () => {
+  it("extracts the inner module from object args of an envelope tool", () => {
+    assert.equal(resolveToolLabel("call_job", { name: "mcp.memory.read", arguments: { key: "x" } }), "mcp.memory.read");
+    assert.equal(resolveToolLabel("call_job", { module: "mcp.terminal.run" }), "mcp.terminal.run");
+    assert.equal(resolveToolLabel("load_schema", { name: "mcp.memory.write" }), "mcp.memory.write");
+  });
+
+  it("extracts the inner module from a JSON args string", () => {
+    assert.equal(resolveToolLabel("call_job", '{"name":"mcp.memory.read","arguments":{"key":"x"}}'), "mcp.memory.read");
+  });
+
+  it("degrades gracefully on truncated args_preview via regex", () => {
+    // live tool_start frames clip args_preview at 300 chars — no closing brace
+    assert.equal(resolveToolLabel("call_job", '{"name":"mcp.memory.read","arguments":{"key":"some very long val'), "mcp.memory.read");
+    // python-repr dicts (single quotes) when raw_args was already a dict
+    assert.equal(resolveToolLabel("call_job", "{'name': 'mcp.terminal.run', 'arguments': {'cmd': 'git"), "mcp.terminal.run");
+  });
+
+  it("falls back to the raw tool name when args carry no inner name", () => {
+    assert.equal(resolveToolLabel("call_job", '{"arguments":{'), "call_job");
+    assert.equal(resolveToolLabel("call_job", undefined), "call_job");
+    assert.equal(resolveToolLabel("", undefined), "tool");
+  });
+
+  it("never rewrites non-envelope tool names even when args have a name key", () => {
+    assert.equal(resolveToolLabel("mcp.memory.write", { name: "notes/today" }), "mcp.memory.write");
+    assert.equal(resolveToolLabel("read", { path: "a" }), "read");
+  });
+
+  it("stepsFromSessionEvents titles call_job rows with the inner module", () => {
+    const steps = stepsFromSessionEvents([
+      { type: "tool_call", ts: "2026-01-01T00:00:01Z", tool: "call_job", args: { name: "mcp.memory.read", arguments: {} }, status: "ok" },
+    ] as never);
+    assert.equal(steps[0].title, "mcp.memory.read");
+  });
+
+  it("applyLiveTurnEvent resolves the envelope label from args_preview", () => {
+    const steps = applyLiveTurnEvent([], {
+      type: "tool_start", id: "t1", tool: "call_job",
+      args_preview: '{"name":"mcp.memory.read","arguments":{"key":"x"}',
+    });
+    assert.equal(steps[0].title, "mcp.memory.read");
+    // tool_end without args keeps the resolved start title
+    const done = applyLiveTurnEvent(steps, { type: "tool_end", id: "t1", tool: "call_job", ok: true, duration_ms: 3 });
+    assert.equal(done[0].title, "mcp.memory.read");
+  });
+});
+
+describe("per-turn event grouping and metrics derivation", () => {
+  const turnEvents = [
+    { type: "message", ts: "2026-01-01T00:00:00Z", metadata: { role: "user", content: "hi" } },
+    { type: "llm_call", ts: "2026-01-01T00:00:01Z", model: "m", tokens_in: 1000, tokens_out: 400, cost_usd: 0.003 },
+    { type: "tool_call", ts: "2026-01-01T00:00:02Z", tool: "call_job", args: { name: "mcp.memory.read" }, status: "ok" },
+    { type: "llm_call", ts: "2026-01-01T00:00:03Z", model: "m", tokens_in: 200, tokens_out: 100, cost_usd: 0.001 },
+    { type: "message", ts: "2026-01-01T00:00:04Z", metadata: { role: "assistant", content: "answer" } },
+    { type: "message", ts: "2026-01-01T00:00:10Z", metadata: { role: "user", content: "again" } },
+    { type: "llm_call", ts: "2026-01-01T00:00:11Z", model: "m", tokens_in: 50, tokens_out: 20, cost_usd: 0.0005 },
+    { type: "message", ts: "2026-01-01T00:00:12Z", metadata: { role: "assistant", content: "answer two" } },
+  ] as never;
+
+  it("groups events per turn keyed by the closing assistant message ts", () => {
+    const groups = groupEventsByTurn(turnEvents);
+    assert.equal(groups.size, 2);
+    const first = groups.get("2026-01-01T00:00:04Z");
+    assert.ok(first, "first turn keyed by assistant message ts");
+    assert.equal(first.steps.filter((s) => s.kind !== "llm").length, 1);
+    assert.equal(first.steps.find((s) => s.kind === "tool")?.title, "mcp.memory.read");
+    const second = groups.get("2026-01-01T00:00:12Z");
+    assert.ok(second);
+    assert.equal(second.steps.filter((s) => s.kind === "tool").length, 0, "second turn must not inherit first-turn tools");
+  });
+
+  it("aggregates llm_call usage and derives elapsed ms from event timestamps", () => {
+    const groups = groupEventsByTurn(turnEvents);
+    const first = groups.get("2026-01-01T00:00:04Z");
+    assert.equal(first.usage.tokensIn, 1200);
+    assert.equal(first.usage.tokensOut, 500);
+    assert.ok(Math.abs(first.usage.costUsd - 0.004) < 1e-9);
+    assert.equal(first.elapsedMs, 3000, "first event 00:00:01 → assistant close 00:00:04");
+    assert.equal(usageFromSessionEvents([]).tokensIn, 0);
+  });
+
+  it("drops orphaned events of a turn that never closed and ignores trailing in-progress rows", () => {
+    const groups = groupEventsByTurn([
+      { type: "tool_call", ts: "2026-01-01T00:00:01Z", tool: "call_job", args: { name: "x.y" } },
+      { type: "message", ts: "2026-01-01T00:00:05Z", metadata: { role: "user", content: "interrupt" } },
+      { type: "llm_call", ts: "2026-01-01T00:00:06Z", tokens_in: 1, tokens_out: 1 },
+      { type: "message", ts: "2026-01-01T00:00:07Z", metadata: { role: "assistant", content: "ok" } },
+      { type: "tool_call", ts: "2026-01-01T00:00:08Z", tool: "call_job", args: { name: "in.progress" } },
+    ] as never);
+    assert.equal(groups.size, 1);
+    const g = groups.get("2026-01-01T00:00:07Z");
+    assert.equal(g.steps.filter((s) => s.kind === "tool").length, 0, "orphaned pre-user tool row must not leak into the next turn");
+  });
+
+  it("formatMessageMetrics falls back to per-turn usage when the row lacks its own", () => {
+    const bare = { id: "m", role: "klanker", content: "a", timestamp: "t" } as never;
+    assert.equal(formatMessageMetrics(bare), null);
+    assert.equal(
+      formatMessageMetrics(bare, { elapsed_ms: 4321, tokens_in: 1000, tokens_out: 500, cost_usd: 0.0042 }),
+      "4321ms · 1.5k tok · $0.0042"
+    );
+    // message's own fields win over the fallback
+    const own = { id: "m", role: "klanker", content: "a", timestamp: "t", elapsed_ms: 100, tokens_in: 5 } as never;
+    assert.equal(formatMessageMetrics(own, { elapsed_ms: 9999, tokens_in: 5000, tokens_out: 1 }), "100ms · 6 tok");
   });
 });
 
