@@ -1,0 +1,173 @@
+name: Desktop Canary Build & Publish
+
+# Rolling canary channel next to the tagged release lane
+# (desktop-release.yml): pushes to `dev` (or a manual dispatch) build the
+# Tauri desktop app with the bundled python-build-standalone runtime and
+# republish a `canary` prerelease. The tag is force-moved to each green
+# dev head, so the updater endpoint
+# `releases/download/canary/latest.json` always tracks the newest build.
+# Canary builds stamp version `0.3.0-canary.<run_number>` so the Tauri
+# updater sees every republish as an upgrade.
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+concurrency:
+  group: canary-desktop
+  cancel-in-progress: false
+
+jobs:
+  build-canary:
+    name: Build & Publish Klanker Desktop Canary
+    runs-on: windows-latest
+    # The retag step force-moves `canary`; a canceled mid-flight build can
+    # leave tag < release. Retrying the workflow republishes cleanly.
+    timeout-minutes: 60
+
+    permissions:
+      contents: write
+
+    env:
+      TARGET_TRIPLE: x86_64-pc-windows-msvc
+
+    steps:
+      - name: Checkout klanker
+        uses: actions/checkout@v4
+        with:
+          path: klanker
+
+      - name: Checkout lockstep agents-* suite
+        env:
+          READ_REPO_TOKEN: ${{ secrets.READ_REPO_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p suite
+          for repo in agents-workspace agents-keys agents-store agents-memory \
+                      agents-traces agents-terminal agents-calendar agents-voice \
+                      agents-browser agents-sync agents-harness agents-relay; do
+            url="https://github.com/Lolaplex/${repo}.git"
+            if [ -n "${READ_REPO_TOKEN:-}" ]; then
+              url="https://x-access-token:${READ_REPO_TOKEN}@github.com/Lolaplex/${repo}.git"
+            fi
+            git clone --depth 1 --branch main "$url" "suite/${repo}" \
+              || git clone --depth 1 "$url" "suite/${repo}"
+          done
+          # Canary builds the dev checkout; suite repos stay on main.
+          ln -s "$GITHUB_WORKSPACE/klanker" suite/klanker 2>/dev/null \
+            || cp -r "$GITHUB_WORKSPACE/klanker" suite/klanker
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: klanker/apps/web/pnpm-lock.yaml
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'klanker/apps/desktop/src-tauri -> target'
+
+      - name: Install web & desktop dependencies
+        working-directory: klanker
+        run: |
+          pnpm --dir apps/web install --frozen-lockfile
+          pnpm --dir apps/desktop install --frozen-lockfile
+        env:
+          pnpm_config_manage_package_manager_versions: "false"
+
+      - name: Build web frontend
+        working-directory: klanker
+        run: pnpm --dir apps/web run build
+        env:
+          pnpm_config_manage_package_manager_versions: "false"
+
+      - name: Stage bundled python runtime + lockstep wheels
+        shell: bash
+        run: |
+          cd klanker
+          python -m pip install --upgrade pip build
+          python apps/desktop/scripts/bundle-runtime.py \
+            --target "${TARGET_TRIPLE}" \
+            --suite-root "$GITHUB_WORKSPACE/suite"
+
+      - name: Stamp canary version + updater endpoint
+        working-directory: klanker/apps/desktop
+        shell: bash
+        run: |
+          cat > src-tauri/tauri.canary.conf.json <<EOF
+          {
+            "version": "0.3.0-canary.${GITHUB_RUN_NUMBER}",
+            "bundle": {
+              "createUpdaterArtifacts": true,
+              "resources": ["resources/runtime"]
+            },
+            "plugins": {
+              "updater": {
+                "endpoints": [
+                  "https://github.com/Lolaplex/klanker/releases/download/canary/latest.json"
+                ]
+              }
+            }
+          }
+          EOF
+
+      - name: Move canary tag to this commit
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f canary HEAD
+          git push -f origin canary
+
+      - name: Build and publish canary
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          projectPath: klanker/apps/desktop
+          tagName: canary
+          releaseName: 'Klanker Canary'
+          releaseBody: 'Rolling canary build off `dev`. Stable releases ship on `v*.*.*` tags.'
+          releaseDraft: false
+          prerelease: true
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: --config src-tauri/tauri.canary.conf.json
+
+  notify-failure:
+    name: Notify Publish Failure
+    needs: [build-canary]
+    if: ${{ failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Post publish failure to CI webhook
+        env:
+          WEBHOOK_URL: ${{ secrets.CI_WEBHOOK_URL }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "::warning::CI_WEBHOOK_URL unset; skip notification"
+            exit 0
+          fi
+          PAYLOAD=$(python3 -c "import json, os; repo=os.environ['GITHUB_REPOSITORY']; server=os.environ['GITHUB_SERVER_URL']; run_url=f'{server}/{repo}/actions/runs/{os.environ[\"GITHUB_RUN_ID\"]}'; repo_url=f'{server}/{repo}'; print(json.dumps({'embeds':[{'title':f'🔴 Canary Failure: {repo}','url':run_url,'description':f\"Workflow **{os.environ['GITHUB_WORKFLOW']}** failed\\n[View run]({run_url}) · [Repository]({repo_url})\",'color':15158332}]}))")
+          curl -fsS -X POST -H 'Content-Type: application/json' -d "$PAYLOAD" "$WEBHOOK_URL"
