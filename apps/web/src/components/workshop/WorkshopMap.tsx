@@ -300,7 +300,6 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
             session=""
             size={34}
             slot="sidebar"
-            allowSleep={false}
           />
           <div className="min-w-0 flex-1">
             <div className="truncate text-[12px] font-medium text-ink-primary leading-tight">{ws.label || ws.id}</div>
