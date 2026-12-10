@@ -197,7 +197,7 @@ describe("Sidebar V1 persona contacts", () => {
       session: "ses_one",
       label: "fallback title",
       pending: false,
-      host: "felixpc",
+      host: "devbox1",
       last_active: lastActive,
       last_message: "ship the sidebar",
       last_role: "user",
@@ -225,9 +225,9 @@ describe("Sidebar V1 persona contacts", () => {
       const chatRow = document.querySelector('[data-session-row="true"][data-chat="c1"]') as HTMLElement;
       assert.ok(chatRow, "expanded chat row missing");
       assert.ok(chatRow.textContent?.includes("4m"), "relative timestamp missing on chat row");
-      assert.equal(chatRow.textContent?.includes("@felixpc"), false, "inline @host pill must not crowd chat titles");
+      assert.equal(chatRow.textContent?.includes("@devbox1"), false, "inline @host pill must not crowd chat titles");
       const chatBtn = chatRow.querySelector('button[title*="ses_one"]') as HTMLButtonElement;
-      assert.ok(chatBtn?.title.includes("@felixpc"), "host info should remain available in chat row tooltip");
+      assert.ok(chatBtn?.title.includes("@devbox1"), "host info should remain available in chat row tooltip");
     } finally {
       r.unmount();
     }
