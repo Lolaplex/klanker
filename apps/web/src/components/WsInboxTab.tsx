@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { ArrowRight, Plus, RefreshCw } from "lucide-react";
 import type { HubLease, InboxTask, KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
+import { cleanAgentEcho } from "../agentEcho";
 import { swrKey, useSWR } from "../services/swrCache";
 import { Select } from "./ui/Select";
 import { inputClass, labelClass } from "./ui/inputClass";
@@ -245,7 +246,7 @@ export function WsInboxTab({
           const task = row.task ? tasks[row.task] : undefined;
           const pill = statusPill(task?.status || row.status || "open");
           const running = pill.text === "running";
-          const reply = task?.reply_summary?.trim();
+          const reply = task?.reply_summary ? cleanAgentEcho(task.reply_summary) : "";
           const target = row.to || task?.owner || "";
           return (
             <div key={`${row.task || "row"}-${row.at || i}`} className="border border-subtle rounded-md p-2.5 flex flex-col gap-1.5">
