@@ -43,7 +43,7 @@ services:
       # image and pushes to the registry; the host pull-latest cron does
       # the recreate. Needs the docker API (proxy BUILD=1, or raw socket)
       # plus a git checkout of this repo mounted at /src.
-      # - GITHUB_TOKEN=<pat>                # self-deploy build arg
+      # - GITHUB_TOKEN=<pat>                # self-deploy BuildKit secret
       # Universal default sandboxing (issue #169): shared workspaces run
       # guest turns in per-workspace containers out of the box. The hardened
       # docker-socket-proxy sidecar (below) is the default docker API;
