@@ -25,6 +25,7 @@ from klanker.onboarding import (
     restart_record,
     resume_page,
     resume_step,
+    setup_items,
 )
 
 
@@ -520,3 +521,45 @@ def test_an_old_setup_record_without_setup_fields_still_opens():
     assert backed["setup_page"] == "model"
     assert backed["setup"]["provider"] == ""
     assert backed["setup"]["host_place"] == ""
+
+
+def test_setup_items_reports_real_host_capabilities_and_route(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    host.create("default")
+    host.mcp_json.write_text(json.dumps({"servers": {"docs": {}, "browser": {}}}), encoding="utf-8")
+
+    class _FakeCfg:
+        groq_api_key = "gsk_test"
+        telegram_bot_token = "123:abc"
+        discord_bot_token = ""
+
+    monkeypatch.setattr("klanker.onboarding._relay_cfg", lambda: _FakeCfg())
+    monkeypatch.setattr(
+        "klanker.onboarding._provider_rows",
+        lambda: [
+            {"name": "openai", "kind": "openai", "key_configured": True},
+            {"name": "acp.devin", "kind": "acp-agent", "key_configured": False},
+        ],
+    )
+    out = setup_items(workspace="default", record={"setup_answered": ["host"]})
+    rows = {r["id"]: r for g in out["groups"] for r in g["rows"]}
+    assert rows["llm"]["configured"] is True
+    assert rows["llm"]["page"] == "model"
+    assert rows["llm"]["required"] is True
+    assert rows["stt"]["configured"] is True
+    assert rows["tts"]["configured"] is True
+    assert rows["mcp"]["configured"] is True
+    assert rows["mcp"]["detail"] == "2 servers"
+    assert rows["host"]["configured"] is True
+    assert rows["telegram"]["configured"] is True
+    assert rows["discord"]["configured"] is False
+
+    with patch("agents_relay.http_adapter._check_secret", return_value=True):
+        got = _Handler("/v1/onboarding/setup-items")
+        assert mgmt._dispatch(got, "GET") is True
+        assert got.status == 200
+        assert any(g["title"] == "Channels" for g in got.json_body["groups"])
+        denied = _Handler("/v1/onboarding/setup-items", ctx={"kind": "device", "role": "client"})
+        assert mgmt._dispatch(denied, "GET") is True
+        assert denied.error[0] == 403

@@ -26,6 +26,7 @@ import {
   type SetupAnswers,
   type SetupPage,
   type SetupProvider,
+  type SetupRailGroup,
   type SetupTestResult,
   type StartAnswers,
   type StartRecord,
@@ -47,6 +48,8 @@ export interface OnboardingFrameProps {
   providers?: SetupProvider[];
   /** ACP agents detected on this host, for the agents review page. */
   agents?: SetupAgent[];
+  /** Capability-driven setup rail groups from /v1/onboarding/setup-items. */
+  setupGroups?: SetupRailGroup[];
   /** "Test connection" probe for a provider id. Absent: no test buttons. */
   onTest?: (provider: string) => Promise<SetupTestResult>;
   onAdvance?: () => void;
@@ -74,6 +77,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
   busy = false,
   providers = [],
   agents = [],
+  setupGroups,
   onTest,
   onAdvance,
   onBack,
@@ -184,7 +188,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
       >
         {step === "setup" && (
           <aside className="flex w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-subtle p-4" data-setup-rail="true" aria-label="Setup">
-            {SETUP_RAIL.map((group) => (
+            {(setupGroups && setupGroups.length > 0 ? setupGroups : SETUP_RAIL).map((group) => (
               <div key={group.title} className="flex flex-col gap-1.5" data-setup-group={group.title.toLowerCase()}>
                 <div className="text-[10px] uppercase tracking-wider text-ink-dim">{group.title}</div>
                 <ol className="flex flex-col gap-1">
@@ -194,6 +198,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
                     return (
                       <li
                         key={row.id}
+                        title={row.detail || undefined}
                         data-setup-step={row.page ?? row.id}
                         data-setup-state={state}
                         data-dot-state={dot}

@@ -1,6 +1,6 @@
 import { noteServerFace, parseLook, parsePicture, type BlockLook, type PersonaPicture } from "../activity/appearance.ts";
 import type { PersonaRow } from "../components/KlankerList";
-import type { SetupAnswers, StartAnswers, StartRecord } from "../onboarding.ts";
+import type { SetupAnswers, SetupRailGroup, StartAnswers, StartRecord } from "../onboarding.ts";
 import type {
   ArchivedPersonaRow,
   ArtifactRef,
@@ -2574,6 +2574,15 @@ export const api = {
     if (user) q.set("user", user);
     const suffix = q.toString() ? `?${q}` : "";
     return localRelayJson<StartRecord>(`/v1/onboarding${suffix}`);
+  },
+
+  /** GET /v1/onboarding/setup-items — capability-driven setup rail rows. */
+  async readOnboardingSetupItems(workspace = "", user = ""): Promise<{ groups: SetupRailGroup[] }> {
+    const q = new URLSearchParams();
+    if (workspace) q.set("workspace", workspace);
+    if (user) q.set("user", user);
+    const suffix = q.toString() ? `?${q}` : "";
+    return localRelayJson<{ groups: SetupRailGroup[] }>(`/v1/onboarding/setup-items${suffix}`);
   },
 
   /** POST /v1/onboarding — advance, go back, restart, or save one page. */

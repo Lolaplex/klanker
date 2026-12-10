@@ -18,6 +18,7 @@ import {
   emptySetup,
   finishLater,
   nameReady,
+  parseSetupGroups,
   parseStartRecord,
   providerReady,
   questionChipState,
@@ -534,6 +535,42 @@ describe("start frame", () => {
       // Finish later skips this optional page.
       const skip = document.querySelector("[data-skip]") as HTMLButtonElement;
       assert.equal(skip.textContent, "Finish later");
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("renders capability-driven setupGroups from the backend without UI changes", async () => {
+    const parsed = parseSetupGroups({
+      groups: [
+        {
+          title: "Services",
+          rows: [
+            { id: "llm", label: "LLM", page: "model", required: true, configured: true, detail: "1 of 2 keyed" },
+            { id: "tts", label: "TTS", configured: true, detail: "Groq key saved" },
+          ],
+        },
+        {
+          title: "Channels",
+          rows: [
+            { id: "telegram", label: "Telegram", configured: true, detail: "Bot token saved" },
+            { id: "matrix", label: "Matrix", configured: false, detail: "Not set up" },
+          ],
+        },
+      ],
+    });
+    assert.ok(parsed);
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: record("setup", { setup_page: "model" }),
+        setupGroups: parsed,
+      })
+    );
+    try {
+      assert.equal(document.querySelector("[data-setup-step='tts']")?.getAttribute("data-dot-state"), "wait");
+      assert.equal(document.querySelector("[data-setup-step='telegram']")?.getAttribute("data-dot-state"), "wait");
+      assert.equal(document.querySelector("[data-setup-step='matrix']")?.getAttribute("data-dot-state"), "unset");
+      assert.equal(document.querySelector("[data-setup-step='telegram']")?.getAttribute("title"), "Bot token saved");
     } finally {
       view.unmount();
     }
