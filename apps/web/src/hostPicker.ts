@@ -55,6 +55,8 @@ export function friendlyHostName(id: string, label?: string | null): string {
   const raw = (id || "").trim();
   const m = raw.match(/^host_([0-9a-f]{6})[0-9a-f]*$/i);
   if (m) return `host·${m[1].toLowerCase()}`;
+  const bare = raw.match(/^([0-9a-f]{6})[0-9a-f]{4,}$/i);
+  if (bare) return `host·${bare[1].toLowerCase()}`;
   if (raw.length > 24) return `${raw.slice(0, 12)}…`;
   return raw;
 }
