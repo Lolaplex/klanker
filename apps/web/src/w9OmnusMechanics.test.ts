@@ -189,7 +189,7 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
       assert.ok(aside.className.includes("md:w-[52px]"), "52px collapsed width missing");
       assert.ok(aside.className.includes("transition") || aside.style.transition.includes("0.34s"), "340ms width transition missing");
       assert.equal(aside.querySelector('[data-testid="sidebar-icon-rail"]'), null, "overlay icon rail remains");
-      for (const title of ["Expand sidebar (Ctrl/⌘ B)", "Search (⌘K)", "New chat"]) {
+      for (const title of ["Expand sidebar (Ctrl/⌘ B)", "Search (⌘K)", "New thread"]) {
         assert.ok(aside.querySelector(`[title="${title}"]`), `${title} icon action missing`);
       }
       assert.equal(aside.querySelector('[title="Settings"]'), null, "bottom rail Settings duplicate remains");
@@ -218,7 +218,7 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
         contextClick(buttonWithText(expanded, "Alpha"));
       });
       let menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      for (const label of ["New chat", "New Klanker", "Workspace settings", "Share / Invite", "Archive workspace"]) {
+      for (const label of ["New thread", "New Klanker", "Workspace settings", "Share / Invite", "Archive workspace"]) {
         assert.ok((menu.textContent || "").includes(label), `workspace menu missing ${label}`);
       }
       await act(async () => key("Escape"));
@@ -227,7 +227,7 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
         contextClick(buttonWithText(expanded, "Nova"));
       });
       menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      for (const label of ["New chat", "Edit Klanker", "Archive Klanker"]) {
+      for (const label of ["New thread", "Edit Klanker", "Archive Klanker"]) {
         assert.ok((menu.textContent || "").includes(label), `persona menu missing ${label}`);
       }
       await act(async () => key("Escape"));

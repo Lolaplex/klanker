@@ -276,6 +276,67 @@ describe("W20A useSidebarTree cache hydration", () => {
     }
   });
 
+  it("loads implicit workspace threads before a click and leaves a named workspace lazy", async () => {
+    const eagerInst = { id: "eager-default", kind: "local", label: "local" } as unknown as KlankerInstance;
+    const wsKey = swrKey(eagerInst.id, "_root", "workspaces");
+    removeSWR(wsKey);
+    const fetched: string[] = [];
+    const origFetch = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async (input: unknown) => {
+      const url = typeof input === "string" ? input : (input as { url: string }).url;
+      fetched.push(url);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (url.endsWith("/v1/workspaces")) {
+        return json({ workspaces: [
+          { id: "alpha", label: "Alpha", sync_policy: "local" },
+          { id: "default", label: "default", sync_policy: "local" },
+        ] });
+      }
+      if (url.includes("/v1/personas")) {
+        const ws = new URL(url, "http://localhost").searchParams.get("workspace");
+        if (ws === "default") return json({ personas: [{ id: "default", name: "Nova" }] });
+        return json({ personas: [] });
+      }
+      if (url.includes("/sessions")) return json({ sessions: [{ id: "s1", title: "hello" }] });
+      return json({ hosts: [], personas: {} });
+    };
+    function HarnessEager(props: { capture: (tree: ReturnType<typeof useSidebarTree>) => void }) {
+      const [, setSelWs] = useState("");
+      const evCache = useRef(new Map<string, ChatMessage[]>());
+      const tree = useSidebarTree({
+        activeInstance: eagerInst,
+        status: { is_running: true, state: "running", port: 1 } as import("./types/klanker.ts").ProcessStatus,
+        chats: {},
+        setSelWs,
+        setWsNote: () => {},
+        evCache,
+        onResetApprovals: () => {},
+        selWs: "alpha",
+      });
+      props.capture(tree);
+      return null;
+    }
+    let tree: ReturnType<typeof useSidebarTree> | null = null;
+    const r = await renderInDom(React.createElement(HarnessEager, { capture: (t) => { tree = t; } }));
+    try {
+      const deadline = Date.now() + 1500;
+      while (Date.now() < deadline) {
+        const sessions = fetched.some((url) => url.includes("/workspaces/default/personas/default/sessions"));
+        if (sessions) break;
+        await act(async () => new Promise((res) => setTimeout(res, 40)));
+      }
+      assert.ok(fetched.some((url) => url.includes("/v1/personas?workspace=default")), "implicit personas were not loaded");
+      assert.ok(fetched.some((url) => url.includes("/workspaces/default/personas/default/sessions")), "implicit sessions were not loaded");
+      assert.ok(!fetched.some((url) => url.includes("workspace=alpha")), "named workspace personas were not left lazy");
+      assert.ok(!fetched.some((url) => url.includes("/workspaces/alpha/")), "named workspace sessions were not left lazy");
+      assert.ok(tree, "tree not captured");
+    } finally {
+      r.unmount();
+      (globalThis as { fetch: unknown }).fetch = origFetch;
+      removeSWR(wsKey);
+    }
+  });
+
   it("persists workspaces/personas/sessions lanes into localStorage", () => {
     const srcText = readFileSync("src/hooks/useSidebarTree.ts", "utf-8");
     const wsLane = srcText.match(/swrKey\(inst\.id, "_root", "workspaces"\)[\s\S]{0,400}persist: "local"/);

@@ -179,7 +179,7 @@ describe("U20 keyboard shortcuts sheet", () => {
     try {
       await flush(30);
       const text = document.body.textContent || "";
-      for (const needle of ["Navigation", "Command palette", "Toggle sidebar", "Toggle workbench", "Keyboard shortcuts", "Chat", "New chat", "Send / Steer live turn", "New line", "Slash commands", "Workspace mentions", "Stop streaming turn", "Desktop", "Quick-Ask overlay"]) {
+      for (const needle of ["Navigation", "Command palette", "Toggle sidebar", "Toggle workbench", "Keyboard shortcuts", "Chat", "New thread", "Send / Steer live turn", "New line", "Slash commands", "Workspace mentions", "Stop streaming turn", "Desktop", "Quick-Ask overlay"]) {
         assert.ok(text.includes(needle), `${needle} missing from shortcuts sheet`);
       }
       assert.ok(document.body.innerHTML.includes("<kbd"), "kbd rows missing");

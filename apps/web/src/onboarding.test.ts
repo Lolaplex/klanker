@@ -9,17 +9,23 @@ import { OnboardingFrame } from "./components/OnboardingFrame.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import {
   SHELL_SETUP_CHECKS,
+  SETUP_RAIL,
   START_STEPS,
   activationPlan,
   chipState,
   continueLocked,
   emptyAnswers,
+  emptySetup,
   finishLater,
   nameReady,
   parseStartRecord,
+  providerReady,
   questionChipState,
+  railRowState,
   restartRecord,
   resumeStep,
+  setupChipState,
+  setupSavePlan,
   toggleChoice,
   type QuestionPage,
   type SetupCheck,
@@ -38,6 +44,10 @@ function record(step: StartRecord["step"], extra: Partial<StartRecord> = {}): St
     pages: ["name", "vocation", "interests", "goal"],
     answered: [],
     answers: emptyAnswers(),
+    setup_page: "model",
+    setup_pages: ["model", "host", "agents"],
+    setup_answered: [],
+    setup: emptySetup(),
     ambiguous: false,
     ...extra,
   };
@@ -158,26 +168,67 @@ describe("activation", () => {
 
 describe("setup rail", () => {
   const waiting: SetupCheck[] = [
-    { id: "host", label: "Required check", detail: "Wait", required: true, status: "wait", later: false },
-    { id: "apps", label: "Optional item", detail: "Wait", required: false, status: "wait", later: false },
+    { id: "model", label: "Model", detail: "Choose a provider.", required: true, status: "wait", later: false },
+    { id: "host", label: "Host", detail: "You can choose this later.", required: false, status: "wait", later: false },
   ];
 
-  it("locks Continue until every required row passes", () => {
+  it("locks Continue until the provider row passes", () => {
     assert.equal(continueLocked(waiting), true);
+    assert.equal(continueLocked(SHELL_SETUP_CHECKS), true);
     assert.equal(continueLocked([{ ...waiting[0], status: "pass" }, waiting[1]]), false);
-    assert.equal(continueLocked(SHELL_SETUP_CHECKS), false);
+    assert.equal(providerReady(""), false);
+    assert.equal(providerReady("  "), false);
+    assert.equal(providerReady(" echo "), true);
   });
 
-  it("Finish later marks an optional row and leaves a required row", () => {
-    const next = finishLater(waiting, "apps");
+  it("Finish later marks the host row and leaves the model row", () => {
+    const next = finishLater(waiting, "host");
     assert.equal(next[1].later, true);
-    assert.equal(finishLater(waiting, "host")[0].later, false);
+    assert.equal(finishLater(waiting, "model")[0].later, false);
   });
 
-  it("marks the current step on the chips", () => {
+  it("marks the current step on the chips and on the setup rail", () => {
     assert.equal(chipState("setup", "intro"), "done");
     assert.equal(chipState("setup", "setup"), "current");
     assert.equal(chipState("setup", "persona"), "later");
+    assert.equal(setupChipState("host", "model"), "done");
+    assert.equal(setupChipState("model", "host"), "later");
+    assert.equal(setupChipState("host", "agents"), "later");
+  });
+
+  it("groups the rail into services, agents, and channels with dot states", () => {
+    const titles = SETUP_RAIL.map((group) => group.title);
+    assert.deepEqual(titles, ["Services", "Agents", "Channels"]);
+    const llm = SETUP_RAIL[0].rows[0];
+    assert.equal(llm.page, "model");
+    assert.equal(llm.required, true);
+    const stt = SETUP_RAIL[0].rows.find((row) => row.id === "stt")!;
+    assert.equal(stt.page, undefined);
+    // A placeholder row is always "not set up"; a real untouched row too.
+    assert.equal(railRowState(stt, "model", [], {}), "unset");
+    assert.equal(railRowState(llm, "agents", ["model"], {}), "wait");
+    assert.equal(railRowState(llm, "agents", ["model"], { model: "pass" }), "pass");
+    assert.equal(railRowState(llm, "agents", ["model"], { model: "fail" }), "fail");
+    const agents = SETUP_RAIL[1].rows[0];
+    assert.equal(agents.page, "agents");
+    assert.equal(railRowState(agents, "model", [], {}), "unset");
+  });
+
+  it("keeps a provider key off the saved record", () => {
+    const plan = setupSavePlan(
+      "model",
+      "answer",
+      { provider: " echo ", provider_model: " small ", host_place: "" },
+      { keyEnv: "LLM_API_KEY", key: "secret-value" },
+    );
+    assert.deepEqual(plan.answers, { provider: " echo ", provider_model: " small ", host_place: "" });
+    assert.equal("key" in plan.answers, false);
+    assert.deepEqual(plan.modelPick, { provider: "echo", model: "small" });
+    assert.deepEqual(plan.secret, { keyEnv: "LLM_API_KEY", key: "secret-value" });
+    const skipped = setupSavePlan("host", "skip", { provider: "echo", provider_model: "", host_place: "remote" });
+    assert.equal(skipped.answers.host_place, "");
+    assert.equal(skipped.modelPick, null);
+    assert.equal(skipped.secret, null);
   });
 });
 
@@ -212,34 +263,72 @@ describe("start frame", () => {
     }
   });
 
-  it("shows one page, Back, and a locked Continue while a required check waits", async () => {
-    let action = "";
-    const checks: SetupCheck[] = [
-      { id: "host", label: "Required check", detail: "Wait for the check.", required: true, status: "wait", later: false },
-      { id: "apps", label: "Optional item", detail: "You can finish this item later.", required: false, status: "wait", later: false },
-    ];
+  it("shows the model page, locks Continue, and keeps the key off the record", async () => {
+    let saved: { page: string; action: string; provider: string; model: string; key?: string } | null = null;
     const view = await renderInDom(
       React.createElement(OnboardingFrame, {
         record: record("setup"),
-        checks,
-        onAdvance: () => void (action = "advance"),
-        onBack: () => void (action = "back"),
+        providers: [
+          { id: "echo", label: "Echo", key_env: "LLM_API_KEY" },
+          { id: "other", label: "Other" },
+        ],
+        onBack: () => void (saved = { page: "back", action: "back", provider: "", model: "" }),
+        onSetup: (page, setup, action, secret) => {
+          saved = { page, action, provider: setup.provider, model: setup.provider_model, key: secret?.key };
+        },
       })
     );
     try {
-      assert.ok(view.html().includes("This page checks the host."));
+      assert.ok(view.html().includes("Choose how this host uses a language model."));
       assert.ok(!view.html().includes("What is your name?"));
-      assert.ok(document.querySelector("[data-back]"));
-      assert.ok(document.querySelector("[data-setup-rail]"));
+      assert.equal(document.querySelector("[data-setup-step='model']")?.getAttribute("data-setup-state"), "current");
+      assert.equal(document.querySelector("[data-setup-step='model']")?.getAttribute("data-required"), "true");
+      assert.equal(document.querySelector("[data-setup-step='host']")?.getAttribute("data-required"), "false");
+      assert.equal(document.querySelector("[data-skip]"), null);
       const cont = document.querySelector("[data-continue]") as HTMLButtonElement;
       assert.equal(cont.disabled, true);
+      await act(async () => (document.querySelector("[data-provider='echo']") as HTMLButtonElement).click());
+      assert.equal(cont.disabled, false);
+      const model = document.querySelector("[data-model-input]") as HTMLInputElement;
+      const key = document.querySelector("[data-key-input]") as HTMLInputElement;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        setter?.call(model, "small");
+        model.dispatchEvent(new Event("input", { bubbles: true }));
+        setter?.call(key, "secret-value");
+        key.dispatchEvent(new Event("input", { bubbles: true }));
+      });
       await act(async () => cont.click());
-      assert.equal(action, "");
-      const later = document.querySelector("[data-finish-later='apps']") as HTMLButtonElement;
-      await act(async () => later.click());
-      assert.equal(document.querySelector("[data-check='apps']")?.getAttribute("data-later"), "true");
+      assert.deepEqual(saved, { page: "model", action: "answer", provider: "echo", model: "small", key: "secret-value" });
       await act(async () => (document.querySelector("[data-back]") as HTMLButtonElement).click());
-      assert.equal(action, "back");
+      assert.equal(saved?.action, "back");
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("asks the user to clear a key when the provider has no key name", async () => {
+    let saved = false;
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: record("setup"),
+        providers: [{ id: "other", label: "Other" }],
+        onSetup: () => void (saved = true),
+      })
+    );
+    try {
+      await act(async () => (document.querySelector("[data-provider='other']") as HTMLButtonElement).click());
+      const key = document.querySelector("[data-key-input]") as HTMLInputElement;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        setter?.call(key, "secret-value");
+        key.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const cont = document.querySelector("[data-continue]") as HTMLButtonElement;
+      assert.equal(cont.disabled, true);
+      assert.ok(view.html().includes("Clear the key. This provider has no key name."));
+      await act(async () => cont.click());
+      assert.equal(saved, false);
     } finally {
       view.unmount();
     }
@@ -338,19 +427,113 @@ describe("start frame", () => {
     }
   });
 
-  it("continues from setup when every required check passes", async () => {
-    let advances = 0;
+  it("stores local or remote from the host switch, and skip leaves the place empty", async () => {
+    let saved: { action: string; place: string } | null = null;
     const view = await renderInDom(
       React.createElement(OnboardingFrame, {
-        record: record("setup"),
-        onAdvance: () => void advances++,
+        record: record("setup", { setup_page: "host", setup: { provider: "echo", provider_model: "", host_place: "" } }),
+        onSetup: (_page, setup, action) => {
+          saved = { action, place: setup.host_place };
+        },
       })
     );
     try {
+      assert.ok(view.html().includes("Where should this app run?"));
+      assert.equal(document.querySelector("[data-setup-step='host']")?.getAttribute("data-setup-state"), "current");
+      assert.equal(document.querySelector("[data-setup-page]")?.getAttribute("data-setup-page"), "host");
       const cont = document.querySelector("[data-continue]") as HTMLButtonElement;
       assert.equal(cont.disabled, false);
       await act(async () => cont.click());
-      assert.equal(advances, 1);
+      assert.deepEqual(saved, { action: "answer", place: "local" });
+      const toggle = document.querySelector('[role="switch"][aria-label="Remote host"]') as HTMLButtonElement;
+      await act(async () => toggle.click());
+      await act(async () => cont.click());
+      assert.deepEqual(saved, { action: "answer", place: "remote" });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await act(async () => (document.querySelector("[data-skip]") as HTMLButtonElement).click());
+      assert.deepEqual(saved, { action: "skip", place: "" });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("tests the model connection and feeds the rail dot", async () => {
+    let probed = "";
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: record("setup"),
+        providers: [{ id: "echo", label: "Echo", key_env: "ECHO_API_KEY", url: "https://echo.example/v1" }],
+        onTest: async (name) => {
+          probed = name;
+          return { ok: true, detail: "3 model(s) discovered", models: 3 };
+        },
+      })
+    );
+    try {
+      // The endpoint of the selected provider is shown, and the rail has
+      // the grouped services/agents/channels sections from the mockups.
+      assert.ok(view.html().includes("Set up this host"));
+      assert.ok(document.querySelector('[data-setup-group="services"]'));
+      assert.ok(document.querySelector('[data-setup-group="agents"]'));
+      assert.ok(document.querySelector('[data-setup-group="channels"]'));
+      assert.equal(document.querySelector("[data-setup-step='stt']")?.getAttribute("data-dot-state"), "unset");
+      assert.equal(document.querySelector("[data-setup-step='model']")?.getAttribute("data-dot-state"), "wait");
+      await act(async () => (document.querySelector("[data-provider='echo']") as HTMLButtonElement).click());
+      assert.ok(view.html().includes("Endpoint https://echo.example/v1"));
+      const test = document.querySelector("[data-test-connection]") as HTMLButtonElement;
+      await act(async () => test.click());
+      assert.equal(probed, "echo");
+      assert.ok(view.html().includes("The connection is good. The host found 3 models."));
+      assert.equal(document.querySelector("[data-setup-step='model']")?.getAttribute("data-dot-state"), "pass");
+      assert.ok(document.querySelector("[data-check-legend]"), "footer legend missing");
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("shows provider credentials and ACP agents on the agents page", async () => {
+    let probed = "";
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: record("setup", {
+          setup_page: "agents",
+          setup_answered: ["model", "host"],
+          setup: { provider: "echo", provider_model: "", host_place: "local" },
+        }),
+        providers: [
+          { id: "echo", label: "Echo", key_env: "ECHO_API_KEY", key_configured: true, key_required: true },
+          { id: "ollama", label: "Ollama", key_required: false },
+        ],
+        agents: [
+          { id: "devin", label: "Devin CLI", installed: true, authenticated: true },
+          { id: "codex", label: "Codex CLI", installed: false },
+        ],
+        onTest: async (name) => {
+          probed = name;
+          return { ok: false, detail: "ECHO_API_KEY rejected by the endpoint (HTTP 401)" };
+        },
+      })
+    );
+    try {
+      assert.ok(view.html().includes("Provider credentials"));
+      const echo = document.querySelector("[data-agent-provider='echo']");
+      assert.ok(echo?.textContent?.includes("Key saved · Not tested"));
+      const ollama = document.querySelector("[data-agent-provider='ollama']");
+      assert.ok(ollama?.textContent?.includes("No key needed · Not tested"));
+      assert.ok(document.querySelector("[data-acp-agent='devin']")?.textContent?.includes("Signed in"));
+      assert.ok(document.querySelector("[data-acp-agent='codex']")?.textContent?.includes("Not installed"));
+      // The rail shows the earlier pages as touched and agents as current.
+      assert.equal(document.querySelector("[data-setup-step='model']")?.getAttribute("data-dot-state"), "wait");
+      assert.equal(document.querySelector("[data-setup-step='agents']")?.getAttribute("data-dot-state"), "wait");
+      const test = document.querySelector("[data-agent-test='echo']") as HTMLButtonElement;
+      await act(async () => test.click());
+      assert.equal(probed, "echo");
+      assert.ok(document.querySelector("[data-agent-provider='echo']")?.textContent?.includes("Fail · ECHO_API_KEY rejected"));
+      // Finish later skips this optional page.
+      const skip = document.querySelector("[data-skip]") as HTMLButtonElement;
+      assert.equal(skip.textContent, "Finish later");
     } finally {
       view.unmount();
     }

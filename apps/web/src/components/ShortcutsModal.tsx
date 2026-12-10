@@ -15,7 +15,7 @@ export const SHORTCUT_GROUPS: { title: string; rows: { action: string; keys: str
   {
     title: "Chat",
     rows: [
-      { action: "New chat", keys: ["⌘/Ctrl", "N"] },
+      { action: "New thread", keys: ["⌘/Ctrl", "N"] },
       { action: "Send / Steer live turn", keys: ["Enter"] },
       { action: "New line", keys: ["Shift", "Enter"] },
       { action: "Slash commands", keys: ["/"] },

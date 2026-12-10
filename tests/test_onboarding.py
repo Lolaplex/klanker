@@ -16,6 +16,7 @@ from klanker.onboarding import (
     STEPS,
     OnboardingError,
     advance_record,
+    apply_action,
     apply_progress,
     back_record,
     fresh_record,
@@ -347,3 +348,98 @@ def test_route_round_trip_and_device_token_denied(tmp_path, monkeypatch):
         denied = _Handler("/v1/onboarding", ctx={"kind": "device", "role": "client"})
         assert mgmt._dispatch(denied, "GET") is True
         assert denied.error[0] == 403
+
+
+def _setup_row(page: str = "model") -> dict:
+    row = fresh_record("ada")
+    row["step"] = "setup"
+    row["page"] = "goal"
+    row["setup_page"] = page
+    if page == "host":
+        row["setup"] = {"provider": "echo", "provider_model": "", "host_place": ""}
+        row["setup_answered"] = ["model"]
+    return row
+
+
+def test_model_page_requires_a_provider_and_drops_a_key():
+    row = _setup_row()
+    with pytest.raises(OnboardingError, match="Choose a provider."):
+        apply_action(row, "skip", page="model")
+    with pytest.raises(OnboardingError, match="Choose a provider."):
+        apply_action(row, "answer", page="model", answers={"provider": "  "})
+    with pytest.raises(OnboardingError, match="Choose a provider."):
+        apply_action(row, "answer", page="model", answers={"provider": "../echo"})
+    saved = apply_action(
+        row,
+        "answer",
+        page="model",
+        answers={"provider": " echo.remote ", "provider_model": " small ", "key": "secret-value"},
+    )
+    assert saved["step"] == "setup"
+    assert saved["setup_page"] == "host"
+    assert saved["setup"]["provider"] == "echo.remote"
+    assert saved["setup"]["provider_model"] == "small"
+    assert "key" not in saved["setup"]
+    assert saved["setup_answered"] == ["model"]
+
+
+def test_host_place_is_optional_and_back_returns_to_the_model():
+    row = _setup_row("host")
+    skipped = apply_action(row, "skip", page="host")
+    assert skipped["setup_page"] == "agents"
+    assert skipped["setup"]["host_place"] == ""
+    assert skipped["setup"]["provider"] == "echo"
+    chosen = apply_action(row, "answer", page="host", answers={"host_place": "remote"})
+    assert chosen["setup_page"] == "agents"
+    assert chosen["setup"]["host_place"] == "remote"
+    assert back_record(row)["setup_page"] == "model"
+    assert back_record(_setup_row())["step"] == "questionnaire"
+    with pytest.raises(OnboardingError, match="Choose local or remote."):
+        apply_action(row, "answer", page="host", answers={"host_place": "cloud"})
+
+
+def test_agents_page_stores_nothing_and_finishes_setup():
+    row = _setup_row("host")
+    row["setup_page"] = "agents"
+    row["setup_answered"] = ["model", "host"]
+    skipped = apply_action(row, "skip", page="agents")
+    assert skipped["step"] == "persona"
+    assert skipped["setup_answered"] == ["model", "host", "agents"]
+    answered = apply_action(row, "answer", page="agents", answers={})
+    assert answered["step"] == "persona"
+    # The review page owns no fields — the stored setup is untouched.
+    assert answered["setup"] == {"provider": "echo", "provider_model": "", "host_place": ""}
+
+
+def test_setup_choice_resumes_after_a_later_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    host.create("default")
+    apply_progress("advance")
+    apply_progress("advance")
+    saved = apply_progress("answer", page="model", answers={"provider": "echo", "provider_model": ""})
+    assert saved["setup_page"] == "host"
+    assert read_progress()["setup"]["provider"] == "echo"
+    assert read_progress()["setup_page"] == "host"
+    next_page = apply_progress("skip", page="host")
+    assert next_page["setup_page"] == "agents"
+    done = apply_progress("skip", page="agents")
+    assert done["step"] == "persona"
+    assert read_progress()["setup"]["host_place"] == ""
+    assert read_progress()["setup"]["provider"] == "echo"
+
+
+def test_an_old_setup_record_without_setup_fields_still_opens():
+    row = {
+        "v": 1,
+        "done": False,
+        "step": "setup",
+        "user": "ada",
+        "page": "goal",
+        "answered": [],
+    }
+    backed = back_record(row)
+    assert backed["step"] == "questionnaire"
+    assert backed["setup_page"] == "model"
+    assert backed["setup"]["provider"] == ""
+    assert backed["setup"]["host_place"] == ""

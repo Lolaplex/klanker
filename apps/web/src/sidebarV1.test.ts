@@ -89,7 +89,7 @@ describe("Sidebar V1 workspace chrome", () => {
     }
   });
 
-  it("opens the bottom-left workspace popover and swaps the only rendered workspace cleanly", async () => {
+  it("lists named workspaces below and opens only the selected one", async () => {
     const expandCalls: string[] = [];
     const workspaces = [{ id: "alpha", label: "Alpha" }, { id: "beta", label: "Beta" }];
     const Harness = () => {
@@ -106,20 +106,83 @@ describe("Sidebar V1 workspace chrome", () => {
     try {
       assert.ok(document.body.textContent?.includes("Nova"), "alpha persona missing");
       assert.ok(!document.body.textContent?.includes("Rex"), "second workspace rendered simultaneously");
-      const switcher = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
-      assert.ok(switcher, "bottom workspace switcher missing");
-      assert.ok(switcher.textContent?.includes("Alpha"), "workspace label is outside the popover trigger");
-      assert.equal(document.querySelectorAll('button[aria-label="Switch workspace"]').length, 1, "workspace switcher has more than one trigger");
-      await click(switcher);
-      assert.equal(document.querySelector('[aria-label="local — never leaves this host"]'), null, "local workspace lock badge rendered");
-      const beta = document.querySelector('button[aria-label="Switch to workspace Beta"]') as HTMLButtonElement;
-      assert.ok(beta, "workspace popover row missing");
-      assert.ok(beta.className.includes("outline-none"), "popover item keeps mouse click outline suppression");
-      assert.ok(beta.className.includes("focus-visible:ring-inset"), "popover item lost keyboard focus ring");
+      assert.equal(document.querySelector('button[aria-label="Switch workspace"]'), null, "expanded sidebar still uses the old switcher");
+      const section = document.querySelector('[data-testid="sidebar-workspaces"]') as HTMLElement;
+      assert.ok(section, "workspaces section missing");
+      const beta = Array.from(section.querySelectorAll("button")).find((el) => el.textContent?.includes("Beta")) as HTMLButtonElement;
+      assert.ok(beta, "named workspace row missing");
+      assert.ok(beta.className.includes("outline-none"), "workspace row keeps mouse click outline suppression");
+      assert.ok(beta.className.includes("focus-visible:ring-inset"), "workspace row lost keyboard focus ring");
       await click(beta);
       assert.ok(document.body.textContent?.includes("Rex"), "beta persona missing after switch");
       assert.ok(!document.body.textContent?.includes("Nova"), "alpha persona remains after switch");
       assert.ok(expandCalls.includes("beta"), "workspace expansion not requested");
+    } finally {
+      r.unmount();
+    }
+  });
+});
+
+describe("sessions-first sidebar", () => {
+  it("shows implicit-workspace threads at the top and hides the default workspace row", async () => {
+    const calls: { ws: string; persona: string }[] = [];
+    const r = await renderList(baseProps({
+      workspaces: [
+        { id: "default", label: "default" },
+        { id: "alpha", label: "Alpha" },
+      ],
+      selWs: "default",
+      selPersona: "default",
+      personasOf: (ws: string) => ws === "default"
+        ? [{ id: "default", name: "Nova" }, { id: "rex", name: "Rex" }]
+        : [{ id: "scout", name: "Scout" }],
+      sessionRowsOf: (ws: string, persona: string): SessionRow[] => {
+        if (ws !== "default") return [];
+        if (persona === "default") return [{ chatId: "c-old", session: "s-old", label: "older thread", pending: false, last_active: "2024-01-01T00:00:00Z" }];
+        return [{ chatId: "c-new", session: "s-new", label: "newer thread", pending: false, last_active: "2024-06-01T00:00:00Z" }];
+      },
+      onNewChat: (ws: string, persona: string) => calls.push({ ws, persona }),
+    }));
+    try {
+      const text = document.body.textContent || "";
+      assert.ok(!text.includes("default"), "literal default workspace name is visible");
+      const chats = document.querySelector('[data-testid="sidebar-chats"]') as HTMLElement;
+      const workspaces = document.querySelector('[data-testid="sidebar-workspaces"]') as HTMLElement;
+      assert.ok(chats, "chats section missing");
+      assert.ok(workspaces, "workspaces section missing");
+      assert.ok(chats.compareDocumentPosition(workspaces) & Node.DOCUMENT_POSITION_FOLLOWING, "workspaces are not below chats");
+      const titles = [...chats.querySelectorAll("[data-session-row]")].map((el) => el.textContent || "");
+      assert.ok(titles[0]?.includes("newer thread"), `recency order wrong: ${titles.join(" | ")}`);
+      assert.ok(titles[1]?.includes("older thread"), "older thread missing");
+      assert.ok(chats.querySelector('[data-persona="default"]'), "default persona thread is hidden");
+      assert.ok(chats.textContent?.includes("Nova"), "default persona label missing");
+      assert.equal(workspaces.querySelector('[data-ws-id="default"]'), null, "implicit workspace row is visible");
+      assert.ok(workspaces.textContent?.includes("Alpha"), "named workspace missing");
+      const thread = document.querySelector('[data-testid="new-thread"]') as HTMLButtonElement;
+      await click(thread);
+      assert.deepEqual(calls, [{ ws: "default", persona: "default" }], "new thread did not stay on the implicit workspace");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("starts a thread in the named workspace the user is inside", async () => {
+    const calls: { ws: string; persona: string }[] = [];
+    const r = await renderList(baseProps({
+      workspaces: [
+        { id: "default", label: "default" },
+        { id: "alpha", label: "Alpha" },
+      ],
+      selWs: "alpha",
+      selPersona: "scout",
+      personasOf: (ws: string) => ws === "alpha" ? [{ id: "scout", name: "Scout" }] : [{ id: "default", name: "Nova" }],
+      onNewChat: (ws: string, persona: string) => calls.push({ ws, persona }),
+    }));
+    try {
+      const thread = document.querySelector('[data-testid="new-thread"]') as HTMLButtonElement;
+      await click(thread);
+      assert.deepEqual(calls, [{ ws: "alpha", persona: "scout" }]);
+      assert.ok(!(document.body.textContent || "").includes("default"), "named-workspace view still prints default");
     } finally {
       r.unmount();
     }
@@ -134,7 +197,7 @@ describe("Sidebar V1 persona contacts", () => {
       session: "ses_one",
       label: "fallback title",
       pending: false,
-      host: "felixpc",
+      host: "devbox1",
       last_active: lastActive,
       last_message: "ship the sidebar",
       last_role: "user",
@@ -162,9 +225,9 @@ describe("Sidebar V1 persona contacts", () => {
       const chatRow = document.querySelector('[data-session-row="true"][data-chat="c1"]') as HTMLElement;
       assert.ok(chatRow, "expanded chat row missing");
       assert.ok(chatRow.textContent?.includes("4m"), "relative timestamp missing on chat row");
-      assert.equal(chatRow.textContent?.includes("@felixpc"), false, "inline @host pill must not crowd chat titles");
+      assert.equal(chatRow.textContent?.includes("@devbox1"), false, "inline @host pill must not crowd chat titles");
       const chatBtn = chatRow.querySelector('button[title*="ses_one"]') as HTMLButtonElement;
-      assert.ok(chatBtn?.title.includes("@felixpc"), "host info should remain available in chat row tooltip");
+      assert.ok(chatBtn?.title.includes("@devbox1"), "host info should remain available in chat row tooltip");
     } finally {
       r.unmount();
     }

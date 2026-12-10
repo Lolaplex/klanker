@@ -47,7 +47,8 @@ import {
   runHostSwitch,
 } from "./hostPicker";
 import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
-import { filterVisibleProviders, localProviderEnvActive, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
+import { threadWorkspaceId, visibleWorkspaceLabel } from "./wsTree";
+import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
 import { Kicker, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
@@ -88,7 +89,17 @@ import { ActivityProvider, type ActivityEnv } from "./activity/context";
 import { activityKey, sharedMachine } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
 import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
-import { parseStartRecord, type QuestionPage, type StartAnswers, type StartRecord } from "./onboarding";
+import {
+  parseStartRecord,
+  setupSavePlan,
+  type QuestionPage,
+  type SetupAnswers,
+  type SetupPage,
+  type SetupAgent,
+  type SetupProvider,
+  type StartAnswers,
+  type StartRecord,
+} from "./onboarding";
 import { currentFace, DRAFT_PERSONA_ID, rememberFace, rollLook, subscribeLooks } from "./activity/appearance";
 import { personaFaceToSvg, rasterizeFaceToRgba, updateDocumentFavicon } from "./activity/favicon";
 import { isDesktopRuntime, setTrayIcon } from "./services/desktopApi";
@@ -193,6 +204,8 @@ export function App() {
   const [startError, setStartError] = useState<string | null>(null);
   const [startErrorClosed, setStartErrorClosed] = useState(false);
   const [startBusy, setStartBusy] = useState(false);
+  const [setupProviders, setSetupProviders] = useState<SetupProvider[]>([]);
+  const [setupAgents, setSetupAgents] = useState<SetupAgent[]>([]);
   const [startManualOpen, setStartManualOpen] = useState(false);
   const [startDismissed, setStartDismissed] = useState(() => {
     try {
@@ -471,12 +484,23 @@ export function App() {
 
   const changeStart = useCallback(async (
     action: "advance" | "back" | "restart" | "answer" | "skip",
-    detail?: { page: QuestionPage; answers: StartAnswers },
+    detail?: {
+      page: QuestionPage | SetupPage;
+      answers: StartAnswers | SetupAnswers;
+      modelPick?: { provider: string; model: string } | null;
+      secret?: { keyEnv: string; key: string } | null;
+    },
   ) => {
     const gen = ++startGen.current;
     setStartBusy(true);
     setStartError(null);
     try {
+      if (detail?.secret && activeInstance) {
+        await api.setProviderSecret(activeInstance, detail.secret.keyEnv, detail.secret.key);
+      }
+      if (detail?.modelPick && activeInstance && selWs) {
+        await api.setModelPick(activeInstance, selWs, detail.modelPick.provider, detail.modelPick.model);
+      }
       const row = parseStartRecord(await api.updateOnboarding(action, selWs, startRecord?.user || "", detail));
       if (gen !== startGen.current) return;
       setStartRecord(row);
@@ -489,7 +513,7 @@ export function App() {
     } finally {
       if (gen === startGen.current) setStartBusy(false);
     }
-  }, [selWs, startRecord?.user]);
+  }, [activeInstance, selWs, startRecord?.user]);
 
   const dismissStart = useCallback(() => {
     try {
@@ -1889,7 +1913,7 @@ export function App() {
         setWorkbenchOpen((v) => !v);
       } else if (key === "n") {
         e.preventDefault();
-        if (selWsRef.current) newChat(selWsRef.current, selPersonaRef.current || "default");
+        newChat(threadWorkspaceId(selWsRef.current), selPersonaRef.current || "default");
       } else if (key === ".") {
         if (isLoadingTurn) {
           e.preventDefault();
@@ -1907,7 +1931,7 @@ export function App() {
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const rows: PaletteItem[] = [
-      { id: "new-chat", section: "chat", label: "New chat", shortcut: "⌘N", keywords: "create session", run: () => selWs && newChat(selWs, selPersona || "default") },
+      { id: "new-chat", section: "chat", label: "New thread", shortcut: "⌘N", keywords: "create session new chat", run: () => newChat(threadWorkspaceId(selWs), selPersona || "default") },
       { id: "fork-chat", section: "chat", label: "Fork current chat", keywords: "branch session copy", disabled: !openChat?.session, run: () => openChat?.session && forkChat(selWs, selPersona || "default", { chatId: openChat.id, session: openChat.session, label: headerChatTitle || openChat.session, pending: false }) },
       { id: "export-md", section: "chat", label: "Export chat as Markdown", keywords: "download transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md") },
       { id: "export-json", section: "chat", label: "Export chat as JSON", keywords: "download transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json") },
@@ -2100,6 +2124,44 @@ export function App() {
   const isFreshEmptyHost = tree.workspacesLoaded && tree.workspaces.length <= 1 && (!onboardingWs || (onboardingSessionsSettled && totalServerSessions === 0)) && !hasNonDefaultNamedPersona;
   const startAutoOpen = !startDismissed && !!startRecord && !startRecord.done && isFreshEmptyHost;
   const startOpen = startManualOpen || startAutoOpen;
+
+  useEffect(() => {
+    if (!startOpen || startRecord?.step !== "setup" || !activeInstance) return;
+    let stop = false;
+    const inst = activeInstance;
+    void api.listProviders(inst).then(async (result) => {
+      if (stop) return;
+      setSetupProviders(
+        result.rows.map((row) => ({
+          id: row.name,
+          label: (row.label || row.name).trim() || row.name,
+          key_env: row.key_env || "",
+          key_configured: row.key_configured === true || row.key_present === true,
+          key_required: row.key_required !== false,
+          url: row.url || "",
+        })),
+      );
+      const agentRows = await api.listProviderAgents(inst).catch(() => null);
+      if (stop) return;
+      setSetupAgents(
+        mergeCodingAgentCatalog(agentRows, agentRows !== null, result.rows).map((agent) => ({
+          id: agent.id,
+          label: agent.label,
+          installed: agent.installed,
+          authenticated: agent.authenticated,
+          hint: agent.hint,
+        })),
+      );
+    }).catch(() => {
+      if (!stop) {
+        setSetupProviders([]);
+        setSetupAgents([]);
+      }
+    });
+    return () => {
+      stop = true;
+    };
+  }, [startOpen, startRecord?.step, activeInstance]);
   const onboardingPersonaIds = (onboardingPersonas || []).map((p) => p.id).join(",");
 
   useEffect(() => {
@@ -2266,6 +2328,8 @@ export function App() {
         }
       : null;
 
+  const shownWorkspaceLabel = visibleWorkspaceLabel(selWs, tree.workspaces.find((w) => w.id === selWs)?.label);
+
   return (
     <ActivityProvider value={activityEnv}>
     {startOpen && (
@@ -2274,9 +2338,31 @@ export function App() {
           record={startRecord}
           error={startManualOpen && startError && !startErrorClosed ? startError : null}
           busy={startBusy}
+          providers={setupProviders}
+          agents={setupAgents}
+          onTest={
+            activeInstance
+              ? async (name) => {
+                  const out = await api.probeProvider(activeInstance, name);
+                  if (!out) return { ok: false, detail: "This host cannot test providers." };
+                  const ok = out.status === "ok" || out.status === "configured";
+                  const models = Array.isArray(out.models) ? out.models.length : undefined;
+                  return { ok, detail: out.detail || (ok ? "ok" : "unreachable"), models };
+                }
+              : undefined
+          }
           onAdvance={() => void changeStart("advance")}
           onBack={() => void changeStart("back")}
           onSubmit={(page, answers, action) => void changeStart(action, { page, answers })}
+          onSetup={(page, setup, action, secret) => {
+            const plan = setupSavePlan(page, action, setup, secret);
+            void changeStart(action, {
+              page: plan.page,
+              answers: plan.answers,
+              modelPick: plan.modelPick,
+              secret: plan.secret,
+            });
+          }}
           onRetry={() => void loadStart()}
           onClose={dismissStart}
         />
@@ -2403,7 +2489,7 @@ export function App() {
         <Header
           activeInstance={activeInstance}
           selWs={selWs}
-          workspaceLabel={tree.workspaces.find((w) => w.id === selWs)?.label || undefined}
+          workspaceLabel={shownWorkspaceLabel || undefined}
           selPersona={selPersona}
           personaLabel={personaLabel || undefined}
           chatTitle={headerChatTitle}
@@ -2602,7 +2688,7 @@ export function App() {
                     emptyState={
                       <OnboardingEmpty
                         loading={tree.workspacesLoading}
-                        workspace={selectedWsRow?.label || selWs}
+                        workspace={shownWorkspaceLabel}
                         persona={personaLabel || selPersona}
                         personaRole={selectedPersonaRow?.role || ""}
                         contextFolder={(() => {
@@ -2666,6 +2752,7 @@ export function App() {
                     <WorkbenchRail
                       instance={activeInstance}
                       workspace={effectiveSelWs}
+                      workspaceLabel={tree.workspaces.find((w) => w.id === effectiveSelWs)?.label}
                       session={openChat?.session || ""}
                       sessionTitle={headerChatTitle}
                       notify={pushToast}
@@ -2757,7 +2844,7 @@ export function App() {
           settings={settings}
           instance={activeInstance}
           workspace={selWs}
-          workspaceLabel={tree.workspaces.find((w) => w.id === selWs)?.label || undefined}
+          workspaceLabel={shownWorkspaceLabel || undefined}
           persona={selPersona}
           onWorkspaceRestored={() => tree.refreshWorkspaces()}
           onPersonaRestored={(ws) => tree.refreshPersonas(ws, { force: true })}

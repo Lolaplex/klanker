@@ -44,9 +44,11 @@ jobs:
       - name: Install build tools & dependencies
         env:
           READ_REPO_TOKEN: ${{ secrets.READ_REPO_TOKEN }}
+          SUITE_EXTRA_DEPS: agents-design
+          AGENTS_DESIGN_REF: main
         run: |
           python -m pip install --upgrade pip
-          pip install build twine pytest httpx
+          pip install build twine pytest httpx "jsonschema>=4.20"
           if [ "${GITHUB_BASE_REF:-}" != "main" ] && [ "${GITHUB_REF_NAME:-}" != "main" ]; then
             python scripts/dev-suite.py
           else

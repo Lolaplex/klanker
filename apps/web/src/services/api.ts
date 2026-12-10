@@ -1,6 +1,6 @@
 import { noteServerFace, parseLook, parsePicture, type BlockLook, type PersonaPicture } from "../activity/appearance.ts";
 import type { PersonaRow } from "../components/KlankerList";
-import type { StartAnswers, StartRecord } from "../onboarding.ts";
+import type { SetupAnswers, StartAnswers, StartRecord } from "../onboarding.ts";
 import type {
   ArchivedPersonaRow,
   ArtifactRef,
@@ -2576,12 +2576,12 @@ export const api = {
     return localRelayJson<StartRecord>(`/v1/onboarding${suffix}`);
   },
 
-  /** POST /v1/onboarding — advance, go back, restart, or save one question. */
+  /** POST /v1/onboarding — advance, go back, restart, or save one page. */
   async updateOnboarding(
     action: "advance" | "back" | "restart" | "answer" | "skip",
     workspace = "",
     user = "",
-    detail?: { page: string; answers: StartAnswers }
+    detail?: { page: string; answers: StartAnswers | SetupAnswers }
   ): Promise<StartRecord> {
     const body: Record<string, unknown> = { action, workspace, user };
     if (detail) {

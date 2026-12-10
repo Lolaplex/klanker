@@ -26,12 +26,12 @@ projection.
 |---|---|---|---|---|---|---|
 | inproc-fake | 12 | 0 | 1 | 7 | 78 | 0 |
 | http-fake | 12 | 0 | 1 | 7 | 78 | 0 |
-| inproc-real | 12 | 0 | 1 | 4 | 78 | 3 |
+| inproc-real | 12 | 0 | 1 | 11 | 71 | 3 |
 | http-serve | 12 | 0 | 1 | 4 | 11 | 70 |
 | cli | 12 | 0 | 1 | 82 | 0 | 3 |
 | desktop-rpc | 7 | 0 | 1 | 4 | 0 | 86 |
 | mcp | 0 | 0 | 0 | 98 | 0 | 0 |
-| TOTAL | 67 | 0 | 6 | 206 | 245 | 162 |
+| TOTAL | 67 | 0 | 6 | 213 | 238 | 162 |
 
 Declared verbs: **98**.  Real-kernel probe:
 32 kernel verbs,
@@ -69,23 +69,23 @@ Declared verbs: **98**.  Real-kernel probe:
 | kernel | `capability.invoke` | ok | pass (7) | pass (5) | pass (12) |
 | kernel | `capability.list` | ok | pass (2) | pass (2) | pass (4) |
 | kernel | `capability.pin` | ok | pass (1) | pass (1) | pass (2) |
-| kernel | `capability.resolve` | ok | pass (8) | pass (5) | pass (12) |
+| kernel | `capability.resolve` | ok | pass (8) | pass (5) | pass (11) |
 | kernel | `capability.unpin` | ok | pass (1) | pass (1) | pass (1) |
 | kernel | `jobs.call` | ok | pass (1) | pass (1) | pass (2) |
 | kernel | `jobs.cancel` | ok | pass (1) | pass (1) | pass (1) |
 | kernel | `jobs.catalog` | ok | pass (1) | pass (1) | pass (2) |
 | kernel | `jobs.get` | ok | pass (1) | pass (1) | pass (2) |
-| kernel | `plugin.disable` | ok | pass (1) | pass (1) | pass (4) |
-| kernel | `plugin.enable` | ok | pass (2) | pass (2) | pass (5) |
-| kernel | `plugin.get` | ok | pass (1) | pass (1) | pass (5) |
-| kernel | `plugin.install` | ok | pass (2) | pass (2) | pass (6) |
-| kernel | `plugin.list` | ok | pass (1) | pass (1) | pass (2) |
-| kernel | `plugin.reload` | ok | pass (1) | pass (1) | pass (3) |
-| kernel | `plugin.uninstall` | ok | pass (2) | pass (2) | pass (6) |
+| kernel | `plugin.disable` | ok | pass (1) | pass (1) | missing |
+| kernel | `plugin.enable` | ok | pass (2) | pass (2) | missing |
+| kernel | `plugin.get` | ok | pass (1) | pass (1) | missing |
+| kernel | `plugin.install` | ok | pass (2) | pass (2) | missing |
+| kernel | `plugin.list` | ok | pass (1) | pass (1) | missing |
+| kernel | `plugin.reload` | ok | pass (1) | pass (1) | missing |
+| kernel | `plugin.uninstall` | ok | pass (2) | pass (2) | missing |
 | kernel | `state.get` | ok | pass (2) | pass (2) | pass (4) |
 | kernel | `state.patch` | ok | pass (1) | pass (1) | pass (2) |
 | kernel | `state.set` | ok | pass (5) | pass (5) | pass (7) |
-| kernel | `stream.subscribe` | ok | pass (8) | pass (8) | pass (8) |
+| kernel | `stream.subscribe` | ok | pass (8) | pass (8) | pass (7) |
 | kernel | `system.describe` | ok | pass (2) | pass (2) | pass (4) |
 | kernel | `system.health` | ok | pass (2) | pass (3) | pass (2) |
 | kernel | `trigger.emit` | ok | pass (1) | pass (1) | pass (1) |
