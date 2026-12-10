@@ -397,6 +397,32 @@ class RelayLoopTurnProvider:
             # approval run id; only the browser chat surface does.
             approval_run_id = ""
         try:
+            if legacy_surface != "stream":
+                is_real_stream_engine = (
+                    getattr(iter_loop_stream_live, "__module__", "") == "agents_relay.turn"
+                    and getattr(iter_loop_stream_live, "__name__", "") == "iter_loop_stream_live"
+                )
+                if is_real_stream_engine:
+                    from dataclasses import is_dataclass, replace
+                    from .fast_turn import try_fast_turn
+
+                    escalate_out: dict[str, Any] = {}
+                    if try_fast_turn(
+                        params,
+                        config,
+                        cancel,
+                        sink,
+                        host=self._host,
+                        escalate_out=escalate_out,
+                    ):
+                        return
+                    if escalate_out.get("escalated") and is_dataclass(params):
+                        updates: dict[str, Any] = {"turn_mode": "agent"}
+                        esc_session = str(escalate_out.get("session") or "").strip()
+                        if esc_session and not str(getattr(params, "session", "") or "").strip():
+                            updates["session"] = esc_session
+                            updates["new_session"] = False
+                        params = replace(params, **updates)
             if legacy_surface == "stream":
                 events = iter_loop_stream(
                     params,
