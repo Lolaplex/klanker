@@ -126,7 +126,12 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
   // 127.0.0.1:8787 on a VPS deployment (klanker#159 U04).
   const serveUrl = caps.spawn ? localRelayBaseUrl() : window.location.origin;
   const isLoopbackHost = isLoopbackOrigin(serveUrl);
-  const relayBadge = !isLoopbackHost || (devices?.length ?? 0) > 0;
+  // Inbound rows that are just this host seeing itself (e.g. Tauri's
+  // internal klanker-desktop-<hostname> RPC client) duplicate the "this
+  // device" row — filter them out of every device list.
+  const isSelfHost = (d: HubDevice) => Boolean(hostId && d.host_id && d.host_id === hostId);
+  const visibleDevices = (devices || []).filter((d) => !isSelfHost(d));
+  const relayBadge = !isLoopbackHost || visibleDevices.length > 0;
   const primaryBtn = "inline-flex items-center justify-center gap-1.5 min-h-9 px-3 py-1.5 bg-accent hover:bg-accent-hover text-accent-ink font-semibold rounded-md transition-colors";
   const actionBtn = "ml-auto shrink-0 px-2 py-0.5 border border-strong rounded-md text-[10px] text-ink-secondary hover:text-ink-primary";
   const hostMeta = [
@@ -135,12 +140,12 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
     status?.port ? `:${status.port}` : "",
     serveHost,
   ].filter(Boolean).join(" · ");
-  const empty = links !== null && devices !== null && links.length === 0 && devices.length === 0;
+  const empty = links !== null && devices !== null && links.length === 0 && visibleDevices.length === 0;
   // Guests (ws_member) are restricted-access invitees — visually separated
   // from the operator's own herd so the trust boundary is scannable.
   const isGuest = (d: HubDevice) => String(d.role || "").toLowerCase() === "ws_member";
-  const ownDevices = (devices || []).filter((d) => !isGuest(d));
-  const guestDevices = (devices || []).filter(isGuest);
+  const ownDevices = visibleDevices.filter((d) => !isGuest(d));
+  const guestDevices = visibleDevices.filter(isGuest);
 
   const deviceRow = (d: HubDevice) => {
     const pills = deviceWsPills(d, leases || []);
