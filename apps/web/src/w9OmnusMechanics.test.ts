@@ -284,6 +284,54 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
     }
   });
 
+  it("does not re-run focusSession effect in an infinite loop when onSelectWorkspace is recreated per render", async () => {
+    let expandCalls = 0;
+    const focus = { nonce: 1, ws: "alpha", persona: "default", id: "c1" };
+    let bump: (() => void) | null = null;
+    function Harness() {
+      const [, setTick] = React.useState(0);
+      bump = () => setTick((n) => n + 1);
+      return React.createElement(
+        ContextMenuProvider,
+        null,
+        React.createElement(KlankerList, {
+          workspaces: [{ id: "alpha", label: "Alpha", sync_policy: "local" as const }],
+          wsHostsOf: () => undefined,
+          personasOf: () => [{ id: "default", name: "Klanker #1" }],
+          sessionRowsOf: () => [{ chatId: "c1", session: "s1", label: "hello", pending: false }],
+          selWs: "alpha",
+          selPersona: "default",
+          openChatId: "c1",
+          width: 240,
+          collapsed: false,
+          onResize: () => {},
+          onToggleCollapse: () => {},
+          onExpandWs: () => { expandCalls += 1; },
+          onExpandPersona: () => { expandCalls += 1; },
+          onSelectChat: () => {},
+          onSelectWorkspace: () => {},
+          onNewChat: () => {},
+          onDeleteChat: () => {},
+          onNewWorkspace: () => {},
+          onDeleteWorkspace: () => {},
+          onWorkspaceSettings: () => {},
+          onNewPersona: () => {},
+          onDeletePersona: () => {},
+          focusSession: focus,
+        }),
+      );
+    }
+    const r = await renderInDom(React.createElement(Harness));
+    try {
+      const initial = expandCalls;
+      await act(async () => { bump?.(); });
+      await act(async () => { bump?.(); });
+      assert.equal(expandCalls, initial, "focusSession effect must not re-fire when inline onSelectWorkspace changes");
+    } finally {
+      r.unmount();
+    }
+  });
+
   it("App implements narrow-width auto-collapse with manual narrow expansion override", () => {
     const app = src("src/App.tsx");
     assert.ok(app.includes("SIDEBAR_AUTO_COLLAPSE_WIDTH = 1160"), "1160px auto-collapse threshold missing");

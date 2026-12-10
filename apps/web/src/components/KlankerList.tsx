@@ -196,12 +196,16 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   const sidebarPull = usePullToRefresh(() => onRefresh?.(), { enabled: !desktopViewport && Boolean(onRefresh) });
   const expandWsRef = useRef(onExpandWs);
   const expandPersonaRef = useRef(onExpandPersona);
+  const selectWorkspaceRef = useRef(onSelectWorkspace);
   expandWsRef.current = onExpandWs;
   expandPersonaRef.current = onExpandPersona;
+  selectWorkspaceRef.current = onSelectWorkspace;
   const { openMenu } = useContextMenu();
 
   const activeWs = workspaces.find((w) => w.id === selWs) ?? workspaces[0] ?? null;
   const activeWsId = activeWs?.id || "";
+  const activeWsIdRef = useRef(activeWsId);
+  activeWsIdRef.current = activeWsId;
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -265,7 +269,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
 
   useEffect(() => {
     if (!focusSession) return;
-    if (focusSession.ws !== activeWsId) onSelectWorkspace?.(focusSession.ws);
+    if (focusSession.ws !== activeWsIdRef.current) selectWorkspaceRef.current?.(focusSession.ws);
     setExpandedPersonaId(focusSession.persona);
     expandWsRef.current(focusSession.ws);
     expandPersonaRef.current(focusSession.ws, focusSession.persona);
@@ -291,7 +295,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
       window.clearInterval(poll);
       if (clearRing) window.clearTimeout(clearRing);
     };
-  }, [focusSession, activeWsId, onSelectWorkspace]);
+  }, [focusSession]);
 
   const q = query.trim().toLowerCase();
   const widthClasses = collapsed
