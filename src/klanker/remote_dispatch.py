@@ -962,7 +962,7 @@ def _inject_workdir(body: dict, ws, session: str) -> dict | None:
     from agents_store.db import connect
 
     from .session import (
-        _git, _git_ok, ensure_worktree, session_view)
+        _git, _git_ok, ensure_worktree, session_view, worktree_path)
 
     conn = None
     try:
@@ -980,17 +980,28 @@ def _inject_workdir(body: dict, ws, session: str) -> dict | None:
     checkout = _host_path_for(ws, slug)
     if checkout is None:
         return None
+    # Skip the blocking network `git fetch` when this session's worktree is
+    # already materialized locally: `ensure_worktree` returns an existing
+    # worktree without consulting the fetched remote tip, so fetching on every
+    # local turn only adds network latency with zero effect.
+    local_wt_ready = False
     try:
-        remotes = _git(checkout, "remote").stdout.split()
-        if remotes:
-            remote = "origin" if "origin" in remotes else remotes[0]
-            if not _git_ok(checkout, "fetch", remote, branch,
-                           timeout=30.0):
-                log.warning(
-                    "session %s: fetch of %s from %s failed; using local refs",
-                    session, branch, remote)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("session %s: branch fetch failed: %s", session, exc)
+        wt_candidate = worktree_path(checkout, session)
+        local_wt_ready = wt_candidate.is_dir() and (wt_candidate / ".git").exists()
+    except Exception:  # noqa: BLE001
+        local_wt_ready = False
+    if not local_wt_ready:
+        try:
+            remotes = _git(checkout, "remote").stdout.split()
+            if remotes:
+                remote = "origin" if "origin" in remotes else remotes[0]
+                if not _git_ok(checkout, "fetch", remote, branch,
+                               timeout=30.0):
+                    log.warning(
+                        "session %s: fetch of %s from %s failed; using local refs",
+                        session, branch, remote)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("session %s: branch fetch failed: %s", session, exc)
     try:
         wt = ensure_worktree(checkout, session)
     except Exception as exc:  # noqa: BLE001
