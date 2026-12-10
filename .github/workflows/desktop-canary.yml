@@ -143,6 +143,7 @@ jobs:
           EOF
 
       - name: Move canary tag to this commit
+        working-directory: klanker
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
