@@ -1118,6 +1118,16 @@ fn supervise(app: tauri::AppHandle, shutdown: Arc<AtomicBool>) {
         };
         let mut cred = load_device_credential(instance_id, &target.base_url);
         let mut enrolled_this_pass = false;
+        // Every abnormal inner-loop exit must pass through the backoff —
+        // the outer `while` re-enters immediately (resolve_target is
+        // instant once serve is ready), so an unsleeping break on a
+        // persistent auth fault mints one devices.json row per pass at
+        // hot-loop speed (observed ~8/s → thousands of duplicate rows).
+        let backoff_then_break = |attempt: &mut u32| {
+            let delay = Duration::from_millis(backoff_ms(*attempt, jitter_unit()));
+            *attempt = attempt.saturating_add(1);
+            std::thread::sleep(delay);
+        };
         loop {
             if shutdown.load(Ordering::SeqCst) {
                 return;
@@ -1142,10 +1152,12 @@ fn supervise(app: tauri::AppHandle, shutdown: Arc<AtomicBool>) {
                         // but our secret is wrong; keep polling (rotation
                         // lands via resolved_token on the next pass).
                         eprintln!("[host-rpc] enrollment auth rejected ({status}): {body}");
+                        backoff_then_break(&mut attempt);
                         break;
                     }
                     Err(e) => {
                         eprintln!("[host-rpc] enrollment failed: {e}");
+                        backoff_then_break(&mut attempt);
                         break;
                     }
                 }
@@ -1160,9 +1172,10 @@ fn supervise(app: tauri::AppHandle, shutdown: Arc<AtomicBool>) {
                     clear_device_credential(instance_id);
                     cred = None;
                     if enrolled_this_pass {
-                        // A credential we just minted already 401s — loop
-                        // back to target resolution rather than minting an
-                        // unbounded device row per retry.
+                        // A credential we just minted already 401s —
+                        // daemon-side auth fault; back off instead of
+                        // minting an unbounded device row per retry.
+                        backoff_then_break(&mut attempt);
                         break;
                     }
                     continue;
@@ -1177,9 +1190,7 @@ fn supervise(app: tauri::AppHandle, shutdown: Arc<AtomicBool>) {
             if session_started.elapsed() >= UPSTREAM_HEARTBEAT_INTERVAL {
                 attempt = 0;
             }
-            let delay = Duration::from_millis(backoff_ms(attempt, jitter_unit()));
-            attempt = attempt.saturating_add(1);
-            std::thread::sleep(delay);
+            backoff_then_break(&mut attempt);
             // Serve may have restarted on a new port mid-session.
             break;
         }
