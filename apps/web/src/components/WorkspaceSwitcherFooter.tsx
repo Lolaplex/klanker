@@ -68,7 +68,14 @@ export function WorkspaceSwitcherFooter({
   const [dropIndicator, setDropIndicator] = useState<{ id: string; edge: "top" | "bottom" } | null>(null);
   const dragRef = useRef<string | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
-  const fullChrome = workspaces.length > 1 || Boolean(activeWs && activeWs.id !== "default");
+  const soloGeneratedLocal = Boolean(
+    workspaces.length === 1
+    && activeWs
+    && workspaces[0]?.id === activeWs.id
+    && /^ws_[0-9a-f]{12}$/i.test(activeWs.id)
+    && (!activeWs.sync_policy || activeWs.sync_policy === "local")
+  );
+  const fullChrome = workspaces.length > 1 || Boolean(activeWs && activeWs.id !== "default" && !soloGeneratedLocal);
   const wsLabel = activeWs?.label || activeWs?.id || "workspace";
   const initial = (wsLabel.trim()[0] || "?").toUpperCase();
   const activeBadge = activeWs ? badgeOf(activeWs) : null;

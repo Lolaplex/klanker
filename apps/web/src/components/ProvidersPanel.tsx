@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, ChevronDown, Copy, Download, EyeOff, ExternalLink, LogIn, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import type { KlankerInstance, ProviderRow } from "../types/klanker";
 import { api, type AgentAuthSession } from "../services/api";
+import { isDesktopRuntime, openExternalUrl } from "../services/desktopApi";
 import { dialogs } from "../services/dialogs";
 import { fetchSWR, invalidateSWR, mutateSWR, peekSWR, swrKey, useSWR } from "../services/swrCache";
 import { providerCatalogKey, providerRowsKey } from "../services/sessionCache";
@@ -900,7 +901,18 @@ export function ProvidersPanel({
             {keyUrl ? (
               <>
                 {" · "}
-                <a href={keyUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline decoration-subtle underline-offset-2 hover:text-ink-primary">
+                <a
+                  href={keyUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => {
+                    if (isDesktopRuntime()) {
+                      e.preventDefault();
+                      void openExternalUrl(keyUrl);
+                    }
+                  }}
+                  className="inline-flex items-center gap-0.5 underline decoration-subtle underline-offset-2 hover:text-ink-primary"
+                >
                   get a key<ExternalLink className="h-2.5 w-2.5" />
                 </a>
               </>
@@ -1070,7 +1082,18 @@ export function ProvidersPanel({
             ) : null}
             {session?.url ? (
               <div className="flex flex-wrap items-center gap-2">
-                <a href={session.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md border border-accent/60 px-2 py-1 text-[10px] text-accent hover:bg-hover">
+                <a
+                  href={session.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => {
+                    if (isDesktopRuntime() && session.url) {
+                      e.preventDefault();
+                      void openExternalUrl(session.url);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-accent/60 px-2 py-1 text-[10px] text-accent hover:bg-hover"
+                >
                                   Open login page <ExternalLink className="h-3 w-3" />
                 </a>
                 {session.user_code ? (
