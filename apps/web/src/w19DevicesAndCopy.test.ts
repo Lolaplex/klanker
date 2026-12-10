@@ -249,7 +249,7 @@ describe("W19 Klanker terminology", () => {
       });
       const menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
       assert.ok(menu, "context menu missing");
-      for (const label of ["New thread", "Edit Klanker", "Archive Klanker"]) {
+      for (const label of ["New chat", "Edit Klanker", "Archive Klanker"]) {
         assert.ok((menu.textContent || "").includes(label), `menu missing ${label}`);
       }
       assert.ok(!(menu.textContent || "").includes("persona"), "persona copy leaked in context menu");

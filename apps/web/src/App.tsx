@@ -47,7 +47,7 @@ import {
   runHostSwitch,
 } from "./hostPicker";
 import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
-import { threadWorkspaceId, visibleWorkspaceLabel } from "./wsTree";
+
 import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
 import { Kicker, runResumableTurn } from "./turnStream";
@@ -1913,7 +1913,7 @@ export function App() {
         setWorkbenchOpen((v) => !v);
       } else if (key === "n") {
         e.preventDefault();
-        newChat(threadWorkspaceId(selWsRef.current), selPersonaRef.current || "default");
+        if (selWsRef.current) newChat(selWsRef.current, selPersonaRef.current || "default");
       } else if (key === ".") {
         if (isLoadingTurn) {
           e.preventDefault();
@@ -1931,7 +1931,7 @@ export function App() {
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const rows: PaletteItem[] = [
-      { id: "new-chat", section: "chat", label: "New thread", shortcut: "⌘N", keywords: "create session new chat", run: () => newChat(threadWorkspaceId(selWs), selPersona || "default") },
+      { id: "new-chat", section: "chat", label: "New chat", shortcut: "⌘N", keywords: "create session", run: () => selWs && newChat(selWs, selPersona || "default") },
       { id: "fork-chat", section: "chat", label: "Fork current chat", keywords: "branch session copy", disabled: !openChat?.session, run: () => openChat?.session && forkChat(selWs, selPersona || "default", { chatId: openChat.id, session: openChat.session, label: headerChatTitle || openChat.session, pending: false }) },
       { id: "export-md", section: "chat", label: "Export chat as Markdown", keywords: "download transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md") },
       { id: "export-json", section: "chat", label: "Export chat as JSON", keywords: "download transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json") },
@@ -2330,7 +2330,7 @@ export function App() {
         }
       : null;
 
-  const shownWorkspaceLabel = visibleWorkspaceLabel(selWs, tree.workspaces.find((w) => w.id === selWs)?.label);
+  const shownWorkspaceLabel = tree.workspaces.find((w) => w.id === selWs)?.label || selWs;
 
   return (
     <ActivityProvider value={activityEnv}>
@@ -2754,7 +2754,6 @@ export function App() {
                     <WorkbenchRail
                       instance={activeInstance}
                       workspace={effectiveSelWs}
-                      workspaceLabel={tree.workspaces.find((w) => w.id === effectiveSelWs)?.label}
                       session={openChat?.session || ""}
                       sessionTitle={headerChatTitle}
                       notify={pushToast}

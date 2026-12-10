@@ -53,8 +53,7 @@ async function fireDrag(type: string, el: Element) {
 }
 
 async function openSwitcher() {
-  const trigger = (document.querySelector('button[aria-label="Switch workspace"]')
-    || document.querySelector('button[aria-label="Workspace menu"]')) as HTMLButtonElement;
+  const trigger = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
   assert.ok(trigger, "workspace switcher trigger missing");
   await click(trigger);
 }
@@ -66,29 +65,6 @@ function rowIds(): string[] {
 beforeEach(() => {
   localStorage.clear();
   document.documentElement.style.removeProperty("--klanker-workspace-switcher-width");
-});
-
-describe("WorkspaceSwitcherFooter solo-workspace chrome", () => {
-  it("keeps one freshly minted local ws_<hex> workspace quiet instead of fake multi-workspace chrome", async () => {
-    const rows = [{ id: "ws_0458a6092b45", label: "mainpc", sync_policy: "local" } as WorkspaceRow];
-    const r = await renderFooter(rows, rows[0]);
-    try {
-      assert.equal(document.querySelector('button[aria-label="Switch workspace"]'), null, "generated solo local workspace rendered switcher chrome");
-      assert.ok(document.querySelector('button[aria-label="Workspace menu"]'), "quiet workspace menu missing");
-    } finally {
-      r.unmount();
-    }
-  });
-
-  it("keeps an explicitly named solo workspace on full chrome", async () => {
-    const rows = [ws("alpha", "Alpha")];
-    const r = await renderFooter(rows, rows[0]);
-    try {
-      assert.ok(document.querySelector('button[aria-label="Switch workspace"]'), "named solo workspace lost full chrome");
-    } finally {
-      r.unmount();
-    }
-  });
 });
 
 describe("WorkspaceSwitcherFooter ordering", () => {
