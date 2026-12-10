@@ -314,6 +314,19 @@ export function App() {
   useEffect(() => {
     try { localStorage.setItem("klanker.workbench.width", String(workbenchWidth)); } catch {}
   }, [workbenchWidth]);
+
+  // The rail needs one close-animation's lifetime of extra mounting so the
+  // width-glide can play out — the left sidebar never unmounts, but the rail
+  // is a lazy tab tree that should stop polling once hidden.
+  const [railMounted, setRailMounted] = useState(workbenchOpen);
+  useEffect(() => {
+    if (workbenchOpen) {
+      setRailMounted(true);
+      return;
+    }
+    const t = setTimeout(() => setRailMounted(false), window.innerWidth < DESKTOP_SIDEBAR_WIDTH ? 0 : 400);
+    return () => clearTimeout(t);
+  }, [workbenchOpen]);
   useEffect(() => {
     let narrow = narrowDesktopSidebarWidth();
     const onResize = () => {
@@ -1217,9 +1230,9 @@ export function App() {
           );
         }
       }
-      setSettingsOpen(false);
     } catch (e) {
       console.error("Failed to save settings", e);
+      throw e;
     }
   };
 
@@ -2775,7 +2788,7 @@ export function App() {
                     onDecide={(allow, remember) => void approvals.handleDecide(allow, remember)}
                   />
                 </div>
-                {workbenchOpen && (
+                {railMounted && (
                   <Suspense fallback={null}>
                     <WorkbenchRail
                       instance={activeInstance}
@@ -2785,6 +2798,7 @@ export function App() {
                       notify={pushToast}
                       width={workbenchWidth}
                       onResize={(n) => setWorkbenchWidth(Math.max(320, Math.min(640, n)))}
+                      open={workbenchOpen}
                       tab={workbenchTab}
                       onTabChange={setWorkbenchTab}
                       detail={workbenchDetail}

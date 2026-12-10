@@ -19,7 +19,9 @@ const TABS: { value: WorkbenchTabId; label: string }[] = [
 const clampRailWidth = (n: number) => Math.max(320, Math.min(640, Math.round(n)));
 
 /** Right-side workbench rail (klanker#167): workspace-scoped operator
- *  surface over the U14 management routes. */
+ *  surface over the U14 management routes. `open=false` glides the rail to
+ *  zero width (same motion as the left sidebar) — the parent keeps it
+ *  mounted through the close animation and unmounts afterwards. */
 export function WorkbenchRail({
   instance,
   workspace,
@@ -29,6 +31,7 @@ export function WorkbenchRail({
   notify,
   width = 420,
   onResize,
+  open = true,
   tab: controlledTab,
   onTabChange,
   detail: controlledDetail,
@@ -42,6 +45,7 @@ export function WorkbenchRail({
   notify: (message: string, kind?: "info" | "success" | "error") => void;
   width?: number;
   onResize?: (width: number) => void;
+  open?: boolean;
   tab?: WorkbenchTabId;
   onTabChange?: (tab: WorkbenchTabId) => void;
   detail?: WorkbenchDetail | null;
@@ -50,6 +54,10 @@ export function WorkbenchRail({
   const [innerTab, setInnerTab] = useState<WorkbenchTabId>("changes");
   const [innerDetail, setInnerDetail] = useState<WorkbenchDetail | null>(null);
   const [innerWidth, setInnerWidth] = useState(() => clampRailWidth(width));
+  const [dragging, setDragging] = useState(false);
+  // Mounts at zero width, then the rAF flip glides open — a directly-mounted
+  // open rail would pop in without a transition.
+  const [shown, setShown] = useState(false);
   const drag = useRef<{ x: number; width: number } | null>(null);
   const resizeRef = useRef<(width: number) => void>(() => {});
   const tab = controlledTab ?? innerTab;
@@ -87,12 +95,21 @@ export function WorkbenchRail({
   }, [tab]);
 
   useEffect(() => {
+    if (!open) {
+      setShown(false);
+      return;
+    }
+    const id = requestAnimationFrame(() => setShown(true));
+    return () => cancelAnimationFrame(id);
+  }, [open]);
+
+  useEffect(() => {
     const move = (e: PointerEvent) => {
       const start = drag.current;
       if (!start) return;
       resizeRef.current(clampRailWidth(start.width + (start.x - e.clientX)));
     };
-    const up = () => { drag.current = null; };
+    const up = () => { drag.current = null; setDragging(false); };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     return () => {
@@ -101,11 +118,23 @@ export function WorkbenchRail({
     };
   }, []);
 
+  // Width caps track the viewport so an enlarged rail plus the left sidebar
+  // can never push the chat column (or this rail's own close button) off the
+  // 800px-min window.
+  const widthClasses = shown
+    ? "md:w-[var(--workbench-width)] md:min-w-[min(320px,45vw)] md:max-w-[min(640px,46vw)]"
+    : "max-md:hidden md:w-0 md:min-w-0 md:max-w-0 md:border-l-0 md:overflow-hidden";
+
   return (
     <aside
       data-testid="workbench-rail"
-      style={{ "--workbench-width": `${railWidth}px` } as CSSProperties}
-      className="fixed inset-0 z-50 flex w-full flex-col border-l border-subtle bg-surface font-mono text-xs md:relative md:z-auto md:w-[var(--workbench-width)] md:min-w-[320px] md:max-w-[640px] md:shrink-0"
+      style={{
+        "--workbench-width": `${railWidth}px`,
+        transition: dragging
+          ? "none"
+          : "width 0.34s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.34s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.34s cubic-bezier(0.22, 1, 0.36, 1)",
+      } as CSSProperties}
+      className={`fixed inset-0 z-50 flex w-full flex-col border-l border-subtle bg-surface font-mono text-xs md:relative md:z-auto md:shrink-0 ${widthClasses}`}
     >
       <div
         role="separator"
@@ -113,9 +142,10 @@ export function WorkbenchRail({
         aria-label="Resize workbench"
         onPointerDown={(e) => {
           drag.current = { x: e.clientX, width: railWidth };
+          setDragging(true);
           e.preventDefault();
         }}
-        className="absolute left-0 top-0 z-20 hidden h-full w-2 cursor-col-resize hover:bg-strong md:block"
+        className={`absolute left-0 top-0 z-20 hidden h-full w-2 cursor-col-resize hover:bg-strong ${shown ? "md:block" : "md:hidden"}`}
       />
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-subtle px-3">
         <div className="min-w-0">

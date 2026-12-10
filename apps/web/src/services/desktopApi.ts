@@ -133,6 +133,12 @@ export interface DesktopUpdateInfo {
   body?: string | null;
 }
 
+/** Installed bundle version — local read, no network. `null` outside Tauri. */
+export async function getAppVersion(): Promise<string | null> {
+  if (!isDesktopRuntime()) return null;
+  return invoke<string>("app_version");
+}
+
 /** Check for desktop app updates. Resolves to `null` outside Tauri (browser
  *  dev, relay-only web) so callers need no runtime branch of their own. */
 export async function checkForUpdates(): Promise<DesktopUpdateInfo | null> {

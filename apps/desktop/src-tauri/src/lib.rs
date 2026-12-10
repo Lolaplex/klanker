@@ -320,6 +320,7 @@ pub fn run() {
             provision::klanker_version,
             provision::klanker_install,
             provision::klanker_upgrade,
+            updater::app_version,
             updater::check_for_updates,
             updater::install_update,
             secret_status,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   checkForUpdates,
+  getAppVersion,
   installUpdate,
   isDesktopRuntime,
   type DesktopUpdateInfo,
@@ -10,6 +11,9 @@ export type UpdaterPhase = "idle" | "checking" | "installing" | "error";
 
 export interface DesktopUpdaterState {
   info: DesktopUpdateInfo | null;
+  /** Installed bundle version — resolved locally on mount, never waits on a
+   *  network check. Empty until the bridge answers. */
+  currentVersion: string;
   phase: UpdaterPhase;
   error: string;
   dismissed: boolean;
@@ -27,10 +31,15 @@ const errText = (e: unknown): string =>
  *  so cold start never blocks on the update probe. */
 export function useDesktopUpdater(opts?: { autoCheckDelayMs?: number }): DesktopUpdaterState {
   const [info, setInfo] = useState<DesktopUpdateInfo | null>(null);
+  const [localVersion, setLocalVersion] = useState("");
   const [phase, setPhase] = useState<UpdaterPhase>("idle");
   const [error, setError] = useState("");
   const [dismissed, setDismissed] = useState(false);
   const fired = useRef(false);
+
+  useEffect(() => {
+    void getAppVersion().then((v) => setLocalVersion(v || ""));
+  }, []);
 
   const check = useCallback(async (): Promise<DesktopUpdateInfo | null> => {
     setPhase("checking");
@@ -38,6 +47,7 @@ export function useDesktopUpdater(opts?: { autoCheckDelayMs?: number }): Desktop
     try {
       const r = await checkForUpdates();
       setInfo(r);
+      if (r?.current_version) setLocalVersion(r.current_version);
       setPhase("idle");
       return r;
     } catch (e) {
@@ -70,6 +80,7 @@ export function useDesktopUpdater(opts?: { autoCheckDelayMs?: number }): Desktop
 
   return {
     info,
+    currentVersion: info?.current_version || localVersion,
     phase,
     error,
     dismissed,
