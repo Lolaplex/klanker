@@ -19,6 +19,7 @@ import {
 import { migrateLegacyTurnMode } from "./services/turnMode.ts";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ChatConsole } from "./components/ChatConsole.tsx";
+import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { WorkbenchRail } from "./components/workbench/WorkbenchRail.tsx";
 import { WsSkillsRoutinesTab } from "./components/WsManageTabs.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
@@ -341,7 +342,7 @@ describe("W9B turn mode and tier wire", () => {
     assert.ok(app.includes('turn_mode: "auto" as const'), "App does not hardcode auto routing");
   });
 
-  it("renders the relay tier as a subtle monochrome assistant metadata tag", () => {
+  it("keeps the relay tier a silent background state — never an inline badge", () => {
     const html = renderToStaticMarkup(React.createElement(ChatConsole, {
       instance: inst,
       title: "alpha · default",
@@ -358,12 +359,62 @@ describe("W9B turn mode and tier wire", () => {
       onDecide: () => {},
       messages: [{ id: "a1", role: "klanker", content: "fast answer", timestamp: "2026-01-01T00:00:00Z", tier: "fast", turn_mode: "fast" }],
     } as never));
-    assert.ok(html.includes('data-testid="turn-tier"'), "tier tag missing");
-    assert.ok(html.includes("fast"), "tier text missing");
-    assert.ok(html.includes("border-subtle"), "tier tag is not monochrome-subtle");
+    assert.ok(!html.includes('data-testid="turn-tier"'), "tier badge must stay background-only");
     const app = readFileSync("src/App.tsx", "utf-8");
     assert.ok(app.includes('turn_mode: "auto"'), "App does not pass turn_mode");
     assert.ok(app.includes('ev.type === "tier"'), "App does not consume tier SSE");
+    assert.ok(app.includes('ev.type === "usage"'), "App does not consume usage SSE");
+  });
+
+  it("shows per-message metrics only in the right-click menu, never inline in the header", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(React.createElement(ContextMenuProvider, null, React.createElement(ChatConsole, {
+        instance: inst,
+        title: "alpha · default",
+        speakerName: "klanker",
+        input: "",
+        onInput: () => {},
+        onSendMessage: () => {},
+        onStop: () => {},
+        isLoading: false,
+        sendHold: false,
+        pending: null,
+        deciding: false,
+        decideError: null,
+        onDecide: () => {},
+        messages: [{
+          id: "a1",
+          role: "klanker",
+          content: "answer with metrics",
+          timestamp: "2026-01-01T00:00:00Z",
+          elapsed_ms: 4321,
+          tokens_in: 1200,
+          tokens_out: 340,
+          cost_usd: 0.0042,
+          tier: "fast",
+        }],
+      } as never)));
+    });
+    try {
+      const bubble = Array.from(document.querySelectorAll(".group")).find((el) => el.textContent?.includes("answer with metrics")) as HTMLElement;
+      assert.ok(bubble, "assistant bubble missing");
+      assert.ok(!document.body.innerHTML.includes("4321ms"), "ms must not render inline in the header");
+      assert.ok(!document.body.innerHTML.includes('data-testid="turn-tier"'), "tier badge must not render inline");
+      await act(async () => {
+        bubble.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+      const html = document.body.innerHTML;
+      assert.ok(html.includes("4321ms"), "metrics line missing latency in the context menu");
+      assert.ok(html.includes("1.5k tok"), "metrics line missing token total in the context menu");
+      assert.ok(html.includes("$0.0042"), "metrics line missing cost in the context menu");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });
 

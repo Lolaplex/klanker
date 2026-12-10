@@ -200,7 +200,36 @@ export function mergeMessages(local: ChatMessage[], server: ChatMessage[]): Chat
     if (seen.has(messageKey(m))) return false;
     return m.role === "klanker" && (m.error || m.content.startsWith("Error") || m.content.startsWith("Turn failed:")) && !serverReplied;
   });
-  return [...server, ...extra];
+  // Client-side per-message metadata (latency, thinking, token usage) is
+  // never re-emitted by the server sync — carry it over onto the replacing
+  // server row. Primary match is the merge key; right after a streaming
+  // turn the server row carries a fresh eventId the local bubble never saw,
+  // so fall back to (role, content) in order, consuming each donor once.
+  const META_KEYS = ["elapsed_ms", "thinking", "tokens_in", "tokens_out", "cost_usd"] as const;
+  const localByKey = new Map<string, ChatMessage>();
+  const fallbackPool = new Map<string, ChatMessage[]>();
+  for (const m of local) {
+    if (!localByKey.has(messageKey(m))) localByKey.set(messageKey(m), m);
+    const fallbackKey = `${m.role} ${m.content}`;
+    const queue = fallbackPool.get(fallbackKey);
+    if (queue) queue.push(m);
+    else fallbackPool.set(fallbackKey, [m]);
+  }
+  const mergedServer = server.map((sm) => {
+    if (META_KEYS.every((k) => sm[k] !== undefined)) return sm;
+    let donor = localByKey.get(messageKey(sm));
+    if (!donor) {
+      const queue = fallbackPool.get(`${sm.role} ${sm.content}`);
+      if (queue && queue.length) donor = queue.shift();
+    }
+    if (!donor) return sm;
+    const patch: Record<string, unknown> = {};
+    for (const k of META_KEYS) {
+      if (sm[k] === undefined && donor[k] !== undefined) patch[k] = donor[k];
+    }
+    return Object.keys(patch).length ? ({ ...sm, ...patch } as ChatMessage) : sm;
+  });
+  return [...mergedServer, ...extra];
 }
 
 /** Pull session events and merge them into a chat. With `awaitReply` it

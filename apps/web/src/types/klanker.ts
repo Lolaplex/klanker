@@ -166,6 +166,11 @@ export interface ChatMessage {
   attachments?: string[];
   /** Reasoning stream captured for this completed assistant turn. */
   thinking?: string;
+  /** Token usage of this assistant turn (input/output split from the wire). */
+  tokens_in?: number;
+  tokens_out?: number;
+  /** Estimated USD cost of this assistant turn. */
+  cost_usd?: number;
   /** Client-side turn failure annotation — never a model answer. */
   error?: boolean;
   /** Relay-emitted execution tier for this assistant turn. */

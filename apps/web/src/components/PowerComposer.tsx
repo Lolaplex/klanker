@@ -76,7 +76,7 @@ export function PowerComposer(props: {
   const {
     instance, input, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
     files, setFiles, textareaRef, fileRef, isLoading, sendHold, displaySpeaker,
-    session, workspace, persona, usage, providers = [], pickProvider, onSteer, onStop, steerNote, acpMode = "",
+    session, workspace, persona, providers = [], pickProvider, onSteer, onStop, steerNote, acpMode = "",
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
   } = props;
@@ -410,7 +410,6 @@ export function PowerComposer(props: {
           </div>
           ) : null}
           <div className="order-2 flex min-w-0 flex-1 items-center justify-end gap-2 md:order-3 md:ml-auto md:flex-none md:gap-1.5">
-            {usage && (usage.tokensIn || usage.tokensOut) ? <span className="hidden text-[10px] text-ink-dim sm:inline">{usage.tokensIn + usage.tokensOut} tok{usage.costUsd ? ` · $${usage.costUsd.toFixed(6)}` : ""}</span> : null}
             {note || steerNote ? (
               <span className="hidden min-w-0 max-w-40 truncate text-[10px] text-ink-muted md:inline" title={note || steerNote}>{note || steerNote}</span>
             ) : null}

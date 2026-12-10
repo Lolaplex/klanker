@@ -95,7 +95,8 @@ describe("unified 44px shell header", () => {
     try {
       const html = r.html();
       assert.ok(html.includes('md:hidden" data-tauri-drag-region'), "mobile app bar missing");
-      assert.ok(html.includes('hidden h-11 grid-cols-'), "desktop header must stay exactly 44px (h-11)");
+      assert.ok(html.includes('hidden h-11'), "desktop header must stay exactly 44px (h-11)");
+      assert.ok(html.includes('justify-between'), "desktop header must distribute breadcrumb and controls without overlap");
       assert.ok(html.includes("Alpha"), "workspace breadcrumb missing");
       assert.ok(html.includes("Nova"), "persona breadcrumb missing");
       assert.ok(html.includes("fix the shell navigation"), "chat breadcrumb missing");
