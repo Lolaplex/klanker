@@ -2656,7 +2656,7 @@ export const api = {
 
   /** POST /v1/ws/invite — single-use code redeeming as device pair +
    *  workspace member grant. Owner device or admin token only. */
-  async createWsInvite(ws: string, ttlSec = 60): Promise<WsInvite> {
+  async createWsInvite(ws: string, ttlSec = 86400): Promise<WsInvite> {
     return localRelayJson<WsInvite>("/v1/ws/invite", "POST", {
       ws,
       ttl_sec: ttlSec,

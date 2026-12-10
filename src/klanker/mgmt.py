@@ -572,7 +572,7 @@ def workspace_adopt(ws_id: str, body: dict | None = None) -> dict:
             "error": "no pending collision", "status": 404}
 
 
-def ws_invite_proxy(ws_id: str, ttl_sec: int = 60) -> dict | None:
+def ws_invite_proxy(ws_id: str, ttl_sec: int = 86400) -> dict | None:
     """Mint a workspace guest invite through the paired hub.
 
     ``None`` means this process is itself a hub (the local relay route can
@@ -1583,9 +1583,9 @@ def _ws_invite_proxy_route(h: Any) -> bool:
         h.send_error(400, "missing workspace id")
         return True
     try:
-        ttl = int(body.get("ttl_sec") or 60)
+        ttl = int(body.get("ttl_sec") or 86400)
     except (TypeError, ValueError):
-        ttl = 60
+        ttl = 86400
     out = ws_invite_proxy(ws_id, ttl_sec=ttl)
     if out is None:
         return False

@@ -22,26 +22,56 @@ export function inviteBaseUrl(): string {
   }
 }
 
+/** Human-readable invite countdown: days/hours for long-lived shares
+ *  instead of a raw 86400s wall. */
+export function formatInviteCountdown(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  if (s >= 86400) {
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    return h > 0 ? `${d}d ${h}h` : `${d}d`;
+  }
+  if (s >= 3600) {
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  }
+  if (s >= 60) {
+    const m = Math.floor(s / 60);
+    const rest = s % 60;
+    return rest > 0 ? `${m}m ${rest}s` : `${m}m`;
+  }
+  return `${s}s`;
+}
+
+const INVITE_TTL_OPTIONS: { label: string; sec: number }[] = [
+  { label: "15m", sec: 900 },
+  { label: "24h", sec: 86400 },
+  { label: "7d", sec: 604800 },
+];
+
 /** Single-use ws-share invite: QR + dashed code + copyable link. On a
  *  hub-connected spoke the local relay proxies the mint through the hub so
  *  the redeemable URL is the hub's reachable origin, never loopback. */
-export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 60 }) => {
+export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 86400 }) => {
   const [invite, setInvite] = useState<WsInvite | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [ttl, setTtl] = useState(ttlSec);
 
-  const mint = async () => {
+  const mint = async (ttlOverride?: number) => {
+    const effectiveTtl = ttlOverride ?? ttl;
     setBusy(true);
     setError(null);
     setCopied(false);
     setCopiedLink(false);
     try {
-      const res = await api.createWsInvite(ws, ttlSec);
+      const res = await api.createWsInvite(ws, effectiveTtl);
       setInvite(res);
-      setSecondsLeft(Math.max(1, Number(res.expires_in || ttlSec)));
+      setSecondsLeft(Math.max(1, Number(res.expires_in || effectiveTtl)));
     } catch (e) {
       setInvite(null);
       setSecondsLeft(0);
@@ -64,13 +94,6 @@ export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 60 }) =
     return () => window.clearInterval(t);
   }, [invite, secondsLeft]);
 
-  // Single-use + short-lived: remint on expiry so the on-screen QR is
-  // always redeemable; errors stop the chain (manual refresh remains).
-  useEffect(() => {
-    if (invite && secondsLeft === 0 && !busy) void mint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [invite, secondsLeft, busy]);
-
   const view = useMemo(() => (invite ? wsInviteView(invite, inviteBaseUrl()) : null), [invite]);
   const qrData = useMemo(() => {
     if (!view || secondsLeft <= 0) return null;
@@ -85,7 +108,7 @@ export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 60 }) =
     }
   }, [view, secondsLeft]);
 
-  const totalTtl = Math.max(1, invite?.expires_in || ttlSec);
+  const totalTtl = Math.max(1, invite?.expires_in || ttl);
   const pct = Math.max(0, Math.min(100, Math.round((secondsLeft / totalTtl) * 100)));
   const showLoopbackWarning = Boolean(
     invite && view?.link && (invite.loopback_warning === true || (invite.loopback_warning === undefined && view.loopback))
@@ -155,7 +178,7 @@ export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 60 }) =
           <div className="flex flex-col gap-1">
             <div className="flex justify-between text-[11px] text-ink-muted">
               <span>single-use invite expires</span>
-              <span>{secondsLeft}s</span>
+              <span data-testid="invite-countdown">{formatInviteCountdown(secondsLeft)}</span>
             </div>
             <div className="w-full h-1 bg-hover rounded-md overflow-hidden">
               <div className="h-full bg-accent transition-all duration-1000" style={{ width: `${pct}%` }} />
@@ -164,19 +187,42 @@ export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 60 }) =
         </>
       ) : (
         <div className="py-4 text-center text-ink-muted">
-          {busy ? "creating ws invite…" : invite ? "renewing…" : "invite expired"}
+          {busy ? "creating ws invite…" : "invite expired — mint a new one below"}
         </div>
       )}
 
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void mint()}
-        className="inline-flex items-center justify-center gap-1.5 py-2 border border-strong rounded-md bg-elevated hover:bg-hover text-ink-primary disabled:opacity-50"
-      >
-        <RefreshCw className="w-3.5 h-3.5" />
-        new invite
-      </button>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex gap-1" data-testid="invite-ttl-picker" role="group" aria-label="Invite lifetime">
+          {INVITE_TTL_OPTIONS.map((opt) => (
+            <button
+              key={opt.sec}
+              type="button"
+              data-invite-ttl={opt.sec}
+              disabled={busy}
+              onClick={() => {
+                setTtl(opt.sec);
+                void mint(opt.sec);
+              }}
+              className={`px-2 py-1 rounded-full border text-[10px] uppercase tracking-wider transition-colors disabled:opacity-50 ${
+                ttl === opt.sec
+                  ? "border-accent text-ink-primary"
+                  : "border-strong text-ink-muted hover:text-ink-secondary"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void mint()}
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 border border-strong rounded-md bg-elevated hover:bg-hover text-ink-primary disabled:opacity-50"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          new invite
+        </button>
+      </div>
     </div>
   );
 };

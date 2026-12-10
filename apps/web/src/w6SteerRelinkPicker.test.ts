@@ -315,6 +315,77 @@ describe("W6 loopback pair-link metadata", () => {
     }
   });
 
+  it("WsInviteCard defaults to a 24h invite and formats the countdown human-readably", async () => {
+    const orig = api.createWsInvite;
+    const mintCalls: [string, number][] = [];
+    const invite: WsInvite = {
+      code: "ABCD-EFGH",
+      token: "tok",
+      pair_url: "http://100.64.1.2:8787/#kind=ws&ws=alpha&pair=tok",
+      expires_in: 86400,
+      expires_at: 999,
+      host_id: "host",
+      ws: "alpha",
+    };
+    (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = async (ws: string, ttlSec = 86400) => {
+      mintCalls.push([ws, ttlSec]);
+      return invite;
+    };
+    const r = await renderInDom(React.createElement(WsInviteCard, { ws: "alpha" }));
+    try {
+      await settle(40);
+      assert.deepEqual(mintCalls[0], ["alpha", 86400], "default mint must request a 24h invite");
+      const countdown = document.querySelector('[data-testid="invite-countdown"]');
+      assert.ok(countdown, "countdown missing");
+      assert.ok(!document.body.innerHTML.includes("86400s"), "raw 86400s countdown must never render");
+      assert.ok(/1d/.test(countdown.textContent || ""), "24h countdown must format as days");
+      assert.ok(document.querySelector('[data-testid="invite-ttl-picker"]'), "ttl picker missing");
+      assert.ok(document.querySelector('[data-invite-ttl="86400"]'), "24h ttl option missing");
+    } finally {
+      r.unmount();
+      (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = orig;
+    }
+  });
+
+  it("WsInviteCard ttl picker remints with the selected 15m / 7d lifetime", async () => {
+    const orig = api.createWsInvite;
+    const mintCalls: [string, number][] = [];
+    const invite: WsInvite = {
+      code: "ABCD-EFGH",
+      token: "tok",
+      pair_url: "http://100.64.1.2:8787/#kind=ws&ws=alpha&pair=tok",
+      expires_in: 86400,
+      expires_at: 999,
+      host_id: "host",
+      ws: "alpha",
+    };
+    (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = async (ws: string, ttlSec = 86400) => {
+      mintCalls.push([ws, ttlSec]);
+      return invite;
+    };
+    const r = await renderInDom(React.createElement(WsInviteCard, { ws: "alpha" }));
+    try {
+      await settle(40);
+      const click = async (el: Element) => {
+        await act(async () => {
+          el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        });
+      };
+      const fifteen = document.querySelector('[data-invite-ttl="900"]') as HTMLButtonElement;
+      assert.ok(fifteen, "15m ttl option missing");
+      await click(fifteen);
+      assert.deepEqual(mintCalls[mintCalls.length - 1], ["alpha", 900], "15m click must remint at 900s");
+      const week = document.querySelector('[data-invite-ttl="604800"]') as HTMLButtonElement;
+      assert.ok(week, "7d ttl option missing");
+      await click(week);
+      assert.deepEqual(mintCalls[mintCalls.length - 1], ["alpha", 604800], "7d click must remint at 604800s");
+    } finally {
+      r.unmount();
+      (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = orig;
+    }
+  });
+
   it("both pair surfaces implement the explicit-field-or-legacy-fallback gate", () => {
     for (const file of ["src/components/ConnectDeviceModal.tsx", "src/components/WsInviteCard.tsx"]) {
       const text = src(file);
