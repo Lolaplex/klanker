@@ -1245,7 +1245,7 @@ Behavior:
 
 Legacy migration:
 
-- old identifier `com.lolax.dumbo` — `settings.rs:9-12`
+- old identifier (legacy pre-Lolaplex bundle id) — `settings.rs:9-12`
 - SQLite merge uses `ATTACH` and `INSERT OR IGNORE` — `history.rs:85-149`
 
 ## 7.4 `settings.rs`
@@ -1255,7 +1255,7 @@ File: `src-tauri/src/settings.rs`
 Config identity:
 
 - frozen config id `com.lolaplex.dumbo` — `settings.rs:8-11`
-- legacy id `com.lolax.dumbo`
+- legacy id (pre-Lolaplex bundle id, supersedes to `com.lolaplex.dumbo`)
 - user files include settings/providers/key fallback files/db — `settings.rs:13-20`
 
 Defaults and overlay anchor fields are in `AppSettings` — `settings.rs:202-278`.
