@@ -175,6 +175,7 @@ def apply_action(
     page: str = "",
     answers: dict[str, Any] | None = None,
     host=None,
+    workspace: str = "",
 ) -> dict[str, Any]:
     if action == "advance":
         return advance_record(record)
@@ -187,7 +188,7 @@ def apply_action(
         posted = {} if action == "skip" else (answers or {})
         if current["step"] == "setup":
             return submit_setup(record, page, posted, skip=action == "skip")
-        return submit_page(record, page, posted, skip=action == "skip", host=host)
+        return submit_page(record, page, posted, skip=action == "skip", host=host, workspace=workspace)
     raise OnboardingError("The action is not valid.")
 
 
@@ -198,6 +199,7 @@ def submit_page(
     *,
     skip: bool,
     host,
+    workspace: str = "",
 ) -> dict[str, Any]:
     """Store one questionnaire page and open the next unanswered page."""
     current = _plain(record)
@@ -212,6 +214,7 @@ def submit_page(
         stored["name"] = _name(answers.get("name"))
         if not stored["did"]:
             stored["did"] = mint_user_did(host, current["user"])
+        _write_profile_identity(host, workspace, stored["name"], stored["did"])
     elif page == "vocation":
         if skip:
             stored["vocation"] = []
@@ -236,6 +239,252 @@ def submit_page(
     if index + 1 < len(QUESTION_PAGES):
         return {**nxt, "page": QUESTION_PAGES[index + 1]}
     return {**nxt, "step": "setup", "page": page}
+
+
+_FIRST_PARTY_CHANNELS = {"local", "web", "http", "https", "repl", "cli", "tui", "abi"}
+_CHANNEL_CHANNELS = ("telegram", "discord", "instagram", "slack", "signal", "whatsapp", "matrix")
+
+
+def _alias_channel(alias: str) -> str:
+    return str(alias).split(":", 1)[0].strip().lower()
+
+
+def _bind_operator_did(host, did: str) -> list[str]:
+    """Stamp the operator DID on first-party ``users.json`` records.
+
+    Aliases on first-party surfaces (local CLI, web, http, repl, abi) are
+    provably the operator at this host — those u_ fragments get the DID so
+    turns resolve them as one person. External-channel records stay
+    unclaimed until a channel-setup bind proves them; delegate/acp records
+    are agents and are never touched. Returns the channel aliases already
+    carried by DID-bound records.
+    """
+    path = host.users_file()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    users = data.get("users") if isinstance(data, dict) else None
+    if not isinstance(users, dict):
+        return []
+    rows = [r for r in users.values() if isinstance(r, dict)]
+    dirty = False
+    for row in rows:
+        chans = {_alias_channel(a) for a in row.get("aliases") or [] if isinstance(a, str)}
+        if chans and chans <= _FIRST_PARTY_CHANNELS and str(row.get("did") or "") != did:
+            row["did"] = did
+            dirty = True
+    if dirty:
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps({"users": users}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    return sorted(
+        {
+            a
+            for row in rows
+            if str(row.get("did") or "") == did
+            for a in row.get("aliases") or []
+            if isinstance(a, str) and _alias_channel(a) in _CHANNEL_CHANNELS
+        }
+    )
+
+
+def _relay_cfg():
+    try:
+        from agents_relay.config import RelayConfig
+
+        return RelayConfig.from_env()
+    except Exception:  # noqa: BLE001 - no relay config: every channel reads unset
+        return None
+
+
+def _provider_rows() -> list[dict]:
+    try:
+        from agents_relay.providers_api import provider_rows
+
+        return provider_rows()
+    except Exception:  # noqa: BLE001 - provider seam missing: report unset
+        return []
+
+
+def _mcp_server_count(host) -> int:
+    try:
+        data = json.loads(host.mcp_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return 0
+    servers = data.get("servers") or data.get("mcpServers") or {}
+    return len(servers) if isinstance(servers, (dict, list)) else 0
+
+
+def _terminal_probe(_cfg, _host, _providers) -> tuple[bool, str]:
+    try:
+        import importlib.util
+
+        if importlib.util.find_spec("agents_terminal") is not None:
+            return True, "Terminal installed"
+    except Exception:  # noqa: BLE001
+        pass
+    return False, "Not set up"
+
+
+def _row(item_id: str, label: str, configured: bool, detail: str, **extra: Any) -> dict[str, Any]:
+    return {"id": item_id, "label": label, "configured": configured, "detail": detail, **extra}
+
+
+# The setup rail as data (board klanker#195-#202, #205): one descriptor per
+# capability surface. A new channel or service lands by adding a line here —
+# the rail renders whatever this returns, never a hardcoded list.
+# Each probe returns (configured, detail) from real host state.
+def _setup_descriptors() -> dict[str, list[tuple[str, str, Any]]]:
+    return {
+        "Services": [
+            (
+                "llm",
+                "LLM",
+                lambda cfg, host, providers: (
+                    bool([p for p in providers if p.get("key_configured") or p.get("kind") in ("echo", "scripted")]),
+                    _llm_detail(providers),
+                ),
+            ),
+            ("stt", "STT", lambda cfg, _h, _p: _secret_probe(cfg, "groq_api_key", "Groq key")),
+            ("tts", "TTS", lambda cfg, _h, _p: _secret_probe(cfg, "groq_api_key", "Groq key")),
+            ("vectordb", "Vector DB", lambda _c, _h, _p: (False, "Not set up")),
+            ("mcp", "MCP / Skills", lambda _c, host, _p: _mcp_probe(host)),
+            (
+                "host",
+                "Host",
+                lambda _c, _h, _p: (False, "Not set up"),
+            ),
+        ],
+        "Agents": [
+            ("agents", "Agents", lambda _c, _h, providers: _agents_detail(providers)),
+        ],
+        "Channels": [
+            ("telegram", "Telegram", lambda cfg, _h, _p: _secret_probe(cfg, "telegram_bot_token", "Bot token")),
+            ("discord", "Discord", lambda cfg, _h, _p: _secret_probe(cfg, "discord_bot_token", "Bot token")),
+            ("instagram", "Instagram", lambda _c, _h, _p: (False, "Not set up")),
+            ("agents-terminal", "agents-terminal", _terminal_probe),
+            ("policies", "Policies", lambda _c, _h, _p: (False, "Not set up")),
+            ("workflows", "Workflows & schedules", lambda _c, _h, _p: (False, "Not set up")),
+        ],
+    }
+
+
+def _secret_probe(cfg, attr: str, noun: str) -> tuple[bool, str]:
+    ok = bool(cfg is not None and str(getattr(cfg, attr, "") or "").strip())
+    return ok, f"{noun} saved" if ok else f"No {noun.lower()}"
+
+
+def _llm_detail(providers: list[dict]) -> str:
+    keyed = [p for p in providers if p.get("key_configured") or p.get("kind") in ("echo", "scripted")]
+    return f"{len(keyed)} of {len(providers)} providers keyed" if providers else "No providers"
+
+
+def _mcp_probe(host) -> tuple[bool, str]:
+    count = _mcp_server_count(host)
+    return count > 0, (f"{count} server{'s' if count != 1 else ''}" if count else "No servers")
+
+
+def _agents_detail(providers: list[dict]) -> tuple[bool, str]:
+    acp = [p for p in providers if p.get("kind") == "acp-agent"]
+    keyed = [p for p in providers if p.get("key_configured")]
+    configured = bool(keyed or acp)
+    parts = [f"{len(keyed)} of {len(providers)} keyed" if providers else "No providers"]
+    parts.append(f"{len(acp)} ACP agent{'s' if len(acp) != 1 else ''}")
+    return configured, " · ".join(parts)
+
+
+def setup_items(*, workspace: str = "", record: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The host-setup rail as data: groups of capability rows with real state.
+
+    Each row reports what the host actually has configured — never a probe
+    claim (test-connection outcomes stay client-side). A new channel,
+    service, or agent kind lands in the rail by adding one descriptor to
+    ``_setup_descriptors``; the surface renders whatever this returns.
+    """
+    host = _host()
+    _check_workspace(host, workspace)
+    cfg = _relay_cfg()
+    providers = _provider_rows()
+    groups = []
+    for title, descriptors in _setup_descriptors().items():
+        rows = []
+        for item_id, label, probe in descriptors:
+            configured, detail = probe(cfg, host, providers)
+            extra: dict[str, Any] = {}
+            if item_id == "llm":
+                extra = {"page": "model", "required": True}
+            elif item_id == "host":
+                extra = {"page": "host"}
+            elif item_id == "agents":
+                extra = {"page": "agents"}
+            rows.append(_row(item_id, label, configured, detail, **extra))
+        groups.append({"title": title, "rows": rows})
+    answered = {str(p) for p in (record or {}).get("setup_answered") or []}
+    for group in groups:
+        for row in group["rows"]:
+            if row.get("page") in answered:
+                row["configured"] = True
+    return {"groups": groups}
+
+
+def _write_profile_identity(host, workspace: str, name: str, did: str) -> None:
+    """Fold the claimed identity into workspace USER.md and users.json.
+
+    The submitted name + minted DID are the operator's explicit identity
+    claim. The DID binds every first-party users.json fragment of this
+    person; ``## Who`` then carries ``- Name:``/``- DID:``/``- Channels:``
+    so turns stamp the canonical name on recorded events instead of
+    rendering ``USER`` — and any channel record that later binds under the
+    same DID inherits it. Targets the workspace the flow ran in, or every
+    workspace on the host when the caller passes none.
+    """
+    channels = _bind_operator_did(host, did) if did else []
+    rows = {"Name": name, "DID": did}
+    if channels:
+        rows["Channels"] = ", ".join(channels)
+    raw = (workspace or "").strip()
+    if raw:
+        targets = [Path(host.workspace(raw).dir)]
+    else:
+        root = Path(host.workspaces_dir)
+        targets = [c for c in sorted(root.iterdir()) if c.is_dir()] if root.is_dir() else []
+    for ws_dir in targets:
+        _merge_who_rows(Path(ws_dir) / "memory" / "USER.md", rows)
+
+
+def _merge_who_rows(path: Path, rows: dict[str, str]) -> None:
+    """Merge ``- Key: value`` rows into the ``## Who`` section of USER.md."""
+    rows = {k: str(v).strip() for k, v in rows.items() if str(v).strip()}
+    if not rows:
+        return
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    who = next((i for i, l in enumerate(lines) if l.strip().lower() == "## who"), -1)
+    if who >= 0:
+        end = next((i for i in range(who + 1, len(lines)) if lines[i].lstrip().startswith("##")), len(lines))
+        pos = who + 1
+        for key, val in rows.items():
+            row = next(
+                (i for i in range(who + 1, end) if re.match(rf"^\s*-\s*{re.escape(key)}\s*:", lines[i])),
+                -1,
+            )
+            if row >= 0:
+                lines[row] = f"- {key}: {val}"
+            else:
+                lines.insert(pos, f"- {key}: {val}")
+                pos += 1
+                end += 1
+    else:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.append("## Who")
+        lines.extend(f"- {k}: {v}" for k, v in rows.items())
+    if not lines or not lines[0].strip().startswith("#"):
+        lines[0:0] = ["# Agent profile", ""]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def submit_setup(
@@ -384,7 +633,7 @@ def apply_progress(
     current = read_progress(workspace=workspace, user=user)
     if current.get("ambiguous"):
         raise OnboardingError("Name the user.")
-    nxt = apply_action(current, action, page=page, answers=answers, host=host)
+    nxt = apply_action(current, action, page=page, answers=answers, host=host, workspace=workspace)
     _save(host, nxt)
     return public_view(nxt)
 
