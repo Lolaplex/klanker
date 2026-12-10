@@ -214,7 +214,7 @@ def submit_page(
         stored["name"] = _name(answers.get("name"))
         if not stored["did"]:
             stored["did"] = mint_user_did(host, current["user"])
-        _write_profile_name(host, workspace, stored["name"])
+        _write_profile_identity(host, workspace, stored["name"], stored["did"])
     elif page == "vocation":
         if skip:
             stored["vocation"] = []
@@ -241,15 +241,69 @@ def submit_page(
     return {**nxt, "step": "setup", "page": page}
 
 
-def _write_profile_name(host, workspace: str, name: str) -> None:
-    """Fill the canonical ``## Who`` ``- Name:`` line in workspace USER.md.
+_FIRST_PARTY_CHANNELS = {"local", "web", "http", "https", "repl", "cli", "tui", "abi"}
+_CHANNEL_CHANNELS = ("telegram", "discord", "instagram", "slack", "signal", "whatsapp", "matrix")
 
-    The submitted name is the user's explicit naming claim — it fills the
-    blank template line (or corrects a stale one) so every local turn can
-    stamp it on recorded events instead of rendering ``USER``. Targets the
-    workspace the flow ran in, or every workspace on the host when the
-    caller passes none.
+
+def _alias_channel(alias: str) -> str:
+    return str(alias).split(":", 1)[0].strip().lower()
+
+
+def _bind_operator_did(host, did: str) -> list[str]:
+    """Stamp the operator DID on first-party ``users.json`` records.
+
+    Aliases on first-party surfaces (local CLI, web, http, repl, abi) are
+    provably the operator at this host — those u_ fragments get the DID so
+    turns resolve them as one person. External-channel records stay
+    unclaimed until a channel-setup bind proves them; delegate/acp records
+    are agents and are never touched. Returns the channel aliases already
+    carried by DID-bound records.
     """
+    path = host.users_file()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    users = data.get("users") if isinstance(data, dict) else None
+    if not isinstance(users, dict):
+        return []
+    rows = [r for r in users.values() if isinstance(r, dict)]
+    dirty = False
+    for row in rows:
+        chans = {_alias_channel(a) for a in row.get("aliases") or [] if isinstance(a, str)}
+        if chans and chans <= _FIRST_PARTY_CHANNELS and str(row.get("did") or "") != did:
+            row["did"] = did
+            dirty = True
+    if dirty:
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps({"users": users}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    return sorted(
+        {
+            a
+            for row in rows
+            if str(row.get("did") or "") == did
+            for a in row.get("aliases") or []
+            if isinstance(a, str) and _alias_channel(a) in _CHANNEL_CHANNELS
+        }
+    )
+
+
+def _write_profile_identity(host, workspace: str, name: str, did: str) -> None:
+    """Fold the claimed identity into workspace USER.md and users.json.
+
+    The submitted name + minted DID are the operator's explicit identity
+    claim. The DID binds every first-party users.json fragment of this
+    person; ``## Who`` then carries ``- Name:``/``- DID:``/``- Channels:``
+    so turns stamp the canonical name on recorded events instead of
+    rendering ``USER`` — and any channel record that later binds under the
+    same DID inherits it. Targets the workspace the flow ran in, or every
+    workspace on the host when the caller passes none.
+    """
+    channels = _bind_operator_did(host, did) if did else []
+    rows = {"Name": name, "DID": did}
+    if channels:
+        rows["Channels"] = ", ".join(channels)
     raw = (workspace or "").strip()
     if raw:
         targets = [Path(host.workspace(raw).dir)]
@@ -257,26 +311,35 @@ def _write_profile_name(host, workspace: str, name: str) -> None:
         root = Path(host.workspaces_dir)
         targets = [c for c in sorted(root.iterdir()) if c.is_dir()] if root.is_dir() else []
     for ws_dir in targets:
-        _merge_profile_name(Path(ws_dir) / "memory" / "USER.md", name)
+        _merge_who_rows(Path(ws_dir) / "memory" / "USER.md", rows)
 
 
-def _merge_profile_name(path: Path, name: str) -> None:
+def _merge_who_rows(path: Path, rows: dict[str, str]) -> None:
+    """Merge ``- Key: value`` rows into the ``## Who`` section of USER.md."""
+    rows = {k: str(v).strip() for k, v in rows.items() if str(v).strip()}
+    if not rows:
+        return
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     who = next((i for i, l in enumerate(lines) if l.strip().lower() == "## who"), -1)
     if who >= 0:
         end = next((i for i in range(who + 1, len(lines)) if lines[i].lstrip().startswith("##")), len(lines))
-        name_row = next(
-            (i for i in range(who + 1, end) if re.match(r"^\s*-\s*Name\s*:", lines[i])),
-            -1,
-        )
-        if name_row >= 0:
-            lines[name_row] = f"- Name: {name}"
-        else:
-            lines.insert(who + 1, f"- Name: {name}")
+        pos = who + 1
+        for key, val in rows.items():
+            row = next(
+                (i for i in range(who + 1, end) if re.match(rf"^\s*-\s*{re.escape(key)}\s*:", lines[i])),
+                -1,
+            )
+            if row >= 0:
+                lines[row] = f"- {key}: {val}"
+            else:
+                lines.insert(pos, f"- {key}: {val}")
+                pos += 1
+                end += 1
     else:
         if lines and lines[-1].strip():
             lines.append("")
-        lines.extend(["## Who", f"- Name: {name}"])
+        lines.append("## Who")
+        lines.extend(f"- {k}: {v}" for k, v in rows.items())
     if not lines or not lines[0].strip().startswith("#"):
         lines[0:0] = ["# Agent profile", ""]
     path.parent.mkdir(parents=True, exist_ok=True)
