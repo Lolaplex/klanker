@@ -422,6 +422,9 @@ export function App() {
     selWs,
   });
 
+  const firstWorkspaceId = tree.workspaces[0]?.id || "";
+  const effectiveSelWs = selWs || firstWorkspaceId;
+
   useEffect(() => {
     if (!selWs) return;
     const rows = tree.treePersonas[selWs];
@@ -758,30 +761,37 @@ export function App() {
   // window opens — without this the params were silently dropped and the
   // app opened at the last stored selection instead.
   const deepLinkConsumed = useRef(false);
+  const pendingLaunchDraft = useRef<{ ws: string; draft: string } | null>(null);
   useEffect(() => {
     if (deepLinkConsumed.current || !tree.workspacesLoaded) return;
     deepLinkConsumed.current = true;
     const link = parseLaunchDeepLink(window.location.search);
     if (link) {
       const targetWs = link.ws || selWsRef.current;
+      const rememberedPersona = readWsSel().persona;
       const targetPersona = link.ws || link.personaExplicit
         ? link.persona
-        : selPersonaRef.current || "default";
-      const injectDraft = () => {
+        : rememberedPersona;
+      const injectDraft = (persona = targetPersona || "default") => {
         if (link.draft && targetWs) {
-          appendDraftToChat(`${targetWs} ${targetPersona || "default"}`, link.draft);
+          appendDraftToChat(`${targetWs} ${persona}`, link.draft);
           window.setTimeout(() => window.dispatchEvent(new Event("klanker:focus-composer")), 0);
         }
       };
+      const deferDraftForPersona = Boolean(link.draft && targetWs && !link.personaExplicit && !targetPersona);
+      if (deferDraftForPersona && targetWs) {
+        pendingLaunchDraft.current = { ws: targetWs, draft: link.draft || "" };
+        tree.expandWs(targetWs);
+      }
       if (link.session && link.ws) {
         selectChat(link.ws, link.persona, link.session, true);
         focusSessionRow(link.ws, link.persona, link.session);
-        injectDraft();
+        if (!deferDraftForPersona) injectDraft();
       } else if (link.ws) {
-        selectPersona(link.ws, link.persona, injectDraft);
+        selectPersona(link.ws, link.persona, deferDraftForPersona ? undefined : injectDraft);
       } else if (link.personaExplicit && selWsRef.current) {
         selectPersona(selWsRef.current, link.persona, injectDraft);
-      } else {
+      } else if (!deferDraftForPersona) {
         injectDraft();
       }
       if (link.view === "inbox") {
@@ -792,16 +802,41 @@ export function App() {
       }
     }
     const params = new URLSearchParams(window.location.search);
+    let consumedParams = false;
     for (const key of [
       "workspace", "ws", "persona", "klanker", "session", "view",
       "share_title", "share_text", "share_url", "protocol", "prompt", "text",
-    ]) params.delete(key);
-    const q = params.toString();
-    try {
-      window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : ""));
-    } catch {}
+    ]) {
+      if (!params.has(key)) continue;
+      params.delete(key);
+      consumedParams = true;
+    }
+    if (consumedParams) {
+      const q = params.toString();
+      try {
+        window.history.replaceState(window.history.state, "", window.location.pathname + (q ? `?${q}` : ""));
+      } catch {}
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot launch intent; selectChat/selectPersona are not memoized
   }, [tree.workspacesLoaded]);
+
+  // Cold-start share targets carry no persona. Wait for the workspace persona
+  // rows instead of inventing a "default" recipient on ws_<hex> hosts whose
+  // first persona has a real name.
+  useEffect(() => {
+    const pending = pendingLaunchDraft.current;
+    if (!pending) return;
+    const rows = tree.treePersonas[pending.ws];
+    if (!rows) return;
+    const configured = tree.workspaces.find((w) => w.id === pending.ws)?.default_persona;
+    const persona = rows.find((p) => p.id === configured)?.id ?? rows[0]?.id ?? "default";
+    pendingLaunchDraft.current = null;
+    selectPersona(pending.ws, persona, () => {
+      appendDraftToChat(`${pending.ws} ${persona}`, pending.draft);
+      window.setTimeout(() => window.dispatchEvent(new Event("klanker:focus-composer")), 0);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot launch draft; selectPersona is not memoized
+  }, [tree.treePersonas, tree.workspaces]);
 
   // Workshop map data — hub links are the remote docks. Fetched on entry
   // and polled while the map is open (links are rare and cheap).
@@ -1287,7 +1322,7 @@ export function App() {
     const session = chat.session || mintSessionId();
     // One live turn per (ws, session) — other sessions in the same bucket
     // stay sendable (klanker#150).
-    const bk = busyKey(selWs || "default", session);
+    const bk = busyKey(effectiveSelWs, session);
     if (turnBusyRef.current[bk] || busyForChat(turnBusyRef.current, chatId)) return;
 
     const asCommand = !!opts?.command;
@@ -1323,7 +1358,7 @@ export function App() {
     );
     const busy: TurnBusy = {
       instanceId: id,
-      wsId: selWs || "default",
+      wsId: effectiveSelWs,
       persona: selPersona || "default",
       session,
       chatId,
@@ -1554,11 +1589,12 @@ export function App() {
               // loop's own "Turn failed:" line reads as an ordinary answer
               // otherwise, and provider 500s vanish into a normal bubble.
               const body = m.content.trim();
+              const failureText = `Turn failed: ${turnFailure}`;
               const content = body.startsWith("Turn failed:")
                 ? body
                 : body
-                  ? `${body}\n\nTurn failed: ${turnFailure}`
-                  : `Turn failed: ${turnFailure}`;
+                  ? `${body}\n\n${failureText}`
+                  : failureText;
               return { ...m, content, error: true, thinking, elapsed_ms: Date.now() - started };
             }
             if (!m.content) {
@@ -1660,16 +1696,16 @@ export function App() {
       return;
     }
     const speaker = personaVisibleLabel(tree.personasOf(selWs)?.find((p) => p.id === selPersona), selPersona) || activeInstance?.name || "klanker";
-    const session = `${selWs || "default"} · ${selPersona || "default"} · ${openChat?.session || "new"}`;
+    const session = `${effectiveSelWs} · ${selPersona || "default"} · ${openChat?.session || "new"}`;
     const doc = { agent: activeInstance?.name || "klanker", speaker, session, messages };
     const stem = exportStem(session || "chat");
     const fallback = () => fmt === "md" ? chatToMarkdown(doc) : chatToJson(doc);
     const sessionId = openChat?.session || "";
-    if (!activeInstance || !sessionId) {
+    if (!activeInstance || !sessionId || !effectiveSelWs) {
       deliverChatExport(fmt, stem, fallback(), action);
       return;
     }
-    void api.exportSession(activeInstance, selWs || "default", sessionId, fmt).then((relayText) => {
+    void api.exportSession(activeInstance, effectiveSelWs, sessionId, fmt).then((relayText) => {
       deliverChatExport(fmt, stem, relayText ?? fallback(), action);
     });
   }, [activeInstance, deliverChatExport, messages, openChat?.session, pushToast, selPersona, selWs, tree]);
@@ -2482,11 +2518,11 @@ export function App() {
                     onStop={handleStop}
                     isLoading={isLoadingTurn}
                     remoteActive={remoteActive}
-                    title={`${selWs || "default"} · ${selPersona || "default"}`}
-                    workspace={selWs || "default"}
+                    title={`${effectiveSelWs} · ${selPersona || "default"}`}
+                    workspace={effectiveSelWs}
                     persona={selPersona || "default"}
                     streamStatus={
-                      openChat ? streamStatus[busyKey(selWs || "default", openChat.session || "")] || null : null
+                      openChat ? streamStatus[busyKey(effectiveSelWs, openChat.session || "")] || null : null
                     }
                     thinkingMark={thinkingMark}
                     sessionLabel={openChat?.session || "new"}
@@ -2579,7 +2615,7 @@ export function App() {
                   <Suspense fallback={null}>
                     <WorkbenchRail
                       instance={activeInstance}
-                      workspace={selWs || "default"}
+                      workspace={effectiveSelWs}
                       session={openChat?.session || ""}
                       sessionTitle={headerChatTitle}
                       notify={pushToast}

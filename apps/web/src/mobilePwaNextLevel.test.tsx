@@ -17,6 +17,7 @@ import { backDismissDepth, resetBackDismissForTests, useBackDismiss } from "./ho
 import { usePullToRefresh } from "./hooks/usePullToRefresh.ts";
 import { OfflineBanner } from "./components/OfflineBanner.tsx";
 import { PullToRefreshIndicator } from "./components/PullToRefreshIndicator.tsx";
+import { Select } from "./components/ui/Select.tsx";
 
 async function renderInDom(el: React.ReactElement) {
   document.body.innerHTML = "";
@@ -216,13 +217,29 @@ describe("service worker static-shell cache boundary", () => {
 
   it("allows only same-origin GET navigation and static shell assets", () => {
     assert.equal(isShellCacheableRequest({ url: `${origin}/assets/app.js`, method: "GET" }, origin), true);
-    assert.equal(isShellCacheableRequest({ url: `${origin}/?share_text=x`, method: "GET", mode: "navigate" }, origin), true);
+    assert.equal(isShellCacheableRequest({ url: `${origin}/?share_text=x`, method: "GET", mode: "navigate" }, origin), false);
     assert.equal(isShellCacheableRequest({ url: `${origin}/icons/icon-192.png`, method: "GET" }, origin), true);
     assert.equal(isShellCacheableRequest({ url: `${origin}/v1/workspaces`, method: "GET" }, origin), false);
     assert.equal(isShellCacheableRequest({ url: `${origin}/health`, method: "GET" }, origin), false);
     assert.equal(isShellCacheableRequest({ url: `${origin}/assets/app.js`, method: "POST" }, origin), false);
     assert.equal(isShellCacheableRequest({ url: `${origin}/api-ish-dynamic`, method: "GET" }, origin), false);
     assert.equal(isShellCacheableRequest({ url: "https://evil.example/assets/app.js", method: "GET" }, origin), false);
+  });
+
+  it("never writes token, share, protocol, or query-bearing root URLs into static cache", () => {
+    for (const path of [
+      "/?token=SECRET",
+      "/index.html?token=SECRET",
+      "/?share_text=foo",
+      "/?share_title=foo",
+      "/?protocol=web+klanker%3A%2F%2Fx",
+      "/?unrelated=1",
+    ]) {
+      assert.equal(isShellCacheableRequest({ url: `${origin}${path}`, method: "GET" }, origin), false, `${path} must bypass static cache`);
+      assert.equal(isShellCacheableRequest({ url: `${origin}${path}`, method: "GET", mode: "navigate" }, origin), false, `${path} navigate must bypass static cache`);
+    }
+    assert.equal(isShellCacheableRequest({ url: `${origin}/icons/icon-192.png?token=SECRET`, method: "GET" }, origin), false);
+    assert.equal(isShellCacheableRequest({ url: `${origin}/icons/icon-192.png?v=4`, method: "GET" }, origin), true);
   });
 
   it("keeps the mirror rules explicit in the unbundled worker", () => {
@@ -236,7 +253,10 @@ describe("service worker static-shell cache boundary", () => {
       'pathname === "/health"',
       'request.method === "GET"',
       "staticShellPath(url.pathname)",
+      "sensitiveQuery(url)",
       "url.origin === self.location.origin",
+      "klanker-shell-v15",
+      "refresh.catch(() => undefined)",
     ]) {
       assert.ok(sw.includes(needle), `service worker boundary missing ${needle}`);
     }
@@ -385,16 +405,16 @@ function PullHarness({ onRefresh }: { onRefresh: () => void | Promise<void> }) {
   );
 }
 
-function touch(type: "touchstart" | "touchmove" | "touchend", y: number): Event {
+function touch(type: "touchstart" | "touchmove" | "touchend", y: number, x = 0): Event {
   const event = new window.Event(type, { bubbles: true, cancelable: true });
-  Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ clientY: y }] });
-  Object.defineProperty(event, "changedTouches", { value: [{ clientY: y }] });
+  Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ clientX: x, clientY: y }] });
+  Object.defineProperty(event, "changedTouches", { value: [{ clientX: x, clientY: y }] });
   return event;
 }
 
-async function dispatchTouch(el: Element, type: "touchstart" | "touchmove" | "touchend", y: number): Promise<void> {
+async function dispatchTouch(el: Element, type: "touchstart" | "touchmove" | "touchend", y: number, x = 0): Promise<void> {
   await act(async () => {
-    el.dispatchEvent(touch(type, y));
+    el.dispatchEvent(touch(type, y, x));
   });
 }
 
@@ -435,6 +455,28 @@ describe("usePullToRefresh", () => {
       assert.equal(calls, 1);
       assert.equal(indicator?.dataset.armed, "false");
       assert.equal(indicator?.dataset.refreshing, "false");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("aborts horizontal drawer swipes and never uses a passive-listener preventDefault", async () => {
+    let calls = 0;
+    const r = await renderInDom(<PullHarness onRefresh={() => { calls += 1; }} />);
+    try {
+      const lane = r.host.querySelector<HTMLElement>('[data-testid="pull-lane"]');
+      assert.ok(lane);
+      await dispatchTouch(lane, "touchstart", 100, 20);
+      await dispatchTouch(lane, "touchmove", 150, 110);
+      await dispatchTouch(lane, "touchmove", 320, 115);
+      await dispatchTouch(lane, "touchend", 320, 115);
+      await flush(0);
+      assert.equal(calls, 0);
+      const indicator = r.host.querySelector<HTMLElement>('[data-testid="pull-refresh-indicator"]');
+      assert.equal(indicator?.dataset.armed, "false");
+      assert.equal(lane.style.touchAction, "pan-y");
+      const hookSource = src("src/hooks/usePullToRefresh.ts");
+      assert.equal(hookSource.includes("preventDefault()"), false, "passive React touchmove must never preventDefault");
     } finally {
       r.unmount();
     }
@@ -483,5 +525,27 @@ describe("mobile PWA wiring contract", () => {
     assert.ok(src("src/App.tsx").includes("useBackDismiss(navOpen"), "mobile drawer Back wiring missing");
     assert.ok(src("src/components/ui/BottomSheet.tsx").includes("useBackDismiss(open"), "BottomSheet Back wiring missing");
     assert.ok(src("src/components/ui/Dialog.tsx").includes("useBackDismiss(open"), "Dialog Back wiring missing");
+  });
+
+  it("Select keeps w-full for min-w/max-w/responsive width classes and drops it only for bare w-*", async () => {
+    const opts = [{ value: "a", label: "Alpha" }];
+    for (const cls of ["min-w-40", "max-w-xs", "sm:w-48"]) {
+      const r = await renderInDom(<Select value="a" onChange={() => {}} options={opts} className={cls} testId="sel" />);
+      try {
+        const trigger = r.host.querySelector<HTMLElement>('[data-testid="sel"]');
+        assert.ok(trigger, `missing trigger for ${cls}`);
+        assert.ok(trigger.className.split(/\s+/).includes("w-full"), `expected w-full when className="${cls}", got "${trigger.className}"`);
+      } finally {
+        r.unmount();
+      }
+    }
+    const rFixed = await renderInDom(<Select value="a" onChange={() => {}} options={opts} className="w-28 shrink-0" testId="sel" />);
+    try {
+      const trigger = rFixed.host.querySelector<HTMLElement>('[data-testid="sel"]');
+      assert.ok(trigger);
+      assert.equal(trigger.className.split(/\s+/).includes("w-full"), false, "bare w-28 should suppress default w-full");
+    } finally {
+      rFixed.unmount();
+    }
   });
 });

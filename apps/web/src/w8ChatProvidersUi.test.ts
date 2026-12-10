@@ -76,9 +76,9 @@ describe("W8 chat streaming, thinking and failure surface", () => {
   it("turn failures are loud error annotations, never masked as (no reply)", () => {
     const app = readFileSync("src/App.tsx", "utf8");
     assert.ok(app.includes("turnFailure = ev.error || lastStatus || `exit code ${ev.returncode}`"));
-    assert.ok(app.includes("content: `Turn failed: ${turnFailure}`"));
+    assert.ok(app.includes("const failureText = `Turn failed: ${turnFailure}`"));
     assert.ok(app.includes("error: true"));
-    assert.ok(app.indexOf("content: `Turn failed: ${turnFailure}`") < app.indexOf('content: "(no reply)"'), "failure branch must run before the no-reply fallback");
+    assert.ok(app.indexOf("const failureText = `Turn failed: ${turnFailure}`") < app.indexOf('content: "(no reply)"'), "failure branch must run before the no-reply fallback");
     const bubble = readFileSync("src/components/ChatConsole.tsx", "utf8");
     assert.ok(bubble.includes('data-testid="turn-error-message"'));
     assert.ok(bubble.includes("text-danger"));

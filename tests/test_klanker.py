@@ -109,6 +109,45 @@ class TestKlanker(unittest.TestCase):
                 self.assertEqual(_maybe_generate_web_token(False), "")
                 self.assertNotIn("RELAY_WEB_TOKEN", os.environ)
 
+    def test_blank_or_quoted_empty_web_token_is_replaced_by_autogen(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from klanker.__main__ import _maybe_generate_web_token
+
+        for bogus in ("   ", '""'):
+            with tempfile.TemporaryDirectory() as td:
+                fake_home = Path(td) / "home"
+                fake_home.mkdir()
+                env = {k: v for k, v in os.environ.items()
+                       if k not in ("RELAY_WEB_TOKEN", "RELAY_SECRET", "RELAY_NO_AUTH", "RELAY_HOST", "RELAY_PORT")}
+                env["AGENTS_HOST_DIR"] = str(Path(td) / "host")
+                env["RELAY_WEB_TOKEN"] = bogus
+                with patch.dict(os.environ, env, clear=True), \
+                     patch("pathlib.Path.home", return_value=fake_home):
+                    url = _maybe_generate_web_token(False)
+                    self.assertTrue(url.startswith("http://127.0.0.1:8787/?token="))
+                    token = os.environ.get("RELAY_WEB_TOKEN", "")
+                    self.assertTrue(token)
+                    self.assertNotEqual(token, bogus)
+                    self.assertNotIn("RELAY_NO_AUTH", os.environ)
+
+    def test_relay_no_auth_accepts_on(self):
+        import os
+        from unittest.mock import patch
+
+        from klanker.__main__ import _maybe_generate_web_token
+
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("RELAY_WEB_TOKEN", "RELAY_NO_AUTH")}
+        env["RELAY_NO_AUTH"] = "on"
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(_maybe_generate_web_token(False), "")
+            self.assertEqual(os.environ.get("RELAY_NO_AUTH"), "1")
+            self.assertNotIn("RELAY_WEB_TOKEN", os.environ)
+
     def test_no_auth_sets_relay_no_auth_env(self):
         import os
         from unittest.mock import patch

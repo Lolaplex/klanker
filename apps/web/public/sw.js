@@ -1,7 +1,7 @@
 // Klanker PWA shell. Precaches the app shell only; /v1/* and /health are
 // auth/live data and must never touch the cache. There is no local runtime,
 // so offline means "the shell opens, data calls fail" — not a working app.
-const CACHE = "klanker-shell-v14";
+const CACHE = "klanker-shell-v15";
 const SHELL = [
   "/",
   "/index.html",
@@ -28,10 +28,20 @@ const staticShellPath = (pathname) =>
   || pathname === "/favicon.ico"
   || pathname.startsWith("/assets/")
   || pathname.startsWith("/icons/");
+// Query-bearing root/index URLs are navigation intents, never cache keys:
+// auth tokens and share/protocol launch parameters must not persist in
+// Cache Storage. Versioned static asset query strings (?v=4) stay cacheable.
+const sensitiveQuery = (url) => {
+  for (const key of url.searchParams.keys()) {
+    if (key === "token" || key === "protocol" || key.startsWith("share_")) return true;
+  }
+  return (url.pathname === "/" || url.pathname === "/index.html") && url.search !== "";
+};
 const cacheableRequest = (request, url) =>
   request.method === "GET"
   && url.origin === self.location.origin
   && !neverCachePath(url.pathname)
+  && !sensitiveQuery(url)
   && (request.mode === "navigate" || staticShellPath(url.pathname));
 
 self.addEventListener("install", (event) => {
@@ -99,6 +109,7 @@ self.addEventListener("fetch", (event) => {
         }
         return res;
       });
+      if (hit) refresh.catch(() => undefined);
       return hit || refresh;
     })
   );

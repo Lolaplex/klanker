@@ -133,6 +133,21 @@ def _pref_timestamp(value: Any) -> float:
     return ts if math.isfinite(ts) and ts >= 0 else 0.0
 
 
+NOTIF_PREF_MAX_FUTURE_SKEW_SEC = 300.0
+
+
+def _pref_timestamp_within_skew(value: Any, *, now: float | None = None) -> bool:
+    """True for portable pref timestamps that can win cross-host LWW.
+
+    Millisecond epochs and malicious far-future values must never become an
+    unreachable semantic high-water mark. A small positive skew is tolerated
+    for unsynchronized host clocks; anything beyond it is ignored as input.
+    """
+    ts = _pref_timestamp(value)
+    current = time.time() if now is None else float(now)
+    return ts <= current + NOTIF_PREF_MAX_FUTURE_SKEW_SEC
+
+
 def _canonical_json(value: Any) -> str:
     return json.dumps(
         value,
@@ -180,6 +195,8 @@ def _sanitize_portable_prefs(portable_prefs: dict[str, Any]) -> dict[str, Any] |
     except Exception:  # noqa: BLE001 - malformed input never enters store.db
         return None
     if not isinstance(clean, dict) or set(clean) != _PORTABLE_PREF_KEYS:
+        return None
+    if not _pref_timestamp_within_skew(clean.get("updated_at")):
         return None
     return clean
 
@@ -229,6 +246,9 @@ def project_notif_prefs(ws, portable_prefs: dict[str, Any], *, origin_host: str 
                 )
             }
             current_ts = _pref_timestamp(current.get("notif_pref:updated_at"))
+            if current_ts and not _pref_timestamp_within_skew(current_ts):
+                current = {}
+                current_ts = 0.0
             if current.get("notif_pref:key") == NOTIF_PREF_KEY and current_ts > updated_at:
                 return True
             if current.get("notif_pref:key") == NOTIF_PREF_KEY and current_ts == updated_at:
@@ -383,11 +403,38 @@ def apply_replicated_notif_prefs(ws, *, host=None) -> bool:
     local_portable = _sanitize_portable_prefs(merged)
     if changed:
         if local_portable is not None:
-            project_notif_prefs(
-                ws,
-                local_portable,
-                origin_host=replica_origin or local_node_id(),
-            )
+            origin = replica_origin or local_node_id()
+            project_notif_prefs(ws, local_portable, origin_host=origin)
+            fanout_host = host
+            if fanout_host is None:
+                try:
+                    from agents_workspace import Host
+
+                    fanout_host = Host.from_env()
+                except Exception:  # noqa: BLE001 - host unknown means no fan-out
+                    fanout_host = None
+            if fanout_host is not None:
+                try:
+                    source_key = os.path.normcase(str(Path(path).resolve()))
+                except Exception:  # noqa: BLE001
+                    source_key = os.path.normcase(str(path))
+                try:
+                    workspaces = fanout_host.list_workspaces()
+                except Exception:  # noqa: BLE001 - fan-out is best-effort
+                    workspaces = []
+                for other in workspaces:
+                    if not _workspace_syncable(other):
+                        continue
+                    other_path = _store_db_path(other, host=fanout_host)
+                    if other_path is None:
+                        continue
+                    try:
+                        other_key = os.path.normcase(str(Path(other_path).resolve()))
+                    except Exception:  # noqa: BLE001
+                        other_key = os.path.normcase(str(other_path))
+                    if other_key == source_key:
+                        continue
+                    project_notif_prefs(other, local_portable, origin_host=origin)
         return True
     if (
         local_portable is not None

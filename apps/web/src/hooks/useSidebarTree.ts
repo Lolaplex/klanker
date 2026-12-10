@@ -179,7 +179,7 @@ export function useSidebarTree(args: {
     const prime = peekSWR<WorkspaceRow[]>(workspacesKey);
     if (prime) {
       setWorkspaces(prime);
-      setSelWs((cur) => cur || prime[0]?.id || "");
+      setSelWs((cur) => (cur && prime.some((r) => r.id === cur) ? cur : prime[0]?.id || ""));
     } else {
       setWorkspaces([]);
     }
@@ -191,7 +191,7 @@ export function useSidebarTree(args: {
         const applyRows = (rows: WorkspaceRow[]) => {
           if (stop) return;
           setWorkspaces(rows);
-          setSelWs((cur) => cur || rows[0]?.id || "");
+          setSelWs((cur) => (cur && rows.some((r) => r.id === cur) ? cur : rows[0]?.id || ""));
         };
         subscribeCache<WorkspaceRow[]>(workspacesKey, applyRows);
         const cached = peekSWR<WorkspaceRow[]>(workspacesKey);
@@ -457,12 +457,12 @@ export function useSidebarTree(args: {
     const workspacesKey = swrKey(inst.id, "_root", "workspaces");
     subscribeCache<WorkspaceRow[]>(workspacesKey, (rows) => {
       setWorkspaces(rows);
-      setSelWs((cur) => cur || rows[0]?.id || "");
+      setSelWs((cur) => (cur && rows.some((r) => r.id === cur) ? cur : rows[0]?.id || ""));
     });
     void fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "local" })
       .then((rows) => {
         setWorkspaces(rows);
-        setSelWs((cur) => cur || rows[0]?.id || "");
+        setSelWs((cur) => (cur && rows.some((r) => r.id === cur) ? cur : rows[0]?.id || ""));
         // No eager expandWs for every row (klanker#169 U15): 3 requests
         // per workspace fired even for collapsed rows. Details lazy-load
         // via KlankerList expand/selection; the selected row is expanded

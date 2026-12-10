@@ -52,6 +52,9 @@ pub(crate) fn startup_trace_mark(mark: &str, bit: u8) {
 }
 
 fn startup_trace_url(mut url: tauri::Url) -> tauri::Url {
+    if !matches!(url.scheme(), "http" | "https" | "tauri") {
+        return url;
+    }
     let already_enabled = url.query_pairs().any(|(key, value)| {
         key == "startup_trace" && matches!(value.as_ref(), "1" | "true" | "yes" | "on")
     });
@@ -356,6 +359,12 @@ mod startup_trace_tests {
     #[test]
     fn startup_trace_query_is_not_duplicated() {
         let url = tauri::Url::parse("http://localhost:1420/?startup_trace=1").unwrap();
+        assert_eq!(startup_trace_url(url.clone()), url);
+    }
+
+    #[test]
+    fn startup_trace_query_never_rewrites_non_web_schemes() {
+        let url = tauri::Url::parse("about:blank").unwrap();
         assert_eq!(startup_trace_url(url.clone()), url);
     }
 }

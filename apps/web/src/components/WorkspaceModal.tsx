@@ -212,6 +212,7 @@ export const WorkspaceModal: React.FC<Props> = ({
    *  member devices besides the hub and this device itself. */
   const hubRowPresent = deviceRows.some(isHubRow);
   const peerRows = deviceRows.filter((d) => !isHubRow(d) && !d.self);
+  const pendingCollisions = wsHosts?.pending_collisions ?? [];
 
   const toggleHost = (deviceId: string) => {
     setCheckedHosts((prev) => {
@@ -232,12 +233,12 @@ export const WorkspaceModal: React.FC<Props> = ({
     syncPolicy === "shared" ||
     String(workspace.sync_policy || "").trim().toLowerCase() === "shared";
 
-  const adoptRemoteWorkspace = async () => {
+  const adoptRemoteWorkspace = async (hub = "") => {
     if (adoptBusy) return;
     setAdoptBusy(true);
     setAdoptError(null);
     try {
-      await api.adoptWorkspace(workspace.id);
+      await api.adoptWorkspace(workspace.id, hub);
       const rows = await api.listWorkspaces(instance).catch(() => [] as WorkspaceRow[]);
       onSaved(rows.find((row) => row.id === workspace.id) || workspace);
       await hostsSwr.refresh().catch(() => undefined);
@@ -428,24 +429,39 @@ export const WorkspaceModal: React.FC<Props> = ({
               {wsHosts?.hub_offline && (
                 <p className="text-[10px] text-amber-500">hub offline — member devices are unreachable right now.</p>
               )}
+              {pendingCollisions.length > 0 && (
+                <div className="flex flex-col gap-2 rounded-md border border-danger/50 px-2.5 py-2" data-testid="ws-pending-collisions">
+                  <p className="text-[10px] text-danger">
+                    A remote workspace with this ID is waiting on your hub. Adopt it explicitly to replace this local shell with the shared workspace.
+                  </p>
+                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                    {pendingCollisions.map((collision) => (
+                      <button
+                        key={collision.hub}
+                        type="button"
+                        onClick={() => void adoptRemoteWorkspace(collision.hub)}
+                        disabled={adoptBusy}
+                        className="inline-flex min-h-[40px] items-center justify-center rounded-md border border-danger/50 px-3 text-[10px] text-danger hover:bg-hover disabled:opacity-50 sm:h-8 sm:min-h-0"
+                      >
+                        {adoptBusy ? "adopting…" : "Adopt remote workspace"}
+                      </button>
+                    ))}
+                    {adoptError && (
+                      <p className="text-[10px] text-danger" data-testid="ws-adopt-error">{adoptError}</p>
+                    )}
+                  </div>
+                </div>
+              )}
               {wsHosts?.sync_rejected && (
                 <div className="flex flex-col gap-2 rounded-md border border-danger/50 px-2.5 py-2" data-testid="ws-sync-rejected">
                   <p className="text-[10px] text-danger">
                     {wsHosts.sync_error || "Hub rejected sync for this workspace — its ID may collide with a local workspace on the hub."}
                   </p>
-                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void adoptRemoteWorkspace()}
-                      disabled={adoptBusy}
-                      className="inline-flex min-h-[40px] items-center justify-center rounded-md border border-danger/50 px-3 text-[10px] text-danger hover:bg-hover disabled:opacity-50 sm:h-8 sm:min-h-0"
-                    >
-                      {adoptBusy ? "adopting…" : "Adopt remote workspace"}
-                    </button>
-                    {adoptError && (
-                      <p className="text-[10px] text-danger" data-testid="ws-adopt-error">{adoptError}</p>
-                    )}
-                  </div>
+                  {pendingCollisions.length === 0 && (
+                    <p className="text-[10px] text-ink-dim">
+                      No adoptable remote workspace announcement is stored on this device.
+                    </p>
+                  )}
                 </div>
               )}
               {!wsHosts?.hub_offline && !wsHosts?.sync_rejected && wsHosts?.peers_degraded && (

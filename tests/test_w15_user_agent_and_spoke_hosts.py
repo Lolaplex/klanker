@@ -267,11 +267,15 @@ def test_ua_config_sense_probe_url(captured):
 
 
 class _Rt:
-    def __init__(self, connected):
+    def __init__(self, connected, collisions=None):
         self._connected = connected
+        self._collisions = collisions or []
 
     def client_connected(self, _hid):
         return self._connected
+
+    def pending_collisions(self, ws_id=""):
+        return [row for row in self._collisions if not ws_id or row.get("ws") == ws_id]
 
 
 def _spoke_setup(host, monkeypatch, *, connected):
@@ -393,3 +397,44 @@ def test_spoke_hosts_flags_sync_rejected_on_workspace_hosts_403(host, monkeypatc
     assert "collide" in str(out.get("sync_error") or "").lower()
     roles = [r.get("role") for r in out["hosts"]]
     assert "hub" not in roles
+
+
+def test_spoke_hosts_exposes_pending_collision_on_local_workspace(host, monkeypatch):
+    collision = {
+        "hub": "hub1",
+        "ws": "default",
+        "stored_at": 123,
+        "frame": {
+            "ws": "default",
+            "label": "shared-mainpc",
+            "owner": "dev-remote",
+            "sync_hosts": ["dev-remote", "dev-me"],
+            "seq": 44,
+        },
+    }
+    _write_hubs(host, {"hub1": {"hub_url": "http://hub.example",
+                                "device_id": "dev-me",
+                                "label": "hubbox"}})
+    monkeypatch.setattr(mgmt, "_runtime", lambda: _Rt(True, [collision]))
+    import agents_relay.channel_client as cc
+    monkeypatch.setattr(cc, "hub_token", lambda _hid: "tok")
+    host.create("default", label="local-mainpc")
+
+    def fake_http(url, **_kw):
+        if url.endswith("/v1/hub/peers"):
+            return 200, {"peers": []}
+        return 500, {}
+
+    monkeypatch.setattr(mgmt, "_http_json", fake_http)
+    out = mgmt.spoke_hosts("default")
+    assert out is not None
+    assert out["sync_policy"] == "local"
+    assert out["pending_collisions"] == [{
+        "hub": "hub1",
+        "ws": "default",
+        "label": "shared-mainpc",
+        "owner": "dev-remote",
+        "sync_hosts": ["dev-remote", "dev-me"],
+        "seq": 44,
+        "stored_at": 123,
+    }]
