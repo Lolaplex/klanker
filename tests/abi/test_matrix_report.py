@@ -27,7 +27,20 @@ def test_declared_verb_matrix_is_total_and_doc_is_fresh():
         "docs/abi-conformance-matrix.md is missing — generate it with "
         "`py -3.11 -m tests.abi.matrix_report`"
     )
-    assert doc.read_text(encoding="utf-8") == rendered, (
-        "docs/abi-conformance-matrix.md is stale — regenerate it with "
-        "`py -3.11 -m tests.abi.matrix_report`"
-    )
+    committed = doc.read_text(encoding="utf-8")
+    if committed != rendered:
+        import difflib
+
+        drift = "\n".join(
+            difflib.unified_diff(
+                committed.splitlines(),
+                rendered.splitlines(),
+                fromfile="committed",
+                tofile="rendered",
+                lineterm="",
+            )
+        )
+        raise AssertionError(
+            "docs/abi-conformance-matrix.md is stale — regenerate it with "
+            "`py -3.11 -m tests.abi.matrix_report`\n" + drift
+        )
