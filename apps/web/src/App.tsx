@@ -1943,10 +1943,11 @@ export function App() {
 
   const activeFace = useSyncExternalStore(
     subscribeLooks,
-    () => currentFace(selWs || "default", selPersona || "default"),
-    () => currentFace(selWs || "default", selPersona || "default"),
+    () => currentFace(effectiveSelWs || "default", selPersona || "default"),
+    () => currentFace(effectiveSelWs || "default", selPersona || "default"),
   );
 
+  const selectedWsRow = tree.workspaces.find((w) => w.id === selWs);
   const selectedPersonaRow = tree.personasOf(selWs)?.find((p) => p.id === selPersona);
   const personaLabel = personaVisibleLabel(selectedPersonaRow, selPersona);
   const firstPersonaRow = firstPersona(tree.personasOf(selWs));
@@ -1961,7 +1962,15 @@ export function App() {
     needsFirstPersonaName(tree.personasOf(selWs)) &&
     !(isFirstPersonaSkipped(selWs, browserSessionStore()) || personaSkipNonce < 0)
   );
-  const faviconFace = activeFace ?? (selectedPersonaRow?.appearance ? { appearance: selectedPersonaRow.appearance, avatar: selectedPersonaRow.avatar ?? null } : null);
+  // Every selected Klanker has a deterministic face (saved look or quiet
+  // default), matching Header & KlankerList so the tray icon switches smoothly
+  // instead of bouncing back to the default app logo on legacy Klankers.
+  const faviconFace = selPersona
+    ? (activeFace ?? {
+        appearance: selectedPersonaRow?.appearance ?? { seed: 1, hue: 0, eye: 1 },
+        avatar: selectedPersonaRow?.avatar ?? null,
+      })
+    : null;
   const rolledFace = useRef(new Set<string>());
   useEffect(() => {
     if (!activeInstance) return;
@@ -1986,7 +1995,7 @@ export function App() {
   const activityLink = linkFromStatus(herdStatus);
   const openBusy = openChat ? busyForChat(turnBusy, openChat.id) : null;
   const openSession = openBusy?.session || openChat?.session || "";
-  const faviconKey = activityKey(selWs || "default", selPersona || "default", openSession || "");
+  const faviconKey = activityKey(effectiveSelWs || "default", selPersona || "default", openSession || "");
   const faviconSubscribe = useCallback((listener: () => void) => sharedMachine(faviconKey).subscribe(listener), [faviconKey]);
   const faviconSnapshot = useSyncExternalStore(
     faviconSubscribe,
@@ -2593,15 +2602,41 @@ export function App() {
                     emptyState={
                       <OnboardingEmpty
                         loading={tree.workspacesLoading}
-                        workspace={tree.workspaces.find((w) => w.id === selWs)?.label || selWs}
+                        workspace={selectedWsRow?.label || selWs}
                         persona={personaLabel || selPersona}
+                        personaRole={selectedPersonaRow?.role || ""}
+                        avatar={
+                          selWs && selPersona ? (
+                            <PersonaActivityAvatar
+                              workspace={selWs}
+                              personaId={selPersona}
+                              personaName={personaLabel || selPersona}
+                              session={openSession}
+                              size={56}
+                              slot="header"
+                              fallbackLook={selectedPersonaRow?.appearance}
+                              fallbackAvatar={selectedPersonaRow?.avatar ?? null}
+                            />
+                          ) : undefined
+                        }
                         hasWorkspace={Boolean(selWs)}
                         hasPersona={Boolean(selPersona)}
+                        hasRepo={Boolean(
+                          selectedWsRow?.workdir ||
+                          (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
+                          (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
+                        )}
+                        pendingApprovals={approvals.pendingCount}
+                        openHandoffs={selectedPersonaRow?.unread ?? 0}
                         onPrompt={(text) => {
                           setOpenChatInput(text);
                           window.dispatchEvent(new Event("klanker:focus-composer"));
                         }}
                         onNewWorkspace={() => tree.workspaces.length === 0 && setNewWsOpen(true)}
+                        onOpenInbox={() => {
+                          if (!selWs) return;
+                          setWsModal({ id: selWs, tab: "inbox" });
+                        }}
                       />
                     }
                     approvalQueue={{ index: 1, total: approvals.pendingCount }}
