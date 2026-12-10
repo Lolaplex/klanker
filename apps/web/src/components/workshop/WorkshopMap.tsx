@@ -38,6 +38,11 @@ interface DragState {
 const PLATE_W = 168;
 const PLATE_H = 88;
 const MAT_PAD = 16;
+// Drop positions snap to the floor grid (.workshop-floor) so plates read
+// as placed objects — the texture and the snap share one unit.
+const GRID = 28;
+const snapGrid = (v: number, min: number, max: number): number =>
+  Math.max(min, Math.min(Math.round(v / GRID) * GRID, Math.floor(max / GRID) * GRID));
 
 /** SELF is the region key for "this machine" — default_host "" / unset. */
 const SELF_REGION = "__self__";
@@ -211,8 +216,8 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
       const tRect = regionRect(targetRegion);
       if (tRect) {
         const el0 = regionRefs.current[targetRegion];
-        ds.x = Math.max(MAT_PAD, Math.min(ev.clientX - tRect.left + (el0?.scrollLeft ?? 0) - grabDX, tRect.width - PLATE_W - MAT_PAD));
-        ds.y = Math.max(MAT_PAD, Math.min(ev.clientY - tRect.top + (el0?.scrollTop ?? 0) - grabDY, Math.max(tRect.height, 240) - PLATE_H - MAT_PAD));
+        ds.x = snapGrid(ev.clientX - tRect.left + (el0?.scrollLeft ?? 0) - grabDX, MAT_PAD, tRect.width - PLATE_W - MAT_PAD);
+        ds.y = snapGrid(ev.clientY - tRect.top + (el0?.scrollTop ?? 0) - grabDY, MAT_PAD, Math.max(tRect.height, 240) - PLATE_H - MAT_PAD);
       }
       setDropRegion(host);
       setDrag({ ...ds });
