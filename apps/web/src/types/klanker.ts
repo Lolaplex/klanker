@@ -120,6 +120,37 @@ export interface DesktopBootstrap {
   status: ProcessStatus;
 }
 
+/** User-plane identity summary exposed by `/v1/klanker/user` — metadata only,
+ *  never secret material or raw store contents. */
+export interface UserPlaneProfile {
+  id: string;
+  did?: string;
+  display_name?: string;
+  sync_policy?: "local" | "synced" | string;
+  sync_hosts?: string[];
+  policy_error?: boolean;
+}
+
+export interface UserMemoryFile {
+  path: string;
+  bytes: number;
+}
+
+/** Bounded collaboration profile card stored on a workspace member row. */
+export interface MemberProfileCard {
+  display_name?: string;
+  language?: string;
+  tone?: "normal" | "concise" | "terse" | string;
+  style_note?: string;
+}
+
+export interface WorkspaceMemberProfile {
+  id: string;
+  role?: string;
+  did?: string;
+  profile?: MemberProfileCard;
+}
+
 /** Observed chat actor attribution. `id` is the provider-stable subject; the
  *  other fields are presentation claims and must never be conflated with it. */
 export interface ChatActor {

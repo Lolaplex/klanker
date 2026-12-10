@@ -54,40 +54,97 @@ def _memory_text_has_content(path: Path) -> bool:
 
 
 def _user_memory_paths(workspace_dir: Path | None) -> tuple[list[Path], Path]:
-    """Return USER.md candidates plus the workspace memory root."""
+    """Return private USER/profile candidates plus the memory scan root.
+
+    Real workspaces resolve through the user plane first.  Shared or
+    multi-member workspaces return no private-memory candidates at all —
+    legacy workspace/host mirrors are precisely the privacy bypass being
+    closed.  Bare path-only fixtures that cannot be resolved to a workspace
+    keep the legacy solo-host ordering for backwards compatibility.
+    """
     if workspace_dir is None:
         return [], Path()
-    ws = Path(workspace_dir)
-    if ws.name == "work":
-        ws = ws.parent
-    memory = ws / "memory"
-    host_memory = ws.parent.parent / "memory" if ws.parent.name == "workspaces" else ws.parent / "memory"
+    ws_path = Path(workspace_dir)
+    if ws_path.name == "work":
+        ws_path = ws_path.parent
+    memory = ws_path / "memory"
+    try:
+        from .userplane import user_memory_candidates, user_plane_memory, workspace_from_dir
+
+        ws_obj = workspace_from_dir(ws_path)
+    except Exception:  # noqa: BLE001 - fall back to path-only legacy behavior
+        ws_obj = None
+    if ws_obj is not None:
+        candidates = [Path(p) for p in user_memory_candidates(ws_obj)]
+        plane = user_plane_memory(ws_obj)
+        return candidates, Path(plane) if plane is not None else memory
+    host_memory = ws_path.parent.parent / "memory" if ws_path.parent.name == "workspaces" else ws_path.parent / "memory"
     return [
         memory / "USER.md",
+        memory / "profile.md",
         memory / "user" / "USER.md",
         host_memory / "USER.md",
     ], memory
+
+
+def _user_memory_scan_roots(workspace_dir: Path | None) -> list[Path]:
+    """Memory roots that count as user-memory evidence for this workspace.
+
+    Solo workspaces scan the user plane and the legacy workspace memory
+    fallback; shared workspaces scan only their workspace-local memory.  The
+    primary root returned by ``_user_memory_paths`` stays first for cache
+    compatibility.
+    """
+    if workspace_dir is None:
+        return []
+    _candidates, primary = _user_memory_paths(workspace_dir)
+    roots = [primary] if primary else []
+    try:
+        ws_path = Path(workspace_dir)
+        if ws_path.name == "work":
+            ws_path = ws_path.parent
+        from .userplane import is_shared_workspace, user_plane_memory, workspace_from_dir
+
+        ws_obj = workspace_from_dir(ws_path)
+        if ws_obj is not None and not is_shared_workspace(ws_obj):
+            plane = user_plane_memory(ws_obj)
+            legacy = Path(getattr(ws_obj, "memory", ws_path / "memory"))
+            roots = [p for p in (plane, legacy) if p is not None]
+    except Exception:  # noqa: BLE001 - primary path-only answer remains useful
+        pass
+    out: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        key = str(Path(root))
+        if key not in seen:
+            seen.add(key)
+            out.append(Path(root))
+    return out
 
 
 def _probe_user_memory_empty(workspace_dir: Path | None) -> bool | None:
     """Fast local memory-state probe; None means the filesystem answer is uncertain."""
     if workspace_dir is None:
         return None
-    candidates, memory = _user_memory_paths(workspace_dir)
+    candidates, _memory = _user_memory_paths(workspace_dir)
+    roots = _user_memory_scan_roots(workspace_dir)
     try:
         if any(path.is_file() and path.stat().st_size > 0 and _memory_text_has_content(path) for path in candidates):
             return False
-        if not memory.exists():
+        if not any(root.exists() for root in roots):
             return True
         scanned = 0
-        for path in memory.rglob("*.md"):
-            if scanned >= 100:
-                break
-            scanned += 1
-            if path.name.lower() in _MEMORY_CONFIG_NAMES or path.name.startswith("_"):
+        for memory in roots:
+            if not memory.exists():
                 continue
-            if path.is_file() and path.stat().st_size > 0 and _memory_text_has_content(path):
-                return False
+            for path in memory.rglob("*.md"):
+                if scanned >= 100:
+                    break
+                scanned += 1
+                if path.name.lower() in _MEMORY_CONFIG_NAMES or path.name.startswith("_"):
+                    continue
+                if path.is_file() and path.stat().st_size > 0 and _memory_text_has_content(path):
+                    return False
         return True
     except OSError:
         return None
@@ -212,7 +269,8 @@ def _user_memory_cache_state(workspace_dir: Path | None) -> tuple[bool | None, l
     """
     if workspace_dir is None:
         return None, []
-    candidates, memory = _user_memory_paths(workspace_dir)
+    candidates, _memory = _user_memory_paths(workspace_dir)
+    roots = _user_memory_scan_roots(workspace_dir)
     fingerprint: list[dict[str, object]] = []
     try:
         has_content = False
@@ -232,30 +290,35 @@ def _user_memory_cache_state(workspace_dir: Path | None) -> tuple[bool | None, l
                 has_content = True
         if has_content:
             return False, fingerprint
-        if not memory.exists():
+        if not any(root.exists() for root in roots):
             return True, fingerprint
 
         empty = True
         scanned = 0
         stop = False
-        for root, _dirs, files in os.walk(memory):
-            for name in files:
-                if scanned >= 100 or stop:
-                    stop = True
-                    break
-                if not name.lower().endswith(".md"):
-                    continue
-                scanned += 1
-                if name.lower() in _MEMORY_CONFIG_NAMES or name.startswith("_"):
-                    continue
-                path = Path(root) / name
-                try:
-                    if path.stat().st_size > 0 and _memory_text_has_content(path):
-                        empty = False
+        for memory in roots:
+            if not memory.exists():
+                continue
+            for root, _dirs, files in os.walk(memory):
+                for name in files:
+                    if scanned >= 100 or stop:
                         stop = True
                         break
-                except OSError:
-                    continue
+                    if not name.lower().endswith(".md"):
+                        continue
+                    scanned += 1
+                    if name.lower() in _MEMORY_CONFIG_NAMES or name.startswith("_"):
+                        continue
+                    path = Path(root) / name
+                    try:
+                        if path.stat().st_size > 0 and _memory_text_has_content(path):
+                            empty = False
+                            stop = True
+                            break
+                    except OSError:
+                        continue
+                if stop:
+                    break
             if stop:
                 break
         return empty, fingerprint

@@ -158,15 +158,22 @@ def _session_freshness_sig(ws: Any) -> tuple[str, int, int, int, int]:
 
 
 def _extract_user_context(ws: Any, host: Any) -> str:
-    """Compact user profile/preferences summary from cached ``USER.md``."""
-    candidates = [
-        Path(ws.memory) / "USER.md",
-        Path(ws.memory) / "user" / "USER.md",
-        Path(host.dir) / "memory" / "USER.md",
-    ]
+    """Compact private user profile summary, user-plane-first and never shared.
+
+    Shared/multi-member workspaces return no owner memory at all.  Solo
+    workspaces prefer ``<host>/users/<uid>/memory`` and only then fall back
+    to legacy workspace/host mirror locations for unmigrated installs.
+    """
+    del host  # host memory is only a legacy fallback inside userplane
+    try:
+        from .userplane import user_memory_candidates
+
+        candidates = user_memory_candidates(ws)
+    except Exception:  # noqa: BLE001 - private-memory resolution fails closed
+        candidates = []
     raw = ""
     for candidate in candidates:
-        raw = _read_cached_text(candidate).strip()
+        raw = _read_cached_text(Path(candidate)).strip()
         if raw:
             break
     if not raw:
@@ -183,6 +190,23 @@ def _extract_user_context(ws: Any, host: Any) -> str:
     if len(summary) > _USER_MD_MAX_CHARS:
         summary = summary[:_USER_MD_MAX_CHARS].rstrip() + "…"
     return summary
+
+
+def _extract_speaker_context(ws: Any, user_id: str) -> str:
+    """Bounded active-speaker card for shared workspaces, or empty.
+
+    Mirrors ``runner.user_profile`` semantics: shared rooms never receive the
+    owner's private profile, only this typed collaboration card.  Import or
+    registry failures fail closed to no card.
+    """
+    try:
+        if not ws.is_shared():
+            return ""
+        from runner.user_profile import format_speaker_profile_block, load_speaker_profile
+
+        return format_speaker_profile_block(load_speaker_profile(ws, user_id))
+    except Exception:  # noqa: BLE001 - untrusted speaker metadata is optional
+        return ""
 
 
 def _extract_hard_rules(ws: Any, persona_id: str) -> str:
@@ -247,10 +271,12 @@ def _build_fast_system_prompt(
     host: Any,
     persona_id: str,
     use_escalate_sentinel: bool,
+    speaker_user: str = "",
 ) -> str:
     """Build a lean, static, KV-prefix-cacheable system prompt for fast turns."""
     persona_name, persona_append = _load_persona_prompt(ws, persona_id)
     user_ctx = _extract_user_context(ws, host)
+    speaker_ctx = _extract_speaker_context(ws, speaker_user)
     hard_rules = _extract_hard_rules(ws, persona_id)
 
     lines = [
@@ -275,6 +301,8 @@ def _build_fast_system_prompt(
         parts.append(persona_append)
     if user_ctx:
         parts.append(f"<user_profile>\n{user_ctx}\n</user_profile>")
+    if speaker_ctx:
+        parts.append(speaker_ctx)
     if hard_rules:
         parts.append(
             "Hard rules from local agent memory (follow these; they are not tool output):\n"
@@ -730,6 +758,7 @@ def try_fast_turn(
             host=host_obj,
             persona_id=persona_id,
             use_escalate_sentinel=use_sentinel,
+            speaker_user=str(getattr(params, "user", "") or ""),
         )
     except Exception:  # noqa: BLE001 - fall back to subprocess engine on any setup edge case
         log.debug("in-process fast turn setup fell back to subprocess", exc_info=True)

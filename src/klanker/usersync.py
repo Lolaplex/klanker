@@ -1,0 +1,715 @@
+"""User-plane op-log replication over relay ``user:op``/``user:ack`` frames.
+
+Architecture mirrors ``wssync.py`` with one deliberate narrowing: the user
+plane carries one human's private store, never a shared workspace.  Hub-side
+ACL is re-read for every frame and every fan-out recipient: the user must be
+``synced``, the device id must be present in ``user.json`` ``sync_hosts``,
+and the paired-device registry role must be exactly ``host``.  Unknown users,
+``local`` users, malformed policy state, guests, and unpaired devices all
+fail closed.
+
+The relay user-frame API is feature-detected.  Older agents-relay builds do
+not know the frame kinds; in that case this module attaches nothing and the
+user plane simply remains local.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from pathlib import Path
+
+from agents_store.db import connect
+from agents_store.ingest import ResyncRequired, ingest, ops_since
+from agents_store.store import Store
+from agents_sync.opdist import BoundedSeen, PeerBook, deliver, receive
+
+from .msgsync import local_origin_prefixes
+from .wssync import TICK_SEC, _device_role, _emit_local_event
+
+log = logging.getLogger(__name__)
+
+
+def _batch_touches(envelopes: list, prefixes: tuple[str, ...]) -> bool:
+    for env in envelopes or []:
+        if not isinstance(env, dict):
+            continue
+        for datom in env.get("datoms") or []:
+            if not isinstance(datom, dict):
+                continue
+            attr = datom.get("a")
+            if isinstance(attr, str) and attr.startswith(prefixes):
+                return True
+    return False
+
+
+def _connect_db(path: Path):
+    try:
+        return connect(path, check_same_thread=False)
+    except TypeError:
+        log.warning("agents-store too old for check_same_thread; user sync conn is unsynchronized")
+        return connect(path)
+
+
+class UserSync:
+    """One user store's sync state on one peer link."""
+
+    def __init__(
+        self,
+        uid: str,
+        user_dir: str | Path,
+        node_id: str,
+        peer_id: str,
+        send,
+        *,
+        origin_only: bool = False,
+        local_node: str | None = None,
+        book: PeerBook | None = None,
+        peer_node: str = "",
+    ) -> None:
+        self.uid = str(uid)
+        self.peer = str(peer_id)
+        self.node_id = str(node_id)
+        self.local_node = local_node or node_id
+        self.peer_node = peer_node
+        user_dir = Path(user_dir)
+        user_dir.mkdir(parents=True, exist_ok=True)
+        self.user_dir = user_dir
+        self.conn = _connect_db(user_dir / "store.db")
+        self._db = threading.Lock()
+        from .store_domains import ensure_domains
+
+        ensure_domains(self.conn)
+        self.store = Store(self.conn, node_id)
+        self.book = book or PeerBook(user_dir / "sync_peers.json")
+        self.seen = BoundedSeen()
+        self._send = send
+        self._origin_only = origin_only
+
+    def close(self) -> None:
+        with self._db:
+            try:
+                self.conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    # -- push side ------------------------------------------------------
+
+    def _frame(self, batch: dict) -> dict:
+        frame = dict(batch)
+        frame.pop("ws", None)
+        frame["user"] = self.uid
+        return frame
+
+    def _deliver_once(self) -> int:
+        local = local_origin_prefixes(self.local_node)
+        exclude = local_origin_prefixes(self.peer_node) \
+            if self.peer_node and self.peer_node != self.local_node else ()
+
+        def _ops(since):
+            try:
+                return ops_since(
+                    self.conn, since, origin_only=self._origin_only,
+                    local_origins=tuple(local))
+            except TypeError:
+                return ops_since(self.conn, since, origin_only=self._origin_only)
+
+        return deliver(
+            _ops,
+            self.book,
+            self.peer,
+            self.node_id,
+            lambda batch: self._send("user:op", self._frame(batch)),
+            exclude_origin=self.peer,
+            exclude_origin_prefixes=exclude,
+        )
+
+    def drain(self) -> int:
+        """Deliver the unacked local tail. Returns the batch cursor."""
+        with self._db:
+            try:
+                return self._deliver_once()
+            except ResyncRequired:
+                log.warning("user %s: %s cursor behind floor — resyncing", self.uid, self.peer)
+                self.book.resync(self.peer)
+                try:
+                    return self._deliver_once()
+                except ResyncRequired:
+                    log.warning("user %s: %s still behind floor after resync", self.uid, self.peer)
+                    return -1
+
+    def on_ack(self, payload: dict) -> None:
+        if str((payload or {}).get("user") or "") != self.uid:
+            return
+        self.book.ack(self.peer, int(payload.get("cursor") or 0))
+
+    # -- receive side ---------------------------------------------------
+
+    def on_op(self, payload: dict) -> None:
+        if str((payload or {}).get("user") or "") != self.uid:
+            return
+        with self._db:
+            stats = receive(payload.get("envelopes") or [], self._ingest, self.seen)
+        if stats["applied"]:
+            log.info("user %s: +%d datoms from %s", self.uid, stats["applied"], self.peer)
+            self._materialize_hooks(payload.get("envelopes") or [])
+            _emit_local_event(
+                "user.changed",
+                {"source": "sync", "user": self.uid, "applied": stats["applied"]},
+            )
+        if stats.get("refused") or stats.get("errors"):
+            log.warning(
+                "user %s: op batch from %s refused=%d errors=%d",
+                self.uid, self.peer, stats.get("refused") or 0, stats.get("errors") or 0,
+            )
+        bc = payload.get("batch_cursor")
+        if bc is not None and not (stats.get("refused") or stats.get("errors")):
+            self._send("user:ack", {"user": self.uid, "cursor": bc})
+
+    def _ingest(self, actor, seq, hlc, datoms, *, op="assert", note=None):
+        return ingest(
+            self.conn, actor, seq, hlc, datoms,
+            op=op, note=note, clock=self.store._clock,
+            local_node_id=self.node_id,
+        )
+
+    def _materialize_hooks(self, envelopes: list) -> None:
+        """Run the local materializers for replicated user-plane rows."""
+        if _batch_touches(envelopes, ("notif_pref:",)):
+            try:
+                from agents_workspace import Host
+
+                from .notifsync import apply_replicated_notif_prefs
+
+                apply_replicated_notif_prefs(self.user_dir, host=Host.from_env())
+            except Exception:  # noqa: BLE001 - materialization retries on redelivery/tick
+                log.debug("user %s: notif prefs apply failed", self.uid, exc_info=True)
+            _emit_local_event(
+                "notif.changed", {"source": "sync", "prefs": True, "user": self.uid})
+        if _batch_touches(envelopes, ("mem:",)):
+            try:
+                from .migrate import render_memory_projection
+
+                conn = None
+                try:
+                    conn = _connect_db(self.user_dir / "store.db")
+                    render_memory_projection(conn, self.user_dir)
+                finally:
+                    if conn is not None:
+                        conn.close()
+            except Exception:  # noqa: BLE001
+                log.debug("user %s: memory projection render failed", self.uid, exc_info=True)
+        if _batch_touches(envelopes, ("user:onboarding",)):
+            try:
+                from agents_workspace import Host
+
+                from .onboarding import materialize_replicated_identity
+
+                if materialize_replicated_identity(Host.from_env(), self.uid):
+                    # USER.md is file-shaped state. Project it back into mem:*
+                    # immediately so the receiving host is not merely a store
+                    # replica while its live profile waits up to one tick.
+                    from .migrate import project_memory, render_memory_projection
+
+                    conn = None
+                    try:
+                        conn = _connect_db(self.user_dir / "store.db")
+                        project_memory(conn, self.user_dir, node=self.local_node)
+                        render_memory_projection(conn, self.user_dir)
+                    finally:
+                        if conn is not None:
+                            conn.close()
+                    rt = _get_runtime()
+                    if rt is not None and hasattr(rt, "notify"):
+                        rt.notify()
+            except Exception:  # noqa: BLE001
+                log.debug("user %s: onboarding identity materialize failed", self.uid, exc_info=True)
+        if _batch_touches(envelopes, ("persona:face",)):
+            # persona:face remains workspace-scoped.  This hook is only a
+            # compatibility guard for legacy user-store rows: installing the
+            # wrappers is idempotent and never copies the row into a workspace.
+            try:
+                from .persona_appearance import install_persona_face
+
+                install_persona_face()
+            except Exception:  # noqa: BLE001
+                log.debug("user %s: persona face compatibility hook failed", self.uid, exc_info=True)
+
+
+def sync_users() -> dict:
+    """Syncable initialized users: ``uid -> {dir, hosts}``.
+
+    ``synced`` with an empty ``sync_hosts`` list is intentionally closed —
+    the non-empty requirement is part of the user-plane ACL.
+    """
+    try:
+        from agents_workspace import Host
+
+        host = Host.from_env()
+        users = host.list_users()
+    except Exception:  # noqa: BLE001 - no user plane means no user sync
+        return {}
+    out: dict[str, dict] = {}
+    for user in users:
+        try:
+            hosts = frozenset(str(d).strip() for d in (user.sync_hosts or ()) if str(d).strip())
+            if user.is_syncable() and hosts:
+                out[str(user.id)] = {"dir": Path(user.dir), "hosts": hosts}
+        except Exception:  # noqa: BLE001 - malformed user fails closed only for itself
+            continue
+    return out
+
+
+def client_supports_user_frames(client) -> bool:
+    """Feature-detect the parallel agents-relay user-frame client API."""
+    return hasattr(client, "on_user_op") and hasattr(client, "on_user_ack")
+
+
+def hub_supports_user_frames(hub) -> bool:
+    """Feature-detect the parallel agents-relay user-frame hub API."""
+    return callable(getattr(hub, "set_user_op_handler", None)) and callable(
+        getattr(hub, "set_user_ack_handler", None))
+
+
+def _fanout_user_safe(workers, payload: dict, method: str) -> None:
+    uid = str((payload or {}).get("user") or "")
+    for worker in workers:
+        if worker.uid != uid:
+            continue
+        try:
+            getattr(worker, method)(payload)
+        except Exception as exc:  # noqa: BLE001 - channel reader must survive bad frames
+            log.warning("user %s: %s failed: %s", uid, method, exc)
+
+
+def _try_drain(worker: UserSync) -> None:
+    try:
+        worker.drain()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("user %s: drain failed: %s", worker.uid, exc)
+
+
+def _device_host(device_id: str) -> str:
+    """device_id -> paired host_id, used to suppress projection echo."""
+    try:
+        from agents_relay.devices import list_public
+
+        for row in list_public():
+            if row.get("id") == device_id:
+                return str(row.get("host_id") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+class UserSyncRuntime:
+    """Serve-lifetime registry of UserSync workers for spoke and hub roles."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._dirty = threading.Event()
+        self._client_workers: dict[str, list[UserSync]] = {}
+        self._clients: dict[str, object] = {}
+        self._hub_workers: dict[tuple[str, str], UserSync] = {}  # (uid, dev)
+        self._books: dict[str, PeerBook] = {}
+        self._hub = None
+        self._hub_node = ""
+        self._user_lookup: dict[str, dict] = {}
+        self._local_node: str | None = None
+        self._thread: threading.Thread | None = None
+        self._migrated: set[str] = set()
+
+    def local_node(self) -> str:
+        if self._local_node is None:
+            from .msgsync import local_node_id
+
+            self._local_node = self._hub_node or local_node_id()
+        return self._local_node
+
+    def notify(self) -> None:
+        self._dirty.set()
+
+    def _book_for(self, user_dir) -> PeerBook:
+        key = str(Path(user_dir).resolve())
+        with self._lock:
+            book = self._books.get(key)
+            if book is None:
+                book = PeerBook(Path(user_dir) / "sync_peers.json")
+                self._books[key] = book
+            return book
+
+    # -- ACL -------------------------------------------------------------
+
+    @staticmethod
+    def _user_live(uid: str):
+        try:
+            from agents_workspace import Host
+
+            return Host.from_env().user(uid)
+        except Exception:  # noqa: BLE001 - unknown/malformed users fail closed
+            return None
+
+    @classmethod
+    def _user_allows_device(cls, uid: str, device_id: str) -> bool:
+        """user.json admission only; role proof is hub-local, not spoke-local."""
+        device_id = str(device_id or "").strip()
+        if not uid or not device_id:
+            return False
+        user = cls._user_live(uid)
+        if user is None:
+            return False
+        try:
+            return bool(user.allows_device(device_id))
+        except Exception:  # noqa: BLE001
+            return False
+
+    @classmethod
+    def _allows_host_device(cls, uid: str, device_id: str) -> bool:
+        device_id = str(device_id or "").strip()
+        if not device_id or _device_role(device_id) != "host":
+            return False
+        return cls._user_allows_device(uid, device_id)
+
+    # -- spoke role ------------------------------------------------------
+
+    def attach_client(self, client, users) -> bool:
+        """Wire user frames on one hub channel client. False when unsupported."""
+        if not client_supports_user_frames(client):
+            log.info("hub client %s lacks user-frame API; user sync disabled on this link",
+                     getattr(client, "hub_id", "?"))
+            return False
+        peer = str(getattr(client, "hub_id", "") or "hub")
+        workers: list[UserSync] = []
+        local_device = str(getattr(client, "device_id", "") or "")
+        for row in users or []:
+            if isinstance(row, dict):
+                uid, user_dir = str(row.get("uid") or row.get("id") or ""), row.get("dir")
+            else:
+                uid, user_dir = row[0], row[1]
+            if not uid or not user_dir:
+                continue
+            if not self._user_allows_device(uid, local_device):
+                # sync_hosts is a sender ACL as well as the hub fan-out
+                # allowlist.  An unlisted device must never even transmit
+                # private user-plane ops for the hub to drop.
+                continue
+            workers.append(UserSync(
+                uid, user_dir, client.device_id, peer,
+                lambda kind, p, c=client: c.send(kind, p),
+                origin_only=True,
+                local_node=self.local_node(),
+                book=self._book_for(user_dir),
+            ))
+        def _workers(hid=client.hub_id):
+            with self._lock:
+                return list(self._client_workers.get(hid) or [])
+
+        client.on_user_op = lambda p: _fanout_user_safe(_workers(), p, "on_op")
+        client.on_user_ack = lambda p: _fanout_user_safe(_workers(), p, "on_ack")
+        # Relay has one shared ``hello`` hook.  Compose with the workspace
+        # sync handler when boot wired it first; never overwrite it.
+        prior_hello = getattr(client, "on_hello", None)
+
+        def _on_hello(payload, prior=prior_hello):
+            if callable(prior):
+                prior(payload)
+            return [_try_drain(w) for w in _workers()]
+
+        client.on_hello = _on_hello
+        with self._lock:
+            self._client_workers[client.hub_id] = workers
+            self._clients[client.hub_id] = client
+        for worker in workers:
+            _try_drain(worker)
+        return True
+
+    def detach_client(self, hub_id: str) -> bool:
+        with self._lock:
+            client = self._clients.pop(hub_id, None)
+            workers = self._client_workers.pop(hub_id, [])
+        for worker in workers:
+            try:
+                worker.close()
+            except Exception:  # noqa: BLE001
+                pass
+        if client is not None:
+            try:
+                client.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            return True
+        return False
+
+    def client_connected(self, hub_id: str) -> bool:
+        with self._lock:
+            return hub_id in self._clients
+
+    # -- hub role --------------------------------------------------------
+
+    def attach_hub(self, hub, users: dict, node_id: str) -> bool:
+        """Attach user-frame hub handlers. False when the relay lacks them."""
+        if not hub_supports_user_frames(hub):
+            log.info("hub channel lacks user-frame API; hub-side user sync disabled")
+            return False
+        self._hub = hub
+        self._hub_node = node_id
+        with self._lock:
+            self._user_lookup = dict(users or {})
+        hub.set_user_op_handler(self._hub_user_op)
+        hub.set_user_ack_handler(self._hub_user_ack)
+        return True
+
+    def _hub_user_op(self, device_id: str, payload: dict) -> None:
+        uid = str((payload or {}).get("user") or "")
+        if not uid or not self._allows_host_device(uid, device_id):
+            log.warning("user %s: dropping op from unauthorized device %s", uid or "-", device_id)
+            return
+        worker = self._hub_worker(device_id, uid)
+        if worker is None:
+            return
+        try:
+            worker.on_op(payload)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("user %s: hub ingest from %s failed: %s", uid, device_id, exc)
+            return
+        self._drain_user_members(uid)
+
+    def _hub_user_ack(self, device_id: str, payload: dict) -> None:
+        uid = str((payload or {}).get("user") or "")
+        if not uid or not self._allows_host_device(uid, device_id):
+            return
+        worker = self._hub_worker(device_id, uid)
+        if worker is not None:
+            worker.on_ack(payload)
+
+    def _hub_worker(self, device_id: str, uid: str) -> UserSync | None:
+        if not self._allows_host_device(uid, device_id):
+            self._retire_hub_worker(uid, device_id)
+            return None
+        with self._lock:
+            key = (uid, device_id)
+            worker = self._hub_workers.get(key)
+            if worker is not None:
+                return worker
+            row = (getattr(self, "_user_lookup", {}) or {}).get(uid)
+            user = self._user_live(uid)
+            user_dir = Path((row or {}).get("dir") or getattr(user, "dir", "") or "")
+            if not user_dir:
+                return None
+            hub = self._hub
+            worker = UserSync(
+                uid,
+                user_dir,
+                self._hub_node or self.local_node(),
+                device_id,
+                lambda kind, p, dev=device_id: hub.publish(dev, kind, p),
+                local_node=self.local_node(),
+                book=self._book_for(user_dir),
+                peer_node=_device_host(device_id),
+            )
+            self._hub_workers[key] = worker
+            return worker
+
+    def _retire_hub_worker(self, uid: str, device_id: str) -> None:
+        with self._lock:
+            worker = self._hub_workers.pop((uid, device_id), None)
+        if worker is not None:
+            try:
+                worker.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _drain_user_members(self, uid: str) -> None:
+        user = self._user_live(uid)
+        if user is None:
+            return
+        try:
+            members = set(user.sync_hosts or ())
+        except Exception:  # noqa: BLE001
+            return
+        hub = self._hub
+        if hub is None:
+            return
+        try:
+            connected = set(hub.connected_devices())
+        except Exception:  # noqa: BLE001
+            connected = set()
+        for device_id in sorted(members):
+            if device_id not in connected or not self._allows_host_device(uid, device_id):
+                continue
+            worker = self._hub_worker(device_id, uid)
+            if worker is not None:
+                _try_drain(worker)
+
+    # -- projection/migration/tick ---------------------------------------
+
+    def _project_user_once(self, uid: str, user_dir: Path) -> None:
+        """Run ONLY the memory file projection for this user dir.
+
+        Persona and trace projection are workspace concepts and deliberately
+        have no user-plane equivalent here.
+        """
+        conn = None
+        try:
+            conn = _connect_db(Path(user_dir) / "store.db")
+            from .migrate import project_memory, render_memory_projection
+            from .store_domains import ensure_domains
+
+            ensure_domains(conn)
+            project_memory(conn, Path(user_dir), node=self.local_node())
+            render_memory_projection(conn, Path(user_dir))
+        except Exception as exc:  # noqa: BLE001 - retry on next tick
+            log.warning("user %s: memory projection failed: %s", uid, exc)
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _adopt_legacy_once(self, uid: str, user_dir: Path) -> None:
+        key = str(Path(user_dir).resolve())
+        if key in self._migrated:
+            return
+        try:
+            from agents_workspace import Host
+
+            host = Host.from_env()
+            from .notifsync import adopt_legacy_notif_prefs
+            from .onboarding import adopt_legacy_progress
+
+            adopt_legacy_progress(host, uid)
+            adopt_legacy_notif_prefs(host=host, user_id=uid)
+            self._migrated.add(key)
+        except Exception as exc:  # noqa: BLE001 - retry next tick; never block sync
+            log.debug("user %s: legacy user-plane adoption failed: %s", uid, exc)
+
+    def _reconcile_client_users(self) -> None:
+        desired = sync_users()
+        with self._lock:
+            clients = dict(self._clients)
+            existing = {hid: list(rows) for hid, rows in self._client_workers.items()}
+        for hub_id, client in clients.items():
+            if not client_supports_user_frames(client):
+                continue
+            workers = existing.get(hub_id, [])
+            have = {w.uid: w for w in workers}
+            changed = False
+            local_device = str(getattr(client, "device_id", "") or "")
+            for uid in sorted(set(have) - set(desired)):
+                worker = have.pop(uid)
+                try:
+                    worker.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                workers.remove(worker)
+                changed = True
+            for uid in sorted(set(have) & set(desired)):
+                if self._user_allows_device(uid, local_device):
+                    continue
+                worker = have.pop(uid)
+                try:
+                    worker.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                workers.remove(worker)
+                changed = True
+            for uid, row in desired.items():
+                if uid in have or not self._user_allows_device(uid, local_device):
+                    continue
+                worker = UserSync(
+                    uid,
+                    row["dir"],
+                    client.device_id,
+                    hub_id,
+                    lambda kind, p, c=client: c.send(kind, p),
+                    origin_only=True,
+                    local_node=self.local_node(),
+                    book=self._book_for(row["dir"]),
+                )
+                workers.append(worker)
+                changed = True
+            if changed:
+                with self._lock:
+                    self._client_workers[hub_id] = workers
+
+    def _reconcile_hub_users(self) -> None:
+        if self._hub is None:
+            return
+        desired = sync_users()
+        with self._lock:
+            self._user_lookup = desired
+            keys = list(self._hub_workers)
+        for uid, device_id in keys:
+            if uid not in desired or not self._allows_host_device(uid, device_id):
+                self._retire_hub_worker(uid, device_id)
+        for uid in desired:
+            self._drain_user_members(uid)
+
+    def tick(self) -> None:
+        desired = sync_users()
+        self._reconcile_client_users()
+        for uid, row in desired.items():
+            user_dir = Path(row["dir"])
+            self._adopt_legacy_once(uid, user_dir)
+            self._project_user_once(uid, user_dir)
+        self._reconcile_hub_users()
+        with self._lock:
+            workers = [w for rows in self._client_workers.values() for w in rows]
+            workers.extend(self._hub_workers.values())
+        for worker in workers:
+            _try_drain(worker)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            woke = self._dirty.wait(TICK_SEC)
+            if self._stop.is_set():
+                break
+            if woke:
+                self._dirty.clear()
+                time.sleep(min(0.2, TICK_SEC))
+                self._dirty.clear()
+            try:
+                self.tick()
+            except Exception as exc:  # noqa: BLE001 - sync loop survives one bad worker
+                log.warning("user sync tick failed: %s", exc)
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._run, name="user-sync", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+            self._thread = None
+        with self._lock:
+            workers = [w for rows in self._client_workers.values() for w in rows]
+            workers.extend(self._hub_workers.values())
+            self._client_workers.clear()
+            self._hub_workers.clear()
+            self._clients.clear()
+        for worker in workers:
+            try:
+                worker.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+_RUNTIME = None
+
+
+def _runtime():
+    return _RUNTIME
+
+
+def _get_runtime():
+    return _RUNTIME
+
+
+def _set_runtime(rt) -> None:
+    global _RUNTIME
+    _RUNTIME = rt

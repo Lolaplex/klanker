@@ -245,7 +245,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     init_error: list[BaseException] = []
     relay_init_error: list[str] = []
     init_done = threading.Event()
-    cleanup_state: dict[str, object] = {"sync_rt": None, "ticker_stop": None, "hub_clients": []}
+    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": []}
 
     def _cleanup_init() -> None:
         try:
@@ -275,6 +275,13 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             except Exception:
                 log.exception("workspace sync shutdown failed")
             cleanup_state["sync_rt"] = None
+        user_rt = cleanup_state.get("user_rt")
+        if user_rt is not None:
+            try:
+                user_rt.stop()  # type: ignore[attr-defined]
+            except Exception:
+                log.exception("user sync shutdown failed")
+            cleanup_state["user_rt"] = None
         ticker_stop = cleanup_state.get("ticker_stop")
         if ticker_stop is not None:
             try:
@@ -316,19 +323,35 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 ws_grant_apply,
                 ws_invite_auth,
             )
+            from .usersync import (
+                UserSyncRuntime,
+                _set_runtime as _set_user_runtime,
+                sync_users,
+            )
 
             sync_rt = SyncRuntime()
             cleanup_state["sync_rt"] = sync_rt
             _set_runtime(sync_rt)
+            user_rt = UserSyncRuntime()
+            cleanup_state["user_rt"] = user_rt
+            _set_user_runtime(user_rt)
             ws_map = sync_workspaces()
+            user_map = sync_users()
             sync_rt.attach_hub(_ch.hub(), ws_map, str(host.host_id()))
+            user_rt.attach_hub(_ch.hub(), user_map, str(host.host_id()))
             _cc.on_client(
                 lambda c: sync_rt.attach_client(
                     c, [(ws_id, e["dir"]) for ws_id, e in ws_map.items()]
                 )
             )
+            _cc.on_client(
+                lambda c: user_rt.attach_client(
+                    c, [(uid, e["dir"]) for uid, e in sync_users().items()]
+                )
+            )
             _cc.on_client(lambda c: setattr(c, "on_approval", approval_apply))
             sync_rt.start()
+            user_rt.start()
             try:
                 from agents_relay import notifications as _notifs
                 from .notifsync import project_current_host_notif_prefs, write_notif_datoms

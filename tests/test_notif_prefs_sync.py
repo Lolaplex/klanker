@@ -18,6 +18,14 @@ def _shared_workspace(host: Host, ws_id: str = "alpha"):
     )
 
 
+def _owner_user(host: Host):
+    return host.ensure_owner_user()
+
+
+def _user_db(host: Host) -> Path:
+    return Path(_owner_user(host).store_db)
+
+
 def _connect(path: Path):
     from agents_store.db import connect
 
@@ -227,7 +235,7 @@ def test_save_hook_projects_only_portable_prefs_to_shared_workspaces(tmp_path, m
     finally:
         set_prefs_saved_hook(None)
 
-    rows = _pref_attrs(alpha.store_db)
+    rows = _pref_attrs(_user_db(host))
     assert set(rows) == {
         "notif_pref:key",
         "notif_pref:categories_json",
@@ -291,8 +299,9 @@ def test_replicated_prefs_apply_cross_host_without_channel_targets_or_vault(tmp_
     finally:
         set_prefs_saved_hook(None)
 
-    assert _pref_attrs(ws_a.store_db)
-    assert _replicate_store(ws_a.store_db, ws_b.store_db) > 0
+    assert _pref_attrs(_user_db(host_a))
+    assert not _pref_attrs(ws_a.store_db)
+    assert _replicate_store(_user_db(host_a), _user_db(host_b)) > 0
 
     local_channels = {
         "in_app": True,
@@ -332,7 +341,7 @@ def test_replicated_prefs_apply_cross_host_without_channel_targets_or_vault(tmp_
     assert hook_calls == []
     assert vault_path.read_text(encoding="utf-8") == vault_before
 
-    store_text = "\n".join(_pref_attrs(ws_b.store_db).values())
+    store_text = "\n".join(_pref_attrs(_user_db(host_b)).values())
     assert "B-TG-SECRET" not in store_text
     assert "B-DC-SECRET" not in store_text
     assert "telegram:dm:111111" not in store_text
@@ -362,7 +371,7 @@ def test_lww_stale_newer_and_no_echo_loop(tmp_path):
         assert after_stale["quiet_hours"]["start"] == "20:00"
         assert after_stale["types"]["alert"]["web_push"] is False
         assert hook_calls == []
-        assert float(_pref_attrs(ws.store_db)["notif_pref:updated_at"]) == 200.0
+        assert float(_pref_attrs(_user_db(host))["notif_pref:updated_at"]) == 200.0
 
         assert project_notif_prefs(ws, _portable(300.0, start="22:00"), origin_host="host-a")
         assert apply_replicated_notif_prefs(ws, host=host) is True
@@ -371,9 +380,9 @@ def test_lww_stale_newer_and_no_echo_loop(tmp_path):
         assert newer["quiet_hours"]["start"] == "22:00"
         assert hook_calls == []
 
-        tx_count = _tx_count(ws.store_db)
+        tx_count = _tx_count(_user_db(host))
         assert apply_replicated_notif_prefs(ws, host=host) is False
-        assert _tx_count(ws.store_db) == tx_count
+        assert _tx_count(_user_db(host)) == tx_count
         assert hook_calls == []
     finally:
         set_prefs_saved_hook(None)
@@ -390,8 +399,8 @@ def test_semantic_lww_survives_hlc_conflict_order(tmp_path):
     local["quiet_hours"].update({"enabled": True, "start": "20:00", "end": "05:00"})
     _write_prefs(host_newer, local)
     assert project_notif_prefs(ws_newer, _portable(200.0, start="20:00"), origin_host="host-b")
-    _ingest_portable(ws_newer.store_db, _portable(300.0, start="22:00"), seq=1)
-    assert float(_pref_attrs(ws_newer.store_db)["notif_pref:updated_at"]) == 200.0
+    _ingest_portable(_user_db(host_newer), _portable(300.0, start="22:00"), seq=1)
+    assert float(_pref_attrs(_user_db(host_newer))["notif_pref:updated_at"]) == 200.0
 
     hook_calls: list[dict] = []
     set_prefs_saved_hook(lambda portable: hook_calls.append(portable))
@@ -399,7 +408,7 @@ def test_semantic_lww_survives_hlc_conflict_order(tmp_path):
         assert apply_replicated_notif_prefs(ws_newer, host=host_newer) is True
         assert _read_prefs(host_newer)["updated_at"] == 300.0
         assert _read_prefs(host_newer)["quiet_hours"]["start"] == "22:00"
-        assert float(_pref_attrs(ws_newer.store_db)["notif_pref:updated_at"]) == 300.0
+        assert float(_pref_attrs(_user_db(host_newer))["notif_pref:updated_at"]) == 300.0
         assert hook_calls == []
     finally:
         set_prefs_saved_hook(None)
@@ -412,19 +421,19 @@ def test_semantic_lww_survives_hlc_conflict_order(tmp_path):
     _write_prefs(host_stale, local)
     assert project_notif_prefs(ws_stale, _portable(200.0, start="20:00"), origin_host="host-b")
     _ingest_portable(
-        ws_stale.store_db,
+        _user_db(host_stale),
         _portable(100.0, start="23:00"),
         seq=1,
         hlc=_future_hlc(),
     )
-    assert float(_pref_attrs(ws_stale.store_db)["notif_pref:updated_at"]) == 100.0
+    assert float(_pref_attrs(_user_db(host_stale))["notif_pref:updated_at"]) == 100.0
 
     set_prefs_saved_hook(lambda portable: hook_calls.append(portable))
     try:
         assert apply_replicated_notif_prefs(ws_stale, host=host_stale) is False
         assert _read_prefs(host_stale)["updated_at"] == 200.0
         assert _read_prefs(host_stale)["quiet_hours"]["start"] == "20:00"
-        assert float(_pref_attrs(ws_stale.store_db)["notif_pref:updated_at"]) == 200.0
+        assert float(_pref_attrs(_user_db(host_stale))["notif_pref:updated_at"]) == 200.0
         assert hook_calls == []
     finally:
         set_prefs_saved_hook(None)
@@ -461,7 +470,7 @@ def test_malicious_or_corrupted_pref_datoms_never_cross_secret_boundary(tmp_path
         }
     )
     _ingest_pref_json(
-        ws.store_db,
+        _user_db(host),
         categories_json=malicious_categories,
         quiet_hours_json=malicious_quiet,
         updated_at=400.0,
@@ -483,7 +492,7 @@ def test_malicious_or_corrupted_pref_datoms_never_cross_secret_boundary(tmp_path
 
     before_corrupt = merged_path.read_bytes()
     _ingest_pref_json(
-        ws.store_db,
+        _user_db(host),
         categories_json='{"routine":{"telegram":false},"telegram_bot_token":"EVIL-TG-SECRET"',
         quiet_hours_json='{"enabled":true,"telegram_bot_token":"EVIL-TG-SECRET"',
         updated_at=500.0,
@@ -494,7 +503,7 @@ def test_malicious_or_corrupted_pref_datoms_never_cross_secret_boundary(tmp_path
     assert vault_path.read_text(encoding="utf-8") == vault_before
 
 
-def test_wssync_notif_pref_batch_applies_and_emits(tmp_path, monkeypatch):
+def test_wssync_notif_pref_batch_never_applies_user_plane_state(tmp_path, monkeypatch):
     import klanker.wssync as wssync
     from klanker.wssync import WsSync
 
@@ -537,8 +546,8 @@ def test_wssync_notif_pref_batch_applies_and_emits(tmp_path, monkeypatch):
         sync.on_op(payload)
     finally:
         sync.close()
-    assert applied == [tmp_path / "ws"]
-    assert ("notif.changed", {"source": "sync", "prefs": True}) in events
+    assert applied == []
+    assert not any(kind == "notif.changed" and payload.get("prefs") for kind, payload in events)
     assert any(kind == "store.changed" for kind, _payload in events)
 
 
@@ -554,19 +563,19 @@ def test_millisecond_future_updated_at_is_ignored_and_local_projection_recovers(
     _write_prefs(host, local)
     before = _read_prefs(host)
 
-    _ingest_portable(ws.store_db, _portable(1796855000000.0, start="18:00"), seq=1)
+    _ingest_portable(_user_db(host), _portable(1796855000000.0, start="18:00"), seq=1)
     assert apply_replicated_notif_prefs(ws, host=host) is False
     assert _read_prefs(host)["updated_at"] == before["updated_at"]
     assert _read_prefs(host)["quiet_hours"]["start"] == before["quiet_hours"]["start"]
 
     now = time.time()
     assert project_notif_prefs(ws, _portable(now, start="22:10"), origin_host="host-a") is True
-    rows = _pref_attrs(ws.store_db)
+    rows = _pref_attrs(_user_db(host))
     assert float(rows["notif_pref:updated_at"]) == pytest.approx(now)
     assert json.loads(rows["notif_pref:quiet_hours_json"])["start"] == "22:10"
 
 
-def test_applied_replicated_prefs_fan_out_to_other_synced_workspaces(tmp_path):
+def test_applied_replicated_prefs_stay_in_user_store_without_workspace_fanout(tmp_path):
     from agents_relay.notifications import default_prefs
     from klanker.notifsync import apply_replicated_notif_prefs
 
@@ -578,12 +587,12 @@ def test_applied_replicated_prefs_fan_out_to_other_synced_workspaces(tmp_path):
     _write_prefs(host, local)
 
     remote_ts = time.time()
-    _ingest_portable(ws1.store_db, _portable(remote_ts, start="21:40"), seq=1)
+    _ingest_portable(_user_db(host), _portable(remote_ts, start="21:40"), seq=1)
     assert apply_replicated_notif_prefs(ws1, host=host) is True
 
-    rows1 = _pref_attrs(ws1.store_db)
-    rows2 = _pref_attrs(ws2.store_db)
-    assert float(rows1["notif_pref:updated_at"]) == pytest.approx(remote_ts)
-    assert float(rows2["notif_pref:updated_at"]) == pytest.approx(remote_ts)
-    assert json.loads(rows2["notif_pref:quiet_hours_json"])["start"] == "21:40"
-    assert rows2["notif_pref:origin_host"] == "evil-host"
+    rows = _pref_attrs(_user_db(host))
+    assert float(rows["notif_pref:updated_at"]) == pytest.approx(remote_ts)
+    assert json.loads(rows["notif_pref:quiet_hours_json"])["start"] == "21:40"
+    assert rows["notif_pref:origin_host"] == "evil-host"
+    assert _pref_attrs(ws1.store_db) == {}
+    assert _pref_attrs(ws2.store_db) == {}

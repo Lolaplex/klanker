@@ -536,3 +536,65 @@ def test_real_openai_compat_sse_inproc_fast_turn_end_to_end(
         _HTTP_POOL.close_all()
         srv.shutdown()
         srv.server_close()
+
+
+def test_extract_user_context_prefers_user_plane_for_solo_workspace(tmp_path, monkeypatch):
+    host, ws = _setup_host(tmp_path, monkeypatch)
+    owner = host.ensure_owner_user()
+    owner.memory.mkdir(parents=True, exist_ok=True)
+    (owner.memory / "USER.md").write_text(
+        "## Who\n- Name: PlaneUser\n- Work: Private\n",
+        encoding="utf-8",
+    )
+    fast_turn.clear_caches()
+    text = fast_turn._extract_user_context(ws, host)
+    assert "PlaneUser" in text
+    assert "Felix" not in text  # legacy workspace mirror loses precedence
+
+
+def test_extract_user_context_is_empty_for_shared_workspace(tmp_path, monkeypatch):
+    host, _solo = _setup_host(tmp_path, monkeypatch)
+    owner = host.ensure_owner_user()
+    owner.memory.mkdir(parents=True, exist_ok=True)
+    (owner.memory / "USER.md").write_text("## Who\n- Name: PlaneUser\n", encoding="utf-8")
+    shared = host.create("ws_shared123", sync_policy="shared", sync_hosts=["dev-a"])
+    shared.memory.mkdir(parents=True, exist_ok=True)
+    (shared.memory / "USER.md").write_text("## Who\n- Name: Leaked\n", encoding="utf-8")
+    fast_turn.clear_caches()
+    assert fast_turn._extract_user_context(shared, host) == ""
+
+
+def test_fast_prompt_shared_workspace_contains_only_bounded_speaker_card(tmp_path, monkeypatch):
+    from agents_workspace.members import add_member, set_member_profile
+
+    host, _solo = _setup_host(tmp_path, monkeypatch)
+    shared = host.create("ws_shared_card", sync_policy="shared", sync_hosts=["dev-a"])
+    add_member(shared, "dev-guest", role="member")
+    set_member_profile(shared, "dev-guest", {
+        "display_name": "Guest",
+        "language": "en",
+        "tone": "concise",
+        "style_note": "direct",
+    })
+    owner = host.ensure_owner_user()
+    owner.memory.mkdir(parents=True, exist_ok=True)
+    (owner.memory / "USER.md").write_text("## Who\n- Name: PlaneUser\n", encoding="utf-8")
+    fast_turn.clear_caches()
+    text = fast_turn._build_fast_system_prompt(
+        ws=shared,
+        host=host,
+        persona_id="",
+        use_escalate_sentinel=False,
+        speaker_user="dev-guest",
+    )
+    assert "display_name: Guest" in text
+    assert "tone: concise" in text
+    assert "PlaneUser" not in text
+    assert "<user_profile>" not in text
+
+
+def test_extract_user_context_empty_user_plane_still_falls_back_solo_legacy(tmp_path, monkeypatch):
+    host, ws = _setup_host(tmp_path, monkeypatch)
+    host.ensure_owner_user()  # initialized but empty user plane must not shadow legacy memory
+    fast_turn.clear_caches()
+    assert "Felix" in fast_turn._extract_user_context(ws, host)

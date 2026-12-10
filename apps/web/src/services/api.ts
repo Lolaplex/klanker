@@ -16,6 +16,7 @@ import type {
   HubLink,
   JobRow,
   KlankerInstance,
+  MemberProfileCard,
   ModelPick,
   NotificationChannel,
   NotificationChannelStatusEntry,
@@ -37,7 +38,10 @@ import type {
   StoreListResult,
   StorePaneResult,
   TracePage,
+  UserMemoryFile,
+  UserPlaneProfile,
   WorkspaceAdoptResult,
+  WorkspaceMemberProfile,
   WorkspaceHosts,
   WorkspacePolicyPatch,
   WorkspaceRow,
@@ -2283,6 +2287,91 @@ export const api = {
   async deleteMemory(inst: KlankerInstance, workspace: string, path: string): Promise<void> {
     const wq = workspace ? `&workspace=${encodeURIComponent(workspace)}` : "";
     await req(inst, `/v1/klanker/memory/file?path=${encodeURIComponent(path)}${wq}`, { method: "DELETE", headers: headers(inst) });
+  },
+
+  // --- user plane (/v1/klanker/user*) ----------------------------------------
+
+  async fetchUserProfile(inst: KlankerInstance, user = ""): Promise<UserPlaneProfile> {
+    const uq = user ? `?user=${encodeURIComponent(user)}` : "";
+    const r = await req<{ user?: WireRow }>(inst, `/v1/klanker/user${uq}`, { headers: headers(inst) });
+    const row = r.user || {};
+    return {
+      id: wstr(row.id) || "",
+      did: wstr(row.did),
+      display_name: wstr(row.display_name),
+      sync_policy: wstr(row.sync_policy) || "local",
+      sync_hosts: Array.isArray(row.sync_hosts) ? row.sync_hosts.map((x) => wstr(x) || "").filter((x) => !!x) : [],
+      policy_error: wbool(row.policy_error),
+    };
+  },
+
+  async listUserMemory(inst: KlankerInstance, user = "", q = ""): Promise<UserMemoryFile[]> {
+    const params = new URLSearchParams();
+    if (user) params.set("user", user);
+    if (q) params.set("q", q);
+    const encodedParams = params.toString();
+    const suffix = encodedParams ? `?${encodedParams}` : "";
+    const r = await req<{ files?: WireRow[] }>(inst, `/v1/klanker/user/memory${suffix}`, { headers: headers(inst) });
+    return (r.files || []).map((f) => ({
+      path: wstr(f.path) || "",
+      bytes: typeof f.bytes === "number" ? f.bytes : 0,
+    }));
+  },
+
+  async readUserMemory(inst: KlankerInstance, path: string, user = ""): Promise<string> {
+    const params = new URLSearchParams({ path });
+    if (user) params.set("user", user);
+    const r = await req<{ content?: string }>(inst, `/v1/klanker/user/memory/file?${params.toString()}`, { headers: headers(inst) });
+    return r.content || "";
+  },
+
+  async writeUserMemory(inst: KlankerInstance, path: string, content: string, user = ""): Promise<void> {
+    const params = new URLSearchParams();
+    if (user) params.set("user", user);
+    const encodedParams = params.toString();
+    const suffix = encodedParams ? `?${encodedParams}` : "";
+    await req(inst, `/v1/klanker/user/memory/file${suffix}`, {
+      method: "PUT",
+      headers: headers(inst, true),
+      body: JSON.stringify({ path, content }),
+    });
+  },
+
+  async deleteUserMemory(inst: KlankerInstance, path: string, user = ""): Promise<void> {
+    const params = new URLSearchParams({ path });
+    if (user) params.set("user", user);
+    await req(inst, `/v1/klanker/user/memory/file?${params.toString()}`, { method: "DELETE", headers: headers(inst) });
+  },
+
+  async fetchMemberProfile(inst: KlankerInstance, workspace: string, member = "self"): Promise<{ member: WorkspaceMemberProfile; profile: MemberProfileCard }> {
+    const r = await req<{ member?: WireRow; profile?: WireRow }>(
+      inst,
+      `/v1/workspaces/${encodeURIComponent(workspace)}/members/${encodeURIComponent(member)}/profile`,
+      { headers: headers(inst) },
+    );
+    const row = r.member || {};
+    return {
+      member: {
+        id: wstr(row.id) || "",
+        role: wstr(row.role),
+        did: wstr(row.did),
+        profile: (r.profile || {}) as MemberProfileCard,
+      },
+      profile: (r.profile || {}) as MemberProfileCard,
+    };
+  },
+
+  async saveMemberProfile(inst: KlankerInstance, workspace: string, member: string, profile: MemberProfileCard): Promise<MemberProfileCard> {
+    const r = await req<{ profile?: WireRow }>(
+      inst,
+      `/v1/workspaces/${encodeURIComponent(workspace)}/members/${encodeURIComponent(member)}/profile`,
+      {
+        method: "PUT",
+        headers: headers(inst, true),
+        body: JSON.stringify({ profile }),
+      },
+    );
+    return (r.profile || {}) as MemberProfileCard;
   },
 
   // --- not available in the browser -----------------------------------------
