@@ -3129,13 +3129,29 @@ async function localRelayJson<T>(
   return (text ? JSON.parse(text) : {}) as T;
 }
 
+/** True only for a transient 503 boot-warming reply from the local relay or
+ *  Vite dev proxy (`{"ok": false, "status": "warming", "error": "relay warming"}`).
+ *  Real errors (401/403/500 or non-warming 503) return false so they throw loudly. */
+export function isRelayWarmingResponse(status: number, detail: string): boolean {
+  if (status !== 503) return false;
+  try {
+    const parsed = JSON.parse(detail) as { status?: unknown; error?: unknown };
+    if (String(parsed.status || "").toLowerCase() === "warming") return true;
+    if (String(parsed.error || "").toLowerCase().includes("warming")) return true;
+  } catch {
+    if (detail.toLowerCase().includes("relay warming")) return true;
+  }
+  return false;
+}
+
 /** Managed local relay `/v1/remotes` — the canonical remote graph shared
  *  with PWA clients of this host. The desktop file registry mirrors into
  *  it so an instance added on either surface appears on both (#60).
- *  Returns null only when the relay is unreachable (network). An HTTP
- *  error — above all a 401 credential mismatch — throws loudly: silent
- *  nulls here are how stale keyring secrets got promoted into the
- *  canonical vault (klanker#144). */
+ *  Returns null only when the relay is unreachable (network) or a read GET
+ *  hits the transient 503 `relay warming` boot window. Any other HTTP error
+ *  — above all a 401 credential mismatch or any mutating write error — throws
+ *  loudly: silent nulls here are how stale keyring secrets got promoted into
+ *  the canonical vault (klanker#144). */
 async function localRelayRemotes(
   method: "GET" | "POST" | "DELETE" = "GET",
   body?: Record<string, unknown>,
@@ -3148,6 +3164,7 @@ async function localRelayRemotes(
   if (res === null) return null;
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
+    if (method === "GET" && isRelayWarmingResponse(res.status, detail)) return null;
     throw new Error(`local relay /v1/remotes ${method} failed: ${res.status} ${detail.slice(0, 200)}`);
   }
   const data = (await res.json().catch(() => ({}))) as { remotes?: unknown; remote?: unknown };

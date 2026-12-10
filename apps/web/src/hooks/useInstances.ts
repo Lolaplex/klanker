@@ -132,6 +132,19 @@ export function useInstances(args: {
     if (!caps.spawn) return;
     const unlisteners: (() => void)[] = [];
     let cancelled = false;
+    let lastLocalState = "";
+    const applyLocalState = (process: ProcessStatus) => {
+      const becameRunning = process.state === "running" && lastLocalState !== "running";
+      lastLocalState = process.state || "";
+      setHerd((prev) => ({ ...prev, local: process }));
+      if (becameRunning) {
+        // If initial bootstrap raced the relay's 503 warming window, refresh
+        // mounted remotes quietly once the local relay reaches ready/running.
+        void api.listKlankers().then((list) => {
+          if (!cancelled) setInstances(list);
+        }).catch(() => {});
+      }
+    };
     void (async () => {
       // Runtime global only — no @tauri-apps dependency, PWA-safe.
       const listen = (window as {
@@ -165,7 +178,7 @@ export function useInstances(args: {
           port: p || 0,
           detail: payload?.detail,
         });
-        setHerd((prev) => ({ ...prev, local: process }));
+        applyLocalState(process);
       });
       await add(DESKTOP_EVENTS.focusComposer, () => {
         window.dispatchEvent(new Event(DESKTOP_EVENTS.focusComposer));
@@ -179,7 +192,7 @@ export function useInstances(args: {
         .serveStatus()
         .then((st) => {
           if (st.port) setLocalServePort(st.port);
-          setHerd((prev) => ({ ...prev, local: serveToProcess(st) }));
+          applyLocalState(serveToProcess(st));
         })
         .catch(() => {});
     };

@@ -84,7 +84,7 @@ describe("W20A KlankerList boot loading state", () => {
 });
 
 describe("W20A OnboardingEmpty boot loading state", () => {
-  it("shows starting rows and hides the create CTA while loading", async () => {
+  it("shows calm boot state and hides the create CTA while loading", async () => {
     const r = await renderInDom(React.createElement(OnboardingEmpty, {
       workspace: "",
       persona: "",
@@ -95,9 +95,8 @@ describe("W20A OnboardingEmpty boot loading state", () => {
       onNewWorkspace: () => {},
     }));
     try {
-      assert.ok(r.text().includes("Starting local Klanker…"), "loading headline missing");
-      assert.ok(r.text().includes("loading…"), "workspace loading row missing");
-      assert.ok(r.text().includes("starting…"), "shell starting row missing");
+      assert.ok(r.text().includes("Starting Klanker…"), "loading headline missing");
+      assert.ok(r.text().includes("Connecting local host…"), "connecting hint missing");
       assert.ok(!r.text().includes("Create workspace"), "CTA visible during boot");
     } finally {
       r.unmount();
@@ -116,9 +115,53 @@ describe("W20A OnboardingEmpty boot loading state", () => {
     }));
     try {
       assert.ok(r.text().includes("Create workspace"), "CTA missing on genuine empty state");
-      assert.ok(!r.text().includes("Starting local Klanker…"), "loading headline leaked");
+      assert.ok(!r.text().includes("Starting Klanker…"), "loading headline leaked");
     } finally {
       r.unmount();
+    }
+  });
+
+  it("renders centered Klanker identity without redundant status cards and adapts starters to repo vs general workspaces", async () => {
+    const rGeneral = await renderInDom(React.createElement(OnboardingEmpty, {
+      workspace: "mainpc",
+      persona: "Nova",
+      personaRole: "Research partner",
+      hasWorkspace: true,
+      hasPersona: true,
+      hasRepo: false,
+      pendingApprovals: 0,
+      openHandoffs: 0,
+      onPrompt: () => {},
+      onNewWorkspace: () => {},
+    }));
+    try {
+      assert.ok(rGeneral.text().includes("Nova"), "Klanker name missing");
+      assert.ok(rGeneral.text().includes("Research partner"), "Klanker role missing");
+      assert.equal(rGeneral.text().toLowerCase().includes("local shell"), false, "redundant local shell status leaked");
+      assert.equal(rGeneral.text().toLowerCase().includes("klanker workbench"), false, "boilerplate workbench header leaked");
+      assert.ok(rGeneral.text().includes("Summarize notes"), "general starter missing");
+      assert.equal(rGeneral.text().includes("Run checks"), false, "repo starter leaked into general workspace");
+    } finally {
+      rGeneral.unmount();
+    }
+
+    const rRepo = await renderInDom(React.createElement(OnboardingEmpty, {
+      workspace: "klanker",
+      persona: "Coder",
+      hasWorkspace: true,
+      hasPersona: true,
+      hasRepo: true,
+      pendingApprovals: 1,
+      openHandoffs: 2,
+      onPrompt: () => {},
+      onNewWorkspace: () => {},
+    }));
+    try {
+      assert.ok(rRepo.text().includes("Recent changes"), "repo starter missing");
+      assert.ok(rRepo.text().includes("1 approval waiting"), "pending approval pill missing");
+      assert.ok(rRepo.text().includes("2 open handoffs"), "open handoff pill missing");
+    } finally {
+      rRepo.unmount();
     }
   });
 });
