@@ -6,7 +6,7 @@ import { useDesktopUpdater } from "../hooks/useDesktopUpdater.ts";
  *  Renders only inside the Tauri desktop shell — browser/relay web users
  *  update through their own channel, not the app bundler. */
 export const UpdaterSection: React.FC = () => {
-  const { info, phase, error, check, install } = useDesktopUpdater();
+  const { info, currentVersion, phase, error, check, install } = useDesktopUpdater();
   if (!isDesktopRuntime()) return null;
 
   const status =
@@ -26,8 +26,8 @@ export const UpdaterSection: React.FC = () => {
     <div className="border border-subtle rounded-md p-3" data-testid="updates-card">
       <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Updates</div>
       <div className="flex items-center gap-2">
-        {info?.current_version && (
-          <span className="text-[10px] text-ink-dim">current {info.current_version}</span>
+        {currentVersion && (
+          <span className="text-[10px] text-ink-dim">current {currentVersion}</span>
         )}
         <span
           className={`text-[10px] ${phase === "error" ? "text-red-500" : info?.available ? "text-ink-primary" : "text-ink-dim"}`}

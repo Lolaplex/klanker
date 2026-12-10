@@ -222,10 +222,11 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
       </div>
 
-      {/* Dense desktop command row (>=768px), intentionally unchanged in ergonomics. */}
+      {/* Dense desktop command row (>=768px). Breadcrumb sits left so the
+       *  workspace anchor stays visible when the controls squeeze the row —
+       *  it truncates tail-first instead of colliding with pinned actions. */}
       <div className="hidden h-11 items-center gap-2 px-2 md:flex" data-tauri-drag-region>
-        <div className="min-w-0 flex-1" data-tauri-drag-region />
-        <nav aria-label="Current context" className="flex min-w-0 items-center gap-1 overflow-hidden font-mono text-[11px]" data-tauri-drag-region>
+        <nav aria-label="Current context" className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden font-mono text-[11px]" data-tauri-drag-region>
           {activeInstance ? (
             <>
               <button type="button" onClick={onOpenWorkspace} className="max-w-32 truncate rounded px-1 py-1 text-left font-semibold text-ink-primary hover:bg-hover" title="Workspace settings">
@@ -257,7 +258,7 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </nav>
 
-        <div className="flex flex-1 items-center justify-end gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {pendingApprovals > 0 && (
             <span className="rounded-full border border-strong bg-accent px-1.5 py-0.5 font-mono text-[9px] text-accent-ink" title="Pending approvals">
               {pendingApprovals}

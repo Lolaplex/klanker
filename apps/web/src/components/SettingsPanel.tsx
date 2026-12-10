@@ -35,7 +35,7 @@ interface SettingsPanelProps {
    *  the devices tab). */
   initialTab?: SettingsTab;
   onClose: () => void;
-  onSave: (settings: DesktopSettings) => void;
+  onSave: (settings: DesktopSettings) => void | Promise<void>;
   /** Open the first-launch steps again. The host record is the source. */
   onRestartStart?: () => void;
   onProvidersChanged?: () => void;
@@ -86,13 +86,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [hostLabel, setHostLabel] = useState<string | null>(() => hostInfoSwr.data?.host_label || null);
   const [hostLabelDraft, setHostLabelDraft] = useState(() => hostInfoSwr.data?.host_label || "");
   const [hostNote, setHostNote] = useState<string | null>(null);
-  // Desktop app version + update flow (klanker#169 U15): api.checkAppUpdates
-  // / installAppUpdate / klankerVersion were already wired in services but
-  // never surfaced anywhere.
-  const [appVersion, setAppVersion] = useState("");
-  const [updateInfo, setUpdateInfo] = useState<{ available: boolean; version?: string } | null>(null);
-  const [updateBusy, setUpdateBusy] = useState(false);
-  const [updateNote, setUpdateNote] = useState<string | null>(null);
+  const [saveNote, setSaveNote] = useState<string | null>(null);
   const [quickAsk, setQuickAsk] = useState<QuickAskConfig>({ enabled: true, shortcut: "Alt+Space" });
   const [quickAskShortcut, setQuickAskShortcut] = useState("Alt+Space");
   const [quickAskBusy, setQuickAskBusy] = useState(false);
@@ -111,10 +105,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     void api.autostartIsEnabled().then((on) => {
       setDraft((d) => (d.autostart === on ? d : { ...d, autostart: on }));
     });
-    void api
-      .klankerVersion()
-      .then((v) => setAppVersion(v.klanker_version || ""))
-      .catch(() => {});
     void getQuickAskConfig()
       .then((cfg) => {
         setQuickAsk(cfg);
@@ -134,35 +124,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   // Save is wired to exactly what this panel owns: host_label (PATCH
   // /v1/host) plus the desktop settings draft (autostart/hub_mode).
-  const checkUpdate = async () => {
-    if (updateBusy) return;
-    setUpdateBusy(true);
-    setUpdateNote(null);
-    try {
-      const info = await api.checkAppUpdates();
-      setUpdateInfo({ available: !!info.available, version: info.version || undefined });
-      if (!info.available) setUpdateNote("up to date");
-    } catch (e) {
-      setUpdateNote(e instanceof Error ? e.message : String(e));
-    } finally {
-      setUpdateBusy(false);
-    }
-  };
-
-  const installUpdate = async () => {
-    if (updateBusy) return;
-    setUpdateBusy(true);
-    setUpdateNote(null);
-    try {
-      await api.installAppUpdate();
-      setUpdateNote("update installing — the app restarts when ready");
-    } catch (e) {
-      setUpdateNote(e instanceof Error ? e.message : String(e));
-    } finally {
-      setUpdateBusy(false);
-    }
-  };
-
   const saveQuickAsk = async (enabled = quickAsk.enabled, shortcut = quickAskShortcut) => {
     if (quickAskBusy) return;
     const formatError = quickAskShortcutFormatError(shortcut);
@@ -227,6 +188,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     setHostNote(null);
+    setSaveNote(null);
     const nextLabel = hostLabelDraft.trim();
     if (nextLabel && nextLabel !== (hostLabel || "")) {
       try {
@@ -238,7 +200,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         return;
       }
     }
-    onSave({ ...draft, workspace: draft.workspace.trim() });
+    try {
+      await onSave({ ...draft, workspace: draft.workspace.trim() });
+      setSaveNote("saved — close when you're done");
+    } catch (e) {
+      setHostNote(e instanceof Error ? e.message : String(e));
+      return;
+    }
   };
 
   return (
@@ -421,34 +389,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </p>
                   </div>
                 </div>
-                <div className="mt-2 border-t border-subtle pt-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-ink-secondary">
-                      App version{appVersion ? `: ${appVersion}` : ""}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={updateBusy}
-                      onClick={() => void checkUpdate()}
-                      className="inline-flex min-h-7 items-center px-2.5 py-1 bg-surface border border-subtle rounded-md text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated disabled:opacity-50"
-                      aria-label="Check for app updates"
-                    >
-                      {updateBusy ? "checking…" : "check for updates"}
-                    </button>
-                    {updateInfo?.available && (
-                      <button
-                        type="button"
-                        disabled={updateBusy}
-                        onClick={() => void installUpdate()}
-                        className="inline-flex min-h-7 items-center px-2.5 py-1 bg-accent text-accent-ink border border-accent rounded-md text-[10px] hover:bg-accent-hover disabled:opacity-50"
-                        aria-label={`Install update ${updateInfo.version || ""}`}
-                      >
-                        install {updateInfo.version || "update"}
-                      </button>
-                    )}
-                  </div>
-                  {updateNote && <p className="text-[10px] text-ink-dim mt-1">{updateNote}</p>}
-                </div>
               </div>
             )}
               </div>
@@ -465,6 +405,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             )}
 
             <div className="flex items-center justify-end space-x-2">
+              {saveNote && <span className="text-[10px] text-ink-dim">{saveNote}</span>}
               <button type="button" onClick={onClose} className="inline-flex min-h-9 items-center px-3 py-1.5 text-ink-muted hover:text-ink-primary">
                 Cancel
               </button>

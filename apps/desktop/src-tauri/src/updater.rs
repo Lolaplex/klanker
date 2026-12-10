@@ -11,6 +11,13 @@ pub struct UpdateInfo {
     pub body: Option<String>,
 }
 
+/// Bundle version without touching the update endpoint — the settings card
+/// shows "current x.y.z" before the first check.
+#[tauri::command]
+pub fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 #[tauri::command]
 pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
     let current_version = app.package_info().version.to_string();

@@ -302,9 +302,11 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   }, [focusSession]);
 
   const q = query.trim().toLowerCase();
+  // Max tracks the viewport so an enlarged sidebar plus the workbench rail
+  // can never squeeze the chat column to zero on the 800px-min window.
   const widthClasses = collapsed
     ? "md:w-[52px] md:min-w-[52px] md:max-w-[52px]"
-    : "md:w-[var(--sidebar-width)] md:min-w-[208px] md:max-w-[420px]";
+    : "md:w-[var(--sidebar-width)] md:min-w-[208px] md:max-w-[min(420px,30vw)]";
   const iconMode = collapsed && desktopViewport;
   const actionIconCell = "flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary md:h-8 md:w-8";
 
