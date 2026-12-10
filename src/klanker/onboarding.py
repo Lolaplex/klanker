@@ -1,15 +1,15 @@
-"""First-launch progress for one user, stored on the host.
+"""First-launch progress for one user, stored in the user plane.
 
-The record lives on the host store (``<host>/store.db``) as one
-``user:onboarding`` value, on the entity ``user:<id>``. Every workspace
-store on this host gets the same value. The attribute is in the sync
-domain, so another device that shares a workspace receives it. A read
-with an empty host store adopts that mirror.
+The canonical record lives in ``<host>/users/<uid>/store.db`` as one
+``user:onboarding`` value on entity ``user:<uid>``.  User-plane op-log sync
+replicates it only to host-role devices explicitly admitted by that user's
+``sync_hosts``.  ``users.json`` stays on the never-sync boundary and remains
+only an identity-registry input.
 
-This follows the host-store pattern used for the persona face: the host
-file is the copy this machine reads, and the workspace file is what
-moves. ``users.json`` stays on the never-sync boundary and is only a
-source of user ids.
+Legacy installs stored the same value in ``<host>/store.db`` and mirrored it
+into workspace stores.  Reads and serve-time migration adopt the newest
+legacy value into the user store once; new writes never fan out to host or
+workspace mirror stores.
 
 Decision: Fabian, chat, 2026-11-30. The flow runs once per user. A later
 launch resumes the last step. Inside the questionnaire, a later launch
@@ -214,7 +214,8 @@ def submit_page(
         stored["name"] = _name(answers.get("name"))
         if not stored["did"]:
             stored["did"] = mint_user_did(host, current["user"])
-        _write_profile_identity(host, workspace, stored["name"], stored["did"])
+        _write_profile_identity(
+            host, workspace, stored["name"], stored["did"], user_id=current["user"])
     elif page == "vocation":
         if skip:
             stored["vocation"] = []
@@ -439,41 +440,77 @@ def backfill_profile_identity(host) -> int:
     Returns the number of records folded.
     """
     folded = 0
-    for _user_id, record in _scan_known(host).items():
+    for user_id, record in _scan_known(host).items():
         answers = record.get("answers") or {}
         name = str(answers.get("name") or "").strip()
         did = str(answers.get("did") or "").strip()
         if name or did:
-            _write_profile_identity(host, "", name, did, only_blank=True)
+            _write_profile_identity(
+                host, "", name, did, only_blank=True, user_id=user_id)
             folded += 1
     return folded
 
 
 def _write_profile_identity(host, workspace: str, name: str, did: str,
-                            *, only_blank: bool = False) -> None:
-    """Fold the claimed identity into workspace USER.md and users.json.
+                            *, only_blank: bool = False, user_id: str = "") -> None:
+    """Fold the claimed identity into user-plane ``memory/USER.md``.
 
     The submitted name + minted DID are the operator's explicit identity
-    claim. The DID binds every first-party users.json fragment of this
-    person; ``## Who`` then carries ``- Name:``/``- DID:``/``- Channels:``
-    so turns stamp the canonical name on recorded events instead of
-    rendering ``USER`` — and any channel record that later binds under the
-    same DID inherits it. Targets the workspace the flow ran in, or every
-    workspace on the host when the caller passes none. ``only_blank``
-    never overwrites a filled row (backfill path).
+    claim.  The canonical profile lives in the user plane, never in a
+    workspace memory mirror that shared workspaces could leak.  Very old
+    agents-workspace installs without a user plane fall back to the legacy
+    workspace-memory behavior.  ``only_blank`` never overwrites a filled row
+    (backfill/replication materialization path).
     """
     channels = _bind_operator_did(host, did) if did else []
     rows = {"Name": name, "DID": did}
     if channels:
         rows["Channels"] = ", ".join(channels)
+    try:
+        from .userplane import UserPlaneUnavailable, resolve_or_create_user
+
+        user = resolve_or_create_user(host, user_id)
+    except UserPlaneUnavailable:
+        user = None
+    if user is not None:
+        _merge_who_rows(Path(user.user_md), rows, only_blank=only_blank)
+        return
+
+    # Legacy fallback only: pre-user-plane hosts have no users/<uid> tree.
     raw = (workspace or "").strip()
     if raw:
-        targets = [Path(host.workspace(raw).dir)]
+        targets = [host.workspace(raw)]
     else:
         root = Path(host.workspaces_dir)
-        targets = [c for c in sorted(root.iterdir()) if c.is_dir()] if root.is_dir() else []
-    for ws_dir in targets:
-        _merge_who_rows(Path(ws_dir) / "memory" / "USER.md", rows, only_blank=only_blank)
+        targets = [host.workspace(c.name) for c in sorted(root.iterdir()) if c.is_dir()] if root.is_dir() else []
+    for ws in targets:
+        try:
+            shared = bool(callable(getattr(ws, "is_shared", None)) and ws.is_shared())
+        except Exception:  # noqa: BLE001 - privacy fallback fails closed
+            shared = True
+        try:
+            from .userplane import is_container_workspace
+
+            container = is_container_workspace(ws)
+        except Exception:  # noqa: BLE001 - privacy fallback fails closed
+            container = True
+        if shared or container:
+            continue
+        _merge_who_rows(Path(ws.dir) / "memory" / "USER.md", rows, only_blank=only_blank)
+
+
+def materialize_replicated_identity(host, user_id: str) -> bool:
+    """Materialize a replicated onboarding identity into user-plane USER.md."""
+    record = _read_user(host, user_id)
+    if record is None:
+        return False
+    answers = record.get("answers") or {}
+    name = str(answers.get("name") or "").strip()
+    did = str(answers.get("did") or "").strip()
+    if not (name or did):
+        return False
+    _write_profile_identity(host, "", name, did, only_blank=True, user_id=user_id)
+    return True
 
 
 def _merge_who_rows(path: Path, rows: dict[str, str], *, only_blank: bool = False) -> None:
@@ -625,21 +662,13 @@ def public_view(record: dict[str, Any], *, ambiguous: bool = False) -> dict[str,
 
 
 def read_progress(*, workspace: str = "", user: str = "") -> dict[str, Any]:
-    """The stored progress. An empty host store adopts a workspace mirror."""
+    """The stored user-plane progress, adopting legacy host/workspace state once."""
     host = _host()
     _check_workspace(host, workspace)
     user_id = resolve_user(host, user)
     direct = _read_user(host, user_id)
     if direct is not None:
         return public_view(direct)
-    if user_id == "local":
-        found = _scan_known(host)
-        if len(found) > 1:
-            return public_view(fresh_record("local"), ambiguous=True)
-        if len(found) == 1:
-            adopted = next(iter(found.values()))
-            _save(host, adopted)
-            return public_view(adopted)
     return public_view(fresh_record(user_id))
 
 
@@ -651,7 +680,7 @@ def apply_progress(
     page: str = "",
     answers: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Apply one action and store the result on the host and its mirrors."""
+    """Apply one action and store the result in the user-plane store."""
     if action not in _ACTIONS:
         raise OnboardingError("The action is not valid.")
     host = _host()
@@ -665,33 +694,34 @@ def apply_progress(
 
 
 def resolve_user(host, explicit: str) -> str:
-    """Explicit id, else the only user on the host, else ``local``."""
+    """Explicit user id, else the host owner user (created lazily).
+
+    Legacy onboarding records predate ``users.json`` aliases, so a valid
+    explicit id is initialized as a user-plane store even when the identity
+    registry does not mention it.  Malformed ids still fail closed.
+    """
     raw = (explicit or "").strip()
-    if raw:
-        return _check_user(raw)
-    names = listed_users(host)
-    if len(names) == 1:
-        return names[0]
-    return "local"
+    try:
+        if raw and raw not in ("local", "web"):
+            try:
+                user = host.resolve_user(raw, create=True)
+            except ValueError:
+                if not _USER_ID.match(raw):
+                    raise
+                user = host.user(raw).init()
+        else:
+            user = host.ensure_owner_user()
+    except (AttributeError, ValueError) as exc:
+        raise OnboardingError("The user record is not valid.") from exc
+    return _check_user(str(user.id))
 
 
 def listed_users(host) -> list[str]:
-    path = host.users_file()
-    if not path.is_file():
-        return []
+    """Initialized user-plane users; the legacy identity registry is not canonical."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        return [_check_user(str(user.id)) for user in host.list_users()]
+    except AttributeError as exc:
         raise OnboardingError("The user record is not valid.") from exc
-    users = data.get("users") if isinstance(data, dict) else None
-    if not isinstance(users, dict):
-        return []
-    out: list[str] = []
-    for key in users:
-        text = str(key or "").strip()
-        if text:
-            out.append(_check_user(text))
-    return out
 
 
 def _plain(record: dict[str, Any]) -> dict[str, Any]:
@@ -902,14 +932,41 @@ def _host():
 
 
 def _host_file(host) -> Path:
+    """Legacy pre-user-plane host copy (adoption input only)."""
     return Path(host.dir) / "store.db"
 
 
 def _mirror_files(host) -> list[Path]:
+    """Legacy pre-user-plane workspace mirrors (adoption inputs only)."""
     root = Path(host.workspaces_dir)
     if not root.is_dir():
         return []
     return [child / "store.db" for child in sorted(root.iterdir()) if child.is_dir()]
+
+
+def _user_file(host, user_id: str) -> Path:
+    try:
+        try:
+            user = host.resolve_user(user_id, create=True)
+        except ValueError:
+            # Legacy onboarding users often existed only as mirrored op-log
+            # entities, with no users.json row.  A shape-valid id can still be
+            # adopted into its canonical user-plane dir; malformed ids cannot.
+            if not _USER_ID.match(user_id or ""):
+                raise
+            user = host.user(user_id).init()
+    except ValueError:
+        raise OnboardingError("The user record is not valid.") from None
+    except AttributeError as exc:
+        raise OnboardingError("The user record is not valid.") from exc
+    return Path(user.store_db)
+
+
+def _user_store_files(host) -> list[Path]:
+    try:
+        return [Path(user.store_db) for user in host.list_users()]
+    except AttributeError:
+        return []
 
 
 def _connect(path: Path, create: bool):
@@ -927,60 +984,119 @@ def _connect(path: Path, create: bool):
 
 
 def _read_user(host, user_id: str) -> dict[str, Any] | None:
-    """Host copy first. A workspace-only value is copied up and kept."""
-    host_rec = _read_one(_host_file(host), user_id)
-    if host_rec is not None:
-        return host_rec
-    for path in _mirror_files(host):
-        mirrored = _read_one(path, user_id)
-        if mirrored is not None:
-            _write_raw(_host_file(host), mirrored)
-            return mirrored
+    """Canonical user-plane copy first; newest legacy copy adopts upward once."""
+    user_path = _user_file(host, user_id)
+    direct = _read_one(user_path, user_id)
+    if direct is not None:
+        return direct
+    legacy = _legacy_record(host, user_id)
+    if legacy is not None:
+        record, _ord = legacy
+        _write_raw(user_path, record)
+        return record
     return None
 
 
+def adopt_legacy_progress(host, user_id: str) -> bool:
+    """One-time adoption helper for serve/user-sync migration; True when copied."""
+    user_id = _check_user(user_id)
+    user_path = _user_file(host, user_id)
+    if _read_one(user_path, user_id) is not None:
+        return False
+    legacy = _legacy_record(host, user_id)
+    if legacy is None:
+        return False
+    _write_raw(user_path, legacy[0])
+    return True
+
+
+def _legacy_record(host, user_id: str) -> tuple[dict[str, Any], str] | None:
+    best: tuple[dict[str, Any], str] | None = None
+    for path in [_host_file(host), *_mirror_files(host)]:
+        row = _read_one_row(path, user_id)
+        if row is None:
+            continue
+        record, ord_key = row
+        if best is None or ord_key > best[1]:
+            best = (record, ord_key)
+    return best
+
+
 def _scan_known(host) -> dict[str, dict[str, Any]]:
-    found: dict[str, dict[str, Any]] = {}
-    paths = [_host_file(host), *_mirror_files(host)]
-    for path in paths:
-        for user_id, record in _scan(path):
-            found.setdefault(user_id, record)
-    return found
+    """Known onboarding records, canonical user stores first then legacy inputs."""
+    best: dict[str, tuple[dict[str, Any], str]] = {}
+
+    def fold(paths: list[Path]) -> None:
+        for path in paths:
+            for user_id, record, ord_key in _scan_rows(path):
+                prev = best.get(user_id)
+                if prev is None or ord_key > prev[1]:
+                    best[user_id] = (record, ord_key)
+
+    canonical = _user_store_files(host)
+    fold(canonical)
+    canonical_users = set(best)
+    legacy_best: dict[str, tuple[dict[str, Any], str]] = {}
+    for path in [_host_file(host), *_mirror_files(host)]:
+        for user_id, record, ord_key in _scan_rows(path):
+            if user_id in canonical_users:
+                continue
+            prev = legacy_best.get(user_id)
+            if prev is None or ord_key > prev[1]:
+                legacy_best[user_id] = (record, ord_key)
+    best.update(legacy_best)
+    return {uid: row[0] for uid, row in best.items()}
 
 
 def _scan(path: Path) -> list[tuple[str, dict[str, Any]]]:
+    return [(uid, record) for uid, record, _ord in _scan_rows(path)]
+
+
+def _scan_rows(path: Path) -> list[tuple[str, dict[str, Any], str]]:
     conn = _connect(path, create=False)
     if conn is None:
         return []
     try:
         rows = conn.execute(
-            "SELECT e, v FROM v_current WHERE a = ?",
+            "SELECT e, v, ord FROM datom WHERE a = ? AND added = 1 ORDER BY ord",
             (ONBOARDING_ATTR,),
         ).fetchall()
     finally:
         conn.close()
-    out: list[tuple[str, dict[str, Any]]] = []
-    for eid, raw in rows:
+    latest: dict[str, tuple[Any, str]] = {}
+    for eid, raw, ord_key in rows:
         if not isinstance(eid, str) or not eid.startswith("user:"):
             continue
         user_id = eid[len("user:") :]
-        out.append((user_id, _parse_stored(raw, user_id)))
+        key = str(ord_key or "")
+        if user_id not in latest or key >= latest[user_id][1]:
+            latest[user_id] = (raw, key)
+    out: list[tuple[str, dict[str, Any], str]] = []
+    for user_id, (raw, ord_key) in latest.items():
+        out.append((user_id, _parse_stored(raw, user_id), ord_key))
     return out
 
 
 def _read_one(path: Path, user_id: str) -> dict[str, Any] | None:
+    row = _read_one_row(path, user_id)
+    return row[0] if row is not None else None
+
+
+def _read_one_row(path: Path, user_id: str) -> tuple[dict[str, Any], str] | None:
     conn = _connect(path, create=False)
     if conn is None:
         return None
     try:
-        from agents_store.store import Store
-
-        raw = Store(conn, "onboarding").view(f"user:{user_id}").get(ONBOARDING_ATTR)
+        row = conn.execute(
+            "SELECT v, ord FROM datom WHERE e = ? AND a = ? AND added = 1"
+            " ORDER BY ord DESC LIMIT 1",
+            (f"user:{user_id}", ONBOARDING_ATTR),
+        ).fetchone()
     finally:
         conn.close()
-    if raw in (None, ""):
+    if row is None or row[0] in (None, ""):
         return None
-    return _parse_stored(raw, user_id)
+    return _parse_stored(row[0], user_id), str(row[1] or "")
 
 
 def _parse_stored(raw: Any, user_id: str) -> dict[str, Any]:
@@ -999,12 +1115,18 @@ def _parse_stored(raw: Any, user_id: str) -> dict[str, Any]:
 
 def _save(host, record: dict[str, Any]) -> None:
     plain = _plain(record)
-    _write_raw(_host_file(host), plain)
-    for path in _mirror_files(host):
-        _write_raw(path, plain)
+    _write_raw(_user_file(host, plain["user"]), plain)
+    try:
+        from .usersync import _get_runtime
+
+        rt = _get_runtime()
+        if rt is not None and hasattr(rt, "notify"):
+            rt.notify()
+    except Exception:  # noqa: BLE001 - periodic sync still drains without wake
+        pass
 
 
-def _write_raw(path: Path, record: dict[str, Any]) -> None:
+def _write_raw(path: Path, record: dict[str, Any], *, node: str = "") -> None:
     plain = _plain(record)
     conn = _connect(path, create=True)
     if conn is None:
@@ -1013,7 +1135,11 @@ def _write_raw(path: Path, record: dict[str, Any]) -> None:
         from agents_store.contracts import Change
         from agents_store.store import Store
 
-        store = Store(conn, "onboarding")
+        if not node:
+            from .msgsync import local_node_id
+
+            node = local_node_id()
+        store = Store(conn, node)
         eid = f"user:{plain['user']}"
         if not _entity_exists(conn, eid):
             minted = store.transact(

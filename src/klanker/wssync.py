@@ -895,17 +895,8 @@ class WsSync:
                               self.ws_id, exc_info=True)
                 _emit_local_event("notif.changed", {"source": "sync"},
                                   workspace=self.ws_id)
-            if _batch_touches(payload.get("envelopes") or [], ("notif_pref:",)):
-                try:
-                    from .notifsync import apply_replicated_notif_prefs
-
-                    apply_replicated_notif_prefs(self.ws_dir)
-                except Exception:
-                    log.debug("ws %s: notif prefs sync apply failed",
-                              self.ws_id, exc_info=True)
-                _emit_local_event(
-                    "notif.changed", {"source": "sync", "prefs": True},
-                    workspace=self.ws_id)
+            # notif_pref:* is user-plane state. Workspace replication must
+            # never materialize or forward it; usersync owns that hook.
             if _batch_touches(payload.get("envelopes") or [], ("state:",)):
                 # Remote synced-store chrome rows: re-read the touched
                 # entities as committed and fan them onto the local relay

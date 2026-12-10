@@ -157,28 +157,61 @@ def _canonical_json(value: Any) -> str:
     )
 
 
-def _store_db_path(ws, *, host=None) -> Path | None:
-    if ws is None:
+def _owner_user(host, *, create: bool = True):
+    if host is None:
+        try:
+            from agents_workspace import Host
+
+            host = Host.from_env()
+        except Exception:  # noqa: BLE001
+            return None
+    try:
+        if create:
+            return host.ensure_owner_user()
+        uid = host.owner_user_id(create=False)
+        return host.user(uid) if uid and host.user_exists(uid) else None
+    except Exception:  # noqa: BLE001
         return None
-    store_db = getattr(ws, "store_db", None)
-    if store_db:
-        return Path(store_db)
-    ws_dir = getattr(ws, "dir", None)
-    if ws_dir:
-        return Path(ws_dir) / "store.db"
-    if isinstance(ws, (str, os.PathLike)):
-        text = str(ws)
+
+
+def _store_db_path(ref, *, host=None) -> Path | None:
+    """Resolve a user-plane store path for preference projection.
+
+    User objects and explicit user dirs/db paths are honored directly.  A
+    workspace object/id is a legacy caller shape and intentionally resolves
+    to the host owner's user store — never to the workspace store.
+    """
+    if ref is None:
+        user = _owner_user(host)
+        return Path(user.store_db) if user is not None else None
+    # agents-workspace User has user.json + memory domains; Workspace does not.
+    if getattr(ref, "user_file", None) is not None:
+        store_db = getattr(ref, "store_db", None)
+        return Path(store_db) if store_db else None
+    if isinstance(ref, (str, os.PathLike)):
+        path = Path(ref)
+        text = str(ref)
+        if path.suffix == ".db":
+            return path
+        if (path / "user.json").is_file() or path.parent.name == "users":
+            return path / "store.db"
+        # Legacy workspace-id caller shape: fold to the owner user plane.
         if host is not None:
             try:
                 if host.workspace_exists(text):
-                    return Path(host.workspace(text).store_db)
-            except Exception:  # noqa: BLE001 - fall through to env/path resolution
+                    user = _owner_user(host)
+                    return Path(user.store_db) if user is not None else None
+            except Exception:  # noqa: BLE001
                 pass
-        resolved = _workspace(text)
-        if resolved is not None:
-            return Path(resolved.store_db)
-        path = Path(text)
-        return path if path.suffix == ".db" else path / "store.db"
+        # A plain existing directory is accepted as an explicit user dir in
+        # tests/fixtures even before user.json appears.
+        if path.is_dir() and not (path / "workspace.json").is_file():
+            return path / "store.db"
+        user = _owner_user(host)
+        return Path(user.store_db) if user is not None else None
+    if getattr(ref, "dir", None) is not None:
+        user = _owner_user(host or getattr(ref, "host", None))
+        return Path(user.store_db) if user is not None else None
     return None
 
 
@@ -201,27 +234,85 @@ def _sanitize_portable_prefs(portable_prefs: dict[str, Any]) -> dict[str, Any] |
     return clean
 
 
-def _workspace_syncable(ws) -> bool:
-    syncable = getattr(ws, "is_syncable", None)
-    if callable(syncable):
-        try:
-            return bool(syncable())
-        except Exception:  # noqa: BLE001 - fail closed
+def _portable_row_timestamp(row: tuple[dict[str, Any], str] | None) -> float:
+    if row is None:
+        return 0.0
+    return _pref_timestamp((row[0] or {}).get("updated_at"))
+
+
+def adopt_legacy_notif_prefs(*, host=None, user_id: str = "") -> bool:
+    """Adopt the newest legacy workspace/host prefs replica into the user store.
+
+    Pre-user-plane installs fanned the same portable snapshot through every
+    syncable workspace store.  The user store is canonical now; this helper
+    copies the newest legacy snapshot once when the user store has no prefs
+    row.  Existing legacy rows are left untouched as inert history.
+    """
+    try:
+        from agents_workspace import Host
+
+        host = host or Host.from_env()
+        user = host.resolve_user(user_id, create=True) if user_id else host.ensure_owner_user()
+    except Exception:  # noqa: BLE001 - no user plane means no adoption target
+        return False
+    target_path = Path(user.store_db)
+    conn = None
+    try:
+        conn = _connect(target_path)
+        ensure_domains(conn)
+        if _portable_pref_row_from_store(conn) is not None:
             return False
-    return str(getattr(ws, "sync_policy", "local") or "local").strip().lower() in ("synced", "shared")
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    candidates: list[tuple[dict[str, Any], str]] = []
+    paths = [Path(host.dir) / "store.db"]
+    try:
+        paths.extend(Path(ws.store_db) for ws in host.list_workspaces())
+    except Exception:  # noqa: BLE001 - partial scans are still useful
+        pass
+    for path in paths:
+        if not path.is_file():
+            continue
+        conn = None
+        try:
+            conn = _connect(path)
+            row = _portable_pref_row_from_store(conn)
+            if row is not None:
+                candidates.append(row)
+        except Exception:  # noqa: BLE001 - one corrupt legacy store is not fatal
+            continue
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+    if not candidates:
+        return False
+    portable, origin = max(candidates, key=_portable_row_timestamp)
+    return project_notif_prefs(user, portable, origin_host=origin)
 
 
-def project_notif_prefs(ws, portable_prefs: dict[str, Any], *, origin_host: str = "") -> bool:
-    """Project the sanitized portable prefs snapshot into one workspace store.
+def project_notif_prefs(user, portable_prefs: dict[str, Any], *, origin_host: str = "") -> bool:
+    """Project the sanitized portable prefs snapshot into the user-plane store.
 
     The wire shape is intentionally narrower than ``notification_prefs.json``:
     relay's ``extract_portable_prefs`` is the only allowed input transform, so
     channel master switches, targets, tokens, webhook endpoints, VAPID keys and
     host vault data have no representation here. Semantic last-writer-wins is
     guarded on the embedded ``updated_at`` rather than raw HLC arrival order.
+    Legacy workspace-shaped callers are folded to the owner user store; no
+    workspace store is ever written for preferences.
     """
     portable = _sanitize_portable_prefs(portable_prefs)
-    path = _store_db_path(ws)
+    path = _store_db_path(user)
     if portable is None or path is None:
         return False
     conn = None
@@ -273,13 +364,13 @@ def project_notif_prefs(ws, portable_prefs: dict[str, Any], *, origin_host: str 
                 ingest(conn, origin_actor, seq, hlc, datoms)
         if datoms:
             try:
-                from .wssync import _get_runtime
+                from .usersync import _get_runtime as _get_user_runtime
 
-                rt = _get_runtime()
+                rt = _get_user_runtime()
                 if rt:
                     rt.notify()
             except Exception:  # noqa: BLE001 - the next tick still drains
-                log.debug("notif prefs sync wake failed", exc_info=True)
+                log.debug("notif prefs user-sync wake failed", exc_info=True)
         return True
     except Exception:  # noqa: BLE001 - projection is best-effort by contract
         log.debug("notification prefs projection failed", exc_info=True)
@@ -292,28 +383,15 @@ def project_notif_prefs(ws, portable_prefs: dict[str, Any], *, origin_host: str 
                 pass
 
 
-def project_notif_prefs_to_shared_workspaces(host, portable_prefs: dict[str, Any]) -> int:
-    """Project one local prefs save into every sync-eligible local workspace."""
-    try:
-        workspaces = host.list_workspaces()
-    except Exception:  # noqa: BLE001 - prefs save hooks must never crash relay
-        log.debug("workspace enumeration for prefs projection failed", exc_info=True)
-        return 0
-    count = 0
-    for ws in workspaces:
-        if not _workspace_syncable(ws):
-            continue
-        if project_notif_prefs(ws, portable_prefs):
-            count += 1
-    return count
-
-
 def project_current_host_notif_prefs(portable_prefs: dict[str, Any]) -> int:
-    """Relay ``save_prefs`` hook entrypoint used by ``klanker serve``."""
+    """Relay ``save_prefs`` hook: project once into the owner user store."""
     try:
         from agents_workspace import Host
 
-        return project_notif_prefs_to_shared_workspaces(Host.from_env(), portable_prefs)
+        host = Host.from_env()
+        user = host.ensure_owner_user()
+        adopt_legacy_notif_prefs(host=host, user_id=str(user.id))
+        return 1 if project_notif_prefs(user, portable_prefs) else 0
     except Exception:  # noqa: BLE001 - relay catches hook errors, this is belt-and-braces
         log.debug("current-host prefs projection failed", exc_info=True)
         return 0
@@ -363,16 +441,17 @@ def _host_dir(host) -> Path | None:
     return Path(getattr(host, "dir", host))
 
 
-def apply_replicated_notif_prefs(ws, *, host=None) -> bool:
+def apply_replicated_notif_prefs(user, *, host=None) -> bool:
     """Apply the newest replicated portable prefs snapshot to the local host.
 
     ``merge_portable_prefs`` writes ``notification_prefs.json`` directly and
     never invokes the save hook, so inbound sync cannot echo itself. If a
     lower-timestamp replica transiently wins HLC conflict resolution, the
-    newer local snapshot is re-projected once; strict timestamp LWW then
-    converges without a hook loop.
+    newer local snapshot is re-projected once into the same user store;
+    strict timestamp LWW then converges without a hook loop.  There is no
+    workspace fan-out on this path.
     """
-    path = _store_db_path(ws, host=host)
+    path = _store_db_path(user, host=host)
     if path is None:
         return False
     conn = None
@@ -404,44 +483,14 @@ def apply_replicated_notif_prefs(ws, *, host=None) -> bool:
     if changed:
         if local_portable is not None:
             origin = replica_origin or local_node_id()
-            project_notif_prefs(ws, local_portable, origin_host=origin)
-            fanout_host = host
-            if fanout_host is None:
-                try:
-                    from agents_workspace import Host
-
-                    fanout_host = Host.from_env()
-                except Exception:  # noqa: BLE001 - host unknown means no fan-out
-                    fanout_host = None
-            if fanout_host is not None:
-                try:
-                    source_key = os.path.normcase(str(Path(path).resolve()))
-                except Exception:  # noqa: BLE001
-                    source_key = os.path.normcase(str(path))
-                try:
-                    workspaces = fanout_host.list_workspaces()
-                except Exception:  # noqa: BLE001 - fan-out is best-effort
-                    workspaces = []
-                for other in workspaces:
-                    if not _workspace_syncable(other):
-                        continue
-                    other_path = _store_db_path(other, host=fanout_host)
-                    if other_path is None:
-                        continue
-                    try:
-                        other_key = os.path.normcase(str(Path(other_path).resolve()))
-                    except Exception:  # noqa: BLE001
-                        other_key = os.path.normcase(str(other_path))
-                    if other_key == source_key:
-                        continue
-                    project_notif_prefs(other, local_portable, origin_host=origin)
+            project_notif_prefs(user, local_portable, origin_host=origin)
         return True
     if (
         local_portable is not None
         and _pref_timestamp(local_portable.get("updated_at"))
         >= _pref_timestamp(portable.get("updated_at"))
     ):
-        project_notif_prefs(ws, local_portable, origin_host=local_node_id())
+        project_notif_prefs(user, local_portable, origin_host=local_node_id())
     return False
 
 

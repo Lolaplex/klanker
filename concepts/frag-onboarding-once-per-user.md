@@ -5,7 +5,7 @@ provenance: Fabian, chat, 2026-12-08
 ts: 2026-12-08
 ---
 
-Belief: the first-launch flow runs once per user, across devices. The done flag, the resume step, the questionnaire page, the answers, the setup page, and the setup choices are one `user:onboarding` value on the host store, mirrored into workspace stores so the sync domain can carry them. Desktop cold start always paints the static mark. A tray open starts neither that mark nor the intro. The intro plays only as step 1 of this flow.
+Belief: the first-launch flow runs once per user, across devices. The done flag, the resume step, the questionnaire page, the answers, the setup page, and the setup choices are one canonical `user:onboarding` value in the user-plane store. Legacy host-store and workspace-store mirrors may be adopted once as input, but new writes never mirror back into workspace stores: a workspace can become shared or multi-member, while the questionnaire answers and identity are private to the human. User-plane op-log replication is the only cross-device carriage. Desktop cold start always paints the static mark. A tray open starts neither that mark nor the intro. The intro plays only as step 1 of this flow.
 
 The order is fixed: static mark on a desktop cold start, then the intro, then the questionnaire, then host setup, then the persona page. The questionnaire is four pages: name, vocation, interests, and the first goal. The name is required. Submitting the name mints a did:key with the existing key tool and stores the name and the public did on that same record. The private key stays in the host key directory. The other three questionnaire pages can be skipped.
 

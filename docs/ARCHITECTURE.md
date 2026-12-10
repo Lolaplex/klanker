@@ -26,6 +26,14 @@ hub channel. Nothing else crosses the wire.
   `users.json`, `host_paths.json`.
 - Every data workspace lives at `<host>/workspaces/<id>` and is
   selected by id (`AGENTS_WORKSPACE`), never by a process-global root.
+- The user plane is orthogonal to workspaces: `<host>/users/<uid>/`
+  holds one human's memory, rules, skills, persona templates, calendar,
+  `user.json`, and user `store.db`. User `sync_policy` is only
+  `local | synced` (never `shared`); `sync_hosts` is the non-empty
+  host-device allowlist when syncing. `AGENTS_USER`/`AGENTS_USER_DIR`
+  reach turns only for solo, non-container workspaces — shared or
+  multi-member workspaces and containers never receive them, and
+  `denied_paths` blocks user stores accordingly.
 - Dir domains inside a workspace: `memory`, `rules`, `skills`,
   `modules`, `schedules`, `traces`, `routine-runs`, `relay`,
   `personas`, `content`, `work`, `browser`. File domains:
@@ -137,11 +145,16 @@ one channel = one seq space. Downstream is a per-device SSE stream
 (`GET /v1/hub/stream`), upstream is batched envelopes
 (`POST /v1/hub/send`). Kinds: `hello`, `presence`, `op`, `rpc-req`,
 `rpc-res`, `ack`, `resync`, `ws:announce`, `ws:revoke`,
-`approval-req`, `approval-res`; a replay ring feeds `?since=` resume.
-`ws:*` frames are ws-share control traffic routed to the hub's
-`set_ws_handler` and the spoke's `ChannelClient.on_ws` (never through
-`op`); `approval-*` frames mirror host approvals across devices.
-`channel_client.py` is the spoke-side client klanker's `WsSync` uses.
+`approval-req`, `approval-res`, `user:op`, `user:ack`; a replay ring
+feeds `?since=` resume. `ws:*` frames are ws-share control traffic
+routed to the hub's `set_ws_handler` and the spoke's
+`ChannelClient.on_ws` (never through `op`); `approval-*` frames mirror
+host approvals across devices. `user:*` frames carry the private user
+plane and have no broadcast fallback: the relay rejects non-host device
+ingress before application, and klanker's hub handler re-checks the
+user's `sync_hosts` ACL for every frame and recipient.
+`channel_client.py` is the spoke-side client klanker's `WsSync` and
+`UserSync` use.
 
 Hub surface (`http_adapter.py`):
 
@@ -193,6 +206,18 @@ web bundle). `klanker serve` is where the layers join:
   tail out to connected devices. Delivery is ack-gated; local push
   fires on `notify()` (turn writes) plus a 60s tick
   (`KLANKER_SYNC_TICK_SEC`).
+- `usersync.py` `UserSyncRuntime`: the same ack-gated op-log shape for
+  `<host>/users/<uid>/store.db`, carried on `user:op`/`user:ack` frames.
+  A spoke drains only when its own channel device id is admitted by that
+  user's `sync_hosts`; the hub additionally requires the paired-device
+  registry role `host`, re-reads `user.json` for every frame, retires
+  workers when admission disappears, and fans out only to connected
+  listed host devices. Older relay builds without the user-frame API are
+  feature-detected and leave the user plane local. The tick projects
+  live user memory files into `mem:*` datoms and adopts legacy
+  onboarding/notification-pref mirrors once; inbound batches materialize
+  memory projections, portable prefs, and replicated onboarding identity
+  without workspace fan-out.
 - `wshare.py` — `klanker workspace share|unshare|members`: edits only
   local `workspace.json`; a running serve reconciles member-set diffs
   on its sync tick into `ws:announce`/`ws:revoke` frames.
@@ -222,7 +247,11 @@ web bundle). `klanker serve` is where the layers join:
   `SyncRuntime` attaches a `ChannelClient` immediately via
   `_attach_new_hubs` — no serve restart, no next-tick wait),
   `hub_disconnect`,
-  `session_host_switch` (checkpoint → rebind → cleanup).
+  `session_host_switch` (checkpoint → rebind → cleanup). The mgmt surface
+  also exposes operator-only user-plane memory/profile routes and the
+  workspace member-profile card route; ws guests can read/write only
+  their own bounded card, while device tokens are denied the broader
+  `/v1/klanker` admin surface.
 - `msgsync.py` — derived read/index projection: folds trace message
   events into `msg:*` datoms (`entity msg:<session>:<key>` where `key`
   is a content hash, never a local ordinal; origin
@@ -237,12 +266,13 @@ web bundle). `klanker serve` is where the layers join:
   v2 `op="events"` envelopes); these store rows are a queryable
   overlay only — dropping or regenerating them loses nothing durable.
 - `notifsync.py` — notification projection plus portable preference sync.
-  Relay `save_prefs` hooks project one canonical
-  `notif_pref:user_prefs` entity into every sync-eligible workspace after
-  `extract_portable_prefs` allowlisting; inbound replicas pick the newest
-  semantic `updated_at` snapshot from the op log and merge through
-  `merge_portable_prefs` without touching host-local channels, targets,
-  vault secrets, or re-firing the save hook.
+  Workspace notifications still project into their workspace store. Relay
+  `save_prefs` hooks project one canonical `notif_pref:user_prefs`
+  entity into the owner user's store after `extract_portable_prefs`
+  allowlisting — never into workspace stores. Inbound user-plane replicas
+  pick the newest semantic `updated_at` snapshot from the op log and
+  merge through `merge_portable_prefs` without touching host-local
+  channels, targets, vault secrets, or re-firing the save hook.
 - `migrate.py` — `klanker migrate --to-store`: folds `personas/`,
   `config.json`, `memory/` into `persona:<id>` / `cfg:<key>` /
   `mem:<slug>` datoms (`origin_actor="import@<host>:store"`). The store

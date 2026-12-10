@@ -544,3 +544,46 @@ test("listSessions parses last_message/last_role and listPersonas normalizes all
     restore();
   }
 });
+
+test("user-plane memory and member profile APIs use the canonical routes", async () => {
+  reset();
+  const inst = remoteInst("http://r");
+  const { calls, restore } = stubFetch(async (url, init) => {
+    if (url === "http://r/v1/klanker/user") {
+      return jsonRes({ ok: true, user: { id: "u_1", did: "did:key:zabc", sync_policy: "synced", sync_hosts: ["dev-a"] } });
+    }
+    if (url === "http://r/v1/klanker/user/memory?user=u_1&q=md") {
+      return jsonRes({ ok: true, files: [{ path: "USER.md", bytes: 12 }] });
+    }
+    if (url === "http://r/v1/klanker/user/memory/file?path=USER.md&user=u_1" && !init?.method) {
+      return jsonRes({ ok: true, content: "# private\n" });
+    }
+    if (url === "http://r/v1/klanker/user/memory/file?user=u_1" && init?.method === "PUT") {
+      assert.deepEqual(JSON.parse(String(init.body)), { path: "USER.md", content: "# private\n" });
+      return jsonRes({ ok: true });
+    }
+    if (url === "http://r/v1/workspaces/w1/members/self/profile" && !init?.method) {
+      return jsonRes({ ok: true, member: { id: "dev-a", role: "member" }, profile: { display_name: "Ada", tone: "concise" } });
+    }
+    if (url === "http://r/v1/workspaces/w1/members/dev-a/profile" && init?.method === "PUT") {
+      assert.deepEqual(JSON.parse(String(init.body)), { profile: { display_name: "Ada", tone: "concise" } });
+      return jsonRes({ ok: true, profile: { display_name: "Ada", tone: "concise" } });
+    }
+    return jsonRes({ error: `unexpected ${url}` }, 404);
+  });
+  try {
+    const user = await api.fetchUserProfile(inst);
+    assert.equal(user.id, "u_1");
+    assert.deepEqual(user.sync_hosts, ["dev-a"]);
+    assert.deepEqual(await api.listUserMemory(inst, "u_1", "md"), [{ path: "USER.md", bytes: 12 }]);
+    assert.equal(await api.readUserMemory(inst, "USER.md", "u_1"), "# private\n");
+    await api.writeUserMemory(inst, "USER.md", "# private\n", "u_1");
+    const card = await api.fetchMemberProfile(inst, "w1", "self");
+    assert.equal(card.member.id, "dev-a");
+    assert.equal(card.profile.tone, "concise");
+    assert.equal((await api.saveMemberProfile(inst, "w1", "dev-a", { display_name: "Ada", tone: "concise" })).display_name, "Ada");
+    assert.equal(calls.some((c) => String(c.url).includes("/workspaces/w1/members/self/profile")), true);
+  } finally {
+    restore();
+  }
+});

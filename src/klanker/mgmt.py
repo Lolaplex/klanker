@@ -38,6 +38,15 @@ def _runtime():
     return _rt()
 
 
+def _user_runtime():
+    try:
+        from .usersync import _runtime as _rt
+
+        return _rt()
+    except Exception:  # noqa: BLE001 - user sync is additive
+        return None
+
+
 def _hubs_path():
     from agents_workspace import Host
 
@@ -452,6 +461,9 @@ def hub_disconnect(hub_id: str) -> dict:
     rt = _runtime()
     if rt is not None:
         rt.detach_client(hub_id)
+    user_rt = _user_runtime()
+    if user_rt is not None:
+        user_rt.detach_client(hub_id)
     if not disconnect_hub(hub_id):
         return {"ok": False, "error": "unknown hub", "status": 404}
     return {"ok": True, "hub_id": hub_id}
@@ -927,8 +939,11 @@ def _skills_rows(ws) -> list[dict[str, Any]]:
 
 
 def _memory_rows(ws, query: str = "") -> list[dict[str, Any]]:
+    return _memory_rows_root(Path(ws.memory), query)
+
+
+def _memory_rows_root(root: Path, query: str = "") -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    root = ws.memory
     if root.is_dir():
         for path in sorted(root.rglob("*")):
             if not path.is_file() or path.suffix not in (".md", ".json"):
@@ -940,6 +955,36 @@ def _memory_rows(ws, query: str = "") -> list[dict[str, Any]]:
                 continue
             rows.append({"path": rel, "bytes": path.stat().st_size})
     return rows
+
+
+def _resolve_user(ref: str = ""):
+    """Resolve an explicit user id or the host owner; errors stay loud."""
+    from agents_workspace import Host
+
+    host = Host.from_env()
+    uid = str(ref or "").strip()
+    if uid:
+        if not host.user_exists(uid):
+            raise KeyError(f"unknown user: {uid}")
+        return host.user(uid)
+    return host.ensure_owner_user()
+
+
+def _user_public(user) -> dict[str, Any]:
+    return {
+        "id": str(getattr(user, "id", "") or ""),
+        "did": str(getattr(user, "did", "") or ""),
+        "display_name": str(getattr(user, "display_name", "") or ""),
+        "sync_policy": str(getattr(user, "sync_policy", "local") or "local"),
+        "sync_hosts": [str(x) for x in (getattr(user, "sync_hosts", ()) or ())],
+        "policy_error": bool(getattr(user, "policy_error", False)),
+    }
+
+
+def _notify_user_plane() -> None:
+    rt = _user_runtime()
+    if rt is not None and hasattr(rt, "notify"):
+        rt.notify()
 
 
 def _routine_rows(ws=None) -> list[dict[str, Any]]:
@@ -1044,6 +1089,46 @@ def _get(h: Any, path: str, q: dict[str, str]) -> None:
         ws_filter = (q.get("workspace") or "").strip()
         ws = _resolve_ws(ws_filter) if ws_filter else None
         h._write_json({"ok": True, "routines": _routine_rows(ws)}, 200)
+        return
+    if path == f"{_PREFIX}/user":
+        try:
+            user = _resolve_user(q.get("user", ""))
+        except KeyError as exc:
+            h.send_error(404, str(exc).strip("'"))
+            return
+        h._write_json({"ok": True, "user": _user_public(user)}, 200)
+        return
+    if path == f"{_PREFIX}/user/memory":
+        try:
+            user = _resolve_user(q.get("user", ""))
+        except KeyError as exc:
+            h.send_error(404, str(exc).strip("'"))
+            return
+        h._write_json(
+            {"ok": True, "user": _user_public(user),
+             "files": _memory_rows_root(Path(user.memory), q.get("q", ""))},
+            200,
+        )
+        return
+    if path == f"{_PREFIX}/user/memory/file":
+        try:
+            user = _resolve_user(q.get("user", ""))
+        except KeyError as exc:
+            h.send_error(404, str(exc).strip("'"))
+            return
+        rel = q.get("path", "")
+        target, st, err = _safe_write_rel(Path(user.memory), rel)
+        if target is None:
+            h.send_error(st if rel else 404, err or "unknown user memory file")
+            return
+        if not target.is_file():
+            h.send_error(404, "unknown user memory file")
+            return
+        h._write_json(
+            {"ok": True, "path": rel,
+             "content": target.read_text(encoding="utf-8", errors="replace")},
+            200,
+        )
         return
     if path == f"{_PREFIX}/memory":
         ws = _resolve_ws(q.get("workspace", ""))
@@ -1431,6 +1516,32 @@ def _put(h: Any, path: str, q: dict[str, str]) -> None:
     body = h._read_json()
     if body is None:
         return
+    if path == f"{_PREFIX}/user/memory/file":
+        user_ref = (q.get("user") or str(body.get("user") or "")).strip()
+        try:
+            user = _resolve_user(user_ref)
+        except KeyError as exc:
+            h.send_error(404, str(exc).strip("'"))
+            return
+        rel = str(body.get("path") or q.get("path") or "").strip()
+        if not rel:
+            h.send_error(400, "path is required")
+            return
+        content = body.get("content")
+        if not isinstance(content, str):
+            h.send_error(400, "content must be a string")
+            return
+        if len(content.encode("utf-8")) > _MAX_MEMORY_WRITE_BYTES:
+            h.send_error(413, "memory content too large")
+            return
+        target, st, err = _safe_write_rel(Path(user.memory), rel)
+        if target is None:
+            h.send_error(st, err)
+            return
+        written = _write_text_atomic(target, content)
+        _notify_user_plane()
+        h._write_json({"ok": True, "path": rel, "bytes": written}, 200)
+        return
     if path == f"{_PREFIX}/memory/file":
         ws_ref = (q.get("workspace") or str(body.get("workspace") or "")).strip()
         ws = _resolve_ws(ws_ref)
@@ -1474,6 +1585,21 @@ def _put(h: Any, path: str, q: dict[str, str]) -> None:
 
 
 def _delete(h: Any, path: str, q: dict[str, str]) -> None:
+    if path == f"{_PREFIX}/user/memory/file":
+        try:
+            user = _resolve_user(q.get("user", ""))
+        except KeyError as exc:
+            h.send_error(404, str(exc).strip("'"))
+            return
+        rel = q.get("path", "")
+        target = _safe_rel(Path(user.memory), rel) if rel else None
+        if target is None or not target.is_file():
+            h.send_error(404, "unknown user memory file")
+            return
+        target.unlink()
+        _notify_user_plane()
+        h._write_json({"ok": True, "path": rel}, 200)
+        return
     if path.startswith(f"{_PREFIX}/skills/"):
         name = path.rsplit("/", 1)[-1]
         ws = _resolve_ws(q.get("workspace", ""))
@@ -1558,6 +1684,135 @@ def _repo_paths(h: Any, method: str, path: str,
                       200)
         return
     h.send_error(405)
+
+
+def _member_profile_self_id(ws: Any, rows: list[dict[str, Any]], ctx: dict[str, Any]) -> str:
+    """Resolve ``member=self`` from authenticated context only.
+
+    Request bodies never carry identity.  Device callers map to their device
+    id.  Cookie callers map first to the direct cookie user id, then to an
+    active ``known_as(web, <cookie-user>)`` binding.  There is deliberately
+    no owner fallback: a cookie proves operator access to this host, not a
+    durable human identity, and must not silently become a different member.
+    Master-secret admin callers likewise have no durable human identity and
+    must name a member explicitly.
+    """
+    ids = {str(row.get("id") or "") for row in rows}
+    kind = str(ctx.get("kind") or "")
+    if kind == "device":
+        return str(ctx.get("device_id") or "")
+    if kind != "cookie":
+        return ""
+    web_user = str(ctx.get("user") or "").strip()
+    if web_user and web_user in ids:
+        return web_user
+    if web_user:
+        try:
+            from agents_workspace.members import find_member_by_known_as
+
+            bound = find_member_by_known_as(ws, "web", web_user)
+            if isinstance(bound, dict):
+                return str(bound.get("id") or "")
+        except Exception:  # noqa: BLE001 - fall through to owner fallback
+            pass
+    return ""
+
+
+def _member_profile_route(h: Any, method: str, path: str,
+                          query: dict[str, str]) -> None:
+    """``GET|PUT /v1/workspaces/<ws>/members/<id|self>/profile``.
+
+    Bounded member speaker cards are collaboration metadata.  A ws guest may
+    read/write only its own card; host devices and operator credentials may
+    manage any card.  Client devices have neither operator nor guest-member
+    authority on this surface.
+    """
+    from agents_relay.http_adapter import _check_secret, _ws_member_gate
+
+    if not _check_secret(h, h.relay_secret, query):
+        h.send_error(401, "unauthorized")
+        return
+    parts = path.split("/")
+    ws_id = urllib.parse.unquote(parts[3] if len(parts) == 7 else "")
+    raw_member = urllib.parse.unquote(parts[5] if len(parts) == 7 else "")
+    if not ws_id or not raw_member:
+        h.send_error(404)
+        return
+    from agents_workspace import Host
+    from agents_workspace.members import (
+        read_members, set_member_profile, validate_member_profile)
+
+    try:
+        ws = Host.from_env().workspace(ws_id)
+    except Exception:  # noqa: BLE001
+        h.send_error(404, "unknown workspace")
+        return
+    ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
+    kind = str(ctx.get("kind") or "")
+    if kind == "device":
+        role = str(ctx.get("role") or "")
+        if role == "ws_member":
+            reason = _ws_member_gate(ctx, method, path, parts, query)
+            if reason:
+                h.send_error(403, reason)
+                return
+        elif role != "host":
+            h.send_error(403, "device role cannot manage member profiles")
+            return
+    rows = read_members(ws)
+    member_id = raw_member
+    if raw_member == "self":
+        member_id = _member_profile_self_id(ws, rows, ctx)
+        if not member_id:
+            h.send_error(404, "authenticated caller has no member binding")
+            return
+    if kind == "device" and str(ctx.get("role") or "") == "ws_member" \
+            and member_id != str(ctx.get("device_id") or ""):
+        h.send_error(403, "workspace guests can only manage their own member profile")
+        return
+    row = next((m for m in rows if str(m.get("id") or "") == member_id), None)
+    if row is None:
+        h.send_error(404, "unknown workspace member")
+        return
+    if method == "GET":
+        h._write_json(
+            {"ok": True, "workspace": ws_id, "member": dict(row),
+             "profile": dict(row.get("profile") or {})},
+            200,
+        )
+        return
+    if method != "PUT":
+        h.send_error(405)
+        return
+    body = h._read_json()
+    if body is None:
+        return
+    raw_profile = body.get("profile")
+    if raw_profile is None:
+        raw_profile = {
+            key: body.get(key)
+            for key in ("display_name", "language", "tone", "style_note")
+            if key in body
+        }
+    if not isinstance(raw_profile, dict):
+        h.send_error(400, "profile must be an object")
+        return
+    try:
+        # Validate here as well so the error is a clean 400 before registry
+        # lookup/write; set_member_profile performs the authoritative write.
+        validate_member_profile(raw_profile)
+        updated = set_member_profile(ws, member_id, raw_profile)
+    except KeyError:
+        h.send_error(404, "unknown workspace member")
+        return
+    except (TypeError, ValueError) as exc:
+        h.send_error(400, str(exc))
+        return
+    h._write_json(
+        {"ok": True, "workspace": ws_id, "member": dict(updated),
+         "profile": dict(updated.get("profile") or {})},
+        200,
+    )
 
 
 def _ws_invite_proxy_route(h: Any) -> bool:
@@ -1789,6 +2044,11 @@ def _dispatch(h: Any, method: str) -> bool:
     if path.startswith("/v1/workspaces/") \
             and path.rstrip("/").endswith("/repo-paths"):
         _repo_paths(h, method, path.rstrip("/"), query)
+        return True
+    parts = path.rstrip("/").split("/")
+    if len(parts) == 7 and parts[1] == "v1" and parts[2] == "workspaces" \
+            and parts[4] == "members" and parts[6] == "profile":
+        _member_profile_route(h, method, path.rstrip("/"), query)
         return True
     if not (path.startswith(_PREFIX) or path == "/v1/onboarding" or path.startswith("/v1/onboarding/")):
         return False

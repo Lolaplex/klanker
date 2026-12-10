@@ -11,6 +11,7 @@ import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { DevicesPanel, type DevicesPanelProps } from "./DevicesPanel";
 import { ArchivePanel } from "./ArchivePanel";
+import { UserProfileSettings } from "./UserProfileSettings";
 import { Dialog } from "./ui/Dialog";
 import { Tabs } from "./ui/Tabs";
 import { Switch } from "./ui/Switch";
@@ -41,12 +42,13 @@ interface SettingsPanelProps {
   onProvidersChanged?: () => void;
 }
 
-export type SettingsTab = "providers" | "host" | "devices" | "archive" | "notifications";
+export type SettingsTab = "providers" | "profile" | "host" | "devices" | "archive" | "notifications";
 
 type Tab = SettingsTab;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "providers", label: "Providers & Agents" },
+  { id: "profile", label: "Profile" },
   { id: "host", label: "Host & Desktop" },
   { id: "devices", label: "Devices" },
   { id: "archive", label: "Archive" },
@@ -221,6 +223,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         {tab === "providers" && (
           instance ? (
             <ProvidersPanel instance={instance} onChanged={onProvidersChanged} />
+          ) : (
+            <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
+          )
+        )}
+
+        {tab === "profile" && (
+          instance ? (
+            <UserProfileSettings instance={instance} workspace={workspace} />
           ) : (
             <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
           )

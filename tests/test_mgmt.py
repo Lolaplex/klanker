@@ -194,3 +194,146 @@ def test_ws_policy_changed_runs_reconcile(host, monkeypatch):
     monkeypatch.setattr(mgmt, "_runtime", lambda: None)
     mgmt.ws_policy_changed("w1")
     assert calls == [1]
+
+
+class _HttpDouble:
+    def __init__(self, path: str, *, ctx: dict | None = None, body: dict | None = None):
+        self.path = path
+        self.relay_secret = "sec"
+        self._ctx = ctx if ctx is not None else {"kind": "admin"}
+        self._body = body
+        self.error = None
+        self.json_body = None
+        self.status = None
+
+    def _auth_ctx(self):
+        return self._ctx
+
+    def _read_json(self):
+        return self._body
+
+    def send_error(self, code: int, msg: str = ""):
+        self.error = (code, msg)
+
+    def _write_json(self, payload: dict, status: int = 200):
+        self.json_body = payload
+        self.status = status
+
+
+def test_user_memory_api_round_trip_and_device_denied(host, monkeypatch):
+    owner = host.ensure_owner_user()
+    with monkeypatch.context() as mp:
+        mp.setattr("agents_relay.http_adapter._check_secret", lambda *_a, **_k: True)
+        put = _HttpDouble(
+            "/v1/klanker/user/memory/file",
+            body={"path": "USER.md", "content": "# private\n"},
+        )
+        assert mgmt._dispatch(put, "PUT") is True
+        assert put.status == 200
+        assert (owner.memory / "USER.md").read_text(encoding="utf-8") == "# private\n"
+
+        got = _HttpDouble("/v1/klanker/user/memory/file?path=USER.md")
+        assert mgmt._dispatch(got, "GET") is True
+        assert got.json_body["content"] == "# private\n"
+
+        listed = _HttpDouble("/v1/klanker/user/memory")
+        assert mgmt._dispatch(listed, "GET") is True
+        assert {row["path"] for row in listed.json_body["files"]} == {"USER.md"}
+
+        profile = _HttpDouble("/v1/klanker/user")
+        assert mgmt._dispatch(profile, "GET") is True
+        assert profile.json_body["user"]["id"] == owner.id
+
+        traversal = _HttpDouble(
+            "/v1/klanker/user/memory/file",
+            body={"path": "../escape.md", "content": "no"},
+        )
+        assert mgmt._dispatch(traversal, "PUT") is True
+        assert traversal.error[0] in (400, 403)
+        assert not (owner.dir / "escape.md").exists()
+
+        denied = _HttpDouble(
+            "/v1/klanker/user/memory",
+            ctx={"kind": "device", "role": "host", "device_id": "dev-host"},
+        )
+        assert mgmt._dispatch(denied, "GET") is True
+        assert denied.error[0] == 403
+
+
+def test_member_profile_self_service_and_operator_acl(host, monkeypatch):
+    from agents_workspace.members import add_member, read_members
+
+    ws = host.create("team")
+    add_member(ws, "dev-guest", role="member")
+    add_member(ws, "web", role="owner")
+    with monkeypatch.context() as mp:
+        mp.setattr("agents_relay.http_adapter._check_secret", lambda *_a, **_k: True)
+        ctx = {
+            "kind": "device",
+            "role": "ws_member",
+            "device_id": "dev-guest",
+            "allowlist": frozenset({"team"}),
+        }
+        put = _HttpDouble(
+            "/v1/workspaces/team/members/self/profile",
+            ctx=ctx,
+            body={"profile": {
+                "display_name": "Guest",
+                "language": "en",
+                "tone": "concise",
+                "style_note": "direct",
+            }},
+        )
+        assert mgmt._dispatch(put, "PUT") is True
+        assert put.status == 200
+        row = next(row for row in read_members(ws) if row["id"] == "dev-guest")
+        assert row["profile"]["display_name"] == "Guest"
+        assert row["profile"]["tone"] == "concise"
+
+        other = _HttpDouble(
+            "/v1/workspaces/team/members/web/profile",
+            ctx=ctx,
+            body={"profile": {"display_name": "pwned"}},
+        )
+        assert mgmt._dispatch(other, "PUT") is True
+        assert other.error[0] == 403
+
+        cookie = _HttpDouble(
+            "/v1/workspaces/team/members/self/profile",
+            ctx={"kind": "cookie", "user": "web"},
+        )
+        assert mgmt._dispatch(cookie, "GET") is True
+        assert cookie.json_body["member"]["id"] == "web"
+
+        host_device = _HttpDouble(
+            "/v1/workspaces/team/members/dev-guest/profile",
+            ctx={"kind": "device", "role": "host", "device_id": "dev-host"},
+            body={"profile": {"display_name": "Edited", "tone": "terse"}},
+        )
+        assert mgmt._dispatch(host_device, "PUT") is True
+        assert host_device.status == 200
+        assert host_device.json_body["profile"]["display_name"] == "Edited"
+
+        invalid = _HttpDouble(
+            "/v1/workspaces/team/members/dev-guest/profile",
+            body={"profile": {"display_name": "x", "password": "no"}},
+        )
+        assert mgmt._dispatch(invalid, "PUT") is True
+        assert invalid.error[0] == 400
+
+
+def test_member_profile_cookie_self_never_falls_back_to_owner(host, monkeypatch):
+    from agents_workspace.members import add_member
+
+    ws = host.create("team-owner-fallback")
+    owner = host.ensure_owner_user()
+    add_member(ws, owner.id, role="owner")
+    with monkeypatch.context() as mp:
+        mp.setattr("agents_relay.http_adapter._check_secret", lambda *_a, **_k: True)
+        req = _HttpDouble(
+            "/v1/workspaces/team-owner-fallback/members/self/profile",
+            ctx={"kind": "cookie", "user": "web"},
+        )
+        assert mgmt._dispatch(req, "GET") is True
+        assert req.error[0] == 404
+        assert "no member binding" in req.error[1]

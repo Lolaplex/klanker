@@ -98,7 +98,9 @@ def test_progress_resumes_and_restart_clears_the_flag(tmp_path, monkeypatch):
     host.create("default")
     assert read_progress()["done"] is False
     assert read_progress()["step"] == "intro"
-    assert read_progress()["user"] == "local"
+    owner = host.ensure_owner_user()
+    assert read_progress()["user"] == owner.id
+    assert owner.id != "local"
     first = apply_progress("advance")
     assert first["step"] == "questionnaire"
     # A new read is the next launch.
@@ -119,7 +121,7 @@ def test_progress_resumes_and_restart_clears_the_flag(tmp_path, monkeypatch):
     assert read_progress()["done"] is False
 
 
-def test_flag_is_mirrored_and_a_second_host_adopts_it(tmp_path, monkeypatch):
+def test_progress_is_canonical_in_user_store_and_legacy_copy_adopts(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "alpha"))
     alpha = _host(tmp_path, "alpha")
     (alpha.users_file()).write_text(json.dumps({"users": {"ada": {"did": ""}}}), encoding="utf-8")
@@ -129,45 +131,55 @@ def test_flag_is_mirrored_and_a_second_host_adopts_it(tmp_path, monkeypatch):
     apply_progress("advance")
     apply_progress("advance")
     assert read_progress()["step"] == "setup"
-    host_db = alpha.dir / "store.db"
-    default_db = alpha.workspaces_dir / "default" / "store.db"
-    other_db = alpha.workspaces_dir / "other" / "store.db"
-    assert host_db.is_file() and default_db.is_file() and other_db.is_file()
-    assert host_db.read_bytes() != b""
+
+    user_db = alpha.user("ada").store_db
+    assert user_db.is_file() and user_db.read_bytes() != b""
+    # Workspace/host stores are adoption inputs only; saving progress must not
+    # recreate the pre-user-plane mirrors.
+    assert not (alpha.dir / "store.db").is_file()
+    assert not (alpha.workspaces_dir / "default" / "store.db").is_file()
+    assert not (alpha.workspaces_dir / "other" / "store.db").is_file()
 
     beta_root = tmp_path / "beta"
     (beta_root / "workspaces" / "default").mkdir(parents=True)
-    shutil.copy(default_db, beta_root / "workspaces" / "default" / "store.db")
+    shutil.copy(user_db, beta_root / "workspaces" / "default" / "store.db")
+    (beta_root / "users.json").write_text(json.dumps({"users": {"ada": {"did": ""}}}), encoding="utf-8")
     monkeypatch.setenv("AGENTS_HOST_DIR", str(beta_root))
     adopted = read_progress()
     assert adopted["user"] == "ada"
     assert adopted["step"] == "setup"
     assert adopted["done"] is False
-    assert (beta_root / "store.db").is_file()
+    assert (beta_root / "users" / "ada" / "store.db").is_file()
 
 
-def test_two_mirrored_users_do_not_pick_a_local_reader(tmp_path, monkeypatch):
+def test_legacy_mirror_with_two_users_adopts_only_the_named_user(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "alpha"))
     alpha = _host(tmp_path, "alpha")
     alpha.create("default")
     apply_progress("advance", user="ada")
     apply_progress("advance", user="bo")
-    mirror = alpha.workspaces_dir / "default" / "store.db"
+    legacy = alpha.workspaces_dir / "default" / "store.db"
+    from klanker.onboarding import _write_raw
+
+    _write_raw(legacy, read_progress(user="ada"))
+    _write_raw(legacy, read_progress(user="bo"))
     beta_root = tmp_path / "beta"
     (beta_root / "workspaces" / "default").mkdir(parents=True)
-    shutil.copy(mirror, beta_root / "workspaces" / "default" / "store.db")
+    shutil.copy(legacy, beta_root / "workspaces" / "default" / "store.db")
     monkeypatch.setenv("AGENTS_HOST_DIR", str(beta_root))
+    # User-plane owner resolution is deterministic; it does not guess between
+    # unrelated legacy identities.
     view = read_progress()
-    assert view["ambiguous"] is True
-    assert view["done"] is False
-    with pytest.raises(OnboardingError, match="Name the user"):
-        apply_progress("advance")
+    assert view["ambiguous"] is False
+    assert view["user"] not in ("ada", "bo")
     named = read_progress(user="ada")
     assert named["user"] == "ada"
     assert named["step"] == "questionnaire"
+    assert (beta_root / "users" / "ada" / "store.db").is_file()
+    assert not (beta_root / "users" / "bo" / "store.db").is_file()
 
 
-def test_many_users_on_the_host_fall_back_to_local(tmp_path, monkeypatch):
+def test_many_users_on_the_host_use_first_registry_user_as_owner(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     host = _host(tmp_path)
     host.users_file().write_text(
@@ -175,7 +187,7 @@ def test_many_users_on_the_host_fall_back_to_local(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     view = read_progress()
-    assert view["user"] == "local"
+    assert view["user"] == "ada"
     assert view["ambiguous"] is False
 
 
@@ -230,7 +242,7 @@ def test_name_is_required_and_mints_a_did_on_submit(tmp_path, monkeypatch):
     assert saved["answers"]["did"] != "did:key:z6Mkforged"
     assert [cmd[-2] for cmd, _env in calls] == ["did", "mint"]
     assert calls[0][0][-4:-1] == ["-m", "agents_keys", "did"]
-    assert calls[0][0][-1] == "local"
+    assert calls[0][0][-1] == host.ensure_owner_user().id.lower()
     assert calls[0][1]["AGENTS_KEYS_DIR"] == str(host.keys)
     assert read_progress()["page"] == "vocation"
     assert resume_page(read_progress()) == "vocation"
@@ -291,10 +303,12 @@ def test_skip_paths_persist_and_resume_the_open_page(tmp_path, monkeypatch):
     assert done["answers"]["goal"] == ""
     assert resume_step(done) == "setup"
     assert resume_page(done) is None
-    mirror = host.workspaces_dir / "other" / "store.db"
+    canonical = host.user("ada").store_db
+    assert canonical.is_file()
+    assert not (host.workspaces_dir / "other" / "store.db").is_file()
     beta_root = tmp_path / "beta"
     (beta_root / "workspaces" / "default").mkdir(parents=True)
-    shutil.copy(mirror, beta_root / "workspaces" / "default" / "store.db")
+    shutil.copy(canonical, beta_root / "workspaces" / "default" / "store.db")
     monkeypatch.setenv("AGENTS_HOST_DIR", str(beta_root))
     adopted = read_progress(user="ada")
     assert adopted["step"] == "setup"
@@ -322,7 +336,7 @@ def test_answer_refuses_a_closed_page(tmp_path, monkeypatch):
         apply_progress("answer", page="vocation", answers={"vocation": ["pilot"]})
 
 
-def test_name_submit_fills_workspace_user_profile(tmp_path, monkeypatch):
+def test_name_submit_fills_user_plane_profile_never_workspace_memory(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     host = _host(tmp_path)
     host.create("default")
@@ -330,17 +344,20 @@ def test_name_submit_fills_workspace_user_profile(tmp_path, monkeypatch):
     _patch_keys(monkeypatch)
     apply_progress("advance")
     apply_progress("answer", page="name", answers={"name": "Ada"}, workspace="default")
-    profile = (host.workspace("default").memory / "USER.md").read_text(encoding="utf-8")
+    owner = host.ensure_owner_user()
+    profile = owner.user_md.read_text(encoding="utf-8")
     assert "- Name: Ada" in profile
-    # An unnamed call reaches every workspace on the host, not just one.
+    assert not (host.workspace("default").memory / "USER.md").exists()
+    # The user plane is orthogonal to workspaces: a later answer updates the
+    # one canonical profile, not per-workspace mirrors.
     apply_progress("restart")
     apply_progress("advance")
     apply_progress("answer", page="name", answers={"name": "Bo"})
+    who = owner.user_md.read_text(encoding="utf-8").split("## Who", 1)[1]
+    assert "- Name: Bo" in who
+    assert "- Name: Ada" not in who
     for ws_id in ("default", "lab"):
-        text = (host.workspace(ws_id).memory / "USER.md").read_text(encoding="utf-8")
-        who = text.split("## Who", 1)[1]
-        assert f"- Name: Bo" in who
-        assert "- Name: Ada" not in who
+        assert not (host.workspace(ws_id).memory / "USER.md").exists()
 
 
 def test_name_submit_binds_did_to_first_party_records(tmp_path, monkeypatch):
@@ -370,9 +387,11 @@ def test_name_submit_binds_did_to_first_party_records(tmp_path, monkeypatch):
     # Foreign-channel and agent records stay unclaimed until a real bind.
     assert users["u_tg"].get("did") in (None, "")
     assert users["u_dlg"].get("did") in (None, "")
-    who = (host.workspace("default").memory / "USER.md").read_text(encoding="utf-8").split("## Who", 1)[1]
+    owner = host.ensure_owner_user()
+    who = owner.user_md.read_text(encoding="utf-8").split("## Who", 1)[1]
     assert "- Name: Ada" in who
     assert "- DID: did:key:z6Mkop" in who
+    assert not (host.workspace("default").memory / "USER.md").exists()
 
 
 def test_channels_row_lists_aliases_already_bound_under_the_did(tmp_path, monkeypatch):
@@ -394,34 +413,39 @@ def test_channels_row_lists_aliases_already_bound_under_the_did(tmp_path, monkey
     _patch_keys(monkeypatch, did="did:key:z6Mkop")
     apply_progress("advance")
     apply_progress("answer", page="name", answers={"name": "Ada"})
-    who = (host.workspace("default").memory / "USER.md").read_text(encoding="utf-8").split("## Who", 1)[1]
+    owner = host.ensure_owner_user()
+    who = owner.user_md.read_text(encoding="utf-8").split("## Who", 1)[1]
     assert "- Channels: discord:7, telegram:42" in who
     assert "telegram:99" not in who
+    assert not (host.workspace("default").memory / "USER.md").exists()
 
 
-def test_backfill_folds_stored_identity_into_blank_who_rows(tmp_path, monkeypatch):
+def test_backfill_folds_stored_identity_into_blank_user_plane_rows(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     host = _host(tmp_path)
     host.create("default")
-    host.create("lab")
     _patch_keys(monkeypatch, did="did:key:z6Mkop")
     apply_progress("advance")
     apply_progress("answer", page="name", answers={"name": "Ada"})
-    # Pre-fold install: the stored answer exists but the Who rows are blank.
-    default_md = host.workspace("default").memory / "USER.md"
-    lab_md = host.workspace("lab").memory / "USER.md"
-    default_md.write_text("# Agent profile\n\n## Who\n\n- Name:\n- DID:\n", encoding="utf-8")
-    lab_md.write_text("# Agent profile\n\n## Who\n\n- Name: Manual\n", encoding="utf-8")
+    apply_progress("advance", user="bo")
+    apply_progress("answer", user="bo", page="name", answers={"name": "Bo"})
+    owner = host.ensure_owner_user()
+    bo = host.user("bo")
+    # Pre-fold install: the stored answers exist but the Who rows are blank
+    # or manually edited inside the user plane.
+    owner.user_md.write_text("# Agent profile\n\n## Who\n\n- Name:\n- DID:\n", encoding="utf-8")
+    bo.user_md.write_text("# Agent profile\n\n## Who\n\n- Name: Manual\n", encoding="utf-8")
     from klanker.onboarding import backfill_profile_identity
 
-    assert backfill_profile_identity(host) == 1
-    who = default_md.read_text(encoding="utf-8").split("## Who", 1)[1]
+    assert backfill_profile_identity(host) == 2
+    who = owner.user_md.read_text(encoding="utf-8").split("## Who", 1)[1]
     assert "- Name: Ada" in who
     assert "- DID: did:key:z6Mkop" in who
     # An existing non-blank row is never overwritten by a backfill.
-    lab = lab_md.read_text(encoding="utf-8").split("## Who", 1)[1]
-    assert "- Name: Manual" in lab
-    assert "- Name: Ada" not in lab
+    manual = bo.user_md.read_text(encoding="utf-8").split("## Who", 1)[1]
+    assert "- Name: Manual" in manual
+    assert "- Name: Bo" not in manual
+    assert not (host.workspace("default").memory / "USER.md").exists()
 
 
 def test_route_round_trip_and_device_token_denied(tmp_path, monkeypatch):
