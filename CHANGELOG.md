@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Channel sort mode for the sidebar: sessions group by origin channel (alphabetical, unknown last), newest first inside each group — grouped and All Chats views; picked up from klanker#225.
+- USER.md identity backfill: `klanker serve` folds stored questionnaire answers (`- Name:`, `- DID:`, `- Channels:`) into blank `## Who` rows on boot, so installs that onboarded before the fold existed stop rendering `USER`. Filled rows are never overwritten.
 - Channel-aware synced sessions: the `msg:*` projection now also writes a `session:channel` datom from trace metadata (back-filled on rescan even for already-projected messages), and the session list/detail API surfaces `channel` on synced rows.
 - Cross-host portable notification preferences (klanker#242): notification category/event toggles and quiet hours now replicate through synced workspaces and merge by newest `updated_at`, while host-local channel master switches, chat targets, bot tokens, webhook URLs, VAPID material and vault secrets remain strictly device-local.
 - Mobile PWA next-level pack (klanker#239/#240/#241): installed Klanker PWAs now own OS share sheets and `web+klanker://` links, folding shared title/text/URL or prompt payloads into the composer without overwriting typed drafts. Offline launches keep a clearly badged metadata-only navigation shell with honest device-offline, host-starting, host-unreachable and retry states; Android/browser Back closes the topmost mobile sheet, dialog or drawer first; and deliberate pull-to-refresh with reduced-motion-aware haptics refreshes the sidebar, notifications and team inbox without ever hooking the chat transcript.
@@ -27,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fresh-install environment documentation (klanker#232): `.env.example`, `compose.example.yaml`, README, and the runbook now separate zero-env local startup, Docker/VPS settings, optional integrations, and legacy CLI overrides; the bundled web UI and relay token behavior are documented against the actual serve contract.
 
 ### Fixed
+- Header nav collision on narrow windows: the centered breadcrumb now sits between two `flex-1` zones — a shrinkable left spacer and a min-content-floored controls zone — so the nav truncates instead of overlapping the controls.
+- Desktop updater channel split: the base config tracks the rolling `canary` prerelease (`releases/download/canary/latest.json`), and `tauri.release.conf.json` pins stable builds to `releases/latest/download/latest.json` — dev/local installs no longer 404 against a `latest` release that does not exist yet.
 - Service worker cache poisoning: the runtime cache rule admitted any `res.ok` response, which spans 200-299 — a 206 partial could be cached and replayed as a complete file. Only full same-origin responses (`status === 200`, `type === "basic"`) are cacheable now, install is tolerant per item so one missing file can't fail the whole install, and the hashed bundle named by `index.html` is precached at install so install→offline is one pass.
 - Notifications settings push enablement (klanker#220): every permission, service-worker, push-manager, and relay step is timeout-bounded, Tauri desktop returns an explicit native-notification reason, and failures surface in settings instead of leaving the button stuck on `"..."`.
 

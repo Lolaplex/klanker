@@ -157,6 +157,14 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
 
     entry_ws = host.resolve_entry_workspace()
     entry_ws.ensure()
+    # Backfill USER.md ## Who from stored questionnaire answers — installs
+    # that onboarded before the fold existed still render "USER" otherwise.
+    try:
+        from .onboarding import backfill_profile_identity
+
+        backfill_profile_identity(host)
+    except Exception as exc:  # never crash serve from a profile backfill
+        log.debug("profile identity backfill failed: %s", exc)
     # Bundled JSON copies are cheap; generated overlays refresh in the
     # background so per-module --help-json probes never hold the HTTP bind.
     install_overlay(entry_ws.modules, generate=False)

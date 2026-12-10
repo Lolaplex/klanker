@@ -428,7 +428,29 @@ def setup_items(*, workspace: str = "", record: dict[str, Any] | None = None) ->
     return {"groups": groups}
 
 
-def _write_profile_identity(host, workspace: str, name: str, did: str) -> None:
+def backfill_profile_identity(host) -> int:
+    """Fold stored questionnaire identities into blank USER.md rows.
+
+    Installs that answered the questionnaire before ``## Who`` folding
+    existed keep rendering ``USER`` — the claim already lives on the
+    onboarding record, only the projection is missing. Fills ``- Name:``/
+    ``- DID:``/``- Channels:`` where the row is absent or blank; an
+    existing non-blank value wins (a manual edit beats a stored answer).
+    Returns the number of records folded.
+    """
+    folded = 0
+    for _user_id, record in _scan_known(host).items():
+        answers = record.get("answers") or {}
+        name = str(answers.get("name") or "").strip()
+        did = str(answers.get("did") or "").strip()
+        if name or did:
+            _write_profile_identity(host, "", name, did, only_blank=True)
+            folded += 1
+    return folded
+
+
+def _write_profile_identity(host, workspace: str, name: str, did: str,
+                            *, only_blank: bool = False) -> None:
     """Fold the claimed identity into workspace USER.md and users.json.
 
     The submitted name + minted DID are the operator's explicit identity
@@ -437,7 +459,8 @@ def _write_profile_identity(host, workspace: str, name: str, did: str) -> None:
     so turns stamp the canonical name on recorded events instead of
     rendering ``USER`` — and any channel record that later binds under the
     same DID inherits it. Targets the workspace the flow ran in, or every
-    workspace on the host when the caller passes none.
+    workspace on the host when the caller passes none. ``only_blank``
+    never overwrites a filled row (backfill path).
     """
     channels = _bind_operator_did(host, did) if did else []
     rows = {"Name": name, "DID": did}
@@ -450,10 +473,10 @@ def _write_profile_identity(host, workspace: str, name: str, did: str) -> None:
         root = Path(host.workspaces_dir)
         targets = [c for c in sorted(root.iterdir()) if c.is_dir()] if root.is_dir() else []
     for ws_dir in targets:
-        _merge_who_rows(Path(ws_dir) / "memory" / "USER.md", rows)
+        _merge_who_rows(Path(ws_dir) / "memory" / "USER.md", rows, only_blank=only_blank)
 
 
-def _merge_who_rows(path: Path, rows: dict[str, str]) -> None:
+def _merge_who_rows(path: Path, rows: dict[str, str], *, only_blank: bool = False) -> None:
     """Merge ``- Key: value`` rows into the ``## Who`` section of USER.md."""
     rows = {k: str(v).strip() for k, v in rows.items() if str(v).strip()}
     if not rows:
@@ -469,6 +492,9 @@ def _merge_who_rows(path: Path, rows: dict[str, str]) -> None:
                 -1,
             )
             if row >= 0:
+                filled = lines[row].split(":", 1)[1].strip()
+                if only_blank and filled:
+                    continue
                 lines[row] = f"- {key}: {val}"
             else:
                 lines.insert(pos, f"- {key}: {val}")

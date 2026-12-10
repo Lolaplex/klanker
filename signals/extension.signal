@@ -1,0 +1,6 @@
+name: extension
+kind: inferred
+shape: categorical
+face: in
+membrane: false
+note: an existing capability gains a missing piece — nothing believed before was wrong, the surface just grew

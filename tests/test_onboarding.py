@@ -399,6 +399,31 @@ def test_channels_row_lists_aliases_already_bound_under_the_did(tmp_path, monkey
     assert "telegram:99" not in who
 
 
+def test_backfill_folds_stored_identity_into_blank_who_rows(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    host.create("default")
+    host.create("lab")
+    _patch_keys(monkeypatch, did="did:key:z6Mkop")
+    apply_progress("advance")
+    apply_progress("answer", page="name", answers={"name": "Ada"})
+    # Pre-fold install: the stored answer exists but the Who rows are blank.
+    default_md = host.workspace("default").memory / "USER.md"
+    lab_md = host.workspace("lab").memory / "USER.md"
+    default_md.write_text("# Agent profile\n\n## Who\n\n- Name:\n- DID:\n", encoding="utf-8")
+    lab_md.write_text("# Agent profile\n\n## Who\n\n- Name: Manual\n", encoding="utf-8")
+    from klanker.onboarding import backfill_profile_identity
+
+    assert backfill_profile_identity(host) == 1
+    who = default_md.read_text(encoding="utf-8").split("## Who", 1)[1]
+    assert "- Name: Ada" in who
+    assert "- DID: did:key:z6Mkop" in who
+    # An existing non-blank row is never overwritten by a backfill.
+    lab = lab_md.read_text(encoding="utf-8").split("## Who", 1)[1]
+    assert "- Name: Manual" in lab
+    assert "- Name: Ada" not in lab
+
+
 def test_route_round_trip_and_device_token_denied(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     host = _host(tmp_path)

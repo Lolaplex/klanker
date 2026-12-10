@@ -382,8 +382,22 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     personaTs,
     (p) => personaVisibleLabel(p),
   );
+  // Channel-major ordering: rows group by origin channel (alphabetical,
+  // unknown channel last), newest first inside each group. Applied to
+  // session rows only — personas have no channel axis and fall back to
+  // recency when the mode is picked.
+  const channelKey = (ch: string | undefined) => (ch || "\uffff").toLowerCase();
+  const byChannel = <T,>(rows: T[], chan: (r: T) => string | undefined, idTs: (r: T) => number, lbl: (r: T) => string) =>
+    [...rows].sort((a, b) => {
+      const ca = channelKey(chan(a)), cb = channelKey(chan(b));
+      if (ca !== cb) return ca.localeCompare(cb);
+      const dt = idTs(b) - idTs(a);
+      return dt !== 0 ? dt : lbl(a).localeCompare(lbl(b));
+    });
   const sortSessionRows = (rows: SessionRow[]) =>
-    sortByMode(rows, prefs.sort, prefs.chatOrder, (s) => s.chatId, (s) => timeMs(s.last_active), (s) => s.label);
+    prefs.sort === "channel"
+      ? byChannel(rows, (s) => s.channel, (s) => timeMs(s.last_active), (s) => s.label)
+      : sortByMode(rows, prefs.sort, prefs.chatOrder, (s) => s.chatId, (s) => timeMs(s.last_active), (s) => s.label);
 
   // Stacked-Klanker layout: the expanded Klanker pins open in the grouped
   // view (no search), so short lists stay compact and long lists scroll
@@ -425,7 +439,9 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
       }
     }
     const rows = [...bySession.values()];
-    return sortByMode(rows, prefs.sort, prefs.chatOrder, (r) => r.row.chatId, (r) => timeMs(r.row.last_active), (r) => r.row.label);
+    return prefs.sort === "channel"
+      ? byChannel(rows, (r) => r.row.channel, (r) => timeMs(r.row.last_active), (r) => r.row.label)
+      : sortByMode(rows, prefs.sort, prefs.chatOrder, (r) => r.row.chatId, (r) => timeMs(r.row.last_active), (r) => r.row.label);
   })();
 
   // HTML5 drag & drop reordering (Omnus-style 2px accent insertion line).
@@ -798,6 +814,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
       { id: "view-grouped", label: "Grouped by Klanker", icon: check(prefs.view === "grouped"), onSelect: () => updatePrefs((cur) => ({ ...cur, view: "grouped" })) },
       { id: "view-flat", label: "All Chats", icon: check(prefs.view === "flat"), onSelect: () => updatePrefs((cur) => ({ ...cur, view: "flat" })) },
       { id: "sep-1", separator: true },
+      { id: "sort-channel", label: "Channel", icon: check(prefs.sort === "channel"), onSelect: () => updatePrefs((cur) => ({ ...cur, sort: "channel" })) },
       { id: "sort-last-active", label: "Last chatted", icon: check(prefs.sort === "last_active"), onSelect: () => updatePrefs((cur) => ({ ...cur, sort: "last_active" })) },
       { id: "sort-custom", label: "Custom (drag order)", icon: check(prefs.sort === "custom"), onSelect: () => updatePrefs((cur) => ({ ...cur, sort: "custom" })) },
       { id: "sort-name", label: "Name (A–Z)", icon: check(prefs.sort === "name"), onSelect: () => updatePrefs((cur) => ({ ...cur, sort: "name" })) },

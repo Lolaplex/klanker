@@ -4,5 +4,12 @@
     "resources": [
       "resources/runtime"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/Lolaplex/klanker/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
