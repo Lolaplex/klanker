@@ -66,6 +66,10 @@ export function ProviderModelPicker({
   const sheetModeRef = useRef(false);
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>({});
   const [reasoning, setReasoning] = useState<ReasoningLevel>(() => readReasoningLevel());
+  const [autoLoadingAcp, setAutoLoadingAcp] = useState(false);
+  const autoProbedAcpRef = useRef<Set<string>>(new Set());
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
   const inputRef = useRef<HTMLInputElement>(null);
   const { openMenu } = useContextMenu();
 
@@ -82,6 +86,31 @@ export function ProviderModelPicker({
 
   const searching = !!filter.trim();
   const { acpProviders } = splitProviderRows(providers);
+
+  // Auto-probe installed ACP agents whose model list has not been cached yet
+  // when the picker opens (once per agent per mount so empty results never loop).
+  const unprobedAcpKey = acpProviders
+    .filter((p) => !p.error && (p.models ?? []).filter((m) => m && m.trim()).length === 0)
+    .map((p) => p.name)
+    .sort()
+    .join(",");
+
+  useEffect(() => {
+    if (!open || disabled || !onRefreshRef.current || !unprobedAcpKey) return;
+    const names = unprobedAcpKey.split(",").filter(Boolean);
+    const fresh = names.filter((name) => !autoProbedAcpRef.current.has(name));
+    if (fresh.length === 0) return;
+    for (const name of fresh) autoProbedAcpRef.current.add(name);
+    setAutoLoadingAcp(true);
+    onRefreshRef.current();
+    const timer = window.setTimeout(() => setAutoLoadingAcp(false), 12_000);
+    return () => window.clearTimeout(timer);
+  }, [open, disabled, unprobedAcpKey]);
+
+  useEffect(() => {
+    if (!autoLoadingAcp) return;
+    if (!unprobedAcpKey) setAutoLoadingAcp(false);
+  }, [autoLoadingAcp, unprobedAcpKey]);
   const acpProviderNames = new Set(acpProviders.map((provider) => provider.name));
   const allPicked = pickerRows(providers, favorites, filter);
   const favRows = allPicked.favorites;
@@ -386,7 +415,12 @@ export function ProviderModelPicker({
           {renderRow(
             defaultRow,
             false,
-            onRefresh ? (
+            autoLoadingAcp ? (
+              <span className="mr-1 inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-subtle px-1.5 text-[9px] text-ink-dim">
+                <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                Loading…
+              </span>
+            ) : onRefresh ? (
               <button
                 type="button"
                 onClick={onRefresh}

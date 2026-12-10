@@ -161,3 +161,19 @@ export async function setTrayIcon(rgba: Uint8Array, width: number, height: numbe
   if (!isDesktopRuntime()) return;
   await invoke<void>("set_tray_icon", { rgba: Array.from(rgba), width, height });
 }
+
+
+/** Open an http(s) URL in the user's default OS browser when running inside
+ *  the Tauri desktop shell. Returns false outside Tauri so callers can let
+ *  standard `<a target="_blank">` navigation proceed. */
+export async function openExternalUrl(url: string): Promise<boolean> {
+  if (!isDesktopRuntime()) return false;
+  const trimmed = (url || "").trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  try {
+    await invoke("open_external_url", { url: trimmed });
+    return true;
+  } catch {
+    return false;
+  }
+}

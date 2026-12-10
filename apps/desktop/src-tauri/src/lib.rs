@@ -208,6 +208,31 @@ async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(url.trim()).map_err(|e| format!("invalid url: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("refused scheme: {}", parsed.scheme()));
+    }
+    let href = parsed.as_str();
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", href])
+        .spawn()
+        .map_err(|e| format!("open browser failed: {e}"));
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open")
+        .arg(href)
+        .spawn()
+        .map_err(|e| format!("open browser failed: {e}"));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = std::process::Command::new("xdg-open")
+        .arg(href)
+        .spawn()
+        .map_err(|e| format!("open browser failed: {e}"));
+    status.map(|_| ())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     startup_trace_mark("process_start", TRACE_PROCESS_START);
@@ -300,6 +325,7 @@ pub fn run() {
             secret_status,
             secret_set,
             secret_delete,
+            open_external_url,
             autostart::autostart_is_enabled,
             autostart::autostart_set,
             migrate::legacy_state,
