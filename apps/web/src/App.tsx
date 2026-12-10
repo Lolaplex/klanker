@@ -2687,61 +2687,51 @@ export function App() {
                           .catch(() => {});
                       }
                     }}
-                    emptyState={
-                      <OnboardingEmpty
-                        loading={tree.workspacesLoading}
-                        workspace={shownWorkspaceLabel}
-                        persona={personaLabel || selPersona}
-                        personaRole={selectedPersonaRow?.role || ""}
-                        contextFolder={(() => {
-                          const raw = selectedWsRow?.workdir || selectedWsRow?.folders?.[0] || selectedWsRow?.repos?.[0]?.slug || selectedWsRow?.repos?.[0]?.url || "";
-                          return raw ? raw.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || raw : "";
-                        })()}
-                        recentChats={(() => {
-                          if (!selWs || !selPersona) return [];
-                          return (tree.sessionRowsOf(selWs, selPersona) || [])
-                            .filter((r) => !r.pending && r.chatId !== openChat?.id)
-                            .slice(0, 3)
-                            .map((r) => ({ chatId: r.chatId, label: r.label, lastActive: r.last_active }));
-                        })()}
-                        avatar={
-                          selWs && selPersona ? (
-                            <PersonaActivityAvatar
-                              workspace={selWs}
-                              personaId={selPersona}
-                              personaName={personaLabel || selPersona}
-                              session={openSession}
-                              size={56}
-                              slot="header"
-                              fallbackLook={selectedPersonaRow?.appearance}
-                              fallbackAvatar={selectedPersonaRow?.avatar ?? null}
-                            />
-                          ) : undefined
-                        }
-                        hasWorkspace={Boolean(selWs)}
-                        hasPersona={Boolean(selPersona)}
-                        hasRepo={Boolean(
-                          selectedWsRow?.workdir ||
-                          (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
-                          (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
-                        )}
-                        pendingApprovals={approvals.pendingCount}
-                        openHandoffs={selectedPersonaRow?.unread ?? 0}
-                        onPrompt={(text) => {
-                          setOpenChatInput(text);
-                          window.dispatchEvent(new Event("klanker:focus-composer"));
-                        }}
-                        onNewWorkspace={() => tree.workspaces.length === 0 && setNewWsOpen(true)}
-                        onOpenInbox={() => {
-                          if (!selWs) return;
-                          setWsModal({ id: selWs, tab: "inbox" });
-                        }}
-                        onSelectRecentChat={(chatId) => {
-                          if (!selWs || !selPersona) return;
-                          selectChat(selWs, selPersona, chatId, true);
-                        }}
-                      />
-                    }
+                    emptyState={(() => {
+                      const rawWorkdir = (selectedWsRow?.workdir || "").trim().replace(/[\\/]+$/, "");
+                      const isInternalScratchWorkdir = /(?:^|[\\/])workspaces[\\/][^\\/]+[\\/]work$/i.test(rawWorkdir);
+                      const explicitWorkdir = rawWorkdir && !isInternalScratchWorkdir ? rawWorkdir : "";
+                      return (
+                        <OnboardingEmpty
+                          loading={tree.workspacesLoading}
+                          workspace={shownWorkspaceLabel}
+                          persona={personaLabel || selPersona}
+                          personaRole={selectedPersonaRow?.role || ""}
+                          avatar={
+                            selWs && selPersona ? (
+                              <PersonaActivityAvatar
+                                workspace={selWs}
+                                personaId={selPersona}
+                                personaName={personaLabel || selPersona}
+                                session={openSession}
+                                size={56}
+                                slot="header"
+                                fallbackLook={selectedPersonaRow?.appearance}
+                                fallbackAvatar={selectedPersonaRow?.avatar ?? null}
+                              />
+                            ) : undefined
+                          }
+                          hasWorkspace={Boolean(selWs)}
+                          hasPersona={Boolean(selPersona)}
+                          hasRepo={Boolean(
+                            explicitWorkdir ||
+                            (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
+                            (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
+                          )}
+                          pendingApprovals={approvals.pendingCount}
+                          openHandoffs={selectedPersonaRow?.unread ?? 0}
+                          onPrompt={(text) => {
+                            setOpenChatInput(text);
+                            window.dispatchEvent(new Event("klanker:focus-composer"));
+                          }}
+                          onNewWorkspace={() => tree.workspaces.length === 0 && setNewWsOpen(true)}
+                          onOpenInbox={() => {
+                            if (!selWs) return;
+                            setWsModal({ id: selWs, tab: "inbox" });
+                          }}
+                        />
+                      );
+                    })()}
                     approvalQueue={{ index: 1, total: approvals.pendingCount }}
                     pending={approvals.pending}
                     deciding={approvals.deciding}

@@ -165,10 +165,8 @@ const StaticPersonaAvatar: React.FC<{ ws: string; persona: PersonaRow; size: num
   return <PersonaAvatar state="idle" look={look} size={size} slot="sidebar" allowSleep={false} manifest={manifestFor(effectiveFace, look)} animate={false} />;
 };
 
-const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-
-/** Grokbot × Cursor sidebar: one active workspace, persona contacts with
- *  previews, focused thread expansion, and a bottom workspace switcher. */
+/** Sidebar: one active workspace, compact single-line Klanker rows,
+ *  focused thread expansion, and a bottom workspace switcher. */
 export const KlankerList: React.FC<KlankerListProps> = (props) => {
   const {
     workspaces, wsHostsOf, personasOf, sessionRowsOf, selWs, selPersona, openChatId,
@@ -200,12 +198,16 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   const sidebarPull = usePullToRefresh(() => onRefresh?.(), { enabled: !desktopViewport && Boolean(onRefresh) });
   const expandWsRef = useRef(onExpandWs);
   const expandPersonaRef = useRef(onExpandPersona);
+  const selectWorkspaceRef = useRef(onSelectWorkspace);
   expandWsRef.current = onExpandWs;
   expandPersonaRef.current = onExpandPersona;
+  selectWorkspaceRef.current = onSelectWorkspace;
   const { openMenu } = useContextMenu();
 
   const activeWs = workspaces.find((w) => w.id === selWs) ?? workspaces[0] ?? null;
   const activeWsId = activeWs?.id || "";
+  const activeWsIdRef = useRef(activeWsId);
+  activeWsIdRef.current = activeWsId;
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -270,7 +272,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
 
   useEffect(() => {
     if (!focusSession) return;
-    if (focusSession.ws !== activeWsId) onSelectWorkspace?.(focusSession.ws);
+    if (focusSession.ws !== activeWsIdRef.current) selectWorkspaceRef.current?.(focusSession.ws);
     openedPersonas.current.add(focusSession.persona);
     setExpandedPersonaId(focusSession.persona);
     expandWsRef.current(focusSession.ws);
@@ -297,7 +299,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
       window.clearInterval(poll);
       if (clearRing) window.clearTimeout(clearRing);
     };
-  }, [focusSession, activeWsId, onSelectWorkspace]);
+  }, [focusSession]);
 
   const q = query.trim().toLowerCase();
   const widthClasses = collapsed
@@ -573,7 +575,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
             type="button"
             onClick={() => onSelectChat(ws, p.id, s.chatId)}
             onDoubleClick={() => startRename(ws, p.id, s)}
-            title={s.session}
+            title={s.host ? `${s.session} · @${s.host}` : s.session}
             className={`flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left font-mono text-[11px] md:min-h-8 ${chatSelected ? "text-ink-primary" : "text-ink-secondary"}`}
           >
             <span className="flex min-w-0 items-center gap-1.5">
@@ -589,7 +591,6 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
               )}
               {time && <span className="shrink-0 text-[9px] text-ink-dim">{time}</span>}
               {unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title="Unread reply" data-unread-dot="true" />}
-              {s.host && <span className="shrink-0 max-w-[72px] truncate px-1 py-0.5 rounded-full border border-subtle text-[8px] uppercase tracking-wider text-ink-muted" title={`bound host: ${s.host}`}>@{s.host}</span>}
               {s.wip_unpushed && <span className="shrink-0 rounded-full bg-accent px-1 text-[8px] uppercase text-accent-ink" title="unpushed work">wip</span>}
             </span>
             {(s.branch || s.repo) && <span className="sidebar-label-choreo flex min-w-0 items-center gap-1 text-[9px] text-ink-dim"><GitBranch className="h-2.5 w-2.5 shrink-0" /><span className="truncate">{s.branch || "no branch"}{s.repo ? ` · ${s.repo.split("/").pop()}` : ""}</span></span>}
@@ -608,34 +609,14 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     );
   };
 
-  /** The sessions drawer for one persona — nested under the card in search
-   *  results, or in the standalone scroll region above the personas dock. */
-  const renderPersonaSessions = (ws: string, p: PersonaRow, nested: boolean) => {
-    const allRows = rowsFor(p.id);
-    const rows = sortSessionRows((allRows || []).filter((s) => !q || match(q, activeWs!.label, activeWs!.id, p.name, p.id, s.label, s.session, s.branch, s.repo, s.host, s.last_message)));
-    return (
-      <div className={nested ? "ml-6 mr-1.5 mb-1.5 mt-0.5 flex max-h-72 flex-col gap-0.5 overflow-y-auto overscroll-y-contain border-l border-subtle pl-2.5" : "flex flex-col gap-0.5 px-1.5 pt-1"}>
-        {!offlineCached && <button type="button" onClick={() => onNewChat(ws, p.id)} className="rounded-md px-2 py-1.5 text-left font-mono text-[11px] text-ink-muted hover:bg-hover hover:text-ink-primary">+ new chat</button>}
-        {rows.map((s) => renderSession(ws, p, s, rows.map((r) => r.chatId)))}
-        {allRows === undefined && <div className="px-2 py-1 font-mono text-[11px] text-ink-dim">…</div>}
-      </div>
-    );
-  };
-
-  const renderPersona = (p: PersonaRow, nested = false) => {
+  const renderPersona = (p: PersonaRow) => {
     if (!activeWs) return null;
     const ws = activeWs.id;
     const selected = selWs === ws && selPersona === p.id;
     const expanded = q ? true : expandedPersonaId === p.id;
     const allRows = rowsFor(p.id);
+    const rows = sortSessionRows((allRows || []).filter((s) => !q || match(q, activeWs.label, activeWs.id, p.name, p.id, s.label, s.session, s.branch, s.repo, s.host, s.last_message)));
     const newest = newestSession(allRows);
-    const lastMessage = newest?.last_message ? oneLine(newest.last_message) : "";
-    const preview = offlineCached
-      ? "cached — live chats unavailable"
-      : lastMessage
-        ? `${newest?.last_role === "user" ? "You: " : ""}${lastMessage}`
-        : newest?.label || p.role || "No chats yet";
-    const latestTs = newest?.last_active;
     const unreadChat = Boolean(newest && unreadRow(ws, p.id, newest));
     const handoffCount = p.unread ?? 0;
     const personaEdge = indicatorLine("persona", p.id);
@@ -645,54 +626,59 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
         data-sidebar-item="persona"
         data-persona-id={p.id}
         data-expanded={expanded ? "true" : undefined}
-        className={`group/persona relative ${draggingKey === `persona:${p.id}` ? "opacity-40" : ""}`}
+        className={`relative ${draggingKey === `persona:${p.id}` ? "opacity-40" : ""}`}
         onContextMenu={(e) => openMenu(e, personaMenuItems(ws, p))}
         {...dragStartProps("persona", p.id)}
         {...dropTargetProps("persona", p.id, sortedPersonas.map((x) => x.id))}
       >
         {personaEdge && dropLine(personaEdge)}
-        <button
-          type="button"
-          onClick={() => activatePersona(ws, p)}
-          title={personaVisibleLabel(p)}
-          className={`mx-1.5 my-0.5 flex w-[calc(100%-0.75rem)] items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors ${selected ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover"}`}
-        >
-          <span className="relative shrink-0">
-            {contactAvatar(ws, p, 32)}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center justify-between gap-1.5">
-              <span className={`truncate font-mono text-[12px] ${selected || unreadChat || handoffCount ? "font-medium text-ink-primary" : "text-ink-secondary"}`}>{personaVisibleLabel(p)}</span>
-              {latestTs && <span className="shrink-0 font-mono text-[10px] text-ink-dim">{formatRelativeTime(latestTs)}</span>}
+        <div className={`group/persona mx-1.5 my-0.5 flex items-center rounded-lg transition-colors ${selected ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover"}`}>
+          <button
+            type="button"
+            onClick={() => activatePersona(ws, p)}
+            title={personaVisibleLabel(p)}
+            className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left md:min-h-9"
+          >
+            <span className="relative shrink-0">
+              {contactAvatar(ws, p, 24)}
             </span>
-            <span className="mt-0.5 flex items-center justify-between gap-1.5">
-              <span className="min-w-0 flex-1 truncate text-[11px] text-ink-muted">{preview}</span>
+            <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${selected || unreadChat || handoffCount ? "font-medium text-ink-primary" : "text-ink-secondary"}`}>
+              {personaVisibleLabel(p)}
+            </span>
+            {(unreadChat || handoffCount > 0) && (
               <span className="flex shrink-0 items-center gap-1">
                 {unreadChat && <span className="h-2 w-2 rounded-full bg-accent" title="Unread reply" data-unread-dot="true" />}
                 {handoffCount > 0 && <span className="min-w-4 rounded-full bg-accent px-1 text-center font-mono text-[9px] text-accent-ink" title="open/running handoffs">{handoffCount}</span>}
               </span>
-            </span>
-          </span>
-        </button>
-        <button
-          type="button"
-          aria-label={`Actions for ${personaVisibleLabel(p)}`}
-          title="Klanker actions"
-          onClick={(e) => openMenu(e, personaMenuItems(ws, p))}
-          className="absolute right-2 top-2 inline-flex h-11 w-11 items-center justify-center rounded-md text-ink-dim opacity-100 transition-opacity hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 md:opacity-0 md:group-hover/persona:opacity-100 md:group-focus-within/persona:opacity-100"
-        >
-          <MoreHorizontal className="h-3.5 w-3.5" />
-        </button>
-        {nested && (
-          <div
-            className={`grid transition-[grid-template-rows] duration-200 ease-out ${expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}
-            data-sessions-drawer={expanded ? "open" : "closed"}
+            )}
+          </button>
+          <button
+            type="button"
+            aria-label={`Actions for ${personaVisibleLabel(p)}`}
+            title="Klanker actions"
+            onClick={(e) => openMenu(e, personaMenuItems(ws, p))}
+            className="mr-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-dim opacity-100 transition-opacity hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 md:opacity-0 md:group-hover/persona:opacity-100 md:group-focus-within/persona:opacity-100"
           >
-            <div className="min-h-0 overflow-hidden">
-              {(expanded || openedPersonas.current.has(p.id)) && renderPersonaSessions(ws, p, true)}
-            </div>
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        {/* Chats open in a capped drawer under the card — scrolls internally
+            only once the list exceeds the cap; the sidebar itself scrolls
+            only when the Klanker list overflows. */}
+        <div
+          className={`grid transition-[grid-template-rows] duration-200 ease-out ${expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}
+          data-sessions-drawer={expanded ? "open" : "closed"}
+        >
+          <div className="min-h-0 overflow-hidden">
+            {(expanded || openedPersonas.current.has(p.id)) && (
+              <div className="ml-6 mr-1.5 mb-1.5 mt-0.5 flex max-h-72 flex-col gap-0.5 overflow-y-auto overscroll-y-contain border-l border-subtle pl-2.5">
+                {!offlineCached && <button type="button" onClick={() => onNewChat(ws, p.id)} className="rounded-md px-2 py-1.5 text-left font-mono text-[11px] text-ink-muted hover:bg-hover hover:text-ink-primary">+ new chat</button>}
+                {rows.map((s) => renderSession(ws, p, s, rows.map((r) => r.chatId)))}
+                {allRows === undefined && <div className="px-2 py-1 font-mono text-[11px] text-ink-dim">…</div>}
+              </div>
+            )}
           </div>
-        )}
+        </div>
       </div>
     );
   };
@@ -984,7 +970,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                   )}
                 </div>
               )}
-              {activeWs && prefs.view !== "flat" && sortedPersonas.map((p) => renderPersona(p, true))}
+              {activeWs && (prefs.view !== "flat" || q) && sortedPersonas.map(renderPersona)}
               {activeWs && prefs.view !== "flat" && !q && !offlineCached && (
                 <button
                   type="button"
