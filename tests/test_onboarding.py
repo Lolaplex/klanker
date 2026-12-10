@@ -25,6 +25,7 @@ from klanker.onboarding import (
     restart_record,
     resume_page,
     resume_step,
+    setup_items,
 )
 
 
@@ -321,6 +322,83 @@ def test_answer_refuses_a_closed_page(tmp_path, monkeypatch):
         apply_progress("answer", page="vocation", answers={"vocation": ["pilot"]})
 
 
+def test_name_submit_fills_workspace_user_profile(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    host.create("default")
+    host.create("lab")
+    _patch_keys(monkeypatch)
+    apply_progress("advance")
+    apply_progress("answer", page="name", answers={"name": "Ada"}, workspace="default")
+    profile = (host.workspace("default").memory / "USER.md").read_text(encoding="utf-8")
+    assert "- Name: Ada" in profile
+    # An unnamed call reaches every workspace on the host, not just one.
+    apply_progress("restart")
+    apply_progress("advance")
+    apply_progress("answer", page="name", answers={"name": "Bo"})
+    for ws_id in ("default", "lab"):
+        text = (host.workspace(ws_id).memory / "USER.md").read_text(encoding="utf-8")
+        who = text.split("## Who", 1)[1]
+        assert f"- Name: Bo" in who
+        assert "- Name: Ada" not in who
+
+
+def test_name_submit_binds_did_to_first_party_records(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    host.create("default")
+    host.users_file().write_text(
+        json.dumps(
+            {
+                "users": {
+                    "u_local": {"id": "u_local", "aliases": ["local:user", "web:web"]},
+                    "u_http": {"id": "u_http", "aliases": ["http:me"]},
+                    "u_tg": {"id": "u_tg", "aliases": ["telegram:12345"]},
+                    "u_dlg": {"id": "u_dlg", "aliases": ["delegate:dlg_1"]},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    _patch_keys(monkeypatch, did="did:key:z6Mkop")
+    apply_progress("advance")
+    apply_progress("answer", page="name", answers={"name": "Ada"})
+    users = json.loads(host.users_file().read_text(encoding="utf-8"))["users"]
+    # First-party fragments are provably the operator — they take the DID.
+    assert users["u_local"]["did"] == "did:key:z6Mkop"
+    assert users["u_http"]["did"] == "did:key:z6Mkop"
+    # Foreign-channel and agent records stay unclaimed until a real bind.
+    assert users["u_tg"].get("did") in (None, "")
+    assert users["u_dlg"].get("did") in (None, "")
+    who = (host.workspace("default").memory / "USER.md").read_text(encoding="utf-8").split("## Who", 1)[1]
+    assert "- Name: Ada" in who
+    assert "- DID: did:key:z6Mkop" in who
+
+
+def test_channels_row_lists_aliases_already_bound_under_the_did(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    host.create("default")
+    host.users_file().write_text(
+        json.dumps(
+            {
+                "users": {
+                    "u_op": {"id": "u_op", "aliases": ["local:user"], "did": "did:key:z6Mkop"},
+                    "u_tg": {"id": "u_tg", "aliases": ["telegram:42", "discord:7"], "did": "did:key:z6Mkop"},
+                    "u_other": {"id": "u_other", "aliases": ["telegram:99"], "did": "did:key:z6Mkother"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    _patch_keys(monkeypatch, did="did:key:z6Mkop")
+    apply_progress("advance")
+    apply_progress("answer", page="name", answers={"name": "Ada"})
+    who = (host.workspace("default").memory / "USER.md").read_text(encoding="utf-8").split("## Who", 1)[1]
+    assert "- Channels: discord:7, telegram:42" in who
+    assert "telegram:99" not in who
+
+
 def test_route_round_trip_and_device_token_denied(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     host = _host(tmp_path)
@@ -443,3 +521,45 @@ def test_an_old_setup_record_without_setup_fields_still_opens():
     assert backed["setup_page"] == "model"
     assert backed["setup"]["provider"] == ""
     assert backed["setup"]["host_place"] == ""
+
+
+def test_setup_items_reports_real_host_capabilities_and_route(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    host.create("default")
+    host.mcp_json.write_text(json.dumps({"servers": {"docs": {}, "browser": {}}}), encoding="utf-8")
+
+    class _FakeCfg:
+        groq_api_key = "gsk_test"
+        telegram_bot_token = "123:abc"
+        discord_bot_token = ""
+
+    monkeypatch.setattr("klanker.onboarding._relay_cfg", lambda: _FakeCfg())
+    monkeypatch.setattr(
+        "klanker.onboarding._provider_rows",
+        lambda: [
+            {"name": "openai", "kind": "openai", "key_configured": True},
+            {"name": "acp.devin", "kind": "acp-agent", "key_configured": False},
+        ],
+    )
+    out = setup_items(workspace="default", record={"setup_answered": ["host"]})
+    rows = {r["id"]: r for g in out["groups"] for r in g["rows"]}
+    assert rows["llm"]["configured"] is True
+    assert rows["llm"]["page"] == "model"
+    assert rows["llm"]["required"] is True
+    assert rows["stt"]["configured"] is True
+    assert rows["tts"]["configured"] is True
+    assert rows["mcp"]["configured"] is True
+    assert rows["mcp"]["detail"] == "2 servers"
+    assert rows["host"]["configured"] is True
+    assert rows["telegram"]["configured"] is True
+    assert rows["discord"]["configured"] is False
+
+    with patch("agents_relay.http_adapter._check_secret", return_value=True):
+        got = _Handler("/v1/onboarding/setup-items")
+        assert mgmt._dispatch(got, "GET") is True
+        assert got.status == 200
+        assert any(g["title"] == "Channels" for g in got.json_body["groups"])
+        denied = _Handler("/v1/onboarding/setup-items", ctx={"kind": "device", "role": "client"})
+        assert mgmt._dispatch(denied, "GET") is True
+        assert denied.error[0] == 403

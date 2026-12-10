@@ -271,6 +271,125 @@ describe("Sidebar V1 persona contacts", () => {
 
 
 
+describe("Sidebar V1 stacked personas", () => {
+  const chat = (n: number): SessionRow[] =>
+    Array.from({ length: n }, (_, i) => ({
+      chatId: `c${i}`,
+      session: `ses_${i}`,
+      label: `thread ${i}`,
+      pending: false,
+    }));
+  const threePersonas = () => [
+    { id: "nova", name: "Nova" },
+    { id: "rex", name: "Rex" },
+    { id: "ivy", name: "Ivy" },
+  ];
+  const personaEl = (id: string) => document.querySelector(`[data-sidebar-item="persona"][data-persona-id="${id}"]`) as HTMLElement;
+
+  it("pins the expanded Klanker active, docks siblings, and gives the chat lane flex-initial overflow-y-auto without flex-1 stretch", async () => {
+    const r = await renderList(baseProps({
+      personasOf: threePersonas,
+      sessionRowsOf: (_ws: string, persona: string) => (persona === "nova" ? chat(3) : chat(1)),
+    }));
+    try {
+      assert.equal(personaEl("nova").dataset.stackedPersona, "active", "expanded Klanker is not pinned active");
+      assert.equal(personaEl("rex").dataset.stackedPersona, "docked", "collapsed sibling is not docked");
+      assert.equal(personaEl("ivy").dataset.stackedPersona, "docked", "collapsed sibling is not docked");
+      assert.ok(personaEl("nova").className.includes("flex-initial"), "active Klanker must use flex-initial, not flex-1");
+      assert.ok(!personaEl("nova").className.split(/\s+/).includes("flex-1"), "active Klanker must never stretch with flex-1");
+      assert.ok(personaEl("rex").className.includes("shrink-0"), "docked Klanker must not flex-shrink");
+
+      const lanes = Array.from(document.querySelectorAll('[data-persona-chat-scroll="true"]')) as HTMLElement[];
+      assert.equal(lanes.length, 1, "exactly one pinned chat lane expected");
+      const lane = lanes[0];
+      assert.ok(lane.className.includes("overflow-y-auto"), "pinned chat lane must scroll internally");
+      assert.ok(lane.className.includes("flex-initial"), "pinned chat lane must use flex-initial so short lists stay compact");
+      assert.ok(!lane.className.split(/\s+/).includes("flex-1"), "pinned chat lane must never stretch border-l across empty space");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("keeps short chat lists compact without min-height floors, and floors long lists at >= 3 chats", async () => {
+    const short = await renderList(baseProps({
+      personasOf: threePersonas,
+      sessionRowsOf: (_ws: string, persona: string) => (persona === "nova" ? chat(1) : chat(1)),
+    }));
+    try {
+      const lane = document.querySelector('[data-persona-chat-scroll="true"]') as HTMLElement;
+      assert.ok(lane, "pinned chat lane missing for short list");
+      assert.ok(!lane.className.includes("min-h-[120px]"), "short list must not force a 120px empty box");
+      assert.ok(lane.className.includes("min-h-0"), "short list chat lane must allow shrinking to content");
+      assert.ok(!personaEl("nova").className.includes("min-h-[168px]"), "short list must not force a 168px persona floor");
+    } finally {
+      short.unmount();
+    }
+
+    const long = await renderList(baseProps({
+      personasOf: threePersonas,
+      sessionRowsOf: (_ws: string, persona: string) => (persona === "nova" ? chat(3) : chat(1)),
+    }));
+    try {
+      const lane = document.querySelector('[data-persona-chat-scroll="true"]') as HTMLElement;
+      assert.ok(lane.className.includes("min-h-[120px]"), "long list must keep a usable 120px chat lane");
+      assert.ok(personaEl("nova").className.includes("min-h-[168px]"), "long list must floor the active Klanker at 168px");
+    } finally {
+      long.unmount();
+    }
+  });
+
+  it("never flex-shrinks session rows or persona headers inside the chat lane", async () => {
+    const r = await renderList(baseProps({
+      personasOf: threePersonas,
+      sessionRowsOf: () => chat(4),
+    }));
+    try {
+      const rows = Array.from(document.querySelectorAll('[data-session-row="true"]')) as HTMLElement[];
+      assert.ok(rows.length > 0, "session rows missing");
+      assert.ok(rows.every((row) => row.className.includes("shrink-0")), "session rows must not be flex-shrunk");
+      const header = document.querySelector(".group\\/persona") as HTMLElement;
+      assert.ok(header, "persona header missing");
+      assert.ok(header.className.includes("shrink-0"), "persona header must not squish inside the flex column");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("falls back to flat stacking in search and All Chats view", async () => {
+    const r = await renderList(baseProps({
+      personasOf: threePersonas,
+      sessionRowsOf: () => chat(3),
+    }));
+    try {
+      const input = document.querySelector('input[aria-label="Filter sidebar"]') as HTMLInputElement;
+      await act(async () => {
+        setInputValue(input, "thread");
+        await new Promise((res) => setTimeout(res, 20));
+      });
+      const personas = Array.from(document.querySelectorAll('[data-sidebar-item="persona"]')) as HTMLElement[];
+      assert.ok(personas.length > 0, "search personas missing");
+      assert.ok(personas.every((el) => el.dataset.stackedPersona === "flat"), "search must unpin all Klankers");
+      assert.equal(document.querySelector('[data-persona-chat-scroll="true"]'), null, "search must not pin a chat scroll lane");
+    } finally {
+      r.unmount();
+    }
+
+    localStorage.setItem("klanker.sidebar.prefs.v1.alpha", JSON.stringify({ view: "flat", sort: "last_active", personaOrder: [], chatOrder: [] }));
+    const flat = await renderList(baseProps({
+      personasOf: threePersonas,
+      sessionRowsOf: () => chat(3),
+    }));
+    try {
+      assert.ok(document.querySelector('[data-testid="all-chats-view"]'), "All Chats view missing");
+      assert.equal(document.querySelector('[data-persona-chat-scroll="true"]'), null, "All Chats must not pin a chat scroll lane");
+      assert.equal(document.querySelector('[data-stacked-persona="active"]'), null, "All Chats must not pin an active Klanker");
+    } finally {
+      flat.unmount();
+      localStorage.removeItem("klanker.sidebar.prefs.v1.alpha");
+    }
+  });
+});
+
 describe("Sidebar V1 client read state", () => {
   it("seeds ancient pre-existing sessions as read instead of mass-unreading first boot", () => {
     clearSessionReadState();

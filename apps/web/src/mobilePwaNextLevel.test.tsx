@@ -500,6 +500,52 @@ describe("usePullToRefresh", () => {
       r.unmount();
     }
   });
+
+  it("never arms inside a nested scroll lane that is scrolled down while the outer lane sits at scrollTop 0", async () => {
+    function NestedPullHarness({ onRefresh }: { onRefresh: () => void | Promise<void> }) {
+      const pull = usePullToRefresh(onRefresh);
+      return (
+        <div
+          data-testid="pull-lane"
+          ref={pull.ref as React.Ref<HTMLDivElement>}
+          style={{ overflowY: "auto", maxHeight: 120 }}
+          {...pull.bind}
+        >
+          <PullToRefreshIndicator distance={pull.distance} armed={pull.armed} refreshing={pull.refreshing} />
+          <div data-testid="nested-lane" data-persona-chat-scroll="true" style={{ overflowY: "auto", maxHeight: 60 }}>
+            <div data-testid="nested-row">nested chat row</div>
+          </div>
+        </div>
+      );
+    }
+    let calls = 0;
+    const r = await renderInDom(<NestedPullHarness onRefresh={() => { calls += 1; }} />);
+    try {
+      const lane = r.host.querySelector<HTMLElement>('[data-testid="pull-lane"]');
+      const nested = r.host.querySelector<HTMLElement>('[data-testid="nested-lane"]');
+      const row = r.host.querySelector<HTMLElement>('[data-testid="nested-row"]');
+      assert.ok(lane && nested && row);
+      lane.scrollTop = 0;
+      nested.scrollTop = 40;
+      await dispatchTouch(row, "touchstart", 100);
+      await dispatchTouch(row, "touchmove", 300);
+      await dispatchTouch(row, "touchend", 300);
+      await flush(0);
+      assert.equal(calls, 0, "pull-to-refresh hijacked a nested lane scroll");
+      const indicator = r.host.querySelector<HTMLElement>('[data-testid="pull-refresh-indicator"]');
+      assert.equal(indicator?.dataset.armed, "false");
+
+      // Control: same nested lane at scrollTop 0 must arm normally.
+      nested.scrollTop = 0;
+      await dispatchTouch(row, "touchstart", 100);
+      await dispatchTouch(row, "touchmove", 300);
+      assert.equal(indicator?.dataset.armed, "true", "nested lane at top must not block arming");
+      await dispatchTouch(row, "touchmove", 100); // push back up before release
+      await dispatchTouch(row, "touchend", 100);
+    } finally {
+      r.unmount();
+    }
+  });
 });
 
 describe("mobile PWA wiring contract", () => {

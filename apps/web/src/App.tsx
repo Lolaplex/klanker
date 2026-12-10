@@ -90,6 +90,7 @@ import { activityKey, sharedMachine } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
 import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
 import {
+  parseSetupGroups,
   parseStartRecord,
   setupSavePlan,
   type QuestionPage,
@@ -97,6 +98,7 @@ import {
   type SetupPage,
   type SetupAgent,
   type SetupProvider,
+  type SetupRailGroup,
   type StartAnswers,
   type StartRecord,
 } from "./onboarding";
@@ -206,6 +208,7 @@ export function App() {
   const [startBusy, setStartBusy] = useState(false);
   const [setupProviders, setSetupProviders] = useState<SetupProvider[]>([]);
   const [setupAgents, setSetupAgents] = useState<SetupAgent[]>([]);
+  const [setupGroups, setSetupGroups] = useState<SetupRailGroup[] | undefined>(undefined);
   const [startManualOpen, setStartManualOpen] = useState(false);
   const [startDismissed, setStartDismissed] = useState(() => {
     try {
@@ -2158,10 +2161,15 @@ export function App() {
         setSetupAgents([]);
       }
     });
+    void api.readOnboardingSetupItems(selWs, startRecord?.user || "").then((payload) => {
+      if (stop) return;
+      const parsed = parseSetupGroups(payload);
+      if (parsed) setSetupGroups(parsed);
+    }).catch(() => {});
     return () => {
       stop = true;
     };
-  }, [startOpen, startRecord?.step, activeInstance]);
+  }, [startOpen, startRecord?.step, startRecord?.setup_page, startRecord?.user, selWs, activeInstance]);
   const onboardingPersonaIds = (onboardingPersonas || []).map((p) => p.id).join(",");
 
   useEffect(() => {
@@ -2342,6 +2350,7 @@ export function App() {
           busy={startBusy}
           providers={setupProviders}
           agents={setupAgents}
+          setupGroups={setupGroups}
           onTest={
             activeInstance
               ? async (name) => {

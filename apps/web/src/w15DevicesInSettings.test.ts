@@ -132,7 +132,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
       assert.ok(html.includes("phone"), "paired device row missing");
       assert.ok(html.includes("Revoke"), "revoke control missing");
       assert.ok(html.includes("Disconnect"), "hub disconnect control missing");
-      assert.ok(html.includes("advanced / ops remotes"), "advanced section missing");
+      assert.ok(!html.includes("advanced / ops remotes"), "legacy advanced section must be removed");
       // The hub payloads must actually be pulled — no capability was dropped.
       for (const path of ["/v1/hub/links", "/v1/hub/devices", "/v1/hub/leases", "/v1/host"]) {
         assert.ok(fx.calls.some((c) => c.url.includes(path)), `${path} never fetched`);

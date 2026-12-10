@@ -165,11 +165,48 @@ export interface SetupRailRow {
   /** The real page this row reports on; absent rows are placeholders. */
   page?: SetupPage;
   required?: boolean;
+  /** Real host capability state from /v1/onboarding/setup-items. */
+  configured?: boolean;
+  detail?: string;
 }
 
 export interface SetupRailGroup {
   title: string;
   rows: SetupRailRow[];
+}
+
+export function parseSetupGroups(raw: unknown): SetupRailGroup[] | null {
+  if (!raw || typeof raw !== "object") return null;
+  const groups = (raw as { groups?: unknown }).groups;
+  if (!Array.isArray(groups) || groups.length === 0) return null;
+  const out: SetupRailGroup[] = [];
+  for (const g of groups) {
+    if (!g || typeof g !== "object") continue;
+    const title = typeof (g as { title?: unknown }).title === "string" ? (g as { title: string }).title.trim() : "";
+    const rawRows = (g as { rows?: unknown }).rows;
+    if (!title || !Array.isArray(rawRows)) continue;
+    const rows: SetupRailRow[] = [];
+    for (const r of rawRows) {
+      if (!r || typeof r !== "object") continue;
+      const obj = r as Record<string, unknown>;
+      const id = typeof obj.id === "string" ? obj.id.trim() : "";
+      const label = typeof obj.label === "string" ? obj.label.trim() : "";
+      if (!id || !label) continue;
+      const page = typeof obj.page === "string" && (SETUP_PAGES as readonly string[]).includes(obj.page)
+        ? (obj.page as SetupPage)
+        : undefined;
+      rows.push({
+        id,
+        label,
+        ...(page ? { page } : {}),
+        ...(obj.required === true ? { required: true } : {}),
+        ...(typeof obj.configured === "boolean" ? { configured: obj.configured } : {}),
+        ...(typeof obj.detail === "string" && obj.detail.trim() ? { detail: obj.detail.trim() } : {}),
+      });
+    }
+    if (rows.length > 0) out.push({ title, rows });
+  }
+  return out.length > 0 ? out : null;
 }
 
 export const SETUP_RAIL: SetupRailGroup[] = [
@@ -211,10 +248,10 @@ export function railRowState(
   answered: readonly SetupPage[],
   checks: Partial<Record<SetupPage, CheckStatus>>,
 ): CheckStatus | "unset" {
-  if (!row.page) return "unset";
+  if (!row.page) return row.configured ? "wait" : "unset";
   const probe = checks[row.page];
   if (probe === "pass" || probe === "fail") return probe;
-  if (row.page === current || answered.includes(row.page)) return "wait";
+  if (row.page === current || answered.includes(row.page) || row.configured) return "wait";
   return "unset";
 }
 

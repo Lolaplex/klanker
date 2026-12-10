@@ -1002,6 +1002,16 @@ def _onboarding_post(h: Any, q: dict[str, str], body: dict) -> None:
 
 
 def _get(h: Any, path: str, q: dict[str, str]) -> None:
+    if path == "/v1/onboarding/setup-items":
+        from .onboarding import OnboardingError, read_progress, setup_items
+
+        try:
+            ws = q.get("workspace", "")
+            record = read_progress(workspace=ws, user=q.get("user", ""))
+            h._write_json(setup_items(workspace=ws, record=record), 200)
+        except OnboardingError as exc:
+            _onboarding_fail(h, exc)
+        return
     if path == "/v1/onboarding":
         _onboarding_get(h, q)
         return
@@ -1780,7 +1790,7 @@ def _dispatch(h: Any, method: str) -> bool:
             and path.rstrip("/").endswith("/repo-paths"):
         _repo_paths(h, method, path.rstrip("/"), query)
         return True
-    if not (path.startswith(_PREFIX) or path == "/v1/onboarding"):
+    if not (path.startswith(_PREFIX) or path == "/v1/onboarding" or path.startswith("/v1/onboarding/")):
         return False
     if not _check_secret(h, h.relay_secret, query):
         h.send_error(401, "unauthorized")
