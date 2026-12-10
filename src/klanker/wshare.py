@@ -33,6 +33,14 @@ def _member_state(host, ws_id: str):
     return ws, set(getattr(ws, "sync_hosts", None) or ())
 
 
+def _device_id(raw: str) -> str:
+    """Strip the ``dev-`` remote-alias prefix — sync_hosts store raw
+    channel device ids; a prefixed entry mints undeliverable revokes
+    (the id never matches a contacting device)."""
+    s = (raw or "").strip()
+    return s[4:] if s.startswith("dev-") else s
+
+
 def cmd_ws_share(args) -> int:
     from agents_workspace import Host
 
@@ -41,7 +49,7 @@ def cmd_ws_share(args) -> int:
     if not host.workspace_exists(ws_id):
         print(f"Error: unknown workspace id: {ws_id}", file=sys.stderr)
         return 2
-    target = (args.to or "").strip()
+    target = _device_id(args.to)
     if not target:
         print("Error: --to <device-id> required "
               "(see /v1/hub/devices on the hub)", file=sys.stderr)
@@ -87,7 +95,7 @@ def cmd_ws_unshare(args) -> int:
     if not host.workspace_exists(ws_id):
         print(f"Error: unknown workspace id: {ws_id}", file=sys.stderr)
         return 2
-    target = (args.to or "").strip()
+    target = _device_id(args.to)
     if not target:
         print("Error: --to <device-id> required", file=sys.stderr)
         return 2
