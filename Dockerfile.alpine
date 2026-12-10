@@ -66,15 +66,6 @@ RUN --mount=type=secret,id=github_token \
 
 COPY src ./src
 COPY --from=web /web/dist ./src/klanker/_web
-# Dual-shell payload (Wave A2c/P3a): apps/web-shell/dist is gitignored and
-# stage 1 has no python, so the dist is rebuilt here from the COMMITTED
-# vendor/ inputs and vendored as _web_next — the graft's /next/* root.
-# The desktop merge (dist/next/) never lands in _web; vendor-web.py and
-# this stage agree on that split.
-COPY scripts/vendor-shell-assets.py ./scripts/vendor-shell-assets.py
-COPY apps/web-shell ./apps/web-shell
-RUN python scripts/vendor-shell-assets.py --dist \
-    && cp -r apps/web-shell/dist ./src/klanker/_web_next
 RUN if [ "$SUITE_REF" = "main" ]; then export KLANKER_RELEASE=1; fi; \
     pip install --no-cache-dir --no-deps .
 
