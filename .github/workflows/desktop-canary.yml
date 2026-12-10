@@ -1,23 +1,29 @@
 name: Desktop Canary Build & Publish
 
 # Rolling canary channel next to the tagged release lane
-# (desktop-release.yml): pushes to `dev` (or a manual dispatch) build the
-# Tauri desktop app with the bundled python-build-standalone runtime and
-# republish a `canary` prerelease. The tag is force-moved to each green
-# dev head, so the updater endpoint
-# `releases/download/canary/latest.json` always tracks the newest build.
-# Canary builds stamp version `0.3.0-canary.<run_number>` so the Tauri
+# (desktop-release.yml): pushing the `canary` tag onto a dev commit (or a
+# manual dispatch) builds the Tauri desktop app with the bundled
+# python-build-standalone runtime and republishes the `canary` prerelease.
+# The updater endpoint `releases/download/canary/latest.json` always
+# tracks the newest tagged build. Canary builds stamp version
+# `0.3.0-<run_number>` (MSI wants a numeric-only prerelease) so the Tauri
 # updater sees every republish as an upgrade.
+#
+# Fast dev iteration stays a local build (`bundle-runtime.py` +
+# `pnpm tauri build`); the canary tag is the deliberate publish verb —
+# retag it when a dev head is worth shipping.
 
 on:
   push:
-    branches:
-      - dev
+    tags:
+      - canary
   workflow_dispatch:
 
+# Only the newest tagged commit may publish — a stale in-flight build
+# would republish an older `latest.json` over the new one.
 concurrency:
   group: canary-desktop
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build-canary:
