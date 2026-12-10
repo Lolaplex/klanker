@@ -28,7 +28,7 @@ def host(tmp_path, monkeypatch):
     return h
 
 
-def _pair(host_dir, device_id="dev-self", hub_id="hub1"):
+def _pair(host_dir, device_id="selfdev", hub_id="hub1"):
     """Persist a hubs.json row so the CLI knows its own device id."""
     clients = host_dir / "clients"
     clients.mkdir(parents=True, exist_ok=True)
@@ -42,20 +42,20 @@ def test_share_unshare_members(host, capsys):
 
     host.create("w1", label="shared")
     _pair(host.dir)
-    args = Namespace(id="w1", to="dev-b", open=False)
+    args = Namespace(id="w1", to="peerb", open=False)
     assert wshare.cmd_ws_share(args) == 0
     ws = host.workspace("w1")
-    assert set(ws.sync_hosts) == {"dev-self", "dev-b"}
-    assert (ws.execution or {}).get("owner") == "dev-self"
+    assert set(ws.sync_hosts) == {"selfdev", "peerb"}
+    assert (ws.execution or {}).get("owner") == "selfdev"
     assert ws.sync_policy == "synced"
 
     assert wshare.cmd_ws_members(Namespace(id="w1")) == 0
     out = capsys.readouterr().out
-    assert "dev-b" in out and "owner" in out
+    assert "peerb" in out and "owner" in out
 
-    assert wshare.cmd_ws_unshare(Namespace(id="w1", to="dev-b",
+    assert wshare.cmd_ws_unshare(Namespace(id="w1", to="peerb",
                                          open=False)) == 0
-    assert set(host.workspace("w1").sync_hosts) == {"dev-self"}
+    assert set(host.workspace("w1").sync_hosts) == {"selfdev"}
 
 
 def test_share_refuses_self_and_unknown(host):
@@ -64,11 +64,25 @@ def test_share_refuses_self_and_unknown(host):
     host.create("w1")
     _pair(host.dir)
     assert wshare.cmd_ws_share(
-        Namespace(id="w1", to="dev-self")) == 2          # own id
+        Namespace(id="w1", to="selfdev")) == 2          # own id
     assert wshare.cmd_ws_share(
-        Namespace(id="nope", to="dev-b")) == 2           # unknown ws
+        Namespace(id="w1", to="dev-selfdev")) == 2      # own id, aliased
+    assert wshare.cmd_ws_share(
+        Namespace(id="nope", to="peerb")) == 2           # unknown ws
     assert wshare.cmd_ws_unshare(
-        Namespace(id="w1", to="dev-self", open=False)) == 2
+        Namespace(id="w1", to="selfdev", open=False)) == 2
+
+
+def test_share_strips_dev_remote_alias(host):
+    """A dev-<id> remote mount id passed to --to stores the bare channel
+    device id — the prefixed form never matches a contacting device."""
+    from klanker import wshare
+
+    host.create("w1")
+    _pair(host.dir)
+    assert wshare.cmd_ws_share(
+        Namespace(id="w1", to="dev-peerb", open=False)) == 0
+    assert set(host.workspace("w1").sync_hosts) == {"selfdev", "peerb"}
 
 
 def test_unshare_all_leaves_closed_set(host):
@@ -76,12 +90,12 @@ def test_unshare_all_leaves_closed_set(host):
 
     host.create("w1")
     _pair(host.dir)
-    wshare.cmd_ws_share(Namespace(id="w1", to="dev-b", open=False))
-    # --to dev-self is refused as our own id; revoke dev-b only, then
+    wshare.cmd_ws_share(Namespace(id="w1", to="peerb", open=False))
+    # --to selfdev is refused as our own id; revoke peerb only, then
     # the empty member set means CLOSED, not open.
     assert wshare.cmd_ws_unshare(
-        Namespace(id="w1", to="dev-b", hub="")) == 0
-    assert list(host.workspace("w1").sync_hosts or ()) == ["dev-self"]
+        Namespace(id="w1", to="peerb", hub="")) == 0
+    assert list(host.workspace("w1").sync_hosts or ()) == ["selfdev"]
 
 
 def test_reconcile_announces_member_change(host):
@@ -96,7 +110,7 @@ def test_reconcile_announces_member_change(host):
 
     class FakeClient:
         hub_id = "hub1"
-        device_id = "dev-self"
+        device_id = "selfdev"
         def __init__(self):
             self.sent = []
             self.on_ws = self.on_op = self.on_ack = self.on_hello = None
@@ -113,11 +127,11 @@ def test_reconcile_announces_member_change(host):
 
     client.sent.clear()
     host.update_workspace(
-        "w1", sync_policy="synced", sync_hosts=["dev-self", "dev-b"])
+        "w1", sync_policy="synced", sync_hosts=["selfdev", "peerb"])
     rt.tick()
     ann = [p for k, p in client.sent if k == "ws:announce"]
-    assert ann and ann[0]["sync_hosts"] == ["dev-b", "dev-self"]
-    assert ann[0]["owner"] == "dev-self"
+    assert ann and ann[0]["sync_hosts"] == ["peerb", "selfdev"]
+    assert ann[0]["owner"] == "selfdev"
 
     host.update_workspace("w1", sync_hosts=[])   # back to closed
     rt.tick()
@@ -136,7 +150,7 @@ def test_invite_auth_owner_only(host):
     host.update_workspace(
         "w1", execution={"owner": "dev-a", "failover": "none"})
     assert ws_invite_auth("dev-a", "w1")
-    assert not ws_invite_auth("dev-b", "w1")
+    assert not ws_invite_auth("peerb", "w1")
 
 
 def test_invite_auth_admin_claims_ownerless_ws(host):
@@ -214,7 +228,7 @@ def test_remote_dispatch_proxies_bound_session(
     from klanker.session import bind_session
 
     ws = host.create("w1")
-    _pair(host.dir)                                  # own id dev-self
+    _pair(host.dir)                                  # own id selfdev
     conn = connect(ws.dir / "store.db", check_same_thread=False)
     bind_session(conn, "ses_1", "rhost1")
     conn.close()
@@ -253,7 +267,7 @@ def test_remote_dispatch_proxies_bound_session(
     assert remote_turn_dispatch(Handler(), "/v1/chat/stream", body)
     req = calls[0]
     assert req.full_url.endswith("/v1/remote/dev-rhost1/v1/chat/stream")
-    assert req.headers["X-device-id"] == "dev-self"
+    assert req.headers["X-device-id"] == "selfdev"
     # unbound session stays local
     calls.clear()
     assert not remote_turn_dispatch(
@@ -395,7 +409,7 @@ def test_join_live_serve_redeems_through_hub_connect(
     class Resp:
         def read(self, n=-1):
             return (b'{"ok": true, "hub_id": "hub9", '
-                    b'"device_id": "dev-b", "ws": "w9", '
+                    b'"device_id": "peerb", "ws": "w9", '
                     b'"reused": false, "connected": true}')
 
         def close(self):
@@ -513,7 +527,7 @@ def test_invite_cli_over_real_loopback_hub_wire(host, monkeypatch, capsys):
         out = json.loads(capsys.readouterr().out)
         assert out["code"] == "ABCD-EFGH"
         assert calls == ["send", "invite"]
-        assert state["owner"] == "dev-self"
+        assert state["owner"] == "selfdev"
     finally:
         server.shutdown()
         server.server_close()
@@ -553,7 +567,7 @@ def test_invite_owner_refusal_and_rollback(host, monkeypatch, capsys):
     host.update_workspace(
         "w1", execution={"owner": "", "failover": "none"})
     host.update_workspace(
-        "w1", sync_policy="synced", sync_hosts=["dev-self"])
+        "w1", sync_policy="synced", sync_hosts=["selfdev"])
 
     boom = urllib.error.HTTPError("u", 403, "m", None, None)
     calls = []
@@ -591,8 +605,8 @@ def test_invite_json_on_non_tty(host, monkeypatch, capsys):
 
     host.create("w1")
     host.update_workspace(
-        "w1", sync_policy="synced", sync_hosts=["dev-self"],
-        execution={"owner": "dev-self", "failover": "none"})
+        "w1", sync_policy="synced", sync_hosts=["selfdev"],
+        execution={"owner": "selfdev", "failover": "none"})
     _pair(host.dir)
     monkeypatch.setattr("sys.stdout.isatty", lambda: False)
     monkeypatch.setattr(_cc, "hub_token", lambda hid: "tok")
@@ -630,9 +644,9 @@ def test_invite_json_on_non_tty(host, monkeypatch, capsys):
     frame = sent["msgs"][0]
     assert frame["kind"] == "ws:announce"
     assert frame["payload"]["ws"] == "w1"
-    assert frame["payload"]["owner"] == "dev-self"
-    assert frame["payload"]["sync_hosts"] == ["dev-self"]
-    assert sent["ch"] == frame["ch"] == "dev-self"
+    assert frame["payload"]["owner"] == "selfdev"
+    assert frame["payload"]["sync_hosts"] == ["selfdev"]
+    assert sent["ch"] == frame["ch"] == "selfdev"
 
 
 def test_attach_new_hub_row_live(host, monkeypatch):
@@ -743,12 +757,12 @@ def test_reconcile_retires_worker_on_local_flip(host):
 
     ws = host.create("w1")
     host.update_workspace(
-        "w1", sync_policy="synced", sync_hosts=["dev-self"])
+        "w1", sync_policy="synced", sync_hosts=["selfdev"])
     _pair(host.dir)
 
     class FakeClient:
         hub_id = "hub1"
-        device_id = "dev-self"
+        device_id = "selfdev"
         def __init__(self):
             self.sent = []
             self.on_ws = self.on_op = self.on_ack = self.on_hello = None
