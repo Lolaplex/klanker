@@ -77,11 +77,11 @@ Declared verbs: **98**.  Real-kernel probe:
 | kernel | `jobs.get` | ok | pass (1) | pass (1) | pass (2) |
 | kernel | `plugin.disable` | ok | pass (1) | pass (1) | pass (4) |
 | kernel | `plugin.enable` | ok | pass (2) | pass (2) | pass (5) |
-| kernel | `plugin.get` | ok | pass (1) | pass (1) | pass (5) |
-| kernel | `plugin.install` | ok | pass (2) | pass (2) | pass (6) |
+| kernel | `plugin.get` | ok | pass (1) | pass (1) | pass (4) |
+| kernel | `plugin.install` | ok | pass (2) | pass (2) | pass (5) |
 | kernel | `plugin.list` | ok | pass (1) | pass (1) | pass (2) |
 | kernel | `plugin.reload` | ok | pass (1) | pass (1) | pass (3) |
-| kernel | `plugin.uninstall` | ok | pass (2) | pass (2) | pass (6) |
+| kernel | `plugin.uninstall` | ok | pass (2) | pass (2) | pass (5) |
 | kernel | `state.get` | ok | pass (2) | pass (2) | pass (4) |
 | kernel | `state.patch` | ok | pass (1) | pass (1) | pass (2) |
 | kernel | `state.set` | ok | pass (5) | pass (5) | pass (7) |
