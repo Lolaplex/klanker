@@ -176,7 +176,7 @@ describe("DevicesPanel herd vs guests", () => {
       const html = r.html();
       assert.ok(html.includes(">hub</span>"), "hub badge missing");
       assert.ok(!html.includes(">relay</span>"), "stale relay badge remains");
-      assert.ok(html.includes("your herd"), "herd heading missing");
+      assert.ok(html.includes("your instances"), "instances heading missing");
       assert.ok(html.includes("workspace guests"), "guests heading missing");
       assert.ok(html.includes("never other workspaces"), "guest restriction subtitle missing");
       const herd = document.querySelector('[data-testid="devices-herd"]');

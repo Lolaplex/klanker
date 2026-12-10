@@ -33,19 +33,15 @@ const badgeClass = (on: boolean) =>
 const subtleBadge = "shrink-0 px-1.5 py-0.5 rounded-full border border-strong text-[9px] uppercase tracking-wider text-ink-muted";
 
 /** Unified devices surface: this device, outbound relay links, inbound
- *  paired devices, and active leases in one operator list. The legacy
- *  per-remote ops sheet stays reachable under "advanced / ops remotes". */
+ *  paired devices, and active leases in one operator list. */
 export const DevicesPanel: React.FC<DevicesPanelProps> = ({
   instance,
   status,
-  instances,
-  onEditInstance,
   onConnect,
 }) => {
   const [labelEdit, setLabelEdit] = useState<string | null>(null);
   const [labelBusy, setLabelBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const devicesKey = swrKey("local", "devices-panel");
   const devicesSwr = useSWR(
     devicesKey,
@@ -124,7 +120,6 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
 
   const hostId = hostInfo?.host_id || "";
   const hostLabel = hostInfo?.host_label || "";
-  const opsRemotes = instances.filter((i) => i.kind === "remote" && i.via === "relay");
   const running = status?.state === "running";
   // The serve address peers actually reach: desktop = managed loopback
   // port; web = the origin this page was served from — never a hardcoded
@@ -209,7 +204,7 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
         {(note || devicesSwr.data?.fetchError || devicesSwr.error) && <div className="text-[11px] text-red-500 break-words">{note || devicesSwr.data?.fetchError || devicesSwr.error}</div>}
 
         <section className="space-y-2" data-testid="devices-herd">
-          <div className="text-[10px] uppercase tracking-wider text-ink-muted">your herd — own devices &amp; hub</div>
+          <div className="text-[10px] uppercase tracking-wider text-ink-muted">your instances — own devices &amp; hub</div>
 
           <div className="border border-subtle rounded-md p-2.5 space-y-1.5">
             <div className="flex items-center gap-2 min-w-0">
@@ -301,41 +296,6 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
             {guestDevices.map((d) => deviceRow(d))}
           </section>
         )}
-
-        <section className="space-y-2 border-t border-subtle pt-3">
-          <button
-            type="button"
-            onClick={() => setAdvancedOpen((v) => !v)}
-            className="text-[10px] text-ink-dim hover:text-ink-secondary uppercase tracking-wider"
-          >
-            {advancedOpen ? "− hide advanced / ops remotes" : "+ advanced / ops remotes"}
-          </button>
-          {advancedOpen && (
-            <div className="space-y-1">
-              <p className="text-[10px] text-ink-dim">
-                legacy direct remote mounts (via relay proxy) — kept for relays without hub channel support.
-              </p>
-              <button
-                type="button"
-                onClick={() => onEditInstance(instance)}
-                className="w-full text-left min-h-9 px-2 py-1.5 rounded-md border border-strong text-ink-secondary hover:bg-elevated hover:text-ink-primary"
-              >
-                {instance.name} <span className="text-ink-dim">local instance settings</span>
-              </button>
-              {opsRemotes.map((i) => (
-                <button
-                  key={i.id}
-                  type="button"
-                  onClick={() => onEditInstance(i)}
-                  className="w-full text-left min-h-9 px-2 py-1.5 rounded-md border border-strong text-ink-secondary hover:bg-elevated hover:text-ink-primary"
-                >
-                  {i.name}
-                  <span className="text-ink-dim"> {(i.endpoint?.base_url || "").replace(/^https?:\/\//, "")}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
       </div>
     </div>
   );
