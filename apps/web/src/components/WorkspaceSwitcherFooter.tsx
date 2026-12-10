@@ -316,14 +316,25 @@ export function WorkspaceSwitcherFooter({
         align="start"
         widthClass={measuredWidthClass}
         trigger={
-          <button
-            type="button"
-            aria-label="Workspace menu"
-            title="Workspace menu"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
+          named.length > 0 ? (
+            <button
+              type="button"
+              aria-label="Switch workspace"
+              title="Switch workspace"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-subtle bg-surface font-mono text-[10px] font-semibold text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary"
+            >
+              {activeNamed ? initial : <LayoutGrid className="h-3.5 w-3.5" />}
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-label="Workspace menu"
+              title="Workspace menu"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          )
         }
       >
         {menu}
