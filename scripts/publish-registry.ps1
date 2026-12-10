@@ -4,9 +4,9 @@
 # then ssh docker load + push. All host-specific values via env/args.
 #
 #   $env:NAS_HOST, $env:NAS_PROJECT, $env:REMOTE_REPO are required.
-# GITHUB_TOKEN is passed as a build arg when set — needed while any suite
-# repo is private. Never baked into a layer: the Dockerfile removes the
-# git url rewrite after install.
+# GITHUB_TOKEN rides a BuildKit secret mount when set — needed while any
+# suite repo is private. Never a build arg: ARG values land in `docker
+# history` of the pushed image.
 param(
     [string]$NasHost = $env:NAS_HOST,
     [string]$Dest = $env:NAS_PROJECT,
@@ -26,7 +26,7 @@ $SkipBuild = $env:SKIP_BUILD
 if ($SkipBuild -ne "1") {
     $buildArgs = @("--build-arg", "SUITE_REF=$SuiteRef", "--build-arg", "CACHE_BUST=$(Get-Date -Format yyyyMMddHHmmss)")
     if ($env:GITHUB_TOKEN) {
-        $buildArgs += @("--build-arg", "GITHUB_TOKEN=$env:GITHUB_TOKEN")
+        $buildArgs += @("--secret", "id=github_token,env=GITHUB_TOKEN")
     } else {
         Write-Host "note: GITHUB_TOKEN unset - build fails if any suite repo is private"
     }
@@ -61,10 +61,9 @@ ssh -o BatchMode=yes $NasHost "export PATH=/usr/local/bin:/usr/bin:/bin; docker 
 if ($LASTEXITCODE -ne 0) { throw "remote load/push failed" }
 
 Remove-Item -Force $tar -ErrorAction SilentlyContinue
-scp -O "$Root\scripts
-as-pull-latest.sh" "${NasHost}:${Dest}/pull-latest.sh"
+scp -O "$Root\scripts\nas-pull-latest.sh" "${NasHost}:${Dest}/pull-latest.sh"
 if ($LASTEXITCODE -ne 0) { throw "scp pull-latest failed" }
-ssh -o BatchMode=yes $NasHost "chmod 755 $Dest/pull-latest.sh && sed -i 's/$//' $Dest/pull-latest.sh"
+ssh -o BatchMode=yes $NasHost "chmod 755 $Dest/pull-latest.sh && sed -i 's/\r$//' $Dest/pull-latest.sh"
 if ($LASTEXITCODE -ne 0) { throw "chmod pull-latest failed" }
 Write-Host "recreating remote project if digest moved"
 ssh -o BatchMode=yes $NasHost "$Dest/pull-latest.sh $Dest"
