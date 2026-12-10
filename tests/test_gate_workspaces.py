@@ -188,6 +188,7 @@ def test_http_turn_isolates_workspaces(host, monkeypatch):
         relay_host="127.0.0.1",
         relay_port=0,
         telegram_poll_timeout=0,
+        no_auth=True,
     )
     server = serve_http(cfg, on_turn=hook)
     port = server.server_address[1]
