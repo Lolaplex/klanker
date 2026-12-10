@@ -174,7 +174,7 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
   const activeSession = sessionLabel && sessionLabel !== "new" ? sessionLabel : "";
   activeSessionRef.current = activeSession;
   const titleParts = (title || instance.name).split(" · ");
-  const wsId = workspace || titleParts[0]?.trim() || "default";
+  const wsId = workspace || titleParts[0]?.trim() || "";
   const personaId = persona || titleParts[1]?.trim() || "default";
 
   useEffect(() => {
@@ -241,7 +241,7 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!activeSession) return;
+    if (!activeSession || !wsId) return;
     let dead = false;
     void api.sessionEvents(instance, wsId, personaId, activeSession).then((events) => {
       if (!dead && events && !liveTimelineRef.current) {

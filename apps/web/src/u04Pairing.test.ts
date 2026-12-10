@@ -488,11 +488,11 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
 
 describe("WorkspaceModal collision adopt action", () => {
   const adoptInst = { ...inst, endpoint: { base_url: "" } } as KlankerInstance;
-  const row = (): WorkspaceRow =>
+  const row = (policy = "synced"): WorkspaceRow =>
     ({
       id: "alpha",
       label: "alpha",
-      sync_policy: "synced",
+      sync_policy: policy,
       sync_hosts: [],
       repos: [],
       execution: { failover: "none" },
@@ -511,7 +511,7 @@ describe("WorkspaceModal collision adopt action", () => {
   const jsonResponse = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-  function installFetch(opts: { collision: boolean; adoptStatus?: number }) {
+  function installFetch(opts: { collision: boolean; adoptStatus?: number; syncRejected?: boolean }) {
     const calls: { url: string; method: string; body?: unknown }[] = [];
     let collision = opts.collision;
     const orig = globalThis.fetch;
@@ -530,7 +530,8 @@ describe("WorkspaceModal collision adopt action", () => {
       if (url === "/v1/workspaces/alpha/hosts") {
         return jsonResponse({
           ...baseHosts(),
-          ...(collision ? { sync_rejected: true, sync_error: "workspace id collides on hub" } : {}),
+          ...(collision ? { pending_collisions: [{ hub: "hub1", ws: "alpha", label: "shared alpha", owner: "dev-remote" }] } : {}),
+          ...((opts.syncRejected ?? collision) ? { sync_rejected: true, sync_error: "workspace id collides on hub" } : {}),
         });
       }
       if (url === "/v1/workspaces") {
@@ -556,11 +557,11 @@ describe("WorkspaceModal collision adopt action", () => {
     }
   }
 
-  async function renderSharing(onSaved: (row: WorkspaceRow) => void = () => {}) {
+  async function renderSharing(onSaved: (row: WorkspaceRow) => void = () => {}, policy = "synced") {
     const rendered = await renderInDom(
       React.createElement(WorkspaceModal, {
         instance: adoptInst,
-        workspace: row(),
+        workspace: row(policy),
         initialTab: "sharing",
         onSaved,
         onClose: () => {},
@@ -581,7 +582,7 @@ describe("WorkspaceModal collision adopt action", () => {
   const adoptButton = () =>
     [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Adopt remote workspace")) as HTMLButtonElement | undefined;
 
-  it("renders Adopt only for sync_rejected and POSTs the exact backend payload on click", async () => {
+  it("renders Adopt for a stored pending collision and POSTs the exact hub-scoped backend payload on click", async () => {
     const fx = installFetch({ collision: true });
     const saved: WorkspaceRow[] = [];
     try {
@@ -594,7 +595,7 @@ describe("WorkspaceModal collision adopt action", () => {
         const posts = fx.calls.filter((c) => c.url === "/v1/workspaces/alpha/adopt");
         assert.equal(posts.length, 1);
         assert.equal(posts[0].method, "POST");
-        assert.deepEqual(posts[0].body, {});
+        assert.deepEqual(posts[0].body, { hub: "hub1" });
         assert.ok(fx.calls.some((c) => c.url === "/v1/workspaces" && c.method === "GET"), "workspace list not refreshed");
         assert.ok(fx.calls.filter((c) => c.url === "/v1/workspaces/alpha/hosts").length >= 2, "sync status not refreshed");
         assert.equal(saved[0]?.label, "adopted alpha");
@@ -619,6 +620,41 @@ describe("WorkspaceModal collision adopt action", () => {
         assert.ok(err, "inline adoption error missing");
         assert.ok((err.textContent || "").includes("409: pending collision exists"), "backend error not surfaced");
         assert.ok(adoptButton(), "adopt action must remain available after failure");
+      } finally {
+        r.unmount();
+      }
+    } finally {
+      fx.restore();
+    }
+  });
+
+  it("renders Adopt inside the Sharing tab even while the local workspace policy is local", async () => {
+    const fx = installFetch({ collision: true, syncRejected: false });
+    try {
+      const r = await renderSharing(() => {}, "local");
+      try {
+        const button = adoptButton();
+        assert.ok(button, "adopt button missing for local-policy pending collision");
+        await click(button);
+        const posts = fx.calls.filter((c) => c.url === "/v1/workspaces/alpha/adopt");
+        assert.equal(posts.length, 1);
+        assert.deepEqual(posts[0].body, { hub: "hub1" });
+      } finally {
+        r.unmount();
+      }
+    } finally {
+      fx.restore();
+    }
+  });
+
+  it("shows the honest hub rejection warning without a broken Adopt button when no collision is stored", async () => {
+    const fx = installFetch({ collision: false, syncRejected: true });
+    try {
+      const r = await renderSharing();
+      try {
+        assert.ok(document.querySelector('[data-testid="ws-sync-rejected"]'), "sync rejection warning missing");
+        assert.ok((document.body.textContent || "").includes("No adoptable remote workspace announcement"), "honest no-adopt copy missing");
+        assert.equal(adoptButton(), undefined, "sync rejection without a stored collision rendered a 404ing adopt button");
       } finally {
         r.unmount();
       }

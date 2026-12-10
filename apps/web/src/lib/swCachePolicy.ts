@@ -21,6 +21,13 @@ export function isStaticShellPath(pathname: string): boolean {
     || pathname.startsWith("/icons/");
 }
 
+export function isSensitiveShellQuery(url: URL): boolean {
+  for (const key of url.searchParams.keys()) {
+    if (key === "token" || key === "protocol" || key.startsWith("share_")) return true;
+  }
+  return (url.pathname === "/" || url.pathname === "/index.html") && url.search !== "";
+}
+
 export function isShellCacheableRequest(request: ShellRequestLike, serviceWorkerOrigin: string): boolean {
   if ((request.method || "GET") !== "GET") return false;
   let url: URL;
@@ -31,5 +38,6 @@ export function isShellCacheableRequest(request: ShellRequestLike, serviceWorker
   }
   if (url.origin !== serviceWorkerOrigin) return false;
   if (isNeverCachePath(url.pathname)) return false;
+  if (isSensitiveShellQuery(url)) return false;
   return request.mode === "navigate" || isStaticShellPath(url.pathname);
 }

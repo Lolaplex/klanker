@@ -84,6 +84,11 @@ def _cli_chat_turn(
     )
 
 
+def _clean_web_token(raw: str) -> str:
+    """Match agents-relay's environment token normalization exactly."""
+    return raw.strip().strip("'\"").strip()
+
+
 def _maybe_generate_web_token(no_auth: bool) -> str:
     """Secure-by-default web token: mint once per host, print URL, else "".
 
@@ -94,8 +99,8 @@ def _maybe_generate_web_token(no_auth: bool) -> str:
     ``~/.klanker/relay-secret``.
     """
     no_auth = no_auth or os.environ.get("RELAY_NO_AUTH", "").strip().lower() in (
-        "1", "true", "yes")
-    if os.environ.get("RELAY_WEB_TOKEN"):
+        "1", "true", "yes", "on")
+    if _clean_web_token(os.environ.get("RELAY_WEB_TOKEN", "")):
         return ""
     if no_auth:
         os.environ["RELAY_NO_AUTH"] = "1"
@@ -105,12 +110,12 @@ def _maybe_generate_web_token(no_auth: bool) -> str:
     from agents_workspace import Host, resolve_secret, write_secret
 
     host_obj = Host.from_env()
-    token = resolve_secret("RELAY_WEB_TOKEN", host=host_obj, scope="host").strip()
+    token = _clean_web_token(resolve_secret("RELAY_WEB_TOKEN", host=host_obj, scope="host"))
     need_persist = False
     if not token:
         pin = Path.home() / ".klanker" / "relay-secret"
         try:
-            token = pin.read_text("utf-8").strip()
+            token = _clean_web_token(pin.read_text("utf-8"))
         except OSError:
             token = ""
         if token:

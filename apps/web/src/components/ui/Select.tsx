@@ -33,7 +33,7 @@ export function Select({
   testId?: string;
   variant?: "default" | "pill" | "compact";
 }) {
-  const hasWidth = /\bw-/.test(className);
+  const hasWidth = /(?:^|\s)w-/.test(className);
   const selectedOption = options.find((o) => o.value === value);
   const variantClass = variant === "pill"
     ? "inline-flex items-center justify-between gap-1.5 rounded-full border border-subtle bg-transparent px-2.5 text-[11px] font-mono text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary focus:border-strong outline-none transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed h-11 md:h-8 whitespace-nowrap"

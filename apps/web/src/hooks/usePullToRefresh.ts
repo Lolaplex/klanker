@@ -48,6 +48,7 @@ export function usePullToRefresh(
   const [distance, setDistance] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const nodeRef = useRef<HTMLElement | null>(null);
+  const startX = useRef<number | null>(null);
   const startY = useRef<number | null>(null);
   const distanceRef = useRef(0);
   const refreshingRef = useRef(false);
@@ -63,6 +64,7 @@ export function usePullToRefresh(
   }, [threshold]);
 
   const reset = useCallback(() => {
+    startX.current = null;
     startY.current = null;
     distanceRef.current = 0;
     setDistance(0);
@@ -70,12 +72,18 @@ export function usePullToRefresh(
 
   const ref = useCallback((node: HTMLElement | null) => {
     nodeRef.current = node;
+    if (!node) return;
+    try {
+      node.style.touchAction = "pan-y";
+      node.style.overscrollBehaviorY = "contain";
+    } catch { /* jsdom style objects are best-effort */ }
   }, []);
 
   const onTouchStart = useCallback((event: ReactTouchEvent<HTMLElement>) => {
     if (!enabled || refreshingRef.current || event.touches.length !== 1) return;
     const scroller = scrollContainerFor(nodeRef.current);
     if (!scroller || scroller.scrollTop !== 0) return;
+    startX.current = event.touches[0]?.clientX ?? 0;
     startY.current = event.touches[0]?.clientY ?? null;
   }, [enabled]);
 
@@ -86,15 +94,21 @@ export function usePullToRefresh(
       reset();
       return;
     }
-    const y = event.touches[0]?.clientY;
+    const touch = event.touches[0];
+    const y = touch?.clientY;
     if (typeof y !== "number") return;
-    const delta = y - startY.current;
-    if (delta <= 0) {
+    const x = typeof touch?.clientX === "number" ? touch.clientX : (startX.current ?? 0);
+    const deltaY = y - startY.current;
+    const deltaX = x - (startX.current ?? x);
+    if (Math.abs(deltaX) > deltaY) {
+      reset();
+      return;
+    }
+    if (deltaY <= 0) {
       if (distanceRef.current) reset();
       return;
     }
-    if (event.cancelable && delta > 8) event.preventDefault();
-    setPullDistance(Math.min(maxDistance, delta * 0.5));
+    setPullDistance(Math.min(maxDistance, deltaY * 0.5));
   }, [maxDistance, reset, setPullDistance]);
 
   const finishRefresh = useCallback(() => {

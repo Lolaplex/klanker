@@ -163,6 +163,39 @@ def _merge_host_row(hosts: list[dict], raw: dict) -> None:
     hosts.append(row)
 
 
+def _public_pending_collisions(rt, ws_id: str) -> list[dict]:
+    """JSON-safe collision rows for management clients — never channel internals."""
+    fn = getattr(rt, "pending_collisions", None) if rt is not None else None
+    if not callable(fn):
+        return []
+    try:
+        rows = fn(ws_id)
+    except Exception:  # noqa: BLE001 - collision state must not break hosts map
+        return []
+    out: list[dict] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        hub = str(row.get("hub") or "").strip()
+        if not hub:
+            continue
+        frame = row.get("frame") if isinstance(row.get("frame"), dict) else {}
+        clean: dict = {"hub": hub, "ws": str(row.get("ws") or ws_id)}
+        for key in ("label", "owner", "origin_host_id"):
+            value = str(frame.get(key) or "").strip()
+            if value:
+                clean[key] = value[:200]
+        hosts = frame.get("sync_hosts")
+        if isinstance(hosts, (list, tuple)):
+            clean["sync_hosts"] = [str(h)[:200] for h in hosts if str(h or "").strip()]
+        for key in ("seq", "stored_at"):
+            value = row.get(key) if key == "stored_at" else frame.get(key)
+            if isinstance(value, (int, float)) and value >= 0:
+                clean[key] = value
+        out.append(clean)
+    return out
+
+
 def spoke_hosts(ws_id: str) -> dict | None:
     """Spoke-side hosts map relayed from the paired hub.
 
@@ -297,12 +330,14 @@ def spoke_hosts(ws_id: str) -> dict | None:
         "role": str(self_row.get("role") or "host"),
         "self": True, "online": True, "via": "local",
         "status": "online"})
+    pending_collisions = _public_pending_collisions(_runtime(), ws_id)
     out = {"ok": True, "workspace": ws_id, "sync_policy": sync_policy,
            "owner": owner, "default_host": default_host,
            "hub_offline": False, "self_device_id": own_device_id,
            "hosts": [self_row, *rest],
            "peers_synthesized": synthesized,
-           "peers_degraded": peers_degraded}
+           "peers_degraded": peers_degraded,
+           "pending_collisions": pending_collisions}
     if sync_rejected:
         out["sync_rejected"] = True
         out["sync_error"] = sync_error

@@ -60,13 +60,14 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
   onWorkspaceRestored,
   onPersonaRestored,
 }) => {
-  const archiveKey = swrKey(instance.id, workspace || "default", "archive");
+  const activeWorkspace = workspace.trim();
+  const archiveKey = swrKey(instance.id, activeWorkspace || "_root", "archive");
   const archiveSwr = useSWR(
     archiveKey,
     async (): Promise<ArchiveData> => {
       const settled = await Promise.allSettled([
         api.listArchivedWorkspaces(instance),
-        api.listArchivedPersonas(instance, workspace || "default"),
+        activeWorkspace ? api.listArchivedPersonas(instance, activeWorkspace) : Promise.resolve([]),
       ]);
       const errors = settled.filter((row): row is PromiseRejectedResult => row.status === "rejected").map((row) => row.reason);
       if (errors.some(missingArchiveEndpoint)) {
@@ -86,7 +87,7 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
   const data = archiveSwr.data;
   const archivedWorkspaces = data?.workspaces ?? [];
   const archivedPersonas = data?.personas ?? [];
-  const activeWorkspaceLabel = workspaceLabel || workspace || "default";
+  const activeWorkspaceLabel = workspaceLabel || activeWorkspace || "workspace";
 
   const refresh = async () => {
     setNote(null);
@@ -133,9 +134,10 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
     setBusyId(key);
     setNote(null);
     try {
-      await api.restoreArchivedPersona(instance, workspace || "default", row.archive_id);
+      if (!activeWorkspace) return;
+      await api.restoreArchivedPersona(instance, activeWorkspace, row.archive_id);
       await archiveSwr.refresh();
-      onPersonaRestored?.(workspace || "default");
+      onPersonaRestored?.(activeWorkspace);
     } catch (error) {
       setNote(conflictText(error, "Klanker"));
     } finally {
@@ -151,9 +153,10 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
     setBusyId(key);
     setNote(null);
     try {
-      await api.purgeArchivedPersona(instance, workspace || "default", row.archive_id);
+      if (!activeWorkspace) return;
+      await api.purgeArchivedPersona(instance, activeWorkspace, row.archive_id);
       await archiveSwr.refresh();
-      onPersonaRestored?.(workspace || "default");
+      onPersonaRestored?.(activeWorkspace);
     } catch (error) {
       setNote(errText(error));
     } finally {
