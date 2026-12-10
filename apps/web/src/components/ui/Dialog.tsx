@@ -35,8 +35,8 @@ export function Dialog({
   const desktopWidth = maxWidth === "max-w-3xl" ? "md:max-w-3xl" : maxWidth === "max-w-lg" ? "md:max-w-lg" : wide ? "md:max-w-2xl" : "md:max-w-md";
   const desktopHeight = fixedHeight ? "md:h-[min(82vh,640px)] md:max-h-[90vh]" : "md:h-auto md:max-h-[90vh]";
   const popupClass = mobileFullScreen
-    ? `h-[100dvh] max-h-none w-full max-w-none rounded-none border-0 bg-surface pb-[env(safe-area-inset-bottom)] font-mono text-xs flex flex-col outline-none klanker-modal-enter md:rounded-lg md:border md:border-strong ${desktopWidth} ${desktopHeight}`
-    : `max-h-[90vh] w-full max-w-[calc(100vw-2rem)] ${compactWidth} bg-surface border border-strong rounded-lg font-mono text-xs flex flex-col ${fixedHeight ? "h-[min(82vh,640px)]" : ""} outline-none klanker-modal-enter`;
+    ? `h-[100dvh] max-h-none w-full max-w-none rounded-none border-0 bg-surface pb-[env(safe-area-inset-bottom)] font-mono text-xs flex flex-col overflow-hidden outline-none klanker-modal-enter md:rounded-lg md:border md:border-strong ${desktopWidth} ${desktopHeight}`
+    : `max-h-[90vh] w-full max-w-[calc(100vw-2rem)] ${compactWidth} bg-surface border border-strong rounded-lg font-mono text-xs flex flex-col overflow-hidden ${fixedHeight ? "h-[min(82vh,640px)]" : ""} outline-none klanker-modal-enter`;
 
   return (
     <BaseDialog.Root open={open} onOpenChange={(v) => { if (!v) onClose(); }}>

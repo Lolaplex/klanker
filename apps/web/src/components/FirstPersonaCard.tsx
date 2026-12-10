@@ -44,11 +44,13 @@ export const FirstPersonaCard: React.FC<{
   /** True inside ui/Dialog: the dialog owns the title bar and shell chrome. */
   inDialog?: boolean;
   initialName?: string;
+  /** Prefilled goal — e.g. the onboarding questionnaire's first-task answer. */
+  initialInstruction?: string;
   onNamed: (result: NamedPersona) => void;
   onSkip: () => void;
-}> = ({ instance, workspaceId, personaId, mode = "first", mark, inDialog = false, initialName = "", onNamed, onSkip }) => {
+}> = ({ instance, workspaceId, personaId, mode = "first", mark, inDialog = false, initialName = "", initialInstruction = "", onNamed, onSkip }) => {
   const [name, setName] = useState("");
-  const [instruction, setInstruction] = useState("");
+  const [instruction, setInstruction] = useState(initialInstruction.slice(0, PERSONA_GOAL_MAX));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   // Create mode arrives with personaId="" — rememberFace drops empty ids,

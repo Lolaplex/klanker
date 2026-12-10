@@ -81,6 +81,9 @@ describe("ui/Dialog wrapper", () => {
       assert.ok(html.includes("body"), "children missing");
       assert.ok(html.includes("aria-label=\"Close\""), "close button missing");
       assert.ok(html.includes('role="dialog"'), "dialog role missing");
+      const popup = document.querySelector('[role="dialog"]') as HTMLElement;
+      assert.ok(popup.className.includes("overflow-hidden"), "popup must clip the header inside the rounded corners");
+      assert.ok(popup.className.includes("rounded-lg"), "popup rounding missing");
     } finally {
       r.unmount();
     }

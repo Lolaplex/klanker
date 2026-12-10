@@ -247,6 +247,25 @@ describe("FirstPersonaCard save flow", () => {
     }
   });
 
+  it("prefills the goal from the onboarding answers", async () => {
+    const r = await renderInDom(
+      React.createElement(FirstPersonaCard, {
+        instance: inst,
+        workspaceId: "default",
+        personaId: "default",
+        initialInstruction: "triage my inbox",
+        onNamed: () => {},
+        onSkip: () => {},
+      })
+    );
+    try {
+      const goal = document.querySelector('input[aria-label="Goal"]') as HTMLInputElement;
+      assert.equal(goal.value, "triage my inbox");
+    } finally {
+      r.unmount();
+    }
+  });
+
   it("Skip does not save and reports the skip", async () => {
     let skipped = 0;
     const stub = stubFetch(() => jsonRes({ personas: [] }));
