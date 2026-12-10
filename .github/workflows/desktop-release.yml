@@ -64,6 +64,15 @@ jobs:
           # klanker itself builds from this checkout, not a second clone.
           ln -s "$GITHUB_WORKSPACE/klanker" suite/klanker 2>/dev/null \
             || cp -r "$GITHUB_WORKSPACE/klanker" suite/klanker
+          # The copied tree must read clean — klanker's build backend appends
+          # `.dirty` to the local version when `git status --porcelain` is
+          # non-empty, and `+g<sha>.dirty` is an invalid wheel name under
+          # current pip (canary run 48583367714). Windows runners default to
+          # autocrlf=true, which makes every file stat-dirty, so reset with
+          # autocrlf off to get byte-exact blobs.
+          git -C suite/klanker config core.autocrlf false
+          git -C suite/klanker reset --hard HEAD >/dev/null
+          git -C suite/klanker status --porcelain
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
