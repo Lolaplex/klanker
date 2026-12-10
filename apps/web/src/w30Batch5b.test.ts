@@ -95,6 +95,17 @@ describe("W30 #178/#180 warming serve state", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("isRelayWarmingResponse matches only 503 warming replies and never masks auth or server errors", async () => {
+    const { isRelayWarmingResponse } = await import("./services/api.ts");
+    assert.equal(
+      isRelayWarmingResponse(503, JSON.stringify({ ok: false, status: "warming", error: "relay warming" })),
+      true,
+    );
+    assert.equal(isRelayWarmingResponse(503, '{"ok": false, "error": "upstream unavailable"}'), false);
+    assert.equal(isRelayWarmingResponse(401, '{"ok": false, "status": "warming"}'), false);
+    assert.equal(isRelayWarmingResponse(500, "relay warming"), false);
+  });
 });
 
 describe("W30 #176 startup trace marks", () => {

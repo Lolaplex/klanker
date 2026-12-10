@@ -127,18 +127,20 @@ describe("Sidebar V1 workspace chrome", () => {
 });
 
 describe("Sidebar V1 persona contacts", () => {
-  it("renders avatar, last-message preview, relative time, unread dot and handoff badge", async () => {
+  it("renders compact single-line Klanker row without timestamp/preview overlap and keeps timestamps on chat rows without host pills", async () => {
     const lastActive = new Date(Date.now() - 4.2 * 60_000).toISOString();
     const row: SessionRow = {
       chatId: "c1",
       session: "ses_one",
       label: "fallback title",
       pending: false,
+      host: "felixpc",
       last_active: lastActive,
       last_message: "ship the sidebar",
       last_role: "user",
     };
     const r = await renderList(baseProps({
+      selPersona: "nova",
       personasOf: () => [{ id: "nova", name: "Nova", role: "coder", unread: 3 }],
       sessionRowsOf: () => [row],
       openChatId: "open-other-chat",
@@ -148,10 +150,21 @@ describe("Sidebar V1 persona contacts", () => {
       const contact = document.querySelector('button[title="Nova"]') as HTMLButtonElement;
       assert.ok(contact, "persona contact row missing");
       assert.ok(contact.querySelector('[data-avatar-box="true"]'), "persona avatar missing");
-      assert.ok(contact.textContent?.includes("You: ship the sidebar"), "last_message preview missing");
-      assert.ok(contact.textContent?.includes("4m"), "relative timestamp missing");
+      assert.equal(contact.textContent?.includes("ship the sidebar"), false, "last_message preview must not clutter Klanker row");
+      assert.equal(contact.textContent?.includes("4m"), false, "relative timestamp belongs on chat rows, not Klanker row");
       assert.ok(contact.querySelector('[data-unread-dot="true"]'), "unread chat dot missing");
       assert.ok(contact.textContent?.includes("3"), "handoff count badge missing");
+
+      const actionsBtn = document.querySelector('button[aria-label="Actions for Nova"]') as HTMLButtonElement;
+      assert.ok(actionsBtn, "Klanker actions button missing");
+      assert.equal(actionsBtn.className.includes("absolute"), false, "Klanker actions button must stay in flex flow to avoid overlap");
+
+      const chatRow = document.querySelector('[data-session-row="true"][data-chat="c1"]') as HTMLElement;
+      assert.ok(chatRow, "expanded chat row missing");
+      assert.ok(chatRow.textContent?.includes("4m"), "relative timestamp missing on chat row");
+      assert.equal(chatRow.textContent?.includes("@felixpc"), false, "inline @host pill must not crowd chat titles");
+      const chatBtn = chatRow.querySelector('button[title*="ses_one"]') as HTMLButtonElement;
+      assert.ok(chatBtn?.title.includes("@felixpc"), "host info should remain available in chat row tooltip");
     } finally {
       r.unmount();
     }
