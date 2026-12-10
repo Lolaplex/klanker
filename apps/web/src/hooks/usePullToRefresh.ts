@@ -35,6 +35,25 @@ function scrollContainerFor(el: HTMLElement | null): HTMLElement | null {
   return el;
 }
 
+/** Nested scroll lanes (e.g. a pinned Klanker's chat list) sit inside the
+ *  pull container. Walking the touch target up to the container catches the
+ *  case where the nested lane is scrolled down while the outer lane still
+ *  reads scrollTop === 0 — pull-to-refresh must not hijack that scroll. */
+function hasScrolledAncestor(target: EventTarget | null, boundary: HTMLElement | null): boolean {
+  let node: HTMLElement | null = target instanceof HTMLElement ? target : null;
+  const stop = scrollContainerFor(boundary);
+  while (node) {
+    let overflowY = "";
+    try {
+      overflowY = window.getComputedStyle(node).overflowY;
+    } catch {}
+    if ((overflowY === "auto" || overflowY === "scroll") && node.scrollTop > 0) return true;
+    if (node === boundary || node === stop) break;
+    node = node.parentElement;
+  }
+  return false;
+}
+
 /** Deliberate touch-only pull-to-refresh. The gesture can arm only when the
  *  nearest scroll lane is exactly at scrollTop === 0; upward reading scrolls
  *  and mouse/wheel interaction never pass through this hook. */
@@ -83,6 +102,7 @@ export function usePullToRefresh(
     if (!enabled || refreshingRef.current || event.touches.length !== 1) return;
     const scroller = scrollContainerFor(nodeRef.current);
     if (!scroller || scroller.scrollTop !== 0) return;
+    if (hasScrolledAncestor(event.target, nodeRef.current)) return;
     startX.current = event.touches[0]?.clientX ?? 0;
     startY.current = event.touches[0]?.clientY ?? null;
   }, [enabled]);
@@ -90,7 +110,7 @@ export function usePullToRefresh(
   const onTouchMove = useCallback((event: ReactTouchEvent<HTMLElement>) => {
     if (startY.current === null) return;
     const scroller = scrollContainerFor(nodeRef.current);
-    if (!scroller || scroller.scrollTop !== 0) {
+    if (!scroller || scroller.scrollTop !== 0 || hasScrolledAncestor(event.target, nodeRef.current)) {
       reset();
       return;
     }
