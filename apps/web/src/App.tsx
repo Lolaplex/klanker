@@ -1549,8 +1549,17 @@ export function App() {
           messages: item.messages.map((m) => {
             if (m.id !== assistantId) return m;
             const thinking = thoughtBuf || undefined;
-            if (!m.content && turnFailure) {
-              return { ...m, content: `Turn failed: ${turnFailure}`, error: true, thinking, elapsed_ms: Date.now() - started };
+            if (turnFailure) {
+              // A nonzero exit with reply text still paints an error — the
+              // loop's own "Turn failed:" line reads as an ordinary answer
+              // otherwise, and provider 500s vanish into a normal bubble.
+              const body = m.content.trim();
+              const content = body.startsWith("Turn failed:")
+                ? body
+                : body
+                  ? `${body}\n\nTurn failed: ${turnFailure}`
+                  : `Turn failed: ${turnFailure}`;
+              return { ...m, content, error: true, thinking, elapsed_ms: Date.now() - started };
             }
             if (!m.content) {
               return { ...m, content: "(no reply)", thinking, elapsed_ms: Date.now() - started };
