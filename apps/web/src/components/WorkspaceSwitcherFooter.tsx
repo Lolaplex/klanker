@@ -1,7 +1,8 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronsUpDown, Cloud, Globe, GripVertical, LayoutGrid, Plus, Settings2, Share2, Users, WifiOff } from "lucide-react";
+import { Check, Cloud, Globe, GripVertical, LayoutGrid, Plus, Settings2, Share2, Users, WifiOff } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge, WsBadgeKind } from "../wsTree";
+import { isImplicitWorkspace, namedWorkspaces } from "../wsTree";
 import { AdaptivePopover, isCoarsePointer } from "./ui/AdaptivePopover";
 import { dropEdge } from "../sidebarPrefs";
 import {
@@ -47,9 +48,10 @@ interface WorkspaceSwitcherFooterProps {
 const WIDTH_VAR = "--klanker-workspace-switcher-width";
 const measuredWidthClass = "w-[var(--klanker-workspace-switcher-width,15rem)]";
 
-/** Bottom-pinned Grokbot workspace switcher. Multi-workspace shells show the
- *  active workspace badge; a solo default workspace keeps only quiet settings
- *  and creation chrome. */
+/** Bottom chrome for workspace actions. Named workspaces are listed in the
+ *  sidebar section, so the expanded footer stays quiet and never prints the
+ *  implicit workspace name. The collapsed rail keeps a switcher for named
+ *  workspaces only. Drag order applies to the named list. */
 export function WorkspaceSwitcherFooter({
   workspaces,
   activeWs,
@@ -68,12 +70,15 @@ export function WorkspaceSwitcherFooter({
   const [dropIndicator, setDropIndicator] = useState<{ id: string; edge: "top" | "bottom" } | null>(null);
   const dragRef = useRef<string | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
-  const fullChrome = workspaces.length > 1 || Boolean(activeWs && activeWs.id !== "default");
-  const wsLabel = activeWs?.label || activeWs?.id || "workspace";
-  const initial = (wsLabel.trim()[0] || "?").toUpperCase();
-  const activeBadge = activeWs ? badgeOf(activeWs) : null;
-  const orderedWorkspaces = useMemo(() => resolveWorkspaceOrder(workspaces, savedOrder), [workspaces, savedOrder]);
+  const orderedWorkspaces = useMemo(
+    () => resolveWorkspaceOrder(namedWorkspaces(workspaces), savedOrder),
+    [workspaces, savedOrder],
+  );
+  const named = orderedWorkspaces;
   const orderedIds = useMemo(() => orderedWorkspaces.map((ws) => ws.id), [orderedWorkspaces]);
+  const activeNamed = activeWs && !isImplicitWorkspace(activeWs.id) ? activeWs : null;
+  const wsLabel = activeNamed?.label || activeNamed?.id || "Workspaces";
+  const initial = (activeNamed ? wsLabel : "?").trim()[0]?.toUpperCase() || "?";
   const coarse = isCoarsePointer();
 
   useLayoutEffect(() => {
@@ -127,7 +132,7 @@ export function WorkspaceSwitcherFooter({
       <div className="max-h-64 overflow-y-auto pb-1" data-testid="workspace-switcher-list">
         {orderedWorkspaces.map((w) => {
           const label = w.label || w.id;
-          const active = activeWs?.id === w.id;
+          const active = activeNamed?.id === w.id;
           const badge = badgeOf(w);
           const edge = dropIndicator?.id === w.id ? dropIndicator.edge : null;
           return (
@@ -200,7 +205,7 @@ export function WorkspaceSwitcherFooter({
             </button>
           );
         })}
-        {orderedWorkspaces.length === 0 && <div className="px-2 py-3 text-ink-dim">no workspaces yet</div>}
+        {named.length === 0 && workspaces.length === 0 && <div className="px-2 py-3 text-ink-dim">no workspaces yet</div>}
       </div>
       <div className="mt-1 border-t border-subtle py-1">
         <button
@@ -267,48 +272,25 @@ export function WorkspaceSwitcherFooter({
           align="start"
           widthClass="w-60"
           trigger={
-            <button
-              type="button"
-              aria-label="Switch workspace"
-              title="Switch workspace"
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-subtle bg-surface font-mono text-[11px] font-semibold text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary"
-            >
-              {activeWs ? initial : <LayoutGrid className="h-3.5 w-3.5" />}
-            </button>
-          }
-        >
-          {menu}
-        </AdaptivePopover>
-      </div>
-    );
-  }
-
-  if (!fullChrome) {
-    return (
-      <div ref={footerRef} className="flex h-10 shrink-0 items-center gap-1 border-t border-subtle px-2" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
-        <button
-          type="button"
-          disabled={!activeWs}
-          onClick={() => activeWs && onWorkspaceSettings(activeWs.id)}
-          className="min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-left font-mono text-[10px] text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50"
-        >
-          Workspace settings
-        </button>
-        <AdaptivePopover
-          open={open}
-          onOpenChange={setOpen}
-          side="top"
-          align="end"
-          widthClass={measuredWidthClass}
-          trigger={
-            <button
-              type="button"
-              aria-label="Workspace menu"
-              title="Workspace menu"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
+            named.length > 0 ? (
+              <button
+                type="button"
+                aria-label="Switch workspace"
+                title="Switch workspace"
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-subtle bg-surface font-mono text-[11px] font-semibold text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary"
+              >
+                {activeNamed ? initial : <LayoutGrid className="h-3.5 w-3.5" />}
+              </button>
+            ) : (
+              <button
+                type="button"
+                aria-label="Workspace menu"
+                title="Workspace menu"
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-subtle bg-surface text-ink-dim transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            )
           }
         >
           {menu}
@@ -318,7 +300,15 @@ export function WorkspaceSwitcherFooter({
   }
 
   return (
-    <div ref={footerRef} className="flex h-12 shrink-0 items-stretch border-t border-subtle py-1.5" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
+    <div ref={footerRef} className="flex h-10 shrink-0 items-center gap-1 border-t border-subtle px-2" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
+      <button
+        type="button"
+        disabled={!activeWs}
+        onClick={() => activeWs && onWorkspaceSettings(activeWs.id)}
+        className="min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-left font-mono text-[10px] text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50"
+      >
+        Workspace settings
+      </button>
       <AdaptivePopover
         open={open}
         onOpenChange={setOpen}
@@ -328,16 +318,11 @@ export function WorkspaceSwitcherFooter({
         trigger={
           <button
             type="button"
-            aria-label="Switch workspace"
-            title={wsLabel}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
+            aria-label="Workspace menu"
+            title="Workspace menu"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary"
           >
-            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-subtle bg-surface font-mono text-[11px] font-semibold text-ink-secondary">
-              {initial}
-            </span>
-            <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-primary">{wsLabel}</span>
-            {activeBadge && activeBadge.kind !== "local" && <SyncBadge badge={activeBadge} />}
-            <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
+            <Plus className="h-3.5 w-3.5" />
           </button>
         }
       >

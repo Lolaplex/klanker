@@ -53,7 +53,8 @@ async function fireDrag(type: string, el: Element) {
 }
 
 async function openSwitcher() {
-  const trigger = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
+  const trigger = (document.querySelector('button[aria-label="Switch workspace"]')
+    || document.querySelector('button[aria-label="Workspace menu"]')) as HTMLButtonElement;
   assert.ok(trigger, "workspace switcher trigger missing");
   await click(trigger);
 }

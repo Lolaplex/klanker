@@ -64,13 +64,15 @@ export function OnboardingEmpty({
         <h2 className="mt-2 text-xl font-semibold text-ink-primary">Start a focused session</h2>
         <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
           {hasWorkspace
-            ? `Workspace ${workspace || "default"}${persona ? ` · ${persona}` : ""}. Pick a starter prompt or write your own below.`
+            ? (workspace.trim()
+              ? `Workspace ${workspace.trim()}${persona ? ` · ${persona}` : ""}. Pick a starter prompt or write your own below.`
+              : "Pick a starter prompt or write your own below.")
             : "Create or select a workspace, then start a session. Klanker keeps chats, files, approvals and traces in that workspace context."}
         </p>
       </div>
 
-      <div className="hidden gap-2 rounded-lg border border-subtle bg-surface p-3 sm:grid-cols-3 md:grid">
-        <SetupRow done={hasWorkspace} label="workspace" detail={hasWorkspace ? workspace || "default" : "missing"} />
+      <div className="grid gap-2 rounded-lg border border-subtle bg-surface p-3 sm:grid-cols-3">
+        <SetupRow done={hasWorkspace} label="workspace" detail={hasWorkspace ? workspace.trim() || "ready" : "missing"} />
         <SetupRow done={hasPersona} label="Klanker" detail={hasPersona ? persona || "Klanker" : "select one"} />
         <SetupRow done label="local shell" detail="ready" />
       </div>
