@@ -4,7 +4,7 @@ import type { ArchivedPersonaRow, ArchivedWorkspaceRow, KlankerInstance } from "
 import { api } from "../services/api";
 import { swrKey, useSWR } from "../services/swrCache";
 import { dialogs } from "../services/dialogs";
-import { friendlyHostName } from "../hostPicker";
+import { originHostLabel } from "../hostPicker";
 
 export interface ArchivePanelProps {
   instance: KlankerInstance;
@@ -81,6 +81,24 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
     },
     { ttlMs: 15_000, persist: "session" }
   );
+  // origin_host_id → machine label: the ws hosts map names member machines
+  // by device_id or host_id, so archived workspaces created on a paired
+  // host show "sigmanas", never a raw host_ hex (klanker#229 follow-up).
+  const hostsSwr = useSWR(
+    swrKey(instance.id, workspace || "default", "archive:hosts"),
+    () => api.fetchWorkspaceHosts(workspace || "default"),
+    { ttlMs: 30_000, persist: "session" }
+  );
+  const hostInfoSwr = useSWR(
+    swrKey("local", "host-info"),
+    () => api.fetchHostInfo(),
+    { ttlMs: 30_000, persist: "session" }
+  );
+  const labelForOrigin = (originHostId: string): string => originHostLabel(originHostId, {
+    selfHostId: hostInfoSwr.data?.host_id,
+    selfLabel: hostInfoSwr.data?.host_label,
+    hosts: hostsSwr.data,
+  });
   const [busyId, setBusyId] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const data = archiveSwr.data;
@@ -208,7 +226,7 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
                     </div>
                     <div className="text-ink-dim text-[10px] truncate">
                       archived {formatArchivedAt(ws.archived_at)}
-                      {ws.origin_host_id ? ` · created on ${friendlyHostName(ws.origin_host_id)}` : ""}
+                      {ws.origin_host_id ? ` · created on ${labelForOrigin(ws.origin_host_id)}` : ""}
                     </div>
                   </div>
                 );

@@ -135,7 +135,7 @@ export const DevicesPanel: React.FC<DevicesPanelProps> = ({
   const primaryBtn = "inline-flex items-center justify-center gap-1.5 min-h-9 px-3 py-1.5 bg-accent hover:bg-accent-hover text-accent-ink font-semibold rounded-md transition-colors";
   const actionBtn = "ml-auto shrink-0 px-2 py-0.5 border border-strong rounded-md text-[10px] text-ink-secondary hover:text-ink-primary";
   const hostMeta = [
-    friendlyHostName(hostId),
+    friendlyHostName(hostId, hostLabel),
     serveUrl,
     status?.port ? `:${status.port}` : "",
     serveHost,

@@ -12,6 +12,7 @@ import {
   hostPickerRows,
   hostPickerVisible,
   friendlyHostName,
+  originHostLabel,
   leaseHolderFor,
   presenceDelta,
   providerScope,
@@ -452,6 +453,32 @@ test("friendlyHostName never leaks raw 37-char hex ids", () => {
   assert.equal(friendlyHostName(raw, "  "), "host·f3a9c1");
   // Short non-hex ids pass through unchanged.
   assert.equal(friendlyHostName("dev-a"), "dev-a");
+  // Bare did:key channel ids shorten to a legible stub, never the full key.
+  const did = "did:key:z6Mkj2oSVoCnBKYk2hbB2HC5WxGxANjx7cSCbeqeYFspo9tv";
+  assert.equal(friendlyHostName(did), "did·z6Mkj2");
+  assert.ok(!friendlyHostName(did).includes("z6Mkj2oSVoCnBKYk2hbB2HC5WxGxANjx7cSCbeqeYFspo9tv"));
+});
+
+test("originHostLabel resolves machine labels across id schemes", () => {
+  const did = "did:key:z6Mkj2oSVoCnBKYk2hbB2HC5WxGxANjx7cSCbeqeYFspo9tv";
+  const legacy = "host_556645127322476280cc32349af1cf5a";
+  const hosts = wsHosts({
+    hosts: [
+      { device_id: did, host_id: legacy, label: "sigmanas", role: "hub", self: false, online: true, via: "hub", last_seen: 0, status: "online", leases: [] },
+    ],
+  });
+  // member rows resolve by device_id AND by their legacy host_id
+  assert.equal(originHostLabel(did, { hosts }), "sigmanas");
+  assert.equal(originHostLabel(legacy, { hosts }), "sigmanas");
+  // self resolves by the caller's own host id before the member map
+  assert.equal(
+    originHostLabel("host_1b5084bbcab14f969fde34c0ea0883d3",
+      { selfHostId: "host_1b5084bbcab14f969fde34c0ea0883d3", selfLabel: "SCHINDI-GAMING", hosts }),
+    "SCHINDI-GAMING");
+  // unknown id: friendly stub, never the raw id
+  const stub = originHostLabel(legacy, { hosts: null });
+  assert.ok(!stub.includes("556645127322476280cc32349af1cf5a"));
+  assert.equal(originHostLabel("", { hosts }), "");
 });
 
 test("hostPickerRows renders friendly labels, never raw hex (klanker#158)", () => {
