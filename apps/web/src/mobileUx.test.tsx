@@ -125,8 +125,9 @@ describe("mobile native shell regression", () => {
     assert.ok(notifications.includes("min-[480px]:flex-row"), "messenger rows do not stack under 480px");
     assert.ok(notifications.includes("whitespace-nowrap"), "messenger status pills can wrap");
     const empty = src("src/components/OnboardingEmpty.tsx");
-    assert.ok(empty.includes("hidden gap-2") && empty.includes("md:grid"), "desktop status card is not hidden on mobile");
-    assert.ok(empty.includes("KlankerMark"), "mobile empty-state avatar missing");
+    assert.ok(empty.includes("grid-cols-1 gap-2 sm:grid-cols-2"), "empty-state starter chips must stack cleanly on mobile");
+    assert.ok(empty.includes("KlankerMark"), "empty-state fallback mark missing");
+    assert.equal(empty.toLowerCase().includes("local shell"), false, "redundant local shell badge must stay removed");
     const md = src("src/assistantMarkdownRuntime.ts");
     assert.ok(md.includes("max-w-full overflow-x-auto"), "markdown table scroll wrapper missing");
     const css = src("src/index.css");

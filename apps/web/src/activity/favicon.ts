@@ -6,9 +6,11 @@ import type { ActivityState } from "./types";
 const SIZE = 32;
 const BODY_INK = "var(--ink-primary, CanvasText)";
 const EYE_INK = "var(--bg-main, Canvas)";
-/** drawBody emits the path in tile units (±S/2); scale it to the target box. */
-const SVG_SCALE = (100 * 0.86) / (2 * S);
-const rasterScale = (size: number) => (size * 0.86) / S;
+/** drawBody emits silhouettes spanning ±0.47*S (width 0.94*S). Fill ~64% of
+ *  the rounded badge so pointed silhouettes keep generous dark-square margin. */
+const FACE_FILL = 0.66;
+const SVG_SCALE = (100 * FACE_FILL) / S;
+const rasterScale = (size: number) => (size * FACE_FILL) / S;
 
 function statusColor(state: ActivityState): string {
   if (state === "error" || state === "incompatible" || state === "offline") return "var(--danger, red)";
