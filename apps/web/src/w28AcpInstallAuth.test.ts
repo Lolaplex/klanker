@@ -178,7 +178,7 @@ describe("W28 ACP install + auth UX", () => {
     }
   });
 
-  it("Sign in on installed Devin starts auth, renders login link + code input, submit completes and closes", async () => {
+  it("Sign in on installed Devin opens panel without auto-start; explicit browser sign-in starts auth, renders login link + code input, submit completes and closes", async () => {
     const stub = stubFetch({
       agents: [
         { id: "devin", label: "Devin CLI", command: "devin acp", installed: true, path: "/usr/local/bin/devin", can_install: true, auth_kind: "manual_code", api_key_env: "WINDSURF_API_KEY", authenticated: false },
@@ -190,14 +190,21 @@ describe("W28 ACP install + auth UX", () => {
       const article = document.querySelector('[data-coding-agent="devin"]');
       assert.ok(article, "devin row missing");
       assert.ok(article.textContent?.includes("SIGN IN NEEDED"), "SIGN IN NEEDED pill missing");
-      const signIn = [...article.querySelectorAll("button")].find((b) => b.textContent?.includes("Sign in"));
+      const signIn = [...article.querySelectorAll("button")].find((b) => b.textContent === "Sign in" || b.textContent?.endsWith("Sign in"));
       assert.ok(signIn, "Sign in button missing");
       click(signIn);
       await flush(80);
-      const starts = stub.calls.filter((c) => c.method === "POST" && c.url.endsWith("/v1/providers/agents/devin/auth/start"));
-      assert.equal(starts.length, 1, "POST /auth/start must fire");
       const panel = document.querySelector('[data-testid="inline-agent-auth-devin"]');
       assert.ok(panel, "inline auth panel missing");
+      // PAT path exists → browser auth must NOT auto-launch
+      const autoStarts = stub.calls.filter((c) => c.method === "POST" && c.url.endsWith("/v1/providers/agents/devin/auth/start"));
+      assert.equal(autoStarts.length, 0, "browser flow must not auto-start when an API-key path exists");
+      const browserBtn = [...panel.querySelectorAll("button")].find((b) => b.textContent?.includes("Sign in with browser"));
+      assert.ok(browserBtn, "explicit browser sign-in button missing");
+      click(browserBtn);
+      await flush(80);
+      const starts = stub.calls.filter((c) => c.method === "POST" && c.url.endsWith("/v1/providers/agents/devin/auth/start"));
+      assert.equal(starts.length, 1, "POST /auth/start must fire");
       const link = panel.querySelector('a[href*="app.devin.ai/auth/cli/continue"]');
       assert.ok(link, "Open login page link missing");
       assert.equal((link as HTMLAnchorElement).target, "_blank");

@@ -235,7 +235,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
         onClick={step === "intro" ? () => go() : undefined}
       >
         {step === "setup" && (
-          <aside className="flex w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-subtle p-4" data-setup-rail="true" aria-label="Setup">
+          <aside className="hidden w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-subtle p-4 sm:flex" data-setup-rail="true" aria-label="Setup">
             {(setupGroups && setupGroups.length > 0 ? setupGroups : SETUP_RAIL).map((group) => (
               <div key={group.title} className="flex flex-col gap-1.5" data-setup-group={group.title.toLowerCase()}>
                 <div className="text-[10px] uppercase tracking-wider text-ink-dim">{group.title}</div>

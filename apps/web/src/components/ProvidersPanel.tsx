@@ -727,6 +727,18 @@ export function ProvidersPanel({
     authTimers.current[agentId] = setTimeout(() => void tick(), 2000);
   };
 
+  const startBrowserAuth = async (agent: CodingAgentEntry) => {
+    patchAuthState(agent.id, { starting: true, error: undefined });
+    try {
+      const { session } = await api.startProviderAgentAuth(instance, agent.id);
+      patchAuthState(agent.id, { starting: false, session });
+      if (finishAuthIfDone(agent.id, session)) return;
+      pollAuth(agent.id, session.session_id);
+    } catch (e) {
+      patchAuthState(agent.id, { starting: false, error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
   const openAgentAuth = async (agent: CodingAgentEntry) => {
     setNote(null);
     if (authOpen === agent.id) {
@@ -737,15 +749,11 @@ export function ProvidersPanel({
     setAuthCodeInput("");
     setAuthKeyInput("");
     if (agent.authKind === "api_key" || !agent.installed) return;
-    patchAuthState(agent.id, { starting: true, error: undefined });
-    try {
-      const { session } = await api.startProviderAgentAuth(instance, agent.id);
-      patchAuthState(agent.id, { starting: false, session });
-      if (finishAuthIfDone(agent.id, session)) return;
-      pollAuth(agent.id, session.session_id);
-    } catch (e) {
-      patchAuthState(agent.id, { starting: false, error: e instanceof Error ? e.message : String(e) });
-    }
+    // PAT path exists → browser sign-in is a choice, never an auto-launch
+    // (a headless host reports "can't open browser" before the user can
+    // paste the key they actually wanted to use).
+    if ((agent.apiKeyEnv || "").trim()) return;
+    void startBrowserAuth(agent);
   };
 
   const closeAgentAuth = async (agent: CodingAgentEntry) => {
@@ -1079,6 +1087,15 @@ export function ProvidersPanel({
           <div className="space-y-2">
             {state.starting ? (
               <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />starting sign-in…</div>
+            ) : null}
+            {!state.starting && !session && keyEnv ? (
+              <button
+                type="button"
+                onClick={() => void startBrowserAuth(agent)}
+                className="inline-flex items-center gap-1 rounded-md border border-accent/60 px-2 py-1 text-[10px] text-accent hover:bg-hover"
+              >
+                <LogIn className="h-3 w-3" />Sign in with browser
+              </button>
             ) : null}
             {session?.url ? (
               <div className="flex flex-wrap items-center gap-2">
