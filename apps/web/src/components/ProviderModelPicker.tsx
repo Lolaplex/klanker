@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, Check, ChevronDown, RefreshCw, Star } from "lucide-react";
+import { Select } from "./ui/Select";
 import type { ModelPick, ProviderRow } from "../types/klanker";
 import { groupRows, isStarred, parseFreeId, pickerEligible, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
 import { modelDisplayName, providerDisplayName } from "../providerDisplay";
@@ -21,7 +22,7 @@ import { AdaptivePopover } from "./ui/AdaptivePopover";
 type EffortMenuTarget =
   | { kind: "family"; family: EffortFamilyGroup<PickRow> }
   | { kind: "llm"; row: PickRow }
-  | { kind: "acp"; provider: ProviderRow };
+  | { kind: "acp"; provider: ProviderRow; row?: PickRow };
 
 const REASONING_MENU_LEVELS: Exclude<ReasoningLevel, "auto">[] = ["off", "low", "medium", "high"];
 
@@ -318,7 +319,7 @@ export function ProviderModelPicker({
           onClick={() => commit({ provider: row.provider, model: row.model })}
           disabled={disabled}
           title={disabled ? "Host offline — model switching is read-only" : rawId}
-          {...effortMenuProps(isAcp ? (acpProvider ? { kind: "acp", provider: acpProvider } : null) : { kind: "llm", row })}
+          {...effortMenuProps(isAcp ? (acpProvider ? { kind: "acp", provider: acpProvider, row } : null) : { kind: "llm", row })}
           className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
               ? "bg-elevated text-ink-primary"
@@ -665,17 +666,22 @@ export function ProviderModelPicker({
       {effortDrill?.kind === "acp" ? (
         (() => {
           const provider = effortDrill.provider;
+          const row = effortDrill.row;
           const pref = readAcpPref(provider.name);
-          const groups: { key: "mode" | "thought_level" | "speed"; label: string; options: string[]; current: string }[] = [
-            { key: "mode", label: "mode", options: provider.modes ?? [], current: pref.mode || provider.modes?.[0] || "" },
+          const starred = row ? isStarred(row, favorites) : false;
+          const rows: { key: "mode" | "thought_level" | "speed"; label: string; options: string[]; current: string }[] = [
+            { key: "mode", label: "Mode", options: provider.modes ?? [], current: pref.mode || provider.modes?.[0] || "" },
             {
               key: "thought_level",
-              label: "thinking",
+              label: "Reasoning effort",
               options: provider.thought_levels ?? [],
               current: pref.thought_level || provider.thought_level || provider.thought_levels?.[0] || "",
             },
-            { key: "speed", label: "speed", options: provider.speeds ?? [], current: pref.speed || provider.speed || provider.speeds?.[0] || "" },
+            { key: "speed", label: "Fast mode", options: provider.speeds ?? [], current: pref.speed || provider.speed || provider.speeds?.[0] || "" },
           ];
+          const title = row
+            ? modelDisplayName(splitEffortSuffix(row.displayModel || row.model)?.base || row.displayModel || row.model, provider.name).primary
+            : providerDisplayName(provider);
           return (
             <div className="py-1" data-testid="acp-options-drill">
               <button
@@ -686,28 +692,38 @@ export function ProviderModelPicker({
                 ← {providerDisplayName(provider)} options
               </button>
               <div className="flex items-center gap-2 px-4 pb-1">
-                <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-                <span className="font-mono text-[12px] text-ink-primary">{provider.name}</span>
+                <Bot className="h-4 w-4 shrink-0 text-ink-muted" />
+                <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{title}</span>
+                {row ? (
+                  <button
+                    type="button"
+                    title={disabled ? "Host offline — starring is read-only" : starred ? "unstar" : "pin"}
+                    aria-label={starred ? `Unstar ${provider.name}:${row.model}` : `Star ${provider.name}:${row.model}`}
+                    disabled={disabled}
+                    onClick={() => onStar({ provider: row.provider, model: row.model }, !starred)}
+                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${starred ? "text-ink-primary" : "text-ink-dim hover:text-ink-primary"} disabled:opacity-40`}
+                  >
+                    <Star className="h-3.5 w-3.5" fill={starred ? "currentColor" : "none"} />
+                  </button>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2 px-4 pb-2">
+                <span className="font-mono text-[10px] text-ink-dim">{provider.name}</span>
                 <span className="rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">ACP</span>
               </div>
-              {groups.map((group) =>
+              {rows.map((group) =>
                 group.options.length ? (
-                  <div key={group.key} className="py-0.5" data-testid={`acp-option-${group.key}`}>
-                    <div className="px-4 pb-0.5 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{group.label}</div>
-                    {group.options.map((option) => (
-                      <button
-                        key={option}
-                        type="button"
-                        disabled={disabled}
-                        onClick={() => setAcpField(provider, group.key, option)}
-                        className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
-                      >
-                        <span className="inline-flex h-3.5 w-3.5 items-center justify-center">
-                          {option === group.current ? <Check className="h-3.5 w-3.5" /> : null}
-                        </span>
-                        <span className="flex-1">{option}</span>
-                      </button>
-                    ))}
+                  <div key={group.key} className="flex min-h-11 items-center gap-3 px-4 py-1" data-testid={`acp-option-${group.key}`}>
+                    <span className="flex-1 text-[12px] text-ink-secondary">{group.label}</span>
+                    <Select
+                      ariaLabel={`ACP ${group.label}`}
+                      value={group.current}
+                      variant="compact"
+                      className="w-40 shrink-0"
+                      disabled={disabled}
+                      options={group.options.map((option) => ({ value: option, label: option }))}
+                      onChange={(value) => setAcpField(provider, group.key, value)}
+                    />
                   </div>
                 ) : null,
               )}
