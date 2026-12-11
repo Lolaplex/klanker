@@ -354,12 +354,12 @@ export function ProviderModelPicker({
     buildOptionRows(target).map((group) =>
       group.options.length ? (
         <div key={group.key} className="flex min-h-11 items-center gap-3 py-1" data-testid={`model-option-${group.key}`}>
-          <span className="flex-1 text-[12px] text-ink-secondary">{group.label}</span>
+          <span className="w-32 shrink-0 text-[12px] text-ink-secondary">{group.label}</span>
           <Select
             ariaLabel={group.label}
             value={group.current}
             variant="compact"
-            className="w-40 shrink-0"
+            className="w-40 min-w-0 shrink"
             disabled={disabled}
             options={group.options}
             onChange={group.onChange}
@@ -487,7 +487,7 @@ export function ProviderModelPicker({
       {selected && target ? (
         // Perplexity-style: the picked model shows its option rows inline —
         // the same selects the options card carries, no hidden gesture needed.
-        <div className="px-3 pb-1" data-testid="model-options-inline">
+        <div className="pl-10 pr-3 pb-1" data-testid="model-options-inline">
           {renderOptionControls(target)}
         </div>
       ) : null}
@@ -552,7 +552,7 @@ export function ProviderModelPicker({
         ) : null}
       </div>
       {selected ? (
-        <div className="px-3 pb-1" data-testid="model-options-inline">
+        <div className="pl-10 pr-3 pb-1" data-testid="model-options-inline">
           {renderOptionControls({ kind: "family", family })}
         </div>
       ) : null}
