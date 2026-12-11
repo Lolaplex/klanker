@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Mic, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, CircleHelp, Code, Mic, NotebookPen, Paperclip, PencilLine, ShieldCheck, SlidersHorizontal, Sparkles, Square, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type { KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
 import { api } from "../services/api";
 import { readAcpPref, writeAcpPref } from "../services/turnMode";
@@ -19,6 +20,20 @@ export const SLASH_COMMANDS = [
 ];
 
 type Mention = { kind: "file" | "memory" | "skill" | "persona"; label: string; insert: string };
+
+// ACP mode names are wire strings — icon by keyword, provider-agnostic.
+const MODE_ICONS: [RegExp, LucideIcon][] = [
+  [/bypass|permission|yolo|danger/i, ShieldCheck],
+  [/plan|architect|design/i, NotebookPen],
+  [/ask|question|chat|answer/i, CircleHelp],
+  [/code|build|develop/i, Code],
+  [/accept|edit|write/i, PencilLine],
+  [/smart|auto|fast|turbo/i, Sparkles],
+];
+export function modeIcon(mode: string): LucideIcon {
+  for (const [re, icon] of MODE_ICONS) if (re.test(mode)) return icon;
+  return SlidersHorizontal;
+}
 
 export function slashMatches(input: string): typeof SLASH_COMMANDS {
   if (!input.startsWith("/") || input.includes(" ")) return [];
@@ -367,6 +382,7 @@ export function PowerComposer(props: {
               value={acpModeValue}
               variant="pill"
               className="max-w-36 shrink"
+              mobileIcon={(() => { const I = modeIcon(acpModeValue); return <I className="h-3.5 w-3.5" />; })()}
               options={modes.map((m) => ({ value: m, label: m }))}
               onChange={(mode) => {
                 if (!mode) return;

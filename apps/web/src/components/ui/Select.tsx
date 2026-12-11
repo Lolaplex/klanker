@@ -22,6 +22,7 @@ export function Select({
   placeholder = "select…",
   testId,
   variant = "default",
+  mobileIcon,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -32,6 +33,8 @@ export function Select({
   placeholder?: string;
   testId?: string;
   variant?: "default" | "pill" | "compact";
+  /** Collapses the trigger to this icon below md — the label stays desktop-only. */
+  mobileIcon?: React.ReactNode;
 }) {
   const hasWidth = /(?:^|\s)w-/.test(className);
   const selectedOption = options.find((o) => o.value === value);
@@ -51,10 +54,13 @@ export function Select({
         data-testid={testId}
         className={[variantClass, className].filter(Boolean).join(" ")}
       >
-        <BaseSelect.Value placeholder={placeholder}>
-          {selectedOption ? selectedOption.label : placeholder}
-        </BaseSelect.Value>
-        <BaseSelect.Icon className="text-ink-dim">
+        {mobileIcon ? <span className="flex items-center md:hidden">{mobileIcon}</span> : null}
+        <span className={mobileIcon ? "hidden md:contents" : "contents"}>
+          <BaseSelect.Value placeholder={placeholder}>
+            {selectedOption ? selectedOption.label : placeholder}
+          </BaseSelect.Value>
+        </span>
+        <BaseSelect.Icon className={mobileIcon ? "hidden text-ink-dim md:inline-flex" : "text-ink-dim"}>
           <ChevronDown className="w-3 h-3" />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>

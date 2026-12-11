@@ -784,7 +784,7 @@ export function ProviderModelPicker({
           title={disabled ? `Host offline — ${fullLabel} (read-only)` : fullLabel}
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
             placement === "composer"
-              ? "h-11 min-w-0 max-w-none flex-1 md:h-8 md:max-w-[220px] md:flex-none"
+              ? "h-11 min-w-0 max-w-[55vw] shrink md:h-8 md:max-w-[220px] md:flex-none"
               : "h-8 max-w-[220px]"
           } ${
             disabled
