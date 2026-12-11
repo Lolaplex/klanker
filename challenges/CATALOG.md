@@ -16,13 +16,18 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | agent-identity-github-app | wire | — | any | open | D |
 | agent-teams | brain | — | any | open | D |
 | apps-reorg | serve | — | web | open | D |
+| cfg-dead-lane-removal | serve | — | any | open | M |
 | cold-start-auth | serve | — | web | open | M |
 | deepseek-chat-demo-harvest | serve | — | web | open | D |
+| design-per-actor-user-planes | docs | — | any | open | D |
 | desktop-updater-and-bundled-runtime | serve | — | any | landed | M |
 | e2e-oplog-encryption | wire | oplog-frame-signing, pairing-challenge-response, ws-invite-signed-grants | any | open | M |
+| explore-memory-retrieval-engine | brain | memory-index-plane-ownership | any | open | D |
+| explore-store-integration | docs | — | any | open | D |
 | generative-spaces | serve | — | web | open | D |
 | goblin-harvest | serve | — | desktop | open | D |
 | intent-ui | serve | — | web | open | D |
+| memory-index-plane-ownership | brain | — | any | open | M |
 | mixed-host-privacy-heal | serve | — | cli | open | D |
 | oplog-frame-signing | wire | pairing-challenge-response | any | open | M |
 | pairing-challenge-response | wire | — | any | open | M |
@@ -31,14 +36,20 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | sandboxed-desktop-stream | serve | — | web | open | D |
 | scrub-tombstone-metadata | cli | — | any | open | D |
 | share-remote-role-lookup | cli | — | cli | open | D |
+| store-oplog-scrub-redelivery-defects | wire | — | any | open | D |
+| sync-content-blob-fetch | wire | store-oplog-scrub-redelivery-defects | any | open | M |
+| sync-inbox-handoffs | serve | store-oplog-scrub-redelivery-defects | any | open | M |
+| sync-rules-skills-modules | serve | store-oplog-scrub-redelivery-defects | any | open | M |
 | sync-tombstone-propagation | wire | — | any | open | M |
+| sync-workspace-metadata | wire | store-oplog-scrub-redelivery-defects | any | open | M |
 | unified-session-history | serve | — | web | open | D |
+| user-identity-convergence | wire | — | any | open | D |
 | user-sync-operator-ux | serve | — | web | open | D |
 | ws-invite-signed-grants | wire | — | any | open | M |
 
 ## Unblocked now (all needs landed/waived)
 
-```agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, mixed-host-privacy-heal, pairing-challenge-response, persona-synced-lifecycle, room-conversation-context, sandboxed-desktop-stream, scrub-tombstone-metadata, share-remote-role-lookup, sync-tombstone-propagation, unified-session-history, user-sync-operator-ux, ws-invite-signed-grants
+```agent-identity-github-app, agent-teams, apps-reorg, cfg-dead-lane-removal, cold-start-auth, deepseek-chat-demo-harvest, design-per-actor-user-planes, explore-store-integration, generative-spaces, goblin-harvest, intent-ui, memory-index-plane-ownership, mixed-host-privacy-heal, pairing-challenge-response, persona-synced-lifecycle, room-conversation-context, sandboxed-desktop-stream, scrub-tombstone-metadata, share-remote-role-lookup, store-oplog-scrub-redelivery-defects, sync-tombstone-propagation, unified-session-history, user-identity-convergence, user-sync-operator-ux, ws-invite-signed-grants
 ```
 
 <!-- board:end -->
