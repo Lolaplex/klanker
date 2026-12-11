@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, Check, ChevronDown, Cpu, RefreshCw, Star } from "lucide-react";
 import { Select } from "./ui/Select";
 import type { ModelPick, ProviderRow } from "../types/klanker";
@@ -74,6 +74,10 @@ export function ProviderModelPicker({
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
   const inputRef = useRef<HTMLInputElement>(null);
+  const drillAnchorRef = useRef<HTMLElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [cardPos, setCardPos] = useState<{ left: number; top: number } | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -85,6 +89,50 @@ export function ProviderModelPicker({
       }, 0);
     }
   }, [open]);
+
+  /** The options card floats beside the still-open list on desktop, anchored
+   *  to the drilled row's height like a submenu — sheets keep the in-place
+   *  drill. Position tracks the row while the list scrolls; a row scrolled
+   *  fully out of view closes the card. */
+  const syncCardPos = useCallback(() => {
+    let el = drillAnchorRef.current;
+    if (!el || !el.isConnected) el = scrollRef.current;
+    if (!el) {
+      setCardPos(null);
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    const sc = scrollRef.current?.getBoundingClientRect();
+    if (sc && (r.bottom < sc.top || r.top > sc.bottom)) {
+      setEffortDrill(null);
+      return;
+    }
+    const cardW = cardRef.current?.offsetWidth || 300;
+    const cardH = cardRef.current?.offsetHeight || 0;
+    // The card is position:absolute inside the popup DOM; floating-ui anchors
+    // the positioner via transform, so translate viewport coords into the
+    // containing block's space.
+    const parentRect = cardRef.current?.offsetParent?.getBoundingClientRect();
+    const px = parentRect?.left ?? 0;
+    const py = parentRect?.top ?? 0;
+    let left = r.right + 8;
+    if (left + cardW > window.innerWidth - 8) left = Math.max(8, r.left - cardW - 8);
+    const top = Math.max(8, Math.min(r.top, window.innerHeight - cardH - 8));
+    setCardPos((prev) => {
+      const next = { left: left - px, top: top - py };
+      return prev && prev.left === next.left && prev.top === next.top ? prev : next;
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!effortDrill || sheetMode) {
+      setCardPos(null);
+      return;
+    }
+    syncCardPos();
+    window.addEventListener("resize", syncCardPos);
+    return () => window.removeEventListener("resize", syncCardPos);
+  }, [effortDrill, sheetMode, syncCardPos]);
 
   const searching = !!filter.trim();
   const { acpProviders } = splitProviderRows(providers);
@@ -376,7 +424,8 @@ export function ProviderModelPicker({
   /** Hover dwell on a precise pointer opens the same options card — no hidden
    *  gesture needed to discover per-model options on desktop. */
   const hoverDrill = (target: EffortMenuTarget) => ({
-    onMouseEnter: () => {
+    onMouseEnter: (e: React.MouseEvent) => {
+      drillAnchorRef.current = e.currentTarget as HTMLElement;
       if (disabled || sheetModeRef.current) return;
       try {
         if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
@@ -394,8 +443,12 @@ export function ProviderModelPicker({
   const effortMenuProps = (target: EffortMenuTarget | null) =>
     target
       ? {
+          onPointerDownCapture: (e: React.PointerEvent) => {
+            drillAnchorRef.current = e.currentTarget as HTMLElement;
+          },
           onContextMenu: (e: React.MouseEvent) => {
             e.preventDefault();
+            drillAnchorRef.current = e.currentTarget as HTMLElement;
             if (!disabled) setEffortDrill(target);
           },
           ...hoverDrill(target),
@@ -638,6 +691,60 @@ export function ProviderModelPicker({
     ? flatSearchRows.length === 0
     : browsingRows.length === 0 && favRows.length === 0 && agentEntries.length === 0;
 
+  const renderDrillCard = (target: EffortMenuTarget) => {
+    const providerName =
+      target.kind === "acp" ? target.provider.name : target.kind === "family" ? target.family.provider : target.row.provider;
+    const provider = target.kind === "acp" ? target.provider : providers.find((p) => p.name === providerName);
+    const acpProvider = isAcpName(providerName);
+    const row = target.kind === "family" ? undefined : target.row;
+    const family = target.kind === "family" ? target.family : null;
+    const starRow = row
+      ? row
+      : family
+        ? family.variants.find((v) => v.model === effectiveFamilyVariant(family)?.model)?.row || family.variants[0]?.row
+        : undefined;
+    const starred = starRow ? isStarred(starRow, favorites) : false;
+    const title = family
+      ? modelDisplayName(family.base, providerName).primary
+      : row
+        ? modelDisplayName(splitEffortSuffix(row.displayModel || row.model)?.base || row.displayModel || row.model, providerName).primary
+        : providerDisplayName(provider ?? providerName);
+    return (
+      <div className="py-1" data-testid="model-options-drill">
+        <button
+          type="button"
+          onClick={() => setEffortDrill(null)}
+          className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
+        >
+          ← {providerDisplayName(provider ?? providerName)} options
+        </button>
+        <div className="flex items-center gap-2 px-4 pb-1">
+          {acpProvider ? <Bot className="h-4 w-4 shrink-0 text-ink-muted" /> : <Cpu className="h-4 w-4 shrink-0 text-ink-muted" />}
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{title}</span>
+          {starRow ? (
+            <button
+              type="button"
+              title={disabled ? "Host offline — starring is read-only" : starred ? "unstar" : "pin"}
+              aria-label={starred ? `Unstar ${providerName}:${starRow.model}` : `Star ${providerName}:${starRow.model}`}
+              disabled={disabled}
+              onClick={() => onStar({ provider: starRow.provider, model: starRow.model }, !starred)}
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${starred ? "text-ink-primary" : "text-ink-dim hover:text-ink-primary"} disabled:opacity-40`}
+            >
+              <Star className="h-3.5 w-3.5" fill={starred ? "currentColor" : "none"} />
+            </button>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-2 px-4 pb-2">
+          <span className="font-mono text-[10px] text-ink-dim">{providerName}</span>
+          {acpProvider ? (
+            <span className="rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">ACP</span>
+          ) : null}
+        </div>
+        <div className="px-4">{renderOptionControls(target)}</div>
+      </div>
+    );
+  };
+
   return (
     <AdaptivePopover
       open={open}
@@ -646,7 +753,7 @@ export function ProviderModelPicker({
         sheetModeRef.current = next;
         setSheetMode(next);
       }}
-      widthClass={effortDrill ? "w-[680px] max-w-[95vw]" : "w-[400px] max-w-[92vw]"}
+      widthClass="w-[400px] max-w-[92vw]"
       side={placement === "composer" ? "top" : "bottom"}
       align="end"
       trigger={
@@ -675,8 +782,7 @@ export function ProviderModelPicker({
         </button>
       }
     >
-      <div className={effortDrill && !sheetMode ? "flex" : ""}>
-      <div className={`${effortDrill && sheetMode ? "hidden " : ""}min-w-0 flex-1`}>
+      <div className={effortDrill && sheetMode ? "hidden" : ""}>
       <div className="flex items-center gap-1 border-b border-subtle p-2">
         <input
           ref={inputRef}
@@ -707,7 +813,14 @@ export function ProviderModelPicker({
         ) : null}
       </div>
 
-      <div className="max-h-80 overflow-y-auto overscroll-y-contain py-1" data-testid="model-picker-scroll">
+      <div
+        ref={scrollRef}
+        onScroll={() => {
+          if (!sheetModeRef.current && effortDrill) syncCardPos();
+        }}
+        className="max-h-80 overflow-y-auto overscroll-y-contain py-1"
+        data-testid="model-picker-scroll"
+      >
         {!searching ? (
           <div className="px-1">
             <button
@@ -821,64 +934,21 @@ export function ProviderModelPicker({
       </div>
 
       {effortDrill ? (
-        <div className={sheetMode ? "" : "w-[300px] shrink-0 border-l border-subtle"}>
-        {(() => {
-          const target = effortDrill;
-          const providerName =
-            target.kind === "acp" ? target.provider.name : target.kind === "family" ? target.family.provider : target.row.provider;
-          const provider = target.kind === "acp" ? target.provider : providers.find((p) => p.name === providerName);
-          const acpProvider = isAcpName(providerName);
-          const row = target.kind === "family" ? undefined : target.row;
-          const family = target.kind === "family" ? target.family : null;
-          const starRow = row
-            ? row
-            : family
-              ? family.variants.find((v) => v.model === effectiveFamilyVariant(family)?.model)?.row || family.variants[0]?.row
-              : undefined;
-          const starred = starRow ? isStarred(starRow, favorites) : false;
-          const title = family
-            ? modelDisplayName(family.base, providerName).primary
-            : row
-              ? modelDisplayName(splitEffortSuffix(row.displayModel || row.model)?.base || row.displayModel || row.model, providerName).primary
-              : providerDisplayName(provider ?? providerName);
-          return (
-            <div className="py-1" data-testid="model-options-drill">
-              <button
-                type="button"
-                onClick={() => setEffortDrill(null)}
-                className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
-              >
-                ← {providerDisplayName(provider ?? providerName)} options
-              </button>
-              <div className="flex items-center gap-2 px-4 pb-1">
-                {acpProvider ? <Bot className="h-4 w-4 shrink-0 text-ink-muted" /> : <Cpu className="h-4 w-4 shrink-0 text-ink-muted" />}
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{title}</span>
-                {starRow ? (
-                  <button
-                    type="button"
-                    title={disabled ? "Host offline — starring is read-only" : starred ? "unstar" : "pin"}
-                    aria-label={starred ? `Unstar ${providerName}:${starRow.model}` : `Star ${providerName}:${starRow.model}`}
-                    disabled={disabled}
-                    onClick={() => onStar({ provider: starRow.provider, model: starRow.model }, !starred)}
-                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${starred ? "text-ink-primary" : "text-ink-dim hover:text-ink-primary"} disabled:opacity-40`}
-                  >
-                    <Star className="h-3.5 w-3.5" fill={starred ? "currentColor" : "none"} />
-                  </button>
-                ) : null}
-              </div>
-              <div className="flex items-center gap-2 px-4 pb-2">
-                <span className="font-mono text-[10px] text-ink-dim">{providerName}</span>
-                {acpProvider ? (
-                  <span className="rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">ACP</span>
-                ) : null}
-              </div>
-              <div className="px-4">{renderOptionControls(target)}</div>
-            </div>
-          );
-        })()}
-        </div>
+        sheetMode ? (
+          <div>{renderDrillCard(effortDrill)}</div>
+        ) : (
+          // Floating card inside the popup's DOM (outside-press safe) but
+          // position: absolute — it escapes the popup box visually and
+          // anchors to the drilled row's height like a submenu.
+          <div
+            ref={cardRef}
+            className="absolute z-10 w-[300px] rounded-md border border-strong bg-surface shadow-lg"
+            style={cardPos ? { left: cardPos.left, top: cardPos.top } : { left: 0, top: 0, visibility: "hidden" }}
+          >
+            {renderDrillCard(effortDrill)}
+          </div>
+        )
       ) : null}
-      </div>
     </AdaptivePopover>
   );
 }
