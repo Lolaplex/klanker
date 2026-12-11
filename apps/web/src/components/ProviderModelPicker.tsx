@@ -196,8 +196,10 @@ export function ProviderModelPicker({
   // the model id's effort suffix — it must never contradict the drill select.
   const pickProviderRow = pick?.provider ? providers.find((p) => p.name === pick.provider) : undefined;
   const acpThoughtLevels = isAcpPick ? (pickProviderRow?.thought_levels ?? []) : [];
+  const savedPickLevel = isAcpPick && pick?.model ? readModelEffort(`${pick.provider}:${pick.model}`) : "";
   const acpEffort = isAcpPick
-    ? readAcpPref(pick?.provider || "").thought_level ||
+    ? (savedPickLevel && acpThoughtLevels.includes(savedPickLevel) ? savedPickLevel : "") ||
+      readAcpPref(pick?.provider || "").thought_level ||
       (pickEffort && acpThoughtLevels.includes(pickEffort.effort) ? pickEffort.effort : "") ||
       pickProviderRow?.thought_level ||
       acpThoughtLevels[0] ||
@@ -309,17 +311,30 @@ export function ProviderModelPicker({
       const thoughtOptions = provider.thought_levels ?? [];
       const speedOptions = provider.speeds ?? [];
       if (thoughtOptions.length) {
+        // Reasoning effort is remembered per model: the row's exact wire id
+        // keys the memory; the provider-level pref only applies when there is
+        // no model context (agent-header drill without a picked model).
+        const levelKey = targetModel ? `${provider.name}:${targetModel}` : "";
+        const savedLevel = levelKey ? readModelEffort(levelKey) : "";
         out.push({
           key: "thought_level",
           label: "Reasoning effort",
           options: thoughtOptions.map((option) => ({ value: option, label: option })),
           current:
+            (savedLevel && thoughtOptions.includes(savedLevel) ? savedLevel : "") ||
             pref.thought_level ||
             (targetSplit && thoughtOptions.includes(targetSplit.effort) ? targetSplit.effort : "") ||
             provider.thought_level ||
             thoughtOptions[0] ||
             "",
-          onChange: (value) => setAcpField(provider, "thought_level", value),
+          onChange: (value) => {
+            if (levelKey) {
+              writeModelEffort(levelKey, value);
+              bumpAcpPrefTick((t) => t + 1);
+            } else {
+              setAcpField(provider, "thought_level", value);
+            }
+          },
         });
       } else if (targetSplit) {
         const family = groupEffortFamilies(agentRows).find(
@@ -477,10 +492,12 @@ export function ProviderModelPicker({
         ? effortLabel(savedReasoning)
         : "";
     // ACP rows tag the *effective session level*, not the model id's suffix —
-    // it must track thought_level writes exactly like the trigger pill.
+    // per-model memory, then agent pref, then suffix/default — like the pill.
     const acpLevels = acpRow?.thought_levels ?? [];
+    const savedRowLevel = isAcp ? readModelEffort(`${row.provider}:${row.model}`) : "";
     const acpRowEffort = isAcp
-      ? readAcpPref(row.provider).thought_level ||
+      ? (savedRowLevel && acpLevels.includes(savedRowLevel) ? savedRowLevel : "") ||
+        readAcpPref(row.provider).thought_level ||
         (soloEffort && acpLevels.includes(soloEffort.effort) ? soloEffort.effort : "") ||
         acpRow?.thought_level ||
         acpLevels[0] ||
@@ -537,9 +554,10 @@ export function ProviderModelPicker({
         </button>
         {trailingAction}
       </div>
-      {selected && target ? (
+      {selected && target && !(effortDrill && !sheetMode) ? (
         // Perplexity-style: the picked model shows its option rows inline —
         // the same selects the options card carries, no hidden gesture needed.
+        // Suppressed while a floating card is open — one surface at a time.
         <div className="pl-10 pr-3 pb-1" data-testid="model-options-inline">
           {renderOptionControls(target)}
         </div>
@@ -604,7 +622,7 @@ export function ProviderModelPicker({
           </button>
         ) : null}
       </div>
-      {selected ? (
+      {selected && !(effortDrill && !sheetMode) ? (
         <div className="pl-10 pr-3 pb-1" data-testid="model-options-inline">
           {renderOptionControls({ kind: "family", family })}
         </div>

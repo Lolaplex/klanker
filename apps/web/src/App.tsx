@@ -127,7 +127,7 @@ import { forkSession } from "./services/workbenchApi";
 import { fetchSWR, invalidateSWR, invalidateSWRDomain, mutateSWR, peekSWR, removeSWR, swrKey, wireSwrInvalidations, writeSWR } from "./services/swrCache";
 import { providerRowsKey, sessionEventsKey, sessionListKey, type SidebarSession } from "./services/sessionCache";
 import { readAcpPref, readReasoningLevel } from "./services/turnMode";
-import { splitEffortSuffix } from "./modelEffort";
+import { readModelEffort, splitEffortSuffix } from "./modelEffort";
 import { markSessionRead, sessionReadKey } from "./readState";
 import { newestSession } from "./sidebarTime";
 import { readThemePreference, resolveMode, setThemePreference } from "./theme";
@@ -1462,14 +1462,21 @@ export function App() {
         mode: acpMode,
         acp_mode: providerIsAcp ? acpMode : undefined,
         thought_level: providerIsAcp
-          ? acpPref.thought_level ||
-            (() => {
+          ? (() => {
+              // Per-model memory wins over the agent-level pref — effort is
+              // remembered per model, not global per provider.
+              const saved = readModelEffort(`${provider}:${model}`);
+              const levels = acpProviderRow?.thought_levels;
               const suffix = splitEffortSuffix(model)?.effort;
-              return suffix && acpProviderRow?.thought_levels?.includes(suffix) ? suffix : undefined;
-            })() ||
-            acpProviderRow?.thought_level ||
-            acpProviderRow?.thought_levels?.[0] ||
-            undefined
+              return (
+                (saved && levels?.includes(saved) ? saved : undefined) ||
+                acpPref.thought_level ||
+                (suffix && levels?.includes(suffix) ? suffix : undefined) ||
+                acpProviderRow?.thought_level ||
+                levels?.[0] ||
+                undefined
+              );
+            })()
           : undefined,
         speed: providerIsAcp ? acpPref.speed || acpProviderRow?.speed || acpProviderRow?.speeds?.[0] || undefined : undefined,
         reasoning: !providerIsAcp && reasoning !== "auto" ? reasoning : undefined,
