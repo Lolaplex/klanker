@@ -204,7 +204,9 @@ describe("U18 power composer contracts", () => {
     assert.ok(pc.includes('aria-label="Steer turn"'));
     assert.ok(pc.includes('aria-label="Send message"'));
     assert.ok(pc.includes('aria-label="Stop current turn"'));
-    assert.ok(!pc.includes('ariaLabel="ACP mode"'), "ACP controls leaked back into the composer row");
+    // The editing mode pill stays on the composer row; thought/speed belong to the picker drill.
+    assert.ok(pc.includes('testId="acp-mode-select"'), "ACP editing mode pill missing from the composer row");
+    assert.ok(!pc.includes('ariaLabel="ACP thinking"') && !pc.includes('ariaLabel="ACP speed"'), "ACP thought/speed controls leaked back into the composer row");
     const picker = readFileSync("src/components/ProviderModelPicker.tsx", "utf-8");
     assert.ok(picker.includes("onRefresh") && picker.includes("RefreshCw"), "provider refresh lives inside the picker");
     assert.ok(!pc.includes("refreshProviders"), "duplicate composer refresh button returned");

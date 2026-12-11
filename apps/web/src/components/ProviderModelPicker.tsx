@@ -146,11 +146,24 @@ export function ProviderModelPicker({
   const pickModelLabel = pick?.model
     ? modelDisplayName(pickEffort ? pickEffort.base : pick.model, pick.provider).primary
     : "";
-  const effortTag = pickEffort
-    ? effortLabel(pickEffort.effort)
-    : !isAcpPick && pick?.model && reasoning !== "auto"
-      ? effortLabel(reasoning)
-      : "";
+  // For ACP picks the tag is the *session* effort (thought_level), seeded by
+  // the model id's effort suffix — it must never contradict the drill select.
+  const pickProviderRow = pick?.provider ? providers.find((p) => p.name === pick.provider) : undefined;
+  const acpThoughtLevels = isAcpPick ? (pickProviderRow?.thought_levels ?? []) : [];
+  const acpEffort = isAcpPick
+    ? readAcpPref(pick?.provider || "").thought_level ||
+      (pickEffort && acpThoughtLevels.includes(pickEffort.effort) ? pickEffort.effort : "") ||
+      pickProviderRow?.thought_level ||
+      acpThoughtLevels[0] ||
+      ""
+    : "";
+  const effortTag = isAcpPick
+    ? effortLabel(acpEffort || pickEffort?.effort || "")
+    : pickEffort
+      ? effortLabel(pickEffort.effort)
+      : !isAcpPick && pick?.model && reasoning !== "auto"
+        ? effortLabel(reasoning)
+        : "";
   const shortLabel = isAcpPick
     ? pick?.model
       ? `${acpAgentLabel} · ${pickModelLabel}`
@@ -669,71 +682,77 @@ export function ProviderModelPicker({
           const row = effortDrill.row;
           const pref = readAcpPref(provider.name);
           const starred = row ? isStarred(row, favorites) : false;
-          // "Reasoning effort" is the model's effort variant — the exact value
-          // the row/trigger tag displays. The card binds it to the variant set
-          // of the target's base (or the picked model's base for agent-level
-          // drills); agents without effort variants fall back to the
-          // session-level thought_level knob instead.
+          // "Reasoning effort" is the agent's session-level thought_level —
+          // the full advertised list (e.g. medium/high/max). The model id's
+          // effort suffix (swe-2-high) seeds the shown value so the select
+          // matches the row/trigger tag. Agents without advertised levels
+          // fall back to switching the model's effort variant instead.
           const agentRows = pickerRows([provider], [], "").rows;
           const splitOf = (model: string) => splitEffortSuffix(model || "");
-          const rowSplit = row ? splitOf(row.model) : null;
-          const pickSplit = pick?.provider === provider.name && pick?.model ? splitOf(pick.model) : null;
-          const base = rowSplit?.base || pickSplit?.base || "";
-          const family = base
+          const targetModel = row?.model || (pick?.provider === provider.name ? pick?.model : "") || "";
+          const targetSplit = targetModel ? splitOf(targetModel) : null;
+          const thoughtOptions = provider.thought_levels ?? [];
+          const speedOptions = provider.speeds ?? [];
+          const family = targetSplit
             ? (groupEffortFamilies(agentRows).find(
-                (entry): entry is EffortFamilyGroup<PickRow> => entry.type === "family" && entry.base === base,
+                (entry): entry is EffortFamilyGroup<PickRow> => entry.type === "family" && entry.base === targetSplit.base,
               ) ?? null)
             : null;
-          const variants: { model: string; effort: EffortSuffix }[] = family
-            ? canonicalVariants(family)
-            : base
-              ? agentRows
-                  .filter((r) => splitOf(r.model)?.base === base)
-                  .map((r) => ({ model: r.model, effort: splitOf(r.model)!.effort }))
+          const variants: { model: string; effort: EffortSuffix }[] =
+            !thoughtOptions.length && targetSplit
+              ? family
+                ? canonicalVariants(family)
+                : agentRows
+                    .filter((r) => splitOf(r.model)?.base === targetSplit.base)
+                    .map((r) => ({ model: r.model, effort: splitOf(r.model)!.effort }))
               : [];
           const effortCurrent = (() => {
             if (!variants.length) return "";
-            if (pickSplit && pickSplit.base === base) return pickSplit.effort;
-            if (rowSplit) return rowSplit.effort;
-            const saved = readModelEffort(`${provider.name}:${base}`);
-            if (variants.some((v) => v.effort === saved)) return saved as EffortSuffix;
+            const pickSplit = pick?.provider === provider.name && pick?.model ? splitOf(pick.model) : null;
+            if (pickSplit && pickSplit.base === targetSplit?.base) return pickSplit.effort;
+            if (targetSplit) {
+              const saved = readModelEffort(`${provider.name}:${targetSplit.base}`);
+              if (variants.some((v) => v.effort === saved)) return saved as EffortSuffix;
+            }
+            if (targetSplit) return targetSplit.effort;
             return (variants.find((v) => v.effort === "medium") || variants[0]).effort;
           })();
           const pickEffortVariant = (effort: string) => {
             const variant = variants.find((v) => v.effort === effort);
-            if (!variant) return;
-            writeModelEffort(`${provider.name}:${base}`, effort);
-            // Mirror the agent-level knob when it advertises the same level so
-            // the wire thought_level can never contradict the model tag.
-            if ((provider.thought_levels ?? []).includes(effort)) writeAcpPref(provider.name, { thought_level: effort });
+            if (!variant || !targetSplit) return;
+            writeModelEffort(`${provider.name}:${targetSplit.base}`, effort);
             onPick({ provider: provider.name, model: variant.model });
           };
-          const thoughtOptions = provider.thought_levels ?? [];
-          const speedOptions = provider.speeds ?? [];
-          const rows: { key: string; label: string; options: { value: string; label: string }[]; current: string; onChange: (value: string) => void }[] = [
-            variants.length
-              ? {
-                  key: "effort",
-                  label: "Reasoning effort",
-                  options: variants.map((v) => ({ value: v.effort, label: effortLabel(v.effort) })),
-                  current: effortCurrent,
-                  onChange: pickEffortVariant,
-                }
-              : {
-                  key: "thought_level",
-                  label: "Reasoning effort",
-                  options: thoughtOptions.map((option) => ({ value: option, label: option })),
-                  current: pref.thought_level || provider.thought_level || thoughtOptions[0] || "",
-                  onChange: (value) => setAcpField(provider, "thought_level", value),
-                },
-            {
-              key: "speed",
-              label: "Fast mode",
-              options: speedOptions.map((option) => ({ value: option, label: option })),
-              current: pref.speed || provider.speed || speedOptions[0] || "",
-              onChange: (value) => setAcpField(provider, "speed", value),
-            },
-          ];
+          const rows: { key: string; label: string; options: { value: string; label: string }[]; current: string; onChange: (value: string) => void }[] = [];
+          if (thoughtOptions.length) {
+            rows.push({
+              key: "thought_level",
+              label: "Reasoning effort",
+              options: thoughtOptions.map((option) => ({ value: option, label: option })),
+              current:
+                pref.thought_level ||
+                (targetSplit && thoughtOptions.includes(targetSplit.effort) ? targetSplit.effort : "") ||
+                provider.thought_level ||
+                thoughtOptions[0] ||
+                "",
+              onChange: (value) => setAcpField(provider, "thought_level", value),
+            });
+          } else if (variants.length) {
+            rows.push({
+              key: "effort",
+              label: "Reasoning effort",
+              options: variants.map((v) => ({ value: v.effort, label: effortLabel(v.effort) })),
+              current: effortCurrent,
+              onChange: pickEffortVariant,
+            });
+          }
+          rows.push({
+            key: "speed",
+            label: "Fast mode",
+            options: speedOptions.map((option) => ({ value: option, label: option })),
+            current: pref.speed || provider.speed || speedOptions[0] || "",
+            onChange: (value) => setAcpField(provider, "speed", value),
+          });
           const title = row
             ? modelDisplayName(splitEffortSuffix(row.displayModel || row.model)?.base || row.displayModel || row.model, provider.name).primary
             : providerDisplayName(provider);
