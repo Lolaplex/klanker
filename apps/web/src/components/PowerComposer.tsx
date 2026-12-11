@@ -376,22 +376,22 @@ export function PowerComposer(props: {
               }}
             />
           ) : null}
-          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2 md:flex-none md:gap-1.5">
+          <ProviderModelPicker
+            placement="composer"
+            providers={providers}
+            favorites={favorites}
+            pick={pick ?? { provider: pickProvider || "", model: "" }}
+            stale={providersStale}
+            disabled={providersDisabled}
+            onPick={onPick ?? (() => {})}
+            onStar={onStar ?? (() => {})}
+            onRefresh={onRefreshProviders}
+            onOpenSettings={onOpenProviderSettings}
+          />
+          <div className="ml-auto flex items-center justify-end gap-2 md:gap-1.5">
             {note || steerNote ? (
               <span className="hidden min-w-0 max-w-40 truncate text-[10px] text-ink-muted md:inline" title={note || steerNote}>{note || steerNote}</span>
             ) : null}
-            <ProviderModelPicker
-              placement="composer"
-              providers={providers}
-              favorites={favorites}
-              pick={pick ?? { provider: pickProvider || "", model: "" }}
-              stale={providersStale}
-              disabled={providersDisabled}
-              onPick={onPick ?? (() => {})}
-              onStar={onStar ?? (() => {})}
-              onRefresh={onRefreshProviders}
-              onOpenSettings={onOpenProviderSettings}
-            />
             <button type="button" onClick={recording ? stopRecording : () => void startRecording()} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8" aria-label="Voice input" title="Voice input">
               <Mic className={`h-3.5 w-3.5 ${recording ? "animate-pulse text-ink-primary" : ""}`} />
             </button>

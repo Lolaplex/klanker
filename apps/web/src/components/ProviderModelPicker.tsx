@@ -64,6 +64,7 @@ export function ProviderModelPicker({
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [effortDrill, setEffortDrill] = useState<EffortMenuTarget | null>(null);
+  const [sheetMode, setSheetMode] = useState(false);
   const sheetModeRef = useRef(false);
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>({});
   const [reasoning, setReasoning] = useState<ReasoningLevel>(() => readReasoningLevel());
@@ -191,7 +192,9 @@ export function ProviderModelPicker({
       }
     }
     onPick(p);
-    setOpen(false);
+    // Sheets stay open after a pick — the picked row immediately shows its
+    // inline options; popovers keep the classic pick-and-dismiss.
+    if (!sheetModeRef.current) setOpen(false);
   };
   const parsedFreeId = searching ? parseFreeId(filter, providers, pick?.provider || "") : null;
   const freeIdBlockedProvider = parsedFreeId?.provider
@@ -420,6 +423,16 @@ export function ProviderModelPicker({
       savedReasoning === "off" || savedReasoning === "low" || savedReasoning === "medium" || savedReasoning === "high"
         ? effortLabel(savedReasoning)
         : "";
+    // ACP rows tag the *effective session level*, not the model id's suffix —
+    // it must track thought_level writes exactly like the trigger pill.
+    const acpLevels = acpRow?.thought_levels ?? [];
+    const acpRowEffort = isAcp
+      ? readAcpPref(row.provider).thought_level ||
+        (soloEffort && acpLevels.includes(soloEffort.effort) ? soloEffort.effort : "") ||
+        acpRow?.thought_level ||
+        acpLevels[0] ||
+        ""
+      : "";
     return (
       <div key={`${row.provider} ${row.model}`} className="px-1">
       <div className="group flex items-center gap-1">
@@ -438,7 +451,11 @@ export function ProviderModelPicker({
           <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
           {row.provider.toLowerCase().startsWith("acp.") ? <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" /> : null}
           <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{primaryFor(row)}</span>
-          {soloEffort ? (
+          {isAcp && (acpRowEffort || soloEffort) ? (
+            <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">
+              {effortLabel(acpRowEffort || soloEffort?.effort || "")}
+            </span>
+          ) : soloEffort ? (
             <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">
               {effortLabel(soloEffort.effort)}
             </span>
@@ -627,8 +644,9 @@ export function ProviderModelPicker({
       onOpenChange={setOpen}
       onModeChange={(next) => {
         sheetModeRef.current = next;
+        setSheetMode(next);
       }}
-      widthClass="w-[400px] max-w-[92vw]"
+      widthClass={effortDrill ? "w-[680px] max-w-[95vw]" : "w-[400px] max-w-[92vw]"}
       side={placement === "composer" ? "top" : "bottom"}
       align="end"
       trigger={
@@ -657,7 +675,9 @@ export function ProviderModelPicker({
         </button>
       }
     >
-      <div className={`${effortDrill ? "hidden " : ""}flex items-center gap-1 border-b border-subtle p-2`}>
+      <div className={effortDrill && !sheetMode ? "flex" : ""}>
+      <div className={`${effortDrill && sheetMode ? "hidden " : ""}min-w-0 flex-1`}>
+      <div className="flex items-center gap-1 border-b border-subtle p-2">
         <input
           ref={inputRef}
           value={filter}
@@ -687,7 +707,7 @@ export function ProviderModelPicker({
         ) : null}
       </div>
 
-      <div className={`${effortDrill ? "hidden " : ""}max-h-80 overflow-y-auto overscroll-y-contain py-1`} data-testid="model-picker-scroll">
+      <div className="max-h-80 overflow-y-auto overscroll-y-contain py-1" data-testid="model-picker-scroll">
         {!searching ? (
           <div className="px-1">
             <button
@@ -786,8 +806,23 @@ export function ProviderModelPicker({
         )}
       </div>
 
+      <div className="border-t border-subtle p-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            onOpenSettings?.();
+          }}
+          className="flex min-h-10 w-full items-center rounded-md px-2 text-left text-[11px] md:min-h-8 text-ink-secondary hover:bg-hover hover:text-ink-primary"
+        >
+          + Manage providers & agents
+        </button>
+      </div>
+      </div>
+
       {effortDrill ? (
-        (() => {
+        <div className={sheetMode ? "" : "w-[300px] shrink-0 border-l border-subtle"}>
+        {(() => {
           const target = effortDrill;
           const providerName =
             target.kind === "acp" ? target.provider.name : target.kind === "family" ? target.family.provider : target.row.provider;
@@ -840,20 +875,9 @@ export function ProviderModelPicker({
               <div className="px-4">{renderOptionControls(target)}</div>
             </div>
           );
-        })()
+        })()}
+        </div>
       ) : null}
-
-      <div className={`${effortDrill ? "hidden " : ""}border-t border-subtle p-1.5`}>
-        <button
-          type="button"
-          onClick={() => {
-            setOpen(false);
-            onOpenSettings?.();
-          }}
-          className="flex min-h-10 w-full items-center rounded-md px-2 text-left text-[11px] md:min-h-8 text-ink-secondary hover:bg-hover hover:text-ink-primary"
-        >
-          + Manage providers & agents
-        </button>
       </div>
     </AdaptivePopover>
   );
