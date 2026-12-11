@@ -6,6 +6,7 @@ accept: two-host gate where the hub store and drained frames contain only cipher
 surface: any
 status: open
 evidence: M
+board: klanker#250
 provenance: klanker@5615c52 wire scan 2026-12-10 (epic board klanker#244, card #250)
 ---
 

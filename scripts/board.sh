@@ -6,6 +6,8 @@
 #   board.sh            validate + print table
 #   board.sh --write    regenerate the <!-- board:begin --> block in CATALOG.md
 #   board.sh --check    fail if CATALOG.md's board block is stale
+#   board.sh --mirror   validate + verify board: pins against board.lolaplex.org
+#                       (scripts/board_mirror.py — network, fails loud offline)
 #
 # Fails loud when:
 #   - an entry claims landed with no evidence/ artifacts (self-report is not evidence)
@@ -32,6 +34,10 @@ for d in challenges/*/; do
   for f in name area needs accept surface status evidence provenance; do
     grep -q "^$f:" "$e" || { echo "board: $n entry.md missing field: $f"; FAIL=1; }
   done
+  bp=$(fm "$e" board)
+  if [ -n "$bp" ] && ! printf '%s' "$bp" | grep -qE '^[a-z0-9-]+#[0-9]+$'; then
+    echo "board: $n bad board pin '$bp' (want <project>#<number>, e.g. klanker#245)"; FAIL=1
+  fi
   s=$(status_of "$n"); STATUS[$n]="$s"
   AREA[$n]=$(fm "$e" area); SURFACE[$n]=$(fm "$e" surface)
   EVIDENCE[$n]=$(fm "$e" evidence); NEEDS[$n]=$(needs_of "$n" | tr '\n' ' ')
@@ -103,6 +109,14 @@ if [ "$MODE" = "--write" ] || [ "$MODE" = "--check" ]; then
       echo "board: CATALOG.md STALE — run scripts/board.sh --write" >&2; FAIL=1
     fi
   fi
+fi
+
+if [ "$MODE" = "--mirror" ]; then
+  if [ "$FAIL" != 0 ]; then
+    echo "board: entry validation failed — fix before mirror check" >&2; exit 1
+  fi
+  python scripts/board_mirror.py || exit $?
+  exit 0
 fi
 
 if [ "$MODE" != "--write" ] && [ "$MODE" != "--check" ]; then

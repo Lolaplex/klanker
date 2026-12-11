@@ -85,6 +85,10 @@ klanker migrate --to-store          # fold personas/config/memory into <ws>/stor
   `claimed` requires all `needs:` landed or waived.
 - Append happens automatically: `bash scripts/board.sh --write`
   regenerates the CATALOG table block; `--check` verifies freshness.
+- Entries that mirror a board card pin it in frontmatter (`board:
+  klanker#245`). One status truth — the board; `bash scripts/board.sh
+  --mirror` fails loud on drift either direction (network required,
+  DID login via `python -m agents_keys`).
 
 ## Before pushing
 

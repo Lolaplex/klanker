@@ -6,6 +6,7 @@ accept: invite/join roundtrip on two hosts where a forged grant (wrong signature
 surface: any
 status: open
 evidence: M
+board: klanker#246
 provenance: klanker@5615c52 wire scan 2026-12-10 (epic board klanker#244, card #246)
 ---
 

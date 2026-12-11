@@ -6,6 +6,7 @@ accept: <command>            # the falsifying oracle — must be able to say no
 surface: <cli|daemon|web|relay|any>
 status: open                 # open | claimed | landed | waived
 evidence: D                  # V | M | C | D — grade of current claims
+board:                       # optional: <project>#<n> mirror card — one status truth, drift is checked
 provenance: none-yet         # repo@SHA / source for derived work
 ---
 

@@ -6,6 +6,7 @@ accept: a fake op injected hub-side never reaches the spoke store (measured by s
 surface: any
 status: open
 evidence: M
+board: klanker#248
 provenance: klanker@5615c52 wire scan 2026-12-10 (epic board klanker#244, card #248)
 ---
 

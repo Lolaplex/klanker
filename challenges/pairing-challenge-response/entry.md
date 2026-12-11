@@ -6,6 +6,7 @@ accept: two-host pairing roundtrip where every authenticated hub request carries
 surface: any
 status: open
 evidence: M
+board: klanker#245
 provenance: klanker@5615c52 wire scan 2026-12-10 (epic board klanker#244, card #245)
 ---
 
