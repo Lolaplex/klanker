@@ -711,13 +711,16 @@ export function ProviderModelPicker({
         : providerDisplayName(provider ?? providerName);
     return (
       <div className="py-1" data-testid="model-options-drill">
-        <button
-          type="button"
-          onClick={() => setEffortDrill(null)}
-          className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
-        >
-          ← {providerDisplayName(provider ?? providerName)} options
-        </button>
+        {sheetMode ? (
+          // The sheet drill replaces the list — this is the only path back.
+          <button
+            type="button"
+            onClick={() => setEffortDrill(null)}
+            className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
+          >
+            ← {providerDisplayName(provider ?? providerName)} options
+          </button>
+        ) : null}
         <div className="flex items-center gap-2 px-4 pb-1">
           {acpProvider ? <Bot className="h-4 w-4 shrink-0 text-ink-muted" /> : <Cpu className="h-4 w-4 shrink-0 text-ink-muted" />}
           <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{title}</span>
