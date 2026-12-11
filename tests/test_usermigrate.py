@@ -92,7 +92,10 @@ def test_split_path_matching_uses_platform_case_semantics():
     assert _matches_split_path("projects.MD") is insensitive
     assert _matches_split_path("Notes/x.md") is insensitive
     assert _matches_split_path("CONCEPTS/foo.md") is insensitive
-    assert _matches_split_path("notes\\x.md") is insensitive
+    # Backslash normalization is platform-independent by design: os.walk
+    # relpaths arrive backslash-separated on Windows, so "\\" is always
+    # treated as a separator before case folding — matches even on POSIX.
+    assert _matches_split_path("notes\\x.md") is True
     # Non-split near-misses stay excluded on every platform.
     assert not _matches_split_path("user.md.bak")
     assert not _matches_split_path("notes")
