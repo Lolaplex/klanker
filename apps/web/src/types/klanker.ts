@@ -58,10 +58,30 @@ export interface ProviderRow {
   error?: string;
 }
 
-/** Flat {provider, model} tuple — the pick unit for chat overrides and favorites. */
+/** Execution options stored beside one provider/model selection. Values are
+ *  normalized server-side; absent keys mean provider defaults, not a hidden
+ *  local cache. */
+export interface ExecutionOptions {
+  reasoning?: string;
+  acp_mode?: string;
+  thought_level?: string;
+  speed?: string;
+}
+
+/** Flat {provider, model} tuple plus its execution-option state — the pick
+ *  unit for chat overrides and favorites. */
 export interface ModelPick {
   provider: string;
   model: string;
+  options?: ExecutionOptions;
+}
+
+/** `/v1/model` resolution result. `scope` provenance is additive server data;
+ *  older relays omit user/options and legacy scope values. */
+export interface ResolvedModelPick extends ModelPick {
+  scope: "session_user" | "session" | "user" | "workspace" | "env" | string;
+  user?: string;
+  ts?: number;
 }
 
 export interface DesktopSettings {

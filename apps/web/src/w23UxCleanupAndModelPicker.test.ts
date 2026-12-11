@@ -11,7 +11,6 @@ import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
 import { UpdaterSection } from "./components/UpdaterSection.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { clearSWRCache } from "./services/swrCache.ts";
-import { writeReasoningLevel } from "./services/turnMode.ts";
 import { useLongPress } from "./hooks/useLongPress.ts";
 import { defaultFamilyModel, groupEffortFamilies, splitEffortSuffix } from "./modelEffort.ts";
 import type { KlankerInstance, WorkspaceRow } from "./types/klanker.ts";
@@ -292,8 +291,8 @@ describe("unified model picker effort families", () => {
       assert.deepEqual(chosen[chosen.length - 1], { provider: "acp.devin", model: "swe-2-1-high" }, "menu pick must commit the exact wire model id");
       assert.equal(
         JSON.parse(localStorage.getItem("klanker.modelEffort") || "{}")["acp.devin:swe-2-1"],
-        "high",
-        "per-model effort memory not written"
+        undefined,
+        "klanker#256: exact effort-variant picks must not write retired local memory"
       );
     } finally {
       r.unmount();
@@ -365,7 +364,7 @@ describe("unified model picker effort families", () => {
     }
   });
 
-  it("per-model memory persists across remounts: plain click activates the remembered effort", async () => {
+  it("legacy per-model memory seeds plain family activation across remounts", async () => {
     localStorage.setItem("klanker.modelEffort", JSON.stringify({ "acp.devin:swe-2-1": "high" }));
     const chosen: unknown[] = [];
     const r = await renderPicker({ pick: { provider: "", model: "" }, onPick: (p: unknown) => chosen.push(p) });
@@ -499,7 +498,7 @@ describe("unified model picker effort families", () => {
 
 describe("model picker reasoning context menu", () => {
   it("has no reasoning footer section for standard or ACP picks", async () => {
-    writeReasoningLevel("auto");
+    localStorage.setItem("klanker.reasoning", "auto");
     const r = await renderPicker({ pick: { provider: "anthropic", model: "claude-sonnet-4-5" } });
     try {
       await openPicker();
@@ -517,7 +516,7 @@ describe("model picker reasoning context menu", () => {
   });
 
   it("right-clicking a standard model row opens Off/Low/Medium/High and picking one commits model + reasoning", async () => {
-    writeReasoningLevel("auto");
+    localStorage.setItem("klanker.reasoning", "auto");
     const chosen: unknown[] = [];
     const r = await renderPicker({
       pick: { provider: "anthropic", model: "claude-sonnet-4-5" },
@@ -535,12 +534,16 @@ describe("model picker reasoning context menu", () => {
       const high = menu.querySelector('[data-menu-item="reasoning-high"]') as HTMLButtonElement;
       assert.ok(high, "high reasoning item missing");
       await click(high);
-      assert.deepEqual(chosen[chosen.length - 1], { provider: "anthropic", model: "claude-sonnet-4-5" }, "menu pick must commit the model");
-      assert.equal(localStorage.getItem("klanker.reasoning"), "high", "reasoning level not written to the global wire key");
+      assert.deepEqual(
+        chosen[chosen.length - 1],
+        { provider: "anthropic", model: "claude-sonnet-4-5", options: { reasoning: "high" } },
+        "menu pick must commit the model with reasoning in its server-pick options"
+      );
+      assert.equal(localStorage.getItem("klanker.reasoning"), "auto", "reasoning must not write the retired global key");
       assert.equal(
         JSON.parse(localStorage.getItem("klanker.modelEffort") || "{}")["anthropic:claude-sonnet-4-5"],
-        "high",
-        "per-model reasoning memory not written"
+        undefined,
+        "reasoning must not write retired per-model memory"
       );
       await flush(20);
       const tag = trigger.querySelector('[data-testid="trigger-effort-tag"]');
@@ -550,8 +553,8 @@ describe("model picker reasoning context menu", () => {
     }
   });
 
-  it("per-model memory wins over the global reasoning key on plain activation; unsaved models keep the global level", async () => {
-    writeReasoningLevel("high");
+  it("legacy per-model memory seeds plain activation while unsaved models inherit the current reasoning level", async () => {
+    localStorage.setItem("klanker.reasoning", "high");
     localStorage.setItem("klanker.modelEffort", JSON.stringify({ "anthropic:claude-haiku-4-5": "low" }));
     const chosen: unknown[] = [];
     const r = await renderPicker({ pick: { provider: "", model: "" }, onPick: (p: unknown) => chosen.push(p) });
@@ -566,12 +569,17 @@ describe("model picker reasoning context menu", () => {
       const sonnet = panelRow("anthropic:claude-sonnet-4-5") as HTMLButtonElement;
       assert.equal(sonnet.querySelector('[data-testid="effort-tag"]'), null, "unsaved model must not show a reasoning badge");
       await click(haiku);
-      assert.equal(localStorage.getItem("klanker.reasoning"), "low", "remembered per-model level must win over the global key");
+      assert.deepEqual(
+        chosen[chosen.length - 1],
+        { provider: "anthropic", model: "claude-haiku-4-5", options: { reasoning: "low" } },
+        "remembered per-model level must seed the server-pick options"
+      );
+      assert.equal(localStorage.getItem("klanker.reasoning"), "high", "legacy global key must stay read-only");
     } finally {
       r.unmount();
     }
     const chosen2: unknown[] = [];
-    writeReasoningLevel("high");
+    localStorage.setItem("klanker.reasoning", "high");
     localStorage.setItem("klanker.modelEffort", JSON.stringify({ "anthropic:claude-haiku-4-5": "low" }));
     const r2 = await renderPicker({ pick: { provider: "", model: "" }, onPick: (p: unknown) => chosen2.push(p) });
     try {
@@ -579,6 +587,11 @@ describe("model picker reasoning context menu", () => {
       await expandProviderGroup("anthropic");
       const sonnet = panelRow("anthropic:claude-sonnet-4-5") as HTMLButtonElement;
       await click(sonnet);
+      assert.deepEqual(
+        chosen2[chosen2.length - 1],
+        { provider: "anthropic", model: "claude-sonnet-4-5", options: { reasoning: "high" } },
+        "model without memory must inherit the current reasoning level into the pick"
+      );
       assert.equal(localStorage.getItem("klanker.reasoning"), "high", "model without memory must leave the global reasoning level untouched");
     } finally {
       r2.unmount();
@@ -586,7 +599,7 @@ describe("model picker reasoning context menu", () => {
   });
 
   it("omits the trigger effort tag when reasoning is auto", async () => {
-    writeReasoningLevel("auto");
+    localStorage.setItem("klanker.reasoning", "auto");
     const r = await renderPicker({ pick: { provider: "anthropic", model: "claude-sonnet-4-5" } });
     try {
       const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
@@ -790,7 +803,7 @@ describe("collapsible provider sections", () => {
   });
 
   it("keeps right-click effort menus working on rows inside collapsed-then-expanded groups", async () => {
-    writeReasoningLevel("auto");
+    localStorage.setItem("klanker.reasoning", "auto");
     const r = await renderPicker({ pick: { provider: "", model: "" } });
     try {
       await openPicker();
@@ -862,6 +875,44 @@ function composerProps(overrides: Record<string, unknown> = {}) {
 }
 
 describe("composer cleanup", () => {
+  it("ACP option controls emit server-pick patches and never write localStorage prefs", async () => {
+    const patches: unknown[] = [];
+    const providers = [{
+      name: "acp.devin",
+      kind: "acp-agent",
+      source: "file",
+      command: "devin acp",
+      models: ["adaptive"],
+      modes: ["smart", "careful"],
+      thought_levels: ["shallow", "deep"],
+      speeds: ["fast", "slow"],
+    }] as never;
+    const r = await renderInDom(React.createElement(PowerComposer, composerProps({
+      providers,
+      pick: { provider: "acp.devin", model: "adaptive", options: {} },
+      executionOptions: {},
+      onExecutionOptionsChange: (patch: unknown) => patches.push(patch),
+    })));
+    try {
+      const mode = document.querySelector('button[aria-label="ACP mode"]') as HTMLButtonElement;
+      assert.ok(mode, "ACP mode select missing");
+      await click(mode);
+      await flush(30);
+      const careful = [...document.querySelectorAll('[role="option"]')].find((el) => el.textContent?.includes("careful")) as HTMLElement | undefined;
+      assert.ok(careful, "careful mode option missing");
+      await act(async () => {
+        careful.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "mouse" }));
+        careful.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "mouse" }));
+        careful.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        await new Promise((res) => setTimeout(res, 30));
+      });
+      assert.deepEqual(patches[patches.length - 1], { acp_mode: "careful" });
+      assert.equal(localStorage.getItem("klanker.acpPrefs"), null, "ACP mode must not write the retired localStorage pref cache");
+    } finally {
+      r.unmount();
+    }
+  });
+
   it("renders no AUTO/FAST/AGENT selector and no standalone Think: selector", async () => {
     const r = await renderInDom(React.createElement(PowerComposer, composerProps()));
     try {

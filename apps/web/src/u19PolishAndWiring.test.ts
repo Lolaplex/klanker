@@ -296,19 +296,27 @@ describe("U19 event wiring and ACP mode persistence", () => {
       else if (name === "klanker:insert-mention") assert.ok(composerSrc.includes('"klanker:insert-mention"'), "composer mention listener missing");
       else assert.ok(app.includes(`"${name}"`), `${name} dispatched without an App listener`);
     }
-    for (const required of ["klanker:open-detail", "klanker:fork-session", "klanker:clear-chat", "klanker:providers-refreshed", "klanker:acp-mode"]) {
+    for (const required of ["klanker:open-detail", "klanker:fork-session", "klanker:clear-chat", "klanker:providers-refreshed"]) {
       assert.ok(app.includes(`"${required}"`), `${required} not wired in App`);
     }
   });
 
-  it("persists the selected ACP mode per chat/host and passes it forward on turns", () => {
+  it("persists ACP execution options with the server model pick and passes them forward on turns", () => {
     const app = src("src/App.tsx");
     const composer = src("src/components/PowerComposer.tsx");
     const api = src("src/services/api.ts");
-    assert.ok(app.includes("klanker.acp-mode."), "ACP mode storage key missing");
-    assert.ok(app.includes("setAcpModes"), "ACP mode state missing");
+    assert.ok(!app.includes("klanker.acp-mode."), "klanker#256: per-chat ACP mode must not use a localStorage key");
+    assert.ok(app.includes("persistChatModelPick"), "save-on-pick server persistence missing");
+    assert.ok(app.includes("remoteDeviceId: modelPickRemoteDeviceId"), "model pick reads do not route to the remote execution host");
+    assert.ok(app.includes("await persistChatModelPick(pickKey, pick, session)"), "first turn does not pin the draft pick to its minted session");
+    assert.ok(app.includes("user_id: modelPickUserRef.current || undefined"), "turns do not carry the canonical user id used for per-user server picks");
+    assert.ok(app.includes("canonical user identity unavailable"), "remote pick writes must not fall back to the remote host owner");
+    assert.ok(app.includes("execution host does not persist user-scoped picks"), "older relays must fail loudly when canonical user state cannot persist");
+    assert.ok(app.includes("onExecutionOptionsChange"), "ACP option changes are not wired to server pick state");
     assert.ok(app.includes("mode: acpMode"), "ACP mode is not passed in the turn payload");
     assert.ok(composer.includes("value={acpPref.mode || acpMode || modes[0]"), "ACP mode select is not controlled");
+    assert.ok(composer.includes("onExecutionOptionsChange?.(patch)"), "composer does not emit execution-option patches");
     assert.ok(api.includes("mode?: string"), "streamChat wire type lacks mode");
+    assert.ok(api.includes("options?: ExecutionOptions"), "model-pick API type lacks execution options");
   });
 });

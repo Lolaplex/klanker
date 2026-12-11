@@ -1,3 +1,6 @@
+import type { ExecutionOptions } from "../types/klanker";
+import { readModelEffort } from "../modelEffort";
+
 export type ReasoningLevel = "auto" | "off" | "low" | "medium" | "high";
 export type AcpPref = { mode?: string; thought_level?: string; speed?: string };
 
@@ -30,12 +33,6 @@ export function readReasoningLevel(): ReasoningLevel {
   }
 }
 
-export function writeReasoningLevel(level: ReasoningLevel): void {
-  try {
-    window.localStorage.setItem(REASONING_STORAGE_KEY, level);
-  } catch {}
-}
-
 export function readAcpPrefs(): Record<string, AcpPref> {
   try {
     const raw = JSON.parse(window.localStorage.getItem(ACP_PREFS_STORAGE_KEY) || "{}");
@@ -49,13 +46,83 @@ export function readAcpPref(provider: string): AcpPref {
   return readAcpPrefs()[provider] || {};
 }
 
-export function writeAcpPref(provider: string, patch: AcpPref): AcpPref {
-  const prefs = readAcpPrefs();
-  const next = { ...(prefs[provider] || {}), ...patch };
-  for (const k of Object.keys(next) as (keyof AcpPref)[]) if (!next[k]) delete next[k];
-  prefs[provider] = next;
-  try {
-    window.localStorage.setItem(ACP_PREFS_STORAGE_KEY, JSON.stringify(prefs));
-  } catch {}
-  return next;
+const EXECUTION_OPTION_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const REASONING_LEVELS = new Set(["off", "low", "medium", "high"]);
+
+/** Drop empty/invalid execution-option keys before state or wire writes. */
+export function cleanExecutionOptions(raw: unknown): ExecutionOptions {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const row = raw as Record<string, unknown>;
+  const out: ExecutionOptions = {};
+  const reasoning = typeof row.reasoning === "string" ? row.reasoning.trim() : "";
+  if (REASONING_LEVELS.has(reasoning)) out.reasoning = reasoning;
+  for (const key of ["acp_mode", "thought_level", "speed"] as const) {
+    const value = typeof row[key] === "string" ? row[key].trim() : "";
+    if (value && EXECUTION_OPTION_RE.test(value)) out[key] = value;
+  }
+  return out;
+}
+
+/** Merge one partial option patch; empty/auto values delete that override. */
+export function mergeExecutionOptions(base: ExecutionOptions | undefined, patch: Partial<ExecutionOptions>): ExecutionOptions {
+  const merged: Record<string, string> = { ...(base || {}) };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined || value === null || value === "" || value === "auto") delete merged[key];
+    else merged[key] = String(value);
+  }
+  return cleanExecutionOptions(merged);
+}
+
+export function executionOptionsFromAcpPref(pref: AcpPref): ExecutionOptions {
+  return cleanExecutionOptions({
+    acp_mode: pref.mode,
+    thought_level: pref.thought_level,
+    speed: pref.speed,
+  });
+}
+
+export function acpPrefFromExecutionOptions(options: ExecutionOptions | undefined): AcpPref {
+  const clean = cleanExecutionOptions(options);
+  return {
+    mode: clean.acp_mode,
+    thought_level: clean.thought_level,
+    speed: clean.speed,
+  };
+}
+
+function validLegacyOption(value: unknown): string {
+  return typeof value === "string" && EXECUTION_OPTION_RE.test(value.trim()) ? value.trim() : "";
+}
+
+/** One-shot compatibility seed from retired localStorage caches.
+ *
+ * This function is read-only by design. It seeds older relays that omit the
+ * `options` field, plus legacy userless session/workspace/env fallbacks whose
+ * empty objects predate structured options. A new server's exact session/user
+ * row — even `{}` — is authoritative and must not resurrect stale local state.
+ */
+export function legacyExecutionOptionsForPick(provider: string, model: string, pickKey = ""): ExecutionOptions {
+  const out: ExecutionOptions = {};
+  if (!provider) return out;
+  if (provider.startsWith("acp.")) {
+    const pref = readAcpPref(provider);
+    Object.assign(out, executionOptionsFromAcpPref(pref));
+    if (pickKey) {
+      try {
+        const raw = JSON.parse(window.localStorage.getItem(`klanker.acp-mode.${pickKey}`) || "null");
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+          const row = raw as Record<string, unknown>;
+          if (String(row.provider || "") === provider) {
+            const mode = validLegacyOption(row.mode);
+            if (mode) out.acp_mode = mode;
+          }
+        }
+      } catch {}
+    }
+    return cleanExecutionOptions(out);
+  }
+  const remembered = readModelEffort(`${provider}:${model}`);
+  const level = remembered || readReasoningLevel();
+  if (REASONING_LEVELS.has(level)) out.reasoning = level;
+  return cleanExecutionOptions(out);
 }

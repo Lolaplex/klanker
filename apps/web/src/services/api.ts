@@ -18,6 +18,8 @@ import type {
   KlankerInstance,
   MemberProfileCard,
   ModelPick,
+  ResolvedModelPick,
+  ExecutionOptions,
   NotificationChannel,
   NotificationChannelStatusEntry,
   NotificationHostMeta,
@@ -54,6 +56,7 @@ import { incompatibleRelayDetail } from "../relayCompat.ts";
 import { remoteMountId } from "../hostPicker.ts";
 import { mergeHiddenProviders, readHiddenProviders, setLocalProviderEnvActive, writeHiddenProviders } from "./providerCatalog.ts";
 import { normalizeNotificationItem, normalizeNotificationPrefs } from "../notifications.ts";
+import { cleanExecutionOptions } from "./turnMode.ts";
 
 const DEFAULT_SETTINGS: DesktopSettings = { workspace: "", autostart: false, hub_mode: false };
 
@@ -1047,25 +1050,38 @@ export const api = {
     return mapWorkspaceRow(w, id);
   },
 
-  /** Effective pick for a chat: session override when `session` is given,
-   *  else the workspace last-used pick. `scope` names the source — older
-   *  relays omit it and behave as "workspace". Stored on the relay. */
-  async getModelPick(inst: KlankerInstance, workspace: string, session = ""): Promise<{ provider: string; model: string; scope: "session" | "workspace" }> {
+  /** Effective server pick for a chat. `scope` is provenance
+   *  (`session_user`/`session`/`user`/`workspace`/`env`); older relays omit
+   *  options/user and are treated as legacy workspace picks. When
+   *  `remoteDeviceId` is set the call deliberately rides the local relay's
+   *  `/v1/remote/dev-…` mount so state lands on the execution host. */
+  async getModelPick(
+    inst: KlankerInstance,
+    workspace: string,
+    session = "",
+    opts: { user?: string; remoteDeviceId?: string } = {},
+  ): Promise<ResolvedModelPick> {
     const params = new URLSearchParams();
     if (workspace) params.set("workspace", workspace);
     if (session) params.set("session", session);
+    if (opts.user) params.set("user", opts.user);
     const q = params.toString() ? `?${params}` : "";
+    const path = `/v1/model${q}`;
     try {
-      const r = await req<{ provider?: string; model?: string; scope?: string }>(inst, `/v1/model${q}`, {
-        headers: headers(inst),
-      });
+      const r = opts.remoteDeviceId
+        ? await localRelayJson<Record<string, unknown>>(`/v1/remote/${remoteMountId(opts.remoteDeviceId)}${path}`)
+        : await req<Record<string, unknown>>(inst, path, { headers: headers(inst) });
+      const hasOptions = r.options && typeof r.options === "object" && !Array.isArray(r.options);
       return {
-        provider: r.provider || "",
-        model: r.model || "",
-        scope: r.scope === "session" ? "session" : "workspace",
+        provider: String(r.provider || ""),
+        model: String(r.model || ""),
+        options: hasOptions ? cleanExecutionOptions(r.options) : undefined,
+        scope: String(r.scope || "workspace"),
+        user: String(r.user || ""),
+        ts: typeof r.ts === "number" ? r.ts : 0,
       };
     } catch {
-      return { provider: "", model: "", scope: "workspace" };
+      return { provider: "", model: "", scope: "workspace", options: undefined };
     }
   },
 
@@ -1074,16 +1090,34 @@ export const api = {
     workspace: string,
     provider: string,
     model: string,
-    session = ""
-  ): Promise<{ provider: string; model: string }> {
-    const r = await jsonReq<{ provider?: string; model?: string }>(inst, `/v1/model`, {
+    session = "",
+    opts: { user?: string; remoteDeviceId?: string; options?: ExecutionOptions } = {},
+  ): Promise<ResolvedModelPick> {
+    const body: Record<string, unknown> = {
       workspace: workspace || undefined,
       provider: provider || undefined,
       model: model || undefined,
       session: session || undefined,
       clear: provider ? undefined : true,
-    });
-    return { provider: r.provider || "", model: r.model || "" };
+    };
+    if (opts.user) body.user = opts.user;
+    if (opts.options !== undefined) body.options = cleanExecutionOptions(opts.options);
+    const r = opts.remoteDeviceId
+      ? await localRelayJson<Record<string, unknown>>(
+          `/v1/remote/${remoteMountId(opts.remoteDeviceId)}/v1/model`,
+          "POST",
+          body,
+        )
+      : await jsonReq<Record<string, unknown>>(inst, `/v1/model`, body);
+    const hasOptions = r.options && typeof r.options === "object" && !Array.isArray(r.options);
+    return {
+      provider: String(r.provider || provider || ""),
+      model: String(r.model || model || ""),
+      options: hasOptions ? cleanExecutionOptions(r.options) : undefined,
+      scope: String(r.scope || (session ? "session" : "workspace")),
+      user: typeof r.user === "string" ? r.user : undefined,
+      ts: typeof r.ts === "number" ? r.ts : 0,
+    };
   },
 
   async createWorkspace(inst: KlankerInstance, label: string): Promise<string> {

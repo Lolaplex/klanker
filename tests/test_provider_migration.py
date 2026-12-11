@@ -71,6 +71,60 @@ def test_migrates_every_legacy_provider_file_location(tmp_path):
     ]
 
 
+def test_migration_rewrites_versioned_session_user_pick_schema(tmp_path):
+    host = _host(tmp_path)
+    sessions = host.clients / "sessions.json"
+    _write_json(sessions, {
+        "version": 2,
+        "sessions": {
+            "ses_one": {
+                "pick": {"provider": "openrouter.local", "model": "legacy", "ts": 1},
+                "users": {
+                    "u_a": {
+                        "provider": "openrouter.local",
+                        "model": "m",
+                        "ts": 2,
+                        "options": {"reasoning": "high"},
+                    },
+                },
+            },
+        },
+        "users": {
+            "u_a": {
+                "provider": "openrouter.local",
+                "model": "m",
+                "ts": 2,
+                "session": "ses_one",
+                "options": {"reasoning": "high"},
+            },
+        },
+    })
+
+    summary = migrate_legacy_provider_refs(host)
+
+    assert summary["sessions"] == 1
+    data = _read_json(sessions)
+    row = data["sessions"]["ses_one"]["users"]["u_a"]
+    assert data["sessions"]["ses_one"]["pick"]["provider"] == "openrouter"
+    assert row["provider"] == "openrouter"
+    assert row["options"] == {"reasoning": "high"}
+    assert data["users"]["u_a"]["provider"] == "openrouter"
+    assert data["users"]["u_a"]["session"] == "ses_one"
+
+
+def test_legacy_session_id_named_sessions_is_not_mistaken_for_v2(tmp_path):
+    host = _host(tmp_path)
+    sessions = host.clients / "sessions.json"
+    _write_json(sessions, {
+        "sessions": {"provider": "openrouter.local", "model": "legacy"},
+    })
+
+    summary = migrate_legacy_provider_refs(host)
+
+    assert summary["sessions"] == 1
+    assert _read_json(sessions)["sessions"]["provider"] == "openrouter"
+
+
 def test_migration_is_idempotent_and_does_not_touch_clean_files(tmp_path):
     host = _host(tmp_path)
     paths = _seed_all_locations(host)

@@ -125,7 +125,8 @@ describe("W13C composer thinking and ACP controls", () => {
     assert.ok(!/testId="reasoning-selector"/.test(s), "W23: standalone Think: selector removed from composer");
     const pmp = src("src/components/ProviderModelPicker.tsx");
     assert.ok(!/reasoning-effort-section/.test(pmp), "W25: reasoning footer section removed — effort lives on the row context menu");
-    assert.match(pmp, /writeReasoningLevel/, "reasoning level still written from the model picker");
+    assert.ok(!/writeReasoningLevel|writeModelEffort/.test(pmp), "klanker#256: picker must not write retired local execution-option caches");
+    assert.match(pmp, /cleanExecutionOptions/, "reasoning rides the model pick options object");
     assert.match(pmp, /useLongPress/, "W25: row long-press opens the effort dropdown");
     assert.match(pmp, /openMenu/, "W25: row right-click opens the effort dropdown");
     assert.match(s, /ariaLabel="ACP thinking"/);
@@ -140,8 +141,9 @@ describe("W13C composer thinking and ACP controls", () => {
     const api = src("src/services/api.ts");
     assert.match(tm, /klanker\.reasoning/);
     assert.match(tm, /klanker\.acpPrefs/);
-    assert.match(tm, /writeAcpPref/);
-    assert.match(app, /reasoning: !providerIsAcp && reasoning !== "auto"/);
+    assert.ok(!/writeAcpPref|writeReasoningLevel/.test(tm), "klanker#256: retired execution-option caches are read-only migration seeds");
+    assert.match(tm, /legacyExecutionOptionsForPick/);
+    assert.match(app, /reasoning: !providerIsAcp \? reasoning : undefined/);
     assert.match(app, /thought_level: providerIsAcp/);
     assert.match(app, /speed: providerIsAcp/);
     assert.match(api, /thought_level\?: string/);

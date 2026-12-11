@@ -1194,18 +1194,36 @@ def _migrate_persona_refs(path: Path, renames: dict[str, str]) -> bool:
 
 
 def _migrate_session_refs(path: Path, renames: dict[str, str]) -> bool:
+    def rename_row(row) -> bool:
+        if not isinstance(row, dict):
+            return False
+        provider = row.get("provider")
+        renamed = _rename_provider_value(provider, renames)
+        if renamed == provider:
+            return False
+        row["provider"] = renamed
+        return True
+
     def mutate(doc) -> bool:
         if not isinstance(doc, dict):
             return False
         changed = False
+        if doc.get("version") == 2:
+            sessions = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+            for entry in sessions.values():
+                if not isinstance(entry, dict):
+                    continue
+                changed = rename_row(entry.get("pick")) or changed
+                users = entry.get("users") if isinstance(entry.get("users"), dict) else {}
+                for row in users.values():
+                    changed = rename_row(row) or changed
+            users = doc.get("users") if isinstance(doc.get("users"), dict) else {}
+            for row in users.values():
+                changed = rename_row(row) or changed
+            return changed
+        # v1 compatibility: the file was directly keyed by session id.
         for row in doc.values():
-            if not isinstance(row, dict):
-                continue
-            provider = row.get("provider")
-            renamed = _rename_provider_value(provider, renames)
-            if renamed != provider:
-                row["provider"] = renamed
-                changed = True
+            changed = rename_row(row) or changed
         return changed
 
     return _rewrite_json_file(path, mutate)

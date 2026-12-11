@@ -9,11 +9,10 @@ import {
   groupEffortFamilies,
   readModelEffort,
   splitEffortSuffix,
-  writeModelEffort,
   type EffortFamilyEntry,
   type EffortFamilyGroup,
 } from "../modelEffort";
-import { readReasoningLevel, writeReasoningLevel, type ReasoningLevel } from "../services/turnMode";
+import { cleanExecutionOptions, readReasoningLevel, type ReasoningLevel } from "../services/turnMode";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
@@ -23,6 +22,9 @@ type EffortMenuTarget =
   | { kind: "llm"; row: PickRow };
 
 const REASONING_MENU_LEVELS: Exclude<ReasoningLevel, "auto">[] = ["off", "low", "medium", "high"];
+
+const asReasoningLevel = (value: unknown): Exclude<ReasoningLevel, "auto"> | "" =>
+  value === "off" || value === "low" || value === "medium" || value === "high" ? value : "";
 
 const isAcpName = (provider: string) => provider.toLowerCase().startsWith("acp.");
 
@@ -65,7 +67,8 @@ export function ProviderModelPicker({
   const [sheetMode, setSheetMode] = useState(false);
   const sheetModeRef = useRef(false);
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>({});
-  const [reasoning, setReasoning] = useState<ReasoningLevel>(() => readReasoningLevel());
+  const [legacyReasoningSeed] = useState<ReasoningLevel>(() => readReasoningLevel());
+  const [reasoningOverride, setReasoningOverride] = useState<Exclude<ReasoningLevel, "auto"> | "">("");
   const [autoLoadingAcp, setAutoLoadingAcp] = useState(false);
   const autoProbedAcpRef = useRef<Set<string>>(new Set());
   const onRefreshRef = useRef(onRefresh);
@@ -111,6 +114,11 @@ export function ProviderModelPicker({
     if (!autoLoadingAcp) return;
     if (!unprobedAcpKey) setAutoLoadingAcp(false);
   }, [autoLoadingAcp, unprobedAcpKey]);
+
+  useEffect(() => {
+    setReasoningOverride("");
+  }, [pick?.provider, pick?.model, pick?.options?.reasoning]);
+
   const acpProviderNames = new Set(acpProviders.map((provider) => provider.name));
   const allPicked = pickerRows(providers, favorites, filter);
   const favRows = allPicked.favorites;
@@ -147,6 +155,9 @@ export function ProviderModelPicker({
   const pickModelLabel = pick?.model
     ? modelDisplayLabel(pickEffort ? pickEffort.base : pick.model, pickExplicitName)
     : "";
+  const serverReasoning = asReasoningLevel(pick?.options?.reasoning);
+  const reasoning: ReasoningLevel = serverReasoning || reasoningOverride ||
+    (pick?.options !== undefined ? "auto" : legacyReasoningSeed);
   const effortTag = pickEffort
     ? pickExplicitName
       ? ""
@@ -167,23 +178,24 @@ export function ProviderModelPicker({
     ? `${pick.provider}${pick.model ? `:${pick.model}` : ""}`
     : pick?.model || "workspace default";
 
-  const commit = (p: ModelPick) => {
+  const commit = (p: ModelPick, explicitReasoning: Exclude<ReasoningLevel, "auto"> | "" = "") => {
     if (disabled) return;
-    // Per-model effort memory: any exact effort-variant activation is the
-    // user's last chosen effort for that family; a standard provider pick
-    // restores its remembered reasoning level into the global wire key.
-    if (p.model) {
-      const split = splitEffortSuffix(p.model);
-      if (split) writeModelEffort(`${p.provider}:${split.base}`, split.effort);
-    }
+    // Reasoning is part of the server pick now. Retired per-model localStorage
+    // memory is only a migration seed for older relays; the currently selected
+    // server reasoning otherwise carries across plain model changes.
+    let next = p;
     if (p.provider && !isAcpName(p.provider)) {
-      const saved = readModelEffort(`${p.provider}:${p.model}`);
-      if (saved === "off" || saved === "low" || saved === "medium" || saved === "high") {
-        writeReasoningLevel(saved);
-        setReasoning(saved);
+      const saved = asReasoningLevel(readModelEffort(`${p.provider}:${p.model}`));
+      const level = explicitReasoning || saved || asReasoningLevel(reasoning);
+      if (level) {
+        next = {
+          ...p,
+          options: cleanExecutionOptions({ ...(p.options || {}), reasoning: level }),
+        };
+        setReasoningOverride(level);
       }
     }
-    onPick(p);
+    onPick(next);
     setOpen(false);
   };
   const parsedFreeId = searching ? parseFreeId(filter, providers, pick?.provider || "") : null;
@@ -207,16 +219,16 @@ export function ProviderModelPicker({
     return modelDisplayLabel(eff ? eff.base : raw, row.modelName);
   };
 
-  /** The variant a plain click on the family row would activate: the
-   *  remembered effort when still offered, then the current pick inside the
-   *  family, then medium, then the first variant. */
+  /** The variant a plain click on the family row would activate: the exact
+   *  server-selected in-family variant first, then retired local memory as a
+   *  migration seed, then medium, then the first variant. */
   const effectiveFamilyVariant = (family: EffortFamilyGroup<PickRow>) => {
     const inFamily =
       pick?.provider === family.provider ? family.variants.find((v) => v.model === pick?.model) : undefined;
+    if (inFamily) return inFamily;
     const saved = readModelEffort(`${family.provider}:${family.base}`);
     const savedVariant = saved ? family.variants.find((v) => v.effort === saved) : undefined;
     if (savedVariant) return savedVariant;
-    if (inFamily) return inFamily;
     return family.variants.find((v) => v.effort === "medium") || family.variants[0];
   };
 
@@ -231,23 +243,24 @@ export function ProviderModelPicker({
         label: effortLabel(v.effort),
         icon: v.model === effective?.model ? <Check className="h-3 w-3" /> : undefined,
         onSelect: () => {
-          writeModelEffort(`${target.family.provider}:${target.family.base}`, v.effort);
           commit({ provider: target.family.provider, model: v.model });
         },
       }));
     }
     const row = target.row;
     const key = `${row.provider}:${row.model}`;
-    const saved = readModelEffort(key);
+    const saved = asReasoningLevel(readModelEffort(key));
+    const rowSelected = pick?.provider === row.provider && pick?.model === row.model;
+    const selectedServerReasoning = rowSelected ? asReasoningLevel(pick?.options?.reasoning) : "";
+    const effectiveReasoning = rowSelected && pick?.options !== undefined
+      ? selectedServerReasoning
+      : selectedServerReasoning || saved;
     return REASONING_MENU_LEVELS.map((level) => ({
       id: `reasoning-${level}`,
       label: effortLabel(level),
-      icon: saved === level ? <Check className="h-3 w-3" /> : undefined,
+      icon: effectiveReasoning === level ? <Check className="h-3 w-3" /> : undefined,
       onSelect: () => {
-        writeModelEffort(key, level);
-        writeReasoningLevel(level);
-        setReasoning(level);
-        commit({ provider: row.provider, model: row.model });
+        commit({ provider: row.provider, model: row.model }, level);
       },
     }));
   };
@@ -293,11 +306,13 @@ export function ProviderModelPicker({
     // duplicate it. Nameless rows keep the W23 split-badge display.
     const soloEffort = row.modelName ? null : splitEffortSuffix(rawModel);
     const isAcp = isAcpName(row.provider);
-    const savedReasoning = !isAcp ? readModelEffort(`${row.provider}:${row.model}`) : "";
-    const reasoningBadge =
-      savedReasoning === "off" || savedReasoning === "low" || savedReasoning === "medium" || savedReasoning === "high"
-        ? effortLabel(savedReasoning)
-        : "";
+    const savedReasoning = !isAcp ? asReasoningLevel(readModelEffort(`${row.provider}:${row.model}`)) : "";
+    const rowSelected = pick?.provider === row.provider && pick?.model === row.model;
+    const serverReasoningForRow = rowSelected ? asReasoningLevel(pick?.options?.reasoning) : "";
+    const effectiveRowReasoning = rowSelected && pick?.options !== undefined
+      ? serverReasoningForRow
+      : serverReasoningForRow || savedReasoning;
+    const reasoningBadge = effectiveRowReasoning ? effortLabel(effectiveRowReasoning) : "";
     return (
       <div key={`${row.provider} ${row.model}`} className="group flex items-center gap-1 px-1">
         <button

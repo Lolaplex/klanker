@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Mic, Paperclip, Square, X } from "lucide-react";
-import type { KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
+import type { ExecutionOptions, KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
 import { api } from "../services/api";
 import {
+  acpPrefFromExecutionOptions,
   readAcpPref,
-  writeAcpPref,
 } from "../services/turnMode";
 import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi";
 import type { OutAttachment } from "./ChatConsole";
@@ -51,6 +51,8 @@ export function PowerComposer(props: {
   onStop?: () => void;
   steerNote?: string;
   acpMode?: string;
+  executionOptions?: ExecutionOptions;
+  onExecutionOptionsChange?: (patch: Partial<ExecutionOptions>) => void;
   files: OutAttachment[];
   setFiles: React.Dispatch<React.SetStateAction<OutAttachment[]>>;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -77,6 +79,7 @@ export function PowerComposer(props: {
     instance, input, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
     files, setFiles, textareaRef, fileRef, isLoading, sendHold, displaySpeaker,
     session, workspace, persona, providers = [], pickProvider, onSteer, onStop, steerNote, acpMode = "",
+    executionOptions, onExecutionOptionsChange,
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
   } = props;
@@ -100,15 +103,24 @@ export function PowerComposer(props: {
   const modes = useMemo(() => providerRow?.modes || [], [providerRow]);
   const thoughtLevels = useMemo(() => providerRow?.thought_levels || [], [providerRow]);
   const speeds = useMemo(() => providerRow?.speeds || [], [providerRow]);
-  const [acpPrefTick, setAcpPrefTick] = useState(0);
-  void acpPrefTick;
-  const acpPref = isAcp ? readAcpPref(activeProvider) : {};
+  const [localAcpPref, setLocalAcpPref] = useState<{ mode?: string; thought_level?: string; speed?: string }>({});
+  // An explicit `executionOptions` prop — even `{}` — is server state and wins.
+  // Only the uncontrolled/legacy component path reads retired localStorage prefs.
+  const baseAcpPref = isAcp
+    ? executionOptions === undefined
+      ? readAcpPref(activeProvider)
+      : acpPrefFromExecutionOptions(executionOptions)
+    : {};
+  const acpPref = { ...baseAcpPref, ...localAcpPref };
+  useEffect(() => {
+    setLocalAcpPref({});
+  }, [activeProvider, executionOptions?.acp_mode, executionOptions?.thought_level, executionOptions?.speed]);
   const setAcpField = (field: "mode" | "thought_level" | "speed", value: string) => {
-    writeAcpPref(activeProvider, { [field]: value });
-    setAcpPrefTick((v) => v + 1);
-    if (field === "mode") {
-      window.dispatchEvent(new CustomEvent("klanker:acp-mode", { detail: { mode: value, provider: activeProvider } }));
-    }
+    setLocalAcpPref((prev) => ({ ...prev, [field]: value }));
+    const patch: Partial<ExecutionOptions> = field === "mode"
+      ? { acp_mode: value }
+      : { [field]: value } as Partial<ExecutionOptions>;
+    onExecutionOptionsChange?.(patch);
   };
 
   useEffect(() => {

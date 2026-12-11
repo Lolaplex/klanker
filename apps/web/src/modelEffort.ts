@@ -109,11 +109,10 @@ export function defaultFamilyModel<T extends EffortRowLike>(
 
 /**
  * Per-model effort memory (W25): one JSON map keyed `provider:base` for ACP
- * effort families and `provider:model` for standard LLM rows, holding the
- * last effort/reasoning level the user picked for exactly that model. When a
- * value is present it wins over the global `klanker.reasoning` key — the
- * picker restores it into the global key on activation because the wire
- * protocol only carries one reasoning level per turn.
+ * effort families and `provider:model` for standard LLM rows. Since
+ * klanker#256 this map is a read-only migration seed for relays that do not
+ * return pick options yet; new effort/reasoning state is written server-side
+ * with the model pick, never back into this local cache.
  */
 export const MODEL_EFFORT_STORAGE_KEY = "klanker.modelEffort";
 
@@ -128,14 +127,5 @@ export function readModelEffortMap(): Record<string, string> {
 
 export function readModelEffort(key: string): string {
   return readModelEffortMap()[key] || "";
-}
-
-export function writeModelEffort(key: string, effort: string): void {
-  const map = readModelEffortMap();
-  if (effort) map[key] = effort;
-  else delete map[key];
-  try {
-    window.localStorage.setItem(MODEL_EFFORT_STORAGE_KEY, JSON.stringify(map));
-  } catch {}
 }
 
