@@ -554,10 +554,9 @@ export function ProviderModelPicker({
         </button>
         {trailingAction}
       </div>
-      {selected && target && !(effortDrill && !sheetMode) ? (
-        // Perplexity-style: the picked model shows its option rows inline —
-        // the same selects the options card carries, no hidden gesture needed.
-        // Suppressed while a floating card is open — one surface at a time.
+      {selected && target && sheetMode ? (
+        // Perplexity-style inline options — touch/sheet only. On desktop the
+        // floating card (hover dwell / right-click) is the options surface.
         <div className="pl-10 pr-3 pb-1" data-testid="model-options-inline">
           {renderOptionControls(target)}
         </div>
@@ -622,7 +621,7 @@ export function ProviderModelPicker({
           </button>
         ) : null}
       </div>
-      {selected && !(effortDrill && !sheetMode) ? (
+      {selected && sheetMode ? (
         <div className="pl-10 pr-3 pb-1" data-testid="model-options-inline">
           {renderOptionControls({ kind: "family", family })}
         </div>
