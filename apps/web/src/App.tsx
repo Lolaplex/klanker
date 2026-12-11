@@ -1162,9 +1162,12 @@ export function App() {
     }
   };
 
-  const openSettings = (tab: SettingsTab = "providers") => {
+  const openSettings = (tab?: SettingsTab | unknown) => {
+    // Wired both as a deep-link opener and a bare click handler — a raw
+    // MouseEvent arriving as `tab` must degrade to the default, never
+    // poison settingsInitialTab into an empty panel.
     setNavOpen(false);
-    setSettingsInitialTab(tab);
+    setSettingsInitialTab(typeof tab === "string" && tab ? (tab as SettingsTab) : "providers");
     setSettingsOpen(true);
   };
 
@@ -2516,7 +2519,7 @@ export function App() {
             setNavOpen(false);
           }}
           onOpenPalette={() => setPaletteOpen(true)}
-          onOpenSettings={openSettings}
+          onOpenSettings={() => openSettings()}
           focusSession={sessionFocus}
           onDeleteWorkspace={handleArchiveWorkspace}
           onNewPersona={(ws) => openPersonaNameStep(ws)}
