@@ -23,18 +23,22 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | generative-spaces | serve | — | web | open | D |
 | goblin-harvest | serve | — | desktop | open | D |
 | intent-ui | serve | — | web | open | D |
+| mixed-host-privacy-heal | serve | — | cli | open | D |
 | oplog-frame-signing | wire | pairing-challenge-response | any | open | M |
 | pairing-challenge-response | wire | — | any | open | M |
 | persona-synced-lifecycle | serve | — | daemon | open | M |
 | room-conversation-context | relay | — | relay | open | M |
 | sandboxed-desktop-stream | serve | — | web | open | D |
+| scrub-tombstone-metadata | cli | — | any | open | D |
+| share-remote-role-lookup | cli | — | cli | open | D |
 | sync-tombstone-propagation | wire | — | any | open | M |
 | unified-session-history | serve | — | web | open | D |
+| user-sync-operator-ux | serve | — | web | open | D |
 | ws-invite-signed-grants | wire | — | any | open | M |
 
 ## Unblocked now (all needs landed/waived)
 
-```agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, pairing-challenge-response, persona-synced-lifecycle, room-conversation-context, sandboxed-desktop-stream, sync-tombstone-propagation, unified-session-history, ws-invite-signed-grants
+```agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, mixed-host-privacy-heal, pairing-challenge-response, persona-synced-lifecycle, room-conversation-context, sandboxed-desktop-stream, scrub-tombstone-metadata, share-remote-role-lookup, sync-tombstone-propagation, unified-session-history, user-sync-operator-ux, ws-invite-signed-grants
 ```
 
 <!-- board:end -->
