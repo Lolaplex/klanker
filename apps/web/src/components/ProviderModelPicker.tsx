@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Check, ChevronDown, RefreshCw, Star } from "lucide-react";
+import { Bot, Check, ChevronDown, Cpu, RefreshCw, Star } from "lucide-react";
 import { Select } from "./ui/Select";
 import type { ModelPick, ProviderRow } from "../types/klanker";
 import { groupRows, isStarred, parseFreeId, pickerEligible, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
@@ -17,7 +17,6 @@ import {
 } from "../modelEffort";
 import { readAcpPref, readReasoningLevel, writeAcpPref, writeReasoningLevel, type ReasoningLevel } from "../services/turnMode";
 import { useLongPress } from "../hooks/useLongPress";
-import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 
 type EffortMenuTarget =
@@ -65,7 +64,6 @@ export function ProviderModelPicker({
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [effortDrill, setEffortDrill] = useState<EffortMenuTarget | null>(null);
-  const [sheetMode, setSheetMode] = useState(false);
   const sheetModeRef = useRef(false);
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>({});
   const [reasoning, setReasoning] = useState<ReasoningLevel>(() => readReasoningLevel());
@@ -75,7 +73,6 @@ export function ProviderModelPicker({
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
   const inputRef = useRef<HTMLInputElement>(null);
-  const { openMenu } = useContextMenu();
 
   useEffect(() => {
     if (open) {
@@ -238,74 +235,167 @@ export function ProviderModelPicker({
     bumpAcpPrefTick((t) => t + 1);
   };
 
-  const menuItemsFor = (target: EffortMenuTarget): ContextMenuItem[] => {
-    if (target.kind === "family") {
-      const effective = effectiveFamilyVariant(target.family);
-      return canonicalVariants(target.family).map((v) => ({
-        id: `effort-${v.effort}`,
-        label: effortLabel(v.effort),
-        icon: v.model === effective?.model ? <Check className="h-3 w-3" /> : undefined,
-        onSelect: () => {
-          writeModelEffort(`${target.family.provider}:${target.family.base}`, v.effort);
-          commit({ provider: target.family.provider, model: v.model });
-        },
-      }));
-    }
-    if (target.kind !== "llm") return [];
-    const row = target.row;
-    const key = `${row.provider}:${row.model}`;
-    const saved = readModelEffort(key);
-    return REASONING_MENU_LEVELS.map((level) => ({
-      id: `reasoning-${level}`,
-      label: effortLabel(level),
-      icon: saved === level ? <Check className="h-3 w-3" /> : undefined,
-      onSelect: () => {
-        writeModelEffort(key, level);
-        writeReasoningLevel(level);
-        setReasoning(level);
-        commit({ provider: row.provider, model: row.model });
-      },
-    }));
-  };
+  interface OptionRow {
+    key: string;
+    label: string;
+    options: { value: string; label: string }[];
+    current: string;
+    onChange: (value: string) => void;
+  }
 
-  const openTargetMenuAt = (target: EffortMenuTarget, x: number, y: number) => {
-    if (disabled) return;
-    // ACP agent options are a drill panel, not a flat menu — mode/thinking/
-    // speed each need an option list a context menu cannot carry.
+  /** The one options surface: every row kind resolves to labeled select rows —
+   *  ACP agents expose their advertised session knobs (thought_level / speed),
+   *  LLM rows carry the per-model reasoning level, effort families their
+   *  variant list. Same card everywhere, different options per provider. */
+  const buildOptionRows = (target: EffortMenuTarget): OptionRow[] => {
+    const out: OptionRow[] = [];
     if (target.kind === "acp") {
-      setEffortDrill(target);
-      return;
+      const provider = target.provider;
+      const pref = readAcpPref(provider.name);
+      const agentRows = pickerRows([provider], [], "").rows;
+      const targetModel = target.row?.model || (pick?.provider === provider.name ? pick?.model : "") || "";
+      const targetSplit = targetModel ? splitEffortSuffix(targetModel) : null;
+      const thoughtOptions = provider.thought_levels ?? [];
+      const speedOptions = provider.speeds ?? [];
+      if (thoughtOptions.length) {
+        out.push({
+          key: "thought_level",
+          label: "Reasoning effort",
+          options: thoughtOptions.map((option) => ({ value: option, label: option })),
+          current:
+            pref.thought_level ||
+            (targetSplit && thoughtOptions.includes(targetSplit.effort) ? targetSplit.effort : "") ||
+            provider.thought_level ||
+            thoughtOptions[0] ||
+            "",
+          onChange: (value) => setAcpField(provider, "thought_level", value),
+        });
+      } else if (targetSplit) {
+        const family = groupEffortFamilies(agentRows).find(
+          (entry): entry is EffortFamilyGroup<PickRow> => entry.type === "family" && entry.base === targetSplit.base,
+        );
+        const variants: { model: string; effort: EffortSuffix }[] = family
+          ? canonicalVariants(family)
+          : agentRows
+              .filter((r) => splitEffortSuffix(r.model)?.base === targetSplit.base)
+              .map((r) => ({ model: r.model, effort: splitEffortSuffix(r.model)!.effort }));
+        if (variants.length) {
+          const pickSplit = pick?.provider === provider.name && pick?.model ? splitEffortSuffix(pick.model) : null;
+          const saved = readModelEffort(`${provider.name}:${targetSplit.base}`);
+          const current =
+            (pickSplit && pickSplit.base === targetSplit.base ? pickSplit.effort : "") ||
+            (variants.some((v) => v.effort === saved) ? (saved as EffortSuffix) : "") ||
+            targetSplit.effort;
+          out.push({
+            key: "effort",
+            label: "Reasoning effort",
+            options: variants.map((v) => ({ value: v.effort, label: effortLabel(v.effort) })),
+            current,
+            onChange: (effort) => {
+              const variant = variants.find((v) => v.effort === effort);
+              if (!variant) return;
+              writeModelEffort(`${provider.name}:${targetSplit.base}`, effort);
+              onPick({ provider: provider.name, model: variant.model });
+            },
+          });
+        }
+      }
+      if (speedOptions.length) {
+        out.push({
+          key: "speed",
+          label: "Fast mode",
+          options: speedOptions.map((option) => ({ value: option, label: option })),
+          current: pref.speed || provider.speed || speedOptions[0] || "",
+          onChange: (value) => setAcpField(provider, "speed", value),
+        });
+      }
+      return out;
     }
-    // Long-press inside an already-open touch sheet drills in place. Opening
-    // a second sheet here would trap the model picker underneath it.
-    if (open && sheetMode) {
-      setEffortDrill(target);
-      return;
+    if (target.kind === "family") {
+      const family = target.family;
+      const variants = canonicalVariants(family);
+      const effective = effectiveFamilyVariant(family);
+      out.push({
+        key: "effort",
+        label: "Reasoning effort",
+        options: variants.map((v) => ({ value: v.effort, label: effortLabel(v.effort) })),
+        current: effective?.effort || "",
+        onChange: (effort) => {
+          const variant = variants.find((v) => v.effort === effort);
+          if (!variant) return;
+          writeModelEffort(`${family.provider}:${family.base}`, effort);
+          onPick({ provider: family.provider, model: variant.model });
+        },
+      });
+      return out;
     }
-    openMenu({ clientX: x, clientY: y, pointerType: "touch", preventDefault: () => {}, stopPropagation: () => {} }, menuItemsFor(target));
+    const row = target.row;
+    const effortKey = `${row.provider}:${row.model}`;
+    const saved = readModelEffort(effortKey);
+    out.push({
+      key: "reasoning",
+      label: "Reasoning effort",
+      options: [{ value: "auto", label: "Auto" }, ...REASONING_MENU_LEVELS.map((level) => ({ value: level, label: effortLabel(level) }))],
+      current: saved || (reasoning !== "auto" ? reasoning : "auto"),
+      onChange: (level) => {
+        writeModelEffort(effortKey, level === "auto" ? "" : level);
+        writeReasoningLevel(level as ReasoningLevel);
+        setReasoning(level as ReasoningLevel);
+        onPick({ provider: row.provider, model: row.model });
+      },
+    });
+    return out;
   };
 
-  const bindLongPress = useLongPress<EffortMenuTarget>((target, point) => {
-    openTargetMenuAt(target, point.x, point.y);
+  const renderOptionControls = (target: EffortMenuTarget) =>
+    buildOptionRows(target).map((group) =>
+      group.options.length ? (
+        <div key={group.key} className="flex min-h-11 items-center gap-3 py-1" data-testid={`model-option-${group.key}`}>
+          <span className="flex-1 text-[12px] text-ink-secondary">{group.label}</span>
+          <Select
+            ariaLabel={group.label}
+            value={group.current}
+            variant="compact"
+            className="w-40 shrink-0"
+            disabled={disabled}
+            options={group.options}
+            onChange={group.onChange}
+          />
+        </div>
+      ) : null,
+    );
+
+  const bindLongPress = useLongPress<EffortMenuTarget>((target) => {
+    if (!disabled) setEffortDrill(target);
   });
 
-  /** Row gestures for targets with an effort menu: right-click (desktop) and
-   *  long-press (touch) open the level dropdown next to the row. */
+  const hoverTimerRef = useRef<number>(0);
+  /** Hover dwell on a precise pointer opens the same options card — no hidden
+   *  gesture needed to discover per-model options on desktop. */
+  const hoverDrill = (target: EffortMenuTarget) => ({
+    onMouseEnter: () => {
+      if (disabled || sheetModeRef.current) return;
+      try {
+        if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+      } catch {
+        return;
+      }
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = window.setTimeout(() => setEffortDrill(target), 350);
+    },
+    onMouseLeave: () => window.clearTimeout(hoverTimerRef.current),
+  });
+
+  /** Row gestures for the options card: right-click (desktop), long-press
+   *  (touch) and hover dwell all open the same drill-in card. */
   const effortMenuProps = (target: EffortMenuTarget | null) =>
     target
       ? {
           onContextMenu: (e: React.MouseEvent) => {
-            if (disabled) {
-              e.preventDefault();
-              return;
-            }
-            if (target.kind === "acp") {
-              e.preventDefault();
-              setEffortDrill(target);
-              return;
-            }
-            openMenu(e, menuItemsFor(target));
+            e.preventDefault();
+            if (!disabled) setEffortDrill(target);
           },
+          ...hoverDrill(target),
           ...bindLongPress(target),
         }
       : {};
@@ -320,19 +410,25 @@ export function ProviderModelPicker({
     // Favorites and flat search rows render outside the agent section — resolve
     // the provider row by name so the options drill gesture works there too.
     const acpRow = isAcp ? acpProvider ?? providers.find((p) => p.name === row.provider) : undefined;
+    const target: EffortMenuTarget | null = isAcp
+      ? acpRow
+        ? { kind: "acp", provider: acpRow, row }
+        : null
+      : { kind: "llm", row };
     const savedReasoning = !isAcp ? readModelEffort(`${row.provider}:${row.model}`) : "";
     const reasoningBadge =
       savedReasoning === "off" || savedReasoning === "low" || savedReasoning === "medium" || savedReasoning === "high"
         ? effortLabel(savedReasoning)
         : "";
     return (
-      <div key={`${row.provider} ${row.model}`} className="group flex items-center gap-1 px-1">
+      <div key={`${row.provider} ${row.model}`} className="px-1">
+      <div className="group flex items-center gap-1">
         <button
           type="button"
           onClick={() => commit({ provider: row.provider, model: row.model })}
           disabled={disabled}
           title={disabled ? "Host offline — model switching is read-only" : rawId}
-          {...effortMenuProps(isAcp ? (acpRow ? { kind: "acp", provider: acpRow, row } : null) : { kind: "llm", row })}
+          {...effortMenuProps(target)}
           className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
               ? "bg-elevated text-ink-primary"
@@ -371,12 +467,20 @@ export function ProviderModelPicker({
         </button>
         {trailingAction}
       </div>
+      {selected && target ? (
+        // Perplexity-style: the picked model shows its option rows inline —
+        // the same selects the options card carries, no hidden gesture needed.
+        <div className="px-3 pb-1" data-testid="model-options-inline">
+          {renderOptionControls(target)}
+        </div>
+      ) : null}
+      </div>
     );
   };
 
   /** One row per effort family (`swe-2-1` covering `-low/-medium/-high`): a
    *  plain click commits the remembered effort's exact wire id, right-click /
-   *  long-press opens the effort dropdown next to the row (W25). */
+   *  long-press / hover dwell opens the options card for the family. */
   const renderFamily = (family: EffortFamilyGroup<PickRow>, showProvider: boolean) => {
     const inFamily = family.variants.find((v) => v.model === pick?.model && family.provider === pick?.provider);
     const selected = !!inFamily;
@@ -385,7 +489,8 @@ export function ProviderModelPicker({
     const starred = starRow ? isStarred(starRow, favorites) : false;
     const rawId = `${family.provider}:${family.base}-<effort>`;
     return (
-      <div key={`${family.provider} ${family.base}`} className="group flex items-center gap-1 px-1" data-testid={`effort-family-${family.base}`}>
+      <div key={`${family.provider} ${family.base}`} className="px-1" data-testid={`effort-family-${family.base}`}>
+      <div className="group flex items-center gap-1">
         <button
           type="button"
           onClick={() => effective && commit({ provider: family.provider, model: effective.model })}
@@ -428,6 +533,12 @@ export function ProviderModelPicker({
             <Star className="h-3.5 w-3.5" fill={starred ? "currentColor" : "none"} />
           </button>
         ) : null}
+      </div>
+      {selected ? (
+        <div className="px-3 pb-1" data-testid="model-options-inline">
+          {renderOptionControls({ kind: "family", family })}
+        </div>
+      ) : null}
       </div>
     );
   };
@@ -516,7 +627,6 @@ export function ProviderModelPicker({
       onOpenChange={setOpen}
       onModeChange={(next) => {
         sheetModeRef.current = next;
-        setSheetMode(next);
       }}
       widthClass="w-[400px] max-w-[92vw]"
       side={placement === "composer" ? "top" : "bottom"}
@@ -676,105 +786,45 @@ export function ProviderModelPicker({
         )}
       </div>
 
-      {effortDrill?.kind === "acp" ? (
+      {effortDrill ? (
         (() => {
-          const provider = effortDrill.provider;
-          const row = effortDrill.row;
-          const pref = readAcpPref(provider.name);
-          const starred = row ? isStarred(row, favorites) : false;
-          // "Reasoning effort" is the agent's session-level thought_level —
-          // the full advertised list (e.g. medium/high/max). The model id's
-          // effort suffix (swe-2-high) seeds the shown value so the select
-          // matches the row/trigger tag. Agents without advertised levels
-          // fall back to switching the model's effort variant instead.
-          const agentRows = pickerRows([provider], [], "").rows;
-          const splitOf = (model: string) => splitEffortSuffix(model || "");
-          const targetModel = row?.model || (pick?.provider === provider.name ? pick?.model : "") || "";
-          const targetSplit = targetModel ? splitOf(targetModel) : null;
-          const thoughtOptions = provider.thought_levels ?? [];
-          const speedOptions = provider.speeds ?? [];
-          const family = targetSplit
-            ? (groupEffortFamilies(agentRows).find(
-                (entry): entry is EffortFamilyGroup<PickRow> => entry.type === "family" && entry.base === targetSplit.base,
-              ) ?? null)
-            : null;
-          const variants: { model: string; effort: EffortSuffix }[] =
-            !thoughtOptions.length && targetSplit
-              ? family
-                ? canonicalVariants(family)
-                : agentRows
-                    .filter((r) => splitOf(r.model)?.base === targetSplit.base)
-                    .map((r) => ({ model: r.model, effort: splitOf(r.model)!.effort }))
-              : [];
-          const effortCurrent = (() => {
-            if (!variants.length) return "";
-            const pickSplit = pick?.provider === provider.name && pick?.model ? splitOf(pick.model) : null;
-            if (pickSplit && pickSplit.base === targetSplit?.base) return pickSplit.effort;
-            if (targetSplit) {
-              const saved = readModelEffort(`${provider.name}:${targetSplit.base}`);
-              if (variants.some((v) => v.effort === saved)) return saved as EffortSuffix;
-            }
-            if (targetSplit) return targetSplit.effort;
-            return (variants.find((v) => v.effort === "medium") || variants[0]).effort;
-          })();
-          const pickEffortVariant = (effort: string) => {
-            const variant = variants.find((v) => v.effort === effort);
-            if (!variant || !targetSplit) return;
-            writeModelEffort(`${provider.name}:${targetSplit.base}`, effort);
-            onPick({ provider: provider.name, model: variant.model });
-          };
-          const rows: { key: string; label: string; options: { value: string; label: string }[]; current: string; onChange: (value: string) => void }[] = [];
-          if (thoughtOptions.length) {
-            rows.push({
-              key: "thought_level",
-              label: "Reasoning effort",
-              options: thoughtOptions.map((option) => ({ value: option, label: option })),
-              current:
-                pref.thought_level ||
-                (targetSplit && thoughtOptions.includes(targetSplit.effort) ? targetSplit.effort : "") ||
-                provider.thought_level ||
-                thoughtOptions[0] ||
-                "",
-              onChange: (value) => setAcpField(provider, "thought_level", value),
-            });
-          } else if (variants.length) {
-            rows.push({
-              key: "effort",
-              label: "Reasoning effort",
-              options: variants.map((v) => ({ value: v.effort, label: effortLabel(v.effort) })),
-              current: effortCurrent,
-              onChange: pickEffortVariant,
-            });
-          }
-          rows.push({
-            key: "speed",
-            label: "Fast mode",
-            options: speedOptions.map((option) => ({ value: option, label: option })),
-            current: pref.speed || provider.speed || speedOptions[0] || "",
-            onChange: (value) => setAcpField(provider, "speed", value),
-          });
-          const title = row
-            ? modelDisplayName(splitEffortSuffix(row.displayModel || row.model)?.base || row.displayModel || row.model, provider.name).primary
-            : providerDisplayName(provider);
+          const target = effortDrill;
+          const providerName =
+            target.kind === "acp" ? target.provider.name : target.kind === "family" ? target.family.provider : target.row.provider;
+          const provider = target.kind === "acp" ? target.provider : providers.find((p) => p.name === providerName);
+          const acpProvider = isAcpName(providerName);
+          const row = target.kind === "family" ? undefined : target.row;
+          const family = target.kind === "family" ? target.family : null;
+          const starRow = row
+            ? row
+            : family
+              ? family.variants.find((v) => v.model === effectiveFamilyVariant(family)?.model)?.row || family.variants[0]?.row
+              : undefined;
+          const starred = starRow ? isStarred(starRow, favorites) : false;
+          const title = family
+            ? modelDisplayName(family.base, providerName).primary
+            : row
+              ? modelDisplayName(splitEffortSuffix(row.displayModel || row.model)?.base || row.displayModel || row.model, providerName).primary
+              : providerDisplayName(provider ?? providerName);
           return (
-            <div className="py-1" data-testid="acp-options-drill">
+            <div className="py-1" data-testid="model-options-drill">
               <button
                 type="button"
                 onClick={() => setEffortDrill(null)}
                 className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
               >
-                ← {providerDisplayName(provider)} options
+                ← {providerDisplayName(provider ?? providerName)} options
               </button>
               <div className="flex items-center gap-2 px-4 pb-1">
-                <Bot className="h-4 w-4 shrink-0 text-ink-muted" />
+                {acpProvider ? <Bot className="h-4 w-4 shrink-0 text-ink-muted" /> : <Cpu className="h-4 w-4 shrink-0 text-ink-muted" />}
                 <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{title}</span>
-                {row ? (
+                {starRow ? (
                   <button
                     type="button"
                     title={disabled ? "Host offline — starring is read-only" : starred ? "unstar" : "pin"}
-                    aria-label={starred ? `Unstar ${provider.name}:${row.model}` : `Star ${provider.name}:${row.model}`}
+                    aria-label={starred ? `Unstar ${providerName}:${starRow.model}` : `Star ${providerName}:${starRow.model}`}
                     disabled={disabled}
-                    onClick={() => onStar({ provider: row.provider, model: row.model }, !starred)}
+                    onClick={() => onStar({ provider: starRow.provider, model: starRow.model }, !starred)}
                     className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${starred ? "text-ink-primary" : "text-ink-dim hover:text-ink-primary"} disabled:opacity-40`}
                   >
                     <Star className="h-3.5 w-3.5" fill={starred ? "currentColor" : "none"} />
@@ -782,53 +832,15 @@ export function ProviderModelPicker({
                 ) : null}
               </div>
               <div className="flex items-center gap-2 px-4 pb-2">
-                <span className="font-mono text-[10px] text-ink-dim">{provider.name}</span>
-                <span className="rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">ACP</span>
+                <span className="font-mono text-[10px] text-ink-dim">{providerName}</span>
+                {acpProvider ? (
+                  <span className="rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">ACP</span>
+                ) : null}
               </div>
-              {rows.map((group) =>
-                group.options.length ? (
-                  <div key={group.key} className="flex min-h-11 items-center gap-3 px-4 py-1" data-testid={`acp-option-${group.key}`}>
-                    <span className="flex-1 text-[12px] text-ink-secondary">{group.label}</span>
-                    <Select
-                      ariaLabel={`ACP ${group.label}`}
-                      value={group.current}
-                      variant="compact"
-                      className="w-40 shrink-0"
-                      disabled={disabled}
-                      options={group.options}
-                      onChange={group.onChange}
-                    />
-                  </div>
-                ) : null,
-              )}
+              <div className="px-4">{renderOptionControls(target)}</div>
             </div>
           );
         })()
-      ) : effortDrill ? (
-        <div className="py-1" data-testid="effort-drill">
-          <button
-            type="button"
-            onClick={() => setEffortDrill(null)}
-            className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
-          >
-            ← thinking level
-          </button>
-          {menuItemsFor(effortDrill).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              disabled={item.disabled}
-              onClick={() => {
-                setEffortDrill(null);
-                item.onSelect?.();
-              }}
-              className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
-            >
-              {item.icon ? <span className="inline-flex h-3.5 w-3.5 items-center justify-center">{item.icon}</span> : <span className="h-3.5 w-3.5" />}
-              <span className="flex-1">{item.label}</span>
-            </button>
-          ))}
-        </div>
       ) : null}
 
       <div className={`${effortDrill ? "hidden " : ""}border-t border-subtle p-1.5`}>

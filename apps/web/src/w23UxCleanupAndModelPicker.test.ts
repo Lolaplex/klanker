@@ -62,6 +62,16 @@ async function contextmenu(el: Element, x = 40, y = 20): Promise<MouseEvent> {
   return event;
 }
 
+/** Base UI select items only commit after a pointerdown arms them — a bare
+ *  synthetic click is rejected as an invalid mouse click. */
+async function selectOption(el: Element) {
+  await act(async () => {
+    el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" } as never));
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await new Promise((res) => setTimeout(res, 30));
+  });
+}
+
 function stubFetch(handler: (url: string, init?: RequestInit) => unknown) {
   const calls: { url: string; init?: RequestInit }[] = [];
   const orig = globalThis.fetch;
@@ -276,18 +286,23 @@ describe("unified model picker effort families", () => {
       assert.ok(rowButton, "family row button missing");
       const event = await contextmenu(rowButton);
       assert.ok(event.defaultPrevented, "family row must suppress the native browser context menu");
-      const menu = document.querySelector('[data-testid="context-menu"]');
-      assert.ok(menu, "right-click did not open the effort context dropdown");
-      const items = [...menu.querySelectorAll('[role="menuitem"]')];
+      const drill = document.querySelector('[data-testid="model-options-drill"]');
+      assert.ok(drill, "right-click did not open the options card");
+      const effortRow = drill.querySelector('[data-testid="model-option-effort"]');
+      assert.ok(effortRow, "options card must carry the family's effort select");
+      const sel = effortRow.querySelector('[role="combobox"]') as HTMLElement;
+      assert.ok(sel, "effort select missing");
+      await click(sel);
+      const options = [...document.querySelectorAll('[role="option"]')];
       assert.deepEqual(
-        items.map((i) => i.textContent?.trim()),
+        options.map((i) => i.textContent?.trim()),
         ["Low", "Medium", "High"],
-        "effort dropdown must list the available levels in canonical order"
+        "effort select must list the available levels in canonical order"
       );
-      const high = menu.querySelector('[data-menu-item="effort-high"]') as HTMLButtonElement;
-      assert.ok(high, "high effort menu item missing");
-      await click(high);
-      assert.deepEqual(chosen[chosen.length - 1], { provider: "acp.devin", model: "swe-2-1-high" }, "menu pick must commit the exact wire model id");
+      const high = options.find((o) => o.textContent?.trim() === "High") as HTMLElement;
+      assert.ok(high, "high effort option missing");
+      await selectOption(high);
+      assert.deepEqual(chosen[chosen.length - 1], { provider: "acp.devin", model: "swe-2-1-high" }, "option pick must commit the exact wire model id");
       assert.equal(
         JSON.parse(localStorage.getItem("klanker.modelEffort") || "{}")["acp.devin:swe-2-1"],
         "high",
@@ -307,9 +322,11 @@ describe("unified model picker effort families", () => {
       await openPicker();
       const rowButton = document.querySelector('[data-testid="effort-family-swe-2-1"] button') as HTMLButtonElement;
       await contextmenu(rowButton);
-      const menu = document.querySelector('[data-testid="context-menu"]');
-      assert.ok(menu, "effort dropdown missing");
-      const items = [...menu.querySelectorAll('[role="menuitem"]')];
+      const drill = document.querySelector('[data-testid="model-options-drill"]');
+      assert.ok(drill, "options card missing");
+      const sel = drill.querySelector('[data-testid="model-option-effort"] [role="combobox"]') as HTMLElement;
+      await click(sel);
+      const items = [...document.querySelectorAll('[role="option"]')];
       assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Low", "High"], "medium must not appear when the family lacks it");
     } finally {
       r.unmount();
@@ -336,14 +353,16 @@ describe("unified model picker effort families", () => {
       assert.ok(rowButton, "starred effort variants must not break the family row");
       const event = await contextmenu(rowButton);
       assert.ok(event.defaultPrevented, "complete family row must suppress the native browser context menu");
-      const menu = document.querySelector('[data-testid="context-menu"]');
-      assert.ok(menu, "effort dropdown missing for a family with starred variants");
-      const items = [...menu.querySelectorAll('[role="menuitem"]')];
-      assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Low", "Medium", "High"], "starred variants must stay in the effort menu");
-      const low = menu.querySelector('[data-menu-item="effort-low"]') as HTMLButtonElement;
-      assert.ok(low, "starred low effort menu item missing");
-      await click(low);
-      assert.deepEqual(chosen[chosen.length - 1], { provider: "acp.devin", model: "swe-2-1-low" }, "menu pick must commit the starred variant's exact wire id");
+      const drill = document.querySelector('[data-testid="model-options-drill"]');
+      assert.ok(drill, "options card missing for a family with starred variants");
+      const sel = drill.querySelector('[data-testid="model-option-effort"] [role="combobox"]') as HTMLElement;
+      await click(sel);
+      const items = [...document.querySelectorAll('[role="option"]')];
+      assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Low", "Medium", "High"], "starred variants must stay in the effort options");
+      const low = items.find((o) => o.textContent?.trim() === "Low") as HTMLElement;
+      assert.ok(low, "starred low effort option missing");
+      await selectOption(low);
+      assert.deepEqual(chosen[chosen.length - 1], { provider: "acp.devin", model: "swe-2-1-low" }, "option pick must commit the starred variant's exact wire id");
     } finally {
       r.unmount();
     }
@@ -356,9 +375,8 @@ describe("unified model picker effort families", () => {
       const row = panelRow("acp.devin:adaptive") as HTMLButtonElement;
       assert.ok(row, "adaptive row missing");
       const event = await contextmenu(row);
-      assert.equal(document.querySelector('[data-testid="context-menu"]'), null, "ACP tuning drills in place — no flat context menu");
-      assert.equal(event.defaultPrevented, true, "ACP rows own the contextmenu for the options drill");
-      assert.ok(document.querySelector('[data-testid="acp-options-drill"]'), "agent options drill missing");
+      assert.equal(event.defaultPrevented, true, "ACP rows own the contextmenu for the options card");
+      assert.ok(document.querySelector('[data-testid="model-options-drill"]'), "agent options card missing");
     } finally {
       r.unmount();
     }
@@ -492,14 +510,17 @@ describe("model picker reasoning context menu", () => {
       const row = panelRow("anthropic:claude-sonnet-4-5") as HTMLButtonElement;
       assert.ok(row, "claude-sonnet-4-5 row missing");
       await contextmenu(row);
-      const menu = document.querySelector('[data-testid="context-menu"]');
-      assert.ok(menu, "right-click did not open the reasoning context dropdown");
-      const items = [...menu.querySelectorAll('[role="menuitem"]')];
-      assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Off", "Low", "Medium", "High"], "reasoning levels missing or unordered");
-      const high = menu.querySelector('[data-menu-item="reasoning-high"]') as HTMLButtonElement;
-      assert.ok(high, "high reasoning item missing");
-      await click(high);
-      assert.deepEqual(chosen[chosen.length - 1], { provider: "anthropic", model: "claude-sonnet-4-5" }, "menu pick must commit the model");
+      const drill = document.querySelector('[data-testid="model-options-drill"]');
+      assert.ok(drill, "right-click did not open the options card");
+      const sel = drill.querySelector('[data-testid="model-option-reasoning"] [role="combobox"]') as HTMLElement;
+      assert.ok(sel, "reasoning select missing");
+      await click(sel);
+      const items = [...document.querySelectorAll('[role="option"]')];
+      assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Auto", "Off", "Low", "Medium", "High"], "reasoning levels missing or unordered");
+      const high = items.find((o) => o.textContent?.trim() === "High") as HTMLElement;
+      assert.ok(high, "high reasoning option missing");
+      await selectOption(high);
+      assert.deepEqual(chosen[chosen.length - 1], { provider: "anthropic", model: "claude-sonnet-4-5" }, "option pick must commit the model");
       assert.equal(localStorage.getItem("klanker.reasoning"), "high", "reasoning level not written to the global wire key");
       assert.equal(
         JSON.parse(localStorage.getItem("klanker.modelEffort") || "{}")["anthropic:claude-sonnet-4-5"],
@@ -700,9 +721,9 @@ describe("useLongPress utility", () => {
       const rowButton = document.querySelector('[data-testid="effort-family-swe-2-1"] button') as HTMLButtonElement;
       pointer(rowButton, "pointerdown", { x: 24, y: 16 });
       await act(async () => new Promise((res) => setTimeout(res, 560)));
-      const menu = document.querySelector('[data-testid="context-menu"]');
-      assert.ok(menu, "long-press did not open the effort context dropdown");
-      assert.ok(menu.textContent?.includes("High"), "effort levels missing from the long-press dropdown");
+      const drill = document.querySelector('[data-testid="model-options-drill"]');
+      assert.ok(drill, "long-press did not open the options card");
+      assert.ok(drill.querySelector('[data-testid="model-option-effort"]'), "effort select missing from the long-press card");
       pointer(rowButton, "pointerup");
       rowButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
       await flush(20);
@@ -762,9 +783,9 @@ describe("collapsible provider sections", () => {
       const row = panelRow("anthropic:claude-haiku-4-5") as HTMLButtonElement;
       assert.ok(row, "haiku row missing after expand");
       await contextmenu(row);
-      const menu = document.querySelector('[data-testid="context-menu"]');
-      assert.ok(menu, "right-click on a grouped provider row must still open the effort menu");
-      assert.ok(menu.textContent?.includes("Medium"), "effort levels missing from the menu");
+      const drill = document.querySelector('[data-testid="model-options-drill"]');
+      assert.ok(drill, "right-click on a grouped provider row must still open the options card");
+      assert.ok(drill.querySelector('[data-testid="model-option-reasoning"]'), "reasoning select missing from the card");
     } finally {
       r.unmount();
     }
