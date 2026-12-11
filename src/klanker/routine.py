@@ -582,11 +582,12 @@ def default_turn(
             to_container_env,
         )
         from .nucleus import _provider_key_env
+        from .userplane import hardened_workspace_env
 
         isolation = isolation_of(ws)
         role = "container" if isolation == "container" else "turn"
         key_env = _provider_key_env(provider)
-        env = ws.env(role=role, provider_key_env=key_env)
+        env = hardened_workspace_env(ws, role=role, provider_key_env=key_env)
         if isolation == "container":
             cmd = to_container_argv(ws, cmd)
             env = to_container_env(ws, env)

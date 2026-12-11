@@ -72,6 +72,25 @@ def user_plane_memory(ws, *, env: Mapping[str, str] | None = None) -> Path | Non
     return None
 
 
+def hardened_workspace_env(ws, base: Mapping[str, str] | None = None, **kwargs) -> dict[str, str]:
+    """``ws.env(...)`` plus klanker-side shared-room hardening.
+
+    agents-workspace currently keys ``AGENTS_WORKDIR_LOCK`` on the raw
+    ``sync_policy == "shared"`` field, while the privacy boundary is the
+    broader ``is_shared()`` predicate (explicit shared OR multi-member).
+    Klanker cannot patch the sibling package, so every child-turn env it
+    assembles goes through here: multi-party workspaces are always locked
+    and never carry user-plane identity, even for legacy member-row-only
+    shared rooms.  The shared check itself is fail-closed.
+    """
+    env = ws.env(base, **kwargs) if base is not None else ws.env(**kwargs)
+    if is_shared_workspace(ws):
+        env["AGENTS_WORKDIR_LOCK"] = "1"
+        env.pop("AGENTS_USER", None)
+        env.pop("AGENTS_USER_DIR", None)
+    return env
+
+
 def user_memory_candidates(ws) -> list[Path]:
     """Private USER/profile candidates in precedence order for ``ws``.
 

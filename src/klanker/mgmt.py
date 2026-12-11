@@ -432,6 +432,21 @@ def hub_connect(body: dict) -> dict:
                 "error": f"redeem failed: {exc}", "status": 502}
     ws_grant = str(row.get("ws") or "")
     hub_id = str(row.get("hub_id") or "")
+    if hub_id:
+        # Persist the credential kind on the link row: a ws-invite redeem
+        # mints a ws_member device, a host pairing mints an owner-fleet
+        # device. User-plane sync must only ever flow over owner links —
+        # the marker is the spoke-side evidence (the spoke's own registry
+        # does not know its own role). Legacy rows without the marker are
+        # ambiguous and stay excluded until the link is re-established.
+        try:
+            rows = _hub_rows()
+            if hub_id in rows:
+                rows[hub_id]["owner_link"] = not ws_grant
+                _hubs_path().write_text(json.dumps({"hubs": rows}, indent=1))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("hub %s owner_link marker write failed: %s",
+                        hub_id, exc)
     if ws_grant and hub_id:
         # The redeem itself is the user's explicit adoption consent. Record
         # it before the live channel can race the first ws:announce.

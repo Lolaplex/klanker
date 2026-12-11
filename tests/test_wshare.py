@@ -37,11 +37,22 @@ def _pair(host_dir, device_id="selfdev", hub_id="hub1"):
                            "hub_url": "http://hub"}}}))
 
 
+def _register_device(device_id, role="host", *, allowlist=None):
+    """Put the target into the hub-local paired-device registry."""
+    from agents_relay.devices import mint_device
+
+    kwargs = {"role": role}
+    if allowlist is not None:
+        kwargs["allowlist"] = allowlist
+    mint_device(device_id, **kwargs)
+
+
 def test_share_unshare_members(host, capsys):
     from klanker import wshare
 
     host.create("w1", label="shared")
     _pair(host.dir)
+    _register_device("peerb", "host")
     args = Namespace(id="w1", to="peerb", open=False)
     assert wshare.cmd_ws_share(args) == 0
     ws = host.workspace("w1")
@@ -73,6 +84,69 @@ def test_share_refuses_self_and_unknown(host):
         Namespace(id="w1", to="selfdev", open=False)) == 2
 
 
+def test_share_to_requires_host_role(host, capsys):
+    """`share --to` is owner-fleet replication only.  client/ws_member and
+    unknown-registry targets are refused; guests must go through invite."""
+    from klanker import wshare
+
+    host.create("w1")
+    _pair(host.dir)
+    _register_device("clientdev", "client")
+    _register_device("guestdev", "ws_member", allowlist=["w1"])
+    for target in ("clientdev", "guestdev", "neverpaired"):
+        assert wshare.cmd_ws_share(
+            Namespace(id="w1", to=target, open=False)) == 2
+        err = capsys.readouterr().err
+        assert "workspace invite" in err
+        assert list(host.workspace("w1").sync_hosts or ()) == []
+    _register_device("fleetdev", "host")
+    assert wshare.cmd_ws_share(
+        Namespace(id="w1", to="fleetdev", open=False)) == 0
+    ws = host.workspace("w1")
+    assert ws.sync_policy == "synced"
+    assert set(ws.sync_hosts) == {"selfdev", "fleetdev"}
+
+
+def test_share_to_preserves_existing_shared_latch(host):
+    """Adding another owner-fleet host to an already guest-shared room is
+    not a privacy downgrade: share --to must never write synced over shared."""
+    from klanker import wshare
+    from klanker.wssync import ws_grant_apply
+
+    _pair(host.dir)
+    ws_grant_apply("dev-guest", "w1", "selfdev")
+    assert host.workspace("w1").sync_policy == "shared"
+    _register_device("fleetdev", "host")
+    assert wshare.cmd_ws_share(
+        Namespace(id="w1", to="fleetdev", open=False)) == 0
+    ws = host.workspace("w1")
+    assert ws.sync_policy == "shared"
+    assert "fleetdev" in set(ws.sync_hosts)
+
+
+def test_owner_fleet_multiple_hosts_stays_private(host):
+    """Multiple host-role entries in sync_hosts are fleet replication, not
+    collaboration members: no shared reclass, no member rows, no heal."""
+    from agents_workspace.members import read_members
+    from klanker import wshare
+    from klanker.wssync import reconcile_workspace_privacy
+
+    host.create("w1")
+    _pair(host.dir)
+    _register_device("selfdev", "host")
+    _register_device("fleetdev", "host")
+    assert wshare.cmd_ws_share(
+        Namespace(id="w1", to="fleetdev", open=False)) == 0
+    ws = host.workspace("w1")
+    assert ws.sync_policy == "synced"
+    assert not ws.is_shared()
+    assert read_members(ws) == []
+    assert reconcile_workspace_privacy(host) == {}
+    ws = host.workspace("w1")
+    assert ws.sync_policy == "synced"
+    assert read_members(ws) == []
+
+
 def test_share_strips_dev_remote_alias(host):
     """A dev-<id> remote mount id passed to --to stores the bare channel
     device id — the prefixed form never matches a contacting device."""
@@ -80,6 +154,7 @@ def test_share_strips_dev_remote_alias(host):
 
     host.create("w1")
     _pair(host.dir)
+    _register_device("peerb", "host")
     assert wshare.cmd_ws_share(
         Namespace(id="w1", to="dev-peerb", open=False)) == 0
     assert set(host.workspace("w1").sync_hosts) == {"selfdev", "peerb"}
@@ -90,6 +165,7 @@ def test_unshare_all_leaves_closed_set(host):
 
     host.create("w1")
     _pair(host.dir)
+    _register_device("peerb", "host")
     wshare.cmd_ws_share(Namespace(id="w1", to="peerb", open=False))
     # --to selfdev is refused as our own id; revoke peerb only, then
     # the empty member set means CLOSED, not open.
@@ -215,6 +291,88 @@ def test_grant_apply_provisions_and_members(host):
         "dev-new", "dev-owner", "dev-x"}
     assert (host.workspace("w1").execution
             or {}).get("owner") == "dev-owner"     # not displaced
+
+
+def test_grant_apply_closes_user_plane_and_writes_member_rows(host):
+    """Invite redemption is multi-party access: durable shared policy plus
+    auditable owner/guest member rows, with no user-plane env or unlocked
+    workdir for turns in that room."""
+    from agents_workspace.members import member_role
+    from klanker.userplane import hardened_workspace_env
+    from klanker.wssync import ws_grant_apply
+
+    owner_user = host.ensure_owner_user()
+    ws_grant_apply("dev-guest", "w1", "dev-owner")
+    ws = host.workspace("w1")
+    assert ws.sync_policy == "shared"
+    assert ws.is_shared()
+    assert member_role(ws, "dev-owner") == "owner"
+    assert member_role(ws, "dev-guest") == "member"
+    env = hardened_workspace_env(ws)
+    assert env.get("AGENTS_WORKDIR_LOCK") == "1"
+    assert "AGENTS_USER" not in env
+    assert "AGENTS_USER_DIR" not in env
+    assert owner_user.id not in env.values()
+
+
+def test_member_row_legacy_shared_env_is_locked(host):
+    """Even a pre-fix shared room known only through members.json gets the
+    broader is_shared() boundary in klanker-assembled child envs, not the
+    narrower raw-policy check."""
+    from agents_workspace.members import add_member
+    from klanker.userplane import hardened_workspace_env
+
+    host.ensure_owner_user()
+    ws = host.create("w1")
+    host.update_workspace("w1", sync_policy="synced")
+    add_member(ws, "dev-owner", role="owner")
+    add_member(ws, "dev-guest", role="member")
+    env = hardened_workspace_env(host.workspace("w1"))
+    assert env.get("AGENTS_WORKDIR_LOCK") == "1"
+    assert "AGENTS_USER" not in env
+    assert "AGENTS_USER_DIR" not in env
+
+
+def test_privacy_reconcile_heals_legacy_ws_member_once(host):
+    """Legacy sync_hosts containing a ws_member device upgrade to shared,
+    write owner+guest rows, and a second scan is a no-op."""
+    from agents_workspace.members import member_role, read_members
+    from klanker.wssync import reconcile_workspace_privacy
+
+    ws = host.create("w1")
+    host.update_workspace(
+        "w1", sync_policy="synced", sync_hosts=["dev-owner", "dev-guest"],
+        execution={"owner": "dev-owner", "failover": "none"})
+    _register_device("dev-owner", "host")
+    _register_device("dev-guest", "ws_member", allowlist=["w1"])
+    out = reconcile_workspace_privacy(host)
+    assert out["w1"]["non_host"] == ["dev-guest"]
+    ws = host.workspace("w1")
+    assert ws.sync_policy == "shared"
+    assert ws.is_shared()
+    assert member_role(ws, "dev-owner") == "owner"
+    assert member_role(ws, "dev-guest") == "member"
+    rows_before = read_members(ws)
+    assert reconcile_workspace_privacy(host) == {}
+    assert read_members(ws) == rows_before
+
+
+def test_privacy_reconcile_unknown_role_fails_closed(host):
+    """No registry proof of host role means non-host for this decision:
+    privacy closes loudly instead of trusting a legacy sync_hosts row."""
+    from agents_workspace.members import member_role
+    from klanker.wssync import reconcile_workspace_privacy
+
+    host.create("w1")
+    host.update_workspace(
+        "w1", sync_policy="synced", sync_hosts=["dev-owner", "dev-mystery"],
+        execution={"owner": "dev-owner", "failover": "none"})
+    out = reconcile_workspace_privacy(host)
+    assert out["w1"]["unknown"] == ["dev-mystery", "dev-owner"]
+    ws = host.workspace("w1")
+    assert ws.sync_policy == "shared"
+    assert member_role(ws, "dev-owner") == "owner"
+    assert member_role(ws, "dev-mystery") == "member"
 
 
 def test_remote_dispatch_proxies_bound_session(
@@ -532,6 +690,41 @@ def test_invite_cli_over_real_loopback_hub_wire(host, monkeypatch, capsys):
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_invite_preserves_and_announces_existing_shared_latch(
+        host, monkeypatch, capsys):
+    """Minting another invite for an already shared room must not first
+    write or upstream a synced desired state — that ordering race would
+    reopen the user plane before the redeem path closed it again."""
+    import json as _json
+    import urllib.request
+    from klanker import wshare
+    from klanker.wssync import ws_grant_apply
+
+    _pair(host.dir)
+    ws_grant_apply("dev-guest", "w1", "selfdev")
+    assert host.workspace("w1").sync_policy == "shared"
+    seen = {}
+    monkeypatch.setattr(
+        wshare, "_post_ws_announce",
+        lambda _row, _own, _token, payload: seen.update(payload))
+    monkeypatch.setattr(
+        "agents_relay.channel_client.hub_token", lambda _hub: "tok")
+
+    class _Resp:
+        def read(self):
+            return _json.dumps({
+                "code": "ABCD-EFGH",
+                "pair_url": "http://hub/#kind=ws&ws=w1&pair=ABCD-EFGH",
+                "expires_in": 60,
+            }).encode()
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_kw: _Resp())
+    rc = wshare.cmd_ws_invite(Namespace(id="w1", hub="", json=True))
+    assert rc == 0, capsys.readouterr().err
+    assert host.workspace("w1").sync_policy == "shared"
+    assert seen["sync_policy"] == "shared"
 
 
 def test_invite_refused_on_non_tty(host, monkeypatch, capsys):

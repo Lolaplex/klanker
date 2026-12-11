@@ -683,15 +683,15 @@ def test_share_state_survives_restart(tmp_path, monkeypatch):
     host.dir.mkdir(parents=True, exist_ok=True)
     rt = SyncRuntime()
     rt._announce_sent[("dev-a", "w1")] = (
-        frozenset({"dev-a", "dev-b"}), "online")
+        frozenset({"dev-a", "dev-b"}), "online", "synced")
     rt._share_state[("spoke", "hub1", "w1")] = (
-        frozenset({"dev-a"}), "online")
+        frozenset({"dev-a"}), "online", "synced")
     rt._save_share_state()
     rt2 = SyncRuntime()
     assert rt2._announce_sent[("dev-a", "w1")] == (
-        frozenset({"dev-a", "dev-b"}), "online")
+        frozenset({"dev-a", "dev-b"}), "online", "synced")
     assert rt2._share_state[("spoke", "hub1", "w1")] == (
-        frozenset({"dev-a"}), "online")
+        frozenset({"dev-a"}), "online", "synced")
 
 
 def test_tick_sec_clamped(monkeypatch):
@@ -1186,7 +1186,7 @@ def _seed_devices(*device_ids):
 
     host = Host.from_env()
     host.clients.mkdir(parents=True, exist_ok=True)
-    rows = {d: {"label": d, "host_id": f"host-{d}", "role": "device",
+    rows = {d: {"label": d, "host_id": f"host-{d}", "role": "host",
                 "created_at": 0, "last_seen": 0} for d in device_ids}
     (host.clients / "devices.json").write_text(
         json.dumps({"devices": rows}), encoding="utf-8")
@@ -1216,6 +1216,120 @@ def _close_runtime(rt):
             w.close()
         except Exception:  # noqa: BLE001
             pass
+
+
+@_POLICY
+def test_payload_policy_invalid_values_fail_closed():
+    from klanker.wssync import _payload_policy
+
+    assert _payload_policy({"sync_policy": "bogus"}, current="synced") == "shared"
+    assert _payload_policy({"sync_policy": "local"}, current="synced") == "shared"
+    assert _payload_policy({}, current="shared") == "shared"
+    assert _payload_policy({"sync_policy": "synced"}, current="shared") == "shared"
+    assert _payload_policy({"sync_policy": "synced"}, current="synced") == "synced"
+
+
+@_POLICY
+def test_shared_policy_fans_out_and_legacy_announce_cannot_downgrade(
+        tmp_path, monkeypatch):
+    """Invite redemption reclassifies the room as shared on the hub, the
+    desired-state announce carries that policy to spokes, and an older
+    peer frame without the field cannot silently reopen the boundary."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "hubhost"))
+    from agents_relay.devices import mint_device
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime, ws_grant_apply
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    ws = host.create("w1", label="room")
+    host.update_workspace(
+        "w1", sync_policy="synced", sync_hosts=["dev-a"],
+        execution={"owner": "dev-a", "failover": "none"})
+    mint_device("dev-a", role="host")
+    mint_device("dev-b", role="ws_member", allowlist=["w1"])
+    rt_hub = SyncRuntime()
+    hub = _FakeShareHub()
+    rt_hub.attach_hub(hub, {"w1": {"dir": ws.dir,
+                                   "hosts": frozenset({"dev-a"}),
+                                   "label": "room"}}, "hubNode")
+
+    ws_grant_apply("dev-b", "w1", "dev-a")
+    assert host.workspace("w1").sync_policy == "shared"
+    rt_hub._reconcile_shares()
+    frames = [p for p in hub.published
+              if p[0] == "dev-b" and p[1] == "ws:announce"]
+    assert frames, "grant never fanned out to the guest"
+    assert frames[-1][2]["sync_policy"] == "shared"
+
+    # Legacy owner frames simply lack sync_policy.  The hub preserves the
+    # current shared state instead of defaulting back to synced.
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "label": "room", "owner": "dev-a",
+        "sync_hosts": ["dev-a", "dev-b"], "seq": 99})
+    assert host.workspace("w1").sync_policy == "shared"
+
+    # A stale pre-grant owner frame can explicitly carry synced while the
+    # invite redeem is already closing the room. That race must latch shared
+    # too; wire policy has no automatic shared -> synced downgrade.
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "label": "room", "owner": "dev-a",
+        "sync_hosts": ["dev-a", "dev-b"], "sync_policy": "synced",
+        "seq": 100})
+    assert host.workspace("w1").sync_policy == "shared"
+
+    # A spoke applies the carried shared policy, and a later legacy frame
+    # missing the field cannot downgrade it either.
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "spokehost"))
+    shost = Host.from_env()
+    shost.dir.mkdir(parents=True, exist_ok=True)
+    rt_spoke = SyncRuntime()
+    client = _SpokeClient()
+    rt_spoke.attach_client(client, [])
+    client.on_ws("ws:announce", dict(frames[-1][2]))
+    assert shost.workspace("w1").sync_policy == "shared"
+    legacy = dict(frames[-1][2])
+    legacy.pop("sync_policy", None)
+    legacy["seq"] = int(legacy.get("seq") or 0) + 1
+    client.on_ws("ws:announce", legacy)
+    assert shost.workspace("w1").sync_policy == "shared"
+    _close_runtime(rt_hub)
+    _close_runtime(rt_spoke)
+
+
+@_POLICY
+def test_privacy_reconcile_runs_only_without_upstream_hub_authority(
+        tmp_path, monkeypatch):
+    """The legacy-guest heal reads the LOCAL paired-device registry. On a
+    spoke those ids belong to the upstream hub's namespace, so running the
+    heal there would mark every owner-fleet host as unknown and wrongly turn
+    private synced workspaces shared. Pure hubs keep the strict reconcile."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    import agents_relay.channel_client as channel_client
+    import klanker.wssync as wssync
+
+    calls = []
+    monkeypatch.setattr(
+        wssync, "reconcile_workspace_privacy",
+        lambda: calls.append(True) or {})
+    monkeypatch.setattr(wssync, "sync_workspaces", lambda: {})
+    monkeypatch.setattr(
+        wssync.SyncRuntime, "_attach_new_hubs", lambda _self: None)
+    monkeypatch.setattr(
+        wssync.SyncRuntime, "_adopt_ready_collisions", lambda _self: None)
+
+    rt = wssync.SyncRuntime()
+    rt._hub = _FakeShareHub()
+
+    monkeypatch.setattr(channel_client, "_load_hubs", lambda: {})
+    rt._reconcile_shares()
+    assert calls == [True]
+
+    calls.clear()
+    monkeypatch.setattr(
+        channel_client, "_load_hubs", lambda: {"upstream-hub": {}})
+    rt._reconcile_shares()
+    assert calls == []
 
 
 @_POLICY
@@ -1631,9 +1745,9 @@ def test_legacy_share_state_rows_without_labels_load_cleanly(
     }), encoding="utf-8")
     rt = SyncRuntime()
     assert rt._announce_sent[("dev-a", "w1")] == (
-        frozenset({"dev-a", "dev-b"}), "")
+        frozenset({"dev-a", "dev-b"}), "", "")
     assert rt._share_state[("spoke", "hub1", "w1")] == (
-        frozenset({"dev-b"}), "")
+        frozenset({"dev-b"}), "", "")
     assert rt._pending_adopts == {}
     assert rt._revoked_shares == {}
     assert rt._collisions == {}
@@ -1684,7 +1798,7 @@ def test_hub_owner_rapid_renames_no_echo_revert_and_local_sse(
     assert all(e["payload"].get("source") == "sync" for e in events)
     assert all(e["workspace"] == "w1" for e in events)
     assert rt._announce_sent[("dev-a", "w1")] == (
-        frozenset({"dev-a", "dev-b"}), "v3")
+        frozenset({"dev-a", "dev-b"}), "v3", "synced")
     _close_runtime(rt)
 
 

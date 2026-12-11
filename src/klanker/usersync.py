@@ -236,6 +236,112 @@ class UserSync:
                 log.debug("user %s: persona face compatibility hook failed", self.uid, exc_info=True)
 
 
+def _owner_link_device_ids(host) -> tuple[list, list]:
+    """(owner device ids, legacy ambiguous hub ids) from ``hubs.json``.
+
+    Only rows explicitly marked ``owner_link: true`` qualify — the marker
+    is written by ``mgmt.hub_connect`` at redeem time, where the ws grant
+    in the redeem response exactly discriminates ws_member invites from
+    owner-fleet host pairings. Rows without the marker predate the
+    discrimination and are reported as legacy/ambiguous, never trusted.
+    """
+    import json as _json
+
+    owner, legacy = [], []
+    try:
+        p = host.dir / "clients" / "hubs.json"
+        rows = (_json.loads(p.read_text(encoding="utf-8")) or {}).get("hubs") or {}
+        if not isinstance(rows, dict):
+            return owner, legacy
+        for hub_id, row in rows.items():
+            if not isinstance(row, dict):
+                continue
+            if row.get("owner_link") is True:
+                did = str(row.get("device_id") or "").strip()
+                if did:
+                    owner.append(did)
+            elif "owner_link" not in row:
+                legacy.append(str(hub_id))
+    except (OSError, ValueError):
+        pass
+    return owner, legacy
+
+
+def reconcile_owner_user_sync(host=None) -> dict:
+    """Backfill owner-user sync for pre-feature paired host devices.
+
+    Relay pairing now seeds user sync when the first host device pairs, but
+    devices paired before that activation path existed never re-fire it.
+    This boot-time reconcile is intentionally narrow and idempotent: only
+    the owner user, only when ``local`` or ``synced`` with an empty member
+    set, and only devices whose registry role is exactly ``host``. Guests
+    (``ws_member``) and end-user clients never join the owner fleet.
+
+    Two device sources union into the backfill:
+
+    - remote host-role devices from the local paired-device registry
+      (authoritative on a hub), and
+    - this host's *own* channel device ids from owner-marked hub links in
+      ``hubs.json``. A pure spoke has no registry entries for itself, but
+      the sender ACL (``_user_allows_device``) matches its own link device
+      id — without this second source a spoke can receive fan-out yet never
+      upload its local user-plane ops. Links are only eligible when marked
+      ``owner_link`` at connect time (``mgmt.hub_connect``); ws-invite
+      links carry ws_member credentials and must never authorize the owner
+      user plane, and unmarked legacy rows are ambiguous, so they stay
+      excluded until the link is re-established.
+    """
+    out = {"changed": False, "hosts": [], "reason": ""}
+    try:
+        if host is None:
+            from agents_workspace import Host
+
+            host = Host.from_env()
+        uid = str(host.owner_user_id(create=False) or "").strip()
+        if not uid or not host.user_exists(uid):
+            out["reason"] = "no-owner-user"
+            return out
+        user = host.user(uid)
+        policy = str(getattr(user, "sync_policy", "") or "local").strip().lower()
+        existing = [str(h).strip() for h in (getattr(user, "sync_hosts", None) or ())
+                    if str(h).strip()]
+        needs_backfill = policy == "local" or (policy == "synced" and not existing)
+        if not needs_backfill:
+            out["reason"] = "already-configured"
+            out["hosts"] = sorted(existing)
+            return out
+
+        from agents_relay.devices import load_devices
+
+        host_devices = sorted(
+            str(device_id).strip()
+            for device_id, meta in (load_devices() or {}).items()
+            if str(device_id).strip()
+            and isinstance(meta, dict)
+            and str(meta.get("role") or "") == "host"
+        )
+        own_link_ids, legacy_links = _owner_link_device_ids(host)
+        if legacy_links:
+            log.info(
+                "user %s: %d hub link(s) predate the owner_link marker — "
+                "re-link them (`hub connect` again) to enable user-plane "
+                "upload from this device", uid, len(legacy_links))
+        host_devices = sorted(set(host_devices) | set(own_link_ids))
+        if not host_devices:
+            out["reason"] = "no-host-devices"
+            return out
+        host.update_user(uid, sync_policy="synced", sync_hosts=host_devices)
+        out.update({"changed": True, "hosts": host_devices,
+                    "reason": "backfilled"})
+        log.info("user %s: owner sync backfilled to host-role devices %s",
+                 uid, ", ".join(host_devices))
+        return out
+    except Exception as exc:  # noqa: BLE001 - boot reconcile is loud, never fatal
+        out["reason"] = f"error: {exc}"
+        log.warning("owner user sync reconcile failed: %s", exc)
+        return out
+
+
 def sync_users() -> dict:
     """Syncable initialized users: ``uid -> {dir, hosts}``.
 

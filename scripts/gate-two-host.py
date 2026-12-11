@@ -810,7 +810,10 @@ class Gate:
                    bool(meta_h),
                    f"hub sync_hosts={(meta_h or {}).get('sync_hosts')}")
         meta_b = poll(lambda: (lambda m: m
-                               if m.get("sync_policy") == "synced"
+                               # invite redemption is multi-party access:
+                               # the converged policy is shared, never the
+                               # owner-fleet-only synced policy
+                               if m.get("sync_policy") == "shared"
                                and self.dev_b in (m.get("sync_hosts") or [])
                                else None)(ws_meta(node_b, ALPHA)),
                       timeout=90)

@@ -538,6 +538,102 @@ def test_real_openai_compat_sse_inproc_fast_turn_end_to_end(
         srv.server_close()
 
 
+def test_hard_rules_layer_user_then_workspace_for_solo_workspace(tmp_path, monkeypatch):
+    host, ws = _setup_host(tmp_path, monkeypatch)
+    owner = host.ensure_owner_user()
+    owner.rules.mkdir(parents=True, exist_ok=True)
+    (owner.rules / "HARD.md").write_text(
+        "# owner rules\n- user rule\n- shared duplicate\n",
+        encoding="utf-8")
+    (ws.rules / "HARD.md").write_text(
+        "- shared duplicate\n- workspace rule\n",
+        encoding="utf-8")
+    env_before = dict(os.environ)
+    fast_turn.clear_caches()
+    text = fast_turn._extract_hard_rules(ws, "")
+    assert "- user rule" in text
+    assert "- workspace rule" in text
+    assert text.index("- user rule") < text.index("- workspace rule")
+    assert text.count("- shared duplicate") == 1
+    assert "# owner rules" not in text
+    assert dict(os.environ) == env_before
+
+
+def test_hard_rules_ignore_inherited_user_env_across_workspaces(tmp_path, monkeypatch):
+    """Fast serve is one process for many workspaces. A foreign inherited
+    AGENTS_USER_DIR must not decide which private rules a workspace sees;
+    ws.env() is evaluated as a value and recomputes the active owner."""
+    host, ws = _setup_host(tmp_path, monkeypatch)
+    owner = host.ensure_owner_user()
+    owner.rules.mkdir(parents=True, exist_ok=True)
+    (owner.rules / "HARD.md").write_text("- correct owner rule\n", encoding="utf-8")
+    foreign = tmp_path / "foreign-user"
+    (foreign / "rules").mkdir(parents=True)
+    (foreign / "user.json").write_text("{}", encoding="utf-8")
+    (foreign / "rules" / "HARD.md").write_text("- foreign leak\n", encoding="utf-8")
+    monkeypatch.setenv("AGENTS_USER_DIR", str(foreign))
+    monkeypatch.setenv("AGENTS_USER", "foreign-user")
+    fast_turn.clear_caches()
+    text = fast_turn._extract_hard_rules(ws, "")
+    assert "correct owner rule" in text
+    assert "foreign leak" not in text
+
+
+def test_hard_rules_shared_workspace_reads_workspace_only(tmp_path, monkeypatch):
+    host, _solo = _setup_host(tmp_path, monkeypatch)
+    owner = host.ensure_owner_user()
+    owner.rules.mkdir(parents=True, exist_ok=True)
+    (owner.rules / "HARD.md").write_text("- owner private rule\n", encoding="utf-8")
+    shared = host.create("ws_shared_rules", sync_policy="shared", sync_hosts=["dev-a"])
+    shared.rules.mkdir(parents=True, exist_ok=True)
+    (shared.rules / "HARD.md").write_text("- room rule\n", encoding="utf-8")
+    fast_turn.clear_caches()
+    text = fast_turn._extract_hard_rules(shared, "")
+    assert "room rule" in text
+    assert "owner private rule" not in text
+
+
+def test_hard_rules_container_workspace_reads_workspace_only(tmp_path, monkeypatch):
+    host, _solo = _setup_host(tmp_path, monkeypatch)
+    owner = host.ensure_owner_user()
+    owner.rules.mkdir(parents=True, exist_ok=True)
+    (owner.rules / "HARD.md").write_text("- owner private rule\n", encoding="utf-8")
+    container = host.create("ws_container_rules", isolation="container")
+    container.rules.mkdir(parents=True, exist_ok=True)
+    (container.rules / "HARD.md").write_text("- sandbox rule\n", encoding="utf-8")
+    fast_turn.clear_caches()
+    text = fast_turn._extract_hard_rules(container, "")
+    assert "sandbox rule" in text
+    assert "owner private rule" not in text
+
+
+def test_hard_rules_empty_split_plane_matches_canonical_legacy_fallback(
+        tmp_path, monkeypatch):
+    """Exact agents-memory parity in the migration-era corner: once a split
+    user plane exists, the legacy mirror is the user-plane memory mirror —
+    not migration residue under the workspace. If both canonical files are
+    empty/missing, that user-plane legacy mirror is still the one-release
+    fallback; the workspace mirror stays inert."""
+    _host, ws = _setup_host(tmp_path, monkeypatch)
+    owner = _host.ensure_owner_user()
+    (ws.rules / "HARD.md").unlink()
+    ws_legacy = ws.memory / "rules"
+    ws_legacy.mkdir(parents=True, exist_ok=True)
+    (ws_legacy / "HARD.md").write_text(
+        "- workspace migration residue\n", encoding="utf-8")
+    fast_turn.clear_caches()
+    assert fast_turn._extract_hard_rules(ws, "") == ""
+
+    user_legacy = owner.memory / "rules"
+    user_legacy.mkdir(parents=True, exist_ok=True)
+    (user_legacy / "HARD.md").write_text(
+        "- user-plane legacy rule\n", encoding="utf-8")
+    fast_turn.clear_caches()
+    text = fast_turn._extract_hard_rules(ws, "")
+    assert "user-plane legacy rule" in text
+    assert "workspace migration residue" not in text
+
+
 def test_extract_user_context_prefers_user_plane_for_solo_workspace(tmp_path, monkeypatch):
     host, ws = _setup_host(tmp_path, monkeypatch)
     owner = host.ensure_owner_user()

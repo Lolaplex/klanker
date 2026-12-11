@@ -127,15 +127,19 @@ class Nucleus:
             isolation = isolation_of(ws)
             role = "container" if isolation == "container" else "turn"
             key_env = _provider_key_env(selected_provider)
+            from .userplane import hardened_workspace_env
+
             env = (
-                ws.env(
+                hardened_workspace_env(
+                    ws,
                     persona=persona,
                     workdir=workdir,
                     role=role,
                     provider_key_env=key_env,
                 )
                 if workdir
-                else ws.env(
+                else hardened_workspace_env(
+                    ws,
                     persona=persona,
                     role=role,
                     provider_key_env=key_env,

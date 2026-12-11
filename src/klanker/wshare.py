@@ -44,6 +44,8 @@ def _device_id(raw: str) -> str:
 def cmd_ws_share(args) -> int:
     from agents_workspace import Host
 
+    from .wssync import _device_role, _effective_policy
+
     host = Host.from_env()
     ws_id = args.id.strip()
     if not host.workspace_exists(ws_id):
@@ -58,6 +60,17 @@ def cmd_ws_share(args) -> int:
     if target in own:
         print("Error: target is one of this host's own device ids",
               file=sys.stderr)
+        return 2
+    target_role = _device_role(target)
+    if target_role != "host":
+        # `share --to` is fleet replication, not guest access.  Unknown is
+        # non-host for this privacy decision: the registry is the only role
+        # proof, and guessing wrong would reopen the user-plane boundary.
+        print(
+            "Error: target device must have role 'host' for `workspace share` "
+            f"(got {target_role or 'unknown'}); use `workspace invite` for guests",
+            file=sys.stderr,
+        )
         return 2
     ws, members = _member_state(host, ws_id)
     if not own:
@@ -74,7 +87,10 @@ def cmd_ws_share(args) -> int:
     host.update_workspace(
         ws_id,
         sync_hosts=sorted(members),
-        sync_policy="synced",
+        # Fleet-sharing a room that is already shared must not reopen its
+        # privacy boundary as a side effect. New/private rooms become the
+        # owner-fleet synced state; existing shared state latches.
+        sync_policy=("shared" if _effective_policy(ws) == "shared" else "synced"),
         execution={
             **prev_exec,
             # deterministic own id (set iteration order is random);
@@ -235,9 +251,14 @@ def cmd_ws_invite(args) -> int:
         return 2
     try:
         # 1) make the ws syncable + put our device on the member set.
+        #    If the room is already shared, preserve that privacy latch;
+        #    minting another invite must never reopen the user plane first.
+        from .wssync import _effective_policy
+
         members = set(getattr(ws, "sync_hosts", None) or ()) | {own}
+        policy = "shared" if _effective_policy(ws) == "shared" else "synced"
         host.update_workspace(
-            ws_id, sync_policy="synced", sync_hosts=sorted(members))
+            ws_id, sync_policy=policy, sync_hosts=sorted(members))
         # 2) only then record local ownership — announce frames now
         #    carry us as owner (klanker#147 ordering).
         if not owner:
@@ -263,6 +284,7 @@ def cmd_ws_invite(args) -> int:
             "label": str(getattr(ws, "label", "") or ""),
             "owner": own,
             "sync_hosts": sorted(members),
+            "sync_policy": policy,
             "seq": int(time.time() * 1000),
         }
         origin = str(getattr(ws, "origin_host_id", "") or "")

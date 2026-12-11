@@ -21,6 +21,69 @@ from pathlib import Path
 log = logging.getLogger("klanker")
 
 
+USER_SPLIT_LOCK_WAIT_SEC = 60.0
+
+
+def user_split_lock_wait_sec() -> float:
+    """Bounded boot wait for a migration already in progress.
+
+    ``KLANKER_USER_SPLIT_LOCK_WAIT_SEC`` is the operator/test override;
+    invalid values fail back to the safe default rather than disabling the
+    gate accidentally.
+    """
+    raw = os.environ.get("KLANKER_USER_SPLIT_LOCK_WAIT_SEC", "").strip()
+    if not raw:
+        return USER_SPLIT_LOCK_WAIT_SEC
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return USER_SPLIT_LOCK_WAIT_SEC
+
+
+def emit_user_split_event(payload: dict, *, workspace: str = "") -> None:
+    """Best-effort SSE notification for migration gating (never fatal)."""
+    try:
+        from agents_relay import events as _events
+
+        _events.emit_event("migration.user_split", payload,
+                           workspace=workspace or "")
+    except Exception:  # noqa: BLE001 - no bus in embedded/test relay
+        pass
+
+
+def classify_user_split_result(result: dict) -> tuple[bool, set[str]]:
+    """(total_failure, per-workspace exclusions) for one migration run.
+
+    ``partial`` and ``failed`` workspaces are quarantined. ``skipped-shared``
+    is not a failure: shared ws are intentionally outside the owner-user
+    migration. A lock that remains held after the bounded wait, an unknown
+    target error, or a malformed total result is fail-closed total failure.
+    """
+    if not isinstance(result, dict):
+        return True, set()
+    if result.get("_locked") or result.get("_error"):
+        return True, set()
+    valid_statuses = {
+        "migrated", "skipped-clean", "skipped-shared",
+        "partial", "failed",
+    }
+    excluded = set()
+    for ws_id, row in result.items():
+        if str(ws_id).startswith("_"):
+            continue
+        if not isinstance(row, dict):
+            return True, set()
+        status = str(row.get("status") or "")
+        if status not in valid_statuses:
+            # A row we cannot interpret is not a partial success signal;
+            # it means the migration contract itself is uncertain. Fail the
+            # boot's sync plane closed rather than inventing a clean meaning.
+            return True, set()
+        if status in ("partial", "failed"):
+            excluded.add(str(ws_id))
+    return False, excluded
+
+
 def module_available(module: str) -> bool:
     """True when ``module`` is importable without importing its heavy parents."""
     if module in sys.modules:
@@ -181,7 +244,17 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
         target=_refresh_overlays_bg, name="klanker-overlays", daemon=True
     )
     overlay_thread.start()
-    os.environ.update(entry_ws.env())
+    from .userplane import hardened_workspace_env
+
+    # ws.env() is a replacement environment, not an overlay: resolver-owned
+    # variables it deliberately omits (notably AGENTS_USER/AGENTS_USER_DIR in
+    # a shared room) must be removed from the long-lived serve process too.
+    # A bare update() would preserve exactly those inherited foreign values.
+    serve_env = hardened_workspace_env(entry_ws)
+    for key in list(os.environ):
+        if key not in serve_env:
+            os.environ.pop(key, None)
+    os.environ.update(serve_env)
 
     telegram_on = telegram_would_poll(no_telegram=no_telegram)
     apply_approval_env(telegram=telegram_on)
@@ -309,24 +382,70 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             # runtimes start: project_memory ticking during the file move
             # could re-datom moved memory files, and scrub tombstones must
             # already sit in the op-log before any peer drain runs.
+            migration_total_failure = False
+            migration_excluded: set[str] = set()
             try:
-                from .usermigrate import run_auto_user_split
+                from .usermigrate import (
+                    run_auto_user_split, wait_for_user_split_lock,
+                )
 
-                t0 = time.monotonic()
-                umig = run_auto_user_split(host)
-                delay_ms = (time.monotonic() - t0) * 1000
-                if umig.get("_locked"):
-                    log.info("user-split: skipped (lock held: %s)", umig["_locked"])
+                wait_sec = user_split_lock_wait_sec()
+                if not wait_for_user_split_lock(host, timeout_sec=wait_sec):
+                    migration_total_failure = True
+                    log.error("user-split migration lock still held after "
+                              "%.1fs — workspace/user sync disabled for "
+                              "this boot", wait_sec)
+                    emit_user_split_event({
+                        "action": "lock_timeout", "wait_sec": wait_sec,
+                        "sync": "disabled"})
+                    umig = {"_locked": "timeout"}
                 else:
-                    for ws_id, st in umig.items():
-                        log.info(
-                            "user-split: %s %s (files=%d scrubbed=%d)",
-                            ws_id, st.get("status"), st.get("files_moved", 0),
-                            st.get("entities_scrubbed", 0),
-                        )
-                log.info("user-split migration took %.1f ms", delay_ms)
-            except Exception as exc:  # never block serve on the migration
+                    t0 = time.monotonic()
+                    umig = run_auto_user_split(host)
+                    delay_ms = (time.monotonic() - t0) * 1000
+                    if umig.get("_locked"):
+                        migration_total_failure = True
+                        log.error("user-split: lock remained held after the "
+                                  "bounded wait (%s) — workspace/user sync "
+                                  "disabled for this boot", umig["_locked"])
+                        emit_user_split_event({
+                            "action": "lock_timeout",
+                            "holder": str(umig["_locked"]),
+                            "sync": "disabled"})
+                    else:
+                        for ws_id, st in umig.items():
+                            log.info(
+                                "user-split: %s %s (files=%d scrubbed=%d)",
+                                ws_id, st.get("status"), st.get("files_moved", 0),
+                                st.get("entities_scrubbed", 0),
+                            )
+                        log.info("user-split migration took %.1f ms", delay_ms)
+                total_failure, migration_excluded = classify_user_split_result(umig)
+                migration_total_failure = migration_total_failure or total_failure
+                if migration_total_failure:
+                    log.error("user-split migration incomplete — no workspace "
+                              "sync will start for this boot")
+                    emit_user_split_event({
+                        "action": "total_failure", "sync": "disabled"})
+                for ws_id in sorted(migration_excluded):
+                    st = umig.get(ws_id) if isinstance(umig, dict) else {}
+                    if not isinstance(st, dict):
+                        st = {}
+                    log.error("user-split: %s %s — workspace excluded from "
+                              "sync for this boot",
+                              ws_id, st.get("status") or "malformed-result")
+                    emit_user_split_event({
+                        "action": "workspace_excluded",
+                        "status": str(st.get("status") or "malformed-result"),
+                        "error": str(st.get("error") or st.get("scrub_error") or ""),
+                        "workspace": ws_id}, workspace=ws_id)
+            except Exception as exc:  # sync must fail closed, serve must stay up
+                migration_total_failure = True
+                migration_excluded = set()
                 log.warning("user-split migration failed: %s", exc)
+                emit_user_split_event({
+                    "action": "exception", "error": str(exc),
+                    "sync": "disabled"})
 
             if has_harness:
                 from .routine import start_ticker
@@ -350,32 +469,67 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             from .usersync import (
                 UserSyncRuntime,
                 _set_runtime as _set_user_runtime,
+                reconcile_owner_user_sync,
                 sync_users,
             )
 
             sync_rt = SyncRuntime()
-            cleanup_state["sync_rt"] = sync_rt
-            _set_runtime(sync_rt)
-            user_rt = UserSyncRuntime()
-            cleanup_state["user_rt"] = user_rt
-            _set_user_runtime(user_rt)
-            ws_map = sync_workspaces()
-            user_map = sync_users()
-            sync_rt.attach_hub(_ch.hub(), ws_map, str(host.host_id()))
-            user_rt.attach_hub(_ch.hub(), user_map, str(host.host_id()))
-            _cc.on_client(
-                lambda c: sync_rt.attach_client(
-                    c, [(ws_id, e["dir"]) for ws_id, e in ws_map.items()]
+            if migration_excluded:
+                sync_rt.exclude_workspaces(migration_excluded)
+            ws_map = {}
+            if not migration_total_failure:
+                cleanup_state["sync_rt"] = sync_rt
+                _set_runtime(sync_rt)
+                ws_map = {
+                    ws_id: entry for ws_id, entry in sync_workspaces().items()
+                    if ws_id not in migration_excluded
+                }
+                sync_rt.attach_hub(_ch.hub(), ws_map, str(host.host_id()))
+                _cc.on_client(
+                    lambda c: sync_rt.attach_client(
+                        c, [(ws_id, e["dir"]) for ws_id, e in ws_map.items()]
+                    )
                 )
-            )
-            _cc.on_client(
-                lambda c: user_rt.attach_client(
-                    c, [(uid, e["dir"]) for uid, e in sync_users().items()]
+                sync_rt.start()
+            else:
+                log.error("workspace sync disabled for this boot because "
+                          "user-split migration did not complete cleanly")
+
+            # Backfill owner-fleet user sync for devices paired before the
+            # relay-side first-pairing activation existed. This is metadata
+            # only; the migration gate below still decides whether user sync
+            # may actually run during this boot.
+            try:
+                reconcile_owner_user_sync(host)
+            except Exception as exc:  # noqa: BLE001 - defensive; helper already logs
+                log.warning("owner user sync reconcile failed: %s", exc)
+
+            # The owner user plane is a single store shared by every local
+            # workspace. There is no truthful per-workspace edge to filter,
+            # so any partial/failed workspace migration — and of course a
+            # total migration failure — pauses user sync wholesale for this
+            # boot rather than replicating a half-split memory plane.
+            user_sync_blocked = migration_total_failure or bool(migration_excluded)
+            if not user_sync_blocked:
+                user_rt = UserSyncRuntime()
+                cleanup_state["user_rt"] = user_rt
+                _set_user_runtime(user_rt)
+                user_map = sync_users()
+                user_rt.attach_hub(_ch.hub(), user_map, str(host.host_id()))
+                _cc.on_client(
+                    lambda c: user_rt.attach_client(
+                        c, [(uid, e["dir"]) for uid, e in sync_users().items()]
+                    )
                 )
-            )
+                user_rt.start()
+            else:
+                log.error("user sync disabled for this boot because "
+                          "user-split migration is incomplete")
+                emit_user_split_event({
+                    "action": "user_sync_blocked",
+                    "workspaces": sorted(migration_excluded),
+                    "total_failure": bool(migration_total_failure)})
             _cc.on_client(lambda c: setattr(c, "on_approval", approval_apply))
-            sync_rt.start()
-            user_rt.start()
             try:
                 from agents_relay import notifications as _notifs
                 from .notifsync import project_current_host_notif_prefs, write_notif_datoms

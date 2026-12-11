@@ -186,7 +186,12 @@ def spawn(
         "close_fds": True,
     }
     if ws_obj is not None:
-        kwargs["env"] = ws_obj.env(workdir=wd) if wd else ws_obj.env()
+        from .userplane import hardened_workspace_env
+
+        kwargs["env"] = (
+            hardened_workspace_env(ws_obj, workdir=wd)
+            if wd else hardened_workspace_env(ws_obj)
+        )
     if os.name == "nt":
         kwargs["creationflags"] = (
             subprocess.CREATE_NO_WINDOW

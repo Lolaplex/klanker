@@ -203,6 +203,79 @@ def test_runtime_attach_client_feature_detection_and_hello_composition(tmp_path)
     rt.stop()
 
 
+def test_reconcile_owner_user_sync_backfills_only_host_devices(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.usersync import reconcile_owner_user_sync, sync_users
+
+    host = Host.from_env()
+    owner = host.ensure_owner_user()
+    assert owner.sync_policy == "local"
+    _write_devices(host, {
+        "dev-host-a": {"role": "host"},
+        "dev-host-b": {"role": "host"},
+        "dev-client": {"role": "client"},
+        "dev-guest": {"role": "ws_member", "allowlist": []},
+    })
+
+    result = reconcile_owner_user_sync(host)
+    assert result["changed"] is True
+    assert result["hosts"] == ["dev-host-a", "dev-host-b"]
+    owner = host.user(owner.id)
+    assert owner.sync_policy == "synced"
+    assert set(owner.sync_hosts) == {"dev-host-a", "dev-host-b"}
+    assert sync_users()[owner.id]["hosts"] == frozenset({"dev-host-a", "dev-host-b"})
+
+    # One-shot/idempotent: a second boot observes the non-empty synced
+    # policy and performs no write or re-ordering churn.
+    again = reconcile_owner_user_sync(host)
+    assert again["changed"] is False
+    assert again["reason"] == "already-configured"
+
+
+def test_reconcile_owner_user_sync_handles_synced_empty_and_never_merges_nonempty(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.usersync import reconcile_owner_user_sync
+
+    host = Host.from_env()
+    owner = host.ensure_owner_user()
+    host.update_user(owner.id, sync_policy="synced", sync_hosts=[])
+    _write_devices(host, {"dev-host": {"role": "host"}})
+    result = reconcile_owner_user_sync(host)
+    assert result["changed"] is True
+    assert set(host.user(owner.id).sync_hosts) == {"dev-host"}
+
+    # A non-empty synced set is operator state, not a backfill candidate:
+    # newly paired hosts do not silently join through this boot reconcile.
+    host.update_user(owner.id, sync_policy="synced", sync_hosts=["dev-existing"])
+    _write_devices(host, {
+        "dev-host": {"role": "host"},
+        "dev-new": {"role": "host"},
+    })
+    result = reconcile_owner_user_sync(host)
+    assert result["changed"] is False
+    assert set(host.user(owner.id).sync_hosts) == {"dev-existing"}
+
+
+def test_reconcile_owner_user_sync_no_host_devices_stays_local(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.usersync import reconcile_owner_user_sync
+
+    host = Host.from_env()
+    owner = host.ensure_owner_user()
+    _write_devices(host, {
+        "dev-client": {"role": "client"},
+        "dev-guest": {"role": "ws_member", "allowlist": []},
+    })
+    result = reconcile_owner_user_sync(host)
+    assert result["changed"] is False
+    assert result["reason"] == "no-host-devices"
+    assert host.user(owner.id).sync_policy == "local"
+
+
 def test_sync_users_only_synced_nonempty_host_allowlist(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     from agents_workspace import Host
@@ -336,3 +409,70 @@ def test_spoke_never_transmits_user_plane_when_device_not_listed(tmp_path, monke
     rt._reconcile_client_users()
     assert [w.uid for w in rt._client_workers["hub1"]] == [user.id]
     rt.stop()
+
+
+def _write_hubs(host, rows: dict) -> None:
+    cdir = host.dir / "clients"
+    cdir.mkdir(parents=True, exist_ok=True)
+    (cdir / "hubs.json").write_text(json.dumps({"hubs": rows}), encoding="utf-8")
+
+
+def test_reconcile_owner_link_unions_own_spoke_device_id(tmp_path, monkeypatch):
+    """A pure spoke has no registry rows for itself — its sender ACL matches
+    its own hub-link device id, so owner-marked links must join sync_hosts
+    or the spoke receives fan-out but can never upload (relay side: the
+    hub fan-out allowlist separately carries the spoke id)."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.usersync import reconcile_owner_user_sync
+
+    host = Host.from_env()
+    owner = host.ensure_owner_user()
+    # Pure spoke: empty device registry, one owner-marked hub link.
+    _write_hubs(host, {
+        "hub-main": {"hub_url": "https://hub:8787", "device_id": "dev-self",
+                     "owner_link": True},
+    })
+    result = reconcile_owner_user_sync(host)
+    assert result["changed"] is True
+    assert list(host.user(owner.id).sync_hosts) == ["dev-self"]
+
+
+def test_reconcile_owner_link_excludes_ws_member_and_legacy(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.usersync import reconcile_owner_user_sync
+
+    host = Host.from_env()
+    owner = host.ensure_owner_user()
+    _write_hubs(host, {
+        "hub-guest": {"hub_url": "https://other:8787",
+                      "device_id": "dev-guest-cred", "owner_link": False},
+        "hub-legacy": {"hub_url": "https://old:8787",
+                       "device_id": "dev-legacy"},
+        "hub-owner": {"hub_url": "https://hub:8787",
+                      "device_id": "dev-self", "owner_link": True},
+    })
+    result = reconcile_owner_user_sync(host)
+    assert result["changed"] is True
+    # ws_member credentials never authorize the owner user plane; unmarked
+    # legacy rows are ambiguous and stay out until re-linked.
+    assert list(host.user(owner.id).sync_hosts) == ["dev-self"]
+
+
+def test_reconcile_owner_link_unions_with_registry_hosts(tmp_path, monkeypatch):
+    """Mixed hub+spoke host: registry host devices and own owner-link ids
+    union into one fleet set."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.usersync import reconcile_owner_user_sync
+
+    host = Host.from_env()
+    owner = host.ensure_owner_user()
+    _write_devices(host, {"dev-remote": {"role": "host"},
+                          "dev-guest": {"role": "ws_member"}})
+    _write_hubs(host, {"hub-up": {"hub_url": "https://up:8787",
+                                  "device_id": "dev-self", "owner_link": True}})
+    result = reconcile_owner_user_sync(host)
+    assert result["changed"] is True
+    assert set(host.user(owner.id).sync_hosts) == {"dev-remote", "dev-self"}

@@ -337,3 +337,40 @@ def test_member_profile_cookie_self_never_falls_back_to_owner(host, monkeypatch)
         assert mgmt._dispatch(req, "GET") is True
         assert req.error[0] == 404
         assert "no member binding" in req.error[1]
+
+
+def test_hub_connect_persists_owner_link_marker(host, monkeypatch):
+    """The redeem discriminates owner-fleet pairings from ws-invite links:
+    only the former may ever carry the owner user plane (klanker user-sync
+    reconcile reads the marker — ws_member credentials must never authorize
+    it)."""
+    monkeypatch.setattr(mgmt, "_hubs_path",
+                        lambda: host.clients / "hubs.json")
+    monkeypatch.setattr(mgmt, "_runtime", lambda: None)
+
+    import agents_relay.channel_client as cc
+
+    def make_fake(ws_grant):
+        def fake_connect(url, cred, *, label=""):
+            rows = json.loads((host.clients / "hubs.json").read_text()) \
+                if (host.clients / "hubs.json").exists() else {"hubs": {}}
+            rows["hubs"]["hub1"] = {
+                "hub_url": url, "device_id": "dev-me", "label": label,
+                "last_seq": 0, "connected_at": 1}
+            (host.clients / "hubs.json").write_text(json.dumps(rows))
+            return {"hub_id": "hub1", "device_id": "dev-me",
+                    "ws": ws_grant, "reused": False,
+                    "hub_url": url, "label": label}
+        return fake_connect
+
+    monkeypatch.setattr(cc, "connect_hub", make_fake("ws-abc"))
+    out = mgmt.hub_connect({"url": "https://hub:8787/#pair=ABCD"})
+    assert out["ok"] is True
+    rows = json.loads((host.clients / "hubs.json").read_text())["hubs"]
+    assert rows["hub1"]["owner_link"] is False
+
+    monkeypatch.setattr(cc, "connect_hub", make_fake(""))
+    out = mgmt.hub_connect({"url": "https://hub:8787/#pair=ABCD"})
+    assert out["ok"] is True
+    rows = json.loads((host.clients / "hubs.json").read_text())["hubs"]
+    assert rows["hub1"]["owner_link"] is True
