@@ -59,7 +59,7 @@ export function Select({
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
-        <BaseSelect.Positioner className="z-[70]" sideOffset={4}>
+        <BaseSelect.Positioner className="z-[95]" sideOffset={4}>
           <BaseSelect.Popup className={`min-w-40 max-h-64 overflow-y-auto border border-strong bg-surface ${variant === "pill" ? "rounded-lg" : "rounded-md"} shadow-lg font-mono text-xs py-1 outline-none klanker-menu-enter`}>
             {options.map((o) => (
               <BaseSelect.Item

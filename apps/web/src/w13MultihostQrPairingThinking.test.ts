@@ -128,7 +128,7 @@ describe("W13C composer thinking and ACP controls", () => {
     assert.match(pmp, /writeReasoningLevel/, "reasoning level still written from the model picker");
     assert.match(pmp, /useLongPress/, "W25: row long-press opens the effort dropdown");
     assert.match(pmp, /openMenu/, "W25: row right-click opens the effort dropdown");
-    // ACP mode/thinking/speed live in the picker's per-agent options drill.
+    // ACP mode lives on the composer pill; thinking/speed live in the picker's per-agent options drill.
     assert.ok(!/acp-mode-controls/.test(s), "ACP controls leaked back into the composer row");
     assert.match(pmp, /acp-options-drill/, "ACP agent options drill missing");
     assert.match(pmp, /key: "thought_level"/, "ACP thinking options missing");
