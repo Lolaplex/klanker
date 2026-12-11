@@ -13,14 +13,15 @@ import {
   type EffortFamilyEntry,
   type EffortFamilyGroup,
 } from "../modelEffort";
-import { readReasoningLevel, writeReasoningLevel, type ReasoningLevel } from "../services/turnMode";
+import { readAcpPref, readReasoningLevel, writeAcpPref, writeReasoningLevel, type ReasoningLevel } from "../services/turnMode";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 
 type EffortMenuTarget =
   | { kind: "family"; family: EffortFamilyGroup<PickRow> }
-  | { kind: "llm"; row: PickRow };
+  | { kind: "llm"; row: PickRow }
+  | { kind: "acp"; provider: ProviderRow };
 
 const REASONING_MENU_LEVELS: Exclude<ReasoningLevel, "auto">[] = ["off", "low", "medium", "high"];
 
@@ -66,6 +67,7 @@ export function ProviderModelPicker({
   const sheetModeRef = useRef(false);
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>({});
   const [reasoning, setReasoning] = useState<ReasoningLevel>(() => readReasoningLevel());
+  const [, bumpAcpPrefTick] = useState(0);
   const [autoLoadingAcp, setAutoLoadingAcp] = useState(false);
   const autoProbedAcpRef = useRef<Set<string>>(new Set());
   const onRefreshRef = useRef(onRefresh);
@@ -214,6 +216,17 @@ export function ProviderModelPicker({
   const canonicalVariants = (family: EffortFamilyGroup<PickRow>) =>
     [...family.variants].sort((a, b) => EFFORT_SUFFIXES.indexOf(a.effort) - EFFORT_SUFFIXES.indexOf(b.effort));
 
+  const setAcpField = (provider: ProviderRow, field: "mode" | "thought_level" | "speed", value: string) => {
+    if (!value) return;
+    writeAcpPref(provider.name, { [field]: value });
+    if (field === "mode") {
+      try {
+        window.dispatchEvent(new CustomEvent("klanker:acp-mode", { detail: { provider: provider.name, mode: value } }));
+      } catch {}
+    }
+    bumpAcpPrefTick((t) => t + 1);
+  };
+
   const menuItemsFor = (target: EffortMenuTarget): ContextMenuItem[] => {
     if (target.kind === "family") {
       const effective = effectiveFamilyVariant(target.family);
@@ -227,6 +240,7 @@ export function ProviderModelPicker({
         },
       }));
     }
+    if (target.kind !== "llm") return [];
     const row = target.row;
     const key = `${row.provider}:${row.model}`;
     const saved = readModelEffort(key);
@@ -245,6 +259,12 @@ export function ProviderModelPicker({
 
   const openTargetMenuAt = (target: EffortMenuTarget, x: number, y: number) => {
     if (disabled) return;
+    // ACP agent options are a drill panel, not a flat menu — mode/thinking/
+    // speed each need an option list a context menu cannot carry.
+    if (target.kind === "acp") {
+      setEffortDrill(target);
+      return;
+    }
     // Long-press inside an already-open touch sheet drills in place. Opening
     // a second sheet here would trap the model picker underneath it.
     if (open && sheetMode) {
@@ -268,13 +288,18 @@ export function ProviderModelPicker({
               e.preventDefault();
               return;
             }
+            if (target.kind === "acp") {
+              e.preventDefault();
+              setEffortDrill(target);
+              return;
+            }
             openMenu(e, menuItemsFor(target));
           },
           ...bindLongPress(target),
         }
       : {};
 
-  const renderRow = (row: PickRow, showProvider: boolean, trailingAction?: ReactNode) => {
+  const renderRow = (row: PickRow, showProvider: boolean, trailingAction?: ReactNode, acpProvider?: ProviderRow) => {
     const selected = picksEqual(pick, row);
     const starred = isStarred(row, favorites);
     const rawModel = row.displayModel || row.model;
@@ -293,7 +318,7 @@ export function ProviderModelPicker({
           onClick={() => commit({ provider: row.provider, model: row.model })}
           disabled={disabled}
           title={disabled ? "Host offline — model switching is read-only" : rawId}
-          {...effortMenuProps(isAcp ? null : { kind: "llm", row })}
+          {...effortMenuProps(isAcp ? (acpProvider ? { kind: "acp", provider: acpProvider } : null) : { kind: "llm", row })}
           className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
               ? "bg-elevated text-ink-primary"
@@ -393,11 +418,11 @@ export function ProviderModelPicker({
     );
   };
 
-  const renderEntry = (entry: EffortFamilyEntry<PickRow>, showProvider: boolean): ReactNode =>
-    entry.type === "family" ? renderFamily(entry, showProvider) : renderRow(entry.row, showProvider);
+  const renderEntry = (entry: EffortFamilyEntry<PickRow>, showProvider: boolean, acpProvider?: ProviderRow): ReactNode =>
+    entry.type === "family" ? renderFamily(entry, showProvider) : renderRow(entry.row, showProvider, undefined, acpProvider);
 
-  const renderEntries = (list: PickRow[], showProvider: boolean): ReactNode =>
-    groupEffortFamilies(list).map((entry) => renderEntry(entry, showProvider));
+  const renderEntries = (list: PickRow[], showProvider: boolean, acpProvider?: ProviderRow): ReactNode =>
+    groupEffortFamilies(list).map((entry) => renderEntry(entry, showProvider, acpProvider));
 
   const renderAgent = (provider: ProviderRow, agentRows: PickRow[], entries: EffortFamilyEntry<PickRow>[]) => {
     const label = providerDisplayName(provider);
@@ -430,6 +455,7 @@ export function ProviderModelPicker({
                 Load models
               </button>
             ) : undefined,
+            provider,
           )}
           {provider.error ? <div className="px-3 pb-1 text-[10px] text-danger">{provider.error}</div> : null}
         </div>
@@ -443,6 +469,8 @@ export function ProviderModelPicker({
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpandedAgents((cur) => ({ ...cur, [provider.name]: !(expandedAgents[provider.name] ?? activeAgent) }))}
+            title={disabled ? "Host offline — agent options are read-only" : `${provider.name} — right-click / long-press for agent options`}
+            {...effortMenuProps({ kind: "acp", provider })}
             className="flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-ink-secondary hover:bg-hover hover:text-ink-primary"
           >
             <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
@@ -457,7 +485,7 @@ export function ProviderModelPicker({
           // W25: no inner scroll container — expansion content flows in the
           // picker's single outer scroll context so wheel/touch never traps.
           <div data-testid={`acp-models-${provider.name}`}>
-            {entries.map((entry) => renderEntry(entry, false))}
+            {entries.map((entry) => renderEntry(entry, false, provider))}
           </div>
         ) : null}
       </div>
@@ -634,7 +662,59 @@ export function ProviderModelPicker({
         )}
       </div>
 
-      {effortDrill ? (
+      {effortDrill?.kind === "acp" ? (
+        (() => {
+          const provider = effortDrill.provider;
+          const pref = readAcpPref(provider.name);
+          const groups: { key: "mode" | "thought_level" | "speed"; label: string; options: string[]; current: string }[] = [
+            { key: "mode", label: "mode", options: provider.modes ?? [], current: pref.mode || provider.modes?.[0] || "" },
+            {
+              key: "thought_level",
+              label: "thinking",
+              options: provider.thought_levels ?? [],
+              current: pref.thought_level || provider.thought_level || provider.thought_levels?.[0] || "",
+            },
+            { key: "speed", label: "speed", options: provider.speeds ?? [], current: pref.speed || provider.speed || provider.speeds?.[0] || "" },
+          ];
+          return (
+            <div className="py-1" data-testid="acp-options-drill">
+              <button
+                type="button"
+                onClick={() => setEffortDrill(null)}
+                className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
+              >
+                ← {providerDisplayName(provider)} options
+              </button>
+              <div className="flex items-center gap-2 px-4 pb-1">
+                <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                <span className="font-mono text-[12px] text-ink-primary">{provider.name}</span>
+                <span className="rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">ACP</span>
+              </div>
+              {groups.map((group) =>
+                group.options.length ? (
+                  <div key={group.key} className="py-0.5" data-testid={`acp-option-${group.key}`}>
+                    <div className="px-4 pb-0.5 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{group.label}</div>
+                    {group.options.map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setAcpField(provider, group.key, option)}
+                        className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
+                      >
+                        <span className="inline-flex h-3.5 w-3.5 items-center justify-center">
+                          {option === group.current ? <Check className="h-3.5 w-3.5" /> : null}
+                        </span>
+                        <span className="flex-1">{option}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null,
+              )}
+            </div>
+          );
+        })()
+      ) : effortDrill ? (
         <div className="py-1" data-testid="effort-drill">
           <button
             type="button"

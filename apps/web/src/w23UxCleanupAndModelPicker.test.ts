@@ -349,15 +349,16 @@ describe("unified model picker effort families", () => {
     }
   });
 
-  it("leaves single non-family ACP rows menu-free without suppressing the native menu", async () => {
+  it("drills single non-family ACP rows into the agent options panel", async () => {
     const r = await renderPicker({ pick: { provider: "acp.devin", model: "adaptive" } });
     try {
       await openPicker();
       const row = panelRow("acp.devin:adaptive") as HTMLButtonElement;
       assert.ok(row, "adaptive row missing");
       const event = await contextmenu(row);
-      assert.equal(document.querySelector('[data-testid="context-menu"]'), null, "adaptive has no effort variants — no effort menu must open");
-      assert.equal(event.defaultPrevented, false, "rows without a menu must leave the native browser menu alone");
+      assert.equal(document.querySelector('[data-testid="context-menu"]'), null, "ACP tuning drills in place — no flat context menu");
+      assert.equal(event.defaultPrevented, true, "ACP rows own the contextmenu for the options drill");
+      assert.ok(document.querySelector('[data-testid="acp-options-drill"]'), "agent options drill missing");
     } finally {
       r.unmount();
     }

@@ -246,15 +246,15 @@ describe("W12D picker and composer ACP split", () => {
       persona: "default",
       providers: [{ ...providers[1], modes: ["smart", "ask", "plan"] }],
       pick: { provider: "acp.devin", model: "swe-2-1-medium" },
-      acpMode: "smart",
       onPick: () => {},
       onStar: () => {},
     };
     const r = await renderInDom(React.createElement(PowerComposer, props as never));
     try {
       assert.equal(document.querySelector('[data-testid="turn-mode-selector"]'), null, "turn-mode radios leaked under ACP");
-      assert.ok(document.querySelector('[data-testid="acp-mode-controls"]'), "ACP controls missing");
-      assert.ok(document.querySelector('button[aria-label="ACP mode"]'), "monochrome ACP mode Select missing");
+      // ACP tuning moved into the model picker's agent-options drill —
+      // the composer row stays a single line (attach + picker + mic + send).
+      assert.equal(document.querySelector('[data-testid="acp-mode-controls"]'), null, "ACP controls leaked back into the composer row");
       assert.equal(document.querySelector("select"), null, "native ACP select remains");
     } finally {
       r.unmount();

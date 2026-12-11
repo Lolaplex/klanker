@@ -2684,7 +2684,6 @@ export function App() {
                       });
                       return resolved.provider ? { provider: resolved.provider, model: resolved.model } : stored;
                     })()}
-                    acpMode={selectedAcpMode}
                     favorites={chatFavorites}
                     providersStale={providersStale}
                     providersDisabled={providersDisabled}

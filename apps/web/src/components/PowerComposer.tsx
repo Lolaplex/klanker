@@ -2,15 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Mic, Paperclip, Square, X } from "lucide-react";
 import type { KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
 import { api } from "../services/api";
-import {
-  readAcpPref,
-  writeAcpPref,
-} from "../services/turnMode";
 import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi";
 import type { OutAttachment } from "./ChatConsole";
 import type { UsageStats } from "./ToolTimeline";
 import { ProviderModelPicker } from "./ProviderModelPicker";
-import { Select } from "./ui/Select";
 
 export const SLASH_COMMANDS = [
   { cmd: "/retry", help: "regenerate the last answer" },
@@ -50,7 +45,6 @@ export function PowerComposer(props: {
   onSteer: () => Promise<void>;
   onStop?: () => void;
   steerNote?: string;
-  acpMode?: string;
   files: OutAttachment[];
   setFiles: React.Dispatch<React.SetStateAction<OutAttachment[]>>;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -76,7 +70,7 @@ export function PowerComposer(props: {
   const {
     instance, input, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
     files, setFiles, textareaRef, fileRef, isLoading, sendHold, displaySpeaker,
-    session, workspace, persona, providers = [], pickProvider, onSteer, onStop, steerNote, acpMode = "",
+    session, workspace, persona, providers = [], pickProvider, onSteer, onStop, steerNote,
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
   } = props;
@@ -94,22 +88,6 @@ export function PowerComposer(props: {
   const chunksRef = useRef<Blob[]>([]);
   const slashes = useMemo(() => slashMatches(input), [input]);
   const mquery = useMemo(() => mentionQuery(input), [input]);
-  const activeProvider = pick?.provider || pickProvider || "";
-  const isAcp = activeProvider.toLowerCase().startsWith("acp.");
-  const providerRow = useMemo(() => providers.find((p) => p.name === activeProvider), [providers, activeProvider]);
-  const modes = useMemo(() => providerRow?.modes || [], [providerRow]);
-  const thoughtLevels = useMemo(() => providerRow?.thought_levels || [], [providerRow]);
-  const speeds = useMemo(() => providerRow?.speeds || [], [providerRow]);
-  const [acpPrefTick, setAcpPrefTick] = useState(0);
-  void acpPrefTick;
-  const acpPref = isAcp ? readAcpPref(activeProvider) : {};
-  const setAcpField = (field: "mode" | "thought_level" | "speed", value: string) => {
-    writeAcpPref(activeProvider, { [field]: value });
-    setAcpPrefTick((v) => v + 1);
-    if (field === "mode") {
-      window.dispatchEvent(new CustomEvent("klanker:acp-mode", { detail: { mode: value, provider: activeProvider } }));
-    }
-  };
 
   useEffect(() => {
     if (!note) return;
@@ -369,47 +347,11 @@ export function PowerComposer(props: {
             className="w-full min-w-0 flex-1 resize-none self-center overflow-hidden border-0 bg-transparent px-3.5 py-3 font-mono text-sm leading-snug text-ink-primary outline-none placeholder-ink-dim"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-subtle px-2.5 pb-2 pt-1 text-[10px] text-ink-muted md:flex-nowrap md:gap-1.5">
-          <button type="button" onClick={() => fileRef.current?.click()} title="Attach files" aria-label="Attach files" className="order-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
+        <div className="flex items-center gap-2 border-t border-subtle px-2.5 pb-2 pt-1 text-[10px] text-ink-muted md:gap-1.5">
+          <button type="button" onClick={() => fileRef.current?.click()} title="Attach files" aria-label="Attach files" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
             <Paperclip className="h-3.5 w-3.5" />
           </button>
-          {isAcp ? (
-          <div className="order-3 flex min-w-0 basis-full flex-wrap items-center gap-2 md:order-2 md:basis-auto md:flex-nowrap md:gap-1.5">
-              <div className="flex min-w-0 flex-wrap items-center gap-2 md:flex-nowrap md:gap-1" data-testid="acp-mode-controls">
-                <span className="inline-flex h-11 items-center rounded-full border border-subtle bg-transparent px-2 text-[9px] uppercase tracking-wide text-ink-muted md:h-8">ACP</span>
-                {modes.length ? (
-                  <Select
-                    ariaLabel="ACP mode"
-                    value={acpPref.mode || acpMode || modes[0] || ""}
-                    variant="pill"
-                    options={modes.map((m) => ({ value: m, label: m }))}
-                    onChange={(mode) => setAcpField("mode", mode)}
-                  />
-                ) : null}
-                {thoughtLevels.length ? (
-                  <Select
-                    ariaLabel="ACP thinking"
-                    testId="acp-thought-select"
-                    value={acpPref.thought_level || providerRow?.thought_level || thoughtLevels[0] || ""}
-                    variant="pill"
-                    options={thoughtLevels.map((m) => ({ value: m, label: m }))}
-                    onChange={(level) => setAcpField("thought_level", level)}
-                  />
-                ) : null}
-                {speeds.length ? (
-                  <Select
-                    ariaLabel="ACP speed"
-                    testId="acp-speed-select"
-                    value={acpPref.speed || providerRow?.speed || speeds[0] || ""}
-                    variant="pill"
-                    options={speeds.map((m) => ({ value: m, label: m }))}
-                    onChange={(speed) => setAcpField("speed", speed)}
-                  />
-                ) : null}
-              </div>
-          </div>
-          ) : null}
-          <div className="order-2 flex min-w-0 flex-1 items-center justify-end gap-2 md:order-3 md:ml-auto md:flex-none md:gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center justify-end gap-2 md:gap-1.5">
             {note || steerNote ? (
               <span className="hidden min-w-0 max-w-40 truncate text-[10px] text-ink-muted md:inline" title={note || steerNote}>{note || steerNote}</span>
             ) : null}

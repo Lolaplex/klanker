@@ -128,10 +128,13 @@ describe("W13C composer thinking and ACP controls", () => {
     assert.match(pmp, /writeReasoningLevel/, "reasoning level still written from the model picker");
     assert.match(pmp, /useLongPress/, "W25: row long-press opens the effort dropdown");
     assert.match(pmp, /openMenu/, "W25: row right-click opens the effort dropdown");
-    assert.match(s, /ariaLabel="ACP thinking"/);
-    assert.match(s, /testId="acp-thought-select"/);
-    assert.match(s, /ariaLabel="ACP speed"/);
-    assert.match(s, /testId="acp-speed-select"/);
+    // ACP mode/thinking/speed live in the picker's per-agent options drill.
+    assert.ok(!/acp-mode-controls/.test(s), "ACP controls leaked back into the composer row");
+    assert.match(pmp, /acp-options-drill/, "ACP agent options drill missing");
+    assert.match(pmp, /key: "thought_level"/, "ACP thinking options missing");
+    assert.match(pmp, /key: "speed"/, "ACP speed options missing");
+    assert.match(pmp, /acp-option-\$\{group\.key\}/, "ACP option rows missing");
+    assert.match(pmp, /writeAcpPref/, "ACP prefs not written from the picker");
   });
 
   it("persists reasoning and per-provider ACP preferences and wires them into streamChat", () => {

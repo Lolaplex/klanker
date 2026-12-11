@@ -303,12 +303,12 @@ describe("U19 event wiring and ACP mode persistence", () => {
 
   it("persists the selected ACP mode per chat/host and passes it forward on turns", () => {
     const app = src("src/App.tsx");
-    const composer = src("src/components/PowerComposer.tsx");
+    const picker = src("src/components/ProviderModelPicker.tsx");
     const api = src("src/services/api.ts");
     assert.ok(app.includes("klanker.acp-mode."), "ACP mode storage key missing");
     assert.ok(app.includes("setAcpModes"), "ACP mode state missing");
     assert.ok(app.includes("mode: acpMode"), "ACP mode is not passed in the turn payload");
-    assert.ok(composer.includes("value={acpPref.mode || acpMode || modes[0]"), "ACP mode select is not controlled");
+    assert.ok(picker.includes("writeAcpPref(provider.name"), "ACP mode select is not controlled");
     assert.ok(api.includes("mode?: string"), "streamChat wire type lacks mode");
   });
 });
