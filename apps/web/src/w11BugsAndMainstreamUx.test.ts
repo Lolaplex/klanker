@@ -645,7 +645,7 @@ describe("W11 mainstream provider picker", () => {
       setInputValue(search, "deepseek");
       await flush(15);
       assert.equal(document.querySelector('[data-testid="provider-group-openrouter.local"]'), null, "search must leave grouped browsing mode");
-      assert.equal(document.body.textContent?.includes("workspace default"), false, "workspace default row must not crowd search results");
+      assert.equal(document.querySelector('[data-testid="model-picker-scroll"] button[title="Auto"]'), null, "the unset-pick row must not crowd search results");
       const flatRow = document.querySelector('[role="dialog"] button[title="openrouter.local:deepseek/deepseek-v4.1-flash-1017"]');
       assert.ok(flatRow, "flat search row missing");
       assert.ok(flatRow.textContent?.includes("DeepSeek V4.1 Flash 1017"), "primary model missing");
@@ -663,7 +663,7 @@ describe("W11 mainstream provider picker", () => {
     }
   });
 
-  it("keeps browsing ordered workspace default → favorites → grouped LLM sections → ACP, and hides unconfigured hosted rows", async () => {
+  it("keeps browsing ordered unset-pick row → favorites → grouped LLM sections → ACP, and hides unconfigured hosted rows", async () => {
     const providers: ProviderRow[] = [
       { name: "openrouter", kind: "openai_compat", key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: false, auto_discover: true, models: ["openai/gpt-5"] },
       { name: "lmstudio", kind: "openai_compat", key_env: "LMSTUDIO_API_KEY", key_required: false, key_configured: false, auto_discover: true, models: ["qwen3-coder", "llama.cpp"] },
@@ -684,13 +684,18 @@ describe("W11 mainstream provider picker", () => {
       const text = document.body.textContent || "";
       assert.ok(!text.includes("OpenRouter"), "unconfigured required-key OpenRouter must be invisible in the picker");
       assert.ok(document.querySelector('[data-testid="provider-group-lmstudio"]'), "keyless LM Studio group missing");
-      const modelsHeader = text.indexOf("MODELS");
+      assert.ok(!text.includes("workspace default"), "klanker#260: workspace-default provenance copy must be gone");
+      // klanker#260: the unset-pick row reads "Auto" with no provenance copy.
+      // Order is checked inside the scroll panel so the trigger's own empty
+      // "Auto" label cannot shadow the row position.
+      const panelText = document.querySelector('[data-testid="model-picker-scroll"]')?.textContent || "";
+      const modelsHeader = panelText.indexOf("MODELS");
       const order = [
-        text.indexOf("workspace default"),
-        text.indexOf("favorites"),
+        panelText.indexOf("Auto"),
+        panelText.indexOf("favorites"),
         modelsHeader,
-        text.indexOf("LM Studio", modelsHeader),
-        text.indexOf("CODING AGENTS · ACP"),
+        panelText.indexOf("LM Studio", modelsHeader),
+        panelText.indexOf("CODING AGENTS · ACP"),
       ];
       assert.ok(order.every((idx) => idx >= 0), `browsing section missing: ${order.join(",")}`);
       assert.deepEqual([...order].sort((a, b) => a - b), order, `browsing order broken: ${order.join(",")}`);
@@ -823,16 +828,20 @@ describe("W11 mainstream composer", () => {
     }
   });
 
-  it("uses two thumb-sized control rows on mobile while keeping compact desktop density", () => {
+  it("keeps one thumb-sized control row on mobile while keeping compact desktop density", () => {
     const src = (p: string) => readFileSync(p, "utf-8");
     const s = src("src/components/PowerComposer.tsx");
     assert.match(s, /flex flex-wrap items-center gap-2 border-t border-subtle/, "composer control strip must wrap instead of overlapping on narrow viewports");
-    assert.match(s, /order-3 flex min-w-0 basis-full flex-wrap/, "tuning row must drop to its own full-width row on mobile");
-    assert.match(s, /md:order-2 md:basis-auto md:flex-nowrap/, "desktop must keep the single-line tuning order");
+    // klanker#257: the composer is back to ONE row (plus input) — the ACP
+    // pill row with its own full-width mobile line is gone entirely.
+    assert.ok(!s.includes("basis-full"), "no control may drop to a second full-width row on mobile");
+    assert.ok(!s.includes("acp-mode-controls"), "ACP pill row must be gone");
     assert.match(s, /h-11 w-11 shrink-0 items-center justify-center rounded-md[^"]*md:h-7 md:w-7/, "attach must be 44px on mobile, 28px on desktop");
     assert.match(s, /md:h-8 md:w-8/, "send/voice desktop compact sizing missing");
     assert.ok(!s.includes('data-testid="turn-mode-selector"'), "W23: AUTO/FAST/AGENT turn-mode selector removed — routing is always dynamic");
     assert.ok(!s.includes('testId="reasoning-selector"'), "W23: standalone Think: selector removed — reasoning effort lives inside the model picker");
+    const modePicker = src("src/components/AgentModePicker.tsx");
+    assert.match(modePicker, /h-11 w-11[^"]*md:h-8 md:w-8/, "agent mode control must be thumb-sized on mobile and compact on desktop");
     const picker = src("src/components/ProviderModelPicker.tsx");
     assert.match(picker, /h-11 min-w-0 max-w-none flex-1 md:h-8/, "composer provider trigger must stretch thumb-height on mobile and stay compact on desktop");
     assert.match(picker, /min-h-11/, "picker rows must be thumb-height on mobile");

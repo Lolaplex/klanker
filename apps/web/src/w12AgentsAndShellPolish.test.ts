@@ -223,7 +223,7 @@ describe("W12D picker and composer ACP split", () => {
     }
   });
 
-  it("hides AUTO/FAST/AGENT under ACP and renders the clean ACP mode selector", async () => {
+  it("hides AUTO/FAST/AGENT under ACP and renders the icon-only agent mode control", async () => {
     const props = {
       instance: inst,
       input: "hello",
@@ -245,16 +245,23 @@ describe("W12D picker and composer ACP split", () => {
       workspace: "alpha",
       persona: "default",
       providers: [{ ...providers[1], modes: ["smart", "ask", "plan"] }],
-      pick: { provider: "acp.devin", model: "swe-2-1-medium" },
-      acpMode: "smart",
+      pick: { provider: "acp.devin", model: "swe-2-1-medium", options: { acp_mode: "smart" } },
+      executionOptions: { acp_mode: "smart" },
+      onExecutionOptionsChange: () => {},
       onPick: () => {},
       onStar: () => {},
     };
     const r = await renderInDom(React.createElement(PowerComposer, props as never));
     try {
       assert.equal(document.querySelector('[data-testid="turn-mode-selector"]'), null, "turn-mode radios leaked under ACP");
-      assert.ok(document.querySelector('[data-testid="acp-mode-controls"]'), "ACP controls missing");
-      assert.ok(document.querySelector('button[aria-label="ACP mode"]'), "monochrome ACP mode Select missing");
+      // klanker#257/#258: the ACP pill row is gone entirely — agent mode is the
+      // icon-only control, thinking/speed live in the picker drill-in.
+      assert.equal(document.querySelector('[data-testid="acp-mode-controls"]'), null, "ACP pill row must be gone");
+      assert.equal(document.querySelector('button[aria-label="ACP mode"]'), null, "ACP mode select pill must be gone");
+      const trigger = document.querySelector('[data-testid="agent-mode-trigger"]') as HTMLButtonElement;
+      assert.ok(trigger, "icon-only agent mode control missing");
+      assert.ok(trigger.querySelector("svg"), "mode trigger must render the active mode icon");
+      assert.equal(trigger.textContent?.trim(), "", "mode trigger must be icon-only");
       assert.equal(document.querySelector("select"), null, "native ACP select remains");
     } finally {
       r.unmount();

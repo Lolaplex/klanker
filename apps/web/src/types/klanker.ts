@@ -19,6 +19,9 @@ export interface ProviderRow {
   model?: string;
   when?: string;
   models?: string[];
+  /** Probe-reported current/default agent mode beside the `modes` list
+   *  (ACP capability cache) — display-only fallback, never a wire default. */
+  mode?: string;
   modes?: string[];
   thought_level?: string;
   thought_levels?: string[];

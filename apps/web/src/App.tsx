@@ -1465,7 +1465,6 @@ export function App() {
    *  is not conversation content. opts.reuseAssistant (only with
    *  /retry): stream the regenerated answer into the last assistant
    *  bubble instead of stacking a duplicate pair (klanker#169 U15). */
-  const selectedAcpMode = chatPicks[pickKey]?.options?.acp_mode || "";
   const storedDisplayedPick = chatPicks[pickKey];
   const resolvedDisplayedPick = resolveTurnProvider({
     providers: chatProviders,
@@ -2851,7 +2850,6 @@ export function App() {
                     sendHold={sendHold}
                     providers={chatProviders}
                     pick={displayedChatPick}
-                    acpMode={selectedAcpMode}
                     executionOptions={displayedChatPick?.options}
                     onExecutionOptionsChange={handleExecutionOptionsChange}
                     favorites={chatFavorites}

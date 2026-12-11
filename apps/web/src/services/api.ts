@@ -1474,6 +1474,7 @@ export const api = {
           models: Array.isArray(p.models)
             ? p.models.filter((m): m is string => typeof m === "string" && m !== "")
             : undefined,
+          mode: wstr(p.mode),
           modes: Array.isArray(p.modes)
             ? p.modes.filter((m): m is string => typeof m === "string")
             : undefined,
@@ -1557,6 +1558,7 @@ export const api = {
           models: Array.isArray(p.models)
             ? p.models.filter((m): m is string => typeof m === "string" && m !== "")
             : undefined,
+          mode: wstr(p.mode),
           modes: Array.isArray(p.modes)
             ? p.modes.filter((m): m is string => typeof m === "string")
             : undefined,

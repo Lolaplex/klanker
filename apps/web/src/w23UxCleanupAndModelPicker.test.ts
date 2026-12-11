@@ -875,7 +875,7 @@ function composerProps(overrides: Record<string, unknown> = {}) {
 }
 
 describe("composer cleanup", () => {
-  it("ACP option controls emit server-pick patches and never write localStorage prefs", async () => {
+  it("agent mode control emits server-pick patches and never writes localStorage prefs", async () => {
     const patches: unknown[] = [];
     const providers = [{
       name: "acp.devin",
@@ -894,18 +894,17 @@ describe("composer cleanup", () => {
       onExecutionOptionsChange: (patch: unknown) => patches.push(patch),
     })));
     try {
-      const mode = document.querySelector('button[aria-label="ACP mode"]') as HTMLButtonElement;
-      assert.ok(mode, "ACP mode select missing");
-      await click(mode);
+      // klanker#257/#258: the pill-row selects are gone — mode is the icon-only
+      // dropdown; thinking/speed live in the model picker's drill-in.
+      assert.equal(document.querySelector('button[aria-label="ACP mode"]'), null, "ACP mode select pill must be gone");
+      assert.equal(document.querySelector('[data-testid="acp-mode-controls"]'), null, "ACP pill row must be gone");
+      const trigger = document.querySelector('[data-testid="agent-mode-trigger"]') as HTMLButtonElement;
+      assert.ok(trigger, "icon-only agent mode control missing");
+      await click(trigger);
       await flush(30);
-      const careful = [...document.querySelectorAll('[role="option"]')].find((el) => el.textContent?.includes("careful")) as HTMLElement | undefined;
-      assert.ok(careful, "careful mode option missing");
-      await act(async () => {
-        careful.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "mouse" }));
-        careful.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "mouse" }));
-        careful.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-        await new Promise((res) => setTimeout(res, 30));
-      });
+      const careful = document.querySelector('[data-testid="agent-mode-row-careful"]') as HTMLElement | null;
+      assert.ok(careful, "careful mode row missing");
+      await click(careful);
       assert.deepEqual(patches[patches.length - 1], { acp_mode: "careful" });
       assert.equal(localStorage.getItem("klanker.acpPrefs"), null, "ACP mode must not write the retired localStorage pref cache");
     } finally {

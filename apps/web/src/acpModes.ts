@@ -1,0 +1,47 @@
+import {
+  Brain,
+  CircleDot,
+  CircleHelp,
+  ClipboardList,
+  ShieldOff,
+  SquarePen,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
+
+/** ACP agent-mode icon mapping (klanker#258): every mode an agent exposes in
+ *  its probed `modes` capability gets a stable, distinguishable icon. The
+ *  trigger shows only the icon of the active mode; dropdown rows pair the
+ *  same icon with the mode name. Unknown/custom modes fall back to a neutral
+ *  dot so agents inventing their own mode ids never render iconless. */
+const MODE_ICON_RULES: [test: RegExp, icon: LucideIcon][] = [
+  [/plan/, ClipboardList],
+  [/bypass|unchecked|yolo/, ShieldOff],
+  [/ask|question|confirm/, CircleHelp],
+  [/accept|edit|write/, SquarePen],
+  [/smart|brain|think|auto/, Brain],
+  [/fast|quick|turbo/, Zap],
+];
+
+export const FALLBACK_MODE_ICON: LucideIcon = CircleDot;
+
+/** Icon for one agent-exposed mode id. Matching is case/separator-insensitive
+ *  (`accept-edits`, `accept_edits`, `AcceptEdits` all hit the same rule). */
+export function acpModeIcon(mode: string): LucideIcon {
+  const normalized = mode.toLowerCase().replace(/[^a-z]/g, "");
+  for (const [test, icon] of MODE_ICON_RULES) {
+    if (test.test(normalized)) return icon;
+  }
+  return FALLBACK_MODE_ICON;
+}
+
+/** Compact badge label for a non-standard execution speed on the model pill
+ *  (klanker#257): ultrafast reads `UF`; other speed ids uppercase into a
+ *  short alphanumeric tag. Cost-relevant state must never hide in a menu. */
+export function speedBadgeLabel(speed: string): string {
+  const clean = speed.trim().toLowerCase();
+  if (!clean) return "";
+  if (clean === "ultrafast") return "UF";
+  const letters = clean.replace(/[^a-z0-9]/g, "").toUpperCase();
+  return letters.slice(0, 4);
+}

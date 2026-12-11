@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Check, ChevronDown, RefreshCw, Star } from "lucide-react";
-import type { ModelPick, ProviderRow } from "../types/klanker";
+import { Bot, Brain, Check, ChevronDown, RefreshCw, Star, Zap } from "lucide-react";
+import type { ExecutionOptions, ModelPick, ProviderRow } from "../types/klanker";
 import { groupRows, isStarred, parseFreeId, pickerEligible, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
 import { modelDisplayLabel, prettifyModelId, providerDisplayName } from "../providerDisplay";
 import {
@@ -12,14 +12,30 @@ import {
   type EffortFamilyEntry,
   type EffortFamilyGroup,
 } from "../modelEffort";
-import { cleanExecutionOptions, readReasoningLevel, type ReasoningLevel } from "../services/turnMode";
+import {
+  cleanExecutionOptions,
+  legacyExecutionOptionsForPick,
+  mergeExecutionOptions,
+  readReasoningLevel,
+  type ReasoningLevel,
+} from "../services/turnMode";
+import { speedBadgeLabel } from "../acpModes";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 
 type EffortMenuTarget =
   | { kind: "family"; family: EffortFamilyGroup<PickRow> }
-  | { kind: "llm"; row: PickRow };
+  | { kind: "row"; row: PickRow };
+
+/** One section of the drill-in menu: thinking/effort rows first, speed rows
+ *  last. The desktop context menu flattens sections with separators; the
+ *  touch sheet renders the titles as headers (klanker#257). */
+interface DrillSection {
+  id: string;
+  title: string;
+  items: ContextMenuItem[];
+}
 
 const REASONING_MENU_LEVELS: Exclude<ReasoningLevel, "auto">[] = ["off", "low", "medium", "high"];
 
@@ -46,6 +62,7 @@ export function ProviderModelPicker({
   onStar,
   onRefresh,
   onOpenSettings,
+  onExecutionOptionsChange,
 }: {
   providers: ProviderRow[];
   favorites: ModelPick[];
@@ -60,6 +77,10 @@ export function ProviderModelPicker({
   onStar: (p: ModelPick, star: boolean) => void;
   onRefresh?: () => void;
   onOpenSettings?: () => void;
+  /** Controlled server-pick execution-option patch path (klanker#256). Drill
+   *  selections on the already-active row write through it; everything else
+   *  rides the pick commit — both end in the same persist write. */
+  onExecutionOptionsChange?: (patch: Partial<ExecutionOptions>) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
@@ -165,6 +186,17 @@ export function ProviderModelPicker({
     : !isAcpPick && pick?.model && reasoning !== "auto"
       ? effortLabel(reasoning)
       : "";
+  // klanker#257: a non-standard execution speed (ultrafast costs real money)
+  // is a permanent compact badge on the pill — never hidden inside the drill.
+  // The badge mirrors the exact wire fallback chain: explicit pick option,
+  // then the agent-probed current speed, then the first advertised speed.
+  const explicitPickSpeed = isAcpPick && pick?.provider
+    ? pick.options !== undefined
+      ? cleanExecutionOptions(pick.options).speed
+      : legacyExecutionOptionsForPick(pick.provider, pick.model).speed
+    : "";
+  const wireSpeed = isAcpPick ? explicitPickSpeed || pickProviderRow?.speed || pickProviderRow?.speeds?.[0] || "" : "";
+  const speedBadge = wireSpeed && wireSpeed !== "standard" ? speedBadgeLabel(wireSpeed) : "";
   const shortLabel = isAcpPick
     ? pick?.model
       ? `${acpAgentLabel} · ${pickModelLabel}`
@@ -174,9 +206,12 @@ export function ProviderModelPicker({
       : pick?.provider
         ? providerDisplayName(pick.provider)
         : "Auto";
+  // klanker#260: no default/recent provenance copy anywhere in model
+  // selection — the preselected state simply is what it is, and the unset
+  // pick reads "Auto" exactly like the trigger pill.
   const fullLabel = pick?.provider
     ? `${pick.provider}${pick.model ? `:${pick.model}` : ""}`
-    : pick?.model || "workspace default";
+    : pick?.model || "Auto";
 
   const commit = (p: ModelPick, explicitReasoning: Exclude<ReasoningLevel, "auto"> | "" = "") => {
     if (disabled) return;
@@ -209,8 +244,9 @@ export function ProviderModelPicker({
 
   const primaryFor = (row: PickRow): string => {
     if (row.isDefault && !row.displayModel) {
-      const name = providerDisplayName(row.provider);
-      return row.provider.toLowerCase().startsWith("acp.") ? `${name} (default)` : name;
+      // Provider-default rows carry no default provenance suffix — the
+      // agent/provider name is the whole label (klanker#260).
+      return providerDisplayName(row.provider);
     }
     const raw = row.displayModel || row.model;
     const eff = splitEffortSuffix(raw);
@@ -235,34 +271,138 @@ export function ProviderModelPicker({
   const canonicalVariants = (family: EffortFamilyGroup<PickRow>) =>
     [...family.variants].sort((a, b) => EFFORT_SUFFIXES.indexOf(a.effort) - EFFORT_SUFFIXES.indexOf(b.effort));
 
-  const menuItemsFor = (target: EffortMenuTarget): ContextMenuItem[] => {
+  const targetProvider = (target: EffortMenuTarget): string =>
+    target.kind === "family" ? target.family.provider : target.row.provider;
+
+  /** Exact server pick state wins for merge bases; an absent options object
+   *  seeds retired local memory once (the seed path is read-only by design). */
+  const optionsSeedFor = (provider: string, model: string): ExecutionOptions =>
+    pick?.provider === provider && pick.options !== undefined
+      ? cleanExecutionOptions(pick.options)
+      : legacyExecutionOptionsForPick(provider, model);
+
+  /** The capability value the wire will actually carry for the provider:
+   *  explicit option first, then the agent-reported current value, then the
+   *  first advertised value — mirroring the turn payload fallback chain. */
+  const effectiveCapValue = (provider: string, key: "thought_level" | "speed"): string => {
+    const row = providers.find((p) => p.name === provider);
+    const explicit = pick?.provider === provider ? optionsSeedFor(provider, pick?.model || "")[key] : "";
+    if (explicit) return explicit;
+    const probeDefault = key === "speed" ? row?.speed : row?.thought_level;
+    const list = key === "speed" ? row?.speeds : row?.thought_levels;
+    return probeDefault || list?.[0] || "";
+  };
+
+  /** Is the drill target the currently active pick (for a family: any of its
+   *  in-family variants)? Only then is a capability selection a pure option
+   *  patch — everything else is a model activation carrying merged options. */
+  const targetIsActive = (target: EffortMenuTarget): boolean => {
+    if (pick?.provider !== targetProvider(target)) return false;
+    if (target.kind === "family") return target.family.variants.some((v) => v.model === pick?.model);
+    return pick?.model === target.row.model;
+  };
+
+  /** Drill selection for thought_level/speed (klanker#257): the active target
+   *  patches the running pick through the controlled execution-options path;
+   *  any other target activates its row with merged options. Both lands in the
+   *  same save-on-pick server write — there is no parallel local state. */
+  const selectCapability = (target: EffortMenuTarget, patch: Partial<ExecutionOptions>) => {
+    if (targetIsActive(target) && onExecutionOptionsChange) {
+      onExecutionOptionsChange(patch);
+      setOpen(false);
+      return;
+    }
+    const provider = targetProvider(target);
+    const model = target.kind === "family" ? effectiveFamilyVariant(target.family)?.model || "" : target.row.model;
+    const merged = mergeExecutionOptions(optionsSeedFor(provider, model), patch);
+    commit({ provider, model, options: merged });
+  };
+
+  /** Sections of the drill-in menu: thinking/effort first, speed last. ACP
+   *  rows expose agent-probed thought levels and speeds; plain LLM rows keep
+   *  the reasoning levels; effort families keep their exact wire variants. */
+  const drillSectionsFor = (target: EffortMenuTarget): DrillSection[] => {
+    const provider = targetProvider(target);
+    const sections: DrillSection[] = [];
     if (target.kind === "family") {
       const effective = effectiveFamilyVariant(target.family);
-      return canonicalVariants(target.family).map((v) => ({
-        id: `effort-${v.effort}`,
-        label: effortLabel(v.effort),
-        icon: v.model === effective?.model ? <Check className="h-3 w-3" /> : undefined,
-        onSelect: () => {
-          commit({ provider: target.family.provider, model: v.model });
-        },
-      }));
+      sections.push({
+        id: "thinking",
+        title: "thinking",
+        items: canonicalVariants(target.family).map((v) => ({
+          id: `effort-${v.effort}`,
+          label: effortLabel(v.effort),
+          icon: v.model === effective?.model ? <Check className="h-3 w-3" /> : undefined,
+          onSelect: () => {
+            commit({ provider: target.family.provider, model: v.model });
+          },
+        })),
+      });
+    } else if (!isAcpName(provider)) {
+      const row = target.row;
+      const key = `${row.provider}:${row.model}`;
+      const saved = asReasoningLevel(readModelEffort(key));
+      const rowSelected = pick?.provider === row.provider && pick?.model === row.model;
+      const selectedServerReasoning = rowSelected ? asReasoningLevel(pick?.options?.reasoning) : "";
+      const effectiveReasoning = rowSelected && pick?.options !== undefined
+        ? selectedServerReasoning
+        : selectedServerReasoning || saved;
+      sections.push({
+        id: "thinking",
+        title: "thinking",
+        items: REASONING_MENU_LEVELS.map((level) => ({
+          id: `reasoning-${level}`,
+          label: effortLabel(level),
+          icon: effectiveReasoning === level ? <Check className="h-3 w-3" /> : undefined,
+          onSelect: () => {
+            commit({ provider: row.provider, model: row.model }, level);
+          },
+        })),
+      });
     }
-    const row = target.row;
-    const key = `${row.provider}:${row.model}`;
-    const saved = asReasoningLevel(readModelEffort(key));
-    const rowSelected = pick?.provider === row.provider && pick?.model === row.model;
-    const selectedServerReasoning = rowSelected ? asReasoningLevel(pick?.options?.reasoning) : "";
-    const effectiveReasoning = rowSelected && pick?.options !== undefined
-      ? selectedServerReasoning
-      : selectedServerReasoning || saved;
-    return REASONING_MENU_LEVELS.map((level) => ({
-      id: `reasoning-${level}`,
-      label: effortLabel(level),
-      icon: effectiveReasoning === level ? <Check className="h-3 w-3" /> : undefined,
-      onSelect: () => {
-        commit({ provider: row.provider, model: row.model }, level);
-      },
-    }));
+    if (isAcpName(provider)) {
+      const caps = providers.find((p) => p.name === provider);
+      const thoughtLevels = caps?.thought_levels || [];
+      const speeds = caps?.speeds || [];
+      if (thoughtLevels.length) {
+        const effectiveThought = effectiveCapValue(provider, "thought_level");
+        const items = thoughtLevels.map((level) => ({
+          id: `thought-${level}`,
+          label: effortLabel(level),
+          icon: effectiveThought === level ? <Check className="h-3 w-3" /> : <Brain className="h-3 w-3 text-ink-dim" />,
+          onSelect: () => selectCapability(target, { thought_level: level }),
+        }));
+        const thinking = sections.find((s) => s.id === "thinking");
+        if (thinking) thinking.items.push(...items);
+        else sections.push({ id: "thinking", title: "thinking", items });
+      }
+      if (speeds.length) {
+        const effectiveSpeed = effectiveCapValue(provider, "speed");
+        sections.push({
+          id: "speed",
+          title: "speed",
+          items: speeds.map((speed) => ({
+            id: `speed-${speed}`,
+            label: effortLabel(speed),
+            icon: effectiveSpeed === speed ? <Check className="h-3 w-3" /> : <Zap className="h-3 w-3 text-ink-dim" />,
+            onSelect: () => selectCapability(target, { speed }),
+          })),
+        });
+      }
+    }
+    return sections;
+  };
+
+  /** Desktop context menu: sections flatten into one item list separated by
+   *  thin rules; the touch sheet renders the same sections with headers. */
+  const menuItemsFor = (target: EffortMenuTarget): ContextMenuItem[] => {
+    const sections = drillSectionsFor(target);
+    const out: ContextMenuItem[] = [];
+    sections.forEach((section, index) => {
+      if (index > 0 && section.items.length) out.push({ id: `sep-${section.id}`, separator: true });
+      out.push(...section.items);
+    });
+    return out;
   };
 
   const openTargetMenuAt = (target: EffortMenuTarget, x: number, y: number) => {
@@ -279,6 +419,16 @@ export function ProviderModelPicker({
   const bindLongPress = useLongPress<EffortMenuTarget>((target, point) => {
     openTargetMenuAt(target, point.x, point.y);
   });
+
+  /** Drill target for one picker row: plain LLM rows always carry the
+   *  reasoning drill; ACP rows drill only when the agent actually exposes
+   *  thought levels or speeds — capability-less rows stay menu-free and never
+   *  suppress the native context menu (klanker#257). */
+  const drillTargetFor = (row: PickRow): EffortMenuTarget | null => {
+    if (!isAcpName(row.provider)) return { kind: "row", row };
+    const caps = providers.find((p) => p.name === row.provider);
+    return caps?.thought_levels?.length || caps?.speeds?.length ? { kind: "row", row } : null;
+  };
 
   /** Row gestures for targets with an effort menu: right-click (desktop) and
    *  long-press (touch) open the level dropdown next to the row. */
@@ -320,7 +470,7 @@ export function ProviderModelPicker({
           onClick={() => commit({ provider: row.provider, model: row.model })}
           disabled={disabled}
           title={disabled ? "Host offline — model switching is read-only" : rawId}
-          {...effortMenuProps(isAcp ? null : { kind: "llm", row })}
+          {...effortMenuProps(drillTargetFor(row))}
           className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
               ? "bg-elevated text-ink-primary"
@@ -528,6 +678,15 @@ export function ProviderModelPicker({
           {isAcpPick ? <Bot className="h-3 w-3 shrink-0 text-ink-secondary" /> : null}
           <span className="min-w-0 truncate font-mono">{shortLabel}</span>
           {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">&nbsp;· {effortTag}</span> : null}
+          {speedBadge ? (
+            <span
+              className="shrink-0 rounded border border-strong px-1 font-mono text-[9px] font-medium text-ink-primary"
+              data-testid="speed-badge"
+              title={`speed: ${wireSpeed}`}
+            >
+              {speedBadge}
+            </span>
+          ) : null}
           <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" />
         </button>
       }
@@ -569,13 +728,13 @@ export function ProviderModelPicker({
               type="button"
               onClick={() => commit({ provider: "", model: "" })}
               disabled={disabled}
-              title={disabled ? "Host offline — model switching is read-only" : "workspace default"}
+              title={disabled ? "Host offline — model switching is read-only" : "Auto"}
               className={`flex min-h-11 w-full md:min-h-9 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
                 !active ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
               } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
             >
               <span className="w-3.5 shrink-0 text-center">{!active && <Check className="h-3.5 w-3.5" />}</span>
-              <span className="font-mono text-[12px]">workspace default</span>
+              <span className="font-mono text-[12px]">Auto</span>
             </button>
           </div>
         ) : null}
@@ -668,22 +827,28 @@ export function ProviderModelPicker({
             onClick={() => setEffortDrill(null)}
             className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
           >
-            ← thinking level
+            ← {effortDrill.kind === "family" ? prettifyModelId(effortDrill.family.base) : primaryFor(effortDrill.row)}
           </button>
-          {menuItemsFor(effortDrill).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              disabled={item.disabled}
-              onClick={() => {
-                setEffortDrill(null);
-                item.onSelect?.();
-              }}
-              className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
-            >
-              {item.icon ? <span className="inline-flex h-3.5 w-3.5 items-center justify-center">{item.icon}</span> : <span className="h-3.5 w-3.5" />}
-              <span className="flex-1">{item.label}</span>
-            </button>
+          {drillSectionsFor(effortDrill).map((section) => (
+            <div key={section.id} data-testid={`drill-section-${section.id}`}>
+              <div className="px-4 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{section.title}</div>
+              {section.items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={item.disabled}
+                  data-menu-item={item.id}
+                  onClick={() => {
+                    setEffortDrill(null);
+                    item.onSelect?.();
+                  }}
+                  className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
+                >
+                  {item.icon ? <span className="inline-flex h-3.5 w-3.5 items-center justify-center">{item.icon}</span> : <span className="h-3.5 w-3.5" />}
+                  <span className="flex-1">{item.label}</span>
+                </button>
+              ))}
+            </div>
           ))}
         </div>
       ) : null}

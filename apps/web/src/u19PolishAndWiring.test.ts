@@ -314,8 +314,8 @@ describe("U19 event wiring and ACP mode persistence", () => {
     assert.ok(app.includes("execution host does not persist user-scoped picks"), "older relays must fail loudly when canonical user state cannot persist");
     assert.ok(app.includes("onExecutionOptionsChange"), "ACP option changes are not wired to server pick state");
     assert.ok(app.includes("mode: acpMode"), "ACP mode is not passed in the turn payload");
-    assert.ok(composer.includes("value={acpPref.mode || acpMode || modes[0]"), "ACP mode select is not controlled");
-    assert.ok(composer.includes("onExecutionOptionsChange?.(patch)"), "composer does not emit execution-option patches");
+    assert.ok(composer.includes("acpPrefFromExecutionOptions"), "klanker#258: agent mode display must derive from controlled server-pick options");
+    assert.ok(composer.includes("onExecutionOptionsChange?.({ acp_mode: mode })"), "composer does not emit execution-option patches");
     assert.ok(api.includes("mode?: string"), "streamChat wire type lacks mode");
     assert.ok(api.includes("options?: ExecutionOptions"), "model-pick API type lacks execution options");
   });

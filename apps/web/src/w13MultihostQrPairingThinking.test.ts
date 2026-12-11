@@ -120,19 +120,20 @@ describe("W13C pairing and hub-join UX", () => {
 });
 
 describe("W13C composer thinking and ACP controls", () => {
-  it("renders a reasoning selector for native providers and thought/speed selectors for capable ACP providers", () => {
+  it("keeps reasoning in the row drill and moves ACP thought/speed into the picker drill-in", () => {
     const s = src("src/components/PowerComposer.tsx");
     assert.ok(!/testId="reasoning-selector"/.test(s), "W23: standalone Think: selector removed from composer");
+    // klanker#257: the composer pill-row thought/speed selects are gone — both
+    // live in the model picker's long-press/right-click drill-in now.
+    assert.ok(!/acp-thought-select|acp-speed-select|ariaLabel="ACP thinking"|ariaLabel="ACP speed"/.test(s), "ACP pill-row selects must be gone from the composer");
     const pmp = src("src/components/ProviderModelPicker.tsx");
     assert.ok(!/reasoning-effort-section/.test(pmp), "W25: reasoning footer section removed — effort lives on the row context menu");
     assert.ok(!/writeReasoningLevel|writeModelEffort/.test(pmp), "klanker#256: picker must not write retired local execution-option caches");
     assert.match(pmp, /cleanExecutionOptions/, "reasoning rides the model pick options object");
     assert.match(pmp, /useLongPress/, "W25: row long-press opens the effort dropdown");
     assert.match(pmp, /openMenu/, "W25: row right-click opens the effort dropdown");
-    assert.match(s, /ariaLabel="ACP thinking"/);
-    assert.match(s, /testId="acp-thought-select"/);
-    assert.match(s, /ariaLabel="ACP speed"/);
-    assert.match(s, /testId="acp-speed-select"/);
+    assert.match(pmp, /thought-\$\{level\}|thought_level: level/, "drill must expose probed thought levels");
+    assert.match(pmp, /speed-\$\{speed\}|speed,/, "drill must expose probed speeds");
   });
 
   it("persists reasoning and per-provider ACP preferences and wires them into streamChat", () => {

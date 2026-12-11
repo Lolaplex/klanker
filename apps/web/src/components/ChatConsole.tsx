@@ -63,7 +63,6 @@ interface ChatConsoleProps {
   persona?: string;
   providers?: ChatProviderRow[];
   pick?: ChatPick;
-  acpMode?: string;
   executionOptions?: ExecutionOptions;
   onExecutionOptionsChange?: (patch: Partial<ExecutionOptions>) => void;
   onPick?: (p: ChatPick) => void;
@@ -117,7 +116,6 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
   persona,
   providers = [],
   pick,
-  acpMode = "",
   executionOptions,
   onExecutionOptionsChange,
   favorites = [],
@@ -603,7 +601,6 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
         onRefreshProviders={onRefreshProviders}
         onOpenProviderSettings={onOpenProviderSettings}
         pickProvider={pick?.provider}
-        acpMode={acpMode}
         executionOptions={executionOptions}
         onExecutionOptionsChange={onExecutionOptionsChange}
       />
