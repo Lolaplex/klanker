@@ -952,17 +952,23 @@ export const api = {
       // /v1/auth/status is public and answers 200 for everyone.
       // A 404/501 here is an old relay (PyPI klanker + agents-relay 0.1.0):
       // /health is 200, so this must not report "running".
-      let workspacesStatus: number | undefined;
+      // Channel mounts pair by device credential, not a user-supplied remote
+      // secret — and bare /v1/workspaces enumeration is deliberately denied
+      // device-side as a privacy boundary (klanker#254). The compat probe for
+      // them is /v1/capabilities, and a 401/403 there can never be a stale
+      // user secret, so it is never classified "unauthorized".
+      const isChannel = inst.via === "channel";
+      let probeStatus: number | undefined;
       try {
-        const a = await authedFetch(inst, base(inst) + "/v1/workspaces", { headers: headers(inst) });
-        workspacesStatus = a.status;
-        if (a.status === 401 || a.status === 403) {
+        const a = await authedFetch(inst, base(inst) + (isChannel ? "/v1/capabilities" : "/v1/workspaces"), { headers: headers(inst) });
+        probeStatus = a.status;
+        if (!isChannel && (a.status === 401 || a.status === 403)) {
           const stale = incompatibleRelayDetail(version, a.status);
           if (stale) return { is_running: false, port: 0, state: "incompatible", detail: stale };
           return { is_running: true, port: 0, state: "running", detail: "unauthorized" };
         }
       } catch {}
-      const stale = incompatibleRelayDetail(version, workspacesStatus);
+      const stale = incompatibleRelayDetail(version, probeStatus);
       if (stale) return { is_running: false, port: 0, state: "incompatible", detail: stale };
       return { is_running: true, port: 0, state: "running" };
     } catch {

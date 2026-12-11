@@ -217,7 +217,18 @@ export function useInstances(args: {
   // its local instance is the same-origin relay, probed per-instance below.
   useEffect(() => {
     let stop = false;
+    // In-flight serialization: a hanging probe must not overlap later ticks
+    // (klanker#254). Per-instance backoff: an unreachable remote otherwise
+    // produces a permanent 8s error storm for as long as it stays offline.
+    // Transport failures (stopped/lost) back off 8s→16s→…→max 120s; any
+    // reachable answer (incl. unauthorized — that is not a transport
+    // failure and needs timely recovery after the secret is fixed) resets.
+    let inFlight = false;
+    const backoff = new Map<string, { fails: number; nextDue: number }>();
     const tick = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
       const hasLocal = instancesRef.current.some((i) => i.kind === "local");
       if (caps.spawn && hasLocal) {
         const port = await ensureLocalServePort();
@@ -235,6 +246,8 @@ export function useInstances(args: {
         }
       }
       for (const inst of instancesRef.current) {
+        const due = backoff.get(inst.id);
+        if (due && Date.now() < due.nextDue) continue;
         const isLocal = inst.id === "local" || inst.kind === "local";
         // The native serve lifecycle is authoritative for the managed local:
         // it carries warming/owned/stopped state that a bare /health probe
@@ -251,6 +264,16 @@ export function useInstances(args: {
             }))
           : await api.getGatewayStatus(inst);
         if (stop) return;
+        const transportFail = st.state === "stopped" || st.state === "lost";
+        if (transportFail) {
+          const fails = (backoff.get(inst.id)?.fails ?? 0) + 1;
+          backoff.set(inst.id, {
+            fails,
+            nextDue: Date.now() + Math.min(120_000, 8_000 * 2 ** (fails - 1)),
+          });
+        } else {
+          backoff.delete(inst.id);
+        }
         setHerd((prev) => {
           if (
             isLocal &&
@@ -261,6 +284,9 @@ export function useInstances(args: {
           }
           return { ...prev, [inst.id]: st };
         });
+      }
+      } finally {
+        inFlight = false;
       }
     };
     void tick();
