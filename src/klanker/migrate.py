@@ -357,6 +357,60 @@ def ensure_migrate_domain(conn) -> None:
     ensure_domains(conn)
 
 
+# Not ws:user-split: ws:<id> is already the board-pin entity namespace.
+# The epoch is migration metadata, not a workspace pin for a literal
+# "user-split" workspace, so it gets its own non-colliding entity id.
+MIGRATION_EPOCH_ENTITY = "migration:user-split"
+MIGRATION_EPOCH_ATTR = "meta:epoch"
+MIGRATION_EPOCH_VALUE = "1"
+
+
+def user_split_epoch_present(conn) -> bool:
+    """True when the durable user-split epoch marker exists in this store."""
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM v_current WHERE e = ? AND a = ? LIMIT 1",
+            (MIGRATION_EPOCH_ENTITY, MIGRATION_EPOCH_ATTR)).fetchone()
+    except Exception:  # noqa: BLE001 - unreadable projection means no readable epoch
+        return False
+    return row is not None
+
+
+def write_user_split_epoch(conn, node: str = "") -> tuple[str, bool]:
+    """Write the durable user-split epoch marker once.
+
+    The marker value is deliberately plain ``"1"``: presence alone is the
+    resurrection guard. The datom still carries a normal HLC ord so it
+    replicates and orders like every other op-log write. Re-runs never
+    move or rewrite the first epoch.
+    """
+    ensure_domains(conn)
+    if user_split_epoch_present(conn):
+        return MIGRATION_EPOCH_VALUE, False
+    from agents_store.hlc import Hlc, HLC_GLOB
+
+    node = node or local_node_id()
+    clock = Hlc(_node_part(node))
+    for sql in (
+        "SELECT MAX(ord) FROM datom WHERE ord GLOB ?",
+        "SELECT MAX(hlc) FROM tx WHERE hlc GLOB ?",
+    ):
+        row = conn.execute(sql, (HLC_GLOB,)).fetchone()
+        if row and row[0]:
+            clock.observe(row[0])
+    ord_key = clock.tick()
+    origin = actor("import", node, "user-split")
+    seq = next_seq(conn, origin)
+    res = ingest(
+        conn, origin, seq, ord_key,
+        [(MIGRATION_EPOCH_ENTITY, MIGRATION_EPOCH_ATTR,
+          MIGRATION_EPOCH_VALUE, True)],
+        note="user-split-epoch")
+    if not user_split_epoch_present(conn):
+        raise RuntimeError("user-split epoch ingest refused or not visible")
+    return MIGRATION_EPOCH_VALUE, bool(res.applied)
+
+
 class _ImportTx:
     """One file/config-key's datoms — one deterministic tx unit."""
     __slots__ = ("domain", "relpath", "line", "datoms", "applied")
@@ -930,9 +984,16 @@ def _migrate_memory(conn, ws_dir: Path, imp: _Importer,
     """Collect memory units. Returns (stats, pending)."""
     root = ws_dir / "memory"
     stats = {"imported": 0, "dupes": 0, "archived": 0, "redacted": 0,
-             "skipped_large": 0, "retracted": 0}
+             "skipped_large": 0, "retracted": 0, "epoch_skipped": 0}
     pending = []
     limit = _memory_max_bytes(max_bytes)
+    epoch_present = user_split_epoch_present(conn)
+    if epoch_present:
+        # Lazy import: usermigrate calls back into this module for the
+        # projection re-render, so a top-level import would be circular.
+        from .usermigrate import _matches_split_path
+    else:
+        _matches_split_path = None
     seen: set[str] = set()
     if root.is_dir():
         for src, rel in list(_memory_files(root)):
@@ -940,6 +1001,18 @@ def _migrate_memory(conn, ws_dir: Path, imp: _Importer,
             try:
                 size = src.stat().st_size
             except OSError:
+                continue
+            if (epoch_present
+                    and _matches_split_path(rel.as_posix())):
+                # Presence of the replicated user-split epoch makes every
+                # split-shaped path inert in this workspace forever. This
+                # is deliberately NOT mtime-based: copied legacy files can
+                # carry either old or new timestamps, and post-split files
+                # with these names stay on disk as inert workspace-local
+                # artifacts instead of re-entering the synced mem domain.
+                # User-plane stores carry no workspace epoch, so their
+                # legitimate USER.md projection is unaffected.
+                stats["epoch_skipped"] += 1
                 continue
             if limit > 0 and size > limit:
                 stats["skipped_large"] += 1

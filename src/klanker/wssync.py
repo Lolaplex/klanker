@@ -92,15 +92,18 @@ def _emit_local_event(kind: str, payload: dict | None = None, *,
         pass
 
 
-def _fp_parts(value) -> tuple[frozenset, str]:
-    """Normalize an announce/share fingerprint to (hosts, label).
+def _fp_parts(value) -> tuple[frozenset, str, str]:
+    """Normalize an announce/share fingerprint to (hosts, label, policy).
 
-    Current shape is ``(frozenset(hosts), label)``; a bare frozenset
-    (legacy in-memory rows) reads as label "" so it re-fires once and
-    re-marks in the new shape (klanker#186)."""
+    Current shape is ``(frozenset(hosts), label, sync_policy)``.  Legacy
+    two-tuples/bare frozensets read with policy "" so they re-fire once and
+    re-mark in the new shape (same upgrade discipline as klanker#186)."""
+    if isinstance(value, tuple) and len(value) >= 3:
+        return (frozenset(value[0] or ()), str(value[1] or ""),
+                str(value[2] or ""))
     if isinstance(value, tuple) and len(value) == 2:
-        return frozenset(value[0] or ()), str(value[1] or "")
-    return frozenset(value or ()), ""
+        return frozenset(value[0] or ()), str(value[1] or ""), ""
+    return frozenset(value or ()), "", ""
 
 
 def _share_state_path() -> Path | None:
@@ -115,6 +118,79 @@ def _share_state_path() -> Path | None:
 def _norm_policy(ws) -> str:
     return str(getattr(ws, "sync_policy", "local")
                or "local").strip().lower()
+
+
+def _effective_policy(ws) -> str:
+    """Policy to advertise/apply for one workspace, privacy fail-closed.
+
+    ``sync_policy`` is the authoritative signal once written, but legacy
+    guest workspaces already in the wild can be multi-member while still
+    saying ``synced``.  A members.json-shaped multi-party ws therefore
+    announces as ``shared`` even before the one-shot reconcile rewrites the
+    durable field.  Owner-fleet ``sync_hosts`` never count here — they are
+    an ACL, not collaboration members.
+    """
+    policy = _norm_policy(ws)
+    if policy == "shared":
+        return "shared"
+    try:
+        shared_fn = getattr(ws, "is_shared", None)
+        if callable(shared_fn) and shared_fn():
+            return "shared"
+    except Exception:  # noqa: BLE001 - privacy resolution fails closed
+        return "shared"
+    return policy if policy in ("synced", "shared") else "local"
+
+
+def _payload_policy(payload: dict, *, current: str = "") -> str:
+    """Desired policy carried by a ws:announce, fail-closed when malformed.
+
+    Old peers do not know the field.  A missing field therefore preserves
+    an existing shared/synced policy instead of silently downgrading a
+    shared room; brand-new provisioning still defaults to ``synced`` for
+    backwards compatibility.  Even an explicit ``synced`` frame cannot
+    downgrade an already-shared room: pre-grant owner frames race invite
+    redemption in real deployments.  An explicitly invalid value is never
+    allowed to weaken privacy — it resolves to ``shared`` and is logged by
+    callers.
+    """
+    raw = str((payload or {}).get("sync_policy") or "").strip().lower()
+    if raw == "shared":
+        return "shared"
+    if raw == "synced":
+        # shared is a privacy latch on the wire, not a state an older or
+        # merely stale owner frame may reopen. A pre-grant synced desired-
+        # state announce can race the invite redeem fan-out; accepting it as
+        # a downgrade would reopen the user plane for the guest already in
+        # the member set. Once shared, only a frame carrying shared preserves
+        # the room — there is no automatic wire downgrade path.
+        return "shared" if current == "shared" else "synced"
+    if raw:
+        log.warning("ws announce carried invalid sync_policy %r; failing closed to shared", raw)
+        return "shared"
+    return current if current in ("synced", "shared") else "synced"
+
+
+def _member_role_rank(role: str) -> int:
+    return {"": 0, "member": 1, "admin": 2, "owner": 3}.get(
+        str(role or "").strip().lower(), 1)
+
+
+def _upsert_member_row(ws, device_id: str, *, role: str) -> bool:
+    """Upsert one device row in members.json, preserving stronger roles."""
+    device_id = str(device_id or "").strip()
+    if not device_id or device_id == "__admin__":
+        return False
+    from agents_workspace.members import add_member, member_role
+
+    existing = member_role(ws, device_id)
+    desired = str(role or "member").strip().lower() or "member"
+    if existing and _member_role_rank(existing) >= _member_role_rank(desired):
+        desired = existing
+    if existing == desired:
+        return False
+    add_member(ws, device_id, role=desired)
+    return True
 
 
 def _device_role(device_id: str) -> str:
@@ -147,6 +223,105 @@ def _coowner_overlap(host, device_id: str, sender_role: str,
     except Exception:  # noqa: BLE001
         pass
     return _device_role(owner) == "host"
+
+
+def reconcile_workspace_privacy(host=None) -> dict:
+    """Upgrade legacy guest-carrying workspaces to durable ``shared``.
+
+    This is the one-shot heal for workspaces shared before the policy fix:
+    ``sync_hosts`` used to admit ``ws_member`` devices while the durable
+    policy stayed ``synced``, leaving the user-plane privacy gate open.
+    The device registry is authoritative ONLY on the hub host, so callers
+    must invoke this from hub-side serve/share reconciliation — never from
+    a spoke that merely lacks a local registry.
+
+    Fail-closed decision rule: every sync host whose role is not exactly
+    ``host`` (including unknown/unreadable roles) is treated as non-owner-
+    fleet.  One such device makes the ws ``shared`` and writes member rows
+    for the owner plus the non-host devices.  Registry exceptions are loud
+    and resolve to the same closed decision rather than skipping the heal.
+    """
+    if host is None:
+        from agents_workspace import Host
+
+        host = Host.from_env()
+    registry_error = ""
+    try:
+        from agents_relay.devices import load_devices
+
+        devices = load_devices()
+    except Exception as exc:  # noqa: BLE001 - privacy decision fails closed
+        devices = {}
+        registry_error = str(exc)
+        log.warning("ws privacy reconcile: device registry unreadable; "
+                    "treating every member role as unknown: %s", exc)
+    upgraded: dict[str, dict] = {}
+    try:
+        workspaces = host.list_workspaces()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("ws privacy reconcile: workspace scan failed: %s", exc)
+        return upgraded
+    for ws in workspaces:
+        ws_id = str(getattr(ws, "id", "") or "")
+        policy = _norm_policy(ws)
+        hosts = [str(d).strip() for d in (getattr(ws, "sync_hosts", None) or ())
+                 if str(d).strip()]
+        if not ws_id or policy not in ("synced", "shared") or not hosts:
+            continue
+        roles: dict[str, str] = {}
+        non_host: list[str] = []
+        unknown: list[str] = []
+        for device_id in hosts:
+            meta = devices.get(device_id) or {}
+            role = str(meta.get("role") or "")
+            roles[device_id] = role
+            if role != "host":
+                non_host.append(device_id)
+                if not role:
+                    unknown.append(device_id)
+        if not non_host:
+            continue
+        owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+        row_errors: list[str] = []
+        rows_changed = False
+        policy_changed = False
+        try:
+            if policy != "shared":
+                ws = host.update_workspace(ws_id, sync_policy="shared")
+                policy_changed = True
+        except (TypeError, ValueError) as exc:
+            log.warning("ws %s: privacy reconcile could not write shared policy: %s",
+                        ws_id, exc)
+            continue
+        if owner:
+            try:
+                rows_changed = bool(_upsert_member_row(ws, owner, role="owner")) or rows_changed
+            except Exception as exc:  # noqa: BLE001 - member audit must not reopen policy
+                row_errors.append(f"{owner}: {exc}")
+                log.warning("ws %s: owner member row write failed for %s: %s",
+                            ws_id, owner, exc)
+        for device_id in sorted(non_host):
+            try:
+                rows_changed = bool(_upsert_member_row(ws, device_id, role="member")) or rows_changed
+            except Exception as exc:  # noqa: BLE001 - policy remains shared regardless
+                row_errors.append(f"{device_id}: {exc}")
+                log.warning("ws %s: guest member row write failed for %s: %s",
+                            ws_id, device_id, exc)
+        if not (policy_changed or rows_changed or row_errors):
+            # Already healed by a previous pass: the reconcile is one-shot
+            # in effect and idempotent, even though the scan runs each tick.
+            continue
+        upgraded[ws_id] = {
+            "policy": "shared",
+            "non_host": sorted(non_host),
+            "unknown": sorted(unknown),
+            "row_errors": row_errors,
+        }
+        level = logging.WARNING if (unknown or registry_error or row_errors) else logging.INFO
+        log.log(level,
+                "ws %s: privacy reconcile marked shared (non-host members=%s unknown=%s)",
+                ws_id, sorted(non_host), sorted(unknown))
+    return upgraded
 
 
 def _origin_host_id(ws) -> str:
@@ -988,6 +1163,10 @@ class SyncRuntime:
         self._dead_hubs: set[str] = set()                # revoked links — never re-attach
         self._last_errors: dict[str, str] = {}           # hub_id -> last wire error
         self._share_state: dict[tuple, tuple] = {}
+        # Serve-boot-only quarantine for workspaces whose user-split
+        # migration is partial/failed. This is deliberately in-memory:
+        # exclusion must never rewrite workspace policy or emit revokes.
+        self._excluded_workspaces: set[str] = set()
         # durable share bookkeeping (klanker#155):
         # _policy_seq    ws -> last minted announce/revoke seq (monotonic
         #                per sender — wall clock can step backwards)
@@ -1042,7 +1221,8 @@ class SyncRuntime:
                 dev, ws = row["key"]
                 self._announce_sent[(dev, ws)] = (
                     frozenset(row.get("hosts") or ()),
-                    str(row.get("label") or ""))
+                    str(row.get("label") or ""),
+                    str(row.get("policy") or ""))
             except (KeyError, TypeError):
                 continue
         for row in data.get("share_state") or []:
@@ -1050,7 +1230,8 @@ class SyncRuntime:
                 key = tuple(row["key"])
                 self._share_state[key] = (
                     frozenset(row.get("hosts") or ()),
-                    str(row.get("label") or ""))
+                    str(row.get("label") or ""),
+                    str(row.get("policy") or ""))
             except (KeyError, TypeError):
                 continue
         for row in data.get("pending_revokes") or []:
@@ -1101,11 +1282,11 @@ class SyncRuntime:
             data = {
                 "announce_sent": [
                     {"key": list(k), "hosts": sorted(_fp_parts(v)[0]),
-                     "label": _fp_parts(v)[1]}
+                     "label": _fp_parts(v)[1], "policy": _fp_parts(v)[2]}
                     for k, v in self._announce_sent.items()],
                 "share_state": [
                     {"key": list(k), "hosts": sorted(_fp_parts(v)[0]),
-                     "label": _fp_parts(v)[1]}
+                     "label": _fp_parts(v)[1], "policy": _fp_parts(v)[2]}
                     for k, v in self._share_state.items()],
                 "pending_revokes": sorted(
                     list(k) for k in self._pending_revokes),
@@ -1195,6 +1376,7 @@ class SyncRuntime:
             "label": str((payload or {}).get("label") or ""),
             "owner": str((payload or {}).get("owner") or ""),
             "sync_hosts": [str(d) for d in hosts],
+            "sync_policy": str((payload or {}).get("sync_policy") or ""),
             "seq": seq,
         }
 
@@ -1294,6 +1476,46 @@ class SyncRuntime:
         tick consumes it, so bursts collapse into one drain (<=200ms)."""
         self._dirty.set()
 
+    # -- one-boot migration quarantine -----------------------------------
+
+    def exclude_workspaces(self, workspace_ids) -> None:
+        """Exclude workspaces from sync for this runtime lifetime only.
+
+        Used when serve-boot user-split migration is partial/failed. This
+        is a local safety gate, not a desired-state change: no revoke or
+        announce is emitted and workspace.json is never mutated.
+        """
+        ids = {str(ws) for ws in (workspace_ids or ()) if str(ws)}
+        if not ids:
+            return
+        close_workers = []
+        with self._lock:
+            self._excluded_workspaces.update(ids)
+            for ws_id in ids:
+                self._ws_lookup.pop(ws_id, None)
+                for key in list(self._hub_workers):
+                    if key[0] == ws_id:
+                        close_workers.append(self._hub_workers.pop(key))
+                for hub_id, workers in list(self._client_workers.items()):
+                    keep = []
+                    for worker in workers:
+                        if worker.ws_id == ws_id:
+                            close_workers.append(worker)
+                        else:
+                            keep.append(worker)
+                    self._client_workers[hub_id] = keep
+        for worker in close_workers:
+            try:
+                worker.close()
+            except Exception:  # noqa: BLE001
+                pass
+        log.warning("ws sync quarantined for this boot: %s",
+                    ", ".join(sorted(ids)))
+
+    def workspace_sync_excluded(self, ws_id: str) -> bool:
+        with self._lock:
+            return str(ws_id) in self._excluded_workspaces
+
     # -- spoke role -----------------------------------------------------
 
     def attach_client(self, client, workspaces) -> None:
@@ -1304,6 +1526,8 @@ class SyncRuntime:
         peer = str(getattr(client, "hub_id", "") or "hub")
         workers = []
         for ws_id, ws_dir, in workspaces:
+            if self.workspace_sync_excluded(ws_id):
+                continue
             w = WsSync(
                 ws_id, ws_dir, client.device_id, peer,
                 lambda kind, p: client.send(kind, p),
@@ -1457,6 +1681,10 @@ class SyncRuntime:
         ws_id = str(payload.get("ws") or "")
         if not ws_id:
             return False
+        if self.workspace_sync_excluded(ws_id):
+            log.warning("ws %s: announce dropped — migration quarantine "
+                        "active for this boot", ws_id)
+            return False
         from agents_workspace import Host
 
         sender = str(getattr(client, "hub_id", "") or "hub")
@@ -1491,12 +1719,13 @@ class SyncRuntime:
                 return False
         ws = _stamp_origin(host, ws_id, ws, origin)
         members = list(payload.get("sync_hosts") or [])
+        policy = _payload_policy(payload, current=_effective_policy(ws))
         try:
             ws = host.update_workspace(
                 ws_id,
                 label=str(payload.get("label") or "") or None,
                 sync_hosts=members,
-                sync_policy="synced",
+                sync_policy=policy,
                 execution={
                     **(getattr(ws, "execution", None) or {}),
                     "owner": str(payload.get("owner") or "")})
@@ -1506,7 +1735,7 @@ class SyncRuntime:
         key = (sender, ws_id)
         with self._lock:
             self._share_state[("spoke", client.hub_id, ws_id)] = (
-                frozenset(members), str(payload.get("label") or ""))
+                frozenset(members), str(payload.get("label") or ""), policy)
             self._pending_adopts.pop(key, None)
             self._revoked_shares.pop(key, None)
             self._collisions.pop(key, None)
@@ -1533,8 +1762,18 @@ class SyncRuntime:
         """Hub ingests spoke ops, acks, and fans out; lazy (ws,dev) workers."""
         self._hub = hub
         self._hub_node = node_id
+        normalized: dict[str, dict] = {}
+        for ws_id, entry in dict(ws_lookup or {}).items():
+            if self.workspace_sync_excluded(str(ws_id)):
+                continue
+            row = dict(entry or {})
+            if not row.get("policy"):
+                live = self._ws_live(str(ws_id))
+                row["policy"] = (_effective_policy(live)
+                                 if live is not None else "synced")
+            normalized[str(ws_id)] = row
         with self._lock:
-            self._ws_lookup = dict(ws_lookup)
+            self._ws_lookup = normalized
 
         def op_handler(device_id: str, payload: dict) -> None:
             try:
@@ -1673,12 +1912,13 @@ class SyncRuntime:
 
     def _hub_announce_to(self, hub, device_id: str, ws_id: str,
                          entry: dict) -> bool:
-        """Fire-once-per-(member-set, label) announce + backfill drain."""
+        """Fire-once-per-(member-set, label, policy) announce + backfill."""
         hosts = frozenset(entry.get("hosts") or ())
         if device_id not in hosts:
             return False
         key = (device_id, ws_id)
         label, owner, origin = "", "", ""
+        policy = str(entry.get("policy") or "")
         try:
             ws = self._ws_live(ws_id)
             if ws is not None:
@@ -1686,14 +1926,17 @@ class SyncRuntime:
                 owner = str((getattr(ws, "execution", None) or {})
                             .get("owner") or "")
                 origin = _origin_host_id(ws)
+                policy = _effective_policy(ws)
         except Exception:  # noqa: BLE001
             pass
-        fp = (hosts, label)
+        if policy not in ("synced", "shared"):
+            policy = "synced"
+        fp = (hosts, label, policy)
         if _fp_parts(self._announce_sent.get(key)) == fp:
             return False
         payload = {
             "ws": ws_id, "label": label, "owner": owner,
-            "sync_hosts": sorted(hosts),
+            "sync_hosts": sorted(hosts), "sync_policy": policy,
             "seq": self._next_policy_seq(ws_id)}
         if origin:
             payload["origin_host_id"] = origin
@@ -1766,14 +2009,17 @@ class SyncRuntime:
         else:
             ws = _create_workspace(
                 host, ws_id, str(payload.get("label") or ws_id), origin)
+            provision_policy = _payload_policy(payload)
             try:
                 host.update_workspace(
-                    ws_id, sync_policy="synced",
+                    ws_id, sync_policy=provision_policy,
                     execution={"owner": device_id, "failover": "none"})
             except (TypeError, ValueError):
                 pass  # older agents-workspace: owner unenforceable
+            ws = host.workspace(ws_id)
             owner = device_id
         ws = _stamp_origin(host, ws_id, ws, origin)
+        policy = _payload_policy(payload, current=_effective_policy(ws))
         with self._lock:
             entry = self._ws_lookup.get(ws_id)
             old_members = set((entry or {}).get("hosts") or ())
@@ -1790,7 +2036,7 @@ class SyncRuntime:
             # never wipe — update_workspace only applies a non-empty one.
             ws = host.update_workspace(
                 ws_id, label=str(payload.get("label") or "") or None,
-                sync_hosts=sorted(members), sync_policy="synced")
+                sync_hosts=sorted(members), sync_policy=policy)
         except (TypeError, ValueError) as exc:
             log.warning("ws %s: announce member write failed: %s",
                         ws_id, exc)
@@ -1800,7 +2046,7 @@ class SyncRuntime:
         with self._lock:
             self._ws_lookup[ws_id] = {
                 "dir": ws.dir, "hosts": new_hosts,
-                "label": new_label}
+                "label": new_label, "policy": policy}
         self._policy_mark_seen(device_id, ws_id, payload)
         # The hub's own browser tabs are local consumers too: a spoke-owned
         # rename/provisioning update must invalidate them immediately.
@@ -1817,9 +2063,9 @@ class SyncRuntime:
         # in-flight label. The sender fingerprint still advances — without
         # the ws:announce frame — while its worker drains real data ops.
         for dev in sorted(members):
-            entry = {"hosts": new_hosts}
+            entry = {"hosts": new_hosts, "policy": policy}
             if dev == device_id and sender_exact:
-                self._announce_sent[(dev, ws_id)] = (new_hosts, new_label)
+                self._announce_sent[(dev, ws_id)] = (new_hosts, new_label, policy)
                 w = self._hub_worker(dev, ws_id)
                 if w is not None:
                     _try_drain(w)
@@ -2074,11 +2320,38 @@ class SyncRuntime:
         # retire the worker the adoption just spawned.
         self._attach_new_hubs()
         self._adopt_ready_collisions()
+        if self._hub is not None:
+            # The paired-device registry is authoritative only for devices
+            # that paired TO this relay. A host that is itself a spoke carries
+            # sync_hosts minted by its upstream hub; its local registry either
+            # is empty or describes a different channel namespace. Running the
+            # heal there would reclassify every owner-fleet host id as
+            # "unknown" and turn private synced workspaces shared. Mixed
+            # hub+spoke hosts therefore skip the automatic heal conservatively;
+            # pure hubs keep the strict fail-closed registry semantics.
+            upstream_configured = True
+            try:
+                from agents_relay import channel_client as _cc
+
+                upstream_configured = bool(_cc._load_hubs())
+            except Exception:  # noqa: BLE001 - unknown topology is not proof of hub authority
+                upstream_configured = True
+            if not upstream_configured:
+                # Heal pre-fix guest shares before computing desired state so
+                # the shared policy fans out in the same reconcile pass.
+                try:
+                    reconcile_workspace_privacy()
+                except Exception as exc:  # noqa: BLE001 - reconcile itself retries next tick
+                    log.warning("ws privacy reconcile failed: %s", exc)
         try:
-            fresh = sync_workspaces()
+            fresh_all = sync_workspaces()
         except Exception as exc:  # noqa: BLE001
             log.warning("ws reconcile: registry scan failed: %s", exc)
             return
+        with self._lock:
+            excluded = set(self._excluded_workspaces)
+        fresh = {ws_id: entry for ws_id, entry in fresh_all.items()
+                 if ws_id not in excluded}
         state_changed = False
 
         # spoke role: announce member-set changes; retire gone-local ws
@@ -2089,6 +2362,14 @@ class SyncRuntime:
             workers = cws.get(hub_id, [])
             known = {w.ws_id for w in workers}
             for w in list(workers):
+                if w.ws_id in excluded:
+                    # Migration quarantine is not a policy revocation — retire
+                    # the worker locally and emit nothing on the wire.
+                    with self._lock:
+                        if w in self._client_workers.get(hub_id, []):
+                            self._client_workers[hub_id].remove(w)
+                    w.close()
+                    continue
                 if w.ws_id in fresh:
                     continue
                 try:
@@ -2107,13 +2388,14 @@ class SyncRuntime:
             for ws_id, entry in fresh.items():
                 hosts = frozenset(entry.get("hosts") or ())
                 label = str(entry.get("label") or "")
+                policy = str(entry.get("policy") or "synced")
                 key = ("spoke", hub_id, ws_id)
                 prev = self._share_state.get(key)
-                # fingerprint = (member-set, label): a local rename must
-                # upstream a fresh announce or the hub/peers never see
-                # the new label (klanker#186)
+                # fingerprint = (member-set, label, policy): a local rename
+                # or privacy reclass must upstream a fresh announce or the
+                # hub/peers never see the new desired state (klanker#186).
                 changed = key not in self._share_state or \
-                    _fp_parts(prev) != (hosts, label)
+                    _fp_parts(prev) != (hosts, label, policy)
                 if changed:
                     state_changed = True
                     try:
@@ -2126,6 +2408,7 @@ class SyncRuntime:
                             "owner": str(getattr(client, "device_id", "")
                                          or ""),
                             "sync_hosts": sorted(hosts),
+                            "sync_policy": policy,
                             "seq": self._next_policy_seq(ws_id)}
                         origin = str(entry.get("origin_host_id") or "")
                         if origin:
@@ -2135,7 +2418,7 @@ class SyncRuntime:
                         log.warning(
                             "ws %s: announce send failed: %s", ws_id, exc)
                         continue
-                    self._share_state[key] = (hosts, label)
+                    self._share_state[key] = (hosts, label, policy)
                 if ws_id not in known:
                     peer = str(getattr(client, "hub_id", "") or "hub")
                     w = WsSync(
@@ -2172,6 +2455,10 @@ class SyncRuntime:
         with self._lock:
             lookup = dict(self._ws_lookup)
         for ws_id, entry in lookup.items():
+            if ws_id in excluded:
+                # Leave lookup state untouched. Treating quarantine as
+                # "went local" here would publish revokes to every member.
+                continue
             old = set(entry.get("hosts") or ())
             f = fresh.get(ws_id)
             if f is None:
@@ -2186,20 +2473,23 @@ class SyncRuntime:
                 continue
             new = set(f.get("hosts") or ())
             new_label = str(f.get("label") or "")
-            # member-set AND label are desired state — a rename alone
-            # must re-publish the announce or spokes keep the frozen
-            # old label (klanker#186)
-            if old == new and str(entry.get("label") or "") == new_label:
+            new_policy = str(f.get("policy") or "synced")
+            # member-set, label AND policy are desired state — a rename or
+            # privacy reclass alone must re-publish the announce or spokes
+            # keep the frozen old state (klanker#186).
+            if (old == new and str(entry.get("label") or "") == new_label
+                    and str(entry.get("policy") or "") == new_policy):
                 continue
             state_changed = True
             with self._lock:
                 self._ws_lookup[ws_id] = {
                     "dir": f["dir"], "hosts": frozenset(new),
-                    "label": new_label}
+                    "label": new_label, "policy": new_policy}
             payload = {"ws": ws_id,
                        "label": new_label,
                        "owner": str(self._ws_owner(ws_id) or ""),
                        "sync_hosts": sorted(new),
+                       "sync_policy": new_policy,
                        "seq": self._next_policy_seq(ws_id)}
             live = self._ws_live(ws_id)
             if live is not None:
@@ -2212,7 +2502,7 @@ class SyncRuntime:
                     # the announce via _ensure_announced (klanker#155)
                     continue
                 self._announce_sent[(dev, ws_id)] = (
-                    frozenset(new), new_label)
+                    frozenset(new), new_label, new_policy)
                 if dev not in old:
                     w = self._hub_worker(dev, ws_id)
                     if w is not None:
@@ -2225,7 +2515,8 @@ class SyncRuntime:
             if ws_id not in lookup:
                 entry = {"dir": f["dir"],
                          "hosts": frozenset(f.get("hosts") or ()),
-                         "label": str(f.get("label") or "")}
+                         "label": str(f.get("label") or ""),
+                         "policy": str(f.get("policy") or "synced")}
                 with self._lock:
                     self._ws_lookup[ws_id] = entry
                 # newly discovered ws: announce to every member —
@@ -2381,6 +2672,7 @@ def sync_workspaces() -> dict:
             "hosts": frozenset(str(h) for h in hosts),
             "label": str(getattr(ws, "label", "") or ""),
             "origin_host_id": _origin_host_id(ws),
+            "policy": _effective_policy(ws),
         }
     return out
 
@@ -2455,7 +2747,13 @@ def ws_invite_auth(device_id: str, ws_id: str) -> bool:
 def ws_grant_apply(device_id: str, ws_id: str, granted_by: str) -> None:
     """Redeemed ws invite on the hub (klanker#145): provision the ws if
     unseen, add new device + inviter to the member set, keep/record
-    ownership. The share reconcile loop announces the diff."""
+    ownership — and close the multi-party privacy boundary.
+
+    A ws invite mints a ``ws_member`` credential.  That is never owner-fleet
+    replication, so the durable policy is ``shared`` (never merely
+    ``synced``) and members.json gains auditable owner/guest rows.  The
+    share reconcile loop announces the diff including the shared policy.
+    """
     from agents_workspace import Host
 
     host = Host.from_env()
@@ -2471,9 +2769,23 @@ def ws_grant_apply(device_id: str, ws_id: str, granted_by: str) -> None:
     if granted_by and not ex.get("owner"):
         ex["owner"] = (host.host_id() if granted_by == "__admin__"
                        else granted_by)
-    host.update_workspace(
-        ws_id, sync_hosts=sorted(members), sync_policy="synced",
+    ws = host.update_workspace(
+        ws_id, sync_hosts=sorted(members), sync_policy="shared",
         execution=ex)
+    owner = str(ex.get("owner") or "")
+    if owner:
+        try:
+            _upsert_member_row(ws, owner, role="owner")
+        except Exception as exc:  # noqa: BLE001 - host-id owner shapes vary; policy is authoritative
+            log.warning("ws %s: owner member row write failed for %s: %s",
+                        ws_id, owner, exc)
+    if granted_by and granted_by != "__admin__" and granted_by != owner:
+        try:
+            _upsert_member_row(ws, granted_by, role="owner")
+        except Exception as exc:  # noqa: BLE001 - grant still applies; audit row is retried by reconcile
+            log.warning("ws %s: inviter member row write failed for %s: %s",
+                        ws_id, granted_by, exc)
+    _upsert_member_row(ws, device_id, role="member")
 
 
 def _try_drain(w: WsSync) -> None:

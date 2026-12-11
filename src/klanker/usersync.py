@@ -236,6 +236,60 @@ class UserSync:
                 log.debug("user %s: persona face compatibility hook failed", self.uid, exc_info=True)
 
 
+def reconcile_owner_user_sync(host=None) -> dict:
+    """Backfill owner-user sync for pre-feature paired host devices.
+
+    Relay pairing now seeds user sync when the first host device pairs, but
+    devices paired before that activation path existed never re-fire it.
+    This boot-time reconcile is intentionally narrow and idempotent: only
+    the owner user, only when ``local`` or ``synced`` with an empty member
+    set, and only devices whose registry role is exactly ``host``. Guests
+    (``ws_member``) and end-user clients never join the owner fleet.
+    """
+    out = {"changed": False, "hosts": [], "reason": ""}
+    try:
+        if host is None:
+            from agents_workspace import Host
+
+            host = Host.from_env()
+        uid = str(host.owner_user_id(create=False) or "").strip()
+        if not uid or not host.user_exists(uid):
+            out["reason"] = "no-owner-user"
+            return out
+        user = host.user(uid)
+        policy = str(getattr(user, "sync_policy", "") or "local").strip().lower()
+        existing = [str(h).strip() for h in (getattr(user, "sync_hosts", None) or ())
+                    if str(h).strip()]
+        needs_backfill = policy == "local" or (policy == "synced" and not existing)
+        if not needs_backfill:
+            out["reason"] = "already-configured"
+            out["hosts"] = sorted(existing)
+            return out
+
+        from agents_relay.devices import load_devices
+
+        host_devices = sorted(
+            str(device_id).strip()
+            for device_id, meta in (load_devices() or {}).items()
+            if str(device_id).strip()
+            and isinstance(meta, dict)
+            and str(meta.get("role") or "") == "host"
+        )
+        if not host_devices:
+            out["reason"] = "no-host-devices"
+            return out
+        host.update_user(uid, sync_policy="synced", sync_hosts=host_devices)
+        out.update({"changed": True, "hosts": host_devices,
+                    "reason": "backfilled"})
+        log.info("user %s: owner sync backfilled to host-role devices %s",
+                 uid, ", ".join(host_devices))
+        return out
+    except Exception as exc:  # noqa: BLE001 - boot reconcile is loud, never fatal
+        out["reason"] = f"error: {exc}"
+        log.warning("owner user sync reconcile failed: %s", exc)
+        return out
+
+
 def sync_users() -> dict:
     """Syncable initialized users: ``uid -> {dir, hosts}``.
 

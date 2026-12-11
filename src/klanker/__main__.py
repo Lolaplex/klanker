@@ -488,6 +488,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --user-split: print the plan (incl. mem entities that"
              " would be scrubbed) without touching anything")
     migrate_p.add_argument(
+        "--force", action="store_true",
+        help="With --user-split: deliberately move split-shaped files once"
+             " even when that workspace's files leg is terminal")
+    migrate_p.add_argument(
         "--workspace", default="", help="Data workspace id (default: env)")
     migrate_p.add_argument(
         "--archive", action="store_true",
@@ -512,11 +516,11 @@ def build_parser() -> argparse.ArgumentParser:
     ws_create.add_argument("--image", default="", help="Container image (isolation=container)")
     ws_sub.add_parser("list", help="List workspaces")
     ws_share = ws_sub.add_parser(
-        "share", help="Share a workspace with a paired device (klanker#145)")
+        "share", help="Share a workspace with a paired owner-fleet host device (klanker#145)")
     ws_share.add_argument("id", help="Workspace id")
     ws_share.add_argument(
         "--to", required=True,
-        help="Target channel device id (hub /v1/hub/devices)")
+        help="Target host-role channel device id (hub /v1/hub/devices); guests use workspace invite")
     ws_share.add_argument(
         "--hub", default="",
         help="Scope to one paired hub's own device id (hubs.json)")
@@ -883,6 +887,7 @@ def main(argv: list[str] | None = None) -> int:
             stats = run_auto_user_split(
                 workspace=getattr(args, "workspace", "") or "",
                 dry_run=bool(getattr(args, "dry_run", False)),
+                force=bool(getattr(args, "force", False)),
             )
             if stats.get("_locked"):
                 print(f"user-split: skipped (migration lock held: {stats['_locked']})")

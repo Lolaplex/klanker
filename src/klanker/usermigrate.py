@@ -136,16 +136,94 @@ def _write_state(host, state: dict) -> None:
     os.replace(tmp, path)
 
 
+_HOST_STATE_KEY = "__host__"
+
+
+def _host_migration_completed_at(states: dict) -> float:
+    """Best-effort host-level first-completed-scan timestamp.
+
+    New state carries it under a reserved ``__host__`` key. Pre-fix state
+    files did not have that key, so fall back to the newest per-workspace
+    ``migrated_at`` — those rows only exist after a files leg completed
+    (or after a files-leg-plus-failed-scrub) under the old writer.
+    """
+    meta = states.get(_HOST_STATE_KEY)
+    if isinstance(meta, dict):
+        try:
+            return float(meta.get("migration_completed_at") or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+    stamps = []
+    for key, row in states.items():
+        if key == _HOST_STATE_KEY or not isinstance(row, dict):
+            continue
+        try:
+            stamps.append(float(row.get("migrated_at") or 0.0))
+        except (TypeError, ValueError):
+            pass
+    return max(stamps, default=0.0)
+
+
+def _workspace_created_at(ws) -> float:
+    """workspace.json created_at as epoch seconds; 0 when unavailable."""
+    try:
+        data = json.loads((ws.dir / "workspace.json").read_text(encoding="utf-8"))
+        raw = str(data.get("created_at") or "").strip()
+        if not raw:
+            return 0.0
+        from datetime import datetime
+
+        return datetime.fromisoformat(
+            raw[:-1] + "+00:00" if raw.endswith("Z") else raw).timestamp()
+    except Exception:  # noqa: BLE001 - absent/malformed metadata is not proof of post-split creation
+        return 0.0
+
+
+def _created_locally_after_host_split(host, ws, host_completed_at: float) -> bool:
+    """Heuristic for post-split workspaces, deliberately conservative.
+
+    Both halves must be true: the workspace was created after this host's
+    first completed user-split scan AND its origin_host_id is this host.
+    The origin check is what keeps a peer-created legacy workspace that
+    merely ARRIVED after the split eligible for migration — its local
+    provisioning time would otherwise look post-split.
+    """
+    if not host_completed_at:
+        return False
+    try:
+        origin = str(getattr(ws, "origin_host_id", "") or "")
+        local_host = str(host.host_id() or "")
+    except Exception:  # noqa: BLE001
+        return False
+    created = _workspace_created_at(ws)
+    return bool(origin and local_host and origin == local_host
+                and created and created > host_completed_at)
+
+
+def _norm_split_rel(rel: str) -> str:
+    """Normalize a memory-relative store path for filesystem matching.
+
+    Store paths are posix-shaped regardless of host OS. ``normcase`` is
+    applied to the *text* and slashes are then restored, so Windows compares
+    case-insensitively (``user.md`` is the same on-disk file as ``USER.md``)
+    while case-sensitive POSIX filesystems keep distinct names distinct.
+    """
+    posix = str(rel or "").strip().replace("\\", "/").lstrip("/")
+    return os.path.normcase(posix).replace("\\", "/")
+
+
 def _matches_split_path(rel: str) -> bool:
     """True when a memory-relative posix path is a migrated user-plane
     entry: exact top-level file or anything under a migrated subdir."""
-    rel = rel.strip().replace("\\", "/").lstrip("/")
+    rel = _norm_split_rel(rel)
     if not rel or rel.startswith(".."):
         return False
-    if rel in USER_SPLIT_TOP_FILES:
+    top_files = {_norm_split_rel(p) for p in USER_SPLIT_TOP_FILES}
+    if rel in top_files:
         return True
+    split_dirs = {_norm_split_rel(p) for p in USER_SPLIT_DIRS}
     first = rel.split("/", 1)[0]
-    return first in USER_SPLIT_DIRS and "/" in rel
+    return first in split_dirs and "/" in rel
 
 
 def split_mem_entities(conn) -> dict[str, dict]:
@@ -206,19 +284,58 @@ def _dump_scrub_backup(host, ws_id: str, conn, entities: dict) -> Path:
 def _scrub_ws_store(ws, entities: dict, *, node: str) -> tuple[int, int]:
     """Scrub the given entities from the workspace store. Returns
     (entities_scrubbed, datoms_removed). Caller guarantees entities is
-    non-empty and the store exists."""
+    non-empty and the store exists.
+
+    The entity purges and the durable migration epoch commit atomically:
+    peers never see a scrubbed memory set without the resurrection
+    boundary that tells updated scanners which stray files are pre-split.
+    """
     from agents_store import connect
     from agents_store.scrub import scrub_entity
 
+    from .migrate import write_user_split_epoch
+    from .store_domains import ensure_domains
+
     conn = connect(ws.store_db)
     try:
-        scrubbed = 0
-        removed = 0
-        for e in sorted(entities):
-            res = scrub_entity(conn, e, reason="user-split", node_id=node or "local")
-            scrubbed += 1
-            removed += res.datoms_removed
+        ensure_domains(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            scrubbed = 0
+            removed = 0
+            for e in sorted(entities):
+                res = scrub_entity(conn, e, reason="user-split", node_id=node or "local")
+                scrubbed += 1
+                removed += res.datoms_removed
+            write_user_split_epoch(conn, node=node)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
         return scrubbed, removed
+    finally:
+        conn.close()
+
+
+def _ensure_user_split_epoch(ws, *, node: str,
+                             create: bool = False) -> tuple[str, bool]:
+    """Write the epoch in a ws store even when no mem entities needed
+    scrubbing. Scanning never creates store.db, but a completed pre-split
+    files leg may: without the marker there is no distributed resurrection
+    boundary at all. Brand-new post-split workspaces pass create=False and
+    keep their no-epoch behavior unchanged."""
+    if not ws.store_db.is_file() and not create:
+        return "", False
+    from agents_store import connect
+
+    from .migrate import write_user_split_epoch
+    from .store_domains import ensure_domains
+
+    conn = connect(ws.store_db)
+    try:
+        ensure_domains(conn)
+        return write_user_split_epoch(conn, node=node)
     finally:
         conn.close()
 
@@ -257,7 +374,11 @@ def _plan_ws(host, ws, conn_entities) -> dict:
 
 def _ws_store_entities(ws) -> dict:
     """Matching mem entities in the ws store, or {} when no store exists.
-    Never creates a store.db that does not already exist."""
+
+    Kept as the small public seam the pre-epoch implementation exposed:
+    tests/operator tooling can patch this one function and the migration
+    scanner below observes the same failure rather than bypassing the seam.
+    """
     store = ws.store_db
     if not store.is_file():
         return {}
@@ -266,15 +387,63 @@ def _ws_store_entities(ws) -> dict:
     conn = connect(store)
     try:
         return split_mem_entities(conn)
-    except Exception:  # noqa: BLE001 - corrupt store must not kill the run
-        log.warning("user-split: unreadable store %s", store, exc_info=True)
-        raise
     finally:
         conn.close()
 
 
+def _ws_store_scan(ws) -> tuple[dict, bool]:
+    """(matching mem entities, epoch-present) in an existing ws store.
+    Never creates a store.db that does not already exist."""
+    store = ws.store_db
+    if not store.is_file():
+        return {}, False
+    try:
+        entities = _ws_store_entities(ws)
+        from agents_store import connect
+
+        from .migrate import user_split_epoch_present
+
+        conn = connect(store)
+        try:
+            epoch_present = user_split_epoch_present(conn)
+        finally:
+            conn.close()
+        return entities, epoch_present
+    except Exception:  # noqa: BLE001 - corrupt store must not kill the run
+        log.warning("user-split: unreadable store %s", store, exc_info=True)
+        raise
+
+
+def wait_for_user_split_lock(host=None, *, timeout_sec: float = 60.0,
+                             interval_sec: float = 0.2) -> bool:
+    """Wait until no user-split migration holds the inter-process lock.
+
+    This is observational rather than acquire/release: taking the lock just
+    to drop it can unlink a competitor's lock in a close/unlink race. A
+    missing or dead-pid lock is clear because ``run_auto_user_split`` itself
+    knows how to steal crash-stale lock files.
+    """
+    host = host or Host.from_env()
+    lock_path = host.run / _LOCK_NAME
+    deadline = time.monotonic() + max(0.0, float(timeout_sec))
+    while True:
+        try:
+            raw = lock_path.read_text(encoding="utf-8")
+        except OSError:
+            return True
+        try:
+            pid = int((raw.splitlines() or ["0"])[0].strip() or "0")
+        except ValueError:
+            pid = 0
+        if pid <= 0 or not _pid_alive(pid):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(max(0.02, float(interval_sec)))
+
+
 def run_auto_user_split(host=None, *, log=log, workspace: str = "",
-                        dry_run: bool = False) -> dict:
+                        dry_run: bool = False, force: bool = False) -> dict:
     """Run the automatic user-plane split across the host's workspaces.
 
     Returns stats keyed by workspace id; each value carries at least a
@@ -300,7 +469,7 @@ def run_auto_user_split(host=None, *, log=log, workspace: str = "",
             return {"_locked": "process"}
         try:
             return _run_locked(host, log=log, workspace=workspace,
-                               dry_run=dry_run)
+                               dry_run=dry_run, force=force)
         finally:
             if fd is not None:
                 os.close(fd)
@@ -313,7 +482,8 @@ def run_auto_user_split(host=None, *, log=log, workspace: str = "",
         _thread_lock.release()
 
 
-def _run_locked(host, *, log, workspace: str, dry_run: bool) -> dict:
+def _run_locked(host, *, log, workspace: str, dry_run: bool,
+                force: bool = False) -> dict:
     from agents_workspace.migrate import execute_user_split
 
     from .migrate import render_memory_projection
@@ -334,6 +504,7 @@ def _run_locked(host, *, log, workspace: str, dry_run: bool) -> dict:
             log.warning("user-split: unknown workspace %r", workspace)
             return {"_error": f"unknown workspace: {workspace}"}
 
+    host_completed_at = _host_migration_completed_at(states)
     for ws in targets:
         ws_id = ws.id
         entry: dict = {"status": "skipped-clean", "files_moved": 0,
@@ -344,46 +515,92 @@ def _run_locked(host, *, log, workspace: str, dry_run: bool) -> dict:
                 log.info("user-split: %s skipped (shared workspace)", ws_id)
                 stats[ws_id] = entry
                 continue
+            prev = states.get(ws_id) or {}
             try:
-                entities = _ws_store_entities(ws)
+                entities, epoch_present = _ws_store_scan(ws)
             except Exception:
                 entities = {}
+                epoch_present = False
                 entry["store_error"] = True
             plan = _plan_ws(host, ws, entities)
             entry.update({
                 "files_pending": plan["files_pending"],
                 "entities_pending": plan["entities_pending"],
             })
+
+            # Terminal files-leg semantics. Pre-fix state did not carry
+            # files_terminal, but any migrated_at row was written only
+            # after the old files leg had completed (including the
+            # files-moved/scrub-failed case), so it is terminal evidence
+            # too. A replicated epoch means another host already crossed
+            # the boundary. Otherwise only a workspace BOTH created after
+            # this host's first completed scan AND originated by this host
+            # is post-split by construction; peer-originated workspaces are
+            # never classed terminal merely because they arrived late.
+            created_post_split = _created_locally_after_host_split(
+                host, ws, host_completed_at)
+            files_terminal = bool(
+                prev.get("files_terminal") or prev.get("migrated_at")
+                or epoch_present or created_post_split)
+            entry["files_terminal"] = files_terminal
             if dry_run:
                 entry["status"] = "dry-run"
                 entry["entities"] = plan["entities"]
-                stats[ws_id] = entry
-                continue
-            prev = states.get(ws_id) or {}
-            if (not plan["files_pending"] and not plan["entities_pending"]
-                    and prev.get("scrub") in (None, "ok")):
+                if files_terminal and plan["files_pending"] and not force:
+                    entry["files_deferred_terminal"] = plan["files_pending"]
                 stats[ws_id] = entry
                 continue
 
             rollback_log = None
             files_moved = 0
-            if plan["files_pending"]:
+            run_files_leg = bool(plan["files_pending"]) and (force or not files_terminal)
+            prev_post_split_terminal = bool(prev.get("post_split_terminal"))
+            post_split_terminal = bool(
+                (created_post_split or prev_post_split_terminal)
+                and not run_files_leg and not epoch_present)
+            if files_terminal and plan["files_pending"] and not force:
+                entry["files_deferred_terminal"] = plan["files_pending"]
+                log.info("user-split: %s files terminal — leaving %d "
+                         "split-shaped entries in the workspace",
+                         ws_id, plan["files_pending"])
+            if run_files_leg:
                 moves, rollback_log = execute_user_split(host, ws_id=ws_id)
                 files_moved = len([m for m in moves
                                    if m.kind in ("user", "merge")])
                 entry["files_moved"] = files_moved
-                log.info("user-split: %s moved %d file entries to user plane",
-                         ws_id, files_moved)
+                log.info("user-split: %s moved %d file entries to user plane%s",
+                         ws_id, files_moved, " (forced)" if force else "")
+                # execute_user_split either completes atomically enough to
+                # write its rollback log or raises; reaching this line means
+                # the files leg completed successfully.
+                files_terminal = True
+            elif not plan["files_pending"]:
+                # A clean scan is also a completed files-leg assessment.
+                files_terminal = True
+            entry["files_terminal"] = files_terminal
 
             scrubbed_n = 0
-            scrub_status = "ok"
+            scrub_status = "failed" if entry.get("store_error") else "ok"
+            if entry.get("store_error"):
+                entry["scrub_error"] = "workspace store unreadable"
+                log.error("user-split: %s store unreadable — scrub failed "
+                          "closed and will retry next boot", ws_id)
             # re-read after the move: the file leg never touches store.db,
-            # but a cheap re-scan keeps the scrub set exact
+            # but a cheap re-scan keeps the scrub set exact. Resurrection
+            # defense is intentional even after files_terminal: split-shaped
+            # mem entities can still arrive from an unmigrated peer and must
+            # be scrubbed whenever found.
             try:
-                entities = _ws_store_entities(ws) if not entry.get("store_error") else {}
+                if entry.get("store_error"):
+                    entities, epoch_present = {}, False
+                else:
+                    entities, epoch_present = _ws_store_scan(ws)
             except Exception:
                 entities = {}
+                epoch_present = False
                 entry["store_error"] = True
+                scrub_status = "failed"
+                entry["scrub_error"] = "workspace store unreadable"
             if entities and not entry.get("store_error"):
                 conn = None
                 try:
@@ -409,6 +626,26 @@ def _run_locked(host, *, log, workspace: str, dry_run: bool) -> dict:
                               " — retrying next boot: %s", ws_id, exc)
             if scrub_status == "ok":
                 try:
+                    # A pre-fix migrated_at row means the old files leg
+                    # completed before the epoch existed. Backfill the marker
+                    # even when that legacy workspace never had store.db.
+                    # post_split_terminal rows are the opposite shape: they
+                    # were born after the boundary and must keep no epoch.
+                    create_epoch = bool(
+                        run_files_leg
+                        or (prev.get("migrated_at")
+                            and not prev_post_split_terminal))
+                    _ensure_user_split_epoch(ws, node=node,
+                                             create=create_epoch)
+                    if ws.store_db.is_file():
+                        epoch_present = True
+                except Exception as exc:  # noqa: BLE001 - missing epoch reopens resurrection
+                    scrub_status = "failed"
+                    entry["scrub_error"] = f"epoch write failed: {exc}"
+                    log.error("user-split: %s epoch write FAILED — retrying "
+                              "next boot: %s", ws_id, exc)
+            if scrub_status == "ok":
+                try:
                     from agents_store import connect
 
                     if ws.store_db.is_file():
@@ -425,12 +662,32 @@ def _run_locked(host, *, log, workspace: str, dry_run: bool) -> dict:
                     log.warning("user-split: %s projection re-render failed: %s",
                                 ws_id, exc)
 
+            now = time.time()
+            def _count(row, key):
+                try:
+                    return int(row.get(key) or 0)
+                except (TypeError, ValueError):
+                    return 0
+
+            try:
+                migrated_at = float(prev.get("migrated_at") or now)
+            except (TypeError, ValueError):
+                migrated_at = now
             state = {
-                "migrated_at": time.time(),
-                "files_moved": files_moved or prev.get("files_moved", 0),
-                "entities_scrubbed": scrubbed_n or prev.get("entities_scrubbed", 0),
+                # First completion time is stable; last_run_at is the only
+                # field meant to advance on every scan.
+                "migrated_at": migrated_at,
+                "last_run_at": now,
+                # Counts accumulate per actual operation and never regress
+                # on terminal/no-op retries.
+                "files_moved": _count(prev, "files_moved") + files_moved,
+                "entities_scrubbed": (_count(prev, "entities_scrubbed")
+                                      + scrubbed_n),
                 "rollback_log": str(rollback_log or prev.get("rollback_log") or ""),
                 "scrub": scrub_status,
+                "files_terminal": bool(files_terminal or prev.get("files_terminal")),
+                "post_split_terminal": post_split_terminal,
+                "epoch": bool(epoch_present),
             }
             states[ws_id] = state
             _write_state(host, states)
@@ -445,4 +702,24 @@ def _run_locked(host, *, log, workspace: str, dry_run: bool) -> dict:
             entry["error"] = str(exc)
             log.exception("user-split: %s migration failed: %s", ws_id, exc)
         stats[ws_id] = entry
+    if not dry_run:
+        meta = states.get(_HOST_STATE_KEY)
+        if not isinstance(meta, dict):
+            meta = {}
+        # First completion is the epoch heuristic input and therefore must
+        # be stable. Advancing it on every boot would reclassify a workspace
+        # created after that first scan — but missed by a crash/partial run —
+        # as pre-split on a later boot. last_run_at on each workspace row is
+        # the field that advances; this host watermark does not.
+        try:
+            first_completed = float(meta.get("migration_completed_at") or 0.0)
+        except (TypeError, ValueError):
+            first_completed = 0.0
+        if not first_completed:
+            meta["migration_completed_at"] = host_completed_at or time.time()
+        states[_HOST_STATE_KEY] = meta
+        try:
+            _write_state(host, states)
+        except OSError as exc:
+            log.warning("user-split: host completion state write failed: %s", exc)
     return stats

@@ -203,6 +203,79 @@ def test_runtime_attach_client_feature_detection_and_hello_composition(tmp_path)
     rt.stop()
 
 
+def test_reconcile_owner_user_sync_backfills_only_host_devices(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.usersync import reconcile_owner_user_sync, sync_users
+
+    host = Host.from_env()
+    owner = host.ensure_owner_user()
+    assert owner.sync_policy == "local"
+    _write_devices(host, {
+        "dev-host-a": {"role": "host"},
+        "dev-host-b": {"role": "host"},
+        "dev-client": {"role": "client"},
+        "dev-guest": {"role": "ws_member", "allowlist": []},
+    })
+
+    result = reconcile_owner_user_sync(host)
+    assert result["changed"] is True
+    assert result["hosts"] == ["dev-host-a", "dev-host-b"]
+    owner = host.user(owner.id)
+    assert owner.sync_policy == "synced"
+    assert set(owner.sync_hosts) == {"dev-host-a", "dev-host-b"}
+    assert sync_users()[owner.id]["hosts"] == frozenset({"dev-host-a", "dev-host-b"})
+
+    # One-shot/idempotent: a second boot observes the non-empty synced
+    # policy and performs no write or re-ordering churn.
+    again = reconcile_owner_user_sync(host)
+    assert again["changed"] is False
+    assert again["reason"] == "already-configured"
+
+
+def test_reconcile_owner_user_sync_handles_synced_empty_and_never_merges_nonempty(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.usersync import reconcile_owner_user_sync
+
+    host = Host.from_env()
+    owner = host.ensure_owner_user()
+    host.update_user(owner.id, sync_policy="synced", sync_hosts=[])
+    _write_devices(host, {"dev-host": {"role": "host"}})
+    result = reconcile_owner_user_sync(host)
+    assert result["changed"] is True
+    assert set(host.user(owner.id).sync_hosts) == {"dev-host"}
+
+    # A non-empty synced set is operator state, not a backfill candidate:
+    # newly paired hosts do not silently join through this boot reconcile.
+    host.update_user(owner.id, sync_policy="synced", sync_hosts=["dev-existing"])
+    _write_devices(host, {
+        "dev-host": {"role": "host"},
+        "dev-new": {"role": "host"},
+    })
+    result = reconcile_owner_user_sync(host)
+    assert result["changed"] is False
+    assert set(host.user(owner.id).sync_hosts) == {"dev-existing"}
+
+
+def test_reconcile_owner_user_sync_no_host_devices_stays_local(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.usersync import reconcile_owner_user_sync
+
+    host = Host.from_env()
+    owner = host.ensure_owner_user()
+    _write_devices(host, {
+        "dev-client": {"role": "client"},
+        "dev-guest": {"role": "ws_member", "allowlist": []},
+    })
+    result = reconcile_owner_user_sync(host)
+    assert result["changed"] is False
+    assert result["reason"] == "no-host-devices"
+    assert host.user(owner.id).sync_policy == "local"
+
+
 def test_sync_users_only_synced_nonempty_host_allowlist(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     from agents_workspace import Host

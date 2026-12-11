@@ -42,6 +42,11 @@ MIGRATE_ATTRS = {
     # host that imported this entity from its on-disk memory/ tree; the
     # deleted-file retraction only touches entities it owns (klanker#155)
     "mem:host": ("text", "one"),
+    # user-split resurrection guard: presence of this attr on the
+    # ``migration:user-split`` entity means split-shaped memory paths are inert in
+    # this workspace store forever. The value is a plain marker ("1"), not
+    # a timestamp; the datom's own ord supplies ordering.
+    "meta:epoch": ("text", "one"),
 }
 
 # Unified notification projection (klanker#203/#221). Entity shape is

@@ -49,7 +49,8 @@ def test_two_host_gate(tmp_path):
     for s in scenarios:
         argv += ["--scenario", s]
     proc = subprocess.run(
-        argv, capture_output=True, text=True, timeout=900, env=env)
+        argv, capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=900, env=env)
     if proc.returncode != 0:
         tail = (proc.stdout or "")[-4000:] + "\n" + (proc.stderr or "")[-2000:]
         pytest.fail(f"gate-two-host rc={proc.returncode}:\n{tail}")

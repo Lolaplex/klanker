@@ -209,34 +209,119 @@ def _extract_speaker_context(ws: Any, user_id: str) -> str:
         return ""
 
 
+def _parse_hard_rule_file(path: Path | None) -> list[str]:
+    """Canonical agents-memory parsing for one HARD.md, using the fast cache."""
+    if path is None:
+        return []
+    text = _read_cached_text(path)
+    if not text.strip():
+        return []
+    try:
+        from agents_memory.rules import parse_rules
+
+        return list(parse_rules(text))
+    except Exception:  # noqa: BLE001 - hard dep missing in a minimal test double
+        out: list[str] = []
+        for raw in text.splitlines():
+            line = raw.strip()
+            if line and not line.startswith("#") and not line.startswith("<!--"):
+                out.append(line.lstrip("-*+ ").strip())
+        return [line for line in out if line]
+
+
+def _hard_rule_lines(ws: Any) -> list[str]:
+    """User+workspace hard rules with canonical layering and privacy gates.
+
+    This replicates ``agents_memory.rules.load_rules()`` for one explicit
+    workspace object. The public loader itself resolves through process env,
+    which is unsafe in serve where concurrent fast turns span workspaces.
+    ``ws.env`` is therefore evaluated as a value (never exported) and its
+    freshly computed ``AGENTS_USER_DIR`` — not inherited ``os.environ`` — is
+    the user-plane source. Shared and container workspaces read workspace
+    rules only, with no legacy private fallback.
+    """
+    ws_hard = Path(ws.rules) / "HARD.md"
+    ws_rules = _parse_hard_rule_file(ws_hard)
+    try:
+        from .userplane import (
+            hardened_workspace_env, is_container_workspace, is_shared_workspace,
+        )
+
+        gated = is_shared_workspace(ws) or is_container_workspace(ws)
+    except Exception:  # noqa: BLE001 - privacy gate fails closed
+        gated = True
+    if gated:
+        return ws_rules
+
+    user_rules: list[str] = []
+    user_memory: Path | None = None
+    split_plane = False
+    try:
+        env = hardened_workspace_env(ws)
+        raw_user_dir = str(env.get("AGENTS_USER_DIR") or "").strip()
+        if raw_user_dir:
+            user_dir = Path(raw_user_dir)
+            if (user_dir / "user.json").is_file():
+                candidate_memory = user_dir / "memory"
+                # agents-memory's has_split_user_plane is a path fact, not
+                # merely the presence of a user: a user plane pointing at the
+                # legacy workspace memory is not a split plane and does not
+                # layer. This distinction matters on legacy host-as-workspace
+                # fixtures.
+                split_plane = candidate_memory != Path(ws.memory)
+                if split_plane:
+                    user_memory = candidate_memory
+                    user_rules = _parse_hard_rule_file(
+                        user_dir / "rules" / "HARD.md")
+    except Exception:  # noqa: BLE001 - no user plane rather than a privacy guess
+        user_memory = None
+        split_plane = False
+        user_rules = []
+
+    layered: list[str] = list(user_rules)
+    for rule in ws_rules:
+        if rule not in layered:
+            layered.append(rule)
+    if layered:
+        return layered
+
+    # Canonical one-release legacy read. Even on a split host, when both
+    # canonical rule files are empty agents-memory falls through to its
+    # legacy path; crucially that path is the *user-plane* memory mirror for
+    # a split host. The old workspace mirror is migration residue and must
+    # not resurrect merely because the split plane has no hard rules yet.
+    # If the canonical workspace HARD.md exists but is empty, it still wins
+    # over either legacy mirror exactly as agents-memory's file-presence logic.
+    if ws_hard.is_file():
+        return []
+    legacy_memory = user_memory if split_plane and user_memory is not None \
+        else Path(ws.memory)
+    return _parse_hard_rule_file(legacy_memory / "rules" / "HARD.md")
+
+
 def _extract_hard_rules(ws: Any, persona_id: str) -> str:
-    """Read workspace (and optional private persona) ``HARD.md`` rules without subprocesses."""
-    chunks: list[str] = []
-    for candidate in (
-        Path(ws.rules) / "HARD.md",
-        Path(ws.memory) / "rules" / "HARD.md",
-    ):
-        text = _read_cached_text(candidate).strip()
-        if text:
-            chunks.append(text)
-            break
+    """Read layered user/workspace ``HARD.md`` rules without subprocesses."""
+    rules = _hard_rule_lines(ws)
     try:
         from runner.personas import memory_mode, persona_memory_root
 
         if persona_id and memory_mode(persona_id, workspace=ws) == "private":
             p_root = persona_memory_root(persona_id, workspace=ws)
             if p_root is not None:
-                p_text = _read_cached_text(Path(p_root) / "rules" / "HARD.md").strip()
-                if p_text:
-                    chunks.append(p_text)
+                for rule in _parse_hard_rule_file(
+                        Path(p_root) / "rules" / "HARD.md"):
+                    if rule not in rules:
+                        rules.append(rule)
     except Exception:  # noqa: BLE001
         pass
-    merged = "\n\n".join(c for c in chunks if c).strip()
-    if not merged:
+    if not rules:
         return ""
+    merged = "\n".join(["<memory_rules>"]
+                       + [f"- {rule}" for rule in rules]
+                       + ["</memory_rules>"])
     if len(merged) > _HARD_RULES_MAX_CHARS:
         merged = merged[:_HARD_RULES_MAX_CHARS].rstrip() + "…"
-    return f"<memory_rules>\n{merged}\n</memory_rules>"
+    return merged
 
 
 def _load_persona_prompt(ws: Any, persona_id: str) -> tuple[str, str]:

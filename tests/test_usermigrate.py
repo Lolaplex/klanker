@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 
 import pytest
 from agents_store import connect
@@ -80,6 +82,23 @@ def test_path_matching_rules():
     assert not _matches_split_path("../USER.md")
 
 
+def test_split_path_matching_uses_platform_case_semantics():
+    """Windows case-insensitive files: user.md IS USER.md and Notes/ IS
+    notes/. POSIX keeps distinct spellings distinct. The comparison happens
+    after normalizing store-style posix separators, never by lowercasing
+    unconditionally."""
+    insensitive = os.path.normcase("USER.md") == "user.md"
+    assert _matches_split_path("user.md") is insensitive
+    assert _matches_split_path("projects.MD") is insensitive
+    assert _matches_split_path("Notes/x.md") is insensitive
+    assert _matches_split_path("CONCEPTS/foo.md") is insensitive
+    assert _matches_split_path("notes\\x.md") is insensitive
+    # Non-split near-misses stay excluded on every platform.
+    assert not _matches_split_path("user.md.bak")
+    assert not _matches_split_path("notes")
+    assert not _matches_split_path("projection/user.md")
+
+
 def test_migration_moves_files_and_scrubs_mem_datoms(tmp_path):
     host = Host.from_env()
     ws = _legacy_workspace(host, "default")
@@ -150,6 +169,155 @@ def test_second_run_is_idempotent(tmp_path):
     assert len(_scrub_txs(ws)) == n_scrub_txs
     # user plane copy untouched
     assert (_user_mem(host) / "USER.md").read_text(encoding="utf-8") == USER_BODY
+
+
+def test_terminal_files_stay_and_force_moves_once(tmp_path):
+    """After the files leg is terminal, split-shaped files that reappear
+    are workspace-local artifacts: automatic boots never eat them again.
+    --force is the deliberate one-shot operator override."""
+    host = Host.from_env()
+    ws = _legacy_workspace(host, "default")
+    first = run_auto_user_split(host)
+    assert first["default"]["status"] == "migrated"
+    state0 = json.loads((host.run / "user-split-state.json").read_text())
+    base_files = state0["default"]["files_moved"]
+    base_entities = state0["default"]["entities_scrubbed"]
+    assert state0["default"]["files_terminal"] is True
+
+    post = ws.memory / "notes" / "post-terminal.md"
+    post.parent.mkdir(parents=True, exist_ok=True)
+    post.write_text("# workspace-scoped note\n", encoding="utf-8")
+    second = run_auto_user_split(host)
+    st = second["default"]
+    assert st["status"] == "skipped-clean"
+    assert st["files_moved"] == 0
+    assert st["files_deferred_terminal"] >= 1
+    assert post.is_file(), "terminal migration re-ate later workspace content"
+    uid = host.owner_user_id(create=False)
+    assert not (host.users_dir / uid / "memory" / "notes" / post.name).exists()
+
+    state1 = json.loads((host.run / "user-split-state.json").read_text())
+    assert state1["default"]["files_moved"] == base_files
+    assert state1["default"]["entities_scrubbed"] == base_entities
+
+    third = run_auto_user_split(host, force=True)
+    assert third["default"]["files_moved"] >= 1
+    assert not post.exists()
+    assert (host.users_dir / uid / "memory" / "notes" / post.name).is_file()
+    state2 = json.loads((host.run / "user-split-state.json").read_text())
+    assert state2["default"]["files_moved"] > base_files
+    assert state2["default"]["entities_scrubbed"] >= base_entities
+    # terminal remains terminal: force is one-shot, not a mode change
+    assert state2["default"]["files_terminal"] is True
+
+
+def test_terminal_resurrection_entities_are_still_scrubbed(tmp_path):
+    """files_terminal freezes only the file-move leg. If an unmigrated peer
+    gets a split-shaped mem entity into the store later, the next scan is a
+    resurrection-defense scrub and removes it even though no files move."""
+    from agents_store.ingest import ingest
+
+    host = Host.from_env()
+    ws = _legacy_workspace(host, "default")
+    assert run_auto_user_split(host)["default"]["status"] == "migrated"
+    conn = connect(ws.store_db)
+    try:
+        scrub_hlc = max(hlc for _note, hlc in _scrub_txs(ws))
+        newer_hlc = f"{int(scrub_hlc.split('.', 1)[0]) + 1000:013d}.00000.peerA"
+        res = ingest(
+            conn, "peerA", 999001, newer_hlc,
+            [("mem:USER", "mem:file", "USER.md", True),
+             ("mem:USER", "mem:text", USER_BODY, True)])
+        assert res.applied == 2  # newer than the scrub tombstone: this is the resurrection shape
+    finally:
+        conn.close()
+    assert "mem:USER" in _mem_view(ws)
+    stats = run_auto_user_split(host)
+    st = stats["default"]
+    assert st["entities_scrubbed"] >= 1
+    assert st["files_moved"] == 0
+    assert "mem:USER" not in _mem_view(ws)
+
+
+def test_post_split_local_workspace_is_terminal_but_peer_origin_is_not(tmp_path):
+    """Documented creation heuristic: only created-after-host-split AND
+    originated-by-this-host means post-split by construction. A peer-origin
+    workspace that arrives late remains eligible for its first migration."""
+    host = Host.from_env()
+    _legacy_workspace(host, "default")
+    assert run_auto_user_split(host)["default"]["status"] == "migrated"
+
+    local = host.create("local-after", sync_policy="local")
+    local.memory.mkdir(parents=True, exist_ok=True)
+    (local.memory / "USER.md").write_text(USER_BODY, encoding="utf-8")
+    stats = run_auto_user_split(host)
+    assert stats["local-after"]["files_moved"] == 0
+    assert stats["local-after"]["files_terminal"] is True
+    assert (local.memory / "USER.md").is_file()
+    assert not local.store_db.exists(), "post-split ws must keep no migration epoch"
+    state_local = json.loads((host.run / "user-split-state.json").read_text())
+    assert state_local["local-after"]["post_split_terminal"] is True
+
+    peer = host.create("peer-after", sync_policy="local")
+    peer.memory.mkdir(parents=True, exist_ok=True)
+    (peer.memory / "USER.md").write_text(USER_BODY, encoding="utf-8")
+    meta_path = peer.dir / "workspace.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["origin_host_id"] = "host_peer_origin"
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    stats = run_auto_user_split(host)
+    assert stats["peer-after"]["files_moved"] >= 1
+    assert not (peer.memory / "USER.md").exists()
+
+
+def test_corrupt_workspace_store_is_partial_never_clean(tmp_path):
+    """An unreadable store means the scrub state is unknown. The files leg
+    may complete, but status/state must fail closed to partial+failed scrub
+    so the next boot retries instead of reporting a clean migration."""
+    host = Host.from_env()
+    ws = _legacy_workspace(host, "default")
+    ws.store_db.write_bytes(b"not-a-sqlite-store")
+    stats = run_auto_user_split(host)
+    st = stats["default"]
+    assert st["status"] == "partial"
+    assert st["store_error"] is True
+    assert st["scrub"] == "failed"
+    assert "unreadable" in st["scrub_error"]
+    state = json.loads((host.run / "user-split-state.json").read_text())
+    assert state["default"]["scrub"] == "failed"
+    assert state["default"]["files_terminal"] is True
+    # The failed scrub is retried even though the files leg is terminal.
+    again = run_auto_user_split(host)
+    assert again["default"]["status"] == "partial"
+    assert again["default"]["scrub"] == "failed"
+
+
+def test_host_completion_watermark_is_stable_and_store_scan_seam_fails_closed(
+        tmp_path, monkeypatch):
+    """The host watermark is the FIRST completed scan, not the latest boot:
+    advancing it would misclassify workspaces created after that scan but
+    missed by a crash. The legacy _ws_store_entities seam also remains the
+    failure path so patched/corrupt scans classify partial rather than clean."""
+    host = Host.from_env()
+    _legacy_workspace(host, "default")
+    assert run_auto_user_split(host)["default"]["status"] == "migrated"
+    state1 = json.loads((host.run / "user-split-state.json").read_text())
+    first_watermark = state1["__host__"]["migration_completed_at"]
+    assert first_watermark
+
+    assert run_auto_user_split(host)["default"]["status"] == "skipped-clean"
+    state2 = json.loads((host.run / "user-split-state.json").read_text())
+    assert state2["__host__"]["migration_completed_at"] == first_watermark
+
+    import klanker.usermigrate as usermigrate
+
+    def boom(_ws):
+        raise OSError("patched store scan failure")
+
+    monkeypatch.setattr(usermigrate, "_ws_store_entities", boom)
+    stats = run_auto_user_split(host)
+    assert stats["default"]["status"] == "partial"
+    assert stats["default"]["scrub"] == "failed"
 
 
 def test_shared_workspace_never_touched(tmp_path):
@@ -351,6 +519,185 @@ def test_scrub_tombstone_replays_on_peer_and_blocks_resurrection(tmp_path):
         conn.close()
 
 
+def test_migration_epoch_datom_written_and_replicated(tmp_path):
+    """The scrub commits a durable, syncable epoch marker in the workspace
+    store; peers ingest it as part of the same op-log domain set."""
+    from klanker.migrate import (
+        MIGRATION_EPOCH_ATTR, MIGRATION_EPOCH_ENTITY, MIGRATION_EPOCH_VALUE,
+        user_split_epoch_present,
+    )
+
+    host = Host.from_env()
+    ws = _legacy_workspace(host, "default")
+    assert run_auto_user_split(host)["default"]["status"] == "migrated"
+    conn = connect(ws.store_db)
+    try:
+        assert user_split_epoch_present(conn)
+        # ws:<id> is the board-pin entity namespace; the migration marker
+        # must not masquerade as a literal workspace id there.
+        assert not MIGRATION_EPOCH_ENTITY.startswith("ws:")
+        row = conn.execute(
+            "SELECT v FROM v_current WHERE e = ? AND a = ?",
+            (MIGRATION_EPOCH_ENTITY, MIGRATION_EPOCH_ATTR)).fetchone()
+        assert row and row[0] == MIGRATION_EPOCH_VALUE
+        # registered as a syncable attr, not an unknown ingest refusal
+        assert conn.execute(
+            "SELECT 1 FROM attr WHERE name = ?", (MIGRATION_EPOCH_ATTR,)).fetchone()
+    finally:
+        conn.close()
+
+    peer_db = tmp_path / "peer-store.db"
+    _replicate(ws.store_db, peer_db)
+    peer = connect(peer_db)
+    try:
+        assert user_split_epoch_present(peer)
+    finally:
+        peer.close()
+
+
+def test_file_migration_creates_epoch_store_when_no_store_existed(tmp_path):
+    """Most fresh workspaces have no store.db before migration. Scanning must
+    not create one, but a real pre-split files leg must: otherwise the epoch
+    resurrection boundary simply does not exist on the common path. A
+    post-split-created workspace still keeps no epoch/store."""
+    from klanker.migrate import project_memory, user_split_epoch_present
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    ws = host.create("default")
+    ws.memory.mkdir(parents=True, exist_ok=True)
+    (ws.memory / "USER.md").write_text(USER_BODY, encoding="utf-8")
+    assert not ws.store_db.exists()
+
+    assert run_auto_user_split(host)["default"]["status"] == "migrated"
+    assert ws.store_db.is_file()
+    conn = connect(ws.store_db)
+    try:
+        assert user_split_epoch_present(conn)
+        (ws.memory / "USER.md").write_text(USER_BODY, encoding="utf-8")
+        (ws.memory / "team.md").write_text("# team memory\n", encoding="utf-8")
+        stats = project_memory(conn, ws.dir)
+        assert stats["epoch_skipped"] == 1
+        assert stats["projected"] == 1
+        entities = {e for (e,) in conn.execute(
+            "SELECT DISTINCT e FROM v_current WHERE e LIKE 'mem:%'")}
+        assert "mem:USER" not in entities
+        assert "mem:team" in entities
+    finally:
+        conn.close()
+    state = json.loads((host.run / "user-split-state.json").read_text())
+    assert state["default"]["epoch"] is True
+    assert state["default"]["post_split_terminal"] is False
+
+
+def test_prefix_migrated_state_backfills_missing_epoch_store(tmp_path):
+    """Upgrade path: pre-epoch state already proves the files leg completed.
+    The first new boot backfills the durable marker even when that legacy
+    workspace never had store.db, instead of leaving resurrection unguarded."""
+    from klanker.migrate import user_split_epoch_present
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    ws = host.create("default")
+    assert not ws.store_db.exists()
+    host.run.mkdir(parents=True, exist_ok=True)
+    (host.run / "user-split-state.json").write_text(json.dumps({
+        "default": {"migrated_at": time.time() - 10, "files_moved": 2,
+                    "entities_scrubbed": 0, "scrub": "ok"}
+    }), encoding="utf-8")
+    stats = run_auto_user_split(host)
+    assert stats["default"]["status"] == "skipped-clean"
+    assert ws.store_db.is_file()
+    conn = connect(ws.store_db)
+    try:
+        assert user_split_epoch_present(conn)
+    finally:
+        conn.close()
+    state = json.loads((host.run / "user-split-state.json").read_text())
+    assert state["default"]["epoch"] is True
+    assert state["default"]["files_moved"] == 2
+
+
+def test_epoch_guard_blocks_split_paths_but_projects_custom_memory(tmp_path):
+    """With the epoch present, project_memory produces no mem datoms for
+    user-split paths even when those legacy files still sit on disk. The
+    guard is path+presence based, not mtime-based; non-split workspace
+    memory projects exactly as before."""
+    from klanker.migrate import project_memory
+
+    host = Host.from_env()
+    ws = _legacy_workspace(host, "default")
+    assert run_auto_user_split(host)["default"]["status"] == "migrated"
+    conn = connect(ws.store_db)
+    try:
+        (ws.memory / "USER.md").write_text(USER_BODY, encoding="utf-8")
+        (ws.memory / "notes").mkdir(exist_ok=True)
+        (ws.memory / "notes" / "x.md").write_text("# resurrected\n", encoding="utf-8")
+        (ws.memory / "ws-only.md").write_text("# workspace note\n", encoding="utf-8")
+        stats = project_memory(conn, ws.dir)
+        assert stats["epoch_skipped"] == 2
+        assert stats["projected"] == 1
+        view = _mem_view(ws)
+        assert "mem:USER" not in view
+        assert "mem:notes/x" not in view
+        assert "mem:ws-only" in view
+    finally:
+        conn.close()
+
+
+def test_replicated_epoch_guards_peer_project_memory(tmp_path):
+    """The epoch travels through the normal op receive path and then gates
+    scans on the peer too — the unmigrated-peer resurrection path."""
+    from klanker.migrate import project_memory
+
+    host = Host.from_env()
+    ws = _legacy_workspace(host, "default")
+    assert run_auto_user_split(host)["default"]["status"] == "migrated"
+    peer_db = tmp_path / "peer-store.db"
+    _replicate(ws.store_db, peer_db)
+    peer_dir = tmp_path / "peer-ws"
+    (peer_dir / "memory").mkdir(parents=True)
+    (peer_dir / "memory" / "USER.md").write_text(USER_BODY, encoding="utf-8")
+    (peer_dir / "memory" / "team.md").write_text("# team\n", encoding="utf-8")
+    peer = connect(peer_db)
+    try:
+        stats = project_memory(peer, peer_dir, node="hostB")
+        assert stats["epoch_skipped"] == 1
+        assert stats["projected"] == 1
+        entities = {e for (e,) in peer.execute(
+            "SELECT DISTINCT e FROM v_current WHERE e LIKE 'mem:%'")}
+        assert "mem:USER" not in entities
+        assert "mem:team" in entities
+    finally:
+        peer.close()
+
+
+def test_epoch_guard_does_not_apply_to_user_plane_projection(tmp_path):
+    """project_memory is shared by workspace and user-plane stores. A user
+    store has no workspace migration epoch, so its legitimate USER.md is
+    never filtered as a pre-split stray."""
+    from klanker.migrate import project_memory
+
+    host = Host.from_env()
+    user = host.ensure_owner_user()
+    user.memory.mkdir(parents=True, exist_ok=True)
+    path = user.memory / "USER.md"
+    path.write_text(USER_BODY, encoding="utf-8")
+    old = 1_000_000_000
+    os.utime(path, (old, old))
+    conn = connect(user.store_db)
+    try:
+        stats = project_memory(conn, user.dir, node="hostA")
+        assert stats["projected"] == 1
+        assert stats["epoch_skipped"] == 0
+        row = conn.execute(
+            "SELECT v FROM v_current WHERE e = 'mem:USER' AND a = 'mem:text'"
+        ).fetchone()
+        assert row and "Name: Test" in row[0]
+    finally:
+        conn.close()
+
+
 def test_one_workspace_failure_never_affects_others(tmp_path, monkeypatch):
     host = Host.from_env()
     ws_ok = _legacy_workspace(host, "default")
@@ -444,6 +791,24 @@ def test_cli_user_split_executes(tmp_path, capsys):
     assert "migrated" in out
     assert not (ws.memory / "USER.md").exists()
     assert "mem:USER" not in _mem_view(ws)
+
+
+def test_cli_user_split_force_moves_terminal_files(tmp_path, capsys):
+    host = Host.from_env()
+    ws = _legacy_workspace(host, "default")
+    from klanker.__main__ import main
+
+    assert main(["migrate", "--user-split"]) == 0
+    post = ws.memory / "notes" / "cli-force.md"
+    post.parent.mkdir(parents=True, exist_ok=True)
+    post.write_text("# cli force\n", encoding="utf-8")
+    assert main(["migrate", "--user-split"]) == 0
+    assert post.is_file(), "unforced terminal run must not move the file"
+    assert main(["migrate", "--user-split", "--force"]) == 0
+    assert not post.exists()
+    uid = host.owner_user_id(create=False)
+    assert (host.users_dir / uid / "memory" / "notes" / "cli-force.md").is_file()
+    capsys.readouterr()
 
 
 def test_workspace_filter_limits_scope(tmp_path):
