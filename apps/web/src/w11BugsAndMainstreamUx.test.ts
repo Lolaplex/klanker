@@ -826,9 +826,11 @@ describe("W11 mainstream composer", () => {
     const src = (p: string) => readFileSync(p, "utf-8");
     const s = src("src/components/PowerComposer.tsx");
     assert.match(s, /flex items-center gap-2 border-t border-subtle/, "composer control strip stays a single row at every width");
-    // ACP tuning lives in the model picker's agent-options drill, never on the row.
+    // ACP thinking/speed live in the model picker's agent-options drill; the
+    // editing mode stays as a pill on the single composer row.
     assert.ok(!/acp-mode-controls|order-3|basis-full/.test(s), "second-row ACP controls returned to the composer");
-    assert.match(s, /ml-auto flex shrink-0/, "send/mic cluster stays pinned right");
+    assert.match(s, /testId="acp-mode-select"/, "ACP editing mode pill missing from the composer row");
+    assert.match(s, /ml-auto flex min-w-0 flex-1/, "send/mic cluster must yield width so the row never overflows");
     assert.match(s, /h-11 w-11 shrink-0 items-center justify-center rounded-md[^"]*md:h-7 md:w-7/, "attach must be 44px on mobile, 28px on desktop");
     assert.match(s, /md:h-8 md:w-8/, "send/voice desktop compact sizing missing");
     assert.ok(!s.includes('data-testid="turn-mode-selector"'), "W23: AUTO/FAST/AGENT turn-mode selector removed — routing is always dynamic");

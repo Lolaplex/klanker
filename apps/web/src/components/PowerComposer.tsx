@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Mic, Paperclip, Square, X } from "lucide-react";
 import type { KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
 import { api } from "../services/api";
+import { readAcpPref, writeAcpPref } from "../services/turnMode";
 import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi";
 import type { OutAttachment } from "./ChatConsole";
 import type { UsageStats } from "./ToolTimeline";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { Select } from "./ui/Select";
 
 export const SLASH_COMMANDS = [
   { cmd: "/retry", help: "regenerate the last answer" },
@@ -88,6 +90,13 @@ export function PowerComposer(props: {
   const chunksRef = useRef<Blob[]>([]);
   const slashes = useMemo(() => slashMatches(input), [input]);
   const mquery = useMemo(() => mentionQuery(input), [input]);
+  const activeProvider = pick?.provider || pickProvider || "";
+  const isAcp = activeProvider.toLowerCase().startsWith("acp.");
+  const providerRow = useMemo(() => providers.find((p) => p.name === activeProvider), [providers, activeProvider]);
+  const modes = useMemo(() => providerRow?.modes || [], [providerRow]);
+  const [acpPrefTick, setAcpPrefTick] = useState(0);
+  void acpPrefTick;
+  const acpModeValue = isAcp ? readAcpPref(activeProvider).mode || modes[0] || "" : "";
 
   useEffect(() => {
     if (!note) return;
@@ -351,7 +360,23 @@ export function PowerComposer(props: {
           <button type="button" onClick={() => fileRef.current?.click()} title="Attach files" aria-label="Attach files" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
             <Paperclip className="h-3.5 w-3.5" />
           </button>
-          <div className="ml-auto flex shrink-0 items-center justify-end gap-2 md:gap-1.5">
+          {isAcp && modes.length ? (
+            <Select
+              ariaLabel="ACP mode"
+              testId="acp-mode-select"
+              value={acpModeValue}
+              variant="pill"
+              className="max-w-36 shrink"
+              options={modes.map((m) => ({ value: m, label: m }))}
+              onChange={(mode) => {
+                if (!mode) return;
+                writeAcpPref(activeProvider, { mode });
+                setAcpPrefTick((v) => v + 1);
+                window.dispatchEvent(new CustomEvent("klanker:acp-mode", { detail: { mode, provider: activeProvider } }));
+              }}
+            />
+          ) : null}
+          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2 md:flex-none md:gap-1.5">
             {note || steerNote ? (
               <span className="hidden min-w-0 max-w-40 truncate text-[10px] text-ink-muted md:inline" title={note || steerNote}>{note || steerNote}</span>
             ) : null}
