@@ -248,7 +248,9 @@ describe("unified model picker effort families", () => {
       assert.ok(expanded, "active agent model list not expanded");
       const family = document.querySelector('[data-testid="effort-family-swe-2-1"]');
       assert.ok(family, "swe-2-1 effort family row missing");
-      assert.ok(family.textContent?.includes("swe-2-1"), "family base label missing");
+      // klanker#259: the base label is the prettified fallback now — wire
+      // ids stay on the tooltip/wire, never in the visible label text.
+      assert.ok(family.textContent?.includes("Swe 2-1"), "family base label missing");
       assert.ok(!family.textContent?.includes("swe-2-1-medium"), "family row must not print the suffixed wire id as its label");
       assert.equal(family.querySelector('[data-testid="effort-picker"]'), null, "W25: inline effort pills removed");
       assert.equal(family.querySelector('[role="radiogroup"]'), null, "W25: no effort radiogroup on the row");
@@ -433,7 +435,7 @@ describe("unified model picker effort families", () => {
     const r = await renderPicker({ pick: { provider: "acp.devin", model: "swe-2-1-high" } });
     try {
       const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
-      assert.ok(trigger.textContent?.includes("swe-2-1"), "base label missing on trigger");
+      assert.ok(trigger.textContent?.includes("Swe 2-1"), "base label missing on trigger");
       const tag = trigger.querySelector('[data-testid="trigger-effort-tag"]');
       assert.ok(tag, "trigger effort tag missing");
       assert.ok(tag.textContent?.includes("High"), "trigger effort tag must read High");
@@ -452,6 +454,41 @@ describe("unified model picker effort families", () => {
       assert.ok(panelRow("acp.devin:swe-2-1-low"), "starred exact wire id row missing");
       await typePickerSearch("swe-2-1");
       assert.ok(panelRow("acp.devin:swe-2-1-low"), "starred exact wire id must stay ungrouped in flat search");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("renders provider-supplied discovery names with the wire id on the tooltip (klanker#259)", async () => {
+    const providers = [
+      {
+        name: "openrouter",
+        kind: "openai_compat",
+        source: "file",
+        models: ["anthropic/claude-haiku-4.5", "qwen/qwen3-max"],
+        model_names: {
+          "anthropic/claude-haiku-4.5": "Anthropic: Claude Haiku 4.5",
+          "qwen/qwen3-max": "Qwen: Qwen3 Max",
+        },
+      },
+    ] as never;
+    const r = await renderPicker({ providers, pick: { provider: "openrouter", model: "anthropic/claude-haiku-4.5" } });
+    try {
+      const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
+      assert.ok(trigger.textContent?.includes("Anthropic: Claude Haiku 4.5"), "trigger must show the discovery name");
+      await openPicker();
+      await expandProviderGroup("openrouter");
+      const row = panelRow("openrouter:anthropic/claude-haiku-4.5") as HTMLButtonElement;
+      assert.ok(row, "row keyed by exact wire id missing — the tooltip stays the raw id");
+      assert.ok(row.textContent?.includes("Anthropic: Claude Haiku 4.5"), "row must render the discovery name");
+      assert.ok(!row.textContent?.includes("claude-haiku-4.5"), "raw id must not print as the visible label");
+      // `-max` reads as an effort suffix on the wire; the explicit name is the
+      // authoritative label, so the redundant suffix badge stays off.
+      const maxRow = panelRow("openrouter:qwen/qwen3-max") as HTMLButtonElement;
+      assert.ok(maxRow.textContent?.includes("Qwen: Qwen3 Max"), "named row missing verbatim label");
+      assert.equal(maxRow.querySelector('[data-testid="effort-tag"]'), null, "explicit name suppresses the redundant suffix badge");
+      await typePickerSearch("haiku");
+      assert.ok(panelRow("openrouter:anthropic/claude-haiku-4.5"), "search must match the discovery name");
     } finally {
       r.unmount();
     }

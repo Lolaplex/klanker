@@ -627,7 +627,8 @@ describe("W11 mainstream provider picker", () => {
     }));
     try {
       const trigger = document.querySelector('button[aria-label="Choose provider and model"]');
-      assert.ok(trigger?.textContent?.includes("claude-sonnet-5.5"), "compact trigger lacks short model");
+      // klanker#259: display is the prettified human label, not the raw id.
+      assert.ok(trigger?.textContent?.includes("Claude Sonnet 5.5"), "compact trigger lacks short model");
       assert.ok(!trigger.textContent?.includes("openrouter.local"), "trigger wastes space on raw provider slug");
       click(trigger);
       await flush(15);
@@ -647,7 +648,7 @@ describe("W11 mainstream provider picker", () => {
       assert.equal(document.body.textContent?.includes("workspace default"), false, "workspace default row must not crowd search results");
       const flatRow = document.querySelector('[role="dialog"] button[title="openrouter.local:deepseek/deepseek-v4.1-flash-1017"]');
       assert.ok(flatRow, "flat search row missing");
-      assert.ok(flatRow.textContent?.includes("deepseek-v4.1-flash-1017"), "primary model missing");
+      assert.ok(flatRow.textContent?.includes("DeepSeek V4.1 Flash 1017"), "primary model missing");
       assert.ok(flatRow.textContent?.includes("OpenRouter"), "short provider badge missing in flat search");
       assert.ok(!flatRow.textContent?.includes("openrouter.local"), "raw provider slug leaked into row text");
       assert.ok(flatRow.querySelector("span.font-mono"), "model primary is not the monospace first field");

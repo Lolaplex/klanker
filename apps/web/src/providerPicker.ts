@@ -1,5 +1,5 @@
 import type { ModelPick, ProviderRow } from "./types/klanker";
-import { modelDisplayName, providerDisplayName } from "./providerDisplay";
+import { modelDisplayLabel, modelDisplayName, providerDisplayName } from "./providerDisplay";
 
 export interface PickRow {
   provider: string;
@@ -14,6 +14,9 @@ export interface PickRow {
   isDefault?: boolean;
   /** manifest default model behind a provider-default pick row. */
   displayModel?: string;
+  /** provider-supplied human title for the exact wire id (discovery cache
+   *  v2); absent for ACP agents, manual entries and older relays. */
+  modelName?: string;
 }
 
 const samePick = (a: ModelPick, b: ModelPick): boolean =>
@@ -63,6 +66,8 @@ export function expandRows(providers: ProviderRow[]): PickRow[] {
   for (const p of providers) {
     const models = (p.models ?? []).filter((m) => m && m.trim());
     const explicitDefault = (p.model || "").trim();
+    const names = p.model_names || {};
+    const nameFor = (wireId: string): string | undefined => names[wireId]?.trim() || undefined;
     if (models.length === 0) {
       if (p.auto_discover !== undefined) {
         if (!explicitDefault) continue;
@@ -77,6 +82,7 @@ export function expandRows(providers: ProviderRow[]): PickRow[] {
         error: p.error,
         isDefault: true,
         displayModel: explicitDefault,
+        modelName: explicitDefault ? nameFor(explicitDefault) : undefined,
       });
       continue;
     }
@@ -87,6 +93,7 @@ export function expandRows(providers: ProviderRow[]): PickRow[] {
         label: model,
         group: p.name,
         error: p.error,
+        modelName: nameFor(model),
       });
     }
     if (p.auto_discover !== undefined && explicitDefault && !models.includes(explicitDefault)) {
@@ -96,6 +103,7 @@ export function expandRows(providers: ProviderRow[]): PickRow[] {
         label: explicitDefault,
         group: p.name,
         error: p.error,
+        modelName: nameFor(explicitDefault),
       });
     }
   }
@@ -119,15 +127,19 @@ export function pickerRows(
     const displayProvider = providerDisplayName(r.provider).toLowerCase();
     const model = r.model.toLowerCase();
     const displayModel = modelDisplayName(r.displayModel || r.model, r.provider).primary.toLowerCase();
+    // The name users actually see — the provider-supplied title when one
+    // exists, else the prettified fallback. Search matches it alongside the
+    // raw id so typing either the wire id or the human name finds the row.
+    const displayLabel = modelDisplayLabel(r.displayModel || r.model, r.modelName).toLowerCase();
     const label = r.label.toLowerCase();
     const freeId = `${r.provider}:${r.model}`.toLowerCase();
     if (freeId === q) return 0;
-    if (model === q || displayModel === q || (!model && label === q)) return 1;
+    if (model === q || displayModel === q || displayLabel === q || (!model && label === q)) return 1;
     if (provider === q || displayProvider === q) return 2;
-    if (model.startsWith(q) || displayModel.startsWith(q)) return 3;
+    if (model.startsWith(q) || displayModel.startsWith(q) || displayLabel.startsWith(q)) return 3;
     if (provider.startsWith(q) || displayProvider.startsWith(q)) return 4;
     if (freeId.startsWith(q) || label.startsWith(q)) return 5;
-    if (model.includes(q) || displayModel.includes(q)) return 6;
+    if (model.includes(q) || displayModel.includes(q) || displayLabel.includes(q)) return 6;
     if (provider.includes(q) || displayProvider.includes(q)) return 7;
     if (freeId.includes(q) || label.includes(q)) return 8;
     return Number.POSITIVE_INFINITY;

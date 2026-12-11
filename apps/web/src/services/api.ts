@@ -505,6 +505,15 @@ const wbool = (v: unknown): boolean | undefined =>
   typeof v === "boolean" ? v : undefined;
 const wnum = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined;
+/** string→string record narrowed at the wire edge (discovery model names). */
+const wstrmap = (v: unknown): Record<string, string> | undefined => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (typeof val === "string" && val.trim()) out[k] = val.trim();
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+};
 
 /** Peer-allowlist wire contract: null/omitted = all peers, [] = none,
  *  non-empty string array = explicit allowlist. Legacy booleans map onto
@@ -1452,6 +1461,7 @@ export const api = {
           key_present: wbool(p.key_present),
           models_ts: wnum(p.models_ts),
           models_error: wstr(p.models_error),
+          model_names: wstrmap(p.model_names),
           shadows_builtin: wbool(p.shadows_builtin),
           auth_methods: Array.isArray(p.auth_methods)
             ? p.auth_methods.filter((m): m is string => typeof m === "string")
@@ -1534,6 +1544,7 @@ export const api = {
           key_present: wbool(p.key_present),
           models_ts: wnum(p.models_ts),
           models_error: wstr(p.models_error),
+          model_names: wstrmap(p.model_names),
           shadows_builtin: wbool(p.shadows_builtin),
           auth_methods: Array.isArray(p.auth_methods)
             ? p.auth_methods.filter((m): m is string => typeof m === "string")

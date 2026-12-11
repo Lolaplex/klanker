@@ -202,7 +202,7 @@ describe("W12D picker and composer ACP split", () => {
     }));
     try {
       const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
-      assert.ok(trigger.textContent?.includes("Devin · swe-2-1"), "ACP trigger lacks Devin · model");
+      assert.ok(trigger.textContent?.includes("Devin · Swe 2-1"), "ACP trigger lacks Devin · model");
       assert.ok((trigger.textContent || "").includes("Medium"), "W23: effort tag missing on ACP trigger");
       assert.ok(trigger.querySelector("svg"), "trigger icon missing");
       const pickerSrc = src("src/components/ProviderModelPicker.tsx");

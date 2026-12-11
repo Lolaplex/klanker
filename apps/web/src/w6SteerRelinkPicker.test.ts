@@ -178,7 +178,7 @@ describe("W6 unified offline provider picker", () => {
       onStar: () => { starred = true; },
     }));
     try {
-      const trigger = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("qwen")) as HTMLButtonElement;
+      const trigger = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Qwen")) as HTMLButtonElement;
       assert.ok(trigger, "picker trigger missing");
       assert.equal(trigger.disabled, false, "offline trigger must remain openable");
       await act(async () => trigger.click());
@@ -186,7 +186,7 @@ describe("W6 unified offline provider picker", () => {
       const html = document.body.innerHTML;
       assert.ok(html.includes("Host offline — showing cached models"), "offline cached banner missing");
       assert.ok(html.includes("Read-only until the host reconnects."), "read-only copy missing");
-      const row = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("qwen") && b !== trigger) as HTMLButtonElement;
+      const row = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Qwen") && b !== trigger) as HTMLButtonElement;
       assert.ok(row, "cached model row missing");
       assert.equal(row.disabled, true, "offline model row must be disabled");
       await act(async () => row.click());
@@ -222,7 +222,7 @@ describe("W6 unified offline provider picker", () => {
         await act(async () => groupToggle.click());
         await settle();
       }
-      const row = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("qwen")) as HTMLButtonElement;
+      const row = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Qwen")) as HTMLButtonElement;
       assert.ok(row, "online model row missing");
       assert.equal(row.disabled, false);
       await act(async () => row.click());

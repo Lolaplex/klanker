@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, Check, ChevronDown, RefreshCw, Star } from "lucide-react";
 import type { ModelPick, ProviderRow } from "../types/klanker";
 import { groupRows, isStarred, parseFreeId, pickerEligible, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
-import { modelDisplayName, providerDisplayName } from "../providerDisplay";
+import { modelDisplayLabel, prettifyModelId, providerDisplayName } from "../providerDisplay";
 import {
   EFFORT_SUFFIXES,
   effortLabel,
@@ -138,12 +138,19 @@ export function ProviderModelPicker({
   const acpAgentLabel = pick?.provider ? providerDisplayName(pick.provider) : "";
   // W23: effort-suffixed wire ids (`swe-2-1-high`) display as their base
   // (`swe-2-1`) with the effort as a subtle tag — the exact id stays on the wire.
+  // klanker#259: the provider-supplied discovery name wins verbatim when the
+  // relay carries one; its text already carries any variant word, so the
+  // redundant suffix tag drops — the prettified id is the fallback.
   const pickEffort = pick?.model ? splitEffortSuffix(pick.model) : null;
+  const pickProviderRow = pick?.provider ? providers.find((p) => p.name === pick.provider) : undefined;
+  const pickExplicitName = pick?.model ? pickProviderRow?.model_names?.[pick.model] : undefined;
   const pickModelLabel = pick?.model
-    ? modelDisplayName(pickEffort ? pickEffort.base : pick.model, pick.provider).primary
+    ? modelDisplayLabel(pickEffort ? pickEffort.base : pick.model, pickExplicitName)
     : "";
   const effortTag = pickEffort
-    ? effortLabel(pickEffort.effort)
+    ? pickExplicitName
+      ? ""
+      : effortLabel(pickEffort.effort)
     : !isAcpPick && pick?.model && reasoning !== "auto"
       ? effortLabel(reasoning)
       : "";
@@ -195,7 +202,9 @@ export function ProviderModelPicker({
     }
     const raw = row.displayModel || row.model;
     const eff = splitEffortSuffix(raw);
-    return modelDisplayName(eff ? eff.base : raw, row.provider).primary;
+    // klanker#259: discovery name verbatim when carried, else the prettified
+    // effort-stripped base — the exact wire id stays on the row's tooltip.
+    return modelDisplayLabel(eff ? eff.base : raw, row.modelName);
   };
 
   /** The variant a plain click on the family row would activate: the
@@ -279,7 +288,10 @@ export function ProviderModelPicker({
     const starred = isStarred(row, favorites);
     const rawModel = row.displayModel || row.model;
     const rawId = `${row.provider}:${rawModel}`;
-    const soloEffort = splitEffortSuffix(rawModel);
+    // A provider-supplied name is the authoritative label — when it already
+    // carries the variant word (`Qwen3 Max`), the suffix-derived badge would
+    // duplicate it. Nameless rows keep the W23 split-badge display.
+    const soloEffort = row.modelName ? null : splitEffortSuffix(rawModel);
     const isAcp = isAcpName(row.provider);
     const savedReasoning = !isAcp ? readModelEffort(`${row.provider}:${row.model}`) : "";
     const reasoningBadge =
@@ -362,7 +374,7 @@ export function ProviderModelPicker({
           <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
           {family.provider.toLowerCase().startsWith("acp.") ? <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" /> : null}
           <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">
-            {modelDisplayName(family.base, family.provider).primary}
+            {prettifyModelId(family.base)}
           </span>
           {effective ? (
             <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">

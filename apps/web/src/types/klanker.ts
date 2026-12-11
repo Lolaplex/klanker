@@ -48,6 +48,10 @@ export interface ProviderRow {
   models_ts?: number;
   /** Last discovery failure, sanitized server-side; last good models may still be present. */
   models_error?: string;
+  /** Human-readable model titles keyed by exact wire id (agents-relay
+   *  discovery cache v2 — OpenRouter-style endpoints advertise a `name`
+   *  beside the id). Absent on older relays and for nameless sources. */
+  model_names?: Record<string, string>;
   /** File overlay shadows a packaged provider of the same name, when the relay exposes it. */
   shadows_builtin?: boolean;
   /** Probe/config error reported by the relay (e.g. missing agent command). */
