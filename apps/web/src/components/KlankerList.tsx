@@ -12,7 +12,6 @@ import {
   Pencil,
   Plus,
   Search,
-  Settings,
   Settings2,
   Share2,
   X,
@@ -116,7 +115,6 @@ interface KlankerListProps {
   onEditPersona?: (ws: string, persona: string) => void;
   onSelectWorkspace?: (ws: string) => void;
   onOpenPalette?: () => void;
-  onOpenSettings?: () => void;
   focusSession?: SessionFocusTarget | null;
   /** Replaces the empty-workspace line. Used when the relay is up but too
    * old to list workspaces, so the sidebar does not say "no workspaces yet". */
@@ -173,7 +171,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     width, collapsed, onResize, onToggleCollapse, onExpandWs, onExpandPersona, onSelectChat,
     onSelectPersona, onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopyChat, onCopySessionId,
     onNewWorkspace, onJoinWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
-    onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, onOpenSettings, focusSession, emptyNote, loading = false,
+    onDeletePersona, onEditPersona, onSelectWorkspace, onOpenPalette, focusSession, emptyNote, loading = false,
     onRefresh,
     offlineCached = false,
     sessionActivity, personaAvatar, sessionUnread, openSessionKey, attentionRows = [],
@@ -876,17 +874,6 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
               <KlankerMark size={26} className="shrink-0" />
             </span>
           </button>
-          {!desktopViewport && onOpenSettings ? (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              title="Settings"
-              aria-label="Settings"
-              className="flex h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 items-center justify-center text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary md:hidden"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-          ) : null}
           {!desktopViewport ? (
             <button
               type="button"

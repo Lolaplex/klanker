@@ -2506,7 +2506,6 @@ export function App() {
             setNavOpen(false);
           }}
           onOpenPalette={() => setPaletteOpen(true)}
-          onOpenSettings={openSettings}
           focusSession={sessionFocus}
           onDeleteWorkspace={handleArchiveWorkspace}
           onNewPersona={(ws) => openPersonaNameStep(ws)}

@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { Header } from "./components/Header.tsx";
 import { shouldUseBottomSheet } from "./components/ui/AdaptivePopover.tsx";
+import type { HostBinding, HostRow } from "./hostPicker.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
 
 const inst = {
@@ -67,17 +68,78 @@ describe("mobile native shell regression", () => {
     }
   });
 
+  it("promotes host switching to a monitor button in the mobile app bar when a real choice exists", async () => {
+    const switches: string[] = [];
+    const rows: HostRow[] = [
+      { deviceId: "dev-a", label: "laptop", online: true, self: true, role: "owner", leased: false },
+      { deviceId: "dev-b", label: "vps", online: true, self: false, role: "member", leased: false },
+    ];
+    const binding: HostBinding = { kind: "bound", host: "dev-a", label: "laptop", online: true };
+    const headerProps = {
+      activeInstance: inst,
+      selWs: "alpha",
+      onOpenSettings: () => {},
+      onOpenWorkspace: () => {},
+      onOpenNav: () => {},
+      onOpenPalette: () => {},
+      onToggleWorkbench: () => {},
+    };
+    const r = await renderInDom(
+      React.createElement(Header, {
+        ...headerProps,
+        mobileHost: { rows, binding, switching: false, onSwitch: (id: string) => switches.push(id) },
+      })
+    );
+    try {
+      const html = r.html();
+      assert.ok(html.includes("grid-cols-[44px_minmax(0,1fr)_44px_44px_44px]"), "five-column mobile grid missing");
+      const trigger = document.querySelector('button[aria-label="Switch host"]') as HTMLButtonElement;
+      assert.ok(trigger, "app-bar host switch trigger missing");
+      await act(async () => {
+        trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        await new Promise((res) => setTimeout(res, 30));
+      });
+      const menu = document.querySelector('[data-testid="mobile-host-menu"]');
+      assert.ok(menu, "host switch popover did not open");
+      assert.ok(menu.textContent?.includes("laptop") && menu.textContent.includes("vps"), "host rows missing");
+      const target = document.querySelector('button[aria-label="Switch host to vps"]') as HTMLButtonElement;
+      assert.ok(target, "vps switch row missing");
+      const selected = document.querySelector('button[aria-label="Switch host to laptop"]') as HTMLButtonElement;
+      assert.ok(selected?.disabled, "current host row must stay disabled");
+      await act(async () => {
+        target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        await new Promise((res) => setTimeout(res, 30));
+      });
+      assert.deepEqual(switches, ["dev-b"], "row tap did not reach onSwitch");
+    } finally {
+      r.unmount();
+    }
+
+    const solo = await renderInDom(
+      React.createElement(Header, {
+        ...headerProps,
+        mobileHost: { rows: rows.slice(0, 1), binding, switching: false, onSwitch: () => {} },
+      })
+    );
+    try {
+      assert.equal(solo.html().includes("grid-cols-[44px_minmax(0,1fr)_44px_44px_44px]"), false, "self-only host list must not grow the grid");
+      assert.equal(document.querySelector('button[aria-label="Switch host"]'), null, "self-only host list must hide the switch button");
+    } finally {
+      solo.unmount();
+    }
+  });
+
   it("keeps the overflow sheet rows and actions in the native bottom-sheet contract", () => {
     const header = src("src/components/Header.tsx");
     for (const needle of [
       "BottomSheet open={mobileMenuOpen}",
-      "Switch host",
       "Command palette / Search",
       "Export chat",
       "Workshop map",
       "Workbench",
       "Settings",
     ]) assert.ok(header.includes(needle), `mobile overflow missing ${needle}`);
+    assert.equal(header.includes("mobile-action-host"), false, "host switching must live in the app-bar monitor button, not the overflow sheet");
     assert.ok((header.match(/min-h-\[44px\]/g) || []).length >= 4, "overflow rows are not consistently 44px");
   });
 
@@ -102,10 +164,10 @@ describe("mobile native shell regression", () => {
     assert.ok(src("src/components/WorkspaceModal.tsx").includes("mobileFullScreen"), "WorkspaceModal does not opt into mobile fullscreen");
   });
 
-  it("keeps drawer close/settings one tap away and auto-close wired centrally", () => {
+  it("keeps drawer close one tap away, settings in the overflow menu, and auto-close wired centrally", () => {
     const list = src("src/components/KlankerList.tsx");
     assert.ok(list.includes('aria-label="Close navigation"'), "mobile drawer close target missing");
-    assert.ok(list.includes("onOpenSettings"), "drawer settings shortcut missing");
+    assert.equal(list.includes("onOpenSettings"), false, "redundant drawer settings gear must stay removed — settings lives in the overflow menu");
     const app = src("src/App.tsx");
     for (const fn of ["selectChat", "newChat", "openSettings"]) {
       const start = app.indexOf(`const ${fn} =`);

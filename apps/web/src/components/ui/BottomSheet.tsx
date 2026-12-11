@@ -45,7 +45,7 @@ export function BottomSheet({
         <Drawer.Viewport className="fixed inset-0 z-[93] flex items-end justify-center pointer-events-none">
           <Drawer.Popup
             initialFocus={false}
-            className={`${widthClass} pointer-events-auto inset-x-0 bottom-0 max-h-[82dvh] overflow-hidden rounded-t-2xl border-x-0 border-b-0 border-t border-strong bg-surface pb-[max(1rem,env(safe-area-inset-bottom))] text-ink-primary shadow-2xl outline-none transition-transform data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full`}
+            className={`${widthClass} pointer-events-auto inset-x-0 bottom-0 max-h-[82dvh] overflow-hidden rounded-t-2xl border-x-0 border-b-0 border-t border-strong bg-surface pb-[max(1rem,var(--sab))] text-ink-primary shadow-2xl outline-none transition-transform data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full`}
           >
             <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-hover" aria-hidden="true" />
             <Drawer.Title className="sr-only">{title}</Drawer.Title>

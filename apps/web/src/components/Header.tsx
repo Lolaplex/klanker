@@ -34,8 +34,8 @@ interface HeaderProps {
   pendingApprovals?: number;
   /** Host/provider pickers and turn controls moved out of the chat stream. */
   controls?: React.ReactNode;
-  /** Mobile overflow-sheet host section. This is the data behind the desktop
-   *  host chip, without nesting one sheet inside another. */
+  /** Mobile host-switch data behind the desktop host chip — the top bar
+   *  gets a dedicated monitor button when a real choice exists. */
   mobileHost?: {
     rows: HostRow[];
     binding: HostBinding;
@@ -172,7 +172,7 @@ export const Header: React.FC<HeaderProps> = ({
   const degraded = Boolean(activeInstance) && degradedReasons.length > 0;
   const [exportOpen, setExportOpen] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
-  const [mobileHostOpen, setMobileHostOpen] = React.useState(false);
+  const [mobileHostPickerOpen, setMobileHostPickerOpen] = React.useState(false);
   const [mobileExportOpen, setMobileExportOpen] = React.useState(false);
 
   const workspaceText = workspaceLabel || selWs || activeInstance?.name || "workspace";
@@ -184,11 +184,18 @@ export const Header: React.FC<HeaderProps> = ({
     fn();
   };
   const hostSwitchLocked = mobileHost?.binding.kind === "locked" || mobileHost?.switching;
+  // A one-row list (self only) carries no choice — the button stays hidden
+  // instead of offering a switch to the host the session already rides.
+  const showMobileHost = Boolean(mobileHost && mobileHost.rows.length > 1);
 
   return (
     <header data-tauri-drag-region className="app-header-shell shrink-0 select-none border-b border-subtle bg-main z-30">
-      {/* Mobile native app bar: menu, context title, notifications, overflow. */}
-      <div className="grid h-14 grid-cols-[44px_minmax(0,1fr)_44px_44px] items-center gap-1 px-2 md:hidden" data-tauri-drag-region>
+      {/* Mobile native app bar: menu, context title, notifications, host
+       *  switch (when a choice exists), overflow. */}
+      <div
+        className={`grid h-14 ${showMobileHost ? "grid-cols-[44px_minmax(0,1fr)_44px_44px_44px]" : "grid-cols-[44px_minmax(0,1fr)_44px_44px]"} items-center gap-1 px-2 md:hidden`}
+        data-tauri-drag-region
+      >
         <button
           type="button"
           onClick={onOpenNav}
@@ -212,6 +219,55 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
 
         <div className="flex h-11 w-11 items-center justify-center">{notificationCenter}</div>
+        {showMobileHost && mobileHost ? (
+          <AdaptivePopover
+            open={mobileHostPickerOpen}
+            onOpenChange={setMobileHostPickerOpen}
+            title="Switch host"
+            widthClass="w-64"
+            trigger={
+              <button
+                type="button"
+                aria-label="Switch host"
+                title={bindingText(mobileHost.binding)}
+                className={mobileIconBtn}
+              >
+                <Monitor className="h-5 w-5" />
+              </button>
+            }
+          >
+            {({ close }) => (
+              <div className="px-2 pb-2" data-testid="mobile-host-menu">
+                <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">
+                  chat host · {bindingText(mobileHost.binding)}
+                </div>
+                {mobileHost.rows.map((row) => {
+                  const selected = mobileHost.binding.kind !== "unbound" && row.deviceId === mobileHost.binding.host;
+                  return (
+                    <button
+                      key={row.deviceId}
+                      type="button"
+                      disabled={hostSwitchLocked || selected}
+                      onClick={() => {
+                        close();
+                        mobileHost.onSwitch(row.deviceId);
+                      }}
+                      aria-label={`Switch host to ${row.label}`}
+                      className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-45"
+                    >
+                      <span className="flex w-4 shrink-0 justify-center">{selected ? <Check className="h-3.5 w-3.5" /> : null}</span>
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${row.online ? "bg-accent" : "bg-hover"}`} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                      <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
+                        {row.self ? "self" : row.online ? row.role : "offline"}{row.leased ? " · run" : ""}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </AdaptivePopover>
+        ) : null}
         <button
           type="button"
           onClick={() => setMobileMenuOpen(true)}
@@ -370,42 +426,6 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={mobileAction(() => onOpenDevices?.())}
               testId="mobile-action-devices"
             />
-          ) : null}
-          {mobileHost && mobileHost.rows.length > 0 ? (
-            <div>
-              <SheetRow
-                icon={<Monitor className="h-4 w-4" />}
-                label="Switch host"
-                detail={bindingText(mobileHost.binding)}
-                expanded={mobileHostOpen}
-                onClick={() => setMobileHostOpen((v) => !v)}
-                testId="mobile-action-host"
-              />
-              {mobileHostOpen ? (
-                <div className="mx-2 mb-1 overflow-hidden rounded-lg border border-subtle bg-main">
-                  {mobileHost.rows.map((row) => {
-                    const selected = mobileHost.binding.kind !== "unbound" && row.deviceId === mobileHost.binding.host;
-                    return (
-                      <button
-                        key={row.deviceId}
-                        type="button"
-                        disabled={hostSwitchLocked || selected}
-                        onClick={mobileAction(() => mobileHost.onSwitch(row.deviceId))}
-                        aria-label={`Switch host to ${row.label}`}
-                        className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-45"
-                      >
-                        <span className="flex w-4 shrink-0 justify-center">{selected ? <Check className="h-3.5 w-3.5" /> : null}</span>
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${row.online ? "bg-accent" : "bg-hover"}`} aria-hidden="true" />
-                        <span className="min-w-0 flex-1 truncate">{row.label}</span>
-                        <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
-                          {row.self ? "self" : row.online ? row.role : "offline"}{row.leased ? " · run" : ""}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </div>
           ) : null}
           <SheetRow
             icon={<Search className="h-4 w-4" />}
