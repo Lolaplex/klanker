@@ -223,6 +223,9 @@ web bundle). `klanker serve` is where the layers join:
   on its sync tick into `ws:announce`/`ws:revoke` frames.
   `workspace invite` mints a ws-scoped pair code/QR on the hub;
   `workspace join` redeems it (pairs the device + grants the ws).
+  `workspace privacy heal` is the operator-confirmed mixed-host repair
+  path for pre-fix guest-carrying `synced` workspaces; it is never run
+  by the automatic reconcile.
 - `session.py` — `session:host` is a card-one datom: sessions stay
   unbound (`""`) until a host-local tool needs a host; hosts switch
   between prompts. Writes go through `ingest` with actor

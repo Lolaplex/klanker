@@ -1,9 +1,11 @@
-"""`klanker workspace share|unshare|members` — per-ws member grants.
+"""`klanker workspace share|unshare|members|invite|join|privacy heal`.
 
-Edits only the local ``workspace.json``; a running ``klanker serve``
+Share edits only the local ``workspace.json``; a running ``klanker serve``
 detects the member-set diff on its sync tick and emits ws:announce /
 ws:revoke frames to the hub (klanker#145 — desired-state
-reconciliation, so shares also propagate after reconnect).
+reconciliation, so shares also propagate after reconnect). The privacy
+heal is the deliberately manual mixed-host repair path for pre-fix
+guest-carrying ``synced`` workspaces (klanker#286).
 """
 from __future__ import annotations
 
@@ -539,6 +541,591 @@ def cmd_ws_join(args) -> int:
         except Exception:  # noqa: BLE001
             pass
     return 0
+
+
+# ---------- mixed-host privacy repair (klanker#286) --------------------
+#
+# The automatic reconcile in wssync is intentionally pure-hub only.  On a
+# mixed hub+spoke the same device id can be meaningful in two different
+# channel namespaces: the local devices.json registry (devices paired TO
+# this host) and an upstream hub's registry (this host's own link and its
+# peers).  The scanner below therefore treats namespace resolution as the
+# security boundary: concrete local registry rows are exact downstream
+# evidence wherever they occur; ids absent locally are resolved against the
+# selected upstream hub's host-role inventory.  Several candidate upstreams
+# (or an unreachable/malformed inventory) are reported, never healed.
+
+
+def _read_local_device_registry(host=None) -> tuple[dict, str]:
+    """(local devices.json rows, error). Missing is empty; corrupt is not.
+
+    ``agents_relay.devices.load_devices`` intentionally tolerates bad JSON as
+    an empty registry. That is the right runtime resurrection behavior, but
+    the manual privacy decision must not mistake "registry was corrupted"
+    for "every absent member is a guest".
+    """
+    if host is None:
+        from agents_workspace import Host
+
+        host = Host.from_env()
+    path = host.clients / "devices.json"
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return {}, f"devices.json unreadable: {exc}"
+        rows = data.get("devices") if isinstance(data, dict) else None
+        if not isinstance(rows, dict) or any(
+                not isinstance(meta, dict) for meta in rows.values()):
+            return {}, "devices.json malformed: local registry cannot be trusted"
+    try:
+        from agents_relay.devices import load_devices
+
+        return load_devices() or {}, ""
+    except Exception as exc:  # noqa: BLE001 - scan must stay read-only and alive
+        return {}, str(exc)
+
+
+def _read_upstream_links(host) -> tuple[dict, str]:
+    """(hubs.json rows, error), preserving missing-file versus corrupt-file."""
+    path = host.clients / "hubs.json"
+    if not path.exists():
+        return {}, ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return {}, f"hubs.json unreadable: {exc}"
+    rows = data.get("hubs") if isinstance(data, dict) else None
+    if not isinstance(rows, dict):
+        return {}, "hubs.json malformed: missing hubs object"
+    if any(not isinstance(row, dict) for row in rows.values()):
+        return {}, "hubs.json malformed: invalid hub row"
+    return {str(hub_id): dict(row) for hub_id, row in rows.items()}, ""
+
+
+def _redeem_link_role(row: dict) -> tuple[str, str]:
+    """Exact redeem-time credential kind for one upstream link, when recorded.
+
+    Returns ``(role, evidence-source)``.  Newer agents-relay rows carry the
+    role directly; rows written by klanker@208bea9 may instead carry the
+    ``owner_link`` boolean.  Legacy rows carry neither and are ambiguous by
+    design (see concepts/frag-credential-kind-is-only-knowable-at-redeem).
+    """
+    role = str((row or {}).get("role") or "").strip().lower()
+    if role in ("host", "client", "ws_member"):
+        return role, "hubs.json role"
+    if (row or {}).get("owner_link") is True:
+        return "host", "redeem-time owner_link marker"
+    if (row or {}).get("owner_link") is False:
+        return "ws_member", "redeem-time owner_link marker"
+    return "", ""
+
+
+def _fetch_upstream_host_ids(hub_id: str, row: dict) -> tuple[set[str] | None, str]:
+    """Read the upstream hub's host-role inventory through our paired link.
+
+    ``/v1/hub/peers`` is deliberately a host-device-only surface: host and
+    hub rows are enumerable, while client/ws_member credentials are not.
+    For the workspace-privacy question "is this sync_hosts entry owner-fleet
+    host infrastructure?", absence from a successfully read inventory is
+    therefore authoritative non-host evidence.  Transport/auth/shape failures
+    are not evidence at all — they make the membership unresolved.
+    """
+    hub_url = str((row or {}).get("hub_url") or "").strip().rstrip("/")
+    own_device = str((row or {}).get("device_id") or "").strip()
+    if not hub_url or not own_device:
+        return None, "upstream link row lacks hub_url or device_id"
+    try:
+        from agents_relay.channel_client import hub_token
+    except Exception as exc:  # noqa: BLE001
+        return None, f"hub credential lookup unavailable: {exc}"
+    try:
+        token = hub_token(hub_id)
+    except Exception as exc:  # noqa: BLE001 - lookup failure is unresolved evidence
+        return None, f"hub credential lookup failed: {exc}"
+    if not token:
+        return None, "no device token for upstream hub link"
+    try:
+        from .mgmt import _http_json
+
+        status, payload = _http_json(
+            f"{hub_url}/v1/hub/peers",
+            token=token,
+            device_id=own_device,
+            timeout=5.0,
+        )
+    except Exception as exc:  # noqa: BLE001 - lookup failure is unresolved, never evidence
+        return None, f"upstream lookup failed: {exc}"
+    if status != 200:
+        reason = f"HTTP {status}" if status else "unreachable"
+        return None, f"upstream hub {hub_id!r} {reason}"
+    if not isinstance(payload, dict) or payload.get("ok") is False:
+        return None, f"upstream hub {hub_id!r} returned an error payload"
+    peers = payload.get("peers")
+    if not isinstance(peers, list):
+        return None, f"upstream hub {hub_id!r} returned malformed peer inventory"
+    rows = []
+    if isinstance(payload.get("hub"), dict):
+        # The hub inventory row is authoritative by construction; older or
+        # reduced payload shapes may omit its redundant role field.
+        hub_row = dict(payload["hub"])
+        hub_row.setdefault("role", "hub")
+        rows.append(hub_row)
+    rows.extend(row for row in peers if isinstance(row, dict))
+    host_ids: set[str] = set()
+    for item in rows:
+        # The endpoint contract itself is host-only; older payload shapes may
+        # omit the redundant role field. Explicit non-host rows are still
+        # excluded defensively.
+        role = str(item.get("role") or "host").strip().lower()
+        if role not in ("hub", "host"):
+            continue
+        # sync_hosts is a channel-device-id namespace. host_id is display/
+        # routing metadata, never an ACL id, so it must not classify a row.
+        for key in ("device_id", "id"):
+            value = str(item.get(key) or "").strip()
+            if value:
+                host_ids.add(value)
+    return host_ids, ""
+
+
+def _scan_base(ws, hosts: list[str], owner: str) -> dict:
+    return {
+        "id": str(getattr(ws, "id", "") or ""),
+        "label": str(getattr(ws, "label", "") or ""),
+        "owner": owner,
+        "policy": "synced",
+        "sync_hosts": list(hosts),
+        "members": [],
+        "non_host": [],
+        "host": [],
+        "unresolved": [],
+        "evidence": {},
+    }
+
+
+def _member_resolution(device: str, classification: str, evidence: str,
+                       *, role: str = "", source: str = "") -> dict:
+    return {
+        "device": device,
+        "classification": classification,
+        "role": role,
+        "source": source,
+        "evidence": evidence,
+    }
+
+
+def _finish_privacy_scan_row(row: dict, members: list[dict]) -> dict:
+    row["members"] = members
+    row["non_host"] = [
+        m["device"] for m in members if m["classification"] == "non-host"]
+    row["host"] = [
+        m["device"] for m in members if m["classification"] == "host"]
+    row["unresolved"] = [
+        m["device"] for m in members if m["classification"] == "unresolved"]
+    row["evidence"] = {
+        m["device"]: m["evidence"]
+        for m in members
+        if m["classification"] == "non-host"
+    }
+    return row
+
+
+def _local_registry_resolution(device: str, devices: dict) -> dict | None:
+    """Resolve one id that is present in this host's downstream registry."""
+    if device not in devices:
+        return None
+    role = str((devices.get(device) or {}).get("role") or "")
+    if role == "host":
+        return _member_resolution(
+            device, "host", "local registry role 'host'",
+            role=role, source="local-registry")
+    if role:
+        return _member_resolution(
+            device, "non-host", f"local registry role '{role}'",
+            role=role, source="local-registry")
+    return _member_resolution(
+        device, "unresolved", "local registry row carries no role",
+        source="local-registry")
+
+
+def _resolve_local_members(hosts: list[str], devices: dict, *,
+                           registry_error: str, links: dict,
+                           links_error: str) -> list[dict]:
+    """Resolve a workspace with no usable upstream inventory.
+
+    On a pure hub, devices.json is the authoritative namespace and absence is
+    non-host evidence (the same fail-closed rule as the automatic reconcile).
+    On a mixed host that same absence proves nothing: the id may belong to
+    the upstream namespace, so it stays unresolved.
+    """
+    out: list[dict] = []
+    mixed_or_unknown_topology = bool(links or links_error)
+    for device in hosts:
+        local = _local_registry_resolution(device, devices)
+        if local is not None:
+            out.append(local)
+            continue
+        if registry_error:
+            out.append(_member_resolution(
+                device, "unresolved",
+                f"local device registry unreadable ({registry_error}); "
+                "absence is not evidence"))
+        elif not mixed_or_unknown_topology:
+            out.append(_member_resolution(
+                device, "non-host",
+                "absent from local registry on the authoritative pure hub",
+                source="local-registry-absent"))
+        else:
+            detail = "absent from local registry; upstream membership cannot be resolved locally"
+            if links_error:
+                detail += f" ({links_error})"
+            out.append(_member_resolution(
+                device, "unresolved", detail,
+                source="local-registry-absent"))
+    return out
+
+
+def _upstream_inventory(
+        hub_id: str, link: dict, lookup, cache: dict
+) -> tuple[set[str] | None, str]:
+    if hub_id not in cache:
+        try:
+            ids, error = lookup(hub_id, link)
+        except Exception as exc:  # noqa: BLE001 - lookup failure is unresolved, never evidence
+            ids, error = None, str(exc)
+        if ids is None:
+            cache[hub_id] = (None, str(error or "upstream inventory unavailable"))
+        elif not isinstance(ids, (list, tuple, set, frozenset)):
+            cache[hub_id] = (None, "upstream lookup returned malformed inventory")
+        else:
+            cache[hub_id] = ({str(d) for d in ids if str(d).strip()}, "")
+    return cache[hub_id]
+
+
+def _resolve_upstream_members(hosts: list[str], *, hub_id: str, link: dict,
+                              devices: dict, lookup, cache: dict) -> list[dict]:
+    """Resolve mixed member ids using local rows plus one upstream inventory."""
+    if all(device in devices for device in hosts):
+        # A fully local member set is already exact; do not make a manual
+        # audit wait on (or depend on) the upstream management plane.
+        return [_local_registry_resolution(device, devices) for device in hosts]
+    host_ids, inventory_error = _upstream_inventory(
+        hub_id, link, lookup, cache)
+    out: list[dict] = []
+    if host_ids is not None:
+        for device in hosts:
+            local = _local_registry_resolution(device, devices)
+            if local is not None:
+                # Mixed hub+spoke member sets can contain downstream ids and
+                # upstream ids side by side. A concrete downstream registry
+                # row is exact evidence for that id; only absent rows need
+                # the upstream inventory.
+                out.append(local)
+                continue
+            absent = "absent from local registry; "
+            if device in host_ids:
+                out.append(_member_resolution(
+                    device, "host",
+                    absent + f"upstream hub '{hub_id}' lists a host-role device",
+                    role="host", source="upstream-peers"))
+            else:
+                out.append(_member_resolution(
+                    device, "non-host",
+                    absent + f"upstream hub '{hub_id}' has no host-role row (non-host)",
+                    source="upstream-peers"))
+        return out
+
+    # Read-only fallback: the redeem-time marker can classify THIS host's own
+    # credential even when the upstream inventory is offline.  It says nothing
+    # about anybody else's membership, so those rows remain unresolved.
+    own_device = str(link.get("device_id") or "").strip()
+    link_role, link_source = _redeem_link_role(link)
+    for device in hosts:
+        local = _local_registry_resolution(device, devices)
+        if local is not None:
+            out.append(local)
+            continue
+        absent = "absent from local registry; "
+        if device == own_device and link_role:
+            classification = "host" if link_role == "host" else "non-host"
+            out.append(_member_resolution(
+                device, classification,
+                absent + f"{link_source} on upstream link '{hub_id}' records "
+                f"'{link_role}'",
+                role=link_role, source="upstream-link-marker"))
+            continue
+        reason = absent + (
+            f"upstream membership cannot be resolved locally; upstream hub "
+            f"'{hub_id}' unavailable ({inventory_error})")
+        if device == own_device and not link_role:
+            reason += "; link row predates the role/owner_link marker"
+        out.append(_member_resolution(
+            device, "unresolved", reason, source="upstream-unavailable"))
+    return out
+
+
+def _matching_upstream_links(hosts: list[str], owner: str, links: dict) -> list[str]:
+    """Hub ids whose device identity participates in this workspace."""
+    member_ids = set(hosts)
+    if owner:
+        member_ids.add(owner)
+    matches = []
+    for hub_id, row in sorted((links or {}).items()):
+        device_id = str((row or {}).get("device_id") or "").strip()
+        if device_id and device_id in member_ids:
+            matches.append(str(hub_id))
+    return matches
+
+
+def scan_workspace_privacy(host=None, *, upstream_lookup=None) -> dict:
+    """Read-only scan for legacy guest-carrying ``synced`` workspaces.
+
+    The result partitions synced/non-empty-sync_hosts workspaces into:
+
+    - ``confirmed``: every sync host resolved and at least one is non-host;
+      exactly these are eligible for manual heal;
+    - ``owner_fleet``: every sync host resolved as host-role owner fleet;
+    - ``unresolved``: at least one member cannot be resolved in the correct
+      namespace.  These are named for the operator and must stay untouched.
+
+    ``upstream_lookup`` is the test seam.  It is called as
+    ``lookup(hub_id, hubs_json_row)`` and returns ``(host_id_set, error)``.
+    """
+    if host is None:
+        from agents_workspace import Host
+
+        host = Host.from_env()
+    lookup = upstream_lookup or _fetch_upstream_host_ids
+    devices, registry_error = _read_local_device_registry(host)
+    links, links_error = _read_upstream_links(host)
+    report: dict = {
+        "confirmed": {},
+        "owner_fleet": {},
+        "unresolved": {},
+        "errors": [],
+        "scan_failed": False,
+    }
+    if registry_error:
+        report["errors"].append(f"local device registry unreadable: {registry_error}")
+    if links_error:
+        report["errors"].append(links_error)
+    try:
+        workspaces = host.list_workspaces()
+    except Exception as exc:  # noqa: BLE001 - read-only scan reports, never crashes the CLI
+        report["scan_failed"] = True
+        report["errors"].append(f"workspace scan failed: {exc}")
+        return report
+
+    inventory_cache: dict = {}
+    for ws in workspaces:
+        ws_id = str(getattr(ws, "id", "") or "")
+        policy = str(getattr(ws, "sync_policy", "local")
+                     or "local").strip().lower()
+        hosts = [str(d).strip() for d in (getattr(ws, "sync_hosts", None) or ())
+                 if str(d).strip()]
+        if not ws_id or policy != "synced" or not hosts:
+            continue
+        owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+        row = _scan_base(ws, hosts, owner)
+        matches = _matching_upstream_links(hosts, owner, links)
+        if registry_error:
+            # Without a trustworthy downstream registry, upstream absence can
+            # never be exact non-host evidence: the id might have been a
+            # downstream host row concealed by the corruption.
+            members = _resolve_local_members(
+                hosts, devices, registry_error=registry_error,
+                links=links, links_error=links_error)
+        elif len(matches) > 1:
+            detail = ("membership matches multiple upstream hub identities "
+                      f"({', '.join(matches)}); refusing to guess the namespace")
+            members = [_member_resolution(device, "unresolved", detail,
+                                          source="upstream-ambiguous")
+                       for device in hosts]
+        elif len(matches) == 1 or len(links) == 1:
+            # A participating link id is exact namespace evidence. When no
+            # member id matches but this host has exactly one upstream, that
+            # hub is still the only possible foreign namespace for ids the
+            # local registry cannot resolve; query it rather than guessing.
+            # Several upstreams stay ambiguous unless membership selects one.
+            hub_id = matches[0] if matches else next(iter(sorted(links)))
+            members = _resolve_upstream_members(
+                hosts, hub_id=hub_id, link=links[hub_id], devices=devices,
+                lookup=lookup, cache=inventory_cache)
+        else:
+            members = _resolve_local_members(
+                hosts, devices, registry_error=registry_error,
+                links=links, links_error=links_error)
+        row = _finish_privacy_scan_row(row, members)
+        if row["unresolved"]:
+            report["unresolved"][ws_id] = row
+        elif row["non_host"]:
+            report["confirmed"][ws_id] = row
+        else:
+            report["owner_fleet"][ws_id] = row
+    return report
+
+
+def _member_by_device(scan_row: dict) -> dict:
+    return {str(m.get("device") or ""): m
+            for m in (scan_row.get("members") or [])
+            if isinstance(m, dict)}
+
+
+def _print_privacy_scan(report: dict) -> None:
+    confirmed = report.get("confirmed") or {}
+    unresolved = report.get("unresolved") or {}
+    print(f"privacy audit: {len(confirmed)} confirmed legacy workspace(s), "
+          f"{len(unresolved)} unresolved")
+    if confirmed:
+        print("confirmed legacy workspaces:")
+        for ws_id in sorted(confirmed):
+            row = confirmed[ws_id]
+            label = f" ({row.get('label')})" if row.get("label") else ""
+            print(f"  {ws_id}{label} — owner: {row.get('owner') or '-'}")
+            members = _member_by_device(row)
+            for device in sorted(row.get("non_host") or []):
+                evidence = str((members.get(device) or {}).get("evidence") or "")
+                print(f"    guest evidence: {device}: {evidence}")
+    if unresolved:
+        print("unresolved workspaces (left untouched):")
+        for ws_id in sorted(unresolved):
+            row = unresolved[ws_id]
+            label = f" ({row.get('label')})" if row.get("label") else ""
+            print(f"  {ws_id}{label}")
+            for member in row.get("members") or []:
+                classification = str(member.get("classification") or "")
+                if classification == "unresolved":
+                    print(f"    unresolved {member.get('device')}: {member.get('evidence')}")
+                elif classification == "non-host":
+                    print(f"    guest evidence: {member.get('device')}: {member.get('evidence')}")
+    for error in report.get("errors") or []:
+        print(f"warning: {error}", file=sys.stderr)
+
+
+def heal_confirmed_workspace(host, ws_id: str, scan_row: dict) -> dict:
+    """Apply the manual repair to one scan-confirmed workspace.
+
+    The privacy policy is closed before member rows are written.  A member-row
+    failure is therefore partial but never leaves the legacy open policy in
+    place.  The exact scanned member set must still be current; otherwise the
+    workspace is skipped rather than healing evidence that no longer applies.
+    """
+    out = {
+        "policy_changed": False,
+        "member_rows": [],
+        "row_errors": [],
+        "skipped": "",
+        "error": "",
+    }
+    try:
+        ws = host.workspace(ws_id)
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = f"workspace unreadable: {exc}"
+        return out
+    policy = str(getattr(ws, "sync_policy", "local") or "local").strip().lower()
+    if policy not in ("synced", "shared"):
+        out["skipped"] = f"policy changed to {policy}"
+        return out
+    current_hosts = {str(d).strip() for d in (getattr(ws, "sync_hosts", None) or ())
+                     if str(d).strip()}
+    scanned_hosts = {str(d).strip() for d in (scan_row.get("sync_hosts") or ())
+                     if str(d).strip()}
+    if current_hosts != scanned_hosts:
+        out["skipped"] = "sync_hosts changed since the audit scan"
+        return out
+    current_owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+    if current_owner != str(scan_row.get("owner") or ""):
+        out["skipped"] = "workspace owner changed since the audit scan"
+        return out
+    try:
+        if policy != "shared":
+            ws = host.update_workspace(ws_id, sync_policy="shared")
+            out["policy_changed"] = True
+    except (TypeError, ValueError) as exc:
+        out["error"] = f"could not write shared policy: {exc}"
+        return out
+
+    from .wssync import _upsert_member_row
+
+    rows_written: list[str] = []
+    owner = str(scan_row.get("owner") or "")
+    if owner:
+        try:
+            if _upsert_member_row(ws, owner, role="owner"):
+                rows_written.append(f"{owner}:owner")
+        except Exception as exc:  # noqa: BLE001 - policy remains closed; report partial rows
+            out["row_errors"].append(f"{owner}: {exc}")
+    for device in sorted(scan_row.get("non_host") or []):
+        try:
+            if _upsert_member_row(ws, device, role="member"):
+                rows_written.append(f"{device}:member")
+        except Exception as exc:  # noqa: BLE001 - policy remains closed; report partial rows
+            out["row_errors"].append(f"{device}: {exc}")
+    out["member_rows"] = rows_written
+    return out
+
+
+def heal_confirmed_privacy(host, report: dict) -> dict:
+    """Heal every scan-confirmed workspace; unresolved rows are never touched."""
+    result = {"healed": {}, "skipped": {}, "failed": {}}
+    for ws_id, scan_row in sorted((report.get("confirmed") or {}).items()):
+        row = heal_confirmed_workspace(host, ws_id, scan_row)
+        if row.get("error"):
+            result["failed"][ws_id] = row
+        elif row.get("skipped"):
+            result["skipped"][ws_id] = row
+        else:
+            result["healed"][ws_id] = row
+    return result
+
+
+def cmd_ws_privacy_heal(args) -> int:
+    """`klanker workspace privacy heal` operator entry point."""
+    from agents_workspace import Host
+
+    host = Host.from_env()
+    report = scan_workspace_privacy(host)
+    _print_privacy_scan(report)
+    if getattr(args, "audit", False):
+        return 1 if report.get("scan_failed") else 0
+    if report.get("scan_failed"):
+        return 1
+    confirmed = report.get("confirmed") or {}
+    if not confirmed:
+        print("privacy heal: no confirmed legacy workspaces to repair")
+        return 0
+    if not getattr(args, "yes", False):
+        if not sys.stdin.isatty():
+            print("Error: refusing privacy heal without explicit confirmation "
+                  "in non-interactive mode — review --audit and pass --yes",
+                  file=sys.stderr)
+            return 2
+        try:
+            answer = input(
+                f"Apply privacy heal to {len(confirmed)} confirmed workspace(s)? [y/N] "
+            ).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            print("privacy heal aborted", file=sys.stderr)
+            return 2
+        if answer not in ("y", "yes"):
+            print("privacy heal aborted")
+            return 2
+
+    result = heal_confirmed_privacy(host, report)
+    for ws_id, row in sorted((result.get("healed") or {}).items()):
+        rows = ", ".join(row.get("member_rows") or []) or "already present"
+        print(f"healed {ws_id}: sync_policy=shared; member rows: {rows}")
+        for error in row.get("row_errors") or []:
+            print(f"warning: {ws_id} member row partial: {error}", file=sys.stderr)
+    for ws_id, row in sorted((result.get("skipped") or {}).items()):
+        print(f"skipped {ws_id}: {row.get('skipped')}", file=sys.stderr)
+    for ws_id, row in sorted((result.get("failed") or {}).items()):
+        print(f"failed {ws_id}: {row.get('error')}", file=sys.stderr)
+    partial = any((row.get("row_errors") or [])
+                  for row in (result.get("healed") or {}).values())
+    return 1 if partial or result.get("failed") else 0
 
 
 def _store_hub_rows(rows: dict) -> None:

@@ -549,6 +549,18 @@ def build_parser() -> argparse.ArgumentParser:
         "join", help="Redeem a ws invite (pairs device + grants ws)")
     ws_join.add_argument("invite", help="Invite code or pair URL")
     ws_join.add_argument("--label", default="", help="Device label")
+    ws_privacy = ws_sub.add_parser(
+        "privacy", help="Audit or manually repair legacy workspace privacy state")
+    ws_privacy_sub = ws_privacy.add_subparsers(dest="privacy_cmd")
+    ws_privacy_heal = ws_privacy_sub.add_parser(
+        "heal",
+        help="Repair pre-fix guest-carrying synced workspaces after explicit confirmation")
+    ws_privacy_heal.add_argument(
+        "--audit", action="store_true",
+        help="List confirmed and unresolved legacy candidates without touching policy")
+    ws_privacy_heal.add_argument(
+        "--yes", action="store_true",
+        help="Confirm healing every scan-confirmed workspace (never automatic)")
 
     # 3f. Hub link operator repair commands
     hub_p = sub.add_parser("hub", help="Manage paired hub links")
@@ -1025,6 +1037,14 @@ def main(argv: list[str] | None = None) -> int:
                 "invite": wshare.cmd_ws_invite,
                 "join": wshare.cmd_ws_join,
             }[cmd](args)
+        if cmd == "privacy":
+            from . import wshare
+
+            if getattr(args, "privacy_cmd", "") == "heal":
+                return wshare.cmd_ws_privacy_heal(args)
+            print("Error: workspace privacy requires the heal subcommand",
+                  file=sys.stderr)
+            return 2
         for w in host.list_workspaces():
             iso = getattr(w, "isolation", "") or "local"
             print(f"{w.id}  {w.label or ''}  isolation={iso}")
