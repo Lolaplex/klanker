@@ -170,6 +170,15 @@ def test_pack_verbs_are_not_kernel_verbs(kernel):
     assert err["code"] in ("unknown_verb", "invalid_request")
 
 
+def test_ears_wake_missing_without_keywords(kernel):
+    # engine+models+keywords gated -> honestly missing on bare test hosts.
+    row = _verb_row(kernel, "ears", "ears.wake")
+    assert row["availability"] == "missing"
+    assert _ok(_resolve(kernel, "ears.wake"))["status"] == "missing"
+    err = _err(_cap_invoke(kernel, "ears.wake", {"action": "start"}))
+    assert err["code"] == "missing_capability"
+
+
 def test_voice_duplex_declared_missing(kernel):
     row = _verb_row(kernel, "voice", "voice.duplex")
     assert row["availability"] == "missing"

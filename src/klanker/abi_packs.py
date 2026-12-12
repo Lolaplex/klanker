@@ -1256,6 +1256,38 @@ def _b_stt_listen(kernel, params, _caller, _scope):
     raise VerbError("invalid_request", f"unknown stt.listen action {action!r}", {"surface": "stt.listen"})
 
 
+def _probe_ears_wake(kernel) -> str | None:
+    missing = _probe_ears_listen(kernel)
+    if missing:
+        return missing
+    from agents_ears.config import load_config
+
+    if load_config().keywords_path() is None:
+        return "ears keywords file is not configured (agents-ears config --keywords-file)"
+    return None
+
+
+def _b_ears_wake(kernel, params, _caller, _scope):
+    """Wake-word lane: attach a sherpa KeywordSpotter to the capture
+    session — ``wake.detected`` topic rows on keyword hits."""
+    action = str(params.get("action") or "status")
+    from agents_ears.wake import WAKE
+
+    if action == "start":
+        res = WAKE.start(str(params.get("source") or "mic"))
+        if not res.get("ok"):
+            raise VerbError("provider_unavailable", str(res.get("error") or "wake start failed"), {"surface": "ears.wake"})
+        return res
+    if action == "stop":
+        res = WAKE.stop()
+        if not res.get("ok"):
+            raise VerbError("invalid_request", str(res.get("error") or "no wake listener running"), {"surface": "ears.wake"})
+        return res
+    if action == "status":
+        return WAKE.status()
+    raise VerbError("invalid_request", f"unknown ears.wake action {action!r}", {"surface": "ears.wake"})
+
+
 def _b_meeting_status(kernel, _params, _caller, _scope):
     from agents_ears.config import load_config
     from agents_ears.watch import STATE as WATCH, meeting_holders
@@ -1982,6 +2014,13 @@ PACKS: list[dict[str, Any]] = [
                         "duration_s": {"type": "number"},
                     },
                 },
+            },
+            {
+                "verb": "ears.wake",
+                "binding": _b_ears_wake,
+                "probe": _probe_ears_wake,
+                "description": "Wake-word lane: attach the sherpa KeywordSpotter to the capture session (mic default) — wake.detected topic rows on keyword hits. Detection only; routing the hit is the caller's decision.",
+                "signature": {"type": "object", "properties": {"action": {"type": "string"}, "source": {"type": "string"}}},
             },
             {
                 "verb": "speaker.diarize",
