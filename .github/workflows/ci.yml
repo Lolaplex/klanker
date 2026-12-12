@@ -3,6 +3,16 @@ name: CI
 on:
   pull_request:
     branches: [main, dev]
+    # Docs/membrane/workflow-only diffs carry no code to measure — skip the
+    # whole workflow instead of burning three legs on a changelog commit.
+    paths-ignore:
+      - '.github/**'
+      - 'docs/**'
+      - 'concepts/**'
+      - 'signals/**'
+      - 'challenges/**'
+      - 'evidence/**'
+      - '**/*.md'
   workflow_dispatch:
 
 concurrency:
@@ -10,6 +20,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Heavy legs gate on touched surfaces — a web-only PR has no business
+  # paying the apt+cargo bill for the Rust leg (and vice versa). The gate
+  # itself is two-dot diffing base-tip against PR head: false positives
+  # (files changed on base since the branch point) only cost a leg, never
+  # silence one — conservative by construction.
+  changes:
+    name: Gate legs by touched surfaces
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      python: ${{ steps.f.outputs.python }}
+      web: ${{ steps.f.outputs.web }}
+      rust: ${{ steps.f.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: f
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "python=true" >> "$GITHUB_OUTPUT"
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --depth 1 origin "${{ github.base_ref }}"
+          git diff --name-only "origin/${{ github.base_ref }}" HEAD | tee /tmp/changed.txt
+          grep -qE '^(src/|tests/|pyproject\.toml|_build/|scripts/)' /tmp/changed.txt && py=true || py=false
+          grep -qE '^apps/web/' /tmp/changed.txt && web=true || web=false
+          grep -qE '^apps/desktop/' /tmp/changed.txt && rust=true || rust=false
+          # Anything unmapped (Dockerfiles, root scripts, etc.) gets the
+          # full suite — gating must err toward running.
+          if [ "$py" = false ] && [ "$web" = false ] && [ "$rust" = false ]; then
+            py=true; web=true; rust=true
+          fi
+          echo "python=$py" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+
   hygiene:
     name: Public hygiene
     runs-on: ubuntu-latest
@@ -30,6 +77,8 @@ jobs:
 
   test:
     name: Test (Ubuntu - Python 3.12)
+    needs: [changes]
+    if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -74,6 +123,8 @@ jobs:
 
   web:
     name: Web (typecheck + unit tests + build)
+    needs: [changes]
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -107,6 +158,8 @@ jobs:
 
   rust:
     name: Rust (desktop src-tauri tests)
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
