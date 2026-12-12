@@ -8,6 +8,9 @@ typed store, control-plane grant gating, and real-provider roundtrips
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from agents_workspace import Host
 
@@ -66,6 +69,7 @@ BOUND_VERBS = {
     "meeting.status",
     "meeting.watch",
     "meeting.events",
+    "meeting.archive",
     "ears.capture",
     # wave A5
     "secret.mediate",
@@ -159,7 +163,7 @@ def test_all_bound_pack_verbs_resolve_ok(kernel):
 def test_pack_verbs_are_not_kernel_verbs(kernel):
     from klanker.kernel.dispatcher import KERNEL_VERBS
 
-    for verb in BOUND_VERBS | {"voice.duplex", "secret.get", "voice.transcribe", "voice.synthesize"}:
+    for verb in BOUND_VERBS | {"voice.duplex", "secret.get", "voice.transcribe", "voice.synthesize", "speaker.diarize"}:
         assert verb not in KERNEL_VERBS
         assert "result" in _invoke(kernel, "capability.list", {})
     err = _err(_invoke(kernel, "memory.list", {}))
@@ -172,6 +176,15 @@ def test_voice_duplex_declared_missing(kernel):
     assert "SSE" in row["reason"] or "duplex" in row["reason"]
     assert _ok(_resolve(kernel, "voice.duplex"))["status"] == "missing"
     err = _err(_cap_invoke(kernel, "voice.duplex"))
+    assert err["code"] == "missing_capability"
+
+
+def test_speaker_diarize_declared_missing(kernel):
+    row = _verb_row(kernel, "ears", "speaker.diarize")
+    assert row["availability"] == "missing"
+    assert "SPEAKER" in row["reason"] or "diarization" in row["reason"]
+    assert _ok(_resolve(kernel, "speaker.diarize"))["status"] == "missing"
+    err = _err(_cap_invoke(kernel, "speaker.diarize"))
     assert err["code"] == "missing_capability"
 
 
@@ -318,3 +331,30 @@ def test_docs_artifacts_empty(kernel):
 def test_onboarding_get(kernel):
     out = _ok(_cap_invoke(kernel, "onboarding.get", {"user": "local"}))
     assert isinstance(out["output"], dict)
+
+
+def test_meeting_archive_lands_note_and_artifacts(kernel, host):
+    ws = host.workspace(WS)
+    wav = Path(ws.dir) / "captures" / "capture-test.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    wav.write_bytes(b"RIFF$\x00\x00\x00WAVEfmt " + b"\x00" * 32)
+    out = _ok(
+        _cap_invoke(
+            kernel,
+            "meeting.archive",
+            {"wav": "captures/capture-test.wav", "transcript": "SPEAKER: hello meeting", "process": "zoom.exe", "duration_s": 4.2},
+        )
+    )["output"]
+    assert out["note"].startswith("meetings/")
+    note = Path(ws.dir) / out["note"]
+    assert note.is_file()
+    body = note.read_text(encoding="utf-8")
+    assert "SPEAKER" in body and "hello meeting" in body and "zoom.exe" in body
+    assert len(out["artifacts"]) == 2
+    index = json.loads((Path(ws.dir) / "artifacts" / "index.json").read_text(encoding="utf-8"))
+    assert set(index.get("artifacts", {})) == {a["id"] for a in out["artifacts"]}
+
+
+def test_meeting_archive_missing_wav(kernel):
+    err = _err(_cap_invoke(kernel, "meeting.archive", {"wav": "captures/nope.wav"}))
+    assert err["code"] == "not_found"

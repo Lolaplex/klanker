@@ -5,7 +5,7 @@ needs: [plugin-web-shell-host]
 accept: a detected mic-hold by an allowlisted meeting process raises the configurable popup; confirming captures mic+loopback, streams a transcript onto the meeting tab, and a summary+artifacts land in the workspace; declining records nothing
 surface: any
 status: claimed
-evidence: D
+evidence: M
 board: klanker#302
 provenance: docs/plans/klanker-plugin-architecture.md §11 + §14.9 + .agents/memory/research/local-media-voice-stack.md (ConsentStore detection, pyaudiowpatch capture, sherpa-onnx spike-proven)
 ---
