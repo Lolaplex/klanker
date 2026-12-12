@@ -214,6 +214,29 @@ def _device_role(device_id: str) -> str:
         return ""
 
 
+def _sender_scrub_authorizer(device_id: str):
+    """Live scrub-authority check for one authenticated sender device.
+
+    v1 interim gate for klanker#325: a replicated op='scrub' physically
+    deletes rows on every peer it lands on, and pre-fix ingest validated
+    only the target — never the origin's authority — so any admitted ws
+    member that could craft frames could redact arbitrary entities
+    fleet-wide.  Scrub frames are only legitimate when minted by the
+    owner's own fleet: the SENDER device (the one identity on the wire a
+    peer cannot forge — the relay authenticates it) must read role
+    ``host`` in this hub's device registry.  Fail closed: unknown,
+    unpaired or unreadable roles refuse.  Resolved at ingest time, not
+    worker birth, so a re-pair/role change takes effect immediately and
+    a stale worker can never inherit authority the device no longer has.
+    """
+    device = str(device_id or "")
+
+    def _authorize(actor: str, note) -> bool:
+        return bool(device) and _device_role(device) == "host"
+
+    return _authorize
+
+
 def _coowner_overlap(host, device_id: str, sender_role: str,
                      owner: str, existing_members: set[str]) -> bool:
     """True when a non-owner sender may still announce for an existing
@@ -811,6 +834,7 @@ class WsSync:
         book: PeerBook | None = None,
         peer_node: str = "",
         forward_events: bool = False,
+        scrub_authorizer=None,
     ) -> None:
         self.ws_id = ws_id
         self.peer = peer_id
@@ -852,6 +876,13 @@ class WsSync:
         self.seen = BoundedSeen()
         self.event_seen = BoundedSeen()
         self._forward_events = forward_events
+        # Scrub authority hook (klanker#325): None = unrestricted (spoke
+        # links ingest the hub's already-gated fan-out; local operator
+        # scrubbing never crosses this path). Hub member workers get a
+        # callable (actor, note) -> bool resolving the SENDER device's
+        # registry role live — a scrub physically deletes rows on every
+        # peer, so a crafted frame from a guest member must never apply.
+        self._scrub_authorizer = scrub_authorizer
         self._event_dir = _event_state_dir(ws_dir)
         self._event_peer = _safe_peer(peer_id)
         self._send = send          # fn(kind, payload) -> channel frame
@@ -1408,9 +1439,44 @@ class WsSync:
             self._send("ack", {"ws": self.ws_id, "cursor": bc})
 
     def _ingest(self, actor, seq, hlc, datoms, *, op="assert", note=None):
-        return ingest(
-            self.conn, actor, seq, hlc, datoms, op=op, note=note,
-            clock=self.store._clock, local_node_id=self.node_id)
+        allow_scrub = True
+        if op == "scrub" and self._scrub_authorizer is not None:
+            try:
+                allow_scrub = bool(self._scrub_authorizer(actor, note))
+            except Exception as exc:  # noqa: BLE001 - fail closed
+                log.warning(
+                    "ws %s: scrub authorizer failed closed for %s: %s",
+                    self.ws_id, actor, exc)
+                allow_scrub = False
+            if not allow_scrub:
+                # Loud + audited: agents-store writes a 'scrub_capability'
+                # refusal row and purges nothing (klanker#325).
+                log.warning(
+                    "ws %s: REFUSING scrub op from unauthorized origin %s "
+                    "via peer %s (target %r) — no rows purged",
+                    self.ws_id, actor, self.peer, note)
+        try:
+            return ingest(
+                self.conn, actor, seq, hlc, datoms, op=op, note=note,
+                clock=self.store._clock, local_node_id=self.node_id,
+                allow_scrub=allow_scrub)
+        except TypeError:
+            if allow_scrub or op != "scrub":
+                # older agents-store without the capability kwarg: behavior
+                # is identical whenever the scrub is not being refused
+                return ingest(
+                    self.conn, actor, seq, hlc, datoms, op=op, note=note,
+                    clock=self.store._clock, local_node_id=self.node_id)
+            # old store AND an unauthorized scrub: never apply it — drop
+            # the envelope loudly instead of falling back to an ungated
+            # ingest (klanker#325).
+            log.warning(
+                "ws %s: agents-store too old for scrub capability gate; "
+                "dropping scrub op from %s unapplied",
+                self.ws_id, actor)
+            from agents_store.ingest import IngestResult
+
+            return IngestResult(tx=0, applied=0, dupes=0, refused=1)
 
     def _synced_state_entries(self, envelopes: list) -> list[dict]:
         """Committed rows for every ``state:<scope>/<key>`` entity a batch
@@ -2577,6 +2643,7 @@ class SyncRuntime:
                     book=self._book_for(ws_dir),
                     peer_node=self._device_host(device_id),
                     forward_events=True,
+                    scrub_authorizer=_sender_scrub_authorizer(device_id),
                 )
                 self._hub_workers[key] = w
             return w
