@@ -689,9 +689,9 @@ def test_share_state_survives_restart(tmp_path, monkeypatch):
     rt._save_share_state()
     rt2 = SyncRuntime()
     assert rt2._announce_sent[("dev-a", "w1")] == (
-        frozenset({"dev-a", "dev-b"}), "online", "synced")
+        frozenset({"dev-a", "dev-b"}), "online", "synced", "")
     assert rt2._share_state[("spoke", "hub1", "w1")] == (
-        frozenset({"dev-a"}), "online", "synced")
+        frozenset({"dev-a"}), "online", "synced", "")
 
 
 def test_tick_sec_clamped(monkeypatch):
@@ -1802,9 +1802,9 @@ def test_legacy_share_state_rows_without_labels_load_cleanly(
     }), encoding="utf-8")
     rt = SyncRuntime()
     assert rt._announce_sent[("dev-a", "w1")] == (
-        frozenset({"dev-a", "dev-b"}), "", "")
+        frozenset({"dev-a", "dev-b"}), "", "", "")
     assert rt._share_state[("spoke", "hub1", "w1")] == (
-        frozenset({"dev-b"}), "", "")
+        frozenset({"dev-b"}), "", "", "")
     assert rt._pending_adopts == {}
     assert rt._revoked_shares == {}
     assert rt._collisions == {}
@@ -1854,8 +1854,9 @@ def test_hub_owner_rapid_renames_no_echo_revert_and_local_sse(
         "announce", "announce"]
     assert all(e["payload"].get("source") == "sync" for e in events)
     assert all(e["workspace"] == "w1" for e in events)
-    assert rt._announce_sent[("dev-a", "w1")] == (
-        frozenset({"dev-a", "dev-b"}), "v3", "synced")
+    sent = rt._announce_sent[("dev-a", "w1")]
+    assert sent[:3] == (frozenset({"dev-a", "dev-b"}), "v3", "synced")
+    assert len(sent) == 4 and sent[3]  # metadata digest participates
     _close_runtime(rt)
 
 

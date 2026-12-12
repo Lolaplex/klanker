@@ -799,7 +799,12 @@ def test_invite_json_on_non_tty(host, monkeypatch, capsys):
     host.create("w1")
     host.update_workspace(
         "w1", sync_policy="synced", sync_hosts=["selfdev"],
-        execution={"owner": "selfdev", "failover": "none"})
+        default_host="selfdev",
+        repos=[{"slug": "org/app", "url": "git@h:org/app.git",
+                "checkout_mode": "worktree"}],
+        isolation="container",
+        execution={"owner": "selfdev", "failover": "standby",
+                   "lease_sec": 60})
     _pair(host.dir)
     monkeypatch.setattr("sys.stdout.isatty", lambda: False)
     monkeypatch.setattr(_cc, "hub_token", lambda hid: "tok")
@@ -839,6 +844,17 @@ def test_invite_json_on_non_tty(host, monkeypatch, capsys):
     assert frame["payload"]["ws"] == "w1"
     assert frame["payload"]["owner"] == "selfdev"
     assert frame["payload"]["sync_hosts"] == ["selfdev"]
+    # klanker#276: even the synchronous short-lived invite path carries
+    # the portable metadata blob; invited spokes must not wait for a
+    # later serve reconcile to learn execution/repo/persona state.
+    assert frame["payload"]["default_host"] == "selfdev"
+    assert frame["payload"]["repos"] == [
+        {"slug": "org/app", "url": "git@h:org/app.git",
+         "checkout_mode": "worktree"}]
+    assert frame["payload"]["execution"] == {
+        "owner": "selfdev", "failover": "standby", "lease_sec": 60}
+    assert frame["payload"]["default_persona"] == "default"
+    assert frame["payload"]["isolation"] == "container"
     assert sent["ch"] == frame["ch"] == "selfdev"
 
 

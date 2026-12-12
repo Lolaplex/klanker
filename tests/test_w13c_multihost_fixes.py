@@ -171,6 +171,11 @@ def test_ws_invite_auth_admin_accepts_local_or_hub_device_owner(host):
 
 def test_ws_invite_proxy_announces_then_mints_through_hub(host, monkeypatch):
     ws = host.create("w1")
+    host.update_workspace(
+        "w1", default_host="dev-me", isolation="container",
+        repos=[{"slug": "org/app", "url": "git@h:org/app.git",
+                "checkout_mode": "shared"}],
+        execution={"failover": "standby", "lease_sec": 60})
     _write_hubs(host, {"hub1": {"hub_url": "http://hub", "device_id": "dev-me"}})
     monkeypatch.setattr(mgmt, "_runtime", lambda: None)
     import agents_relay.channel_client as cc
@@ -190,6 +195,17 @@ def test_ws_invite_proxy_announces_then_mints_through_hub(host, monkeypatch):
     out = mgmt.ws_invite_proxy("w1", ttl_sec=60)
     assert out["ok"] is True
     assert announced and announced[0]["owner"] == "dev-me"
+    # The synchronous management invite path is a ws:announce producer too:
+    # it must not be a legacy metadataless side door (klanker#276).
+    assert announced[0]["sync_policy"] == "synced"
+    assert announced[0]["default_host"] == "dev-me"
+    assert announced[0]["repos"] == [
+        {"slug": "org/app", "url": "git@h:org/app.git",
+         "checkout_mode": "shared"}]
+    assert announced[0]["execution"] == {
+        "owner": "dev-me", "failover": "standby", "lease_sec": 60}
+    assert announced[0]["default_persona"] == "default"
+    assert announced[0]["isolation"] == "container"
     after = host.workspace("w1")
     assert after.sync_policy == "synced"
     assert after.execution["owner"] == "dev-me"

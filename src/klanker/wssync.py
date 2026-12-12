@@ -15,6 +15,7 @@ Delivery is ack-gated: a peer's cursor advances only on `ack`, so the
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -22,6 +23,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 from agents_store.db import connect
@@ -92,18 +94,24 @@ def _emit_local_event(kind: str, payload: dict | None = None, *,
         pass
 
 
-def _fp_parts(value) -> tuple[frozenset, str, str]:
-    """Normalize an announce/share fingerprint to (hosts, label, policy).
+def _fp_parts(value) -> tuple[frozenset, str, str, str]:
+    """Normalize an announce/share fingerprint.
 
-    Current shape is ``(frozenset(hosts), label, sync_policy)``.  Legacy
-    two-tuples/bare frozensets read with policy "" so they re-fire once and
-    re-mark in the new shape (same upgrade discipline as klanker#186)."""
-    if isinstance(value, tuple) and len(value) >= 3:
+    Current shape is ``(frozenset(hosts), label, sync_policy, meta_fp)``.
+    Legacy tuples without the metadata digest read with ``meta_fp == ""`` so
+    they re-fire once and re-mark in the new shape — metadata-only desired
+    state can never be invisible merely because the member-set/label/policy
+    stayed constant (klanker#276).
+    """
+    if isinstance(value, tuple) and len(value) >= 4:
         return (frozenset(value[0] or ()), str(value[1] or ""),
-                str(value[2] or ""))
+                str(value[2] or ""), str(value[3] or ""))
+    if isinstance(value, tuple) and len(value) == 3:
+        return (frozenset(value[0] or ()), str(value[1] or ""),
+                str(value[2] or ""), "")
     if isinstance(value, tuple) and len(value) == 2:
-        return frozenset(value[0] or ()), str(value[1] or ""), ""
-    return frozenset(value or ()), "", ""
+        return frozenset(value[0] or ()), str(value[1] or ""), "", ""
+    return frozenset(value or ()), "", "", ""
 
 
 def _share_state_path() -> Path | None:
@@ -335,11 +343,271 @@ def _payload_with_origin(payload: dict, ws) -> dict:
     return payload
 
 
-def _create_workspace(host, ws_id: str, label: str, origin: str):
+# Portable workspace.json metadata carried by ws:announce (klanker#276).
+# Deliberately top-level in the wire frame beside label/sync_policy: old
+# peers ignore unknown keys, while new peers treat the presence of ANY of
+# these keys as a full desired-state metadata object.  Repo checkout paths
+# and host-local execution hardening/container knobs are not wire data.
+WS_METADATA_FIELDS = (
+    "default_host", "repos", "execution", "default_persona", "isolation")
+_WS_EXEC_METADATA_KEYS = ("owner", "failover", "lease_sec")
+_WS_REPO_KEYS = frozenset({"slug", "url", "checkout_mode"})
+
+
+def _canonical_execution(raw: Mapping | None) -> dict:
+    """Owner-authoritative execution triple with workspace-runtime defaults."""
+    raw = raw if isinstance(raw, Mapping) else {}
+    failover = str(raw.get("failover") or "none")
+    if failover not in ("standby", "none"):
+        failover = "none"
     try:
+        lease_sec = int(raw.get("lease_sec") or 45)
+    except (TypeError, ValueError):
+        lease_sec = 45
+    if not 15 <= lease_sec <= 3600:
+        lease_sec = 45
+    return {
+        "owner": str(raw.get("owner") or ""),
+        "failover": failover,
+        "lease_sec": lease_sec,
+    }
+
+
+def _canonical_repos(raw) -> list[dict]:
+    """Portable repo rows — copy ONLY slug/url/checkout_mode.
+
+    ``workspace.json`` validation already refuses a ``path`` key.  The wire
+    constructor is stricter than a plain dict copy so a host-local checkout
+    key can never leak even when a test double or hand-built workspace object
+    bypassed that validation.
+    """
+    rows = []
+    for item in raw or ():
+        if not isinstance(item, Mapping):
+            continue
+        slug = str(item.get("slug") or "").strip()
+        if not slug:
+            continue
+        mode = str(item.get("checkout_mode") or "shared")
+        if mode not in ("shared", "worktree"):
+            mode = "shared"
+        rows.append({
+            "slug": slug,
+            "url": str(item.get("url") or ""),
+            "checkout_mode": mode,
+        })
+    return rows
+
+
+def _workspace_metadata(ws) -> dict:
+    """Canonical portable metadata for one workspace (or empty defaults)."""
+    if ws is None:
+        execution = _canonical_execution({})
+        return {
+            "default_host": "",
+            "repos": [],
+            "execution": execution,
+            "default_persona": "default",
+            "isolation": "",
+        }
+    isolation = str(getattr(ws, "isolation", "") or "").strip().lower()
+    if isolation not in ("", "local", "container"):
+        isolation = ""
+    return {
+        "default_host": str(getattr(ws, "default_host", "") or "").strip(),
+        "repos": _canonical_repos(getattr(ws, "repos", ()) or ()),
+        "execution": _canonical_execution(
+            getattr(ws, "execution", None) or {}),
+        "default_persona": str(
+            getattr(ws, "default_persona", "") or "default").strip() or "default",
+        "isolation": isolation,
+    }
+
+
+def _metadata_fp(metadata: Mapping) -> str:
+    """One canonical fingerprint for the whole tiny metadata blob."""
+    canonical = json.dumps(
+        metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _metadata_payload_fields(metadata: Mapping) -> dict:
+    """Mutable-safe ws:announce keys for one canonical metadata blob."""
+    return {
+        "default_host": metadata["default_host"],
+        "repos": [dict(r) for r in metadata["repos"]],
+        "execution": dict(metadata["execution"]),
+        "default_persona": metadata["default_persona"],
+        "isolation": metadata["isolation"],
+    }
+
+
+def _validate_wire_persona(value) -> str:
+    from agents_workspace.workspace import _valid_id
+
+    return _valid_id(str(value or "").strip() or "default")
+
+
+def _payload_metadata(payload: Mapping) -> dict | None:
+    """Validated full metadata object carried by one ws:announce.
+
+    Legacy frames carry none of the fields and return ``None``; partial or
+    malformed metadata is rejected loudly instead of being half-applied.
+    Unknown execution/repo keys are wire violations because those keys are
+    host-local trust state, never portable metadata.
+    """
+    if not any(k in payload for k in WS_METADATA_FIELDS):
+        return None
+    missing = [k for k in WS_METADATA_FIELDS if k not in payload]
+    if missing:
+        raise ValueError(
+            "ws announce metadata is partial; missing " + ", ".join(missing))
+
+    from agents_workspace.workspace import (
+        _validate_default_host, _validate_execution, _validate_repos)
+
+    default_host = payload.get("default_host")
+    if not isinstance(default_host, str):
+        raise ValueError("ws metadata default_host must be a string")
+    default_host = _validate_default_host(default_host)
+
+    raw_repos = payload.get("repos")
+    if isinstance(raw_repos, (str, bytes)) or not isinstance(raw_repos, (list, tuple)):
+        raise ValueError("ws metadata repos must be a list")
+    repos = []
+    for row in raw_repos:
+        if not isinstance(row, Mapping):
+            raise ValueError("ws metadata repos entries must be objects")
+        unknown = set(str(k) for k in row) - _WS_REPO_KEYS
+        if unknown:
+            raise ValueError(
+                "ws metadata repo entries carry host-local/unknown keys: "
+                + ", ".join(sorted(unknown)))
+        slug = str(row.get("slug") or "").strip()
+        if not slug:
+            raise ValueError("ws metadata repo slug must be non-empty")
+        url = row.get("url")
+        if not isinstance(url, str):
+            raise ValueError("ws metadata repo url must be a string")
+        mode = str(row.get("checkout_mode") or "")
+        if mode not in ("shared", "worktree"):
+            raise ValueError("ws metadata checkout_mode must be shared|worktree")
+        repos.append({"slug": slug, "url": url, "checkout_mode": mode})
+    # The workspace schema remains the authority for slug shape and duplicate
+    # slugs. Validate BEFORE provisioning so a malformed wire object can never
+    # mint a half-adopted workspace directory.
+    repos = [dict(r) for r in _validate_repos(repos)]
+
+    raw_execution = payload.get("execution")
+    if not isinstance(raw_execution, Mapping):
+        raise ValueError("ws metadata execution must be an object")
+    unknown_exec = set(str(k) for k in raw_execution) - set(_WS_EXEC_METADATA_KEYS)
+    if unknown_exec:
+        raise ValueError(
+            "ws metadata execution carries host-local/unknown keys: "
+            + ", ".join(sorted(unknown_exec)))
+    missing_exec = [k for k in _WS_EXEC_METADATA_KEYS if k not in raw_execution]
+    if missing_exec:
+        raise ValueError(
+            "ws metadata execution is partial; missing " + ", ".join(missing_exec))
+    owner = raw_execution.get("owner")
+    if not isinstance(owner, str):
+        raise ValueError("ws metadata execution.owner must be a string")
+    failover = raw_execution.get("failover")
+    if failover not in ("standby", "none"):
+        raise ValueError("ws metadata execution.failover must be standby|none")
+    lease = raw_execution.get("lease_sec")
+    if isinstance(lease, bool) or not isinstance(lease, int) \
+            or not 15 <= lease <= 3600:
+        raise ValueError("ws metadata execution.lease_sec must be an int in [15, 3600]")
+    owner = owner.strip()
+    # Schema validation is especially important for owner: peer-id shape is
+    # authority-sensitive, and this check happens before workspace provisioning.
+    _validate_execution({
+        "owner": owner, "failover": failover, "lease_sec": lease})
+
+    persona = payload.get("default_persona")
+    if not isinstance(persona, str):
+        raise ValueError("ws metadata default_persona must be a string")
+    persona = _validate_wire_persona(persona)
+    isolation = payload.get("isolation")
+    if not isinstance(isolation, str):
+        raise ValueError("ws metadata isolation must be a string")
+    isolation = isolation.strip().lower()
+    if isolation not in ("", "local", "container"):
+        raise ValueError("ws metadata isolation must be local|container")
+
+    return {
+        "default_host": default_host,
+        "repos": repos,
+        "execution": {
+            "owner": owner,
+            "failover": failover,
+            "lease_sec": lease,
+        },
+        "default_persona": persona,
+        "isolation": isolation,
+    }
+
+
+def _write_default_persona(host, ws_id: str, persona: str):
+    """Patch the one portable workspace.json key Host.update_workspace lacks.
+
+    Persona ids use the same strict workspace-id grammar as persona manifest
+    directories.  The write is one atomic JSON replacement; every other
+    metadata field still goes through Host.update_workspace validation.
+    """
+    ws = host.workspace(ws_id)
+    persona = _validate_wire_persona(persona)
+    if str(getattr(ws, "default_persona", "") or "default") == persona:
+        return ws
+    path = Path(getattr(ws, "workspace_file", Path(ws.dir) / "workspace.json"))
+    try:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"workspace metadata unreadable for {ws_id}") from exc
+    if not isinstance(meta, dict):
+        raise ValueError(f"workspace metadata malformed for {ws_id}")
+    meta["default_persona"] = persona
+    from agents_workspace.workspace import _atomic_json_write
+
+    _atomic_json_write(path, meta)
+    return host.workspace(ws_id)
+
+
+def _update_wire_metadata(host, ws_id: str, metadata: Mapping, *,
+                          owner: str = "", base_kwargs: dict | None = None):
+    """Apply one validated wire-metadata object, preserving host-local keys.
+
+    Host.update_workspace merges execution objects.  The wire triple
+    (owner/failover/lease_sec) is therefore overwritten while additional
+    execution hardening/container knobs remain host-local survivors.
+    """
+    kwargs = dict(base_kwargs or {})
+    execution = dict(metadata["execution"])
+    if owner or not execution.get("owner"):
+        execution["owner"] = str(owner or execution.get("owner") or "")
+    kwargs.update({
+        "default_host": metadata["default_host"],
+        "repos": [dict(r) for r in metadata["repos"]],
+        "execution": execution,
+        "isolation": metadata["isolation"],
+    })
+    host.update_workspace(ws_id, **kwargs)
+    return _write_default_persona(host, ws_id, metadata["default_persona"])
+
+
+def _create_workspace(host, ws_id: str, label: str, origin: str,
+                      *, persona: str = "", isolation: str = ""):
+    try:
+        kwargs = {"label": label}
         if origin:
-            return host.create(ws_id, label=label, origin_host_id=origin)
-        return host.create(ws_id, label=label)
+            kwargs["origin_host_id"] = origin
+        if persona:
+            kwargs["persona"] = persona
+        if isolation:
+            kwargs["isolation"] = isolation
+        return host.create(ws_id, **kwargs)
     except TypeError:
         return host.create(ws_id, label=label)
 
@@ -1226,7 +1494,8 @@ class SyncRuntime:
                 self._announce_sent[(dev, ws)] = (
                     frozenset(row.get("hosts") or ()),
                     str(row.get("label") or ""),
-                    str(row.get("policy") or ""))
+                    str(row.get("policy") or ""),
+                    str(row.get("meta") or ""))
             except (KeyError, TypeError):
                 continue
         for row in data.get("share_state") or []:
@@ -1235,7 +1504,8 @@ class SyncRuntime:
                 self._share_state[key] = (
                     frozenset(row.get("hosts") or ()),
                     str(row.get("label") or ""),
-                    str(row.get("policy") or ""))
+                    str(row.get("policy") or ""),
+                    str(row.get("meta") or ""))
             except (KeyError, TypeError):
                 continue
         for row in data.get("pending_revokes") or []:
@@ -1286,11 +1556,13 @@ class SyncRuntime:
             data = {
                 "announce_sent": [
                     {"key": list(k), "hosts": sorted(_fp_parts(v)[0]),
-                     "label": _fp_parts(v)[1], "policy": _fp_parts(v)[2]}
+                     "label": _fp_parts(v)[1], "policy": _fp_parts(v)[2],
+                     "meta": _fp_parts(v)[3]}
                     for k, v in self._announce_sent.items()],
                 "share_state": [
                     {"key": list(k), "hosts": sorted(_fp_parts(v)[0]),
-                     "label": _fp_parts(v)[1], "policy": _fp_parts(v)[2]}
+                     "label": _fp_parts(v)[1], "policy": _fp_parts(v)[2],
+                     "meta": _fp_parts(v)[3]}
                     for k, v in self._share_state.items()],
                 "pending_revokes": sorted(
                     list(k) for k in self._pending_revokes),
@@ -1375,7 +1647,7 @@ class SyncRuntime:
             seq = int((payload or {}).get("seq") or 0)
         except (TypeError, ValueError):
             seq = 0
-        return {
+        frame = {
             "ws": str((payload or {}).get("ws") or ""),
             "label": str((payload or {}).get("label") or ""),
             "owner": str((payload or {}).get("owner") or ""),
@@ -1383,6 +1655,15 @@ class SyncRuntime:
             "sync_policy": str((payload or {}).get("sync_policy") or ""),
             "seq": seq,
         }
+        try:
+            metadata = _payload_metadata(payload or {})
+        except ValueError:
+            metadata = None
+        if metadata is not None:
+            for key in WS_METADATA_FIELDS:
+                value = metadata[key]
+                frame[key] = json.loads(json.dumps(value))  # detach mutable rows
+        return frame
 
     def _remember_collision(self, hub_id: str, ws_id: str,
                             payload: dict) -> None:
@@ -1691,12 +1972,20 @@ class SyncRuntime:
             return False
         from agents_workspace import Host
 
+        try:
+            wire_meta = _payload_metadata(payload)
+        except ValueError as exc:
+            log.warning("ws %s: announce metadata rejected on spoke: %s",
+                        ws_id, exc)
+            return False
         sender = str(getattr(client, "hub_id", "") or "hub")
         host = Host.from_env()
         origin = str(payload.get("origin_host_id") or "").strip()
         if not host.workspace_exists(ws_id):
             ws = _create_workspace(
-                host, ws_id, str(payload.get("label") or ws_id), origin)
+                host, ws_id, str(payload.get("label") or ws_id), origin,
+                persona=(wire_meta or {}).get("default_persona") or "default",
+                isolation=(wire_meta or {}).get("isolation") or "")
             log.info("ws %s: provisioned from share announce", ws_id)
         else:
             ws = host.workspace(ws_id)
@@ -1724,22 +2013,39 @@ class SyncRuntime:
         ws = _stamp_origin(host, ws_id, ws, origin)
         members = list(payload.get("sync_hosts") or [])
         policy = _payload_policy(payload, current=_effective_policy(ws))
+        owner_claim = str(payload.get("owner") or "")
+        if wire_meta is not None and not owner_claim:
+            owner_claim = str(
+                (wire_meta.get("execution") or {}).get("owner") or "")
+        base_kwargs = {
+            "label": str(payload.get("label") or "") or None,
+            "sync_hosts": members,
+            "sync_policy": policy,
+        }
         try:
-            ws = host.update_workspace(
-                ws_id,
-                label=str(payload.get("label") or "") or None,
-                sync_hosts=members,
-                sync_policy=policy,
-                execution={
-                    **(getattr(ws, "execution", None) or {}),
-                    "owner": str(payload.get("owner") or "")})
+            if wire_meta is not None:
+                # execution.owner is a CLAIM carried by desired-state sync;
+                # leases and 409 dispatch conflict resolution remain the
+                # authority that decides whether that host may execute.
+                ws = _update_wire_metadata(
+                    host, ws_id, wire_meta,
+                    owner=owner_claim, base_kwargs=base_kwargs)
+            else:
+                ws = host.update_workspace(
+                    ws_id,
+                    **base_kwargs,
+                    execution={
+                        **(getattr(ws, "execution", None) or {}),
+                        "owner": owner_claim})
         except TypeError:
             pass  # older agents-workspace: ws exists, policy fields absent
         self._policy_mark_seen(sender, ws_id, payload)
+        meta_fp = _metadata_fp(_workspace_metadata(ws))
         key = (sender, ws_id)
         with self._lock:
             self._share_state[("spoke", client.hub_id, ws_id)] = (
-                frozenset(members), str(payload.get("label") or ""), policy)
+                frozenset(members), str(payload.get("label") or ""),
+                policy, meta_fp)
             self._pending_adopts.pop(key, None)
             self._revoked_shares.pop(key, None)
             self._collisions.pop(key, None)
@@ -1771,10 +2077,14 @@ class SyncRuntime:
             if self.workspace_sync_excluded(str(ws_id)):
                 continue
             row = dict(entry or {})
-            if not row.get("policy"):
+            live = None
+            if not row.get("policy") or not row.get("meta"):
                 live = self._ws_live(str(ws_id))
+            if not row.get("policy"):
                 row["policy"] = (_effective_policy(live)
                                  if live is not None else "synced")
+            if not row.get("meta"):
+                row["meta"] = _metadata_fp(_workspace_metadata(live))
             normalized[str(ws_id)] = row
         with self._lock:
             self._ws_lookup = normalized
@@ -1916,12 +2226,19 @@ class SyncRuntime:
 
     def _hub_announce_to(self, hub, device_id: str, ws_id: str,
                          entry: dict) -> bool:
-        """Fire-once-per-(member-set, label, policy) announce + backfill."""
+        """Fire-once-per-desired-state announce + backfill.
+
+        The fingerprint covers the full ownership tuple — member set, label,
+        sync policy AND one digest of the portable metadata blob — so a PATCH
+        that only edits repos/default_host/execution/persona/isolation still
+        wakes reconcile and re-announces (klanker#276).
+        """
         hosts = frozenset(entry.get("hosts") or ())
         if device_id not in hosts:
             return False
         key = (device_id, ws_id)
         label, owner, origin = "", "", ""
+        metadata = _workspace_metadata(None)
         policy = str(entry.get("policy") or "")
         try:
             ws = self._ws_live(ws_id)
@@ -1931,16 +2248,18 @@ class SyncRuntime:
                             .get("owner") or "")
                 origin = _origin_host_id(ws)
                 policy = _effective_policy(ws)
+                metadata = _workspace_metadata(ws)
         except Exception:  # noqa: BLE001
             pass
         if policy not in ("synced", "shared"):
             policy = "synced"
-        fp = (hosts, label, policy)
+        fp = (hosts, label, policy, _metadata_fp(metadata))
         if _fp_parts(self._announce_sent.get(key)) == fp:
             return False
         payload = {
             "ws": ws_id, "label": label, "owner": owner,
             "sync_hosts": sorted(hosts), "sync_policy": policy,
+            **_metadata_payload_fields(metadata),
             "seq": self._next_policy_seq(ws_id)}
         if origin:
             payload["origin_host_id"] = origin
@@ -1982,6 +2301,12 @@ class SyncRuntime:
                 "ws %s: announce from ws_member %s dropped — guests "
                 "never mint or mutate hub workspaces", ws_id, device_id)
             return
+        try:
+            wire_meta = _payload_metadata(payload)
+        except ValueError as exc:
+            log.warning("ws %s: announce metadata rejected on hub: %s",
+                        ws_id, exc)
+            return
         origin = str(payload.get("origin_host_id") or "").strip()
         exists = host.workspace_exists(ws_id)
         if exists:
@@ -2012,14 +2337,20 @@ class SyncRuntime:
                 return
         else:
             ws = _create_workspace(
-                host, ws_id, str(payload.get("label") or ws_id), origin)
+                host, ws_id, str(payload.get("label") or ws_id), origin,
+                persona=(wire_meta or {}).get("default_persona") or "default",
+                isolation=(wire_meta or {}).get("isolation") or "")
             provision_policy = _payload_policy(payload)
-            try:
-                host.update_workspace(
-                    ws_id, sync_policy=provision_policy,
-                    execution={"owner": device_id, "failover": "none"})
-            except (TypeError, ValueError):
-                pass  # older agents-workspace: owner unenforceable
+            if wire_meta is None:
+                try:
+                    host.update_workspace(
+                        ws_id, sync_policy=provision_policy,
+                        execution={"owner": device_id, "failover": "none"})
+                except (TypeError, ValueError):
+                    pass  # older agents-workspace: owner unenforceable
+            # Metadata-bearing frames defer the owner write to the single
+            # desired-state update below: no transient failover=none write
+            # precedes the owner's real failover/lease claim.
             ws = host.workspace(ws_id)
             owner = device_id
         ws = _stamp_origin(host, ws_id, ws, origin)
@@ -2038,19 +2369,32 @@ class SyncRuntime:
             # owner re-announces through the hub instead of freezing the
             # old label on every peer (klanker#186). Empty/missing labels
             # never wipe — update_workspace only applies a non-empty one.
-            ws = host.update_workspace(
-                ws_id, label=str(payload.get("label") or "") or None,
-                sync_hosts=sorted(members), sync_policy=policy)
+            base_kwargs = {
+                "label": str(payload.get("label") or "") or None,
+                "sync_hosts": sorted(members),
+                "sync_policy": policy,
+            }
+            if wire_meta is not None:
+                # execution.owner is never displaced by the wire triple:
+                # owner stays the already-authorized hub owner (or the
+                # first-contact provisioner) and sync carries only the
+                # claim.  Leases/409 dispatch remain authoritative.
+                ws = _update_wire_metadata(
+                    host, ws_id, wire_meta,
+                    owner=owner, base_kwargs=base_kwargs)
+            else:
+                ws = host.update_workspace(ws_id, **base_kwargs)
         except (TypeError, ValueError) as exc:
             log.warning("ws %s: announce member write failed: %s",
                         ws_id, exc)
             return
         new_hosts = frozenset(members)
         new_label = str(getattr(ws, "label", "") or "")
+        meta_fp = _metadata_fp(_workspace_metadata(ws))
         with self._lock:
             self._ws_lookup[ws_id] = {
                 "dir": ws.dir, "hosts": new_hosts,
-                "label": new_label, "policy": policy}
+                "label": new_label, "policy": policy, "meta": meta_fp}
         self._policy_mark_seen(device_id, ws_id, payload)
         # The hub's own browser tabs are local consumers too: a spoke-owned
         # rename/provisioning update must invalidate them immediately.
@@ -2069,7 +2413,8 @@ class SyncRuntime:
         for dev in sorted(members):
             entry = {"hosts": new_hosts, "policy": policy}
             if dev == device_id and sender_exact:
-                self._announce_sent[(dev, ws_id)] = (new_hosts, new_label, policy)
+                self._announce_sent[(dev, ws_id)] = (
+                    new_hosts, new_label, policy, meta_fp)
                 w = self._hub_worker(dev, ws_id)
                 if w is not None:
                     _try_drain(w)
@@ -2393,13 +2738,17 @@ class SyncRuntime:
                 hosts = frozenset(entry.get("hosts") or ())
                 label = str(entry.get("label") or "")
                 policy = str(entry.get("policy") or "synced")
+                metadata = entry.get("metadata")
+                if not isinstance(metadata, Mapping):
+                    metadata = _workspace_metadata(None)
+                meta_fp = _metadata_fp(metadata)
                 key = ("spoke", hub_id, ws_id)
                 prev = self._share_state.get(key)
-                # fingerprint = (member-set, label, policy): a local rename
-                # or privacy reclass must upstream a fresh announce or the
-                # hub/peers never see the new desired state (klanker#186).
+                # fingerprint = (member-set, label, policy, metadata-blob):
+                # a metadata-only PATCH must upstream a fresh announce or the
+                # hub/peers never see the new desired state (klanker#276).
                 changed = key not in self._share_state or \
-                    _fp_parts(prev) != (hosts, label, policy)
+                    _fp_parts(prev) != (hosts, label, policy, meta_fp)
                 if changed:
                     state_changed = True
                     try:
@@ -2413,6 +2762,7 @@ class SyncRuntime:
                                          or ""),
                             "sync_hosts": sorted(hosts),
                             "sync_policy": policy,
+                            **_metadata_payload_fields(metadata),
                             "seq": self._next_policy_seq(ws_id)}
                         origin = str(entry.get("origin_host_id") or "")
                         if origin:
@@ -2422,7 +2772,7 @@ class SyncRuntime:
                         log.warning(
                             "ws %s: announce send failed: %s", ws_id, exc)
                         continue
-                    self._share_state[key] = (hosts, label, policy)
+                    self._share_state[key] = (hosts, label, policy, meta_fp)
                 if ws_id not in known:
                     peer = str(getattr(client, "hub_id", "") or "hub")
                     w = WsSync(
@@ -2478,22 +2828,29 @@ class SyncRuntime:
             new = set(f.get("hosts") or ())
             new_label = str(f.get("label") or "")
             new_policy = str(f.get("policy") or "synced")
-            # member-set, label AND policy are desired state — a rename or
-            # privacy reclass alone must re-publish the announce or spokes
-            # keep the frozen old state (klanker#186).
+            new_metadata = f.get("metadata")
+            if not isinstance(new_metadata, Mapping):
+                new_metadata = _workspace_metadata(None)
+            new_meta_fp = _metadata_fp(new_metadata)
+            # member-set, label, policy AND the metadata blob are desired
+            # state — a metadata-only PATCH must re-publish the announce or
+            # spokes keep the frozen old state (klanker#186/#276).
             if (old == new and str(entry.get("label") or "") == new_label
-                    and str(entry.get("policy") or "") == new_policy):
+                    and str(entry.get("policy") or "") == new_policy
+                    and str(entry.get("meta") or "") == new_meta_fp):
                 continue
             state_changed = True
             with self._lock:
                 self._ws_lookup[ws_id] = {
                     "dir": f["dir"], "hosts": frozenset(new),
-                    "label": new_label, "policy": new_policy}
+                    "label": new_label, "policy": new_policy,
+                    "meta": new_meta_fp}
             payload = {"ws": ws_id,
                        "label": new_label,
                        "owner": str(self._ws_owner(ws_id) or ""),
                        "sync_hosts": sorted(new),
                        "sync_policy": new_policy,
+                       **_metadata_payload_fields(new_metadata),
                        "seq": self._next_policy_seq(ws_id)}
             live = self._ws_live(ws_id)
             if live is not None:
@@ -2506,7 +2863,7 @@ class SyncRuntime:
                     # the announce via _ensure_announced (klanker#155)
                     continue
                 self._announce_sent[(dev, ws_id)] = (
-                    frozenset(new), new_label, new_policy)
+                    frozenset(new), new_label, new_policy, new_meta_fp)
                 if dev not in old:
                     w = self._hub_worker(dev, ws_id)
                     if w is not None:
@@ -2517,10 +2874,14 @@ class SyncRuntime:
                 self._evict_hub_worker(ws_id, dev)
         for ws_id, f in fresh.items():
             if ws_id not in lookup:
+                metadata = f.get("metadata")
+                if not isinstance(metadata, Mapping):
+                    metadata = _workspace_metadata(None)
                 entry = {"dir": f["dir"],
                          "hosts": frozenset(f.get("hosts") or ()),
                          "label": str(f.get("label") or ""),
-                         "policy": str(f.get("policy") or "synced")}
+                         "policy": str(f.get("policy") or "synced"),
+                         "meta": _metadata_fp(metadata)}
                 with self._lock:
                     self._ws_lookup[ws_id] = entry
                 # newly discovered ws: announce to every member —
@@ -2650,7 +3011,7 @@ def record_pending_adopt(hub_id: str, ws_id: str,
 
 
 def sync_workspaces() -> dict:
-    """ws_id -> {"dir": path, "hosts": frozenset} for emittable ws.
+    """ws_id -> desired sync state for emittable ws.
 
     `is_syncable()` (sync_policy synced/shared) gates the wire entirely:
     local workspaces get no workers, no ingest, no fan-out (ws#43/#44).
@@ -2660,6 +3021,11 @@ def sync_workspaces() -> dict:
     explicitly (klanker#146). Entries are hub channel device ids (the
     id this hub minted at pairing, `/v1/hub/devices`), compared against
     `hub.connected_devices()` -- not Host.host_id() values.
+
+    Each row also carries the canonical portable metadata blob used by
+    ws:announce fingerprints (klanker#276). It is deliberately a blob —
+    never per-field reconcile state — because the metadata is small and
+    mutable together.
     """
     from agents_workspace import Workspace
 
@@ -2681,6 +3047,7 @@ def sync_workspaces() -> dict:
             "label": str(getattr(ws, "label", "") or ""),
             "origin_host_id": _origin_host_id(ws),
             "policy": _effective_policy(ws),
+            "metadata": _workspace_metadata(ws),
         }
     return out
 
