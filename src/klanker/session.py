@@ -20,6 +20,7 @@ worktree paths are confined to the root (no traversal, no symlinks).
 from __future__ import annotations
 
 import hashlib
+from .linkguard import is_link_or_reparse
 import json
 import logging
 import os
@@ -201,8 +202,10 @@ def _check_contained(path: Path, root: Path) -> None:
         if part in ("", ".", ".."):
             raise InvalidSessionId(f"unsafe worktree path: {path}")
         cur = cur / part
-        if cur.is_symlink():
-            raise InvalidSessionId(f"symlink in worktree path: {cur}")
+        if is_link_or_reparse(cur):
+            # junctions are reparse points, not symlinks — a bare
+            # is_symlink() check is blind to the escape they create.
+            raise InvalidSessionId(f"link/reparse in worktree path: {cur}")
 
 
 def _resolved_root(root: str | Path | None = None) -> Path:

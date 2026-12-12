@@ -2061,12 +2061,19 @@ class SyncRuntime:
                     host, ws_id, wire_meta,
                     owner=owner_claim, base_kwargs=base_kwargs)
             else:
+                # Legacy frames (pre-#276 peers) carry no execution metadata.
+                # An empty/absent owner field is the ABSENCE of a claim, not
+                # a claim of emptiness: merging it blindly wiped a locally
+                # configured execution owner every time an old peer
+                # re-announced (QA wave F2 — pre-wave semantics were
+                # ``prior_owner or claim``). Only a non-empty claim writes.
+                execution = dict(getattr(ws, "execution", None) or {})
+                if owner_claim:
+                    execution["owner"] = owner_claim
                 ws = host.update_workspace(
                     ws_id,
                     **base_kwargs,
-                    execution={
-                        **(getattr(ws, "execution", None) or {}),
-                        "owner": owner_claim})
+                    execution=execution)
         except TypeError:
             pass  # older agents-workspace: ws exists, policy fields absent
         self._policy_mark_seen(sender, ws_id, payload)

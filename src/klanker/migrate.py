@@ -49,6 +49,11 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .linkguard import (
+    is_link_or_reparse,
+    scan_blocked,
+    unlink_link_or_reparse,
+)
 from agents_store.db import connect
 from agents_store.hlc import MAX_DRIFT_MS
 from agents_store.ingest import ingest
@@ -530,6 +535,8 @@ def _migrate_personas(conn, ws_dir: Path, imp: _Importer):
     if not root.is_dir():
         return stats, pending
     for manifest in sorted(root.glob("*/persona.json")):
+        if scan_blocked(manifest, root):
+            continue
         pid = manifest.parent.name
         try:
             doc = json.loads(manifest.read_text(encoding="utf-8"))
@@ -741,6 +748,8 @@ def project_personas(conn, ws_dir: Path, node: str = "") -> dict:
 
     if root.is_dir():
         for manifest in sorted(root.glob("*/persona.json")):
+            if scan_blocked(manifest, root):
+                continue
             pid = manifest.parent.name
             try:
                 ms = int(manifest.stat().st_mtime * 1000)
@@ -870,7 +879,7 @@ def _memory_files(root: Path):
             continue
         if any(part.startswith(".") for part in rel.parts):
             continue
-        if p.is_symlink() or not p.is_file():
+        if scan_blocked(p, root) or not p.is_file():
             continue
         if p.suffix.lower() in MEMORY_SUFFIXES:
             yield p, rel
@@ -1028,6 +1037,13 @@ def render_memory_projection(conn, ws_dir: Path) -> dict:
     """
     ws_dir = Path(ws_dir)
     out_dir = ws_dir / "memory" / PROJECTION_DIR
+    if is_link_or_reparse(out_dir):
+        # A junctioned projection root makes resolve()-containment agree on
+        # both sides — memory bodies would land in arbitrary host dirs.
+        # Generated state may never be a link: remove the object itself.
+        log.warning("replacing linked generated memory projection root: %s",
+                    out_dir)
+        unlink_link_or_reparse(out_dir)
     rows: dict[str, dict] = {}
     for e, a, v in conn.execute(
             "SELECT e, a, v FROM v_current WHERE e LIKE 'mem:%'"):
@@ -1054,10 +1070,37 @@ def render_memory_projection(conn, ws_dir: Path) -> dict:
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text(body, encoding="utf-8")
         stats["written"] += 1
-    if out_dir.is_dir():
-        for p in sorted(out_dir.rglob("*")):
-            if p.is_file() and p.resolve() not in keep:
-                p.unlink()
+    if out_dir.is_dir() and not is_link_or_reparse(out_dir):
+        # os.walk with dir pruning: rglob would descend into directory
+        # junctions and p.unlink() would then delete files in the junction
+        # TARGET — an arbitrary host file deletion primitive (QA wave F1
+        # class). Link objects inside generated state are removed as
+        # objects, never followed.
+        for dirpath, dirnames, filenames in os.walk(out_dir):
+            base = Path(dirpath)
+            kept_dirs = []
+            for d in dirnames:
+                linked = base / d
+                if is_link_or_reparse(linked):
+                    log.warning("removing linked dir in memory projection: %s",
+                                linked)
+                    try:
+                        unlink_link_or_reparse(linked)
+                    except OSError:
+                        pass
+                    continue
+                kept_dirs.append(d)
+            dirnames[:] = kept_dirs
+            for fname in filenames:
+                p = base / fname
+                if is_link_or_reparse(p):
+                    try:
+                        unlink_link_or_reparse(p)
+                    except OSError:
+                        pass
+                    continue
+                if p.is_file() and p.resolve() not in keep:
+                    p.unlink()
                 stats["removed"] += 1
     return stats
 

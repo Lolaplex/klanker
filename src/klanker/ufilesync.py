@@ -52,6 +52,10 @@ import time
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, NamedTuple
 
+from .linkguard import (
+    is_link_or_reparse as _is_link_or_reparse,
+    unlink_link_or_reparse as _unlink_link_or_reparse,
+)
 from agents_store.hlc import MAX_DRIFT_MS
 from agents_store.ingest import ingest
 from agents_sync.domains import (
@@ -183,13 +187,19 @@ def _scan_domain_files(root: Path, spec: UfileDomain) -> Iterable[Path]:
     root = Path(root)
     if not root.is_dir():
         return
+    if _is_link_or_reparse(root):
+        # A junctioned/reparse scan root means the content does not live in
+        # the workspace tree at all — scanning it would project arbitrary
+        # host files into replicated datoms (QA wave F1). Skip loudly.
+        log.warning("skipping ufile scan of linked root: %s", root)
+        return
     if spec.direct_only:
         try:
             children = sorted(root.iterdir())
         except OSError:
             return
         for path in children:
-            if path.is_symlink() or not path.is_file():
+            if _is_link_or_reparse(path) or not path.is_file():
                 continue
             rel = path.name
             if _spec_accepts(spec, rel):
@@ -208,7 +218,7 @@ def _scan_domain_files(root: Path, spec: UfileDomain) -> Iterable[Path]:
         for name in dirnames:
             child = base / name
             lowered = name.lower()
-            if child.is_symlink():
+            if _is_link_or_reparse(child):
                 continue
             if not rel_dir and is_projection_part(name):
                 continue
@@ -218,7 +228,7 @@ def _scan_domain_files(root: Path, spec: UfileDomain) -> Iterable[Path]:
         dirnames[:] = kept
         for filename in sorted(filenames):
             path = base / filename
-            if path.is_symlink() or not path.is_file():
+            if _is_link_or_reparse(path) or not path.is_file():
                 continue
             try:
                 rel = path.relative_to(root).as_posix()
@@ -749,30 +759,6 @@ def _render_states(conn, domains: Iterable[UfileDomain]) -> dict[str, dict[str, 
     return out
 
 
-def _is_link_or_reparse(path: Path) -> bool:
-    """True for symlink/junction/reparse points without following them."""
-    import stat
-
-    try:
-        st = os.lstat(path)
-    except OSError:
-        return False
-    if stat.S_ISLNK(st.st_mode):
-        return True
-    attrs = getattr(st, "st_file_attributes", 0)
-    return bool(attrs & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT on Windows
-
-
-def _unlink_link_or_reparse(path: Path) -> None:
-    """Remove a link/reparse object itself, never its target."""
-    try:
-        os.unlink(path)
-        return
-    except (IsADirectoryError, PermissionError):
-        pass
-    os.rmdir(path)
-
-
 def _chmod_writable(path: Path) -> None:
     try:
         if path.exists() or path.is_symlink():
@@ -880,6 +866,27 @@ def _render_domain(root: Path, rows: dict[str, dict[str, Any]], stats: dict,
     generated.mkdir(parents=True, exist_ok=True)
     prior = read_projection_manifest(root)
     live = {rel: row for rel, row in rows.items() if not row["deleted"]}
+
+    # Case-collision defense (QA wave F3): two wire-distinct rels differing
+    # only by letter case are the SAME file on case-insensitive filesystems.
+    # The datom truth is cross-platform, so the collision is a defect no
+    # matter which host renders it — resolve it identically everywhere:
+    # the lexicographically-first rel wins, losers are never written, and
+    # the rejection is loud. Silent last-write-wins would let a hostile or
+    # careless peer shadow another peer's rules/skills file fleet-wide.
+    case_seen: dict[str, str] = {}
+    for rel in sorted(live):
+        folded = rel.lower()
+        winner = case_seen.get(folded)
+        if winner is not None and winner != rel:
+            stats["rejected_edits"] += 1
+            log.error(
+                "ufile case collision in generated overlay: %r loses to %r "
+                "(same file on case-insensitive filesystems) — not rendered",
+                rel, winner)
+            del live[rel]
+        else:
+            case_seen[folded] = rel
 
     # Remove stale/unexpected generated files before writing current winners.
     for dirpath, dirnames, filenames in os.walk(generated):
