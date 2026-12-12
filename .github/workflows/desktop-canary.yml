@@ -59,10 +59,12 @@ jobs:
             if [ -n "${READ_REPO_TOKEN:-}" ]; then
               url="https://x-access-token:${READ_REPO_TOKEN}@github.com/Lolaplex/${repo}.git"
             fi
-            git clone --depth 1 --branch main "$url" "suite/${repo}" \
+            git clone --depth 1 --branch dev "$url" "suite/${repo}" \
               || git clone --depth 1 "$url" "suite/${repo}"
           done
-          # Canary builds the dev checkout; suite repos stay on main.
+          # Canary builds the dev checkout; the suite follows the same
+          # lockstep ref — main carried agents-relay 0.1.0 while dev klanker
+          # needs 0.2's /v1 routes (bundled serve reported "incompatible").
           ln -s "$GITHUB_WORKSPACE/klanker" suite/klanker 2>/dev/null \
             || cp -r "$GITHUB_WORKSPACE/klanker" suite/klanker
           # The copied tree must read clean — klanker's build backend appends

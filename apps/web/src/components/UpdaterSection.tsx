@@ -10,6 +10,7 @@ export const UpdaterSection: React.FC = () => {
   if (!isDesktopRuntime()) return null;
 
   const availableVersion = info?.available ? info.version ?? "" : "";
+  const isDevBuild = currentVersion === "0.0.1";
   const status =
     phase === "checking"
       ? "Checking…"
@@ -18,10 +19,12 @@ export const UpdaterSection: React.FC = () => {
         : phase === "error"
           ? error || "Update failed"
           : availableVersion
-            ? `Version v${availableVersion} available${availableVersion === "0.0.1" ? " (dev)" : availableVersion.includes("-") ? " (canary)" : ""}`
-            : info
-              ? "Up to date"
-              : "Not checked yet";
+            ? `Version v${availableVersion} available${availableVersion.includes("-") ? " (canary)" : ""}`
+            : isDevBuild
+              ? "dev build — updates come from local rebuilds, not a channel"
+              : info
+                ? "Up to date"
+                : "Not checked yet";
 
   return (
     <div className="border border-subtle rounded-md p-3" data-testid="updates-card">

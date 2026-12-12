@@ -32,6 +32,11 @@
     ; system python never matches that suffix.
     nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -EncodedCommand RwBlAHQALQBDAGkAbQBJAG4AcwB0AGEAbgBjAGUAIABXAGkAbgAzADIAXwBQAHIAbwBjAGUAcwBzACAALQBGAGkAbAB0AGUAcgAgACIATgBhAG0AZQA9ACcAcAB5AHQAaABvAG4ALgBlAHgAZQAnACIAIAB8ACAAVwBoAGUAcgBlAC0ATwBiAGoAZQBjAHQAIAB7ACAAJABfAC4ARQB4AGUAYwB1AHQAYQBiAGwAZQBQAGEAdABoACAALQBsAGkAawBlACAAIgAqAFwAcgBlAHMAbwB1AHIAYwBlAHMAXAByAHUAbgB0AGkAbQBlAFwAcAB5AHQAaABvAG4AXABwAHkAdABoAG8AbgAuAGUAeABlACIAIAB9ACAAfAAgAEYAbwByAEUAYQBjAGgALQBPAGIAagBlAGMAdAAgAHsAIABTAHQAbwBwAC0AUAByAG8AYwBlAHMAcwAgAC0ASQBkACAAJABfAC4AUAByAG8AYwBlAHMAcwBJAGQAIAAtAEYAbwByAGMAZQAgAC0ARQByAHIAbwByAEEAYwB0AGkAbwBuACAAUwBpAGwAZQBuAHQAbAB5AEMAbwBuAHQAaQBuAHUAZQAgAH0A'
     Pop $R0
+    ; File /r never deletes: a stale site-packages layer (older wheels,
+    ; user pip installs) survives under the new payload and wins imports.
+    ; The bundled runtime is owned by the app — wipe it so the payload's
+    ; site-packages is exactly what runs. Files are unlocked by now.
+    RMDir /r "$INSTDIR\resources\runtime\python\Lib\site-packages"
   ${EndIf}
 !macroend
 

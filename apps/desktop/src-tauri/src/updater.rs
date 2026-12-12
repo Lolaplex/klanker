@@ -21,6 +21,18 @@ pub fn app_version(app: AppHandle) -> String {
 #[tauri::command]
 pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
     let current_version = app.package_info().version.to_string();
+    // 0.0.1 is the unstamped local-build version (canary/release builds
+    // carry 0.3.0-N / semver stamps) — dev builds are not on an update
+    // channel, they rebuild locally. Never offer them a channel artifact.
+    if current_version == "0.0.1" {
+        return Ok(UpdateInfo {
+            available: false,
+            current_version,
+            version: None,
+            date: None,
+            body: None,
+        });
+    }
     let updater = app
         .updater()
         .map_err(|e| format!("Updater not available: {e}"))?;
