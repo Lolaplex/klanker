@@ -112,6 +112,16 @@ BOARD_ATTRS = {
     "board:project": ("text", "one"),
 }
 
+# Inbox/handoff projection (board #275). A task is mutable and multi-field,
+# so the whole task travels as ONE JSON blob per transaction — never as
+# per-field inbox:status/inbox:owner/... attrs, which v_current would
+# interleave across concurrent writes. Writer provenance stays in the op's
+# origin actor; the only other attr is the lifecycle tombstone.
+INBOX_ATTRS = {
+    "inbox:task": ("json", "one"),
+    "inbox:deleted": ("bool", "one"),
+}
+
 # abi/v1 ``state.*`` synced-store projection (maintainer chrome-state
 # ruling): one ``state:<scope>/<key>`` entity per (scope, key) where the
 # scope is ``"workspace"`` or a plugin id. ``state:value``/``state:rev``
@@ -128,7 +138,7 @@ STATE_ATTRS = {
     "state:deleted": ("bool", "one"),
 }
 
-ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS}
+ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS}
 
 
 def ensure_domains(conn) -> None:

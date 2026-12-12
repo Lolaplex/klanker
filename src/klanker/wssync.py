@@ -1059,6 +1059,10 @@ class WsSync:
                               ("persona:",)):
                 _emit_local_event("persona.changed", {"source": "sync"},
                                   workspace=self.ws_id)
+            if _batch_touches(payload.get("envelopes") or [],
+                              ("inbox:",)):
+                _emit_local_event("inbox.changed", {"source": "sync"},
+                                  workspace=self.ws_id)
             if _batch_touches(payload.get("envelopes") or [], ("notif:",)):
                 try:
                     from .notifsync import materialize_from_envelopes
@@ -2240,7 +2244,7 @@ class SyncRuntime:
                 return
             kind = str(item.get("kind") or "")
             if kind in ("store.changed", "persona.changed",
-                        "workspace.changed"):
+                        "inbox.changed", "workspace.changed"):
                 # Sync-originated echoes (on_op/ws-frame fan-out,
                 # klanker#184/#186) must NOT wake the tick — the ingest
                 # needs no re-drain, and waking on our own echo would
@@ -2587,9 +2591,10 @@ class SyncRuntime:
     def _project_msgs(self, w: WsSync) -> None:
         """Fold trace message lines appended since the last tick into
         msg:* datoms (incremental byte cursor, no full rescan), live memory
-        writes into mem:* datoms, and persona manifests into persona:*
-        datoms (files -> store legs; generated projections never feed
-        back)."""
+        writes into mem:* datoms, persona manifests into persona:* datoms,
+        and persona inbox tasks into inbox:* blob datoms (files -> store
+        legs; generated projections never feed back)."""
+        from .inboxsync import project_inbox
         from .migrate import (
             project_memory, project_personas, render_memory_projection,
         )
@@ -2599,9 +2604,12 @@ class SyncRuntime:
             project_traces(w.conn, w.ws_dir, node=w.local_node)
             project_memory(w.conn, w.ws_dir, node=w.local_node)
             project_personas(w.conn, w.ws_dir, node=w.local_node)
+            project_inbox(w.conn, w.ws_dir, node=w.local_node)
             # store -> files leg: materialize synced mem:* datoms (incl.
             # retractions from peers' deleted files) under
-            # memory/projection/ every tick (klanker#155)
+            # memory/projection/ every tick (klanker#155).  There is
+            # deliberately no analogous inbox render: persona inbox files
+            # are write sources, never generated overlays (board #275).
             render_memory_projection(w.conn, w.ws_dir)
 
 
