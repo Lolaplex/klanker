@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Bot, Brain, Check, ChevronDown, RefreshCw, Star, Zap } from "lucide-react";
 import type { ExecutionOptions, ModelPick, ProviderRow } from "../types/klanker";
 import { groupRows, isStarred, parseFreeId, pickerEligible, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
@@ -96,11 +97,16 @@ export function ProviderModelPicker({
   onRefreshRef.current = onRefresh;
   const inputRef = useRef<HTMLInputElement>(null);
   const { openMenu } = useContextMenu();
+  const hoverTimerRef = useRef<number>(0);
+  const pillLeaveRef = useRef<number>(0);
+  const [pillDrill, setPillDrill] = useState<EffortMenuTarget | null>(null);
+  const [pillCardPos, setPillCardPos] = useState<{ left: number; top: number; above: boolean } | null>(null);
 
   useEffect(() => {
     if (open) {
       setFilter("");
       setEffortDrill(null);
+      setPillDrill(null);
       setExpandedAgents({});
       window.setTimeout(() => {
         if (!sheetModeRef.current) inputRef.current?.focus();
@@ -179,13 +185,6 @@ export function ProviderModelPicker({
   const serverReasoning = asReasoningLevel(pick?.options?.reasoning);
   const reasoning: ReasoningLevel = serverReasoning || reasoningOverride ||
     (pick?.options !== undefined ? "auto" : legacyReasoningSeed);
-  const effortTag = pickEffort
-    ? pickExplicitName
-      ? ""
-      : effortLabel(pickEffort.effort)
-    : !isAcpPick && pick?.model && reasoning !== "auto"
-      ? effortLabel(reasoning)
-      : "";
   // klanker#257: a non-standard execution speed (ultrafast costs real money)
   // is a permanent compact badge on the pill — never hidden inside the drill.
   // The badge mirrors the exact wire fallback chain: explicit pick option,
@@ -292,6 +291,27 @@ export function ProviderModelPicker({
     const list = key === "speed" ? row?.speeds : row?.thought_levels;
     return probeDefault || list?.[0] || "";
   };
+
+  // Trigger effort tag: a suffixed wire id tags its own variant effort (a
+  // provider-supplied discovery name already carries the variant word, so the
+  // badge suppresses). A non-suffixed ACP pick tags the effective session
+  // thought level — the exact fallback chain the turn payload wires, so the
+  // pill never contradicts what the agent will run (dev-stream parity adapted
+  // onto the server-pick options chain). LLM picks tag non-auto reasoning.
+  const acpSessionThought = isAcpPick && pick?.provider && pick?.model && !pickEffort
+    ? effectiveCapValue(pick.provider, "thought_level")
+    : "";
+  const effortTag = pickEffort
+    ? pickExplicitName
+      ? ""
+      : effortLabel(pickEffort.effort)
+    : isAcpPick
+      ? pick?.model && acpSessionThought
+        ? effortLabel(acpSessionThought)
+        : ""
+      : pick?.model && reasoning !== "auto"
+        ? effortLabel(reasoning)
+        : "";
 
   /** Is the drill target the currently active pick (for a family: any of its
    *  in-family variants)? Only then is a capability selection a pure option
@@ -445,6 +465,69 @@ export function ProviderModelPicker({
           ...bindLongPress(target),
         }
       : {};
+
+  // Hovering the composer pill surfaces the picked model's drill options as a
+  // viewport-fixed card without opening the list — the pill itself has no
+  // right-click gesture, so hover dwell is the only listless access to
+  // thinking/speed. Same drill sections, same actions (dev-stream pill-hover
+  // card, adapted onto the drill-in architecture; 350ms dwell, 220ms grace).
+  const pillRow: PickRow | null = pick?.provider
+    ? { provider: pick.provider, model: pick.model || "", label: pick.model || "", group: pick.provider }
+    : null;
+  const pillTarget: EffortMenuTarget | null = pillRow ? drillTargetFor(pillRow) : null;
+  const pillHoverProps = {
+    onMouseEnter: (e: React.MouseEvent) => {
+      if (disabled || open || !pillTarget || sheetModeRef.current) return;
+      try {
+        if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+      } catch {
+        return;
+      }
+      const el = e.currentTarget as HTMLElement;
+      window.clearTimeout(pillLeaveRef.current);
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = window.setTimeout(() => {
+        const r = el.getBoundingClientRect();
+        const above = r.top > 240;
+        setPillCardPos({
+          left: Math.max(8, Math.min(r.left, window.innerWidth - 308)),
+          top: above ? r.top - 8 : r.bottom + 8,
+          above,
+        });
+        setPillDrill(pillTarget);
+      }, 350);
+    },
+    onMouseLeave: () => {
+      window.clearTimeout(hoverTimerRef.current);
+      window.clearTimeout(pillLeaveRef.current);
+      pillLeaveRef.current = window.setTimeout(() => setPillDrill(null), 220);
+    },
+  };
+
+  /** Shared drill-section renderer: the touch sheet drills in place, the
+   *  pill-hover card renders the same item rows in a floating preview. */
+  const renderDrillSections = (target: EffortMenuTarget, dismiss: () => void) =>
+    drillSectionsFor(target).map((section) => (
+      <div key={section.id} data-testid={`drill-section-${section.id}`}>
+        <div className="px-4 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{section.title}</div>
+        {section.items.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            disabled={item.disabled}
+            data-menu-item={item.id}
+            onClick={() => {
+              dismiss();
+              item.onSelect?.();
+            }}
+            className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
+          >
+            {item.icon ? <span className="inline-flex h-3.5 w-3.5 items-center justify-center">{item.icon}</span> : <span className="h-3.5 w-3.5" />}
+            <span className="flex-1">{item.label}</span>
+          </button>
+        ))}
+      </div>
+    ));
 
   const renderRow = (row: PickRow, showProvider: boolean, trailingAction?: ReactNode) => {
     const selected = picksEqual(pick, row);
@@ -645,7 +728,12 @@ export function ProviderModelPicker({
     ? flatSearchRows.length === 0
     : browsingRows.length === 0 && favRows.length === 0 && agentEntries.length === 0;
 
+  // Composer-strip glyphs normalize to 14px on touch, 12px on desktop —
+  // the same sizing the uniform 40px strip uses for labeled pills.
+  const tIconCls = placement === "composer" ? "h-3.5 w-3.5 md:h-3 md:w-3" : "h-3 w-3";
+
   return (
+    <>
     <AdaptivePopover
       open={open}
       onOpenChange={setOpen}
@@ -662,9 +750,10 @@ export function ProviderModelPicker({
           aria-disabled={disabled || undefined}
           aria-label="Choose provider and model"
           title={disabled ? `Host offline — ${fullLabel} (read-only)` : fullLabel}
+          {...(placement === "composer" ? pillHoverProps : {})}
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
             placement === "composer"
-              ? "h-11 min-w-0 max-w-none flex-1 md:h-8 md:max-w-[220px] md:flex-none"
+              ? "h-10 min-w-0 max-w-[55vw] shrink md:h-8 md:max-w-[220px]"
               : "h-8 max-w-[220px]"
           } ${
             disabled
@@ -674,10 +763,21 @@ export function ProviderModelPicker({
                 : "border-subtle text-ink-secondary cursor-pointer hover:border-strong hover:bg-hover hover:text-ink-primary"
           }`}
         >
-          {stale ? <RefreshCw className="h-3 w-3 shrink-0 text-ink-dim" /> : null}
-          {isAcpPick ? <Bot className="h-3 w-3 shrink-0 text-ink-secondary" /> : null}
-          <span className="min-w-0 truncate font-mono">{shortLabel}</span>
-          {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">&nbsp;· {effortTag}</span> : null}
+          {stale ? <RefreshCw className={`${tIconCls} shrink-0 text-ink-dim`} /> : null}
+          {isAcpPick ? <Bot className={`${tIconCls} shrink-0 text-ink-secondary cq-hide`} /> : null}
+          {isAcpPick && pick?.model ? (
+            // The agent prefix and bot icon drop below ~480px of strip room
+            // (container query, not viewport); the model name ellipsizes and
+            // the effort tag stays pinned. Plain spaces keep the trigger's
+            // textContent literal ("Devin · Swe 2-1") for tests and copy.
+            <>
+              <span className="shrink-0 font-mono cq-hide">{acpAgentLabel}{" · "}</span>
+              <span className="min-w-0 truncate font-mono">{pickModelLabel}</span>
+            </>
+          ) : (
+            <span className="min-w-0 truncate font-mono">{shortLabel}</span>
+          )}
+          {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">{" "}{effortTag}</span> : null}
           {speedBadge ? (
             <span
               className="shrink-0 rounded border border-strong px-1 font-mono text-[9px] font-medium text-ink-primary"
@@ -687,7 +787,7 @@ export function ProviderModelPicker({
               {speedBadge}
             </span>
           ) : null}
-          <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" />
+          <ChevronDown className={`${tIconCls} shrink-0 text-ink-dim`} />
         </button>
       }
     >
@@ -829,27 +929,7 @@ export function ProviderModelPicker({
           >
             ← {effortDrill.kind === "family" ? prettifyModelId(effortDrill.family.base) : primaryFor(effortDrill.row)}
           </button>
-          {drillSectionsFor(effortDrill).map((section) => (
-            <div key={section.id} data-testid={`drill-section-${section.id}`}>
-              <div className="px-4 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{section.title}</div>
-              {section.items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  disabled={item.disabled}
-                  data-menu-item={item.id}
-                  onClick={() => {
-                    setEffortDrill(null);
-                    item.onSelect?.();
-                  }}
-                  className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
-                >
-                  {item.icon ? <span className="inline-flex h-3.5 w-3.5 items-center justify-center">{item.icon}</span> : <span className="h-3.5 w-3.5" />}
-                  <span className="flex-1">{item.label}</span>
-                </button>
-              ))}
-            </div>
-          ))}
+          {renderDrillSections(effortDrill, () => setEffortDrill(null))}
         </div>
       ) : null}
 
@@ -866,5 +946,23 @@ export function ProviderModelPicker({
         </button>
       </div>
     </AdaptivePopover>
+    {pillDrill && pillCardPos && !open
+      ? createPortal(
+          <div
+            className="fixed z-[95] w-[300px] rounded-md border border-strong bg-surface py-1 shadow-lg"
+            style={{ left: pillCardPos.left, top: pillCardPos.top, transform: pillCardPos.above ? "translateY(-100%)" : undefined }}
+            data-testid="pill-hover-card"
+            onMouseEnter={() => window.clearTimeout(pillLeaveRef.current)}
+            onMouseLeave={() => {
+              window.clearTimeout(pillLeaveRef.current);
+              pillLeaveRef.current = window.setTimeout(() => setPillDrill(null), 220);
+            }}
+          >
+            {renderDrillSections(pillDrill, () => setPillDrill(null))}
+          </div>,
+          document.body,
+        )
+      : null}
+    </>
   );
 }

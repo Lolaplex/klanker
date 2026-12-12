@@ -35,6 +35,27 @@ export function acpModeIcon(mode: string): LucideIcon {
   return FALLBACK_MODE_ICON;
 }
 
+/** One-line mode descriptions by keyword, provider-agnostic (dev-stream mode
+ *  menu copy): dropdown rows pair the mode name with what it actually does.
+ *  Unknown modes fall back to the neutral hint — the copy never claims
+ *  behavior a custom mode may not have. */
+const MODE_HINT_RULES: [test: RegExp, hint: string][] = [
+  [/bypass|unchecked|yolo|permission|danger/, "auto-approve all tool calls"],
+  [/plan|architect|design/, "plan changes before implementing"],
+  [/ask|question|confirm|chat|answer/, "answer questions without code changes"],
+  [/code|build|develop/, "write and edit code"],
+  [/accept|edit|write/, "auto-accept file edits"],
+  [/smart|brain|think|auto/, "auto-approve actions the model judges safe"],
+];
+
+export function acpModeHint(mode: string): string {
+  const normalized = mode.toLowerCase().replace(/[^a-z]/g, "");
+  for (const [test, hint] of MODE_HINT_RULES) {
+    if (test.test(normalized)) return hint;
+  }
+  return "session mode";
+}
+
 /** Compact badge label for a non-standard execution speed on the model pill
  *  (klanker#257): ultrafast reads `UF`; other speed ids uppercase into a
  *  short alphanumeric tag. Cost-relevant state must never hide in a menu. */

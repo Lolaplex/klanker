@@ -61,7 +61,7 @@ describe("ui/Select wrapper", () => {
     assert.ok(html.includes("rounded-full"), "pill rounding missing");
     assert.ok(html.includes("bg-transparent"), "pill transparent surface missing");
     assert.ok(html.includes("font-mono"), "pill mono type missing");
-    assert.ok(html.includes("h-11") && html.includes("md:h-8"), "pill responsive height missing");
+    assert.ok(html.includes("h-10") && html.includes("md:h-8"), "pill responsive height missing");
     assert.ok(!html.includes("w-full"), "pill was incorrectly forced to form width");
   });
 });

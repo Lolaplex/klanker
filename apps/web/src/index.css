@@ -778,3 +778,30 @@ input[type="checkbox"]:disabled {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+
+/* Composer strip collapses by its own width, not the viewport: below
+   ~480px of strip room the mode pill becomes an icon circle and the
+   model pill drops its icon + provider prefix, keeping the model name
+   and effort tag — identical on phone and cramped desktop. */
+.composer-strip {
+  container-type: inline-size;
+}
+@container (max-width: 479px) {
+  .cq-hide {
+    display: none;
+  }
+  .cq-icon-circle {
+    width: 2.5rem;
+    flex: none;
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+}
+@media (min-width: 768px) {
+  @container (max-width: 479px) {
+    .cq-icon-circle {
+      width: 2rem;
+    }
+  }
+}

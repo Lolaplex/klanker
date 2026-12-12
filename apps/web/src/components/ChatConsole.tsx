@@ -739,7 +739,7 @@ const MessageBubble = React.memo(function MessageBubble({
                   text={message.content}
                   label="Copy message"
                   borderless
-                  className="!h-6 !w-6 text-ink-dim [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-11"
+                  className="!h-6 !w-6 text-ink-dim [@media(hover:none)]:!h-8 [@media(hover:none)]:!w-8"
                 />
               ) : null}
               {onRegenerate ? (
@@ -748,7 +748,7 @@ const MessageBubble = React.memo(function MessageBubble({
                   onClick={onRegenerate}
                   title="Regenerate — resend the previous user message"
                   aria-label="Regenerate response"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary [@media(hover:none)]:h-8 [@media(hover:none)]:w-8"
                 >
                   <RotateCcw className="w-3 h-3" />
                 </button>
@@ -759,7 +759,7 @@ const MessageBubble = React.memo(function MessageBubble({
                   onClick={onFork}
                   title="Fork from here"
                   aria-label="Fork from here"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary [@media(hover:none)]:h-8 [@media(hover:none)]:w-8"
                 >
                   <GitFork className="w-3 h-3" />
                 </button>
@@ -771,7 +771,7 @@ const MessageBubble = React.memo(function MessageBubble({
                   disabled={speaking}
                   title="Speak message"
                   aria-label="Speak message"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary disabled:opacity-40 [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary disabled:opacity-40 [@media(hover:none)]:h-8 [@media(hover:none)]:w-8"
                 >
                   <Volume2 className={`w-3 h-3 ${speaking ? "animate-pulse" : ""}`} />
                 </button>

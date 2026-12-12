@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
-import { acpModeIcon } from "../acpModes";
+import { acpModeHint, acpModeIcon } from "../acpModes";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 
 /** Icon-only agent-mode control (klanker#258, Devin-style): the trigger shows
@@ -42,11 +42,11 @@ export function AgentModePicker({
           aria-label={`Agent mode: ${active}`}
           title={disabled ? "Host offline — mode switching is read-only" : `Agent mode: ${active}`}
           data-testid="agent-mode-trigger"
-          className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors md:h-8 md:w-8 ${
+          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors md:h-8 md:w-8 ${
             disabled ? "cursor-not-allowed opacity-50" : "hover:bg-hover hover:text-ink-primary"
           }`}
         >
-          <ActiveIcon className="h-3.5 w-3.5" />
+          <ActiveIcon className="h-4 w-4 md:h-3.5 md:w-3.5" />
         </button>
       }
     >
@@ -69,7 +69,10 @@ export function AgentModePicker({
               <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-ink-muted">
                 <Icon className="h-3.5 w-3.5" />
               </span>
-              <span className="min-w-0 flex-1 truncate">{mode}</span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate">{mode}</span>
+                <span className="truncate font-sans text-[10px] text-ink-dim">{acpModeHint(mode)}</span>
+              </span>
               <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
                 {selected ? <Check className="h-3.5 w-3.5" /> : null}
               </span>

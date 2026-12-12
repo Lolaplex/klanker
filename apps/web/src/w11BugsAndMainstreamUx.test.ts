@@ -831,19 +831,20 @@ describe("W11 mainstream composer", () => {
   it("keeps one thumb-sized control row on mobile while keeping compact desktop density", () => {
     const src = (p: string) => readFileSync(p, "utf-8");
     const s = src("src/components/PowerComposer.tsx");
-    assert.match(s, /flex flex-wrap items-center gap-2 border-t border-subtle/, "composer control strip must wrap instead of overlapping on narrow viewports");
-    // klanker#257: the composer is back to ONE row (plus input) — the ACP
-    // pill row with its own full-width mobile line is gone entirely.
-    assert.ok(!s.includes("basis-full"), "no control may drop to a second full-width row on mobile");
-    assert.ok(!s.includes("acp-mode-controls"), "ACP pill row must be gone");
-    assert.match(s, /h-11 w-11 shrink-0 items-center justify-center rounded-md[^"]*md:h-7 md:w-7/, "attach must be 44px on mobile, 28px on desktop");
+    // klanker#257 + dev-stream strip polish: ONE row (plus input) at every
+    // width — the strip is a CSS size container, so collapse is driven by the
+    // strip's own width, identical on phone and cramped desktop.
+    assert.match(s, /composer-strip flex items-center gap-1\.5 border-t border-subtle/, "composer control strip stays a single size-container row at every width");
+    assert.ok(!/acp-mode-controls|order-3|basis-full/.test(s), "no control may drop to a second full-width row on mobile");
+    assert.match(s, /ml-auto flex items-center justify-end/, "send/mic cluster stays right-pinned; the picker trigger shrinks+truncates to yield width");
+    assert.match(s, /h-10 w-10 shrink-0 items-center justify-center rounded-full[^"]*md:h-7 md:w-7/, "attach must be a 40px circle on mobile, 28px on desktop");
     assert.match(s, /md:h-8 md:w-8/, "send/voice desktop compact sizing missing");
     assert.ok(!s.includes('data-testid="turn-mode-selector"'), "W23: AUTO/FAST/AGENT turn-mode selector removed — routing is always dynamic");
     assert.ok(!s.includes('testId="reasoning-selector"'), "W23: standalone Think: selector removed — reasoning effort lives inside the model picker");
     const modePicker = src("src/components/AgentModePicker.tsx");
-    assert.match(modePicker, /h-11 w-11[^"]*md:h-8 md:w-8/, "agent mode control must be thumb-sized on mobile and compact on desktop");
+    assert.match(modePicker, /h-10 w-10[^"]*md:h-8 md:w-8/, "agent mode control matches the uniform 40px strip on mobile and compacts on desktop");
     const picker = src("src/components/ProviderModelPicker.tsx");
-    assert.match(picker, /h-11 min-w-0 max-w-none flex-1 md:h-8/, "composer provider trigger must stretch thumb-height on mobile and stay compact on desktop");
+    assert.match(picker, /h-10 min-w-0 max-w-\[55vw\] shrink md:h-8/, "composer provider trigger stays content-sized on mobile (no flex-1 stretch) and compacts on desktop");
     assert.match(picker, /min-h-11/, "picker rows must be thumb-height on mobile");
     const select = src("src/components/ui/Select.tsx");
     assert.match(select, /min-h-11/, "select items must be thumb-height on mobile");
