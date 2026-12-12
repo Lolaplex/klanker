@@ -43,11 +43,32 @@ agents-ears kws-test out/hey_klanker.wav -> {"hits":["HEY KLANKER"]}
 agents-ears transcribe --lane streaming -> text (garbles coined words,
 documented model-tier issue).
 
+== 2026-12-12 pass 2: notify fast path + wake lane ==
+
+Detection latency — RegNotifyChangeKeyValue on the mic hive is now the
+trigger; the poll interval is a backstop (each async registration fires
+once -> re-arm after signal, never while pending). Measured with
+interval_s=30 so only the notify path can fire fast:
+  spawn->detect: 0.669s   (process start + Windows' own consent write)
+  consent-write->event lag: 0.034s   <- our path, down from ~1.6s poll-bound
+
+Wake lane landed: agents_ears/wake.py — WakeListener attaches a KWS
+consumer to the capture session (mic default), chunks queue into a
+worker running spot_chunks; hit -> wake.detected topic row + hits list.
+ears_wake MCP tool, `agents-ears wake` CLI, ears.wake kernel verb
+(engine+keywords-gated -> declared-missing on bare hosts).
+Live e2e (e2e_wake.py): SAPI 'hey klanker' x4 through speakers ->
+loopback -> wake.detected row {'keyword':'HEY KLANKER'} + hits. PASS.
+Caveat: the 22050Hz wav fixture through speaker->loopback resampling
+does NOT hit KWS offline either — fixture-quality issue, not a lane
+bug (spot_chunks hits on the file directly and on SAPI-voice capture).
+
 == regression ==
-python tests/run_all_tests.py: 9/9 (listen plumbing, delta shape,
+python tests/run_all_tests.py: 15/15 (listen plumbing, delta shape,
 speaker placeholder, honest missing-models/missing-stream errors,
-discard-without-wav).
-klanker tests/test_kernel_wave_a4.py: 21/21 (incl. stt.listen,
-meeting.archive note+artifact roundtrip, speaker.diarize
-declared-missing).
+discard-without-wav; wake lane hit emission, queue sentinel, status
+shape, honest errors).
+klanker tests/test_kernel_wave_a4.py: 22/22 (incl. stt.listen,
+meeting.archive note+artifact roundtrip, ears.wake declared-missing,
+speaker.diarize declared-missing).
 web: tsc --noEmit clean; plugins.test 9/9.
