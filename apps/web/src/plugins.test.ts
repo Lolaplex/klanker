@@ -73,17 +73,18 @@ test("PluginHost contribution views: ribbon defaults + sidebarItems", () => {
   // auto ribbon entries for tabs + overlays (sidebarDefault unset)
   assert.ok(keys.includes("ws.board:board"));
   assert.ok(keys.includes("ws.board:mini"));
-  // builtin probe + workshop tabs get auto entries too
+  // builtin probe + workshop + meet tabs get auto entries too
   assert.ok(keys.includes("builtin.probe:probe"));
   assert.ok(keys.includes("builtin.workshop:workshop"));
   assert.ok(keys.includes("builtin.missions:missions"));
+  assert.ok(keys.includes("builtin.meet:meet"));
   const open = ribbon.find((r) => r.key === "ws.board:board-open");
   assert.equal(open?.action, "tab:board");
   const auto = ribbon.find((r) => r.key === "ws.board:board");
   assert.equal(auto?.action, "tab:board");
 
   const tabs = host.tabs([WS_PLUGIN, ...BUILTIN_PLUGINS]);
-  assert.deepEqual(tabs.map((t) => t.key).sort(), ["builtin.missions:missions", "builtin.probe:probe", "builtin.workshop:workshop", "ws.board:board"]);
+  assert.deepEqual(tabs.map((t) => t.key).sort(), ["builtin.meet:meet", "builtin.missions:missions", "builtin.probe:probe", "builtin.workshop:workshop", "ws.board:board"]);
   const overlays = host.overlays([WS_PLUGIN]);
   assert.equal(overlays[0]?.title, "Mini board");
 });

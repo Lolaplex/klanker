@@ -37,6 +37,29 @@ export const BUILTIN_PLUGINS: LoadedPlugin[] = [
       contributions: {
         tabs: [{ id: "missions", title: "Missions", retainWhenHidden: true }],
       },
+    },
+  },
+  {
+    origin: "first-party",
+    row: { id: "builtin.meet", version: "0.1.0", trust_tier: "L0", enabled: true, origin: "first-party" },
+    manifest: {
+      schema: "plugin/v1",
+      id: "builtin.meet",
+      name: "Meet",
+      version: "0.1.0",
+      trust_tier: "L0",
+      icon: { kind: "symbol", value: "mic" },
+      contributions: {
+        tabs: [{ id: "meet", title: "Meet", retainWhenHidden: true }],
+      },
+      approved_capabilities: [
+        "ears.status",
+        "ears.capture",
+        "meeting.status",
+        "meeting.watch",
+        "meeting.events",
+        "stt.transcribe",
+      ],
       state: { persist: true, maxBytes: 32768, schemaVersion: 1 },
     },
   },

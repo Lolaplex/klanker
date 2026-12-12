@@ -17,6 +17,7 @@ import { usePlugins, loadRibbonOrder, saveRibbonOrder, loadOverlayPos, saveOverl
 import { PluginRibbon, PluginTabStrip, PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries, ribbonAssetBase } from "./plugins/mounts";
 import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
 import { MISSIONS_TAB_KEY } from "./plugins/builtinMissions";
+import { MEET_TAB_KEY } from "./plugins/builtinMeet";
 import type { RibbonEntry } from "./plugins/host";
 import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
@@ -338,9 +339,9 @@ export function App() {
     };
   }, [activeInstance?.id, activeInstance?.endpoint?.base_url, activeInstance?.via, activeInstance?.user_id]);
 
-  const pushToast = useCallback((message: string, kind: ToastItem["kind"] = "info") => {
+  const pushToast = useCallback((message: string, kind: ToastItem["kind"] = "info", action?: ToastItem["action"]) => {
     const id = crypto.randomUUID();
-    setToasts((prev) => [...prev.slice(-4), { id, kind, message }]);
+    setToasts((prev) => [...prev.slice(-4), { id, kind, message, action }]);
   }, []);
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -641,6 +642,10 @@ export function App() {
     if (primary && primary !== selPersona) selectPersona(ws, primary);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers/selectPersona are stable shell wiring
   }, [effectiveSelWs, selPersona]);
+  const openMeetTab = () => {
+    setOpenPluginTabs((prev) => (prev.includes(MEET_TAB_KEY) ? prev : [...prev, MEET_TAB_KEY]));
+    setActivePluginTab(MEET_TAB_KEY);
+  };
 
   const onRibbonAction = (e: RibbonEntry) => {
     const [kind, id] = e.action.split(":");
@@ -1021,8 +1026,27 @@ export function App() {
 
   const pushNotificationToast = useCallback((toast: NotificationToast) => {
     const severe = ["error", "critical", "urgent"].includes((toast.severity || "").toLowerCase()) || toast.notification.type === "failure";
-    pushToast(toast.body ? `${toast.title}\n${toast.body}` : toast.title, severe ? "error" : "info");
-  }, [pushToast]);
+    const message = toast.body ? `${toast.title}\n${toast.body}` : toast.title;
+    if (toast.notification.type === "meeting.detected") {
+      // the detection popup: offer capture, land on the meet tab either way
+      const inst = activeInstance;
+      const ws = toast.notification.workspace || selWsRef.current;
+      pushToast(message, "info", {
+        label: "record",
+        run: () => {
+          openMeetTab();
+          if (inst && ws) {
+            void api.abiCall(inst, "capability.invoke",
+              { capability_id: "ears.capture", params: { action: "start" } },
+              { workspace_id: ws })
+              .catch((e) => pushToast(`capture start failed: ${e instanceof Error ? e.message : e}`, "error"));
+          }
+        },
+      });
+      return;
+    }
+    pushToast(message, severe ? "error" : "info");
+  }, [pushToast, openMeetTab, activeInstance]);
 
   const notifications = useNotifications({
     instance: activeInstance,
@@ -1104,6 +1128,10 @@ export function App() {
   }, [offlineCacheActive, tree]);
 
   const openNotificationTarget = (item: NotificationItem) => {
+    if (item.type === "meeting.detected") {
+      openMeetTab();
+      return;
+    }
     let ws = item.workspace || selWsRef.current;
     let persona = item.persona || "";
     let session = item.session || "";
@@ -2740,6 +2768,10 @@ export function App() {
       instance: activeInstance,
       workspace: effectiveSelWs,
       onOpenInbox: (ws: string) => setWsModal({ id: ws, tab: "inbox" }),
+    },
+    [MEET_TAB_KEY]: {
+      inst: activeInstance,
+      workspaceId: effectiveSelWs,
     },
   };
 

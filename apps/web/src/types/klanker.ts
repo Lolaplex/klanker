@@ -471,7 +471,8 @@ export type NotificationType =
   | "handoff"
   | "bg_job"
   | "system"
-  | "turn";
+  | "turn"
+  | "meeting.detected";
 
 export type NotificationChannel = "in_app" | "web_push" | "desktop" | "telegram" | "discord";
 

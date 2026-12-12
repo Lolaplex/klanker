@@ -60,6 +60,13 @@ BOUND_VERBS = {
     "onboarding.apply",
     "onboarding.providers",
     "voice.status",
+    # ears pack (agents-ears — config/engine-gated like voice transports;
+    # resolves ok once the suite seam + models_dir exist)
+    "ears.status",
+    "meeting.status",
+    "meeting.watch",
+    "meeting.events",
+    "ears.capture",
     # wave A5
     "secret.mediate",
     "secret.mediate.revoke",
@@ -194,12 +201,12 @@ def test_describe_verb_packs_catalog(kernel):
     result = _ok(_invoke(kernel, "system.describe", {}))
     packs = result["verb_packs"]
     names = {pack["name"] for pack in packs}
-    # 13 mediated packs (workshop landed in A5, board in P5) +
-    # host/workspace declared-only.
+    # 14 mediated packs (workshop landed in A5, board in P5, ears is the
+    # agents-ears input pack) + host/workspace declared-only.
     assert names == {
         "session", "memory", "skills", "mcp", "usage", "keyring", "secret",
-        "files", "docs", "onboarding", "voice", "host", "workshop", "workspace",
-        "board",
+        "files", "docs", "onboarding", "voice", "ears", "host", "workshop",
+        "workspace", "board",
     }
     mediated = {p["name"]: p for p in packs if "verbs" in p}
     for name, pack in mediated.items():

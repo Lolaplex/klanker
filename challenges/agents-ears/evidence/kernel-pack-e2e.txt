@@ -1,0 +1,40 @@
+agents-ears kernel wiring + e2e proof (2026-12-12, this box, klanker venv py3.14 + spike venv py3.11)
+
+== capability.resolve (klanker kernel, agents-ears installed editable) ==
+ears.status    -> ok   core.ears.status
+stt.transcribe -> missing  (sherpa-onnx absent in klanker venv — honest probe)
+meeting.status -> ok   core.meeting.status
+meeting.watch  -> ok   core.meeting.watch
+meeting.events -> ok   core.meeting.events
+ears.capture   -> ok   core.ears.capture
+
+== capability.invoke ears.status ==
+{"engine": false, "kws": false, "asr_streaming": false, "asr_offline": false,
+ "vad": false, "engine_installed": false, "keyword": "HEY KLANKER",
+ "watch_running": false, "capture": {"running": false}}
+
+== meeting.status invoke ==
+{"watch_running": false, "allowlist": ["ms-teams.exe","teams.exe","zoom.exe",
+ "cpthost.exe","webexmta.exe","slack.exe","discord.exe"], "active": [],
+ "recent_events": []}   (ConsentStore read works on this box)
+
+== e2e capture -> transcript (spike venv, agents-ears editable) ==
+SESSION.start("loopback") + SAPI playback of hey_klanker.wav
+SESSION.stop_to_wav -> {'ok': True, 'path': 'out\\loopback_cap.wav', 'seconds': 2.5}
+OfflineAsr whisper-tiny transcript: 'Just a little bit.' (0.29s on 2.5s audio)
+direct hey_klanker.wav: 'Heri Clan gear...' — whisper-tiny garbles the coined
+word (documented in spike findings; model-tier issue, not pipeline).
+
+== regression ==
+pytest tests/test_kernel_wave_a4.py: 18/18 pass (incl. new ears bound verbs,
+pack catalog pinned at 16 packs)
+ABI matrix doc regenerated: stt.transcribe honestly missing on all backends;
+gate 0 failures. Full-suite failures at HEAD baseline identical (py3.14 +
+pytest9 unraisable-warning environment noise — measured via stash).
+
+== fixed en route ==
+engine.py + capture.py imported numpy at module top -> kernel probe crashed
+with ModuleNotFoundError instead of reporting missing. numpy is now
+function-lazy like sherpa_onnx (agents-ears bb29299).
+OfflineAsr used rec.get_result(stream) — API is stream.result.text
+(proven by bench.py + live run above).
