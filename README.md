@@ -215,6 +215,7 @@ and the overlay. The full workspace/store/sync/relay contract:
 | `klanker workspace create\|list` | Manage workspaces on this host |
 | `klanker workspace share\|unshare\|members` | Grant/revoke paired-device access; show policy + member set |
 | `klanker workspace invite\|join` | Mint a ws-scoped pair code/QR on the hub / redeem one |
+| `klanker hub mark-owner <hub>` | Explicitly mark a legacy hub link as an owner-fleet pairing |
 | `klanker migrate --to-store [--archive]` | Fold personas/config/memory into `<ws>/store.db` |
 | `klanker persona list\|add\|inbox\|task\|handoff` | Persona registry + inbox handoffs |
 | `klanker import` | Import `~/.claude`, `~/.codex`, `~/.cursor` rules/skills/mcp into a workspace |

@@ -14,6 +14,7 @@ import type {
   HubLease,
   InboxTask,
   HubLink,
+  HubLinksState,
   JobRow,
   KlankerInstance,
   MemberProfileCard,
@@ -42,6 +43,7 @@ import type {
   TracePage,
   UserMemoryFile,
   UserPlaneProfile,
+  UserSyncPatch,
   WorkspaceAdoptResult,
   WorkspaceMemberProfile,
   WorkspaceHosts,
@@ -634,6 +636,78 @@ export function serializePersonaRowsForStorage<T extends { avatar?: { data?: unk
     delete clean.avatar;
     return clean as T;
   });
+}
+
+/** Trimmed string array narrowed at the wire edge; undefined means the key
+ *  was absent (distinct from an intentionally empty list). */
+const wstrlist = (v: unknown): string[] | undefined =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && Boolean(x.trim())).map((x) => x.trim()) : undefined;
+
+function mapUserProfile(row: WireRow): UserPlaneProfile {
+  return {
+    id: wstr(row.id) || "",
+    did: wstr(row.did),
+    display_name: wstr(row.display_name),
+    sync_policy: wstr(row.sync_policy) || "local",
+    sync_hosts: wstrlist(row.sync_hosts) || [],
+    policy_error: wbool(row.policy_error),
+  };
+}
+
+function mapHubLink(row: WireRow): HubLink {
+  const ownerWire = row.owner_link;
+  const ownerLink = typeof ownerWire === "boolean" ? ownerWire : ownerWire === null ? null : undefined;
+  const stateWire = wstr(row.owner_link_state);
+  const explicitState =
+    stateWire === "owner" || stateWire === "ws_member" || stateWire === "legacy" ? stateWire : undefined;
+  const derivedState =
+    ownerLink === true ? "owner" as const : ownerLink === false ? "ws_member" as const : ownerLink === null ? "legacy" as const : undefined;
+  return {
+    ...row,
+    hub_id: wstr(row.hub_id) || "",
+    hub_url: wstr(row.hub_url) || "",
+    device_id: wstr(row.device_id) || "",
+    label: wstr(row.label) || "",
+    connected_at: wnum(row.connected_at) || 0,
+    connected: row.connected === true,
+    owner_link: ownerLink,
+    owner_link_state: explicitState || derivedState,
+    needs_owner_link_assertion: wbool(row.needs_owner_link_assertion),
+    revoked: wbool(row.revoked),
+    last_error: wstr(row.last_error),
+  };
+}
+
+/** Normalize old and new `/v1/hub/links` payloads into one shape. The
+ *  fail-closed boundary matters here: absent owner markers are metadata about
+ *  an old relay, not evidence that a link is safe to treat as owner. */
+function normalizeHubLinksState(raw: unknown): HubLinksState {
+  const obj: WireRow = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as WireRow : {};
+  const links = Array.isArray(obj.links)
+    ? obj.links.filter((x): x is WireRow => Boolean(x) && typeof x === "object" && !Array.isArray(x)).map(mapHubLink)
+    : [];
+  let legacyHubs = wstrlist(obj.legacy_owner_links);
+  let nudge: HubLinksState["owner_link_nudge"];
+  const nudgeWire = obj.owner_link_nudge;
+  if (nudgeWire && typeof nudgeWire === "object" && !Array.isArray(nudgeWire)) {
+    const n = nudgeWire as WireRow;
+    const hubs = wstrlist(n.hubs) || [];
+    nudge = {
+      needed: typeof n.needed === "boolean" ? n.needed : hubs.length > 0,
+      count: wnum(n.count) ?? hubs.length,
+      hubs,
+      command: wstr(n.command),
+    };
+    if (legacyHubs === undefined) legacyHubs = hubs;
+  }
+  return { links, legacy_owner_links: legacyHubs, owner_link_nudge: nudge };
+}
+
+async function readHubLinksState(inst?: KlankerInstance): Promise<HubLinksState> {
+  const raw = inst
+    ? await req<WireRow>(inst, "/v1/hub/links", { headers: headers(inst) })
+    : await localRelayJson<WireRow>("/v1/hub/links");
+  return normalizeHubLinksState(raw);
 }
 
 export const api = {
@@ -2353,15 +2427,23 @@ export const api = {
   async fetchUserProfile(inst: KlankerInstance, user = ""): Promise<UserPlaneProfile> {
     const uq = user ? `?user=${encodeURIComponent(user)}` : "";
     const r = await req<{ user?: WireRow }>(inst, `/v1/klanker/user${uq}`, { headers: headers(inst) });
-    const row = r.user || {};
-    return {
-      id: wstr(row.id) || "",
-      did: wstr(row.did),
-      display_name: wstr(row.display_name),
-      sync_policy: wstr(row.sync_policy) || "local",
-      sync_hosts: Array.isArray(row.sync_hosts) ? row.sync_hosts.map((x) => wstr(x) || "").filter((x) => !!x) : [],
-      policy_error: wbool(row.policy_error),
-    };
+    return mapUserProfile(r.user || {});
+  },
+
+  /** PUT /v1/klanker/user — operator-authored user-plane sync policy. The
+   *  server owns the fail-closed host-device validation; the client never
+   *  treats registry-unknown ids as saveable hosts. */
+  async updateUserProfile(inst: KlankerInstance, user: string, patch: UserSyncPatch): Promise<UserPlaneProfile> {
+    const uq = user ? `?user=${encodeURIComponent(user)}` : "";
+    const r = await req<{ user?: WireRow }>(inst, `/v1/klanker/user${uq}`, {
+      method: "PUT",
+      headers: headers(inst, true),
+      body: JSON.stringify({
+        sync_policy: patch.sync_policy,
+        sync_hosts: patch.sync_hosts,
+      }),
+    });
+    return mapUserProfile(r.user || {});
   },
 
   async listUserMemory(inst: KlankerInstance, user = "", q = ""): Promise<UserMemoryFile[]> {
@@ -2768,9 +2850,15 @@ export const api = {
     }
   },
 
-  async fetchHubLinks(): Promise<HubLink[]> {
-    const r = await localRelayJson<{ links?: HubLink[] }>("/v1/hub/links");
-    return r.links || [];
+  /** GET /v1/hub/links including klanker#283 owner-link metadata when the
+   *  relay serves it. `inst` is optional so the same surface can inspect a
+   *  mounted remote relay; omitted means the managed/same-origin relay. */
+  async fetchHubLinksState(inst?: KlankerInstance): Promise<HubLinksState> {
+    return readHubLinksState(inst);
+  },
+
+  async fetchHubLinks(inst?: KlankerInstance): Promise<HubLink[]> {
+    return (await readHubLinksState(inst)).links;
   },
 
   /** POST /v1/hub/connect — redeem a ws/hub invite (`url` may carry a
@@ -2794,8 +2882,10 @@ export const api = {
   },
 
   /** GET /v1/hub/devices — devices paired with this relay (hub side). */
-  async fetchHubDevices(): Promise<HubDevice[]> {
-    const r = await localRelayJson<{ devices?: HubDevice[] }>("/v1/hub/devices");
+  async fetchHubDevices(inst?: KlankerInstance): Promise<HubDevice[]> {
+    const r = inst
+      ? await req<{ devices?: HubDevice[] }>(inst, "/v1/hub/devices", { headers: headers(inst) })
+      : await localRelayJson<{ devices?: HubDevice[] }>("/v1/hub/devices");
     return r.devices || [];
   },
 

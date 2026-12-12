@@ -463,6 +463,24 @@ def converge_owner_hello(
     return out
 
 
+def owner_link_state(row: dict) -> str:
+    """Credential-kind evidence state of one ``hubs.json`` row.
+
+    ``owner`` and ``ws_member`` are the only trustworthy states because the
+    boolean marker was written from the redeem response. A missing or
+    malformed marker is ``legacy``/ambiguous and must never be inferred into
+    owner evidence by a consumer.
+    """
+    if not isinstance(row, dict):
+        return "legacy"
+    marker = row.get("owner_link")
+    if marker is True:
+        return "owner"
+    if marker is False:
+        return "ws_member"
+    return "legacy"
+
+
 def _owner_link_device_ids(host) -> tuple[list, list]:
     """(owner device ids, legacy ambiguous hub ids) from ``hubs.json``.
 
@@ -482,12 +500,14 @@ def _owner_link_device_ids(host) -> tuple[list, list]:
             return owner, legacy
         for hub_id, row in rows.items():
             if not isinstance(row, dict):
+                legacy.append(str(hub_id))
                 continue
-            if row.get("owner_link") is True:
+            state = owner_link_state(row)
+            if state == "owner":
                 did = str(row.get("device_id") or "").strip()
                 if did:
                     owner.append(did)
-            elif "owner_link" not in row:
+            elif state == "legacy":
                 legacy.append(str(hub_id))
     except (OSError, ValueError):
         pass
@@ -516,7 +536,8 @@ def reconcile_owner_user_sync(host=None) -> dict:
       ``owner_link`` at connect time (``mgmt.hub_connect``); ws-invite
       links carry ws_member credentials and must never authorize the owner
       user plane, and unmarked legacy rows are ambiguous, so they stay
-      excluded until the link is re-established.
+      excluded until the operator repairs them with
+      ``klanker hub mark-owner <hub>`` or re-establishes the link.
     """
     out = {"changed": False, "hosts": [], "reason": ""}
     try:
@@ -551,8 +572,8 @@ def reconcile_owner_user_sync(host=None) -> dict:
         if legacy_links:
             log.info(
                 "user %s: %d hub link(s) predate the owner_link marker — "
-                "re-link them (`hub connect` again) to enable user-plane "
-                "upload from this device", uid, len(legacy_links))
+                "repair them (`klanker hub mark-owner <hub>`) or re-link to "
+                "enable user-plane upload from this device", uid, len(legacy_links))
         host_devices = sorted(set(host_devices) | set(own_link_ids))
         if not host_devices:
             out["reason"] = "no-host-devices"

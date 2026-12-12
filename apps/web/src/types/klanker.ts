@@ -517,6 +517,11 @@ export interface RelayCapabilities {
 
 // --- hub links / paired devices / ws-share (agents-relay#43) -------------
 
+/** Owner-link trust state for one hub link. `legacy` means the row predates
+ *  the redeem-time credential-kind marker: the device may be an owner-fleet
+ *  peer or a ws-member guest credential, and clients must never infer which. */
+export type OwnerLinkState = "owner" | "ws_member" | "legacy";
+
 /** GET /v1/hub/links row: a live paired-hub link on THIS relay (spoke side). */
 export interface HubLink {
   hub_id: string;
@@ -525,6 +530,39 @@ export interface HubLink {
   label: string;
   connected_at: number;
   connected: boolean;
+  /** True/false once the credential kind is known; null when legacy. Absent
+   *  on older relays that do not expose klanker#283 yet. */
+  owner_link?: boolean | null;
+  owner_link_state?: OwnerLinkState;
+  needs_owner_link_assertion?: boolean;
+  revoked?: boolean;
+  last_error?: string;
+}
+
+/** Operator nudge for legacy unmarked owner links. The hub ids are candidates
+ *  for the explicit `klanker hub mark-owner` assertion only — never for an
+ *  automatic owner interpretation. */
+export interface OwnerLinkNudge {
+  needed: boolean;
+  count: number;
+  hubs: string[];
+  command?: string;
+}
+
+/** Normalized `/v1/hub/links` payload. The nudge fields are optional because
+ *  older relays return only the legacy flat link rows. */
+export interface HubLinksState {
+  links: HubLink[];
+  legacy_owner_links?: string[];
+  owner_link_nudge?: OwnerLinkNudge;
+}
+
+/** Operator-authored user-plane sync policy patch. The editor refuses an
+ *  enabled empty host list; non-host/unknown device ids are refused by the
+ *  relay fail-closed. */
+export interface UserSyncPatch {
+  sync_policy: "local" | "synced";
+  sync_hosts: string[];
 }
 
 /** POST /v1/hub/connect result (200); failures throw with the relay error. */

@@ -24,10 +24,13 @@ Rulings:
   ws membership, connected links). Inference directions differ per
   consumer and each wrong direction is a different leak or deadlock.
 - Unmarked legacy rows are ambiguous, not owner. Excluding them costs
-  one re-link; including them risks user-plane frames riding a guest
-  credential — which the hub correctly 403s as a whole batch, taking
-  that link's workspace sync down with it. Fail closed, log the
-  re-link path, move on.
+  one explicit repair or re-link; including them risks user-plane
+  frames riding a guest credential — which the hub correctly 403s as a
+  whole batch, taking that link's workspace sync down with it. Fail
+  closed, surface the `klanker hub mark-owner <hub>`/re-link path,
+  move on. The repair command is not inference: it is a deliberate
+  operator assertion, and it must refuse rows already marked
+  `owner_link: false`.
 - The hub-side role re-check stays authoritative regardless; the
   spoke-side marker exists so a spoke never *offers* frames it has no
   business offering. Defense in depth is not redundancy when each
