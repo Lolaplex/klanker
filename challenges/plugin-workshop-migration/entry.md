@@ -4,7 +4,7 @@ area: serve
 needs: [plugin-web-shell-host]
 accept: open the Workshop ribbon tab → workshop mounts via the plugin host; Open/New chat/Inbox/Share/Settings/Archive verbs and plate drag-assign all work identically to the in-tree view
 surface: web
-status: open
+status: claimed
 evidence: D
 provenance: docs/plans/klanker-workshop.md + apps/web/src/components/workshop/WorkshopMap.tsx @ dev
 ---

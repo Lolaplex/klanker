@@ -33,8 +33,17 @@ Rulings that follow:
 - **The bridge is the only wire.** state.*/synced.*/stream.subscribe/
   jobs.call/capability.invoke over `/v1/abi/*` — plugins never see
   operator credentials; the kernel derives caller class server-side.
+- **First-party surfaces mount native, never rewritten.** A builtin
+  plugin that needs shell internals registers a React factory
+  (`registerNativeTab(pluginId, tabId)`); `PluginTabSurface` resolves it
+  before touching `mountSurface`. The prop bundle keyed by tab key is
+  the `host.*` bridge for native mounts — the workshop keeps all twelve
+  verbs because it keeps the same component and props, only the mount
+  path changed. A shadow-wc rewrite of a working React surface is a
+  forked implementation, not a port.
 
 Open questions parked for the first real plugin: `retainWhenHidden`
-parking depth, nativeMount slot inventory (right-rail sections land with
-plugin-dwa), and the synced `ui-state` lane for chrome state (today:
-localStorage, matching WorkshopMap's precedent).
+parking depth and the synced `ui-state` lane for chrome state (today:
+localStorage, matching WorkshopMap's precedent). Native-mount tab
+dispatch landed with plugin-workshop-migration; right-rail sections
+land with plugin-dwa.

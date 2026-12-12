@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 
 const { validateManifest, renderKind, tierAllows } = await import("./plugins/types.ts");
 const { PluginHost, PluginScope, pluginAssetUrl } = await import("./plugins/host.ts");
+const { registerNativeTab, nativeTabMount } = await import("./plugins/nativeMounts.ts");
 const { BUILTIN_PLUGINS } = await import("./plugins/builtin.ts");
 const { loadRibbonOrder, saveRibbonOrder } = await import("./plugins/usePlugins.ts");
 
@@ -59,7 +60,7 @@ test("pluginAssetUrl: workspace plugins go through the jailed dist mount", () =>
   const inst = { endpoint: { base_url: "http://127.0.0.1:8787" } } as any;
   const url = pluginAssetUrl(WS_PLUGIN, "./dist/index.html", inst, "ws_1");
   assert.equal(url, "http://127.0.0.1:8787/plugins/ws.board/dist/index.html?workspace=ws_1");
-  const builtin = { ...BUILTIN_PLUGINS[0] };
+  const builtin = BUILTIN_PLUGINS.find((p) => p.manifest.id === "builtin.probe")!;
   assert.equal(pluginAssetUrl(builtin, "./index.js", inst, "ws_1"), "/builtin/builtin.probe/index.js");
 });
 
@@ -72,15 +73,16 @@ test("PluginHost contribution views: ribbon defaults + sidebarItems", () => {
   // auto ribbon entries for tabs + overlays (sidebarDefault unset)
   assert.ok(keys.includes("ws.board:board"));
   assert.ok(keys.includes("ws.board:mini"));
-  // builtin probe's tab gets an auto entry too
+  // builtin probe + workshop tabs get auto entries too
   assert.ok(keys.includes("builtin.probe:probe"));
+  assert.ok(keys.includes("builtin.workshop:workshop"));
   const open = ribbon.find((r) => r.key === "ws.board:board-open");
   assert.equal(open?.action, "tab:board");
   const auto = ribbon.find((r) => r.key === "ws.board:board");
   assert.equal(auto?.action, "tab:board");
 
   const tabs = host.tabs([WS_PLUGIN, ...BUILTIN_PLUGINS]);
-  assert.deepEqual(tabs.map((t) => t.key).sort(), ["builtin.probe:probe", "ws.board:board"]);
+  assert.deepEqual(tabs.map((t) => t.key).sort(), ["builtin.probe:probe", "builtin.workshop:workshop", "ws.board:board"]);
   const overlays = host.overlays([WS_PLUGIN]);
   assert.equal(overlays[0]?.title, "Mini board");
 });
@@ -110,6 +112,19 @@ test("PluginScope runs disposers LIFO and is idempotent", () => {
   let ran = false;
   scope.add(() => { ran = true; });
   assert.equal(ran, true);
+});
+
+test("native mounts: registry resolves pluginId:tabId, workshop builtin is native-only", () => {
+  // builtin.workshop declares no entry/element — its surface is a shell
+  // factory, so the strip treats it as a tab while mountSurface is never
+  // the render path (PluginTabSurface resolves the registry first).
+  const ws = BUILTIN_PLUGINS.find((p) => p.manifest.id === "builtin.workshop")!;
+  assert.ok(ws, "builtin.workshop registered");
+  assert.equal(ws.manifest.entry, undefined);
+  assert.deepEqual(ws.manifest.contributions?.tabs?.map((t) => t.id), ["workshop"]);
+  registerNativeTab("test.native", "pane", () => null);
+  assert.equal(typeof nativeTabMount("test.native:pane"), "function");
+  assert.equal(nativeTabMount("test.native:other"), undefined);
 });
 
 test("ribbon order persistence round-trips through localStorage", () => {

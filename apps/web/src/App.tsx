@@ -15,6 +15,7 @@ import {
 import { api, caps, isMounted, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
 import { usePlugins, loadRibbonOrder, saveRibbonOrder, loadOverlayPos, saveOverlayPos } from "./plugins/usePlugins";
 import { PluginRibbon, PluginTabStrip, PluginTabSurface, PluginOverlayWindow } from "./plugins/mounts";
+import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
 import type { RibbonEntry } from "./plugins/host";
 import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
@@ -57,7 +58,6 @@ import { Kicker, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
 import { AuthGate } from "./components/AuthGate";
 const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").then((m) => ({ default: m.WorkbenchRail })));
-const WorkshopMap = lazy(() => import("./components/workshop/WorkshopMap").then((m) => ({ default: m.WorkshopMap })));
 const NotificationCenter = lazy(() => import("./components/NotificationCenter").then((m) => ({ default: m.NotificationCenter })));
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 const WorkspaceModal = lazy(() => import("./components/WorkspaceModal").then((m) => ({ default: m.WorkspaceModal })));
@@ -251,9 +251,6 @@ export function App() {
   const [hostSwitching, setHostSwitching] = useState(false);
   const [hostNote, setHostNote] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  // Workshop map (docs/plans/klanker-workshop.md) — the home surface: the
-  // center pane swaps between the room map and the chat console.
-  const [mainView, setMainView] = useState<"chat" | "workshop">("chat");
   const [hubLinks, setHubLinks] = useState<HubLink[]>([]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
@@ -526,13 +523,21 @@ export function App() {
     ? plugins.plugins.find((p) => p.manifest.id === pluginTabMeta.pluginId) ?? null
     : null;
 
+  // builtin.workshop is a plugin tab like any other — open = append +
+  // activate; "back to chat" = deactivate (the strip's X closes it).
+  const workshopOpen = activePluginTab === WORKSHOP_TAB_KEY;
+  const openWorkshopTab = () => {
+    setOpenPluginTabs((prev) => (prev.includes(WORKSHOP_TAB_KEY) ? prev : [...prev, WORKSHOP_TAB_KEY]));
+    setActivePluginTab(WORKSHOP_TAB_KEY);
+  };
+  const toggleWorkshop = () => (workshopOpen ? setActivePluginTab(null) : openWorkshopTab());
+
   const onRibbonAction = (e: RibbonEntry) => {
     const [kind, id] = e.action.split(":");
     const key = `${e.pluginId}:${id}`;
     if (kind === "tab") {
       setOpenPluginTabs((prev) => (prev.includes(key) ? prev : [...prev, key]));
       setActivePluginTab(key);
-      setMainView("chat");
     } else if (kind === "overlay") {
       setOpenOverlays((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
       if (!overlayPos[key]) {
@@ -544,9 +549,7 @@ export function App() {
   };
 
   const onSelectTab = (view: string) => {
-    if (view === "chat") { setActivePluginTab(null); setMainView("chat"); }
-    else if (view === "workshop") setMainView("workshop");
-    else { setActivePluginTab(view); setMainView("chat"); }
+    setActivePluginTab(view === "chat" ? null : view);
   };
 
   const onClosePluginTab = (key: string) => {
@@ -573,9 +576,9 @@ export function App() {
   // all of them, not just the selected/expanded ones (else plates fall back
   // to generated blobs until the sidebar happens to load that workspace).
   useEffect(() => {
-    if (mainView === "workshop") tree.refreshPersonas();
+    if (activePluginTab === WORKSHOP_TAB_KEY) tree.refreshPersonas();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mainView]);
+  }, [activePluginTab]);
 
   const activeIsLocal = activeInstance?.kind === "local" || activeInstance?.id === "local";
   const onboardingInstanceReady = !!activeInstance && inst.auth === "ok" && (!activeIsLocal || herdStatus?.state === "running" || tree.workspacesLoaded);
@@ -1064,7 +1067,7 @@ export function App() {
         const inboxWs = link.ws || selWsRef.current;
         if (inboxWs) setWsModal({ id: inboxWs, tab: "inbox" });
       } else if (link.view === "workshop") {
-        setMainView("workshop");
+        openWorkshopTab();
       }
     }
     const params = new URLSearchParams(window.location.search);
@@ -1107,7 +1110,7 @@ export function App() {
   // Workshop map data — hub links are the remote docks. Fetched on entry
   // and polled while the map is open (links are rare and cheap).
   useEffect(() => {
-    if (mainView !== "workshop") return;
+    if (activePluginTab !== WORKSHOP_TAB_KEY) return;
     let live = true;
     const pull = () => {
       api.fetchHubLinks()
@@ -1120,7 +1123,7 @@ export function App() {
       live = false;
       window.clearInterval(t);
     };
-  }, [mainView]);
+  }, [activePluginTab]);
 
   useRelayEvents({
     activeInstance,
@@ -2245,7 +2248,7 @@ export function App() {
       { id: "copy-json", section: "chat", label: "Copy chat as JSON", keywords: "clipboard transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json", "copy") },
       { id: "stop-turn", section: "chat", label: "Stop current turn", shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
       { id: "toggle-sidebar", section: "shell", label: effectiveSidebarCollapsed ? "Show sidebar" : "Hide sidebar", shortcut: "⌘B", run: () => toggleSidebar() },
-      { id: "toggle-workshop", section: "shell", label: mainView === "workshop" ? "Back to chat" : "Open workshop", shortcut: "⌘M", keywords: "map room floor", run: () => setMainView((v) => (v === "workshop" ? "chat" : "workshop")) },
+      { id: "toggle-workshop", section: "shell", label: workshopOpen ? "Back to chat" : "Open workshop", shortcut: "⌘M", keywords: "map room floor", run: toggleWorkshop },
       { id: "toggle-workbench", section: "shell", label: workbenchOpen ? "Hide workbench" : "Show workbench", shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
       { id: "toggle-theme", section: "shell", label: "Toggle dark / white theme", keywords: "light inverted mode", run: toggleTheme },
       { id: "settings", section: "shell", label: "Open settings", run: () => openSettings() },
@@ -2509,7 +2512,7 @@ export function App() {
       tree.expandWs(ws);
       setSelWs(ws);
       setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
-      setMainView("chat");
+      setActivePluginTab(null);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers are stable
     [tree.expandWs, tree.personasOf]
@@ -2531,6 +2534,32 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.setWorkspaces is stable
     [activeInstance, pushToast]
   );
+
+  // Native-mount prop bundles, keyed by plugin tab key — the host.* surface
+  // for first-party plugins. builtin.workshop gets exactly the props the
+  // in-tree view had; future builtin tabs register here, never via a
+  // mainView-style special case.
+  const pluginNativeProps: Record<string, Record<string, unknown>> = {
+    [WORKSHOP_TAB_KEY]: {
+      workspaces: tree.workspaces,
+      hubLinks,
+      personaCounts: tree.personaCounts,
+      storageKey: activeInstance?.id ?? "",
+      onOpen: workshopOpenRoom,
+      onNewChat: (ws: string) => {
+        newChat(ws, tree.personasOf(ws)?.[0]?.id || "default");
+        setActivePluginTab(null);
+      },
+      onInbox: (ws: string) => setWsModal({ id: ws, tab: "inbox" }),
+      onShare: (ws: string) => setWsModal({ id: ws, tab: "sharing" }),
+      onSettings: (ws: string) => setWsModal({ id: ws }),
+      onArchive: handleArchiveWorkspace,
+      onNewWorkspace: () => setNewWsOpen(true),
+      onJoinWorkspace: () => setJoinWsOpen(true),
+      onAssignHost: workshopAssignHost,
+      onClose: () => setActivePluginTab(null),
+    },
+  };
 
   const navSwipe = useRef<{ x: number; y: number } | null>(null);
 
@@ -2816,8 +2845,8 @@ export function App() {
           onOpenPalette={() => setPaletteOpen(true)}
           onToggleWorkbench={() => setWorkbenchOpen((v) => !v)}
           workbenchOpen={workbenchOpen}
-          onToggleWorkshop={() => setMainView((v) => (v === "workshop" ? "chat" : "workshop"))}
-          workshopOpen={mainView === "workshop"}
+          onToggleWorkshop={toggleWorkshop}
+          workshopOpen={workshopOpen}
           sidebarCollapsed={effectiveSidebarCollapsed}
           onToggleSidebar={() => toggleSidebar()}
           pendingApprovals={approvals.pendingCount}
@@ -2868,7 +2897,6 @@ export function App() {
             <UpdateBanner hidden={settingsOpen} />
           </div>
           <PluginTabStrip
-            mainView={mainView}
             openTabs={plugins.tabs.filter((t) => openPluginTabs.includes(t.key))}
             activePluginKey={activePluginTab}
             onSelect={onSelectTab}
@@ -2899,33 +2927,10 @@ export function App() {
                   )}
                 </div>
               )}
-              {mainView === "workshop" ? (
-                <Suspense fallback={<div className="flex-1 flex items-center justify-center text-ink-dim font-mono text-xs">loading workshop…</div>}>
-                  <WorkshopMap
-                    workspaces={tree.workspaces}
-                    hubLinks={hubLinks}
-                    personaCounts={tree.personaCounts}
-                    storageKey={activeInstance.id}
-                    onOpen={workshopOpenRoom}
-                    onNewChat={(ws) => {
-                      newChat(ws, tree.personasOf(ws)?.[0]?.id || "default");
-                      setMainView("chat");
-                    }}
-                    onInbox={(ws) => setWsModal({ id: ws, tab: "inbox" })}
-                    onShare={(ws) => setWsModal({ id: ws, tab: "sharing" })}
-                    onSettings={(ws) => setWsModal({ id: ws })}
-                    onArchive={handleArchiveWorkspace}
-                    onNewWorkspace={() => setNewWsOpen(true)}
-                    onJoinWorkspace={() => setJoinWsOpen(true)}
-                    onAssignHost={workshopAssignHost}
-                    onClose={() => setMainView("chat")}
-                  />
-                </Suspense>
-              ) : (
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
                   {plugins.host && activePlugin && pluginTabMeta ? (
-                    <PluginTabSurface host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} />
+                    <PluginTabSurface host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} nativeProps={pluginNativeProps[pluginTabMeta.key]} />
                   ) : (
                   <ChatConsole
                     key={`${activeInstance.id}:${openChat?.id ?? ""}`}
@@ -3075,7 +3080,6 @@ export function App() {
                   </Suspense>
                 )}
               </div>
-              )}
             </>
           ) : (
             <div className="flex-1 flex items-center justify-center text-ink-dim font-mono text-xs">

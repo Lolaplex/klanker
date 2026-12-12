@@ -9,6 +9,22 @@ import type { LoadedPlugin } from "./types";
 export const BUILTIN_PLUGINS: LoadedPlugin[] = [
   {
     origin: "first-party",
+    row: { id: "builtin.workshop", version: "0.1.0", trust_tier: "L0", enabled: true, origin: "first-party" },
+    manifest: {
+      schema: "plugin/v1",
+      id: "builtin.workshop",
+      name: "Workshop",
+      version: "0.1.0",
+      trust_tier: "L0",
+      icon: { kind: "symbol", value: "layout-grid" },
+      contributions: {
+        tabs: [{ id: "workshop", title: "Workshop", retainWhenHidden: true }],
+      },
+      state: { persist: true, maxBytes: 65536, schemaVersion: 1 },
+    },
+  },
+  {
+    origin: "first-party",
     row: { id: "builtin.probe", version: "0.1.0", trust_tier: "L0", enabled: true, origin: "first-party" },
     manifest: {
       schema: "plugin/v1",

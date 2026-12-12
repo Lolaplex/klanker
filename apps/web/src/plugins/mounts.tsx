@@ -4,6 +4,7 @@ import {
   Monitor, PenTool, Puzzle, Terminal, Mic, X,
 } from "lucide-react";
 import type { PluginHost, OverlayEntry, RibbonEntry, TabEntry } from "./host";
+import { nativeTabMount } from "./nativeMounts";
 import type { LoadedPlugin, PluginIcon } from "./types";
 
 const SYMBOL_ICONS: Record<string, typeof Activity> = {
@@ -82,19 +83,18 @@ export function PluginRibbon({
   );
 }
 
-/** VSCode-style center tab strip: shell tabs (chat/workshop) plus open
- *  plugin tabs. Only rendered while at least one plugin tab exists. */
+/** VSCode-style center tab strip: the fixed Chat tab plus open plugin
+ *  tabs (workshop included — it is a plugin tab like any other). Only
+ *  rendered while at least one plugin tab exists. */
 export function PluginTabStrip({
-  mainView,
   openTabs,
   activePluginKey,
   onSelect,
   onClose,
 }: {
-  mainView: string;
   openTabs: TabEntry[];
   activePluginKey: string | null;
-  onSelect: (view: "chat" | "workshop" | string) => void;
+  onSelect: (view: "chat" | string) => void;
   onClose: (key: string) => void;
 }) {
   if (!openTabs.length) return null;
@@ -104,8 +104,7 @@ export function PluginTabStrip({
     }`;
   return (
     <div className="flex h-8 shrink-0 items-stretch overflow-x-auto border-b border-subtle bg-surface-raised" data-testid="plugin-tabstrip">
-      <button type="button" className={tabCls(mainView === "chat" && !activePluginKey)} onClick={() => onSelect("chat")}>Chat</button>
-      <button type="button" className={tabCls(mainView === "workshop")} onClick={() => onSelect("workshop")}>Workshop</button>
+      <button type="button" className={tabCls(!activePluginKey)} onClick={() => onSelect("chat")}>Chat</button>
       {openTabs.map((t) => (
         <div key={t.key} className={`${tabCls(activePluginKey === t.key)} group`} role="button" tabIndex={0}
           onClick={() => onSelect(t.key)} onKeyDown={(ev) => ev.key === "Enter" && onSelect(t.key)}>
@@ -124,21 +123,27 @@ export function PluginTabStrip({
   );
 }
 
-/** Mounts one plugin tab's render surface; owns the PluginScope lifetime. */
+/** Mounts one plugin tab's render surface; owns the PluginScope lifetime.
+ *  Tabs registered as native mounts render their React factory with the
+ *  shell-supplied prop bundle — otherwise the host mounts the manifest's
+ *  render surface (shadow-wc module, stylesheet, or sandboxed iframe). */
 export function PluginTabSurface({
   host,
   plugin,
   tabKey,
+  nativeProps,
 }: {
   host: PluginHost;
   plugin: LoadedPlugin;
   tabKey: string;
+  nativeProps?: Record<string, unknown>;
 }) {
+  const native = nativeTabMount(tabKey);
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || native) return;
     let scope;
     try {
       scope = host.mountSurface(plugin, el, { contribution: tabKey });
@@ -156,7 +161,7 @@ export function PluginTabSurface({
       window.clearInterval(watch);
       scope?.dispose();
     };
-  }, [host, plugin, tabKey]);
+  }, [host, plugin, tabKey, native]);
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-plugin-tab={tabKey}>
       {error ? (
@@ -164,7 +169,13 @@ export function PluginTabSurface({
           plugin {plugin.manifest.id} failed to mount: {error}
         </div>
       ) : null}
-      <div ref={ref} className="min-h-0 flex-1" />
+      {native ? (
+        <div className="flex min-h-0 flex-1 flex-col" data-native-mount={tabKey}>
+          {native(nativeProps ?? {})}
+        </div>
+      ) : (
+        <div ref={ref} className="min-h-0 flex-1" />
+      )}
     </div>
   );
 }
