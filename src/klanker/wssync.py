@@ -838,7 +838,7 @@ class WsSync:
         self._db = threading.Lock()
         # Every domain a remote op may carry must exist before ingest —
         # ingest refuses unknown attrs and refused envelopes never return.
-        # ensure_domains covers msg/session/persona/cfg/mem; loud failure,
+        # ensure_domains covers every synced domain incl. artifact rows; loud failure,
         # no silent skip — an unregistered migrate domain would strand
         # persona:*, cfg:* and mem:* ops as refusals on this host.
         from .store_domains import ensure_domains
@@ -2984,7 +2984,10 @@ class SyncRuntime:
         msg:* datoms (incremental byte cursor, no full rescan), live memory
         writes into mem:* datoms, persona manifests into persona:* datoms,
         and persona inbox tasks into inbox:* blob datoms (files -> store
-        legs; generated projections never feed back)."""
+        legs; generated projections never feed back). Artifact payload bytes
+        are deliberately outside this path: only their small index rows are
+        projected here; bodies remain fetch-on-demand (klanker#278)."""
+        from .artifactsync import project_artifacts
         from .inboxsync import project_inbox
         from .migrate import (
             project_memory, project_personas, render_memory_projection,
@@ -2998,6 +3001,7 @@ class SyncRuntime:
             project_personas(w.conn, w.ws_dir, node=w.local_node)
             project_inbox(w.conn, w.ws_dir, node=w.local_node)
             project_workspace_ufiles(w.conn, w.ws_dir, node=w.local_node)
+            project_artifacts(w.conn, w.ws_dir, node=w.local_node)
             # store -> files leg: materialize synced mem:* datoms (incl.
             # retractions from peers' deleted files) under
             # memory/projection/ every tick (klanker#155).  ufile:* gets the

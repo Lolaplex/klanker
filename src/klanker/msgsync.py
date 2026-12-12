@@ -252,18 +252,45 @@ def _frame_bounds(meta: dict) -> tuple[str, str]:
 
 
 def _body(ev, traces_dir) -> str:
+    """Projection text for one message event, bounded at the spill boundary.
+
+    A spilled trace event stores only its inline prefix in the replicated
+    event plus digest metadata.  The msg:* datom must never re-inflate the
+    full body — that would make the op log an eager blob replication lane
+    (exactly what klanker#278 forbids).  Instead the projection carries the
+    same prefix plus one canonical ``<ref .../>`` address; read_content is
+    the fetch-on-demand resolution path for the tail.
+    """
+    del traces_dir  # local spill bodies are deliberately not dereferenced
     meta = getattr(ev, "metadata", None) or {}
     body = meta.get("content")
     if body is None:
         body = meta.get("prompt")
     body = str(body or "")
-    if traces_dir is not None and meta.get("truncated") and meta.get("sha256"):
-        try:  # full text of a spilled (> inline cap) message
-            from agents_traces.content import load_retained
+    sha = str(meta.get("sha256") or "").strip().lower()
+    if meta.get("truncated") and len(sha) == 64:
+        digest = str(meta.get("digest") or sha[:12]).strip().lower() or sha[:12]
+        if f'digest="{digest}"' not in body:
+            try:
+                chars = int(meta.get("chars") or 0)
+            except (TypeError, ValueError):
+                chars = 0
+            try:
+                from agents_traces.prompt import truncation_ref
 
-            body = str(load_retained(Path(traces_dir), body, meta, ""))
-        except Exception:  # noqa: BLE001 - inline prefix still beats nothing
-            pass
+                ref = truncation_ref(
+                    digest,
+                    chars,
+                    sha256=sha,
+                    session=str(getattr(ev, "session", "") or ""),
+                    ts=str(getattr(ev, "ts", "") or ""),
+                )
+            except Exception:  # noqa: BLE001 - minimal wire-compatible fallback
+                ref = (
+                    f'<ref digest="{digest}" sha256="{sha}" chars="{chars}" '
+                    'truncated="1"/>'
+                )
+            body = f"{body}\n{ref}" if body else ref
     return body
 
 
@@ -379,7 +406,7 @@ def project_frame(conn, node: str, ev, *, traces_dir=None) -> str:
         return "skipped"
     kind = str(meta.get("kind") or "")
     content = _redact_local_paths(
-        str(meta.get("content") or ""),
+        _body(ev, traces_dir),
         Path(traces_dir).parent if traces_dir else None)
     ts = str(getattr(ev, "ts", "") or "")
     fe = f"frame:{session_id}:{_frame_key(ev, first_ts, last_ts, kind, content)}"

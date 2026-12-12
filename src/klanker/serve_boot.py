@@ -323,6 +323,21 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
 
     def _cleanup_init() -> None:
         try:
+            from agents_relay import artifacts as _artifacts
+            from agents_relay import channel_client as _cc
+            from agents_relay import http_adapter as _ha
+
+            from .blobfetch import artifact_fetch_hook, http_blob_fetch, rpc_blob_fetch
+
+            if getattr(_cc, "_blob_fetch_provider", None) is rpc_blob_fetch:
+                _cc.set_blob_fetch_provider(None)
+            if getattr(_ha, "blob_fetch_fn", None) is http_blob_fetch:
+                _ha.blob_fetch_fn = None
+            if getattr(_artifacts, "artifact_fetch_fn", None) is artifact_fetch_hook:
+                _artifacts.set_artifact_fetch_hook(None)
+        except Exception:  # noqa: BLE001 - cleanup must never re-raise
+            pass
+        try:
             from agents_relay import notifications as _notifs
             from .notifsync import project_current_host_notif_prefs, write_notif_datoms
 
@@ -452,9 +467,18 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
 
                 cleanup_state["ticker_stop"] = start_ticker()
 
+            try:
+                from agents_relay import artifacts as _artifacts
+            except ImportError:  # pre-#278 relay: blob route stays loudly unavailable
+                _artifacts = None
             from agents_relay import channel as _ch, channel_client as _cc
             from agents_relay import http_adapter as _ha
 
+            from .blobfetch import (
+                artifact_fetch_hook,
+                http_blob_fetch,
+                rpc_blob_fetch,
+            )
             from .wssync import (
                 SyncRuntime,
                 _execution_lease_sec,
@@ -472,6 +496,15 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 reconcile_owner_user_sync,
                 sync_users,
             )
+
+            # Content blob lane (klanker#278): relay owns the authenticated
+            # HTTP/channel transport; klanker owns membership policy, blob
+            # lookup, fan-out, digest verification, and cache placement.
+            if hasattr(_cc, "set_blob_fetch_provider"):
+                _cc.set_blob_fetch_provider(rpc_blob_fetch)
+            _ha.blob_fetch_fn = http_blob_fetch
+            if _artifacts is not None and hasattr(_artifacts, "set_artifact_fetch_hook"):
+                _artifacts.set_artifact_fetch_hook(artifact_fetch_hook)
 
             sync_rt = SyncRuntime()
             if migration_excluded:

@@ -103,12 +103,21 @@ def serve_boot_double(monkeypatch):
     channel_client_mod.on_client = (
         lambda fn: channel_client_mod.CLIENT_HOOKS.append(fn))
     channel_client_mod.run_hub_channels = lambda: []
+    channel_client_mod._blob_fetch_provider = None
+    channel_client_mod.set_blob_fetch_provider = (
+        lambda fn: setattr(channel_client_mod, "_blob_fetch_provider", fn) or fn)
     http_adapter_mod = types.ModuleType("agents_relay.http_adapter")
+    http_adapter_mod.blob_fetch_fn = None
+    artifacts_mod = types.ModuleType("agents_relay.artifacts")
+    artifacts_mod.artifact_fetch_fn = None
+    artifacts_mod.set_artifact_fetch_hook = (
+        lambda fn: setattr(artifacts_mod, "artifact_fetch_fn", fn) or fn)
     workspaces_mod = types.ModuleType("agents_relay.workspaces")
 
     relay_pkg.channel = channel_mod
     relay_pkg.channel_client = channel_client_mod
     relay_pkg.http_adapter = http_adapter_mod
+    relay_pkg.artifacts = artifacts_mod
     relay_pkg.workspaces = workspaces_mod
 
     for name, mod in {
@@ -117,6 +126,7 @@ def serve_boot_double(monkeypatch):
         "agents_relay.channel": channel_mod,
         "agents_relay.channel_client": channel_client_mod,
         "agents_relay.http_adapter": http_adapter_mod,
+        "agents_relay.artifacts": artifacts_mod,
         "agents_relay.workspaces": workspaces_mod,
     }.items():
         monkeypatch.setitem(sys.modules, name, mod)
