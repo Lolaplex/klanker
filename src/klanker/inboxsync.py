@@ -34,6 +34,7 @@ from typing import Any
 from agents_store.hlc import MAX_DRIFT_MS
 from agents_store.ingest import ingest
 
+from .linkguard import scan_blocked
 from .msgsync import (
     _fresh_ord,
     _load_cursors,
@@ -49,6 +50,12 @@ log = logging.getLogger(__name__)
 
 INBOX_TASK_ATTR = "inbox:task"
 INBOX_DELETED_ATTR = "inbox:deleted"
+
+# QA wave F5: ufile caps files at 1 MiB, artifact rows at 16 KiB — the
+# inbox blob gets the same treatment. A task file beyond the cap is
+# skipped loudly instead of becoming a permanent multi-MB op-log entry
+# replicated to every peer.
+MAX_TASK_BYTES = 256 * 1024
 
 _FILE_ACTOR = "inbox-file"
 _WRITE_ACTOR = "inbox-write"  # relay-side direct writes; documented wire shape
@@ -122,6 +129,19 @@ def _cursor_state(value) -> dict[str, Any]:
 
 def _read_task(path: Path) -> dict[str, Any] | None:
     try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    if size > MAX_TASK_BYTES:
+        # Same lane shape as malformed JSON: the file exists (so it never
+        # looks deleted to the tombstone pass) but its content does not
+        # enter the op log — an oversized task would otherwise become a
+        # permanent multi-MB datom replicated to every peer (QA wave F5).
+        log.error(
+            "skipping oversized inbox task file (%d bytes > cap %d): %s",
+            size, MAX_TASK_BYTES, path)
+        return None
+    try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
@@ -133,7 +153,11 @@ def _scan_inbox_files(ws_dir: Path):
     if not root.is_dir():
         return
     for path in sorted(root.glob("*/inbox/*.json")):
-        if path.is_symlink() or not path.is_file():
+        # Junctions/reparse points are not symlinks — is_symlink() is blind
+        # to them while globbing descends into them. scan_blocked covers
+        # both the leaf and every ancestor down from the personas root
+        # (QA wave F1).
+        if scan_blocked(path, root) or not path.is_file():
             continue
         owner = _valid_part(path.parent.parent.name)
         task_id = _valid_part(path.stem)
