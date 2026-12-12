@@ -7,6 +7,7 @@ import { inputClass, labelClass } from "./ui/inputClass";
 import { Dialog } from "./ui/Dialog";
 import { Switch } from "./ui/Switch";
 import { PersonaAvatar } from "./PersonaAvatar";
+import { UNNAMED_PERSONA_LABEL } from "../firstPersona";
 
 
 interface Props {
@@ -16,6 +17,10 @@ interface Props {
   /** Saved manifest — the sidebar tree refetches so names/roles update. */
   onSaved: () => void;
   onClose: () => void;
+}
+
+function unnamedVisibleLabel(personaId: string): string {
+  return personaId.trim().toLowerCase() === "default" ? UNNAMED_PERSONA_LABEL : personaId;
 }
 
 /** Persona manifest editor (klanker#161 U06): name, role and the system
@@ -104,7 +109,9 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
               className={inputClass}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={persona}
+              placeholder={loaded && !name.trim()
+                ? `no name — shown as ${unnamedVisibleLabel(persona)}`
+                : persona}
               aria-label="Klanker name"
             />
           </label>

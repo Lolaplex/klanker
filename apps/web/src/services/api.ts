@@ -1263,7 +1263,11 @@ export const api = {
   ): Promise<{ id: string; name?: string; role?: string; system_append?: string }> {
     await jsonReq(inst, `/v1/workspaces/${encodeURIComponent(workspace)}/personas`, {
       id,
-      name: fields.name || "",
+      // Creation omits `name` when the user left it empty so the relay is
+      // the authority that materializes the next real `Klanker #N`. An
+      // explicit empty string still means "clear this existing name" in the
+      // editor and is verified exactly.
+      ...(fields.name !== undefined ? { name: fields.name } : {}),
       role: fields.role || "",
       system_append: fields.system_append || "",
       notes: fields.notes || "",
@@ -1274,16 +1278,18 @@ export const api = {
     });
     const rows = await this.listPersonas(inst, workspace);
     const row = rows.find((r) => r.id === id);
-    // row.name falls back to the id server-side when the manifest name is
-    // empty — the expected read-back mirrors that exactly.
-    const expectedName = fields.name || id;
-    const nameOk = !!row && (row.name || row.id) === expectedName;
+    // row.name falls back to the id client-side when a legacy manifest is
+    // unnamed. Therefore an omitted create-time name is only verified when
+    // the read-back carries a real non-id name — no client-side stand-in.
+    const nameOk = !!row && (fields.name !== undefined
+      ? (row.name || row.id) === (fields.name || row.id)
+      : !!row.name && row.name !== row.id);
     const roleOk = !!row && (row.role || "") === (fields.role || "");
     const appendOk = !!row && (row.system_append || "") === (fields.system_append || "");
     if (!row || !nameOk || !roleOk || !appendOk) {
       throw new Error("relay did not persist the Klanker update — it needs a newer agents-relay (update endpoint)");
     }
-    return { id, ...fields };
+    return { id: row.id, name: row.name, role: row.role, system_append: row.system_append };
   },
 
   /** Store the look and the picture on the instance. The relay manifest

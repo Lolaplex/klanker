@@ -28,10 +28,11 @@ def test_ensure_domains_registers_session_deleted(conn):
     assert "session:deleted" in _attrs(conn)
 
 
-def test_ensure_domains_registers_persona_tombstone(conn):
+def test_ensure_domains_registers_persona_lifecycle(conn):
     from klanker.store_domains import ensure_domains
 
     ensure_domains(conn)
+    assert "persona:archived" in _attrs(conn)
     assert "persona:deleted" in _attrs(conn)
 
 

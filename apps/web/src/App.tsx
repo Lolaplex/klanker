@@ -117,7 +117,6 @@ import {
   markFirstPersonaSkipped,
   markPersonaNameSkipped,
   needsFirstPersonaName,
-  nextDefaultPersonaLabel,
   UNNAMED_PERSONA_LABEL,
   personaVisibleLabel,
   type PersonaNameTarget,
@@ -1074,6 +1073,7 @@ export function App() {
       } else if (ev.kind === "persona.changed") {
         invalidateSWRDomain("personas");
         invalidateSWRDomain("sessions");
+        invalidateSWRDomain("archive");
         tree.refreshPersonas(ev.workspace || undefined);
       } else if (ev.kind === "remote.changed") {
         void inst.refreshInstances();
@@ -2327,7 +2327,7 @@ export function App() {
     const target: PersonaNameTarget = {
       workspaceId: ws,
       personaId: "",
-      suggestedName: hint || nextDefaultPersonaLabel(tree.personasOf(ws) || []),
+      ...(hint ? { suggestedName: hint } : {}),
     };
     setSelWs(ws);
     setNamingPersona(target);
@@ -2537,7 +2537,7 @@ export function App() {
         mode: "create" as const,
         workspaceId: pendingName.workspaceId,
         personaId: pendingName.personaId,
-        initialName: pendingName.suggestedName || nextDefaultPersonaLabel(tree.personasOf(pendingName.workspaceId)),
+        initialName: pendingName.suggestedName || "",
         initialInstruction: "",
         mark: createMark,
         onSkip: skipPendingPersonaCard,

@@ -27,11 +27,13 @@ MIGRATE_ATTRS = {
     "user:id": ("text", "one"),
     "user:onboarding": ("text", "one"),
     # live persona projection (W15-03): canonical non-secret fields
-    # synced between hosts; persona:deleted is the tombstone.
+    # synced between hosts; persona:archived is the restorable lifecycle
+    # state, persona:deleted is the hard-delete tombstone.
     "persona:role": ("text", "one"),
     "persona:prompt": ("text", "one"),
     "persona:model": ("text", "one"),
     "persona:provider": ("text", "one"),
+    "persona:archived": ("bool", "one"),
     "persona:deleted": ("bool", "one"),
     "cfg:key": ("text", "one"),
     "cfg:value": ("text", "one"),
