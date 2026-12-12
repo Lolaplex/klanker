@@ -15,6 +15,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | a2a-persona-room | relay | room-conversation-context | relay | open | D |
 | agent-identity-github-app | wire | — | any | open | D |
 | agent-teams | brain | — | any | open | D |
+| agents-ears | cli | — | daemon | claimed | M |
 | apps-reorg | serve | — | web | open | D |
 | cfg-dead-lane-removal | serve | — | any | landed | M |
 | cold-start-auth | serve | — | web | open | M |
@@ -32,12 +33,20 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | oplog-frame-signing | wire | pairing-challenge-response | any | landed | M |
 | pairing-challenge-response | wire | — | any | open | M |
 | persona-synced-lifecycle | serve | — | daemon | landed | M |
+| plugin-audio-booth | serve | plugin-web-shell-host | any | open | D |
+| plugin-books | serve | plugin-web-shell-host | web | open | D |
 | plugin-browser | serve | plugin-web-shell-host | web | open | D |
 | plugin-calendar-view | serve | plugin-web-shell-host | web | open | D |
+| plugin-canvas | serve | plugin-notes, plugin-web-shell-host | web | open | D |
 | plugin-design-studio | serve | plugin-notes, plugin-web-shell-host | web | open | D |
 | plugin-dwa | serve | plugin-web-shell-host | web | open | D |
+| plugin-home | serve | plugin-web-shell-host | web | open | D |
 | plugin-issues-board | serve | plugin-web-shell-host | web | open | D |
+| plugin-meet | serve | plugin-web-shell-host | any | claimed | D |
+| plugin-node-flow | serve | plugin-web-shell-host | web | open | D |
 | plugin-notes | serve | plugin-web-shell-host | web | open | D |
+| plugin-sheet | serve | plugin-web-shell-host | web | open | D |
+| plugin-studio | serve | plugin-web-shell-host | any | open | D |
 | plugin-terminal | serve | plugin-web-shell-host | web | open | D |
 | plugin-voxry-remote-desktop | serve | plugin-web-shell-host | web | open | D |
 | plugin-web-shell-host | serve | — | web | landed | M |
@@ -60,7 +69,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```a2a-persona-room, agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, pairing-challenge-response, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-issues-board, plugin-notes, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, sandboxed-desktop-stream, scrub-tombstone-metadata
+```a2a-persona-room, agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, pairing-challenge-response, plugin-audio-booth, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, sandboxed-desktop-stream, scrub-tombstone-metadata
 ```
 
 <!-- board:end -->
