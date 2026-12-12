@@ -1,0 +1,18 @@
+Measured on dev after merge of PR #265 (squash 84a5022), CI run 48945517905.
+
+- messages (commit discipline): pass
+- Public hygiene: pass
+- Rust (desktop src-tauri tests): pass (1m24s)
+- Web (typecheck + unit tests + build): pass (1m19s)
+- Test (Ubuntu - Python 3.12): pass (4m40s)
+
+Local gates measured before merge (apps/web):
+- plugins.test.ts: 8/8
+- npx tsc --noEmit: clean
+- npx vite build: clean (17.66s)
+- klanker plugin validate apps/web/public/builtin/builtin.probe: manifest + dist ok (bundled runtime python)
+- validate refusal path measured: non-plugin dir -> FAIL
+
+Wire surface exercised by builtin.probe (first-party L0 shadow-wc):
+state.set/get (local-ui lane), synced.get/set (synced-store), stream.subscribe
+(ui-state topic) via POST /v1/abi/call + SSE /v1/abi/stream on canary 0.3.0-18.

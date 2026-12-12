@@ -4,7 +4,7 @@ area: serve
 needs: []
 accept: node --import ./src/testing/register-tsx.mjs --experimental-strip-types --test src/plugins.test.ts
 surface: web
-status: claimed
+status: landed
 evidence: M
 provenance: docs/plans/klanker-plugin-architecture.md Rev 4 + docs/spec/daemon-abi-v1.md Rev 1.1
 ---
