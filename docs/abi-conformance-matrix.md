@@ -24,20 +24,20 @@ projection.
 
 | column | deferred | fail | forbidden | missing | pass | unmeasured |
 |---|---|---|---|---|---|---|
-| inproc-fake | 12 | 0 | 1 | 7 | 78 | 0 |
-| http-fake | 12 | 0 | 1 | 7 | 78 | 0 |
-| inproc-real | 12 | 0 | 1 | 11 | 71 | 3 |
-| http-serve | 12 | 0 | 1 | 4 | 11 | 70 |
-| cli | 12 | 0 | 1 | 82 | 0 | 3 |
-| desktop-rpc | 7 | 0 | 1 | 4 | 0 | 86 |
-| mcp | 0 | 0 | 0 | 98 | 0 | 0 |
-| TOTAL | 67 | 0 | 6 | 213 | 238 | 162 |
+| inproc-fake | 12 | 0 | 1 | 8 | 78 | 5 |
+| http-fake | 12 | 0 | 1 | 8 | 78 | 5 |
+| inproc-real | 12 | 0 | 1 | 12 | 76 | 3 |
+| http-serve | 12 | 0 | 1 | 5 | 11 | 75 |
+| cli | 12 | 0 | 1 | 88 | 0 | 3 |
+| desktop-rpc | 7 | 0 | 1 | 5 | 0 | 91 |
+| mcp | 0 | 0 | 0 | 104 | 0 | 0 |
+| TOTAL | 67 | 0 | 6 | 230 | 243 | 182 |
 
-Declared verbs: **98**.  Real-kernel probe:
+Declared verbs: **104**.  Real-kernel probe:
 32 kernel verbs,
-15 verb packs,
-51 capability ids across
-51 providers.
+16 verb packs,
+56 capability ids across
+56 providers.
 
 ## Backend matrix (provider × verb)
 
@@ -48,6 +48,12 @@ Declared verbs: **98**.  Real-kernel probe:
 | board | `board.status` | ok | missing | missing | unmeasured |
 | board | `board.unpin` | ok | missing | missing | unmeasured |
 | docs | `docs.artifacts` | ok | pass (1) | pass (1) | pass (2) |
+| ears | `ears.capture` | ok | unmeasured | unmeasured | pass (1) |
+| ears | `ears.status` | ok | unmeasured | unmeasured | pass (1) |
+| ears | `meeting.events` | ok | unmeasured | unmeasured | pass (1) |
+| ears | `meeting.status` | ok | unmeasured | unmeasured | pass (1) |
+| ears | `meeting.watch` | ok | unmeasured | unmeasured | pass (1) |
+| ears | `stt.transcribe` | missing | missing | missing | missing |
 | files | `files.git` | ok | pass (1) | pass (1) | pass (2) |
 | files | `files.grep` | ok | pass (1) | pass (1) | pass (2) |
 | files | `files.list` | ok | pass (1) | pass (1) | pass (2) |
@@ -151,6 +157,12 @@ Declared verbs: **98**.  Real-kernel probe:
 | board | `board.status` | unmeasured | missing | unmeasured | missing |
 | board | `board.unpin` | unmeasured | missing | unmeasured | missing |
 | docs | `docs.artifacts` | unmeasured | missing | unmeasured | missing |
+| ears | `ears.capture` | unmeasured | missing | unmeasured | missing |
+| ears | `ears.status` | unmeasured | missing | unmeasured | missing |
+| ears | `meeting.events` | unmeasured | missing | unmeasured | missing |
+| ears | `meeting.status` | unmeasured | missing | unmeasured | missing |
+| ears | `meeting.watch` | unmeasured | missing | unmeasured | missing |
+| ears | `stt.transcribe` | missing | missing | missing | missing |
 | files | `files.git` | unmeasured | missing | unmeasured | missing |
 | files | `files.grep` | unmeasured | missing | unmeasured | missing |
 | files | `files.list` | unmeasured | missing | unmeasured | missing |

@@ -1149,6 +1149,171 @@ def _b_voice_synthesize(kernel, params, _caller, _scope):
 
 
 # ---------------------------------------------------------------------------
+# ears.* / meeting.* / stt.* — agents-ears local media/voice input pack
+#
+# Detection never captures: meeting.watch only reports ConsentStore
+# mic-holders and emits meeting.detected notifications. Audio capture is a
+# separate, explicit verb — the popup flow the UI shows is the user's
+# decision point, not a hidden pre-roll.
+
+
+def _probe_ears(_kernel) -> str | None:
+    return _importable("agents_ears")
+
+
+def _probe_ears_engine(kernel) -> str | None:
+    missing = _importable("agents_ears.engine")
+    if missing:
+        return missing
+    from agents_ears.config import load_config
+    from agents_ears.engine import engine_available
+
+    if not engine_available():
+        return "sherpa-onnx is not installed on this host (agents-ears[engine])"
+    cfg = load_config()
+    if cfg.models_path() is None:
+        return "ears models_dir is not configured (agents-ears config --models-dir)"
+    return None
+
+
+def _b_ears_status(kernel, _params, _caller, _scope):
+    from agents_ears.capture import SESSION as CAPTURE
+    from agents_ears.config import load_config
+    from agents_ears.engine import engine_available, probe
+    from agents_ears.watch import STATE as WATCH
+
+    cfg = load_config()
+    out = probe(cfg.models_path())
+    out.update(
+        engine_installed=engine_available(),
+        keyword=cfg.keyword,
+        watch_enabled=cfg.watch_enabled,
+        watch_running=WATCH.running(),
+        capture=CAPTURE.status(),
+    )
+    return out
+
+
+def _b_stt_transcribe(kernel, params, _caller, scope):
+    ws = _scope_workspace(kernel, scope)
+    rel = _require_str(params, "path", "stt.transcribe")
+    target = _confined(Path(ws.dir), rel, surface="stt.transcribe")
+    if not target.is_file():
+        raise VerbError("not_found", "audio file not found in workspace", {"path": rel})
+    from agents_ears.config import load_config
+    from agents_ears.engine import OfflineAsr, StreamingAsr, read_wav_16k
+    from agents_ears.topics import emit
+
+    cfg = load_config()
+    models = cfg.models_path()
+    if models is None:
+        raise VerbError("missing_capability", "ears models_dir is not configured", {"surface": "stt.transcribe"})
+    lane = str(params.get("lane") or "offline")
+    samples = read_wav_16k(target)
+    if lane == "streaming":
+        text = StreamingAsr(models, num_threads=cfg.num_threads).transcribe(samples)
+    else:
+        text = OfflineAsr(models, num_threads=cfg.num_threads).transcribe(samples)
+    emit("transcript.delta", source="stt.transcribe", workspace=ws.id, path=rel, text=text, final=True)
+    return {"text": text, "path": rel, "lane": lane, "engine": "sherpa-onnx"}
+
+
+def _b_meeting_status(kernel, _params, _caller, _scope):
+    from agents_ears.config import load_config
+    from agents_ears.watch import STATE as WATCH, meeting_holders
+
+    cfg = load_config()
+    out = {
+        "watch_running": WATCH.running(),
+        "watch_enabled_config": cfg.watch_enabled,
+        "allowlist": cfg.meeting_allowlist,
+        "active": [],
+        "recent_events": [e.to_dict() for e in WATCH.events[-20:]],
+    }
+    try:
+        out["active"] = meeting_holders(cfg.meeting_allowlist)
+    except Exception:  # noqa: BLE001 — registry read failing is not a fault
+        pass
+    return out
+
+
+def _b_meeting_watch(kernel, params, _caller, scope):
+    action = str(params.get("action") or "status")
+    from agents_ears.config import load_config
+    from agents_ears.topics import emit
+    from agents_ears.watch import STATE as WATCH
+
+    cfg = load_config()
+    if action == "stop":
+        WATCH.stop()
+        emit("voice.state", watch=False)
+        return {"watch_running": False}
+    if action != "start":
+        return _b_meeting_status(kernel, params, _caller, scope)
+
+    ws = _scope_workspace(kernel, scope)
+
+    def on_event(ev):
+        emit(ev.kind, process=ev.process, since_s=ev.since_s)
+        if ev.kind == "meeting.detected":
+            from agents_relay.notifications import emit_notification
+
+            emit_notification(
+                kernel.relay_config,
+                type="meeting.detected",
+                title=f"Meeting detected: {ev.process}",
+                body="A call process is holding the microphone. Record + transcribe?",
+                severity="info",
+                workspace=ws.id,
+                source="agents-ears",
+                dedupe_key=f"meeting.detected:{ev.process}:{int(ev.ts // 900)}",
+            )
+
+    WATCH.start(
+        cfg.meeting_allowlist,
+        float(params.get("interval_s") or cfg.watch_interval_s),
+        on_event=on_event,
+    )
+    emit("voice.state", watch=True)
+    return {"watch_running": True, "interval_s": float(params.get("interval_s") or cfg.watch_interval_s)}
+
+
+def _b_meeting_events(kernel, params, _caller, _scope):
+    from agents_ears.topics import tail
+
+    n = int(params.get("n") or 50)
+    topic = str(params.get("topic") or "meeting.detected")
+    return {"topic": topic, "events": tail(topic, n=n)}
+
+
+def _b_ears_capture(kernel, params, _caller, scope):
+    action = str(params.get("action") or "status")
+    from agents_ears.capture import SESSION as CAPTURE, capture_available
+    from agents_ears.topics import emit
+
+    if action == "status":
+        return CAPTURE.status()
+    if action == "start":
+        if not capture_available():
+            raise VerbError("missing_capability", "pyaudiowpatch is not installed on this host (agents-ears[capture])", {"surface": "ears.capture"})
+        source = str(params.get("source") or "loopback")
+        CAPTURE.start(source)
+        emit("capture.state", running=True, source=source)
+        return {"running": True, "source": source}
+    if action == "stop":
+        ws = _scope_workspace(kernel, scope)
+        import time as _time
+
+        target = Path(ws.dir) / "captures" / f"capture-{int(_time.time())}.wav"
+        res = CAPTURE.stop_to_wav(target)
+        emit("capture.state", running=False, **{k: v for k, v in res.items() if k != "ok"})
+        if res.get("ok"):
+            res["workspace_path"] = str(target.relative_to(Path(ws.dir)))
+        return res
+    raise VerbError("invalid_request", f"unknown ears.capture action {action!r}", {"surface": "ears.capture"})
+
+
+# ---------------------------------------------------------------------------
 # pack catalog
 #
 # ``binding`` names a callable in this module.  ``probe`` gates registration:
@@ -1640,6 +1805,60 @@ PACKS: list[dict[str, Any]] = [
                 "reason": "no duplex transport exists over abi/v1 SSE — it cannot carry live browser microphone upstream",
                 "description": "Live duplex voice session. Stays missing until a real bidirectional transport exists.",
                 "signature": _OBJECT_SCHEMA,
+            },
+        ],
+    },
+    {
+        # agents-ears (local ears/voice-input pack): KWS wake, streaming +
+        # offline sherpa STT, ConsentStore meeting detection, WASAPI loopback
+        # capture, JSONL topic spool. Detection never captures — the popup a
+        # plugin renders on meeting.detected is the user's decision point;
+        # ears.capture is the explicit second verb.
+        "name": "ears",
+        "version": "v1",
+        "verbs": [
+            {
+                "verb": "ears.status",
+                "binding": _b_ears_status,
+                "probe": _probe_ears,
+                "description": "Ears engine/model/watcher/capture readiness — booleans and paths, never secrets.",
+                "signature": _OBJECT_SCHEMA,
+            },
+            {
+                "verb": "stt.transcribe",
+                "binding": _b_stt_transcribe,
+                "probe": _probe_ears_engine,
+                "affordances": ["sync", "batch", "local"],
+                "description": "Local STT over a workspace-confined audio file via sherpa-onnx (offline whisper lane default, 'streaming' for the zipformer online recognizer). Emits transcript.delta.",
+                "signature": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}, "lane": {"type": "string"}}},
+            },
+            {
+                "verb": "meeting.status",
+                "binding": _b_meeting_status,
+                "probe": _probe_ears,
+                "description": "Meeting detection state: watcher on/off, allowlisted mic-holders right now, recent detected/ended events.",
+                "signature": _OBJECT_SCHEMA,
+            },
+            {
+                "verb": "meeting.watch",
+                "binding": _b_meeting_watch,
+                "probe": _probe_ears,
+                "description": "Start/stop the ConsentStore mic watcher. meeting.detected emits a notification (the popup path) + topic row — detection only, never captures audio.",
+                "signature": {"type": "object", "properties": {"action": {"type": "string"}, "interval_s": {"type": "number"}}},
+            },
+            {
+                "verb": "meeting.events",
+                "binding": _b_meeting_events,
+                "probe": _probe_ears,
+                "description": "Tail an ears topic spool (meeting.detected/ended, transcript.delta, voice.state, capture.state).",
+                "signature": {"type": "object", "properties": {"topic": {"type": "string"}, "n": {"type": "integer"}}},
+            },
+            {
+                "verb": "ears.capture",
+                "binding": _b_ears_capture,
+                "probe": _probe_ears,
+                "description": "Explicit host audio capture: start mic/loopback recording, stop and write a 16kHz wav into the workspace captures/ dir. Never fires from detection alone.",
+                "signature": {"type": "object", "properties": {"action": {"type": "string"}, "source": {"type": "string"}}},
             },
         ],
     },

@@ -6,6 +6,7 @@ accept: node --import ./src/testing/register-tsx.mjs --experimental-strip-types 
 surface: web
 status: landed
 evidence: M
+board: klanker#311
 provenance: docs/plans/klanker-plugin-architecture.md Rev 4 + docs/spec/daemon-abi-v1.md Rev 1.1
 ---
 

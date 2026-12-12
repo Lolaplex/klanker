@@ -15,7 +15,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | a2a-persona-room | relay | room-conversation-context | relay | open | D |
 | agent-identity-github-app | wire | — | any | open | D |
 | agent-teams | brain | — | any | open | D |
-| agents-ears | cli | — | daemon | open | M |
+| agents-ears | cli | — | daemon | claimed | M |
 | apps-reorg | serve | — | web | open | D |
 | cfg-dead-lane-removal | serve | — | any | open | M |
 | cold-start-auth | serve | — | web | open | M |
@@ -42,7 +42,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | plugin-dwa | serve | plugin-web-shell-host | web | open | D |
 | plugin-home | serve | plugin-web-shell-host | web | open | D |
 | plugin-issues-board | serve | plugin-web-shell-host | web | open | D |
-| plugin-meet | serve | plugin-web-shell-host | any | open | D |
+| plugin-meet | serve | plugin-web-shell-host | any | claimed | D |
 | plugin-node-flow | serve | plugin-web-shell-host | web | open | D |
 | plugin-notes | serve | plugin-web-shell-host | web | open | D |
 | plugin-sheet | serve | plugin-web-shell-host | web | open | D |
@@ -69,7 +69,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```agent-identity-github-app, agent-teams, agents-ears, apps-reorg, cfg-dead-lane-removal, cold-start-auth, deepseek-chat-demo-harvest, design-per-actor-user-planes, explore-store-integration, generative-spaces, goblin-harvest, intent-ui, memory-index-plane-ownership, mixed-host-privacy-heal, pairing-challenge-response, persona-synced-lifecycle, plugin-audio-booth, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-meet, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, room-conversation-context, sandboxed-desktop-stream, scrub-tombstone-metadata, share-remote-role-lookup, sync-content-blob-fetch, sync-inbox-handoffs, sync-tombstone-propagation, sync-workspace-metadata, unified-session-history, user-identity-convergence, user-sync-operator-ux, ws-invite-signed-grants
+```agent-identity-github-app, agent-teams, apps-reorg, cfg-dead-lane-removal, cold-start-auth, deepseek-chat-demo-harvest, design-per-actor-user-planes, explore-store-integration, generative-spaces, goblin-harvest, intent-ui, memory-index-plane-ownership, mixed-host-privacy-heal, pairing-challenge-response, persona-synced-lifecycle, plugin-audio-booth, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, room-conversation-context, sandboxed-desktop-stream, scrub-tombstone-metadata, share-remote-role-lookup, sync-content-blob-fetch, sync-inbox-handoffs, sync-tombstone-propagation, sync-workspace-metadata, unified-session-history, user-identity-convergence, user-sync-operator-ux, ws-invite-signed-grants
 ```
 
 <!-- board:end -->

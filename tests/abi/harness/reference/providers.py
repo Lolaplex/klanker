@@ -109,6 +109,13 @@ PACK_CAPABILITY_PROVIDERS = {
         "onboarding.apply",
         "onboarding.providers",
         "voice.status",
+        # ears pack (agents-ears local input): stt.transcribe stays honestly
+        # missing like the voice transports — it's engine+models gated.
+        "ears.status",
+        "meeting.status",
+        "meeting.watch",
+        "meeting.events",
+        "ears.capture",
         # wave A5: workshop pack (bounded aggregate, hosts, map:* datoms)
         "workshop.snapshot",
         "workshop.hosts",
