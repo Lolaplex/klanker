@@ -90,7 +90,7 @@ describe("W21B UpdateBanner", () => {
     installTauriMock((cmd) => (cmd === "check_for_updates" ? updateInfo : null));
     const view = await renderInDom(React.createElement(UpdateBanner, { startupDelayMs: 5 }));
     await flush(50);
-    assert.match(view.html(), /Klanker 0\.4\.0 available/);
+    assert.match(view.html(), /Klanker v0\.4\.0 available/);
     assert.match(view.html(), /Update &amp; Restart|Update & Restart/);
     assert.match(view.html(), /bug fixes/);
     view.unmount();
@@ -156,9 +156,9 @@ describe("W21B Settings Updates section", () => {
     ) as HTMLButtonElement;
     await act(async () => btn.click());
     await flush(50);
-    assert.match(view.html(), /Version 0\.4\.0 available/);
+    assert.match(view.html(), /Version v0\.4\.0 available/);
     assert.match(view.html(), /Install &amp; Restart|Install & Restart/);
-    assert.match(view.html(), /current 0\.3\.0/);
+    assert.match(view.html(), /current v0\.3\.0/);
     view.unmount();
   });
 
