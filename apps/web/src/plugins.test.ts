@@ -1,0 +1,125 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+// Same bootstrap as serveState.test.ts — api.ts reads caps at import time.
+(globalThis as any).window = { location: { hostname: "localhost" } };
+(globalThis as any).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+(globalThis as any).document = { hidden: false, hasFocus: () => true };
+
+const { validateManifest, renderKind, tierAllows } = await import("./plugins/types.ts");
+const { PluginHost, PluginScope, pluginAssetUrl } = await import("./plugins/host.ts");
+const { BUILTIN_PLUGINS } = await import("./plugins/builtin.ts");
+const { loadRibbonOrder, saveRibbonOrder } = await import("./plugins/usePlugins.ts");
+
+const WS_PLUGIN = {
+  origin: "workspace" as const,
+  row: { id: "ws.board", version: "1.0.0", trust_tier: "L2", enabled: true, origin: "workspace" },
+  manifest: {
+    schema: "plugin/v1" as const,
+    id: "ws.board",
+    name: "Board",
+    version: "1.0.0",
+    trust_tier: "L2" as const,
+    render: "iframe-mcp" as const,
+    entry: "./dist/index.html",
+    icon: { kind: "symbol" as const, value: "layout-grid" },
+    contributions: {
+      tabs: [{ id: "board", title: "Board" }],
+      sidebarItems: [{ id: "board-open", tooltip: "Open board", action: "tab:board" }],
+      overlays: [{ id: "mini", title: "Mini board" }],
+    },
+  },
+};
+
+test("validateManifest mirrors the kernel contract", () => {
+  const good = validateManifest(WS_PLUGIN.manifest);
+  assert.equal(good.id, "ws.board");
+  assert.throws(() => validateManifest(null), /must be an object/);
+  assert.throws(() => validateManifest({ id: "x" }), /missing schema/);
+  assert.throws(() => validateManifest({ schema: "plugin/v1", id: "x", version: "1", trust_tier: "L9" }), /trust_tier/);
+  assert.throws(() => validateManifest({ schema: "plugin/v2", id: "x", version: "1", trust_tier: "L0" }), /plugin\/v1/);
+  assert.throws(() => validateManifest({ schema: "plugin/v1", id: "bad id", version: "1", trust_tier: "L0" }), /unsafe/);
+});
+
+test("renderKind derives from trust tier when render is absent", () => {
+  assert.equal(renderKind(WS_PLUGIN.manifest), "iframe-mcp");
+  assert.equal(renderKind({ ...WS_PLUGIN.manifest, trust_tier: "L0", render: undefined }), "css-only");
+  assert.equal(renderKind({ ...WS_PLUGIN.manifest, trust_tier: "L1", render: undefined }), "shadow-wc");
+});
+
+test("tierAllows encodes the allowed-tiers table", () => {
+  assert.equal(tierAllows("css-only", "theme"), true);
+  assert.equal(tierAllows("css-only", "tab"), false);
+  assert.equal(tierAllows("shadow-wc", "tab"), true);
+  assert.equal(tierAllows("iframe-mcp", "avatar"), false);
+  assert.equal(tierAllows("iframe-mcp", "overlay"), true);
+});
+
+test("pluginAssetUrl: workspace plugins go through the jailed dist mount", () => {
+  const inst = { endpoint: { base_url: "http://127.0.0.1:8787" } } as any;
+  const url = pluginAssetUrl(WS_PLUGIN, "./dist/index.html", inst, "ws_1");
+  assert.equal(url, "http://127.0.0.1:8787/plugins/ws.board/dist/index.html?workspace=ws_1");
+  const builtin = { ...BUILTIN_PLUGINS[0] };
+  assert.equal(pluginAssetUrl(builtin, "./index.js", inst, "ws_1"), "/builtin/builtin.probe/index.js");
+});
+
+test("PluginHost contribution views: ribbon defaults + sidebarItems", () => {
+  const host = new PluginHost({} as any, "ws_1");
+  const ribbon = host.ribbonEntries([WS_PLUGIN, ...BUILTIN_PLUGINS]);
+  const keys = ribbon.map((r) => r.key);
+  // sidebarItems entry
+  assert.ok(keys.includes("ws.board:board-open"));
+  // auto ribbon entries for tabs + overlays (sidebarDefault unset)
+  assert.ok(keys.includes("ws.board:board"));
+  assert.ok(keys.includes("ws.board:mini"));
+  // builtin probe's tab gets an auto entry too
+  assert.ok(keys.includes("builtin.probe:probe"));
+  const open = ribbon.find((r) => r.key === "ws.board:board-open");
+  assert.equal(open?.action, "tab:board");
+  const auto = ribbon.find((r) => r.key === "ws.board:board");
+  assert.equal(auto?.action, "tab:board");
+
+  const tabs = host.tabs([WS_PLUGIN, ...BUILTIN_PLUGINS]);
+  assert.deepEqual(tabs.map((t) => t.key).sort(), ["builtin.probe:probe", "ws.board:board"]);
+  const overlays = host.overlays([WS_PLUGIN]);
+  assert.equal(overlays[0]?.title, "Mini board");
+});
+
+test("ribbon opt-out: sidebarDefault false suppresses auto entries", () => {
+  const host = new PluginHost({} as any, "ws_1");
+  const quiet = {
+    ...WS_PLUGIN,
+    manifest: {
+      ...WS_PLUGIN.manifest,
+      contributions: { ...WS_PLUGIN.manifest.contributions, sidebarDefault: false },
+    },
+  };
+  const keys = host.ribbonEntries([quiet]).map((r) => r.key);
+  assert.deepEqual(keys, ["ws.board:board-open"]); // explicit sidebarItems stay
+});
+
+test("PluginScope runs disposers LIFO and is idempotent", () => {
+  const scope = new PluginScope();
+  const order: number[] = [];
+  scope.add(() => order.push(1));
+  scope.add(() => order.push(2));
+  scope.dispose();
+  scope.dispose();
+  assert.deepEqual(order, [2, 1]);
+  // adding after dispose runs the disposer immediately (nothing leaks)
+  let ran = false;
+  scope.add(() => { ran = true; });
+  assert.equal(ran, true);
+});
+
+test("ribbon order persistence round-trips through localStorage", () => {
+  const store = new Map<string, string>();
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: () => {},
+  };
+  saveRibbonOrder("inst1", "ws1", ["a:1", "b:2"]);
+  assert.deepEqual(loadRibbonOrder("inst1", "ws1"), ["a:1", "b:2"]);
+  assert.deepEqual(loadRibbonOrder("inst1", "ws2"), []);
+});

@@ -1,0 +1,79 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../services/api";
+import type { KlankerInstance } from "../types/klanker";
+import { BUILTIN_PLUGINS } from "./builtin";
+import { PluginHost } from "./host";
+import type { LoadedPlugin } from "./types";
+
+const LS_RIBBON_ORDER = "klanker.plugins.ribbonOrder";
+const LS_OVERLAY_POS = "klanker.plugins.overlayPos";
+
+export function loadRibbonOrder(instId: string, ws: string): string[] {
+  try {
+    const raw = localStorage.getItem(`${LS_RIBBON_ORDER}.${instId}.${ws}`);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch { return []; }
+}
+
+export function saveRibbonOrder(instId: string, ws: string, order: string[]): void {
+  try { localStorage.setItem(`${LS_RIBBON_ORDER}.${instId}.${ws}`, JSON.stringify(order)); } catch {}
+}
+
+export function loadOverlayPos(instId: string, ws: string): Record<string, { x: number; y: number }> {
+  try {
+    const raw = localStorage.getItem(`${LS_OVERLAY_POS}.${instId}.${ws}`);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, { x: number; y: number }>) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch { return {}; }
+}
+
+export function saveOverlayPos(instId: string, ws: string, pos: Record<string, { x: number; y: number }>): void {
+  try { localStorage.setItem(`${LS_OVERLAY_POS}.${instId}.${ws}`, JSON.stringify(pos)); } catch {}
+}
+
+/** Loads the workspace plugin table (builtins + ws-installed enabled rows)
+ *  and keeps it fresh off the `plugin` stream topic. Exposes the host plus
+ *  contribution views for the shell to mount. */
+export function usePlugins(inst: KlankerInstance | null, workspaceId: string) {
+  const [plugins, setPlugins] = useState<LoadedPlugin[]>([]);
+  const [reloadTick, setReloadTick] = useState(0);
+  const hostRef = useRef<PluginHost | null>(null);
+
+  const host = useMemo(() => {
+    if (!inst || !workspaceId) return null;
+    hostRef.current = new PluginHost(inst, workspaceId);
+    return hostRef.current;
+  }, [inst, workspaceId]);
+
+  useEffect(() => {
+    if (!host) { setPlugins([]); return; }
+    let cancelled = false;
+    void host.load(BUILTIN_PLUGINS).then((rows) => {
+      if (!cancelled) setPlugins(rows);
+    });
+    return () => { cancelled = true; };
+  }, [host, reloadTick]);
+
+  // Hot reload off the plugin stream topic — install/enable/disable deltas
+  // repull the table (baseline replace, never a client-side patch attempt).
+  useEffect(() => {
+    if (!inst || !workspaceId) return;
+    const ctrl = new AbortController();
+    void api
+      .abiStream(inst, ["plugin"], () => setReloadTick((n) => n + 1), { signal: ctrl.signal })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [inst, workspaceId]);
+
+  const contributions = useMemo(() => {
+    if (!host) return { ribbon: [], tabs: [], overlays: [] };
+    return {
+      ribbon: host.ribbonEntries(plugins),
+      tabs: host.tabs(plugins),
+      overlays: host.overlays(plugins),
+    };
+  }, [host, plugins]);
+
+  return { host, plugins, ...contributions };
+}

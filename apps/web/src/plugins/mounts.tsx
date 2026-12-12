@@ -1,0 +1,225 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Activity, BookOpen, Calendar, Globe, LayoutGrid, Map as MapIcon,
+  Monitor, PenTool, Puzzle, Terminal, Mic, X,
+} from "lucide-react";
+import type { PluginHost, OverlayEntry, RibbonEntry, TabEntry } from "./host";
+import type { LoadedPlugin, PluginIcon } from "./types";
+
+const SYMBOL_ICONS: Record<string, typeof Activity> = {
+  activity: Activity, "book-open": BookOpen, calendar: Calendar, globe: Globe,
+  "layout-grid": LayoutGrid, map: MapIcon, monitor: Monitor, "pen-tool": PenTool,
+  terminal: Terminal, mic: Mic,
+};
+
+function RibbonGlyph({ icon, assetBase }: { icon?: PluginIcon; assetBase?: string }) {
+  if (icon?.kind === "image" && assetBase) {
+    return <img src={`${assetBase}/${icon.value.replace(/^\.\//, "")}`} alt="" className="h-4 w-4" />;
+  }
+  if (icon?.kind === "svg" && assetBase) {
+    return <img src={`${assetBase}/${icon.value.replace(/^\.\//, "")}`} alt="" className="h-4 w-4" />;
+  }
+  const Cmp = (icon?.kind === "symbol" && SYMBOL_ICONS[icon.value]) || Puzzle;
+  return <Cmp className="h-4 w-4" />;
+}
+
+/** Right-edge ribbon — Obsidian-style icon strip for every plugin surface.
+ *  Click dispatches the entry's action (`tab:`/`overlay:`); drag reorders,
+ *  order persists in `ui-state` (host-persisted by the caller). */
+export function PluginRibbon({
+  entries,
+  order,
+  plugins,
+  onAction,
+  onReorder,
+}: {
+  entries: RibbonEntry[];
+  order: string[];
+  plugins: LoadedPlugin[];
+  onAction: (entry: RibbonEntry) => void;
+  onReorder: (order: string[]) => void;
+}) {
+  const byKey = new Map(entries.map((e) => [e.key, e]));
+  const ordered = [
+    ...order.map((k) => byKey.get(k)).filter((e): e is RibbonEntry => Boolean(e)),
+    ...entries.filter((e) => !order.includes(e.key)),
+  ];
+  const dragKey = useRef<string | null>(null);
+  if (!ordered.length) return null;
+  return (
+    <div
+      className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto border-l border-subtle bg-surface py-2"
+      data-testid="plugin-ribbon"
+    >
+      {ordered.map((e) => {
+        const plugin = plugins.find((p) => p.manifest.id === e.pluginId);
+        const assetBase = plugin?.origin === "first-party" ? `/builtin/${e.pluginId}` : undefined;
+        return (
+          <button
+            key={e.key}
+            type="button"
+            draggable
+            title={e.label}
+            data-ribbon-key={e.key}
+            onClick={() => onAction(e)}
+            onDragStart={() => { dragKey.current = e.key; }}
+            onDragOver={(ev) => ev.preventDefault()}
+            onDrop={() => {
+              const from = dragKey.current;
+              dragKey.current = null;
+              if (!from || from === e.key) return;
+              const next = ordered.map((x) => x.key).filter((k) => k !== from);
+              next.splice(next.indexOf(e.key) + 1, 0, from);
+              onReorder(next);
+            }}
+            className="flex h-9 w-9 items-center justify-center rounded-md text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary"
+          >
+            <RibbonGlyph icon={e.icon} assetBase={assetBase} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** VSCode-style center tab strip: shell tabs (chat/workshop) plus open
+ *  plugin tabs. Only rendered while at least one plugin tab exists. */
+export function PluginTabStrip({
+  mainView,
+  openTabs,
+  activePluginKey,
+  onSelect,
+  onClose,
+}: {
+  mainView: string;
+  openTabs: TabEntry[];
+  activePluginKey: string | null;
+  onSelect: (view: "chat" | "workshop" | string) => void;
+  onClose: (key: string) => void;
+}) {
+  if (!openTabs.length) return null;
+  const tabCls = (active: boolean) =>
+    `flex h-8 items-center gap-1.5 border-r border-subtle px-3 font-mono text-[11px] transition-colors ${
+      active ? "bg-surface text-ink-primary" : "text-ink-dim hover:bg-surface-hover hover:text-ink-secondary"
+    }`;
+  return (
+    <div className="flex h-8 shrink-0 items-stretch overflow-x-auto border-b border-subtle bg-surface-raised" data-testid="plugin-tabstrip">
+      <button type="button" className={tabCls(mainView === "chat" && !activePluginKey)} onClick={() => onSelect("chat")}>Chat</button>
+      <button type="button" className={tabCls(mainView === "workshop")} onClick={() => onSelect("workshop")}>Workshop</button>
+      {openTabs.map((t) => (
+        <div key={t.key} className={`${tabCls(activePluginKey === t.key)} group`} role="button" tabIndex={0}
+          onClick={() => onSelect(t.key)} onKeyDown={(ev) => ev.key === "Enter" && onSelect(t.key)}>
+          <span className="truncate">{t.title}</span>
+          <button
+            type="button"
+            aria-label={`Close ${t.title}`}
+            onClick={(ev) => { ev.stopPropagation(); onClose(t.key); }}
+            className="rounded p-0.5 opacity-0 transition-opacity hover:bg-surface-active group-hover:opacity-100"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Mounts one plugin tab's render surface; owns the PluginScope lifetime. */
+export function PluginTabSurface({
+  host,
+  plugin,
+  tabKey,
+}: {
+  host: PluginHost;
+  plugin: LoadedPlugin;
+  tabKey: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let scope;
+    try {
+      scope = host.mountSurface(plugin, el, { contribution: tabKey });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    const watch = window.setInterval(() => {
+      if (el.dataset.pluginError) {
+        setError(el.dataset.pluginError);
+        window.clearInterval(watch);
+      }
+    }, 500);
+    return () => {
+      window.clearInterval(watch);
+      scope?.dispose();
+    };
+  }, [host, plugin, tabKey]);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-plugin-tab={tabKey}>
+      {error ? (
+        <div className="m-3 rounded-md border border-amber-500/45 bg-surface px-3 py-2 font-mono text-[11px] text-amber-500">
+          plugin {plugin.manifest.id} failed to mount: {error}
+        </div>
+      ) : null}
+      <div ref={ref} className="min-h-0 flex-1" />
+    </div>
+  );
+}
+
+/** Floating plugin overlay window — draggable, bounds persisted by caller. */
+export function PluginOverlayWindow({
+  host,
+  plugin,
+  entry,
+  pos,
+  onMove,
+  onClose,
+}: {
+  host: PluginHost;
+  plugin: LoadedPlugin;
+  entry: OverlayEntry;
+  pos: { x: number; y: number };
+  onMove: (x: number, y: number) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ dx: number; dy: number } | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const scope = host.mountSurface(plugin, el, { contribution: entry.key });
+    return () => scope.dispose();
+  }, [host, plugin, entry.key]);
+  return (
+    <div
+      className="absolute z-40 flex h-64 w-80 flex-col overflow-hidden rounded-lg border border-strong bg-surface shadow-2xl"
+      style={{ left: pos.x, top: pos.y }}
+      data-plugin-overlay={entry.key}
+    >
+      <div
+        className={`flex h-8 shrink-0 items-center justify-between border-b border-subtle bg-surface-raised px-2 ${entry.draggable ? "cursor-move" : ""}`}
+        onPointerDown={(ev) => {
+          if (!entry.draggable) return;
+          const r = (ev.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+          drag.current = { dx: ev.clientX - r.left, dy: ev.clientY - r.top };
+          (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
+        }}
+        onPointerMove={(ev) => {
+          if (!drag.current) return;
+          onMove(Math.max(0, ev.clientX - drag.current.dx), Math.max(0, ev.clientY - drag.current.dy));
+        }}
+        onPointerUp={() => { drag.current = null; }}
+      >
+        <span className="truncate font-mono text-[11px] text-ink-secondary">{entry.title}</span>
+        <button type="button" aria-label={`Close ${entry.title}`} onClick={onClose}
+          className="rounded p-1 text-ink-dim hover:bg-surface-hover hover:text-ink-primary">
+          <X className="h-3 w-3" />
+        </button>
+      </div>
+      <div ref={ref} className="min-h-0 flex-1" />
+    </div>
+  );
+}

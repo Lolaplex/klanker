@@ -2588,6 +2588,78 @@ export const api = {
     return st;
   },
 
+  /** POST /v1/abi/call — unary abi/v1 verb invocation. Throws AbiError on
+   *  the kernel error envelope (HTTP status is only a projection). */
+  async abiCall<T = unknown>(
+    inst: KlankerInstance,
+    verb: string,
+    params: Record<string, unknown>,
+    scope: Record<string, unknown> = {}
+  ): Promise<T> {
+    const res = await authedFetch(inst, `${base(inst)}/v1/abi/call`, {
+      method: "POST",
+      headers: headers(inst, true),
+      body: JSON.stringify({ schema: "abi/v1", verb, scope, params }),
+    });
+    const body = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      result?: T;
+      error?: { code?: string; message?: string; details?: unknown; retryable?: boolean };
+    } | null;
+    if (!body || body.ok !== true) {
+      const err = body?.error;
+      throw new AbiError(err?.code || `http_${res.status}`, err?.message || `abi call ${verb} failed`, err?.details, err?.retryable === true);
+    }
+    return body.result as T;
+  },
+
+  /** GET /v1/abi/stream — multiplexed SSE subscription. Feeds parsed frames
+   *  to onFrame until the signal aborts or the stream ends. Returns the last
+   *  resume cursor seen. */
+  async abiStream(
+    inst: KlankerInstance,
+    topics: string[],
+    onFrame: (frame: AbiStreamFrame) => void,
+    opts: { cursor?: string; signal?: AbortSignal } = {}
+  ): Promise<string | null> {
+    const qs = new URLSearchParams({ topics: topics.join(",") });
+    if (opts.cursor) qs.set("cursor", opts.cursor);
+    const res = await authedFetch(inst, `${base(inst)}/v1/abi/stream?${qs}`, { signal: opts.signal });
+    if (!res.ok || !res.body) throw new AbiError(`http_${res.status}`, `abi stream failed: ${res.status}`);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let cursor: string | null = opts.cursor || null;
+    const emitFrame = (raw: string) => {
+      let data = "";
+      for (const line of raw.split("\n")) {
+        if (line.startsWith("data:")) data += (data ? "\n" : "") + line.slice(5).trimStart();
+      }
+      if (!data) return;
+      try {
+        const frame = JSON.parse(data) as AbiStreamFrame;
+        if (typeof frame.cursor === "string") cursor = frame.cursor;
+        onFrame(frame);
+      } catch { /* a non-JSON line is not a frame */ }
+    };
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buf.indexOf("\n\n")) >= 0) {
+          emitFrame(buf.slice(0, idx));
+          buf = buf.slice(idx + 2);
+        }
+      }
+      if (buf.trim()) emitFrame(buf);
+    } finally {
+      reader.cancel().catch(() => {});
+    }
+    return cursor;
+  },
+
   /** Spawn/attach the managed local serve and return the instance plus its
    *  bearer secret in one shot (desktop only). */
   /** One-time import of legacy app settings from `~/.klanker` (pre-thin-shell
@@ -3041,6 +3113,37 @@ export interface AgentAuthSession {
   needs_code?: boolean;
   error?: string;
   authenticated?: boolean;
+}
+
+/** Kernel error envelope from /v1/abi/* — `code` is the abi/v1 taxonomy
+ *  (unauthorized, forbidden, not_found, invalid_request, conflict,
+ *  missing_capability, ambiguous_capability, provider_unavailable,
+ *  host_offline, …); HTTP status is only a projection of it. */
+export class AbiError extends Error {
+  code: string;
+  details?: unknown;
+  retryable: boolean;
+  constructor(code: string, message: string, details?: unknown, retryable = false) {
+    super(message);
+    this.name = "AbiError";
+    this.code = code;
+    this.details = details;
+    this.retryable = retryable;
+  }
+}
+
+/** One frame off the multiplexed /v1/abi/stream SSE subscription. */
+export interface AbiStreamFrame {
+  event?: string;
+  op?: string;
+  kind?: string;
+  topic?: string;
+  generation?: number;
+  seq?: number;
+  cursor?: string;
+  data?: unknown;
+  payload?: unknown;
+  [k: string]: unknown;
 }
 
 export interface ServeStatus {

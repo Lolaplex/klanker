@@ -13,6 +13,9 @@ import {
   HubLink,
 } from "./types/klanker";
 import { api, caps, isMounted, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
+import { usePlugins, loadRibbonOrder, saveRibbonOrder, loadOverlayPos, saveOverlayPos } from "./plugins/usePlugins";
+import { PluginRibbon, PluginTabStrip, PluginTabSurface, PluginOverlayWindow } from "./plugins/mounts";
+import type { RibbonEntry } from "./plugins/host";
 import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
 import { Dialog } from "./components/ui/Dialog";
@@ -497,6 +500,62 @@ export function App() {
 
   const firstWorkspaceId = tree.workspaces[0]?.id || "";
   const effectiveSelWs = selWs || firstWorkspaceId;
+
+  // --- plugin host: builtins + ws-installed plugins, contributions →
+  // ribbon (far-right strip), center tab strip, floating overlays -------
+  const plugins = usePlugins(activeInstance, effectiveSelWs);
+  const [ribbonOrder, setRibbonOrder] = useState<string[]>([]);
+  const [openPluginTabs, setOpenPluginTabs] = useState<string[]>([]);
+  const [activePluginTab, setActivePluginTab] = useState<string | null>(null);
+  const [openOverlays, setOpenOverlays] = useState<string[]>([]);
+  const [overlayPos, setOverlayPos] = useState<Record<string, { x: number; y: number }>>({});
+
+  useEffect(() => {
+    if (!activeInstance || !effectiveSelWs) return;
+    setRibbonOrder(loadRibbonOrder(activeInstance.id, effectiveSelWs));
+    setOverlayPos(loadOverlayPos(activeInstance.id, effectiveSelWs));
+    setOpenPluginTabs([]);
+    setActivePluginTab(null);
+    setOpenOverlays([]);
+  }, [activeInstance?.id, effectiveSelWs]);
+
+  const pluginTabMeta = activePluginTab
+    ? plugins.tabs.find((t) => t.key === activePluginTab) ?? null
+    : null;
+  const activePlugin = pluginTabMeta
+    ? plugins.plugins.find((p) => p.manifest.id === pluginTabMeta.pluginId) ?? null
+    : null;
+
+  const onRibbonAction = (e: RibbonEntry) => {
+    const [kind, id] = e.action.split(":");
+    const key = `${e.pluginId}:${id}`;
+    if (kind === "tab") {
+      setOpenPluginTabs((prev) => (prev.includes(key) ? prev : [...prev, key]));
+      setActivePluginTab(key);
+      setMainView("chat");
+    } else if (kind === "overlay") {
+      setOpenOverlays((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+      if (!overlayPos[key]) {
+        const next = { ...overlayPos, [key]: { x: 120 + openOverlays.length * 32, y: 120 + openOverlays.length * 32 } };
+        setOverlayPos(next);
+        if (activeInstance) saveOverlayPos(activeInstance.id, effectiveSelWs, next);
+      }
+    }
+  };
+
+  const onSelectTab = (view: string) => {
+    if (view === "chat") { setActivePluginTab(null); setMainView("chat"); }
+    else if (view === "workshop") setMainView("workshop");
+    else { setActivePluginTab(view); setMainView("chat"); }
+  };
+
+  const onClosePluginTab = (key: string) => {
+    setOpenPluginTabs((prev) => {
+      const next = prev.filter((k) => k !== key);
+      if (activePluginTab === key) setActivePluginTab(next[next.length - 1] ?? null);
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!selWs) return;
@@ -2808,6 +2867,13 @@ export function App() {
             />
             <UpdateBanner hidden={settingsOpen} />
           </div>
+          <PluginTabStrip
+            mainView={mainView}
+            openTabs={plugins.tabs.filter((t) => openPluginTabs.includes(t.key))}
+            activePluginKey={activePluginTab}
+            onSelect={onSelectTab}
+            onClose={onClosePluginTab}
+          />
           {activeInstance ? (
             <>
               {relayCompat.note && (
@@ -2858,6 +2924,9 @@ export function App() {
               ) : (
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
+                  {plugins.host && activePlugin && pluginTabMeta ? (
+                    <PluginTabSurface host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} />
+                  ) : (
                   <ChatConsole
                     key={`${activeInstance.id}:${openChat?.id ?? ""}`}
                     instance={activeInstance}
@@ -2984,6 +3053,7 @@ export function App() {
                     decideError={approvals.decideError}
                     onDecide={(allow, remember) => void approvals.handleDecide(allow, remember)}
                   />
+                  )}
                 </div>
                 {railMounted && (
                   <Suspense fallback={null}>
@@ -3014,6 +3084,41 @@ export function App() {
           )}
         </div>
       </div>
+
+      {activeInstance && (
+        <PluginRibbon
+          entries={plugins.ribbon}
+          order={ribbonOrder}
+          plugins={plugins.plugins}
+          onAction={onRibbonAction}
+          onReorder={(next) => {
+            setRibbonOrder(next);
+            saveRibbonOrder(activeInstance.id, effectiveSelWs, next);
+          }}
+        />
+      )}
+
+      {plugins.host && openOverlays.map((key) => {
+        const entry = plugins.overlays.find((o) => o.key === key);
+        const plugin = entry && plugins.plugins.find((p) => p.manifest.id === entry.pluginId);
+        if (!entry || !plugin) return null;
+        const pos = overlayPos[key] ?? { x: 120, y: 120 };
+        return (
+          <PluginOverlayWindow
+            key={key}
+            host={plugins.host!}
+            plugin={plugin}
+            entry={entry}
+            pos={pos}
+            onMove={(x, y) => {
+              const next = { ...overlayPos, [key]: { x, y } };
+              setOverlayPos(next);
+              if (activeInstance) saveOverlayPos(activeInstance.id, effectiveSelWs, next);
+            }}
+            onClose={() => setOpenOverlays((prev) => prev.filter((k) => k !== key))}
+          />
+        );
+      })}
 
       {newWsOpen && activeInstance && (
         <Suspense fallback={null}>
