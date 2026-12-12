@@ -1172,13 +1172,20 @@ def _b_voice_speak(kernel, params, _caller, _scope):
     from agents_voice.local import synthesize_local
 
     pack = str(params.get("pack") or "tts-melo")
-    try:
-        sid = int(params.get("voice") or 0)
-    except ValueError:
-        raise VerbError("invalid_request", "voice.speak voice must be a speaker-id integer", {"surface": "voice.speak"})
+    raw_voice = params.get("voice")
+    sid, voicepack = 0, ""
+    if raw_voice not in (None, ""):
+        s = str(raw_voice)
+        if s.lstrip("-").isdigit():
+            sid = int(s)
+        else:
+            voicepack = s  # a cached clone name (agents-voice voicepack add) — needs pack=tts-zipvoice
     speed = float(params.get("speed") or 1.0)
     try:
-        wav = synthesize_local(text, resolve_models_dir(load_config()), pack=pack, sid=sid, speed=speed)
+        wav = synthesize_local(
+            text, resolve_models_dir(load_config()), pack=pack,
+            sid=sid, speed=speed, voicepack=voicepack,
+        )
     except VerbError:
         raise
     except Exception as e:  # noqa: BLE001
@@ -1189,6 +1196,7 @@ def _b_voice_speak(kernel, params, _caller, _scope):
         "bytes": len(wav),
         "provider": "sherpa-local",
         "pack": pack,
+        "voicepack": voicepack or None,
     }
 
 
@@ -2035,7 +2043,7 @@ PACKS: list[dict[str, Any]] = [
                 "binding": _b_voice_speak,
                 "probe": _probe_voice_local,
                 "affordances": ["sync", "batch"],
-                "description": "Local TTS — sherpa-onnx OfflineTts over a fetched pack (agents-voice models fetch), returns wav bytes as base64. The offline counterpart to voice.synthesize (Groq cloud).",
+                "description": "Local TTS — sherpa-onnx OfflineTts over a fetched pack (agents-voice models fetch), returns wav bytes as base64. voice=<name> selects a cached clone (agents-voice voicepack add) with pack=tts-zipvoice — zero-shot, no training. The offline counterpart to voice.synthesize (Groq cloud).",
                 "signature": {
                     "type": "object",
                     "required": ["text"],
