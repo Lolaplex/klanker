@@ -117,7 +117,9 @@ export function ProviderModelPicker({
     const py = parentRect?.top ?? 0;
     let left = r.right + 8;
     if (left + cardW > window.innerWidth - 8) left = Math.max(8, r.left - cardW - 8);
-    const top = Math.max(8, Math.min(r.top, window.innerHeight - cardH - 8));
+    let top = Math.min(r.top, window.innerHeight - cardH - 8);
+    if (sc && cardH <= sc.height) top = Math.min(top, sc.bottom - cardH);
+    top = Math.max(8, top);
     setCardPos((prev) => {
       const next = { left: left - px, top: top - py };
       return prev && prev.left === next.left && prev.top === next.top ? prev : next;

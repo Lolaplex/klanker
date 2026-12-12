@@ -81,9 +81,11 @@ export function Select({
                 disabled={o.disabled}
                 className="flex min-h-11 items-center gap-2 px-2 py-2 text-ink-secondary data-[highlighted]:bg-hover data-[highlighted]:text-ink-primary data-[selected]:text-ink-primary cursor-pointer outline-none data-[disabled]:opacity-40 data-[disabled]:cursor-not-allowed md:min-h-8 md:py-1.5"
               >
-                <BaseSelect.ItemIndicator className="w-4 shrink-0">
-                  <Check className="w-3.5 h-3.5" />
-                </BaseSelect.ItemIndicator>
+                {variant !== "pill" ? (
+                  <BaseSelect.ItemIndicator className="w-4 shrink-0">
+                    <Check className="w-3.5 h-3.5" />
+                  </BaseSelect.ItemIndicator>
+                ) : null}
                 {o.icon ? <span className="flex h-4 w-4 shrink-0 items-center justify-center text-ink-muted">{o.icon}</span> : null}
                 <BaseSelect.ItemText className="min-w-0 flex-1">
                   {o.hint ? (
@@ -93,6 +95,11 @@ export function Select({
                     </span>
                   ) : o.label}
                 </BaseSelect.ItemText>
+                {variant === "pill" ? (
+                  <BaseSelect.ItemIndicator className="ml-auto w-4 shrink-0">
+                    <Check className="w-3.5 h-3.5" />
+                  </BaseSelect.ItemIndicator>
+                ) : null}
               </BaseSelect.Item>
             ))}
           </BaseSelect.Popup>
