@@ -37,7 +37,8 @@ export function Select({
   placeholder?: string;
   testId?: string;
   variant?: "default" | "pill" | "compact";
-  /** Trigger glyph — icon-only below md, icon + label on desktop. */
+  /** Trigger glyph — icon + label; collapses to icon-only inside a narrow
+      size container (e.g. the composer strip), regardless of viewport. */
   icon?: React.ReactNode;
 }) {
   const hasWidth = /(?:^|\s)w-/.test(className);
@@ -45,7 +46,7 @@ export function Select({
   const pillBase = "inline-flex items-center gap-1.5 rounded-full border border-subtle bg-transparent text-[11px] font-mono text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary focus:border-strong outline-none transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed h-10 md:h-8 whitespace-nowrap";
   const variantClass = variant === "pill"
     ? icon
-      ? `${pillBase} w-10 justify-center px-0 md:w-auto md:justify-between md:px-2.5`
+      ? `${pillBase} justify-between px-2.5 cq-icon-circle`
       : `${pillBase} justify-between px-2.5`
     : variant === "compact"
       ? `${hasWidth ? "" : "w-full "}h-8 min-h-0 bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2 py-1 text-[11px] text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`
@@ -62,12 +63,12 @@ export function Select({
         className={[variantClass, className].filter(Boolean).join(" ")}
       >
         {icon ? <span className="flex items-center">{icon}</span> : null}
-        <span className={icon ? "hidden md:contents" : "contents"}>
+        <span className={icon ? "contents cq-hide" : "contents"}>
           <BaseSelect.Value placeholder={placeholder}>
             {selectedOption ? selectedOption.label : placeholder}
           </BaseSelect.Value>
         </span>
-        <BaseSelect.Icon className={icon ? "hidden text-ink-dim md:inline-flex" : "text-ink-dim"}>
+        <BaseSelect.Icon className={icon ? "text-ink-dim cq-hide" : "text-ink-dim"}>
           <ChevronDown className="w-3 h-3" />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
