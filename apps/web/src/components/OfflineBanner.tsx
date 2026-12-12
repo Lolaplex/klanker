@@ -24,10 +24,14 @@ function cacheLines(meta: OfflineMetadataV1 | null): string[] {
 export function OfflineBanner({
   state,
   onRetry,
+  retrying = false,
+  retryLabel = "Retry now",
   cachedMeta = null,
 }: {
   state: ConnectionState;
   onRetry?: () => void;
+  retrying?: boolean;
+  retryLabel?: string;
   cachedMeta?: OfflineMetadataV1 | null;
 }) {
   if (state === "online") return null;
@@ -57,11 +61,12 @@ export function OfflineBanner({
         <button
           type="button"
           onClick={onRetry}
+          disabled={retrying}
           data-testid="offline-retry"
-          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-2 rounded-md border border-accent bg-accent px-3 text-[11px] font-medium text-accent-ink transition-colors hover:bg-accent-hover"
+          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-2 rounded-md border border-accent bg-accent px-3 text-[11px] font-medium text-accent-ink transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
         >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Retry now
+          <RefreshCw className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`} />
+          {retrying ? "Restarting…" : retryLabel}
         </button>
       )}
     </div>

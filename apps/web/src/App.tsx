@@ -12,7 +12,7 @@ import {
   ProviderRow,
   HubLink,
 } from "./types/klanker";
-import { api, caps, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
+import { api, caps, isMounted, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
 import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
 import { Dialog } from "./components/ui/Dialog";
@@ -877,6 +877,31 @@ export function App() {
   const deviceOnline = useReconnectRefresh(() => {
     void refreshLiveLanes();
   });
+  const [serveRetrying, setServeRetrying] = useState(false);
+  // Retry on "can't reach host": when the dead instance rides the managed
+  // serve (local, or a remote mounted through it) a bare re-probe can never
+  // succeed — restart the serve like the tray action does, then refresh.
+  // A direct-endpoint remote keeps the plain re-probe.
+  const retryConnection = async () => {
+    const current = activeInstance;
+    const ridesManagedServe = Boolean(
+      caps.spawn && current && (current.kind === "local" || isMounted(current))
+    );
+    if (!ridesManagedServe) {
+      await refreshLiveLanes();
+      return;
+    }
+    setServeRetrying(true);
+    try {
+      await api.serveRestart(settingsRef.current.hub_mode).catch(() => null);
+      await refreshLiveLanes();
+    } finally {
+      setServeRetrying(false);
+    }
+  };
+  const retryRestartsServe = Boolean(
+    caps.spawn && activeInstance && (activeInstance.kind === "local" || isMounted(activeInstance))
+  );
   const connectionState = resolveConnectionState({ deviceOnline, status: herdStatus });
 
   useEffect(() => {
@@ -2776,7 +2801,9 @@ export function App() {
           <div className="shrink-0 px-3 pt-2 empty:hidden">
             <OfflineBanner
               state={connectionState}
-              onRetry={() => void refreshLiveLanes()}
+              onRetry={() => void retryConnection()}
+              retrying={serveRetrying}
+              retryLabel={retryRestartsServe ? "Restart serve" : "Retry now"}
               cachedMeta={offlineShell ? offlineMeta : null}
             />
             <UpdateBanner hidden={settingsOpen} />
