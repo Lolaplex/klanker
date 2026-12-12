@@ -12,20 +12,152 @@ import logging
 log = logging.getLogger("klanker.hooks")
 
 
+def _full_sha_for_reference(session_id: str, digest: str) -> str:
+    """Best-effort pinned full sha for a user-visible short reference.
+
+    Trace spill metadata and harness ``<ref>/<page>`` markers replicate the
+    full sha256 even when the model passes only the 12-character digest.
+    Using that replicated full address avoids letting a peer choose among
+    prefix collisions.  If the session does not pin the prefix, fall back to
+    the original digest query (the blob lane still verifies whatever full
+    object it receives).
+    """
+    import re
+
+    query = str(digest or "").strip().lower()
+    if len(query) == 64:
+        return query
+    if not 12 <= len(query) < 64:
+        return query
+    session = str(session_id or "").strip()
+    if session.startswith("trace:"):
+        session = session[len("trace:"):].strip()
+    if not session:
+        return query
+    try:
+        from agents_traces.store import TraceStore
+
+        events = TraceStore().iter_events(session_id=session)
+    except Exception:  # noqa: BLE001 - the local reader already owns hard failures
+        return query
+    matches: set[str] = set()
+
+    def add_sha(raw) -> None:
+        sha = str(raw or "").strip().lower()
+        if len(sha) == 64 and all(ch in "0123456789abcdef" for ch in sha):
+            if sha.startswith(query):
+                matches.add(sha)
+
+    tag_re = re.compile(r"<(?:ref|page)\b[^>]*>")
+    attr_re = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=\"([^\"]*)\"")
+    try:
+        for event in events:
+            meta = event.metadata if isinstance(event.metadata, dict) else {}
+            for prefix in ("", "result_", "error_", "stack_"):
+                short = str(meta.get(f"{prefix}digest") or "").strip().lower()
+                sha = str(meta.get(f"{prefix}sha256") or "").strip().lower()
+                if short == query or sha.startswith(query):
+                    add_sha(sha)
+            texts = [meta.get("content"), meta.get("prompt"),
+                     getattr(event, "result", ""), getattr(event, "error", ""),
+                     getattr(event, "stack", "")]
+            for value in texts:
+                if not isinstance(value, str) or "digest" not in value:
+                    continue
+                for tag in tag_re.findall(value):
+                    attrs = {k.lower(): v for k, v in attr_re.findall(tag)}
+                    short = str(attrs.get("digest") or "").strip().lower()
+                    sha = str(attrs.get("sha256") or "").strip().lower()
+                    if short == query or sha.startswith(query):
+                        add_sha(sha)
+    except Exception:  # noqa: BLE001 - malformed replica state must not invent a pin
+        return query
+    if len(matches) == 1:
+        return next(iter(matches))
+    if len(matches) > 1:
+        from .blobfetch import BlobFetchError
+
+        raise BlobFetchError(
+            "ambiguous_digest",
+            f"digest prefix {query} matches multiple bodies in session {session}",
+            status=400)
+    return query
+
+
 def traces_content_backend(session_id: str, digest: str, offset: int = 0, limit: int | None = None):
-    """Keyword-compatible adapter for ``agents_traces.content.read_content``.
+    """Keyword-compatible traces reader with fetch-on-demand spill bodies.
 
     The harness calls ``backend(session_id, digest, offset=..., limit=...)``.
-    A negative limit means read through the end, which traces expresses as None.
+    First try the purely local traces reader.  If the replicated session
+    carries only a ``<ref digest>`` marker, resolve the digest through
+    klanker's workspace blob lane, verify the bytes against their content
+    address, and page the fetched UTF-8 body.  A digest that no member can
+    serve propagates its named ``BlobFetchError.code``; the harness turns
+    that into a loud unavailable result rather than invented text.
     """
-    from agents_traces.content import read_content
+    import hashlib
+
+    from agents_traces.content import ContentNotFoundError, read_content
 
     window: int | None
     if limit is None or int(limit) < 0:
         window = None
     else:
         window = int(limit)
-    return read_content(str(session_id or ""), str(digest or ""), offset=int(offset), limit=window)
+    offset = int(offset)
+    try:
+        return read_content(str(session_id or ""), str(digest or ""), offset=offset, limit=window)
+    except ContentNotFoundError:
+        pass
+
+    from agents_workspace import Workspace
+
+    from .blobfetch import BlobFetchError, _error_reason, ensure_blob
+
+    try:
+        ws = Workspace.from_env()
+    except Exception as exc:  # noqa: BLE001 - no selected workspace means no lane
+        raise BlobFetchError(
+            "workspace_unknown",
+            f"cannot fetch blob outside a selected workspace: {exc}",
+            status=503) from exc
+    fetch_digest = _full_sha_for_reference(str(session_id or ""), str(digest or ""))
+    row = ensure_blob(ws, fetch_digest)
+    try:
+        data = row.path.read_bytes()
+    except OSError as exc:
+        raise BlobFetchError(
+            "blob_unreadable",
+            f"fetched blob is unreadable: {_error_reason(exc)}") from exc
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != row.sha256:
+        raise BlobFetchError(
+            "blob_digest_mismatch",
+            f"fetched blob digest mismatch: expected {row.sha256}, got {actual}",
+            status=422)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise BlobFetchError(
+            "blob_not_text", "fetched blob is not valid UTF-8 content", status=422) from exc
+    if offset >= len(text):
+        piece = ""
+    elif window is None:
+        piece = text[offset:]
+    else:
+        piece = text[offset:offset + window]
+    truncated = offset != 0 or (window is not None and offset + len(piece) < len(text))
+    return {
+        "session": str(session_id or ""),
+        "digest": row.sha256,
+        "digest_short": row.sha256[:12],
+        "text": piece,
+        "offset": offset,
+        "limit": window,
+        "total_chars": len(text),
+        "truncated": truncated,
+        "stored_truncated": True,
+    }
 
 
 def register_content_backend() -> bool:

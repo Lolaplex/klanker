@@ -325,6 +325,25 @@ web bundle). `klanker serve` is where the layers join:
   `agents-traces` (`origin_class="first_party"`, replicated via opdist
   v2 `op="events"` envelopes); these store rows are a queryable
   overlay only — dropping or regenerating them loses nothing durable.
+  Spilled message projections stop at the replicated inline prefix plus a
+  canonical `<ref digest>` address; hydrating the body is a read-time blob
+  fetch, never projection-time eager replication.
+- `artifactsync.py` + `blobfetch.py` — artifact indexes and large content
+  bodies split at the op-log boundary. `artifacts/index.json` rows project
+  as small allowlisted one-row `artifact:*` datoms with portable
+  workspace-relative paths; trace-spill, harness-clip, artifact, and
+  cached blob **bytes** never enter datoms.
+  Bytes move only on demand:
+  a reader/downloader resolves the digest through the workspace member set
+  (`blob.fetch` channel RPC on a hub, authenticated upstream-hub HTTP on a
+  spoke, or the turn-scoped local relay route inside a sandbox), pins a
+  short read reference to the replicated full SHA-256 when the reference
+  carries one, verifies that complete digest before use, and caches the
+  re-derivable object under `<ws>/blobs`. Missing/corrupt bodies are named
+  errors, never empty reads.
+  Producers that omit `sync_scope` (notably harness `tool_call` evidence)
+  remain local under the fail-closed trace boundary; the lane resolves
+  clip/spill digests carried by events that did explicitly replicate.
 - `notifsync.py` — notification projection plus portable preference sync.
   Workspace notifications still project into their workspace store. Relay
   `save_prefs` hooks project one canonical `notif_pref:user_prefs`
@@ -379,8 +398,8 @@ web bundle). `klanker serve` is where the layers join:
   boot; the files leg is naturally idempotent. CLI:
   `klanker migrate --user-split [--workspace <id>] [--dry-run]`.
 - `store_domains.py` — `ensure_domains` registers the full attr set
-  (`MSG_ATTRS + MIGRATE_ATTRS + NOTIF_ATTRS + NOTIF_PREF_ATTRS + UFILE_ATTRS`)
-  on hub
+  (`MSG_ATTRS + MIGRATE_ATTRS + NOTIF_ATTRS + NOTIF_PREF_ATTRS + MAP_ATTRS
+  + BOARD_ATTRS + STATE_ATTRS + INBOX_ATTRS + UFILE_ATTRS + ARTIFACT_ATTRS`) on hub
   AND spokes before any sync or import runs; `ingest` refuses unknown
   attrs, so a half-registered host turns remote datoms into
   `unknown_attr` refusals.

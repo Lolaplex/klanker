@@ -156,7 +156,18 @@ STATE_ATTRS = {
     "state:deleted": ("bool", "one"),
 }
 
-ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS}
+# Artifact-index projection (klanker#278).  One artifact = one mutable
+# metadata blob; payload bytes never enter the datom log and are fetched
+# on demand through the content-addressed blob lane.  Keeping the whole
+# row in one json attr follows the inbox:task concurrency rule exactly:
+# v_current must never interleave half of one host's metadata update with
+# half of another host's update.
+ARTIFACT_ATTRS = {
+    "artifact:id": ("text", "one"),
+    "artifact:row": ("json", "one"),
+}
+
+ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS, **ARTIFACT_ATTRS}
 
 
 def ensure_domains(conn) -> None:

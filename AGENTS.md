@@ -56,6 +56,8 @@ klanker migrate --to-store          # fold personas/config/memory into <ws>/stor
 - `src/klanker/usermigrate.py` — automatic user-plane migration on serve boot: moves personal memory/rules/skills/calendar into `<host>/users/<uid>/` and tombstone-scrubs their `mem:*` datoms from workspace stores (`klanker migrate --user-split`).
 - `src/klanker/msgsync.py` — trace events → `msg:*`/`session:*`/`frame:*` store projections (`msg_cursors.json` offsets).
 - `src/klanker/inboxsync.py` — persona inbox task files → `inbox:*` one-blob datoms, with tombstones and stale-file suppression; synced datoms never write back into inbox files.
+- `src/klanker/artifactsync.py` — artifact `index.json` metadata → `artifact:*` one-row datoms; artifact payload bytes never enter the op log.
+- `src/klanker/blobfetch.py` — fetch-on-demand content-addressed blob lane: local lookup, member ACL, hub fan-out/spoke upstream fetch, digest verification, and `<ws>/blobs` cache; wires relay `blob.fetch`, blob HTTP, and artifact-byte hooks at serve boot.
 - `src/klanker/store_domains.py` — shared store attr registry (`ensure_domains`) so hub and spokes accept the same datoms.
 
 ## Inherited rules (koru-distill discipline)
