@@ -6,6 +6,10 @@ export interface SelectOption {
   value: string;
   label: React.ReactNode;
   disabled?: boolean;
+  /** Glyph left of the label — in the trigger (when `icon` is set) and the item row. */
+  icon?: React.ReactNode;
+  /** Secondary line under the label in the item row. */
+  hint?: string;
 }
 
 /**
@@ -22,7 +26,7 @@ export function Select({
   placeholder = "select…",
   testId,
   variant = "default",
-  mobileIcon,
+  icon,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -33,14 +37,14 @@ export function Select({
   placeholder?: string;
   testId?: string;
   variant?: "default" | "pill" | "compact";
-  /** Collapses the trigger to this icon below md — the label stays desktop-only. */
-  mobileIcon?: React.ReactNode;
+  /** Trigger glyph — icon-only below md, icon + label on desktop. */
+  icon?: React.ReactNode;
 }) {
   const hasWidth = /(?:^|\s)w-/.test(className);
   const selectedOption = options.find((o) => o.value === value);
   const pillBase = "inline-flex items-center gap-1.5 rounded-full border border-subtle bg-transparent text-[11px] font-mono text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary focus:border-strong outline-none transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed h-10 md:h-8 whitespace-nowrap";
   const variantClass = variant === "pill"
-    ? mobileIcon
+    ? icon
       ? `${pillBase} w-10 justify-center px-0 md:w-auto md:justify-between md:px-2.5`
       : `${pillBase} justify-between px-2.5`
     : variant === "compact"
@@ -57,19 +61,19 @@ export function Select({
         data-testid={testId}
         className={[variantClass, className].filter(Boolean).join(" ")}
       >
-        {mobileIcon ? <span className="flex items-center md:hidden">{mobileIcon}</span> : null}
-        <span className={mobileIcon ? "hidden md:contents" : "contents"}>
+        {icon ? <span className="flex items-center">{icon}</span> : null}
+        <span className={icon ? "hidden md:contents" : "contents"}>
           <BaseSelect.Value placeholder={placeholder}>
             {selectedOption ? selectedOption.label : placeholder}
           </BaseSelect.Value>
         </span>
-        <BaseSelect.Icon className={mobileIcon ? "hidden text-ink-dim md:inline-flex" : "text-ink-dim"}>
+        <BaseSelect.Icon className={icon ? "hidden text-ink-dim md:inline-flex" : "text-ink-dim"}>
           <ChevronDown className="w-3 h-3" />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner className="z-[95]" sideOffset={4}>
-          <BaseSelect.Popup className={`min-w-40 max-h-64 overflow-y-auto border border-strong bg-surface ${variant === "pill" ? "rounded-lg" : "rounded-md"} shadow-lg font-mono text-xs py-1 outline-none klanker-menu-enter`}>
+          <BaseSelect.Popup className={`${variant === "pill" ? "min-w-56 rounded-lg" : "min-w-40 rounded-md"} max-h-64 overflow-y-auto border border-strong bg-surface shadow-lg font-mono text-xs py-1 outline-none klanker-menu-enter`}>
             {options.map((o) => (
               <BaseSelect.Item
                 key={o.value}
@@ -80,7 +84,15 @@ export function Select({
                 <BaseSelect.ItemIndicator className="w-4 shrink-0">
                   <Check className="w-3.5 h-3.5" />
                 </BaseSelect.ItemIndicator>
-                <BaseSelect.ItemText>{o.label}</BaseSelect.ItemText>
+                {o.icon ? <span className="flex h-4 w-4 shrink-0 items-center justify-center text-ink-muted">{o.icon}</span> : null}
+                <BaseSelect.ItemText className="min-w-0 flex-1">
+                  {o.hint ? (
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">{o.label}</span>
+                      <span className="truncate font-sans text-[10px] text-ink-dim">{o.hint}</span>
+                    </span>
+                  ) : o.label}
+                </BaseSelect.ItemText>
               </BaseSelect.Item>
             ))}
           </BaseSelect.Popup>

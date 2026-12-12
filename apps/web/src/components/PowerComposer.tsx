@@ -21,18 +21,18 @@ export const SLASH_COMMANDS = [
 
 type Mention = { kind: "file" | "memory" | "skill" | "persona"; label: string; insert: string };
 
-// ACP mode names are wire strings — icon by keyword, provider-agnostic.
-const MODE_ICONS: [RegExp, LucideIcon][] = [
-  [/bypass|permission|yolo|danger/i, ShieldCheck],
-  [/plan|architect|design/i, NotebookPen],
-  [/ask|question|chat|answer/i, CircleHelp],
-  [/code|build|develop/i, Code],
-  [/accept|edit|write/i, PencilLine],
-  [/smart|auto|fast|turbo/i, Sparkles],
+// ACP mode names are wire strings — icon + hint by keyword, provider-agnostic.
+const MODE_META: [RegExp, LucideIcon, string][] = [
+  [/bypass|permission|yolo|danger/i, ShieldCheck, "auto-approve all tool calls"],
+  [/plan|architect|design/i, NotebookPen, "plan changes before implementing"],
+  [/ask|question|chat|answer/i, CircleHelp, "answer questions without code changes"],
+  [/code|build|develop/i, Code, "write and edit code"],
+  [/accept|edit|write/i, PencilLine, "auto-accept file edits"],
+  [/smart|auto|fast|turbo/i, Sparkles, "auto-approve actions the model judges safe"],
 ];
-export function modeIcon(mode: string): LucideIcon {
-  for (const [re, icon] of MODE_ICONS) if (re.test(mode)) return icon;
-  return SlidersHorizontal;
+export function modeMeta(mode: string): { icon: LucideIcon; hint: string } {
+  for (const [re, icon, hint] of MODE_META) if (re.test(mode)) return { icon, hint };
+  return { icon: SlidersHorizontal, hint: "session mode" };
 }
 
 export function slashMatches(input: string): typeof SLASH_COMMANDS {
@@ -371,7 +371,7 @@ export function PowerComposer(props: {
             className="w-full min-w-0 flex-1 resize-none self-center overflow-hidden border-0 bg-transparent px-3.5 py-3 font-mono text-sm leading-snug text-ink-primary outline-none placeholder-ink-dim"
           />
         </div>
-        <div className="flex items-center gap-2 border-t border-subtle px-2.5 pb-2 pt-1 text-[10px] text-ink-muted md:gap-1.5">
+        <div className="flex items-center gap-1.5 border-t border-subtle px-2.5 pb-2 pt-1 text-[10px] text-ink-muted">
           <button type="button" onClick={() => fileRef.current?.click()} title="Attach files" aria-label="Attach files" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
             <Paperclip className="h-4 w-4 md:h-3.5 md:w-3.5" />
           </button>
@@ -382,8 +382,12 @@ export function PowerComposer(props: {
               value={acpModeValue}
               variant="pill"
               className="max-w-36 shrink-0"
-              mobileIcon={(() => { const I = modeIcon(acpModeValue); return <I className="h-4 w-4" />; })()}
-              options={modes.map((m) => ({ value: m, label: m }))}
+              icon={(() => { const I = modeMeta(acpModeValue).icon; return <I className="h-4 w-4 md:h-3 md:w-3" />; })()}
+              options={modes.map((m) => {
+                const meta = modeMeta(m);
+                const I = meta.icon;
+                return { value: m, label: m, icon: <I className="h-3.5 w-3.5" />, hint: meta.hint };
+              })}
               onChange={(mode) => {
                 if (!mode) return;
                 writeAcpPref(activeProvider, { mode });
@@ -404,7 +408,7 @@ export function PowerComposer(props: {
             onRefresh={onRefreshProviders}
             onOpenSettings={onOpenProviderSettings}
           />
-          <div className="ml-auto flex items-center justify-end gap-2 md:gap-1.5">
+          <div className="ml-auto flex items-center justify-end gap-1.5">
             {note || steerNote ? (
               <span className="hidden min-w-0 max-w-40 truncate text-[10px] text-ink-muted md:inline" title={note || steerNote}>{note || steerNote}</span>
             ) : null}
