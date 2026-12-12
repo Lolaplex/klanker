@@ -135,7 +135,7 @@ describe("mobile native shell regression", () => {
       assert.ok(css.includes(needle), `native CSS missing ${needle}`);
     }
     const composer = src("src/components/PowerComposer.tsx");
-    assert.ok(composer.includes("h-11 w-11"), "composer mobile targets below 40px");
+    assert.ok(composer.includes("h-10 w-10"), "composer mobile targets below 40px");
     assert.ok(css.includes("padding-bottom: max(0.75rem, var(--sab))"), "composer safe-area padding missing");
   });
 });

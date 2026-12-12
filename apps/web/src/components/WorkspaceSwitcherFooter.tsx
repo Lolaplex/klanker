@@ -198,12 +198,12 @@ export function WorkspaceSwitcherFooter({
               <span className="inline-flex w-3 shrink-0 justify-center text-ink-dim opacity-0 transition-opacity group-hover/ws:opacity-70 group-focus-within/ws:opacity-70" aria-hidden>
                 <GripVertical className="h-3 w-3" />
               </span>
-              <span className="inline-flex w-4 shrink-0 justify-center">{active && <Check className="h-3.5 w-3.5" />}</span>
               <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-subtle bg-surface text-[10px] font-semibold text-ink-secondary">
                 {(label.trim()[0] || "?").toUpperCase()}
               </span>
               <span className="min-w-0 flex-1 truncate">{label}</span>
               {badge.kind !== "local" && <SyncBadge badge={badge} />}
+              <span className="inline-flex w-4 shrink-0 justify-center">{active && <Check className="h-3.5 w-3.5" />}</span>
             </button>
           );
         })}

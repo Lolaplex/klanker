@@ -206,7 +206,7 @@ describe("W12D picker and composer ACP split", () => {
       assert.ok((trigger.textContent || "").includes("Medium"), "W23: effort tag missing on ACP trigger");
       assert.ok(trigger.querySelector("svg"), "trigger icon missing");
       const pickerSrc = src("src/components/ProviderModelPicker.tsx");
-      assert.ok(pickerSrc.includes('<Bot className="h-3 w-3 shrink-0 text-ink-secondary" />'), "ACP trigger Bot icon missing");
+      assert.ok(/\{isAcpPick \? <Bot className=.*cq-hide/.test(pickerSrc), "ACP trigger Bot icon missing");
       click(trigger);
       await flush(20);
       const text = document.body.textContent || "";

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Bot, Check, ChevronDown, Cpu, RefreshCw, Star } from "lucide-react";
 import { Select } from "./ui/Select";
 import type { ModelPick, ProviderRow } from "../types/klanker";
@@ -64,6 +65,7 @@ export function ProviderModelPicker({
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [effortDrill, setEffortDrill] = useState<EffortMenuTarget | null>(null);
+  const [sheetMode, setSheetMode] = useState(false);
   const sheetModeRef = useRef(false);
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>({});
   const [reasoning, setReasoning] = useState<ReasoningLevel>(() => readReasoningLevel());
@@ -73,17 +75,76 @@ export function ProviderModelPicker({
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
   const inputRef = useRef<HTMLInputElement>(null);
+  const drillAnchorRef = useRef<HTMLElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [cardPos, setCardPos] = useState<{ left: number; top: number } | null>(null);
+  const pillLeaveRef = useRef<number>(0);
+  const [pillDrill, setPillDrill] = useState<EffortMenuTarget | null>(null);
+  const [pillCardPos, setPillCardPos] = useState<{ left: number; top: number; above: boolean } | null>(null);
 
   useEffect(() => {
     if (open) {
       setFilter("");
       setEffortDrill(null);
+      setPillDrill(null);
       setExpandedAgents({});
       window.setTimeout(() => {
         if (!sheetModeRef.current) inputRef.current?.focus();
       }, 0);
     }
   }, [open]);
+
+  /** The options card floats beside the still-open list on desktop, anchored
+   *  to the drilled row's height like a submenu — sheets keep the in-place
+   *  drill. Position tracks the row while the list scrolls; a row scrolled
+   *  fully out of view closes the card. */
+  const syncCardPos = useCallback(() => {
+    let el = drillAnchorRef.current;
+    if (!el || !el.isConnected) el = scrollRef.current;
+    if (!el) {
+      setCardPos(null);
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    const sc = scrollRef.current?.getBoundingClientRect();
+    if (sc && (r.bottom < sc.top || r.top > sc.bottom)) {
+      setEffortDrill(null);
+      return;
+    }
+    const cardW = cardRef.current?.offsetWidth || 300;
+    const cardH = cardRef.current?.offsetHeight || 0;
+    // The card is position:absolute inside the popup DOM; floating-ui anchors
+    // the positioner via transform, so translate viewport coords into the
+    // containing block's space.
+    const parentRect = cardRef.current?.offsetParent?.getBoundingClientRect();
+    const px = parentRect?.left ?? 0;
+    const py = parentRect?.top ?? 0;
+    // Prefer the row's right side; when it overflows, clamp into the viewport
+    // even if that overlaps the list a little — flipping fully left covers the
+    // rows far more. Whichever side covers less of the anchor wins.
+    const rightPos = Math.max(8, Math.min(r.right + 8, window.innerWidth - cardW - 8));
+    const leftPos = Math.max(8, r.left - cardW - 8);
+    const overlap = (x: number) => Math.max(0, Math.min(r.right, x + cardW) - Math.max(r.left, x));
+    const left = overlap(leftPos) < overlap(rightPos) ? leftPos : rightPos;
+    let top = Math.min(r.top, window.innerHeight - cardH - 8);
+    if (sc && cardH <= sc.height) top = Math.min(top, sc.bottom - cardH);
+    top = Math.max(8, top);
+    setCardPos((prev) => {
+      const next = { left: left - px, top: top - py };
+      return prev && prev.left === next.left && prev.top === next.top ? prev : next;
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!effortDrill || sheetMode) {
+      setCardPos(null);
+      return;
+    }
+    syncCardPos();
+    window.addEventListener("resize", syncCardPos);
+    return () => window.removeEventListener("resize", syncCardPos);
+  }, [effortDrill, sheetMode, syncCardPos]);
 
   const searching = !!filter.trim();
   const { acpProviders } = splitProviderRows(providers);
@@ -147,8 +208,10 @@ export function ProviderModelPicker({
   // the model id's effort suffix — it must never contradict the drill select.
   const pickProviderRow = pick?.provider ? providers.find((p) => p.name === pick.provider) : undefined;
   const acpThoughtLevels = isAcpPick ? (pickProviderRow?.thought_levels ?? []) : [];
+  const savedPickLevel = isAcpPick && pick?.model ? readModelEffort(`${pick.provider}:${pick.model}`) : "";
   const acpEffort = isAcpPick
-    ? readAcpPref(pick?.provider || "").thought_level ||
+    ? (savedPickLevel && acpThoughtLevels.includes(savedPickLevel) ? savedPickLevel : "") ||
+      readAcpPref(pick?.provider || "").thought_level ||
       (pickEffort && acpThoughtLevels.includes(pickEffort.effort) ? pickEffort.effort : "") ||
       pickProviderRow?.thought_level ||
       acpThoughtLevels[0] ||
@@ -191,7 +254,9 @@ export function ProviderModelPicker({
       }
     }
     onPick(p);
-    setOpen(false);
+    // Sheets stay open after a pick — the picked row immediately shows its
+    // inline options; popovers keep the classic pick-and-dismiss.
+    if (!sheetModeRef.current) setOpen(false);
   };
   const parsedFreeId = searching ? parseFreeId(filter, providers, pick?.provider || "") : null;
   const freeIdBlockedProvider = parsedFreeId?.provider
@@ -258,17 +323,30 @@ export function ProviderModelPicker({
       const thoughtOptions = provider.thought_levels ?? [];
       const speedOptions = provider.speeds ?? [];
       if (thoughtOptions.length) {
+        // Reasoning effort is remembered per model: the row's exact wire id
+        // keys the memory; the provider-level pref only applies when there is
+        // no model context (agent-header drill without a picked model).
+        const levelKey = targetModel ? `${provider.name}:${targetModel}` : "";
+        const savedLevel = levelKey ? readModelEffort(levelKey) : "";
         out.push({
           key: "thought_level",
           label: "Reasoning effort",
           options: thoughtOptions.map((option) => ({ value: option, label: option })),
           current:
+            (savedLevel && thoughtOptions.includes(savedLevel) ? savedLevel : "") ||
             pref.thought_level ||
             (targetSplit && thoughtOptions.includes(targetSplit.effort) ? targetSplit.effort : "") ||
             provider.thought_level ||
             thoughtOptions[0] ||
             "",
-          onChange: (value) => setAcpField(provider, "thought_level", value),
+          onChange: (value) => {
+            if (levelKey) {
+              writeModelEffort(levelKey, value);
+              bumpAcpPrefTick((t) => t + 1);
+            } else {
+              setAcpField(provider, "thought_level", value);
+            }
+          },
         });
       } else if (targetSplit) {
         const family = groupEffortFamilies(agentRows).find(
@@ -351,12 +429,12 @@ export function ProviderModelPicker({
     buildOptionRows(target).map((group) =>
       group.options.length ? (
         <div key={group.key} className="flex min-h-11 items-center gap-3 py-1" data-testid={`model-option-${group.key}`}>
-          <span className="flex-1 text-[12px] text-ink-secondary">{group.label}</span>
+          <span className="w-32 shrink-0 text-[12px] text-ink-secondary">{group.label}</span>
           <Select
             ariaLabel={group.label}
             value={group.current}
             variant="compact"
-            className="w-40 shrink-0"
+            className="w-40 min-w-0 shrink"
             disabled={disabled}
             options={group.options}
             onChange={group.onChange}
@@ -373,7 +451,8 @@ export function ProviderModelPicker({
   /** Hover dwell on a precise pointer opens the same options card — no hidden
    *  gesture needed to discover per-model options on desktop. */
   const hoverDrill = (target: EffortMenuTarget) => ({
-    onMouseEnter: () => {
+    onMouseEnter: (e: React.MouseEvent) => {
+      drillAnchorRef.current = e.currentTarget as HTMLElement;
       if (disabled || sheetModeRef.current) return;
       try {
         if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
@@ -391,14 +470,59 @@ export function ProviderModelPicker({
   const effortMenuProps = (target: EffortMenuTarget | null) =>
     target
       ? {
+          onPointerDownCapture: (e: React.PointerEvent) => {
+            drillAnchorRef.current = e.currentTarget as HTMLElement;
+          },
           onContextMenu: (e: React.MouseEvent) => {
             e.preventDefault();
+            drillAnchorRef.current = e.currentTarget as HTMLElement;
             if (!disabled) setEffortDrill(target);
           },
           ...hoverDrill(target),
           ...bindLongPress(target),
         }
       : {};
+
+  // Hovering the composer pill surfaces the picked model's options card
+  // without opening the list — same card, anchored to the pill.
+  const pillRow: PickRow | null = pick?.provider
+    ? { provider: pick.provider, model: pick.model, label: pick.model, group: pick.provider }
+    : null;
+  const pillTarget: EffortMenuTarget | null = pillRow
+    ? isAcpPick
+      ? pickProviderRow
+        ? { kind: "acp", provider: pickProviderRow, row: pillRow }
+        : null
+      : { kind: "llm", row: pillRow }
+    : null;
+  const pillHoverProps = {
+    onMouseEnter: (e: React.MouseEvent) => {
+      if (disabled || open || !pillTarget || sheetModeRef.current) return;
+      try {
+        if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+      } catch {
+        return;
+      }
+      const el = e.currentTarget as HTMLElement;
+      window.clearTimeout(pillLeaveRef.current);
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = window.setTimeout(() => {
+        const r = el.getBoundingClientRect();
+        const above = r.top > 240;
+        setPillCardPos({
+          left: Math.max(8, Math.min(r.left, window.innerWidth - 308)),
+          top: above ? r.top - 8 : r.bottom + 8,
+          above,
+        });
+        setPillDrill(pillTarget);
+      }, 350);
+    },
+    onMouseLeave: () => {
+      window.clearTimeout(hoverTimerRef.current);
+      window.clearTimeout(pillLeaveRef.current);
+      pillLeaveRef.current = window.setTimeout(() => setPillDrill(null), 220);
+    },
+  };
 
   const renderRow = (row: PickRow, showProvider: boolean, trailingAction?: ReactNode, acpProvider?: ProviderRow) => {
     const selected = picksEqual(pick, row);
@@ -420,6 +544,18 @@ export function ProviderModelPicker({
       savedReasoning === "off" || savedReasoning === "low" || savedReasoning === "medium" || savedReasoning === "high"
         ? effortLabel(savedReasoning)
         : "";
+    // ACP rows tag the *effective session level*, not the model id's suffix —
+    // per-model memory, then agent pref, then suffix/default — like the pill.
+    const acpLevels = acpRow?.thought_levels ?? [];
+    const savedRowLevel = isAcp ? readModelEffort(`${row.provider}:${row.model}`) : "";
+    const acpRowEffort = isAcp
+      ? (savedRowLevel && acpLevels.includes(savedRowLevel) ? savedRowLevel : "") ||
+        readAcpPref(row.provider).thought_level ||
+        (soloEffort && acpLevels.includes(soloEffort.effort) ? soloEffort.effort : "") ||
+        acpRow?.thought_level ||
+        acpLevels[0] ||
+        ""
+      : "";
     return (
       <div key={`${row.provider} ${row.model}`} className="px-1">
       <div className="group flex items-center gap-1">
@@ -438,7 +574,11 @@ export function ProviderModelPicker({
           <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
           {row.provider.toLowerCase().startsWith("acp.") ? <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" /> : null}
           <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{primaryFor(row)}</span>
-          {soloEffort ? (
+          {isAcp && (acpRowEffort || soloEffort) ? (
+            <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">
+              {effortLabel(acpRowEffort || soloEffort?.effort || "")}
+            </span>
+          ) : soloEffort ? (
             <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">
               {effortLabel(soloEffort.effort)}
             </span>
@@ -467,10 +607,10 @@ export function ProviderModelPicker({
         </button>
         {trailingAction}
       </div>
-      {selected && target ? (
-        // Perplexity-style: the picked model shows its option rows inline —
-        // the same selects the options card carries, no hidden gesture needed.
-        <div className="px-3 pb-1" data-testid="model-options-inline">
+      {selected && target && sheetMode ? (
+        // Perplexity-style inline options — touch/sheet only. On desktop the
+        // floating card (hover dwell / right-click) is the options surface.
+        <div className="pl-10 pr-3 pb-1" data-testid="model-options-inline">
           {renderOptionControls(target)}
         </div>
       ) : null}
@@ -534,8 +674,8 @@ export function ProviderModelPicker({
           </button>
         ) : null}
       </div>
-      {selected ? (
-        <div className="px-3 pb-1" data-testid="model-options-inline">
+      {selected && sheetMode ? (
+        <div className="pl-10 pr-3 pb-1" data-testid="model-options-inline">
           {renderOptionControls({ kind: "family", family })}
         </div>
       ) : null}
@@ -621,12 +761,73 @@ export function ProviderModelPicker({
     ? flatSearchRows.length === 0
     : browsingRows.length === 0 && favRows.length === 0 && agentEntries.length === 0;
 
+  const renderDrillCard = (target: EffortMenuTarget) => {
+    const providerName =
+      target.kind === "acp" ? target.provider.name : target.kind === "family" ? target.family.provider : target.row.provider;
+    const provider = target.kind === "acp" ? target.provider : providers.find((p) => p.name === providerName);
+    const acpProvider = isAcpName(providerName);
+    const row = target.kind === "family" ? undefined : target.row;
+    const family = target.kind === "family" ? target.family : null;
+    const starRow = row
+      ? row
+      : family
+        ? family.variants.find((v) => v.model === effectiveFamilyVariant(family)?.model)?.row || family.variants[0]?.row
+        : undefined;
+    const starred = starRow ? isStarred(starRow, favorites) : false;
+    const title = family
+      ? modelDisplayName(family.base, providerName).primary
+      : row
+        ? modelDisplayName(splitEffortSuffix(row.displayModel || row.model)?.base || row.displayModel || row.model, providerName).primary
+        : providerDisplayName(provider ?? providerName);
+    return (
+      <div className="py-1" data-testid="model-options-drill">
+        {sheetMode ? (
+          // The sheet drill replaces the list — this is the only path back.
+          <button
+            type="button"
+            onClick={() => setEffortDrill(null)}
+            className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
+          >
+            ← {providerDisplayName(provider ?? providerName)} options
+          </button>
+        ) : null}
+        <div className="flex items-center gap-2 px-4 pb-1">
+          {acpProvider ? <Bot className="h-4 w-4 shrink-0 text-ink-muted" /> : <Cpu className="h-4 w-4 shrink-0 text-ink-muted" />}
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{title}</span>
+          {starRow ? (
+            <button
+              type="button"
+              title={disabled ? "Host offline — starring is read-only" : starred ? "unstar" : "pin"}
+              aria-label={starred ? `Unstar ${providerName}:${starRow.model}` : `Star ${providerName}:${starRow.model}`}
+              disabled={disabled}
+              onClick={() => onStar({ provider: starRow.provider, model: starRow.model }, !starred)}
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${starred ? "text-ink-primary" : "text-ink-dim hover:text-ink-primary"} disabled:opacity-40`}
+            >
+              <Star className="h-3.5 w-3.5" fill={starred ? "currentColor" : "none"} />
+            </button>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-2 px-4 pb-2">
+          <span className="font-mono text-[10px] text-ink-dim">{providerName}</span>
+          {acpProvider ? (
+            <span className="rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">ACP</span>
+          ) : null}
+        </div>
+        <div className="px-4">{renderOptionControls(target)}</div>
+      </div>
+    );
+  };
+
+  const tIconCls = placement === "composer" ? "h-3.5 w-3.5 md:h-3 md:w-3" : "h-3 w-3";
+
   return (
+    <>
     <AdaptivePopover
       open={open}
       onOpenChange={setOpen}
       onModeChange={(next) => {
         sheetModeRef.current = next;
+        setSheetMode(next);
       }}
       widthClass="w-[400px] max-w-[92vw]"
       side={placement === "composer" ? "top" : "bottom"}
@@ -637,9 +838,10 @@ export function ProviderModelPicker({
           aria-disabled={disabled || undefined}
           aria-label="Choose provider and model"
           title={disabled ? `Host offline — ${fullLabel} (read-only)` : fullLabel}
+          {...(placement === "composer" ? pillHoverProps : {})}
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
             placement === "composer"
-              ? "h-11 min-w-0 max-w-none flex-1 md:h-8 md:max-w-[220px] md:flex-none"
+              ? "h-10 min-w-0 max-w-[55vw] shrink md:h-8 md:max-w-[220px]"
               : "h-8 max-w-[220px]"
           } ${
             disabled
@@ -649,15 +851,23 @@ export function ProviderModelPicker({
                 : "border-subtle text-ink-secondary cursor-pointer hover:border-strong hover:bg-hover hover:text-ink-primary"
           }`}
         >
-          {stale ? <RefreshCw className="h-3 w-3 shrink-0 text-ink-dim" /> : null}
-          {isAcpPick ? <Bot className="h-3 w-3 shrink-0 text-ink-secondary" /> : null}
-          <span className="min-w-0 truncate font-mono">{shortLabel}</span>
-          {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">&nbsp;· {effortTag}</span> : null}
-          <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" />
+          {stale ? <RefreshCw className={`${tIconCls} shrink-0 text-ink-dim`} /> : null}
+          {isAcpPick ? <Bot className={`${tIconCls} shrink-0 text-ink-secondary cq-hide`} /> : null}
+          {isAcpPick && pick?.model ? (
+            <>
+              <span className="shrink-0 font-mono cq-hide">{acpAgentLabel}{" · "}</span>
+              <span className="min-w-0 truncate font-mono">{pickModelLabel}</span>
+            </>
+          ) : (
+            <span className="min-w-0 truncate font-mono">{shortLabel}</span>
+          )}
+          {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">{" "}{effortTag}</span> : null}
+          <ChevronDown className={`${tIconCls} shrink-0 text-ink-dim`} />
         </button>
       }
     >
-      <div className={`${effortDrill ? "hidden " : ""}flex items-center gap-1 border-b border-subtle p-2`}>
+      <div className={effortDrill && sheetMode ? "hidden" : ""}>
+      <div className="flex items-center gap-1 border-b border-subtle p-2">
         <input
           ref={inputRef}
           value={filter}
@@ -687,7 +897,14 @@ export function ProviderModelPicker({
         ) : null}
       </div>
 
-      <div className={`${effortDrill ? "hidden " : ""}max-h-80 overflow-y-auto overscroll-y-contain py-1`} data-testid="model-picker-scroll">
+      <div
+        ref={scrollRef}
+        onScroll={() => {
+          if (!sheetModeRef.current && effortDrill) syncCardPos();
+        }}
+        className="max-h-80 overflow-y-auto overscroll-y-contain py-1"
+        data-testid="model-picker-scroll"
+      >
         {!searching ? (
           <div className="px-1">
             <button
@@ -786,64 +1003,7 @@ export function ProviderModelPicker({
         )}
       </div>
 
-      {effortDrill ? (
-        (() => {
-          const target = effortDrill;
-          const providerName =
-            target.kind === "acp" ? target.provider.name : target.kind === "family" ? target.family.provider : target.row.provider;
-          const provider = target.kind === "acp" ? target.provider : providers.find((p) => p.name === providerName);
-          const acpProvider = isAcpName(providerName);
-          const row = target.kind === "family" ? undefined : target.row;
-          const family = target.kind === "family" ? target.family : null;
-          const starRow = row
-            ? row
-            : family
-              ? family.variants.find((v) => v.model === effectiveFamilyVariant(family)?.model)?.row || family.variants[0]?.row
-              : undefined;
-          const starred = starRow ? isStarred(starRow, favorites) : false;
-          const title = family
-            ? modelDisplayName(family.base, providerName).primary
-            : row
-              ? modelDisplayName(splitEffortSuffix(row.displayModel || row.model)?.base || row.displayModel || row.model, providerName).primary
-              : providerDisplayName(provider ?? providerName);
-          return (
-            <div className="py-1" data-testid="model-options-drill">
-              <button
-                type="button"
-                onClick={() => setEffortDrill(null)}
-                className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left font-mono text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
-              >
-                ← {providerDisplayName(provider ?? providerName)} options
-              </button>
-              <div className="flex items-center gap-2 px-4 pb-1">
-                {acpProvider ? <Bot className="h-4 w-4 shrink-0 text-ink-muted" /> : <Cpu className="h-4 w-4 shrink-0 text-ink-muted" />}
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{title}</span>
-                {starRow ? (
-                  <button
-                    type="button"
-                    title={disabled ? "Host offline — starring is read-only" : starred ? "unstar" : "pin"}
-                    aria-label={starred ? `Unstar ${providerName}:${starRow.model}` : `Star ${providerName}:${starRow.model}`}
-                    disabled={disabled}
-                    onClick={() => onStar({ provider: starRow.provider, model: starRow.model }, !starred)}
-                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${starred ? "text-ink-primary" : "text-ink-dim hover:text-ink-primary"} disabled:opacity-40`}
-                  >
-                    <Star className="h-3.5 w-3.5" fill={starred ? "currentColor" : "none"} />
-                  </button>
-                ) : null}
-              </div>
-              <div className="flex items-center gap-2 px-4 pb-2">
-                <span className="font-mono text-[10px] text-ink-dim">{providerName}</span>
-                {acpProvider ? (
-                  <span className="rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">ACP</span>
-                ) : null}
-              </div>
-              <div className="px-4">{renderOptionControls(target)}</div>
-            </div>
-          );
-        })()
-      ) : null}
-
-      <div className={`${effortDrill ? "hidden " : ""}border-t border-subtle p-1.5`}>
+      <div className="border-t border-subtle p-1.5">
         <button
           type="button"
           onClick={() => {
@@ -855,6 +1015,41 @@ export function ProviderModelPicker({
           + Manage providers & agents
         </button>
       </div>
+      </div>
+
+      {effortDrill ? (
+        sheetMode ? (
+          <div>{renderDrillCard(effortDrill)}</div>
+        ) : (
+          // Floating card inside the popup's DOM (outside-press safe) but
+          // position: absolute — it escapes the popup box visually and
+          // anchors to the drilled row's height like a submenu.
+          <div
+            ref={cardRef}
+            className="absolute z-10 w-[300px] rounded-md border border-strong bg-surface shadow-lg"
+            style={cardPos ? { left: cardPos.left, top: cardPos.top } : { left: 0, top: 0, visibility: "hidden" }}
+          >
+            {renderDrillCard(effortDrill)}
+          </div>
+        )
+      ) : null}
     </AdaptivePopover>
+  {pillDrill && pillCardPos && !open
+    ? createPortal(
+        <div
+          className="fixed z-[95] w-[300px] rounded-md border border-strong bg-surface shadow-lg"
+          style={{ left: pillCardPos.left, top: pillCardPos.top, transform: pillCardPos.above ? "translateY(-100%)" : undefined }}
+          onMouseEnter={() => window.clearTimeout(pillLeaveRef.current)}
+          onMouseLeave={() => {
+            window.clearTimeout(pillLeaveRef.current);
+            pillLeaveRef.current = window.setTimeout(() => setPillDrill(null), 220);
+          }}
+        >
+          {renderDrillCard(pillDrill)}
+        </div>,
+        document.body,
+      )
+    : null}
+  </>
   );
 }
