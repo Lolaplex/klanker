@@ -14,6 +14,7 @@ user plane simply remains local.
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -234,6 +235,232 @@ class UserSync:
                 install_persona_face()
             except Exception:  # noqa: BLE001
                 log.debug("user %s: persona face compatibility hook failed", self.uid, exc_info=True)
+
+
+_OWNER_CONFLICT_FILE = "owner-identity-conflicts.json"
+_OWNER_CONFLICT_LOCK = threading.RLock()
+
+
+def _conflict_host(host=None):
+    if host is not None:
+        return host
+    from agents_workspace import Host
+
+    return Host.from_env()
+
+
+def _owner_conflict_path(host=None) -> Path:
+    return Path(_conflict_host(host).run) / _OWNER_CONFLICT_FILE
+
+
+def _read_owner_conflict_book(host=None) -> dict:
+    path = _owner_conflict_path(host)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"version": 1, "conflicts": {}}
+    rows = data.get("conflicts") if isinstance(data, dict) else None
+    if not isinstance(rows, dict):
+        return {"version": 1, "conflicts": {}}
+    return {"version": 1, "conflicts": rows}
+
+
+def owner_identity_conflicts(host=None) -> list[dict]:
+    """Durable unresolved owner-identity conflict rows, newest first.
+
+    This is the queryable surface backing ``GET /v1/klanker/user/conflicts``.
+    Read errors fail closed to an empty list for the endpoint; the original
+    conflict was still logged/emitted at write time.
+    """
+    try:
+        rows = [
+            dict(row) for row in
+            (_read_owner_conflict_book(host).get("conflicts") or {}).values()
+            if isinstance(row, dict)
+        ]
+    except Exception:  # noqa: BLE001 - query endpoint never 500s on state shape
+        return []
+
+    def _seen(row: dict) -> float:
+        try:
+            return float(row.get("last_seen") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    return sorted(rows, key=_seen, reverse=True)
+
+
+def _write_owner_conflict_book(book: dict, host=None) -> None:
+    path = _owner_conflict_path(host)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from agents_relay.state import write_json_atomic
+
+        write_json_atomic(path, book)
+    except Exception:  # noqa: BLE001 - direct write is a last-ditch local audit trail
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(book, indent=2, sort_keys=True), encoding="utf-8")
+        tmp.replace(path)
+
+
+def _record_owner_identity_conflict(
+        result: dict, payload: dict, *, side: str,
+        peer_device_id: str = "", host=None) -> dict:
+    """Persist + emit one loud both-content owner identity conflict.
+
+    The row is keyed by the unordered uid pair rather than by device: repeated
+    reconnects update one conflict instead of filling the audit file, while
+    two different conflicting peers still produce distinct rows.  All writes
+    are best-effort; the log/error path is the always-on loud surface.
+    """
+    now = time.time()
+    local_uid = str(result.get("local_uid") or "")
+    peer_uid = str(result.get("peer_uid") or "")
+    key = "|".join(sorted(part for part in (local_uid, peer_uid) if part))
+    if not key:
+        key = f"unknown-{int(now)}"
+    row: dict = {
+        "id": key,
+        "action": "owner_identity_conflict",
+        "status": "unresolved",
+        "local_uid": local_uid,
+        "peer_uid": peer_uid,
+        "local_did": "",
+        "peer_did": str(payload.get("owner_did") or ""),
+        "local_fresh": bool(result.get("local_fresh")),
+        "peer_fresh": bool(payload.get("owner_fresh")),
+        "side": side,
+        "peer_device_id": str(peer_device_id or ""),
+        "first_seen": now,
+        "last_seen": now,
+        "count": 1,
+    }
+    try:
+        local = _conflict_host(host).user(local_uid) if local_uid else None
+        row["local_did"] = str(getattr(local, "did", "") or "")
+    except Exception:  # noqa: BLE001 - DID is diagnostic only
+        pass
+    try:
+        with _OWNER_CONFLICT_LOCK:
+            book = _read_owner_conflict_book(host)
+            rows = book.setdefault("conflicts", {})
+            old = rows.get(key) if isinstance(rows.get(key), dict) else {}
+            if old:
+                row["first_seen"] = float(old.get("first_seen") or now)
+                row["count"] = int(old.get("count") or 1) + 1
+            rows[key] = row
+            _write_owner_conflict_book(book, host)
+    except Exception as exc:  # noqa: BLE001 - SSE/log still carry the conflict
+        log.warning("owner identity conflict state write failed: %s", exc)
+    log.error(
+        "OWNER IDENTITY CONFLICT: local owner %s and peer owner %s are "
+        "both content-bearing; no automatic convergence write was made "
+        "(side=%s peer_device=%s)",
+        local_uid or "-", peer_uid or "-", side,
+        str(peer_device_id or "-"))
+    try:
+        from .serve_boot import emit_user_split_event
+
+        emit_user_split_event(dict(row))
+    except Exception:  # noqa: BLE001 - conflict logging above is authoritative
+        pass
+    return row
+
+
+def converge_owner_hello(
+        payload: dict,
+        *,
+        side: str,
+        peer_device_id: str = "",
+        host=None,
+        runtime=None) -> dict:
+    """Apply owner-identity convergence rules to one channel hello payload.
+
+    ``side`` is the local role in the relationship: ``"spoke"`` when the
+    payload came downstream from a hub, ``"hub"`` when it came upstream from
+    a spoke.  The function is synchronous, idempotent, and never raises; it
+    is safe to call once on every connect/reconnect.
+    """
+    side_clean = str(side or "").strip().lower()
+    body = payload if isinstance(payload, dict) else {}
+    peer_uid = str(body.get("owner_user") or "").strip()
+    peer_did = str(body.get("owner_did") or "").strip()
+    out: dict = {
+        "action": "ignored",
+        "reason": "",
+        "side": side_clean,
+        "peer_device_id": str(peer_device_id or ""),
+        "peer_uid": peer_uid,
+    }
+    if side_clean not in ("hub", "spoke"):
+        out["reason"] = "invalid-side"
+        return out
+    if not peer_uid:
+        # Old relays/spokes do not send the additive owner fields at all.
+        out["reason"] = "no-owner-user"
+        return out
+    peer_fresh = body.get("owner_fresh")
+    if type(peer_fresh) is not bool:  # bool only — no truthy wire coercion
+        out["reason"] = "missing-owner-fresh"
+        return out
+    try:
+        from agents_relay.channel_client import _adopt_owner_identity
+    except Exception as exc:  # noqa: BLE001 - parallel relay too old: stay local
+        out["reason"] = f"relay-convergence-unavailable: {exc}"
+        return out
+
+    result = _adopt_owner_identity(
+        peer_uid,
+        peer_did,
+        peer_fresh=peer_fresh,
+        spoke_side=(side_clean == "spoke"),
+        peer_label=("hub" if side_clean == "spoke" else f"spoke {peer_device_id}".strip()),
+    )
+    out.update(result)
+    out["side"] = side_clean
+    out["peer_device_id"] = str(peer_device_id or "")
+    out["peer_uid"] = peer_uid
+
+    if out.get("action") == "conflict":
+        out["conflict"] = _record_owner_identity_conflict(
+            out, body, side=side_clean,
+            peer_device_id=peer_device_id, host=host)
+        return out
+    adopted = out.get("action") == "adopted"
+    local_content_peer_empty = (
+        out.get("action") == "none"
+        and out.get("local_fresh") is False
+        and peer_fresh is True
+    )
+    if not (adopted or local_content_peer_empty):
+        return out
+
+    # Reuse the existing narrow boot reconcile in the two cases where this
+    # hello proves the local owner is the one that must replicate:
+    #
+    # - adoption changed which user is the owner, so the newly adopted user
+    #   needs exactly the host-role fleet membership it would have had if it
+    #   had been owner all along; and
+    # - the local side is already the content-bearing owner while the peer
+    #   is empty.  This closes the live first-pairing race: mgmt has just
+    #   written the owner_link marker, but the next boot-time reconcile may
+    #   be days away.  The helper is deliberately idempotent, so a second
+    #   post-adoption hello (same uid) does not even call it.
+    try:
+        out["reconcile"] = reconcile_owner_user_sync(host)
+    except Exception as exc:  # noqa: BLE001 - reconcile retries on boot/tick paths
+        out["reconcile"] = {"changed": False, "hosts": [], "reason": f"error: {exc}"}
+        log.warning("post-adoption owner sync reconcile failed: %s", exc)
+    rt = runtime if runtime is not None else _get_runtime()
+    should_notify = adopted or bool(
+        isinstance(out.get("reconcile"), dict)
+        and out["reconcile"].get("changed"))
+    if should_notify and rt is not None and hasattr(rt, "notify"):
+        try:
+            rt.notify()
+        except Exception:  # noqa: BLE001 - sync wakeup is best-effort
+            pass
+    return out
 
 
 def _owner_link_device_ids(host) -> tuple[list, list]:
@@ -488,6 +715,7 @@ class UserSyncRuntime:
         peer = str(getattr(client, "hub_id", "") or "hub")
         workers: list[UserSync] = []
         local_device = str(getattr(client, "device_id", "") or "")
+        local_role = str(getattr(client, "device_role", "host") or "host")
         for row in users or []:
             if isinstance(row, dict):
                 uid, user_dir = str(row.get("uid") or row.get("id") or ""), row.get("dir")
@@ -518,6 +746,25 @@ class UserSyncRuntime:
         prior_hello = getattr(client, "on_hello", None)
 
         def _on_hello(payload, prior=prior_hello):
+            # Owner-identity convergence is part of the same channel hello
+            # composition point as user-op catch-up.  It runs first so a
+            # fresh/empty spoke adopts before this connect's drains, and so
+            # a failing workspace hello hook can never suppress identity
+            # convergence.  The helper itself is non-raising; the outer guard
+            # protects the reader thread against integration mistakes.
+            if local_role == "host":
+                try:
+                    converge_owner_hello(
+                        payload, side="spoke", peer_device_id=peer, runtime=self)
+                except Exception as exc:  # noqa: BLE001 - channel reader must survive
+                    log.warning("spoke owner convergence failed: %s", exc)
+            else:
+                # ws_member/client links are guests or operator endpoints,
+                # never owner-fleet peers — even a malformed/malicious hub
+                # hello carrying owner fields cannot move this host's owner.
+                log.debug(
+                    "owner hello convergence skipped on non-host link role=%s",
+                    local_role)
             if callable(prior):
                 prior(payload)
             return [_try_drain(w) for w in _workers()]
@@ -564,7 +811,29 @@ class UserSyncRuntime:
             self._user_lookup = dict(users or {})
         hub.set_user_op_handler(self._hub_user_op)
         hub.set_user_ack_handler(self._hub_user_ack)
+        # Owner convergence rides the parallel host-control hello channel.
+        # Feature-detect separately: minimal/older relay test doubles may
+        # implement user frames without yet knowing upstream hello routing.
+        set_hello = getattr(hub, "set_hello_handler", None)
+        if callable(set_hello):
+            set_hello(self._hub_owner_hello)
         return True
+
+    def _hub_owner_hello(self, device_id: str, payload: dict) -> None:
+        # agents-relay already fail-closes upstream hello routing to
+        # role="host" devices.  Re-check here as defense in depth: app-level
+        # convergence must remain safe with a minimal/older hub integration
+        # or a test double that routes the frame without that gate.
+        if _device_role(device_id) != "host":
+            log.warning(
+                "owner hello from non-host device %s ignored before convergence",
+                device_id)
+            return
+        try:
+            converge_owner_hello(
+                payload, side="hub", peer_device_id=device_id, runtime=self)
+        except Exception as exc:  # noqa: BLE001 - hub transport must survive policy errors
+            log.warning("hub owner convergence failed for %s: %s", device_id, exc)
 
     def _hub_user_op(self, device_id: str, payload: dict) -> None:
         uid = str((payload or {}).get("user") or "")

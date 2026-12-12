@@ -1105,6 +1105,12 @@ def _get(h: Any, path: str, q: dict[str, str]) -> None:
         ws = _resolve_ws(ws_filter) if ws_filter else None
         h._write_json({"ok": True, "routines": _routine_rows(ws)}, 200)
         return
+    if path == f"{_PREFIX}/user/conflicts":
+        from .usersync import owner_identity_conflicts
+
+        h._write_json(
+            {"ok": True, "conflicts": owner_identity_conflicts()}, 200)
+        return
     if path == f"{_PREFIX}/user":
         try:
             user = _resolve_user(q.get("user", ""))
