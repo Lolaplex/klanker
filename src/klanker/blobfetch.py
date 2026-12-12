@@ -84,6 +84,114 @@ def max_blob_bytes() -> int:
         return DEFAULT_MAX_BLOB_BYTES
 
 
+DEFAULT_CACHE_BUDGET_BYTES = 1024 * 1024 * 1024  # 1 GiB
+
+
+def cache_budget_bytes() -> int:
+    """Size budget for the ``<ws>/blobs`` object cache (klanker#292).
+
+    Env-configurable via ``KLANKER_BLOB_CACHE_BYTES``; a bogus value fails
+    back to the documented default rather than disabling the budget."""
+    try:
+        return max(0, int(os.environ.get(
+            "KLANKER_BLOB_CACHE_BYTES", str(DEFAULT_CACHE_BUDGET_BYTES))))
+    except (TypeError, ValueError):
+        return DEFAULT_CACHE_BUDGET_BYTES
+
+
+def _referenced_cache_shas(ws_dir: Path) -> set[str]:
+    """Digests a live local reference still names — the closest thing to a
+    pin this codebase has (verified: no pin/in-use notion exists in
+    BlobStore or the artifact lane).  Today that is the artifact index:
+    evicting those objects would force a re-fetch for bytes this host
+    already serves from the artifact tree, so they are kept.  Cache reads
+    stay correct for everything else regardless — an evicted object is
+    simply re-fetched, digest-verified, on next demand."""
+    out: set[str] = set()
+    for _aid, row in _artifact_rows(ws_dir).items():
+        if not isinstance(row, dict):
+            continue
+        sha = str(row.get("sha256") or "").strip().lower()
+        if SHA256_RE.fullmatch(sha):
+            out.add(sha)
+    return out
+
+
+def sweep_blob_cache(ws_dir: Path | str, *, budget: int | None = None) -> dict:
+    """Size-budgeted LRU-ish eviction for the workspace blob cache.
+
+    Objects are evicted oldest-mtime-first until the cache fits the
+    budget.  Reads refresh object mtimes (best-effort), so the ordering
+    tracks real use rather than pure insertion order.  Eviction removes
+    object + meta under the shared BlobStore lock, never touches blobs a
+    live local reference still names, and never evicts the single newest
+    object — an oversized lone remainder is logged loudly instead of
+    cache-thrashed.  Every eviction is a loud log line with sha, size and
+    remaining budget pressure.
+    """
+    root = Path(ws_dir)
+    objects = root / "blobs" / "objects"
+    stats = {"scanned": 0, "evicted": 0, "bytes_freed": 0, "kept_referenced": 0}
+    budget = cache_budget_bytes() if budget is None else max(0, int(budget))
+    try:
+        entries = [p for p in objects.iterdir()
+                   if p.is_file() and SHA256_RE.fullmatch(p.name.lower())]
+    except OSError:
+        return stats
+    stats["scanned"] = len(entries)
+    if not entries:
+        return stats
+    referenced = _referenced_cache_shas(root)
+    rows = []
+    for path in entries:
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        rows.append((st.st_mtime, st.st_size, path))
+    rows.sort()  # oldest mtime first
+    total = sum(size for _mt, size, _p in rows)
+    if total <= budget:
+        return stats
+    lock = _BLOB_STORE._lock(root / "blobs")
+    newest = rows[-1][2].name.lower()
+    with lock:
+        for _mt, size, path in rows:
+            if total <= budget:
+                break
+            sha = path.name.lower()
+            if sha == newest:
+                # never evict the object that most likely just landed —
+                # a lone oversized remainder is loud, not thrashed
+                continue
+            if sha in referenced:
+                stats["kept_referenced"] += 1
+                continue
+            try:
+                path.unlink()
+            except OSError as exc:
+                log.warning("blob cache eviction of %s failed: %s",
+                            sha, _error_reason(exc))
+                continue
+            try:
+                (root / "blobs" / "meta" / f"{sha}.json").unlink()
+            except OSError:
+                pass  # object is gone; orphaned meta is inert
+            total -= size
+            stats["evicted"] += 1
+            stats["bytes_freed"] += size
+            log.warning(
+                "blob cache eviction: %s (%d bytes) dropped from %s — "
+                "%d bytes over the %d byte budget before eviction",
+                sha, size, objects, total + size, budget)
+    if total > budget:
+        log.warning(
+            "blob cache at %s remains over budget after eviction: "
+            "%d bytes used of %d (referenced or newest objects kept)",
+            objects, total, budget)
+    return stats
+
+
 def normalize_digest_query(digest: str) -> str:
     cleaned = str(digest or "").strip().lower()
     if not DIGEST_QUERY_RE.fullmatch(cleaned):
@@ -250,6 +358,13 @@ def find_local_blob(ws_dir: Path | str, digest: str) -> BlobResult | None:
         raise BlobFetchError(
             "blob_unreadable",
             f"local blob {sha} is unreadable: {_error_reason(exc)}") from exc
+    if source == "cache":
+        try:
+            # LRU input for the size-budgeted eviction sweep: a cache hit
+            # is proof of use, so refresh the object mtime best-effort.
+            os.utime(path, None)
+        except OSError:
+            pass
     return BlobResult(
         path=path, sha256=sha, size=size, content_type=ctype,
         cache_hit=(source == "cache"), source=source)
@@ -293,6 +408,11 @@ def cache_blob_bytes(
             "blob_digest_mismatch",
             f"cached blob digest mismatch after placement: expected {sha}, got {landed}",
             status=422)
+    try:
+        sweep_blob_cache(root)
+    except Exception as exc:  # noqa: BLE001 - eviction is janitorial, never blocks a verified fetch
+        log.warning("blob cache sweep after placement failed: %s",
+                    _error_reason(exc))
     return BlobResult(
         path=path, sha256=sha, size=len(data),
         content_type=content_type or "application/octet-stream",
