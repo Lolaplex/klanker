@@ -135,7 +135,7 @@ precludes them later since planes are keyed by uid, not device.
 ```
 memory_context: {
   uid: "u_abc123" | null,
-  plane_dir: "<host>/users/u_abc123" | null,
+  plane_dir: "<host>/users/<uid>" | null,
   source: "local" | "routed" | "none",
   declared_planeless: false
 }

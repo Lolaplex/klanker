@@ -177,4 +177,24 @@ describe("W21B Settings Updates section", () => {
     assert.equal(view.html().includes("Install &"), false);
     view.unmount();
   });
+
+  it("0.0.1 dev build is not on a channel — no offer, dev status line", async () => {
+    installTauriMock((cmd) => {
+      if (cmd === "app_version") return "0.0.1";
+      if (cmd === "check_for_updates") return { available: false, current_version: "0.0.1" };
+      return null;
+    });
+    const view = await renderInDom(React.createElement(UpdaterSection));
+    await flush(50);
+    assert.match(view.html(), /current v0\.0\.1/);
+    const btn = [...document.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Check for updates")
+    ) as HTMLButtonElement;
+    await act(async () => btn.click());
+    await flush(50);
+    assert.match(view.html(), /dev build/);
+    assert.equal(view.html().includes("available"), false);
+    assert.equal(view.html().includes("Install &"), false);
+    view.unmount();
+  });
 });

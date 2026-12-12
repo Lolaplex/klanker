@@ -10,9 +10,10 @@ export const UpdateBanner: React.FC<{ startupDelayMs?: number; hidden?: boolean 
   const { info, phase, error, dismissed, install, dismiss } = updater;
   if (hidden || !info?.available || dismissed) return null;
   // Channel marker: canary builds are numeric-prerelease (`0.3.0-16`),
-  // `0.0.1` is a local dev bundle, anything else is a stable tag.
+  // anything else is a stable tag. `0.0.1` never arrives — dev builds are
+  // not on a channel (check_for_updates refuses offers for them).
   const version = info.version ?? "";
-  const channel = version === "0.0.1" ? "dev" : version.includes("-") ? "canary" : null;
+  const channel = version.includes("-") ? "canary" : null;
   return (
     <div
       className="flex items-center gap-2 px-2 py-1.5 border border-accent rounded-md bg-surface"
