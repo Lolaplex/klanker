@@ -1107,9 +1107,17 @@ def _memory_rows(ws, query: str = "") -> list[dict[str, Any]]:
 
 
 def _memory_rows_root(root: Path, query: str = "") -> list[dict[str, Any]]:
+    from .linkguard import scan_blocked
+
     rows: list[dict[str, Any]] = []
     if root.is_dir():
         for path in sorted(root.rglob("*")):
+            # rglob descends into Windows junctions (reparse points, not
+            # symlinks): without scan_blocked a planted junction lists
+            # out-of-tree paths+sizes into the management surface
+            # (klanker#312).
+            if scan_blocked(path, root):
+                continue
             if not path.is_file() or path.suffix not in (".md", ".json"):
                 continue
             rel = path.relative_to(root).as_posix()
