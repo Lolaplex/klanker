@@ -122,6 +122,24 @@ INBOX_ATTRS = {
     "inbox:deleted": ("bool", "one"),
 }
 
+# Generalized file-collection projection (board #277). One entity is one
+# domain-relative file: ``ufile:<domain>/<posix-path>``. Every live write
+# carries the complete content+meta facet set in one transaction so v_current
+# cannot interleave two versions of the same file; ``ufile:deleted`` is the
+# tombstone facet and is asserted false on every live write. ``ufile:host``
+# is the host whose source-file projection owns the current version.
+UFILE_ATTRS = {
+    "ufile:domain": ("text", "one"),
+    "ufile:path": ("text", "one"),
+    "ufile:host": ("text", "one"),
+    "ufile:content": ("text", "one"),
+    "ufile:encoding": ("text", "one"),
+    "ufile:sha256": ("text", "one"),
+    "ufile:size": ("int", "one"),
+    "ufile:mtime_ms": ("int", "one"),
+    "ufile:deleted": ("bool", "one"),
+}
+
 # abi/v1 ``state.*`` synced-store projection (maintainer chrome-state
 # ruling): one ``state:<scope>/<key>`` entity per (scope, key) where the
 # scope is ``"workspace"`` or a plugin id. ``state:value``/``state:rev``
@@ -138,7 +156,7 @@ STATE_ATTRS = {
     "state:deleted": ("bool", "one"),
 }
 
-ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS}
+ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS}
 
 
 def ensure_domains(conn) -> None:

@@ -407,9 +407,13 @@ def schedule_note(root: Path) -> str:
     if not root.is_dir():
         return "not a directory"
     count = 0
-    for path in sorted(root.glob("*.json")):
-        if path.name.startswith("."):
+    from agents_workspace.fileoverlay import effective_entries
+
+    for rel, effective in effective_entries(root).items():
+        lowered = rel.lower()
+        if "/" in rel or not lowered.endswith(".json") or rel.startswith("."):
             continue
+        path = effective.path
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):

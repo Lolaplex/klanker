@@ -1,5 +1,7 @@
 """Live hub-link + session host switch management (agents-relay#43)."""
+import hashlib
 import json
+import time
 
 import pytest
 from agents_store.db import connect
@@ -374,3 +376,58 @@ def test_hub_connect_persists_owner_link_marker(host, monkeypatch):
     assert out["ok"] is True
     rows = json.loads((host.clients / "hubs.json").read_text())["hubs"]
     assert rows["hub1"]["owner_link"] is True
+
+
+def test_generated_projection_is_not_a_management_write_surface(tmp_path):
+    target, status, err = mgmt._safe_source_write_rel(tmp_path, "projection/x.md")
+    assert target is None
+    assert status == 400
+    assert "generated" in err
+
+    ws = type("Ws", (), {"skills": tmp_path / "skills"})()
+    target, status, err = mgmt._skill_md_path(ws, "Projection")
+    assert target is None
+    assert status == 400
+    assert "generated" in err
+
+
+def test_projection_winning_skill_delete_is_refused_without_unlinking(tmp_path):
+    from klanker.abi_packs import _b_skills_delete
+    from klanker.kernel.errors import VerbError
+
+    ws = type("Ws", (), {"skills": tmp_path / "skills"})()
+    source = ws.skills / "deploy" / "SKILL.md"
+    source.parent.mkdir(parents=True)
+    source.write_text("stale source", encoding="utf-8")
+    generated = ws.skills / "projection" / "deploy" / "SKILL.md"
+    generated.parent.mkdir(parents=True)
+    body = b"replicated winner"
+    generated.write_bytes(body)
+    ms = int(time.time() * 1000) + 10000
+    manifest = {
+        "version": 1,
+        "files": {
+            "deploy/SKILL.md": {
+                "ord": f"{ms:013d}.00000.nodeRemote",
+                "ms": ms,
+                "deleted": False,
+                "host": "nodeRemote",
+                "sha256": hashlib.sha256(body).hexdigest(),
+                "encoding": "utf-8",
+                "size": len(body),
+                "mtime_ms": ms,
+            },
+        },
+    }
+    (ws.skills / "projection" / "index.json").write_text(
+        json.dumps(manifest), encoding="utf-8")
+
+    class Kernel:
+        def _workspace(self, _ref):
+            return ws
+
+    with pytest.raises(VerbError) as raised:
+        _b_skills_delete(Kernel(), {"name": "deploy"}, None, {"workspace_id": "ws"})
+    assert raised.value.code == "conflict"
+    assert source.is_file()
+    assert generated.is_file()

@@ -777,6 +777,24 @@ def _batch_touches(envelopes, prefixes: tuple[str, ...]) -> bool:
     return False
 
 
+def _batch_scrubs(envelopes, entity_prefixes: tuple[str, ...]) -> bool:
+    """True when a replicated hard-scrub envelope targets these entities.
+
+    Scrub ops carry no datoms by design (the tombstone is PII-free), so the
+    ordinary attr scan cannot see them. Materializers still need the signal
+    to drop generated overlays in the same round.
+    """
+    for env in envelopes:
+        if not isinstance(env, dict):
+            continue
+        if str(env.get("op") or "") != "scrub":
+            continue
+        note = env.get("note")
+        if isinstance(note, str) and note.startswith(entity_prefixes):
+            return True
+    return False
+
+
 class WsSync:
     """One workspace's sync state on one peer link."""
 
@@ -1330,6 +1348,18 @@ class WsSync:
             if _batch_touches(payload.get("envelopes") or [],
                               ("inbox:",)):
                 _emit_local_event("inbox.changed", {"source": "sync"},
+                                  workspace=self.ws_id)
+            if _batch_touches(payload.get("envelopes") or [], ("ufile:",)) \
+                    or _batch_scrubs(payload.get("envelopes") or [], ("ufile:",)):
+                try:
+                    from .ufilesync import render_workspace_ufiles
+
+                    with self._db:
+                        render_workspace_ufiles(self.conn, self.ws_dir)
+                except Exception:  # noqa: BLE001 - next tick re-renders
+                    log.debug("ws %s: ufile projection render failed",
+                              self.ws_id, exc_info=True)
+                _emit_local_event("ufile.changed", {"source": "sync"},
                                   workspace=self.ws_id)
             if _batch_touches(payload.get("envelopes") or [], ("notif:",)):
                 try:
@@ -2960,18 +2990,21 @@ class SyncRuntime:
             project_memory, project_personas, render_memory_projection,
         )
         from .msgsync import project_traces
+        from .ufilesync import project_workspace_ufiles, render_workspace_ufiles
 
         with w._db:
             project_traces(w.conn, w.ws_dir, node=w.local_node)
             project_memory(w.conn, w.ws_dir, node=w.local_node)
             project_personas(w.conn, w.ws_dir, node=w.local_node)
             project_inbox(w.conn, w.ws_dir, node=w.local_node)
+            project_workspace_ufiles(w.conn, w.ws_dir, node=w.local_node)
             # store -> files leg: materialize synced mem:* datoms (incl.
             # retractions from peers' deleted files) under
-            # memory/projection/ every tick (klanker#155).  There is
-            # deliberately no analogous inbox render: persona inbox files
-            # are write sources, never generated overlays (board #275).
+            # memory/projection/ every tick (klanker#155).  ufile:* gets the
+            # analogous generated overlay for rules/skills/schedules; persona
+            # inbox files deliberately remain write-only sources (#275).
             render_memory_projection(w.conn, w.ws_dir)
+            render_workspace_ufiles(w.conn, w.ws_dir)
 
 
 def record_pending_adopt(hub_id: str, ws_id: str,

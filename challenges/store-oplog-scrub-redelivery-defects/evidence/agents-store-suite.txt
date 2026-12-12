@@ -1,0 +1,26 @@
+Measured while validating dependent slot sync-rules-skills-modules.
+
+agents-store base pin: d9f862caa36b518b9d39f72b8c589733bd2c9fa6
+(clean worktree; no agents-store edits were needed in the dependent lane)
+
+python -m pytest -q
+524 passed, 29 skipped, 125 subtests passed in 10.56s
+
+Focused D1/D2 oracle:
+python -m pytest -q tests/unit/test_scrub_convergence.py tests/unit/test_refused_reprocessing.py --tb=short
+36 passed in 0.58s
+
+The focused files collect tests for:
+- attr/entity scrub convergence in write->scrub and scrub->write orders;
+- zero-local-match attr scrub propagation without plaintext;
+- redelivery after scrub not resurrecting content;
+- post-cutoff writes surviving;
+- value-scoped tombstones and stricter-cutoff merges;
+- refusal payload redaction;
+- unknown-attr schema catch-up applying redelivered datoms;
+- partial valid/invalid op healing;
+- true duplicate redelivery still reporting dupes.
+
+Relevant landed substrate commits visible in git log:
+- 62b1b8f fix(store): attr/entity scrub convergence — persistent tombstones, ord-bounded purge (#271 D1) (#39)
+- d9f862c fix(store): refused-op redelivery reprocesses instead of blackholing (#271 D2) (#40)

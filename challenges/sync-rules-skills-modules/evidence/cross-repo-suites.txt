@@ -1,0 +1,24 @@
+Cross-repo validation measured in this lane. Base pins below; workspace,
+memory, and harness additionally carried this lane's uncommitted diffs when
+measured, while agents-store was clean.
+
+agents-workspace base 3c8b5560133eb29bdec6e9b92470489413c3e2ce:
+  python -m pytest -q
+  431 passed, 1 skipped, 4 warnings, 10 subtests passed in 15.71s
+
+agents-memory base bc8a3357c9c17d285b90e12411cfc7abc8f9ec6c:
+  python -m pytest -q
+  334 passed, 3 skipped, 4 warnings in 83.25s
+
+agents-harness base a633a8676107ad426760d4ef871fdbb2802c1d1c:
+  python -m pytest -q
+  638 passed, 2 skipped, 612 warnings, 95 subtests passed in 82.30s
+  (includes the projected one-shot consumption-refusal regression test)
+
+agents-store dependency substrate base d9f862caa36b518b9d39f72b8c589733bd2c9fa6 (repo untouched by this lane):
+  python -m pytest -q
+  524 passed, 29 skipped, 125 subtests passed in 10.56s
+  python -m pytest -q tests/unit/test_scrub_convergence.py tests/unit/test_refused_reprocessing.py --tb=short
+  36 passed in 0.58s
+
+agents-relay and agents-sync were not modified; relay/sync suites were therefore not rerun for this lane.

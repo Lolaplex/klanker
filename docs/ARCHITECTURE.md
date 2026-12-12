@@ -100,6 +100,14 @@ Host-local by contract — no sync path may carry them:
   bot tokens, webhook URLs, VAPID keys/subscriptions (only the portable
   category matrix and quiet hours may become `notif_pref:*` datoms)
 - ephemeral `<ws>/run/` state (delegates, procs, lockfiles)
+- schedule runtime state: `schedules/tick-state.json`, schedule
+  `*.lock`/`*.json.last` sidecars, and `<ws>/routine-runs/`. Only direct
+  `schedules/*.json` manifests replicate; execution evidence is host-local
+  because it is a machine-local audit chain, not portable routine truth.
+- `<ws>/modules/`: module manifests carry executable command/Cordis/MCP
+  configuration (`verb`, tool action and trust metadata). They are therefore
+  host-approved execution configuration, not inert owner-curated documents,
+  and have no automatic sync lane.
 - `<ws>/.local/` per-device UI state — the `local-ui` file piles and
   `dev:*` chrome keys (window geometry, overlay flags). A dotted dir
   fails `agents_sync.is_path_safe` and sits outside the file-sync
@@ -236,6 +244,37 @@ web bundle). `klanker serve` is where the layers join:
   onboarding/notification-pref mirrors once; inbound batches materialize
   memory projections, portable prefs, and replicated onboarding identity
   without workspace fan-out.
+- `ufilesync.py` — the generalized file-collection lane for inert,
+  owner-curated documents. One entity is `ufile:<domain>/<posix-path>` with
+  content, hash, byte encoding, host ownership, mtime and delete facets in
+  one transaction, so whole-file versions resolve by HLC rather than
+  attribute-by-attribute interleaving. Workspace-plane `rules/`, `skills/`,
+  and direct `schedules/*.json` manifests ride workspace op-log sync;
+  user-plane `rules/`, `skills/`, and `persona-templates/` ride only
+  `user:op`/`user:ack`. Source dirs are the only file-edit write surface.
+  Replicated state materializes byte-exactly under `<domain>/projection/` plus
+  `index.json`; that tree is generated, read-only, one-way store→disk state
+  and consumers use the source+projection union (`agents_workspace.fileoverlay`).
+  A newer source edit wins immediately, while a tombstone hides stale older
+  or same-age source bytes. Deletes propagate only for versions the deleting
+  host actually projected; a peer must not tombstone a newer remote-owned
+  file merely because it can see a generated copy. LWW is deliberately
+  whole-file and silent at same-path concurrency: simultaneous independent
+  edits are not merged, and the higher HLC wins. Millisecond ties initially
+  prefer an unprojected editable source; once the exact source hash/mtime
+  pair has entered the HLC race and lost, the projection manifest carries
+  that evidence and the read union follows the store winner. Replicated
+  routine manifests are enumerable everywhere but remain execution-owner-bound:
+  ownerless replicated-capable workspaces and non-owner failover/copy hosts
+  refuse to claim or perform them. Claims, locks, minute stamps, and
+  routine-run evidence stay beside the canonical source filename, never in
+  the generated tree. Successful one-shot execution on an owner failover host
+  consumes the exact hash-pinned replicated version through a distinct
+  `ufile-exec` tombstone; it never unlinks generated state by hand and never
+  deletes a newer peer edit it did not run. `modules/` is excluded as
+  executable/trust-bearing configuration. Source files over 1 MiB are skipped
+  loudly rather than partially replicated (`KLANKER_UFILE_MAX_BYTES` is the explicit escape
+  hatch for oversized document bundles).
 - `wshare.py` — `klanker workspace share|unshare|members`: edits only
   local `workspace.json`; a running serve reconciles member-set diffs
   on its sync tick into `ws:announce`/`ws:revoke` frames.
@@ -324,9 +363,15 @@ web bundle). `klanker serve` is where the layers join:
   datom history is dumped to `<host>/logs/user-split-scrub-*.json`
   (host-local) — no data loss is possible. Custom workspace memory
   outside those paths is never scrubbed. Shared workspaces
-  (`ws.is_shared()`) are never touched. rules/skills/calendar carry no
-  datom representation in the ws store domain registry, so nothing
-  outside `mem:*` is redacted. Guarantees: per-workspace isolation (one
+  (`ws.is_shared()`) are never touched. The scrub set also includes legacy
+  workspace-plane `ufile:rules/…` and `ufile:skills/…` entities across the
+  append-only datom history, because post-split rules/skills are user-plane
+  data. The same host-local backup precedes that redaction; generated
+  `<domain>/projection/` trees are cache material and never migrate as source
+  truth, and scrubbed ufile scan cursors are reset so the next tick cannot
+  mint a redundant ordinary delete on top of the stronger scrub tombstone.
+  Post-cutoff writes are legitimate new data and may replicate again. Guarantees:
+  per-workspace isolation (one
   failure never blocks others or serve), cross-process lock
   `<host>/run/user-split.lock` (a live holder means silent skip), state
   in `<host>/run/user-split-state.json` — a scrub failure after a
@@ -334,7 +379,8 @@ web bundle). `klanker serve` is where the layers join:
   boot; the files leg is naturally idempotent. CLI:
   `klanker migrate --user-split [--workspace <id>] [--dry-run]`.
 - `store_domains.py` — `ensure_domains` registers the full attr set
-  (`MSG_ATTRS + MIGRATE_ATTRS + NOTIF_ATTRS + NOTIF_PREF_ATTRS`) on hub
+  (`MSG_ATTRS + MIGRATE_ATTRS + NOTIF_ATTRS + NOTIF_PREF_ATTRS + UFILE_ATTRS`)
+  on hub
   AND spokes before any sync or import runs; `ingest` refuses unknown
   attrs, so a half-registered host turns remote datoms into
   `unknown_attr` refusals.

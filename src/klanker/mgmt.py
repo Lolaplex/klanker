@@ -870,6 +870,17 @@ def _safe_write_rel(root: Path, rel: str) -> tuple[Path | None, int, str]:
     return target, 200, ""
 
 
+def _safe_source_write_rel(root: Path, rel: str) -> tuple[Path | None, int, str]:
+    """Confine a source-file write/delete, reserving generated overlay roots."""
+    from agents_workspace.fileoverlay import is_projection_part
+
+    raw = (rel or "").strip().replace("\\", "/")
+    first = raw.split("/", 1)[0]
+    if is_projection_part(first):
+        return None, 400, "projection is generated"
+    return _safe_write_rel(root, rel)
+
+
 def _write_text_atomic(target: Path, text: str) -> int:
     import os
     import tempfile
@@ -1028,18 +1039,66 @@ def _skill_md_path(ws: Any, name: str) -> tuple[Path | None, int, str]:
     if not _SKILL_NAME_RE.fullmatch(name) or name in (".", ".."):
         status = 403 if name in (".", "..") else 400
         return None, status, f"invalid skill name: {name!r}"
+    from agents_workspace.fileoverlay import is_projection_part
+
+    if is_projection_part(name):
+        return None, 400, "projection is generated"
     return _safe_write_rel(ws.skills, f"{name}/SKILL.md")
+
+
+def _skill_effective_entry(ws: Any, name: str):
+    """Union entry for ``<name>/SKILL.md`` after write-name validation."""
+    target, status, err = _skill_md_path(ws, name)
+    if target is None:
+        return None
+    from agents_workspace.fileoverlay import effective_file_entry
+
+    return effective_file_entry(Path(ws.skills), f"{name}/SKILL.md")
+
+
+def _skill_md_read_path(ws: Any, name: str) -> tuple[Path | None, int, str]:
+    """Resolve a skill document for reads through the source+sync union.
+
+    Writes and deletes intentionally continue to use ``_skill_md_path`` — the
+    canonical source path. A projection tombstone resolves to ``None`` so a
+    hidden same-named source cannot leak through the management surface.
+    """
+    target, status, err = _skill_md_path(ws, name)
+    if target is None:
+        return None, status, err
+    from agents_workspace.fileoverlay import effective_file, read_projection_manifest
+
+    rel = f"{name}/SKILL.md"
+    effective = effective_file(ws.skills, rel)
+    if effective is not None:
+        return effective, 200, ""
+    if rel in read_projection_manifest(ws.skills):
+        return None, 200, ""
+    return target, 200, ""
 
 
 def _skills_rows(ws) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     root = ws.skills
     if root.is_dir():
-        for path in sorted(root.iterdir()):
-            if not path.is_dir() or not (path / "SKILL.md").is_file():
+        from agents_workspace.fileoverlay import effective_entries
+
+        grouped: dict[str, list[Any]] = {}
+        has_doc: set[str] = set()
+        for rel, effective in effective_entries(root).items():
+            parts = rel.split("/")
+            if len(parts) < 2 or not parts[0] or parts[0] == "projection":
                 continue
-            files = [p for p in path.rglob("*") if p.is_file()]
-            rows.append({"name": path.name, "files": len(files), "bytes": sum(p.stat().st_size for p in files)})
+            grouped.setdefault(parts[0], []).append(effective)
+            if len(parts) == 2 and parts[1] == "SKILL.md":
+                has_doc.add(parts[0])
+        for name in sorted(has_doc):
+            files = grouped.get(name) or []
+            rows.append({
+                "name": name,
+                "files": len(files),
+                "bytes": sum(p.path.stat().st_size for p in files),
+            })
     return rows
 
 
@@ -1213,9 +1272,12 @@ def _get(h: Any, path: str, q: dict[str, str]) -> None:
     if path.startswith(f"{_PREFIX}/skills/"):
         name = path[len(f"{_PREFIX}/skills/") :]
         ws = _resolve_ws(q.get("workspace", ""))
-        target, st, err = _skill_md_path(ws, name)
+        target, st, err = _skill_md_read_path(ws, name)
         if target is None:
-            h.send_error(st, err)
+            if st != 200:
+                h.send_error(st, err)
+            else:
+                h.send_error(404, "unknown skill")
             return
         if not target.is_file():
             h.send_error(404, "unknown skill")
@@ -1656,6 +1718,9 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
                     return
                 h._write_json({"ok": True}, 200)
                 return
+        except PermissionError as exc:
+            h.send_error(403, str(exc))
+            return
         except (FileNotFoundError, ValueError) as exc:
             h.send_error(404, str(exc))
             return
@@ -1726,7 +1791,7 @@ def _put(h: Any, path: str, q: dict[str, str]) -> None:
         if len(content.encode("utf-8")) > _MAX_MEMORY_WRITE_BYTES:
             h.send_error(413, "memory content too large")
             return
-        target, st, err = _safe_write_rel(Path(user.memory), rel)
+        target, st, err = _safe_source_write_rel(Path(user.memory), rel)
         if target is None:
             h.send_error(st, err)
             return
@@ -1748,7 +1813,7 @@ def _put(h: Any, path: str, q: dict[str, str]) -> None:
         if len(content.encode("utf-8")) > _MAX_MEMORY_WRITE_BYTES:
             h.send_error(413, "memory content too large")
             return
-        target, st, err = _safe_write_rel(ws.memory, rel)
+        target, st, err = _safe_source_write_rel(ws.memory, rel)
         if target is None:
             h.send_error(st, err)
             return
@@ -1784,7 +1849,7 @@ def _delete(h: Any, path: str, q: dict[str, str]) -> None:
             h.send_error(404, str(exc).strip("'"))
             return
         rel = q.get("path", "")
-        target = _safe_rel(Path(user.memory), rel) if rel else None
+        target, _st, _err = _safe_source_write_rel(Path(user.memory), rel) if rel else (None, 400, "")
         if target is None or not target.is_file():
             h.send_error(404, "unknown user memory file")
             return
@@ -1795,8 +1860,16 @@ def _delete(h: Any, path: str, q: dict[str, str]) -> None:
     if path.startswith(f"{_PREFIX}/skills/"):
         name = path.rsplit("/", 1)[-1]
         ws = _resolve_ws(q.get("workspace", ""))
-        target = _safe_rel(ws.skills, name)
-        if target is None or not target.is_dir() or not (target / "SKILL.md").is_file():
+        skill_md, st, err = _skill_md_path(ws, name)
+        target = skill_md.parent if skill_md is not None else None
+        effective = _skill_effective_entry(ws, name)
+        if effective is not None and effective.origin == "projection":
+            h.send_error(
+                409,
+                "skill is a newer replicated projection; delete the source on its owning host",
+            )
+            return
+        if effective is None or target is None or not target.is_dir() or not (target / "SKILL.md").is_file():
             h.send_error(404, "unknown skill")
             return
         shutil.rmtree(target)
@@ -1805,7 +1878,7 @@ def _delete(h: Any, path: str, q: dict[str, str]) -> None:
     if path == f"{_PREFIX}/memory/file":
         ws = _resolve_ws(q.get("workspace", ""))
         rel = q.get("path", "")
-        target = _safe_rel(ws.memory, rel) if rel else None
+        target, _st, _err = _safe_source_write_rel(ws.memory, rel) if rel else (None, 400, "")
         if target is None or not target.is_file():
             h.send_error(404, "unknown memory file")
             return

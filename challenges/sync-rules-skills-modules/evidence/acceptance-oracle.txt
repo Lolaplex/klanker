@@ -1,0 +1,17 @@
+python -m pytest -q tests/test_rsm_sync.py --tb=short
+24 passed in 15.43s
+
+This is the challenge entry's falsifying oracle. The file covers:
+- registered ufile:* attr shape and deliberate modules/ exclusion;
+- source-only writes and generated projection read overlays;
+- rules propagation through agents_memory load_rules();
+- skill loading and schedule enumeration on replicated hosts;
+- whole-file concurrent-write resolution, including same-millisecond HLC ordering;
+- deletes, tombstones, stale-source hiding, restart/render cycles, and owner-aware delete authority;
+- generated-tree hand-edit rejection;
+- workspace/user privacy-plane separation;
+- schedule manifest-only replication with owner-bound execution, canonical sidecars,
+  and hash-pinned ufile-exec one-shot consumption on an owner failover host
+  (success and terminal harness failure paths);
+- production SyncRuntime/UserSyncRuntime projection ticks;
+- three-host convergence and the fleet roundtrip delete/quiescence acceptance scenario.

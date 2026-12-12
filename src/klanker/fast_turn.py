@@ -37,6 +37,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
+from agents_workspace.fileoverlay import effective_file, read_projection_manifest
+
 from . import __version__
 
 log = logging.getLogger(__name__)
@@ -229,6 +231,22 @@ def _parse_hard_rule_file(path: Path | None) -> list[str]:
         return [line for line in out if line]
 
 
+def _parse_effective_hard_rules(root: Path) -> tuple[list[str], bool]:
+    """Parse ``root/HARD.md`` through the source+sync union.
+
+    The boolean is file-presence truth, not non-empty-rule truth: an existing
+    empty canonical file suppresses the one-release legacy mirror, and a
+    sync tombstone does the same so deletion cannot resurrect migration
+    residue. ``projection`` itself is generated and never a write surface.
+    """
+    effective = effective_file(root, "HARD.md")
+    if effective is not None:
+        return _parse_hard_rule_file(effective), True
+    if "HARD.md" in read_projection_manifest(root):
+        return [], True
+    return [], False
+
+
 def _hard_rule_lines(ws: Any) -> list[str]:
     """User+workspace hard rules with canonical layering and privacy gates.
 
@@ -240,8 +258,7 @@ def _hard_rule_lines(ws: Any) -> list[str]:
     the user-plane source. Shared and container workspaces read workspace
     rules only, with no legacy private fallback.
     """
-    ws_hard = Path(ws.rules) / "HARD.md"
-    ws_rules = _parse_hard_rule_file(ws_hard)
+    ws_rules, ws_present = _parse_effective_hard_rules(Path(ws.rules))
     try:
         from .userplane import (
             hardened_workspace_env, is_container_workspace, is_shared_workspace,
@@ -254,6 +271,7 @@ def _hard_rule_lines(ws: Any) -> list[str]:
         return ws_rules
 
     user_rules: list[str] = []
+    user_present = False
     user_memory: Path | None = None
     split_plane = False
     try:
@@ -271,12 +289,13 @@ def _hard_rule_lines(ws: Any) -> list[str]:
                 split_plane = candidate_memory != Path(ws.memory)
                 if split_plane:
                     user_memory = candidate_memory
-                    user_rules = _parse_hard_rule_file(
-                        user_dir / "rules" / "HARD.md")
+                    user_rules, user_present = _parse_effective_hard_rules(
+                        user_dir / "rules")
     except Exception:  # noqa: BLE001 - no user plane rather than a privacy guess
         user_memory = None
         split_plane = False
         user_rules = []
+        user_present = False
 
     layered: list[str] = list(user_rules)
     for rule in ws_rules:
@@ -290,9 +309,11 @@ def _hard_rule_lines(ws: Any) -> list[str]:
     # legacy path; crucially that path is the *user-plane* memory mirror for
     # a split host. The old workspace mirror is migration residue and must
     # not resurrect merely because the split plane has no hard rules yet.
-    # If the canonical workspace HARD.md exists but is empty, it still wins
-    # over either legacy mirror exactly as agents-memory's file-presence logic.
-    if ws_hard.is_file():
+    # If either canonical HARD.md exists but is empty, it still wins over
+    # either legacy mirror exactly as agents-memory's file-presence logic.
+    # A ufile tombstone counts as presence: deletion must never fall through
+    # to migration residue and resurrect the deleted rule text.
+    if ws_present or user_present:
         return []
     legacy_memory = user_memory if split_plane and user_memory is not None \
         else Path(ws.memory)

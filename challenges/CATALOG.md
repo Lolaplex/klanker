@@ -47,10 +47,10 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | sandboxed-desktop-stream | serve | — | web | open | D |
 | scrub-tombstone-metadata | cli | — | any | open | D |
 | share-remote-role-lookup | cli | — | cli | open | D |
-| store-oplog-scrub-redelivery-defects | wire | — | any | open | D |
+| store-oplog-scrub-redelivery-defects | wire | — | any | landed | M |
 | sync-content-blob-fetch | wire | store-oplog-scrub-redelivery-defects | any | open | M |
 | sync-inbox-handoffs | serve | store-oplog-scrub-redelivery-defects | any | open | M |
-| sync-rules-skills-modules | serve | store-oplog-scrub-redelivery-defects | any | open | M |
+| sync-rules-skills-modules | serve | store-oplog-scrub-redelivery-defects | any | landed | M |
 | sync-tombstone-propagation | wire | — | any | open | M |
 | sync-workspace-metadata | wire | store-oplog-scrub-redelivery-defects | any | open | M |
 | unified-session-history | serve | — | web | open | D |
@@ -60,7 +60,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```agent-identity-github-app, agent-teams, apps-reorg, cfg-dead-lane-removal, cold-start-auth, deepseek-chat-demo-harvest, design-per-actor-user-planes, explore-store-integration, generative-spaces, goblin-harvest, intent-ui, memory-index-plane-ownership, mixed-host-privacy-heal, pairing-challenge-response, persona-synced-lifecycle, room-conversation-context, sandboxed-desktop-stream, scrub-tombstone-metadata, share-remote-role-lookup, store-oplog-scrub-redelivery-defects, sync-tombstone-propagation, unified-session-history, user-identity-convergence, user-sync-operator-ux, ws-invite-signed-grants
+```agent-identity-github-app, agent-teams, apps-reorg, cfg-dead-lane-removal, cold-start-auth, deepseek-chat-demo-harvest, design-per-actor-user-planes, explore-store-integration, generative-spaces, goblin-harvest, intent-ui, memory-index-plane-ownership, mixed-host-privacy-heal, pairing-challenge-response, persona-synced-lifecycle, room-conversation-context, sandboxed-desktop-stream, scrub-tombstone-metadata, share-remote-role-lookup, sync-content-blob-fetch, sync-inbox-handoffs, sync-tombstone-propagation, sync-workspace-metadata, unified-session-history, user-identity-convergence, user-sync-operator-ux, ws-invite-signed-grants
 ```
 
 <!-- board:end -->

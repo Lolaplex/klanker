@@ -26,7 +26,7 @@ from agents_store.store import Store
 from agents_sync.opdist import BoundedSeen, PeerBook, deliver, receive
 
 from .msgsync import local_origin_prefixes
-from .wssync import TICK_SEC, _device_role, _emit_local_event
+from .wssync import TICK_SEC, _batch_scrubs, _device_role, _emit_local_event
 
 log = logging.getLogger(__name__)
 
@@ -200,6 +200,22 @@ class UserSync:
                         conn.close()
             except Exception:  # noqa: BLE001
                 log.debug("user %s: memory projection render failed", self.uid, exc_info=True)
+        if _batch_touches(envelopes, ("ufile:",)) \
+                or _batch_scrubs(envelopes, ("ufile:",)):
+            try:
+                from .ufilesync import render_user_ufiles
+
+                conn = None
+                try:
+                    conn = _connect_db(self.user_dir / "store.db")
+                    render_user_ufiles(conn, self.user_dir)
+                finally:
+                    if conn is not None:
+                        conn.close()
+            except Exception:  # noqa: BLE001
+                log.debug("user %s: ufile projection render failed", self.uid, exc_info=True)
+            _emit_local_event(
+                "ufile.changed", {"source": "sync", "user": self.uid})
         if _batch_touches(envelopes, ("user:onboarding",)):
             try:
                 from agents_workspace import Host
@@ -941,22 +957,26 @@ class UserSyncRuntime:
     # -- projection/migration/tick ---------------------------------------
 
     def _project_user_once(self, uid: str, user_dir: Path) -> None:
-        """Run ONLY the memory file projection for this user dir.
+        """Run file projections for this user dir.
 
         Persona and trace projection are workspace concepts and deliberately
-        have no user-plane equivalent here.
+        have no user-plane equivalent here. User rules, skills, and persona
+        templates ride only this host-only L2 lane.
         """
         conn = None
         try:
             conn = _connect_db(Path(user_dir) / "store.db")
             from .migrate import project_memory, render_memory_projection
             from .store_domains import ensure_domains
+            from .ufilesync import project_user_ufiles, render_user_ufiles
 
             ensure_domains(conn)
             project_memory(conn, Path(user_dir), node=self.local_node())
+            project_user_ufiles(conn, Path(user_dir), node=self.local_node())
             render_memory_projection(conn, Path(user_dir))
+            render_user_ufiles(conn, Path(user_dir))
         except Exception as exc:  # noqa: BLE001 - retry on next tick
-            log.warning("user %s: memory projection failed: %s", uid, exc)
+            log.warning("user %s: memory/ufile projection failed: %s", uid, exc)
         finally:
             if conn is not None:
                 try:

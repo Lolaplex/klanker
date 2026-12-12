@@ -408,10 +408,12 @@ def _b_skills_list(kernel, _params, _caller, scope):
 def _b_skills_get(kernel, params, _caller, scope):
     ws = _scope_workspace(kernel, scope)
     name = _require_str(params, "name", "skills.get")
-    from .mgmt import _skill_md_path
+    from .mgmt import _skill_md_read_path
 
-    target, status, err = _skill_md_path(ws, name)
+    target, status, err = _skill_md_read_path(ws, name)
     if target is None:
+        if status == 200:
+            raise VerbError("not_found", "unknown skill", {"name": name})
         code = {400: "invalid_request", 403: "forbidden"}.get(status, "not_found")
         raise VerbError(code, err or "invalid skill name", {"name": name})
     if not target.is_file():
@@ -440,10 +442,18 @@ def _b_skills_write(kernel, params, _caller, scope):
 def _b_skills_delete(kernel, params, _caller, scope):
     ws = _scope_workspace(kernel, scope)
     name = _require_str(params, "name", "skills.delete")
-    from .mgmt import _safe_rel
+    from .mgmt import _skill_effective_entry, _skill_md_path
 
-    target = _safe_rel(Path(ws.skills), name)
-    if target is None or not target.is_dir() or not (target / "SKILL.md").is_file():
+    skill_md, status, err = _skill_md_path(ws, name)
+    target = skill_md.parent if skill_md is not None else None
+    effective = _skill_effective_entry(ws, name)
+    if effective is not None and effective.origin == "projection":
+        raise VerbError(
+            "conflict",
+            "skill is a newer replicated projection; delete the source on its owning host",
+            {"name": name},
+        )
+    if effective is None or target is None or not target.is_dir() or not (target / "SKILL.md").is_file():
         raise VerbError("not_found", "unknown skill", {"name": name})
     shutil.rmtree(target)
     return {"deleted": True, "name": name}

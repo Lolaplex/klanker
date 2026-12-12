@@ -4,7 +4,7 @@ area: serve
 needs: [store-oplog-scrub-redelivery-defects]
 accept: python -m pytest -q tests/test_rsm_sync.py + fleet convergence roundtrip
 surface: any
-status: open
+status: landed
 evidence: M
 provenance: inventory audit + user-plane QA #11 — maintainer approved scope incl. schedules 2026-12-11
 ---

@@ -108,6 +108,12 @@ def apply_items(ws, items: list[Item]) -> list[str]:
             if item.name in servers:
                 mcp_merge[item.name] = servers[item.name]
             continue
+        if item.kind == "skill":
+            from agents_workspace.fileoverlay import is_projection_part
+
+            if is_projection_part(item.name):
+                done.append(f"skip  skill {item.name} — reserved generated overlay name")
+                continue
         dst = _dst_for(ws, item)
         if item.src.is_dir():
             if dst.exists():
