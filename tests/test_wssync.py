@@ -748,8 +748,8 @@ def test_migrated_datoms_sync_across_hosts(link, tmp_path):
 def test_migrate_attrs_seed_on_wssync(link):
     names = {r[0] for r in link.a.conn.execute("SELECT name FROM attr")}
     for a in ("persona:id", "persona:role", "persona:prompt",
-              "persona:model", "persona:provider", "persona:deleted",
-              "cfg:key", "cfg:value", "mem:text"):
+              "persona:model", "persona:provider", "persona:archived",
+              "persona:deleted", "cfg:key", "cfg:value", "mem:text"):
         assert a in names
 
 
@@ -823,6 +823,67 @@ def test_synced_persona_end_to_end_listing_and_delete(link):
     link.pump()
     assert link.b.conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0] == \
         n_tx_b
+
+
+@pytest.mark.skipif(
+    not _synced_personas_supported(),
+    reason="agents-relay without synced_personas (land Part A first)")
+def test_archived_persona_visible_and_restorable_across_hosts(link):
+    """klanker#261: archive is datom state, not a host-local file move.
+
+    A archives after the content projection converged. B sees the same
+    archived row without owning the manifest, then B initiates the restore.
+    The retraction crosses back and A's active list shows the persona.
+    """
+    from types import SimpleNamespace
+
+    from agents_relay.workspaces import (
+        create_persona, delete_persona, list_archived_personas,
+        list_personas, restore_persona)
+    from klanker.migrate import project_personas
+
+    ws_a = SimpleNamespace(
+        id="ws1", dir=link.a.ws_dir, personas=link.a.ws_dir / "personas",
+        store_db=link.a.ws_dir / "store.db",
+        host=SimpleNamespace(host_id=lambda: "nodeA"))
+    ws_b = SimpleNamespace(
+        id="ws1", dir=link.b.ws_dir, personas=link.b.ws_dir / "personas",
+        store_db=link.b.ws_dir / "store.db",
+        host=SimpleNamespace(host_id=lambda: "nodeB"))
+
+    created = create_persona(ws_a, "ops", {})
+    assert created["name"] == "Klanker #1"
+    assert project_personas(link.a.conn, link.a.ws_dir, node="nodeA")["projected"] == 1
+    link.a.drain()
+    link.pump()
+    row_b = next((r for r in list_personas(ws_b) if r.get("id") == "ops"), None)
+    assert row_b is not None
+    assert row_b["name"] == "Klanker #1", "materialized name must sync as a real name"
+
+    assert delete_persona(ws_a, "ops") == "archived"
+    # Archive state must not move the manifest into a host-local trash dir.
+    assert (link.a.ws_dir / "personas" / "ops" / "persona.json").is_file()
+    assert not (link.a.ws_dir / "personas" / ".trash").exists()
+    link.a.drain()
+    link.pump()
+
+    assert [r for r in list_personas(ws_a) if r.get("id") == "ops"] == []
+    assert [r for r in list_personas(ws_b) if r.get("id") == "ops"] == []
+    rows_b = list_archived_personas(ws_b)
+    row_b = next((r for r in rows_b if r.get("id") == "ops"), None)
+    assert row_b is not None
+    assert row_b["archive_id"] == "ops"
+    assert row_b["name"] == "Klanker #1"
+    assert not (link.b.ws_dir / "personas" / "ops" / "persona.json").exists()
+
+    restored = restore_persona(ws_b, "ops")
+    assert restored["id"] == "ops"
+    link.b.drain()
+    link.pump()
+    assert any(r.get("id") == "ops" for r in list_personas(ws_a))
+    assert any(r.get("id") == "ops" for r in list_personas(ws_b))
+    assert list_archived_personas(ws_a) == []
+    assert list_archived_personas(ws_b) == []
 
 
 def test_persona_projection_spoke_to_hub_converges_without_echo_storm(link):

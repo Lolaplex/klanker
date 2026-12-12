@@ -478,6 +478,114 @@ const remoteInst = (base_url: string): KlankerInstance => ({
   updated_at: "",
 });
 
+test("model pick API carries user/options and preserves resolution provenance", async () => {
+  reset();
+  const inst = remoteInst("http://r");
+  const { calls, restore } = stubFetch(async (url, init) => {
+    if (url === "http://r/v1/model?workspace=w1&session=s1&user=u_1" && !init?.method) {
+      return jsonRes({
+        ok: true,
+        provider: "acp.devin",
+        model: "swe-2-1-high",
+        scope: "session_user",
+        user: "u_1",
+        ts: 12,
+        options: { acp_mode: "smart", thought_level: "deep", speed: "fast" },
+      });
+    }
+    if (url === "http://r/v1/model" && init?.method === "POST") {
+      assert.deepEqual(JSON.parse(String(init.body)), {
+        workspace: "w1",
+        provider: "acp.devin",
+        model: "swe-2-1-high",
+        session: "s1",
+        user: "u_1",
+        options: { acp_mode: "smart", thought_level: "deep", speed: "fast" },
+      });
+      return jsonRes({
+        ok: true,
+        provider: "acp.devin",
+        model: "swe-2-1-high",
+        scope: "session_user",
+        user: "u_1",
+        options: { acp_mode: "smart", thought_level: "deep", speed: "fast" },
+      });
+    }
+    return jsonRes({ error: "not found" }, 404);
+  });
+  try {
+    const got = await api.getModelPick(inst, "w1", "s1", { user: "u_1" });
+    assert.equal(got.scope, "session_user");
+    assert.equal(got.user, "u_1");
+    assert.deepEqual(got.options, { acp_mode: "smart", thought_level: "deep", speed: "fast" });
+    const put = await api.setModelPick(inst, "w1", "acp.devin", "swe-2-1-high", "s1", {
+      user: "u_1",
+      options: { acp_mode: "smart", thought_level: "deep", speed: "fast" },
+    });
+    assert.equal(put.scope, "session_user");
+    assert.deepEqual(put.options, { acp_mode: "smart", thought_level: "deep", speed: "fast" });
+    assert.equal(calls.length, 2);
+  } finally {
+    restore();
+  }
+});
+
+test("model pick remoteDeviceId uses the local execution-host remote mount", async () => {
+  reset();
+  const inst = remoteInst("http://r");
+  const { calls, restore } = stubFetch(async (url, init) => {
+    if (url === "/v1/remote/dev-device123/v1/model?workspace=w1&session=s1&user=u_1" && (init?.method || "GET") === "GET") {
+      return jsonRes({ ok: true, provider: "echo", model: "m", scope: "user", user: "u_1", options: {} });
+    }
+    if (url === "/v1/remote/dev-device123/v1/model" && init?.method === "POST") {
+      assert.deepEqual(JSON.parse(String(init.body)), {
+        workspace: "w1",
+        provider: "echo",
+        model: "m",
+        session: "s1",
+        user: "u_1",
+        options: { reasoning: "high" },
+      });
+      return jsonRes({ ok: true, provider: "echo", model: "m", scope: "session_user", user: "u_1", options: { reasoning: "high" } });
+    }
+    return jsonRes({ error: "not found" }, 404);
+  });
+  try {
+    const got = await api.getModelPick(inst, "w1", "s1", { user: "u_1", remoteDeviceId: "device123" });
+    assert.equal(got.provider, "echo");
+    assert.deepEqual(got.options, {});
+    const put = await api.setModelPick(inst, "w1", "echo", "m", "s1", {
+      user: "u_1",
+      remoteDeviceId: "device123",
+      options: { reasoning: "high" },
+    });
+    assert.equal(put.scope, "session_user");
+    assert.deepEqual(calls.map((c) => `${c.init?.method || "GET"} ${c.url}`), [
+      "GET /v1/remote/dev-device123/v1/model?workspace=w1&session=s1&user=u_1",
+      "POST /v1/remote/dev-device123/v1/model",
+    ]);
+  } finally {
+    restore();
+  }
+});
+
+test("model pick API preserves a missing user echo as missing", async () => {
+  reset();
+  const inst = remoteInst("http://r");
+  const { restore } = stubFetch(async (url, init) => {
+    if (url === "http://r/v1/model" && init?.method === "POST") {
+      return jsonRes({ ok: true, provider: "echo", model: "m" });
+    }
+    return jsonRes({ error: "not found" }, 404);
+  });
+  try {
+    const put = await api.setModelPick(inst, "w1", "echo", "m", "s1", { user: "u_1" });
+    assert.equal(put.user, undefined, "older relay responses must not be dressed up as user-scoped state");
+  } finally {
+    restore();
+  }
+});
+
 test("pendingApproval matches the open chat's session/device, never a foreign ask", async () => {
   const inst = remoteInst("http://r");
   const { restore } = stubFetch(async (url) => {

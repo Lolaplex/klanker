@@ -9,9 +9,9 @@
  * Skip hides the card for this browser session only. A later visit asks
  * again, because the persona still has no user-given name.
  *
- * A new persona uses the same card. The shell does not save that persona
- * until the user gives a name. Skip does not save it, and the skip lasts
- * for this browser session.
+ * A new persona uses the same card. Leaving its name empty is valid: the
+ * relay materializes the real next `Klanker #N` name at save time. Skip
+ * does not save it, and the skip lasts for this browser session.
  *
  * Board #88 (the first-contact interview that collects user knowledge)
  * is a later step. `contactFollowOn` is the hook. This step returns no
@@ -56,7 +56,9 @@ export interface FirstPersonaDraft {
 }
 
 export interface PersonaSaveFields {
-  name: string;
+  /** Omitted for a new persona left unnamed: the relay materializes the
+   *  authoritative real `Klanker #N` name. */
+  name?: string;
   role: string;
   system_append: string;
   notes: string;
@@ -129,21 +131,6 @@ export function personaVisibleLabel(
   return UNNAMED_PERSONA_LABEL;
 }
 
-export function nextDefaultPersonaLabel(
-  existing: readonly { id: string; name?: string }[] | null | undefined
-): string {
-  let n = (existing?.length ?? 0) + 1;
-  const taken = new Set<string>();
-  for (const row of existing || []) {
-    const visible = personaVisibleLabel(row).trim().toLowerCase();
-    if (visible) taken.add(visible);
-    const named = (row.name || "").trim().toLowerCase();
-    if (named) taken.add(named);
-  }
-  while (taken.has(`klanker #${n}`)) n += 1;
-  return `Klanker #${n}`;
-}
-
 export type NameRejection = "empty" | "reserved";
 
 export function nameRejection(raw: string): NameRejection | null {
@@ -163,12 +150,12 @@ export function personaSaveFields(
   current: Partial<PersonaRecord> = {}
 ): PersonaSaveFields {
   const rejection = nameRejection(draft.name);
-  if (rejection === "empty") throw new Error("Enter a name.");
   if (rejection === "reserved") throw new Error("Enter a different name.");
+  const givenName = normalizePersonaText(draft.name, PERSONA_NAME_MAX);
   const instruction = normalizePersonaText(draft.instruction, PERSONA_GOAL_MAX);
   const peers = current.allow_peers;
   return {
-    name: normalizePersonaText(draft.name, PERSONA_NAME_MAX),
+    ...(givenName ? { name: givenName } : {}),
     role: current.role || "",
     system_append: instruction || (current.system_append || ""),
     notes: current.notes || "",

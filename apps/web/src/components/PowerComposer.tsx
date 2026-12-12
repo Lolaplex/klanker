@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, CircleHelp, Code, Mic, NotebookPen, Paperclip, PencilLine, ShieldCheck, SlidersHorizontal, Sparkles, Square, X } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import type { KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
+import { ArrowUp, Mic, Paperclip, Square, X } from "lucide-react";
+import type { ExecutionOptions, KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
 import { api } from "../services/api";
-import { readAcpPref, writeAcpPref } from "../services/turnMode";
+import {
+  acpPrefFromExecutionOptions,
+  readAcpPref,
+} from "../services/turnMode";
 import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi";
 import type { OutAttachment } from "./ChatConsole";
 import type { UsageStats } from "./ToolTimeline";
+import { AgentModePicker } from "./AgentModePicker";
 import { ProviderModelPicker } from "./ProviderModelPicker";
-import { Select } from "./ui/Select";
 
 export const SLASH_COMMANDS = [
   { cmd: "/retry", help: "regenerate the last answer" },
@@ -20,20 +22,6 @@ export const SLASH_COMMANDS = [
 ];
 
 type Mention = { kind: "file" | "memory" | "skill" | "persona"; label: string; insert: string };
-
-// ACP mode names are wire strings — icon + hint by keyword, provider-agnostic.
-const MODE_META: [RegExp, LucideIcon, string][] = [
-  [/bypass|permission|yolo|danger/i, ShieldCheck, "auto-approve all tool calls"],
-  [/plan|architect|design/i, NotebookPen, "plan changes before implementing"],
-  [/ask|question|chat|answer/i, CircleHelp, "answer questions without code changes"],
-  [/code|build|develop/i, Code, "write and edit code"],
-  [/accept|edit|write/i, PencilLine, "auto-accept file edits"],
-  [/smart|auto|fast|turbo/i, Sparkles, "auto-approve actions the model judges safe"],
-];
-export function modeMeta(mode: string): { icon: LucideIcon; hint: string } {
-  for (const [re, icon, hint] of MODE_META) if (re.test(mode)) return { icon, hint };
-  return { icon: SlidersHorizontal, hint: "session mode" };
-}
 
 export function slashMatches(input: string): typeof SLASH_COMMANDS {
   if (!input.startsWith("/") || input.includes(" ")) return [];
@@ -62,6 +50,8 @@ export function PowerComposer(props: {
   onSteer: () => Promise<void>;
   onStop?: () => void;
   steerNote?: string;
+  executionOptions?: ExecutionOptions;
+  onExecutionOptionsChange?: (patch: Partial<ExecutionOptions>) => void;
   files: OutAttachment[];
   setFiles: React.Dispatch<React.SetStateAction<OutAttachment[]>>;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -88,6 +78,7 @@ export function PowerComposer(props: {
     instance, input, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
     files, setFiles, textareaRef, fileRef, isLoading, sendHold, displaySpeaker,
     session, workspace, persona, providers = [], pickProvider, onSteer, onStop, steerNote,
+    executionOptions, onExecutionOptionsChange,
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
   } = props;
@@ -109,9 +100,16 @@ export function PowerComposer(props: {
   const isAcp = activeProvider.toLowerCase().startsWith("acp.");
   const providerRow = useMemo(() => providers.find((p) => p.name === activeProvider), [providers, activeProvider]);
   const modes = useMemo(() => providerRow?.modes || [], [providerRow]);
-  const [acpPrefTick, setAcpPrefTick] = useState(0);
-  void acpPrefTick;
-  const acpModeValue = isAcp ? readAcpPref(activeProvider).mode || modes[0] || "" : "";
+  // klanker#257/#258: agent mode is the composer's icon-only control; thinking
+  // and speed moved into the model picker's drill-in. Everything writes through
+  // the controlled server-pick executionOptions path — retired localStorage
+  // prefs are read once here only as the uncontrolled legacy display seed.
+  const legacyAcpPref = isAcp && executionOptions === undefined ? readAcpPref(activeProvider) : {};
+  const serverAcpPref = isAcp && executionOptions !== undefined ? acpPrefFromExecutionOptions(executionOptions) : {};
+  const effectiveMode = serverAcpPref.mode || legacyAcpPref.mode || providerRow?.mode || modes[0] || "";
+  const setAgentMode = (mode: string) => {
+    onExecutionOptionsChange?.({ acp_mode: mode });
+  };
 
   useEffect(() => {
     if (!note) return;
@@ -371,29 +369,20 @@ export function PowerComposer(props: {
             className="w-full min-w-0 flex-1 resize-none self-center overflow-hidden border-0 bg-transparent px-3.5 py-3 font-mono text-sm leading-snug text-ink-primary outline-none placeholder-ink-dim"
           />
         </div>
+        {/* One row at every width, collapsing by the strip's own width via
+            container queries (composer-strip), not the viewport: attach, the
+            icon-only agent-mode control and the model picker sit on the left,
+            mic/send pin right — identical on phone and cramped desktop. */}
         <div className="composer-strip flex items-center gap-1.5 border-t border-subtle px-2.5 pb-2 pt-1 text-[10px] text-ink-muted">
           <button type="button" onClick={() => fileRef.current?.click()} title="Attach files" aria-label="Attach files" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
             <Paperclip className="h-4 w-4 md:h-3.5 md:w-3.5" />
           </button>
           {isAcp && modes.length ? (
-            <Select
-              ariaLabel="ACP mode"
-              testId="acp-mode-select"
-              value={acpModeValue}
-              variant="pill"
-              className="max-w-36 shrink-0"
-              icon={(() => { const I = modeMeta(acpModeValue).icon; return <I className="h-4 w-4 md:h-3 md:w-3" />; })()}
-              options={modes.map((m) => {
-                const meta = modeMeta(m);
-                const I = meta.icon;
-                return { value: m, label: m, icon: <I className="h-3.5 w-3.5" />, hint: meta.hint };
-              })}
-              onChange={(mode) => {
-                if (!mode) return;
-                writeAcpPref(activeProvider, { mode });
-                setAcpPrefTick((v) => v + 1);
-                window.dispatchEvent(new CustomEvent("klanker:acp-mode", { detail: { mode, provider: activeProvider } }));
-              }}
+            <AgentModePicker
+              modes={modes}
+              value={effectiveMode}
+              disabled={providersDisabled}
+              onChange={setAgentMode}
             />
           ) : null}
           <ProviderModelPicker
@@ -407,6 +396,7 @@ export function PowerComposer(props: {
             onStar={onStar ?? (() => {})}
             onRefresh={onRefreshProviders}
             onOpenSettings={onOpenProviderSettings}
+            onExecutionOptionsChange={onExecutionOptionsChange}
           />
           <div className="ml-auto flex items-center justify-end gap-1.5">
             {note || steerNote ? (

@@ -119,14 +119,19 @@ class PersonaGate(unittest.TestCase):
                 status, data = relay.request(
                     "POST", "/v1/workspaces", {"id": "demo"})
                 self.assertEqual(status, 201)
+                # board #263: the server mints the id; a posted "id" only
+                # seeds the label. Read the minted id back.
+                ws_id = str(data.get("workspace", {}).get("id") or "")
+                self.assertTrue(ws_id)
+                self.assertNotEqual(ws_id, "demo")
                 # ws create yields first persona 'default'
                 self.assertTrue(
-                    (self.host_dir / "workspaces" / "demo" / "personas"
+                    (self.host_dir / "workspaces" / ws_id / "personas"
                      / "default" / "persona.json").is_file())
                 status, _ = relay.request(
-                    "POST", "/v1/workspaces/demo/personas", {"id": "cos"})
+                    "POST", f"/v1/workspaces/{ws_id}/personas", {"id": "cos"})
                 self.assertEqual(status, 201)
-                base = "/v1/workspaces/demo/personas"
+                base = f"/v1/workspaces/{ws_id}/personas"
                 status, a = relay.request(
                     "POST", base + "/default/sessions",
                     {"user": "me", "channel": "http"})

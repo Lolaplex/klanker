@@ -52,7 +52,7 @@ packages and their warnings would otherwise look like klanker regressions.
 | `GATEWAY_PORT` | `RELAY_PORT` | `agents_relay/config.py:165` | deprecated env alias | next `agents-relay` release | upstream `agents-relay/tests/test_config.py` |
 | `RELAY_STATIC_DIR` | `AGENTS_RELAY_WEB_DIR` | `agents_relay/config.py:180` | deprecated env alias | next `agents-relay` release | upstream `agents-relay/tests/test_config.py` |
 | `GatewayConfig` | `RelayConfig` | `agents_relay/config.py:210` | deprecated Python API alias | next `agents-relay` release | `tests/test_legacy_aliases.py::test_gateway_config_alias_warns`; upstream `agents-relay/tests/test_config.py` |
-| `agents-workspace init` | `agents-workspace create <id>` | `agents_workspace/cli.py:141` | deprecated CLI alias | next `agents-workspace` release | upstream `agents-workspace/tests/test_cli.py` |
+| `agents-workspace init` | `agents-workspace create [<label>]` | `agents_workspace/cli.py:141` | deprecated CLI alias | next `agents-workspace` release | upstream `agents-workspace/tests/test_cli.py` |
 | `Workspace.open(dir)` | `Host.workspace(id)` | `agents_workspace/workspace.py:1734` | deprecated Python API | next `agents-workspace` release | upstream `agents-workspace/tests/test_workspace.py` |
 | `Workspace.create(label)` | `Host.create(id, label)` | `agents_workspace/workspace.py:1740` | deprecated Python API | next `agents-workspace` release | upstream `agents-workspace/tests/test_workspace.py` |
 | workspace resolution by path | workspace resolution by id | `agents_workspace/workspace.py:1782` | deprecated Python API behavior | next `agents-workspace` release | upstream `agents-workspace/tests/test_workspace.py` |

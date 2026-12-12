@@ -19,6 +19,9 @@ export interface ProviderRow {
   model?: string;
   when?: string;
   models?: string[];
+  /** Probe-reported current/default agent mode beside the `modes` list
+   *  (ACP capability cache) — display-only fallback, never a wire default. */
+  mode?: string;
   modes?: string[];
   thought_level?: string;
   thought_levels?: string[];
@@ -48,16 +51,40 @@ export interface ProviderRow {
   models_ts?: number;
   /** Last discovery failure, sanitized server-side; last good models may still be present. */
   models_error?: string;
+  /** Human-readable model titles keyed by exact wire id (agents-relay
+   *  discovery cache v2 — OpenRouter-style endpoints advertise a `name`
+   *  beside the id). Absent on older relays and for nameless sources. */
+  model_names?: Record<string, string>;
   /** File overlay shadows a packaged provider of the same name, when the relay exposes it. */
   shadows_builtin?: boolean;
   /** Probe/config error reported by the relay (e.g. missing agent command). */
   error?: string;
 }
 
-/** Flat {provider, model} tuple — the pick unit for chat overrides and favorites. */
+/** Execution options stored beside one provider/model selection. Values are
+ *  normalized server-side; absent keys mean provider defaults, not a hidden
+ *  local cache. */
+export interface ExecutionOptions {
+  reasoning?: string;
+  acp_mode?: string;
+  thought_level?: string;
+  speed?: string;
+}
+
+/** Flat {provider, model} tuple plus its execution-option state — the pick
+ *  unit for chat overrides and favorites. */
 export interface ModelPick {
   provider: string;
   model: string;
+  options?: ExecutionOptions;
+}
+
+/** `/v1/model` resolution result. `scope` provenance is additive server data;
+ *  older relays omit user/options and legacy scope values. */
+export interface ResolvedModelPick extends ModelPick {
+  scope: "session_user" | "session" | "user" | "workspace" | "env" | string;
+  user?: string;
+  ts?: number;
 }
 
 export interface DesktopSettings {

@@ -252,9 +252,11 @@ def serve(tmp_path):
     host_dir = tmp_path / "host"
     host_dir.mkdir(parents=True)
     # capability.invoke scope.workspace_id must name a real workspace.
-    mk = _klanker(
-        ["workspace", "create", WS_ID, "--label", "E2E host-rpc"], host_dir)
-    assert mk.returncode == 0, mk.stderr[-400:]
+    # Setup goes through the low-level Host API — explicit ids stay valid
+    # there (the operator CLI always mints now; board #263).
+    from agents_workspace import Host
+
+    Host.open(host_dir).create(WS_ID, label="E2E host-rpc")
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
     proc = _serve(host_dir, port, ADMIN_TOKEN)

@@ -202,11 +202,11 @@ describe("W12D picker and composer ACP split", () => {
     }));
     try {
       const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
-      assert.ok(trigger.textContent?.includes("Devin · swe-2-1"), "ACP trigger lacks Devin · model");
+      assert.ok(trigger.textContent?.includes("Devin · Swe 2-1"), "ACP trigger lacks Devin · model");
       assert.ok((trigger.textContent || "").includes("Medium"), "W23: effort tag missing on ACP trigger");
       assert.ok(trigger.querySelector("svg"), "trigger icon missing");
       const pickerSrc = src("src/components/ProviderModelPicker.tsx");
-      assert.ok(/\{isAcpPick \? <Bot className=.*cq-hide/.test(pickerSrc), "ACP trigger Bot icon missing");
+      assert.ok(/\{isAcpPick \? <Bot className=.*cq-hide/.test(pickerSrc), "ACP trigger Bot icon missing (cq-hide collapses it inside narrow strips)");
       click(trigger);
       await flush(20);
       const text = document.body.textContent || "";
@@ -223,7 +223,7 @@ describe("W12D picker and composer ACP split", () => {
     }
   });
 
-  it("hides AUTO/FAST/AGENT under ACP and renders the clean ACP mode selector", async () => {
+  it("hides AUTO/FAST/AGENT under ACP and renders the icon-only agent mode control", async () => {
     const props = {
       instance: inst,
       input: "hello",
@@ -245,16 +245,23 @@ describe("W12D picker and composer ACP split", () => {
       workspace: "alpha",
       persona: "default",
       providers: [{ ...providers[1], modes: ["smart", "ask", "plan"] }],
-      pick: { provider: "acp.devin", model: "swe-2-1-medium" },
+      pick: { provider: "acp.devin", model: "swe-2-1-medium", options: { acp_mode: "smart" } },
+      executionOptions: { acp_mode: "smart" },
+      onExecutionOptionsChange: () => {},
       onPick: () => {},
       onStar: () => {},
     };
     const r = await renderInDom(React.createElement(PowerComposer, props as never));
     try {
       assert.equal(document.querySelector('[data-testid="turn-mode-selector"]'), null, "turn-mode radios leaked under ACP");
-      // ACP tuning moved into the model picker's agent-options drill —
-      // the composer row stays a single line (attach + picker + mic + send).
-      assert.equal(document.querySelector('[data-testid="acp-mode-controls"]'), null, "ACP controls leaked back into the composer row");
+      // klanker#257/#258: the ACP pill row is gone entirely — agent mode is the
+      // icon-only control, thinking/speed live in the picker drill-in.
+      assert.equal(document.querySelector('[data-testid="acp-mode-controls"]'), null, "ACP pill row must be gone");
+      assert.equal(document.querySelector('button[aria-label="ACP mode"]'), null, "ACP mode select pill must be gone");
+      const trigger = document.querySelector('[data-testid="agent-mode-trigger"]') as HTMLButtonElement;
+      assert.ok(trigger, "icon-only agent mode control missing");
+      assert.ok(trigger.querySelector("svg"), "mode trigger must render the active mode icon");
+      assert.equal(trigger.textContent?.trim(), "", "mode trigger must be icon-only");
       assert.equal(document.querySelector("select"), null, "native ACP select remains");
     } finally {
       r.unmount();

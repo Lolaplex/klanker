@@ -16,7 +16,12 @@ import {
   useSWR,
   writeSWR,
 } from "./services/swrCache.ts";
-import { migrateLegacyTurnMode } from "./services/turnMode.ts";
+import {
+  cleanExecutionOptions,
+  legacyExecutionOptionsForPick,
+  mergeExecutionOptions,
+  migrateLegacyTurnMode,
+} from "./services/turnMode.ts";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ChatConsole } from "./components/ChatConsole.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
@@ -340,6 +345,31 @@ describe("W9B turn mode and tier wire", () => {
     assert.doesNotMatch(tm, /readTurnMode|writeTurnMode|export type TurnMode/, "turn-mode read/write plumbing survived");
     const app = readFileSync("src/App.tsx", "utf-8");
     assert.ok(app.includes('turn_mode: "auto" as const'), "App does not hardcode auto routing");
+  });
+
+  it("uses retired option caches only as read-only legacy seeds and merges patches as complete pick options", () => {
+    window.localStorage.setItem("klanker.reasoning", "high");
+    window.localStorage.setItem("klanker.modelEffort", JSON.stringify({ "anthropic:claude-haiku": "low" }));
+    assert.deepEqual(legacyExecutionOptionsForPick("anthropic", "claude-haiku", "w::s::local"), { reasoning: "low" });
+    assert.deepEqual(legacyExecutionOptionsForPick("anthropic", "claude-sonnet", "w::s::local"), { reasoning: "high" });
+
+    window.localStorage.setItem("klanker.acpPrefs", JSON.stringify({
+      "acp.devin": { mode: "smart", thought_level: "deep", speed: "fast" },
+    }));
+    window.localStorage.setItem("klanker.acp-mode.w::s::local", JSON.stringify({ provider: "acp.devin", mode: "careful" }));
+    assert.deepEqual(legacyExecutionOptionsForPick("acp.devin", "swe-2-1-high", "w::s::local"), {
+      acp_mode: "careful",
+      thought_level: "deep",
+      speed: "fast",
+    });
+
+    assert.deepEqual(cleanExecutionOptions({ reasoning: "turbo", acp_mode: "bad mode", speed: "fast" }), { speed: "fast" });
+    assert.deepEqual(
+      mergeExecutionOptions({ acp_mode: "smart", speed: "fast" }, { speed: "" }),
+      { acp_mode: "smart" },
+      "empty patch values delete one override without dropping unrelated options"
+    );
+    assert.equal(window.localStorage.getItem("klanker.reasoning"), "high", "seed reads must not rewrite legacy keys");
   });
 
   it("keeps the relay tier a silent background state — never an inline badge", () => {

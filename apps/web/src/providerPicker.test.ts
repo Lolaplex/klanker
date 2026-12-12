@@ -70,6 +70,60 @@ describe("expandRows", () => {
   });
 });
 
+describe("expandRows model names (klanker#259)", () => {
+  it("carries provider-supplied discovery names onto exact wire-id rows", () => {
+    const rows = expandRows([{
+      name: "openrouter",
+      kind: "openai_compat",
+      models: ["anthropic/claude-haiku-4.5", "openai/gpt-5.2"],
+      model_names: { "anthropic/claude-haiku-4.5": "Anthropic: Claude Haiku 4.5" },
+    }]);
+    assert.equal(rows[0].modelName, "Anthropic: Claude Haiku 4.5");
+    assert.equal(rows[1].modelName, undefined, "nameless discoveries stay undefined, never invented");
+  });
+
+  it("resolves names for provider-default rows through their displayModel", () => {
+    const rows = expandRows([{
+      name: "openrouter",
+      kind: "openai_compat",
+      auto_discover: true,
+      model: "openai/gpt-5.2",
+      models: [],
+      model_names: { "openai/gpt-5.2": "OpenAI: GPT-5.2" },
+    }]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].isDefault, true);
+    assert.equal(rows[0].modelName, "OpenAI: GPT-5.2");
+  });
+});
+
+describe("pickerRows name search (klanker#259)", () => {
+  const namedProviders = [
+    {
+      name: "openrouter",
+      kind: "openai_compat",
+      models: ["anthropic/claude-x1", "openai/gpt-5.2"],
+      model_names: { "anthropic/claude-x1": "Anthropic: Claude Haiku 4.5" },
+    },
+  ];
+
+  it("matches the explicit provider-supplied name", () => {
+    // `haiku` appears nowhere in the wire id — only in the discovery name.
+    const { rows } = pickerRows(namedProviders, [], "haiku");
+    assert.deepEqual(rows.map((r) => r.model), ["anthropic/claude-x1"]);
+  });
+
+  it("still matches the raw wire id", () => {
+    const { rows } = pickerRows(namedProviders, [], "claude-x1");
+    assert.deepEqual(rows.map((r) => r.model), ["anthropic/claude-x1"]);
+  });
+
+  it("matches the prettified fallback with spaces for nameless rows", () => {
+    const { rows } = pickerRows(namedProviders, [], "gpt 5");
+    assert.deepEqual(rows.map((r) => r.model), ["openai/gpt-5.2"]);
+  });
+});
+
 describe("pickerEligible", () => {
   it("hides only explicitly unconfigured required-key LLM rows", () => {
     assert.equal(pickerEligible({ name: "openrouter", kind: "openai_compat", key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: false }), false);

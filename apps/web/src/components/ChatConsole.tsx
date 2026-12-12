@@ -8,7 +8,7 @@ import { injectSteer, speakText } from "../services/streamExtrasApi";
 import { fetchSWR, peekSWR, subscribeSWR } from "../services/swrCache";
 import { splitThinking } from "../thinkingParse";
 import { TURN_EVENT_NAME, asSteerEvent, type TurnEvent } from "../turnStream";
-import { ChatMessage, KlankerInstance, ModelPick, PendingApproval, ProviderRow, SessionEvent } from "../types/klanker";
+import { ChatMessage, ExecutionOptions, KlankerInstance, ModelPick, PendingApproval, ProviderRow, SessionEvent } from "../types/klanker";
 import { ApprovalReview } from "./ApprovalReview";
 import { ArtifactStrip } from "./ArtifactStrip";
 import { CopyButton } from "./CopyButton";
@@ -25,7 +25,13 @@ export interface OutAttachment {
 }
 
 /** Per-chat override: "" fields inherit the instance/host default. */
-export type ChatPick = ModelPick;
+export interface ChatPick extends ModelPick {
+  /** `/v1/model` provenance for server-loaded rows; absent for pure defaults. */
+  scope?: string;
+  /** Client-internal: the operator explicitly changed this chat/persona pick
+   *  in this UI session, so the first minted session must pin it server-side. */
+  chosen?: boolean;
+}
 
 export type ChatProviderRow = ProviderRow;
 
@@ -57,6 +63,8 @@ interface ChatConsoleProps {
   persona?: string;
   providers?: ChatProviderRow[];
   pick?: ChatPick;
+  executionOptions?: ExecutionOptions;
+  onExecutionOptionsChange?: (patch: Partial<ExecutionOptions>) => void;
   onPick?: (p: ChatPick) => void;
   /** Starred {provider,model} rows shown on top of the picker. */
   favorites?: ModelPick[];
@@ -108,6 +116,8 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
   persona,
   providers = [],
   pick,
+  executionOptions,
+  onExecutionOptionsChange,
   favorites = [],
   onPick,
   onStar,
@@ -591,6 +601,8 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
         onRefreshProviders={onRefreshProviders}
         onOpenProviderSettings={onOpenProviderSettings}
         pickProvider={pick?.provider}
+        executionOptions={executionOptions}
+        onExecutionOptionsChange={onExecutionOptionsChange}
       />
     </div>
   );

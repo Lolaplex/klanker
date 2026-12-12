@@ -11,7 +11,6 @@ import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
 import { UpdaterSection } from "./components/UpdaterSection.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { clearSWRCache } from "./services/swrCache.ts";
-import { writeReasoningLevel } from "./services/turnMode.ts";
 import { useLongPress } from "./hooks/useLongPress.ts";
 import { defaultFamilyModel, groupEffortFamilies, splitEffortSuffix } from "./modelEffort.ts";
 import type { KlankerInstance, WorkspaceRow } from "./types/klanker.ts";
@@ -60,16 +59,6 @@ async function contextmenu(el: Element, x = 40, y = 20): Promise<MouseEvent> {
     await new Promise((res) => setTimeout(res, 30));
   });
   return event;
-}
-
-/** Base UI select items only commit after a pointerdown arms them — a bare
- *  synthetic click is rejected as an invalid mouse click. */
-async function selectOption(el: Element) {
-  await act(async () => {
-    el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" } as never));
-    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    await new Promise((res) => setTimeout(res, 30));
-  });
 }
 
 function stubFetch(handler: (url: string, init?: RequestInit) => unknown) {
@@ -258,7 +247,9 @@ describe("unified model picker effort families", () => {
       assert.ok(expanded, "active agent model list not expanded");
       const family = document.querySelector('[data-testid="effort-family-swe-2-1"]');
       assert.ok(family, "swe-2-1 effort family row missing");
-      assert.ok(family.textContent?.includes("swe-2-1"), "family base label missing");
+      // klanker#259: the base label is the prettified fallback now — wire
+      // ids stay on the tooltip/wire, never in the visible label text.
+      assert.ok(family.textContent?.includes("Swe 2-1"), "family base label missing");
       assert.ok(!family.textContent?.includes("swe-2-1-medium"), "family row must not print the suffixed wire id as its label");
       assert.equal(family.querySelector('[data-testid="effort-picker"]'), null, "W25: inline effort pills removed");
       assert.equal(family.querySelector('[role="radiogroup"]'), null, "W25: no effort radiogroup on the row");
@@ -286,27 +277,22 @@ describe("unified model picker effort families", () => {
       assert.ok(rowButton, "family row button missing");
       const event = await contextmenu(rowButton);
       assert.ok(event.defaultPrevented, "family row must suppress the native browser context menu");
-      const drill = document.querySelector('[data-testid="model-options-drill"]');
-      assert.ok(drill, "right-click did not open the options card");
-      const effortRow = drill.querySelector('[data-testid="model-option-effort"]');
-      assert.ok(effortRow, "options card must carry the family's effort select");
-      const sel = effortRow.querySelector('[role="combobox"]') as HTMLElement;
-      assert.ok(sel, "effort select missing");
-      await click(sel);
-      const options = [...document.querySelectorAll('[role="option"]')];
+      const menu = document.querySelector('[data-testid="context-menu"]');
+      assert.ok(menu, "right-click did not open the effort context dropdown");
+      const items = [...menu.querySelectorAll('[role="menuitem"]')];
       assert.deepEqual(
-        options.map((i) => i.textContent?.trim()),
+        items.map((i) => i.textContent?.trim()),
         ["Low", "Medium", "High"],
-        "effort select must list the available levels in canonical order"
+        "effort dropdown must list the available levels in canonical order"
       );
-      const high = options.find((o) => o.textContent?.trim() === "High") as HTMLElement;
-      assert.ok(high, "high effort option missing");
-      await selectOption(high);
-      assert.deepEqual(chosen[chosen.length - 1], { provider: "acp.devin", model: "swe-2-1-high" }, "option pick must commit the exact wire model id");
+      const high = menu.querySelector('[data-menu-item="effort-high"]') as HTMLButtonElement;
+      assert.ok(high, "high effort menu item missing");
+      await click(high);
+      assert.deepEqual(chosen[chosen.length - 1], { provider: "acp.devin", model: "swe-2-1-high" }, "menu pick must commit the exact wire model id");
       assert.equal(
         JSON.parse(localStorage.getItem("klanker.modelEffort") || "{}")["acp.devin:swe-2-1"],
-        "high",
-        "per-model effort memory not written"
+        undefined,
+        "klanker#256: exact effort-variant picks must not write retired local memory"
       );
     } finally {
       r.unmount();
@@ -322,11 +308,9 @@ describe("unified model picker effort families", () => {
       await openPicker();
       const rowButton = document.querySelector('[data-testid="effort-family-swe-2-1"] button') as HTMLButtonElement;
       await contextmenu(rowButton);
-      const drill = document.querySelector('[data-testid="model-options-drill"]');
-      assert.ok(drill, "options card missing");
-      const sel = drill.querySelector('[data-testid="model-option-effort"] [role="combobox"]') as HTMLElement;
-      await click(sel);
-      const items = [...document.querySelectorAll('[role="option"]')];
+      const menu = document.querySelector('[data-testid="context-menu"]');
+      assert.ok(menu, "effort dropdown missing");
+      const items = [...menu.querySelectorAll('[role="menuitem"]')];
       assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Low", "High"], "medium must not appear when the family lacks it");
     } finally {
       r.unmount();
@@ -353,36 +337,34 @@ describe("unified model picker effort families", () => {
       assert.ok(rowButton, "starred effort variants must not break the family row");
       const event = await contextmenu(rowButton);
       assert.ok(event.defaultPrevented, "complete family row must suppress the native browser context menu");
-      const drill = document.querySelector('[data-testid="model-options-drill"]');
-      assert.ok(drill, "options card missing for a family with starred variants");
-      const sel = drill.querySelector('[data-testid="model-option-effort"] [role="combobox"]') as HTMLElement;
-      await click(sel);
-      const items = [...document.querySelectorAll('[role="option"]')];
-      assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Low", "Medium", "High"], "starred variants must stay in the effort options");
-      const low = items.find((o) => o.textContent?.trim() === "Low") as HTMLElement;
-      assert.ok(low, "starred low effort option missing");
-      await selectOption(low);
-      assert.deepEqual(chosen[chosen.length - 1], { provider: "acp.devin", model: "swe-2-1-low" }, "option pick must commit the starred variant's exact wire id");
+      const menu = document.querySelector('[data-testid="context-menu"]');
+      assert.ok(menu, "effort dropdown missing for a family with starred variants");
+      const items = [...menu.querySelectorAll('[role="menuitem"]')];
+      assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Low", "Medium", "High"], "starred variants must stay in the effort menu");
+      const low = menu.querySelector('[data-menu-item="effort-low"]') as HTMLButtonElement;
+      assert.ok(low, "starred low effort menu item missing");
+      await click(low);
+      assert.deepEqual(chosen[chosen.length - 1], { provider: "acp.devin", model: "swe-2-1-low" }, "menu pick must commit the starred variant's exact wire id");
     } finally {
       r.unmount();
     }
   });
 
-  it("drills single non-family ACP rows into the agent options panel", async () => {
+  it("leaves single non-family ACP rows menu-free without suppressing the native menu", async () => {
     const r = await renderPicker({ pick: { provider: "acp.devin", model: "adaptive" } });
     try {
       await openPicker();
       const row = panelRow("acp.devin:adaptive") as HTMLButtonElement;
       assert.ok(row, "adaptive row missing");
       const event = await contextmenu(row);
-      assert.equal(event.defaultPrevented, true, "ACP rows own the contextmenu for the options card");
-      assert.ok(document.querySelector('[data-testid="model-options-drill"]'), "agent options card missing");
+      assert.equal(document.querySelector('[data-testid="context-menu"]'), null, "adaptive has no effort variants — no effort menu must open");
+      assert.equal(event.defaultPrevented, false, "rows without a menu must leave the native browser menu alone");
     } finally {
       r.unmount();
     }
   });
 
-  it("per-model memory persists across remounts: plain click activates the remembered effort", async () => {
+  it("legacy per-model memory seeds plain family activation across remounts", async () => {
     localStorage.setItem("klanker.modelEffort", JSON.stringify({ "acp.devin:swe-2-1": "high" }));
     const chosen: unknown[] = [];
     const r = await renderPicker({ pick: { provider: "", model: "" }, onPick: (p: unknown) => chosen.push(p) });
@@ -452,7 +434,7 @@ describe("unified model picker effort families", () => {
     const r = await renderPicker({ pick: { provider: "acp.devin", model: "swe-2-1-high" } });
     try {
       const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
-      assert.ok(trigger.textContent?.includes("swe-2-1"), "base label missing on trigger");
+      assert.ok(trigger.textContent?.includes("Swe 2-1"), "base label missing on trigger");
       const tag = trigger.querySelector('[data-testid="trigger-effort-tag"]');
       assert.ok(tag, "trigger effort tag missing");
       assert.ok(tag.textContent?.includes("High"), "trigger effort tag must read High");
@@ -475,13 +457,48 @@ describe("unified model picker effort families", () => {
       r.unmount();
     }
   });
+
+  it("renders provider-supplied discovery names with the wire id on the tooltip (klanker#259)", async () => {
+    const providers = [
+      {
+        name: "openrouter",
+        kind: "openai_compat",
+        source: "file",
+        models: ["anthropic/claude-haiku-4.5", "qwen/qwen3-max"],
+        model_names: {
+          "anthropic/claude-haiku-4.5": "Anthropic: Claude Haiku 4.5",
+          "qwen/qwen3-max": "Qwen: Qwen3 Max",
+        },
+      },
+    ] as never;
+    const r = await renderPicker({ providers, pick: { provider: "openrouter", model: "anthropic/claude-haiku-4.5" } });
+    try {
+      const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
+      assert.ok(trigger.textContent?.includes("Anthropic: Claude Haiku 4.5"), "trigger must show the discovery name");
+      await openPicker();
+      await expandProviderGroup("openrouter");
+      const row = panelRow("openrouter:anthropic/claude-haiku-4.5") as HTMLButtonElement;
+      assert.ok(row, "row keyed by exact wire id missing — the tooltip stays the raw id");
+      assert.ok(row.textContent?.includes("Anthropic: Claude Haiku 4.5"), "row must render the discovery name");
+      assert.ok(!row.textContent?.includes("claude-haiku-4.5"), "raw id must not print as the visible label");
+      // `-max` reads as an effort suffix on the wire; the explicit name is the
+      // authoritative label, so the redundant suffix badge stays off.
+      const maxRow = panelRow("openrouter:qwen/qwen3-max") as HTMLButtonElement;
+      assert.ok(maxRow.textContent?.includes("Qwen: Qwen3 Max"), "named row missing verbatim label");
+      assert.equal(maxRow.querySelector('[data-testid="effort-tag"]'), null, "explicit name suppresses the redundant suffix badge");
+      await typePickerSearch("haiku");
+      assert.ok(panelRow("openrouter:anthropic/claude-haiku-4.5"), "search must match the discovery name");
+    } finally {
+      r.unmount();
+    }
+  });
 });
 
 // --- 2b. standard-provider reasoning via row context menu (W25) ---------------
 
 describe("model picker reasoning context menu", () => {
   it("has no reasoning footer section for standard or ACP picks", async () => {
-    writeReasoningLevel("auto");
+    localStorage.setItem("klanker.reasoning", "auto");
     const r = await renderPicker({ pick: { provider: "anthropic", model: "claude-sonnet-4-5" } });
     try {
       await openPicker();
@@ -499,7 +516,7 @@ describe("model picker reasoning context menu", () => {
   });
 
   it("right-clicking a standard model row opens Off/Low/Medium/High and picking one commits model + reasoning", async () => {
-    writeReasoningLevel("auto");
+    localStorage.setItem("klanker.reasoning", "auto");
     const chosen: unknown[] = [];
     const r = await renderPicker({
       pick: { provider: "anthropic", model: "claude-sonnet-4-5" },
@@ -510,22 +527,23 @@ describe("model picker reasoning context menu", () => {
       const row = panelRow("anthropic:claude-sonnet-4-5") as HTMLButtonElement;
       assert.ok(row, "claude-sonnet-4-5 row missing");
       await contextmenu(row);
-      const drill = document.querySelector('[data-testid="model-options-drill"]');
-      assert.ok(drill, "right-click did not open the options card");
-      const sel = drill.querySelector('[data-testid="model-option-reasoning"] [role="combobox"]') as HTMLElement;
-      assert.ok(sel, "reasoning select missing");
-      await click(sel);
-      const items = [...document.querySelectorAll('[role="option"]')];
-      assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Auto", "Off", "Low", "Medium", "High"], "reasoning levels missing or unordered");
-      const high = items.find((o) => o.textContent?.trim() === "High") as HTMLElement;
-      assert.ok(high, "high reasoning option missing");
-      await selectOption(high);
-      assert.deepEqual(chosen[chosen.length - 1], { provider: "anthropic", model: "claude-sonnet-4-5" }, "option pick must commit the model");
-      assert.equal(localStorage.getItem("klanker.reasoning"), "high", "reasoning level not written to the global wire key");
+      const menu = document.querySelector('[data-testid="context-menu"]');
+      assert.ok(menu, "right-click did not open the reasoning context dropdown");
+      const items = [...menu.querySelectorAll('[role="menuitem"]')];
+      assert.deepEqual(items.map((i) => i.textContent?.trim()), ["Off", "Low", "Medium", "High"], "reasoning levels missing or unordered");
+      const high = menu.querySelector('[data-menu-item="reasoning-high"]') as HTMLButtonElement;
+      assert.ok(high, "high reasoning item missing");
+      await click(high);
+      assert.deepEqual(
+        chosen[chosen.length - 1],
+        { provider: "anthropic", model: "claude-sonnet-4-5", options: { reasoning: "high" } },
+        "menu pick must commit the model with reasoning in its server-pick options"
+      );
+      assert.equal(localStorage.getItem("klanker.reasoning"), "auto", "reasoning must not write the retired global key");
       assert.equal(
         JSON.parse(localStorage.getItem("klanker.modelEffort") || "{}")["anthropic:claude-sonnet-4-5"],
-        "high",
-        "per-model reasoning memory not written"
+        undefined,
+        "reasoning must not write retired per-model memory"
       );
       await flush(20);
       const tag = trigger.querySelector('[data-testid="trigger-effort-tag"]');
@@ -535,8 +553,8 @@ describe("model picker reasoning context menu", () => {
     }
   });
 
-  it("per-model memory wins over the global reasoning key on plain activation; unsaved models keep the global level", async () => {
-    writeReasoningLevel("high");
+  it("legacy per-model memory seeds plain activation while unsaved models inherit the current reasoning level", async () => {
+    localStorage.setItem("klanker.reasoning", "high");
     localStorage.setItem("klanker.modelEffort", JSON.stringify({ "anthropic:claude-haiku-4-5": "low" }));
     const chosen: unknown[] = [];
     const r = await renderPicker({ pick: { provider: "", model: "" }, onPick: (p: unknown) => chosen.push(p) });
@@ -551,12 +569,17 @@ describe("model picker reasoning context menu", () => {
       const sonnet = panelRow("anthropic:claude-sonnet-4-5") as HTMLButtonElement;
       assert.equal(sonnet.querySelector('[data-testid="effort-tag"]'), null, "unsaved model must not show a reasoning badge");
       await click(haiku);
-      assert.equal(localStorage.getItem("klanker.reasoning"), "low", "remembered per-model level must win over the global key");
+      assert.deepEqual(
+        chosen[chosen.length - 1],
+        { provider: "anthropic", model: "claude-haiku-4-5", options: { reasoning: "low" } },
+        "remembered per-model level must seed the server-pick options"
+      );
+      assert.equal(localStorage.getItem("klanker.reasoning"), "high", "legacy global key must stay read-only");
     } finally {
       r.unmount();
     }
     const chosen2: unknown[] = [];
-    writeReasoningLevel("high");
+    localStorage.setItem("klanker.reasoning", "high");
     localStorage.setItem("klanker.modelEffort", JSON.stringify({ "anthropic:claude-haiku-4-5": "low" }));
     const r2 = await renderPicker({ pick: { provider: "", model: "" }, onPick: (p: unknown) => chosen2.push(p) });
     try {
@@ -564,6 +587,11 @@ describe("model picker reasoning context menu", () => {
       await expandProviderGroup("anthropic");
       const sonnet = panelRow("anthropic:claude-sonnet-4-5") as HTMLButtonElement;
       await click(sonnet);
+      assert.deepEqual(
+        chosen2[chosen2.length - 1],
+        { provider: "anthropic", model: "claude-sonnet-4-5", options: { reasoning: "high" } },
+        "model without memory must inherit the current reasoning level into the pick"
+      );
       assert.equal(localStorage.getItem("klanker.reasoning"), "high", "model without memory must leave the global reasoning level untouched");
     } finally {
       r2.unmount();
@@ -571,7 +599,7 @@ describe("model picker reasoning context menu", () => {
   });
 
   it("omits the trigger effort tag when reasoning is auto", async () => {
-    writeReasoningLevel("auto");
+    localStorage.setItem("klanker.reasoning", "auto");
     const r = await renderPicker({ pick: { provider: "anthropic", model: "claude-sonnet-4-5" } });
     try {
       const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
@@ -721,9 +749,9 @@ describe("useLongPress utility", () => {
       const rowButton = document.querySelector('[data-testid="effort-family-swe-2-1"] button') as HTMLButtonElement;
       pointer(rowButton, "pointerdown", { x: 24, y: 16 });
       await act(async () => new Promise((res) => setTimeout(res, 560)));
-      const drill = document.querySelector('[data-testid="model-options-drill"]');
-      assert.ok(drill, "long-press did not open the options card");
-      assert.ok(drill.querySelector('[data-testid="model-option-effort"]'), "effort select missing from the long-press card");
+      const menu = document.querySelector('[data-testid="context-menu"]');
+      assert.ok(menu, "long-press did not open the effort context dropdown");
+      assert.ok(menu.textContent?.includes("High"), "effort levels missing from the long-press dropdown");
       pointer(rowButton, "pointerup");
       rowButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
       await flush(20);
@@ -775,7 +803,7 @@ describe("collapsible provider sections", () => {
   });
 
   it("keeps right-click effort menus working on rows inside collapsed-then-expanded groups", async () => {
-    writeReasoningLevel("auto");
+    localStorage.setItem("klanker.reasoning", "auto");
     const r = await renderPicker({ pick: { provider: "", model: "" } });
     try {
       await openPicker();
@@ -783,9 +811,9 @@ describe("collapsible provider sections", () => {
       const row = panelRow("anthropic:claude-haiku-4-5") as HTMLButtonElement;
       assert.ok(row, "haiku row missing after expand");
       await contextmenu(row);
-      const drill = document.querySelector('[data-testid="model-options-drill"]');
-      assert.ok(drill, "right-click on a grouped provider row must still open the options card");
-      assert.ok(drill.querySelector('[data-testid="model-option-reasoning"]'), "reasoning select missing from the card");
+      const menu = document.querySelector('[data-testid="context-menu"]');
+      assert.ok(menu, "right-click on a grouped provider row must still open the effort menu");
+      assert.ok(menu.textContent?.includes("Medium"), "effort levels missing from the menu");
     } finally {
       r.unmount();
     }
@@ -847,6 +875,43 @@ function composerProps(overrides: Record<string, unknown> = {}) {
 }
 
 describe("composer cleanup", () => {
+  it("agent mode control emits server-pick patches and never writes localStorage prefs", async () => {
+    const patches: unknown[] = [];
+    const providers = [{
+      name: "acp.devin",
+      kind: "acp-agent",
+      source: "file",
+      command: "devin acp",
+      models: ["adaptive"],
+      modes: ["smart", "careful"],
+      thought_levels: ["shallow", "deep"],
+      speeds: ["fast", "slow"],
+    }] as never;
+    const r = await renderInDom(React.createElement(PowerComposer, composerProps({
+      providers,
+      pick: { provider: "acp.devin", model: "adaptive", options: {} },
+      executionOptions: {},
+      onExecutionOptionsChange: (patch: unknown) => patches.push(patch),
+    })));
+    try {
+      // klanker#257/#258: the pill-row selects are gone — mode is the icon-only
+      // dropdown; thinking/speed live in the model picker's drill-in.
+      assert.equal(document.querySelector('button[aria-label="ACP mode"]'), null, "ACP mode select pill must be gone");
+      assert.equal(document.querySelector('[data-testid="acp-mode-controls"]'), null, "ACP pill row must be gone");
+      const trigger = document.querySelector('[data-testid="agent-mode-trigger"]') as HTMLButtonElement;
+      assert.ok(trigger, "icon-only agent mode control missing");
+      await click(trigger);
+      await flush(30);
+      const careful = document.querySelector('[data-testid="agent-mode-row-careful"]') as HTMLElement | null;
+      assert.ok(careful, "careful mode row missing");
+      await click(careful);
+      assert.deepEqual(patches[patches.length - 1], { acp_mode: "careful" });
+      assert.equal(localStorage.getItem("klanker.acpPrefs"), null, "ACP mode must not write the retired localStorage pref cache");
+    } finally {
+      r.unmount();
+    }
+  });
+
   it("renders no AUTO/FAST/AGENT selector and no standalone Think: selector", async () => {
     const r = await renderInDom(React.createElement(PowerComposer, composerProps()));
     try {

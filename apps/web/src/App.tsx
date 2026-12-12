@@ -117,7 +117,6 @@ import {
   markFirstPersonaSkipped,
   markPersonaNameSkipped,
   needsFirstPersonaName,
-  nextDefaultPersonaLabel,
   UNNAMED_PERSONA_LABEL,
   personaVisibleLabel,
   type PersonaNameTarget,
@@ -126,8 +125,11 @@ import { chatToJson, chatToMarkdown, copyText, downloadText, exportStem } from "
 import { forkSession } from "./services/workbenchApi";
 import { fetchSWR, invalidateSWR, invalidateSWRDomain, mutateSWR, peekSWR, removeSWR, swrKey, wireSwrInvalidations, writeSWR } from "./services/swrCache";
 import { providerRowsKey, sessionEventsKey, sessionListKey, type SidebarSession } from "./services/sessionCache";
-import { readAcpPref, readReasoningLevel } from "./services/turnMode";
-import { readModelEffort, splitEffortSuffix } from "./modelEffort";
+import {
+  cleanExecutionOptions,
+  legacyExecutionOptionsForPick,
+  mergeExecutionOptions,
+} from "./services/turnMode";
 import { markSessionRead, sessionReadKey } from "./readState";
 import { newestSession } from "./sidebarTime";
 import { readThemePreference, resolveMode, setThemePreference } from "./theme";
@@ -163,9 +165,27 @@ function readWsSel(): { ws: string; persona: string } {
 }
 
 const LS_START_DISMISSED = "klanker.start.dismissed";
+const USER_ID_RE = /^u_[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/;
+
+/** Normalize a server/legacy pick into the client state shape. Exact
+ *  session/user rows are authoritative even when their options are empty;
+ *  legacy userless session rows, workspace/env fallbacks, and older relays
+ *  without the field may seed retired localStorage values once. */
+function normalizePickOptions(pick: ChatPick, pickKey: string): ChatPick {
+  const fallbackScope = pick.scope === "workspace" || pick.scope === "env" || pick.scope === "session";
+  const seedLegacy = pick.options === undefined || (fallbackScope && !Object.keys(pick.options || {}).length);
+  const options = seedLegacy
+    ? legacyExecutionOptionsForPick(pick.provider, pick.model, pickKey)
+    : cleanExecutionOptions(pick.options);
+  return { ...pick, options };
+}
 
 export function App() {
   const [activeInstance, setActiveInstance] = useState<KlankerInstance | null>(null);
+  // Canonical user-plane id used to partition server-side model picks. Empty
+  // means "owner" on the relay; once the profile resolves the explicit id is
+  // sent so the same user does not depend on each remote host's owner default.
+  const [modelPickUser, setModelPickUser] = useState("");
   const [chats, setChats] = useState<Record<string, ChatBucket>>({});
   // One live turn per `ws::session` — parallel sessions never lock each
   // other (klanker#150).
@@ -177,7 +197,7 @@ export function App() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("providers");
   const [instanceSheetInst, setInstanceSheetInst] = useState<KlankerInstance | null>(null);
   const [selWs, setSelWs] = useState(() => readWsSel().ws);
-  // Per-chat provider+model override, keyed by "<inst> <ws> <persona>"; absent = instance default.
+  // Per-chat provider+model state, keyed by ws + session/persona + execution host.
   const [chatPicks, setChatPicks] = useState<Record<string, ChatPick>>({});
   const [chatProviders, setChatProviders] = useState<ProviderRow[]>([]);
   const [providersStale, setProvidersStale] = useState(false);
@@ -240,7 +260,6 @@ export function App() {
     const n = Number(localStorage.getItem("klanker.workbench.width") || 420);
     return Number.isFinite(n) ? Math.max(320, Math.min(640, n)) : 420;
   });
-  const [acpModes, setAcpModes] = useState<Record<string, { provider: string; mode: string }>>({});
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("klanker.sidebar.collapsed") === "1");
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const n = Number(localStorage.getItem("klanker.sidebar.width") || 240);
@@ -271,6 +290,11 @@ export function App() {
   const activeIdRef = useRef<string | null>(null);
   const chatsRef = useRef(chats);
   chatsRef.current = chats;
+  const chatPicksRef = useRef(chatPicks);
+  chatPicksRef.current = chatPicks;
+  const modelPickUserRef = useRef(modelPickUser);
+  modelPickUserRef.current = modelPickUser;
+  const modelPickWritesRef = useRef(new Map<string, Promise<unknown>>());
   const turnBusyRef = useRef(turnBusy);
   turnBusyRef.current = turnBusy;
   const selWsRef = useRef(selWs);
@@ -288,6 +312,25 @@ export function App() {
   }, []);
   // Restored messages per session + in-flight title fetches (no refetch spam).
   const evCache = useRef(new Map<string, ChatMessage[]>());
+
+  useEffect(() => {
+    const inst = activeInstance;
+    if (!inst) return;
+    if (USER_ID_RE.test(inst.user_id || "")) setModelPickUser(inst.user_id || "");
+    let stop = false;
+    void api.fetchUserProfile(inst)
+      .then((profile) => {
+        if (stop || !USER_ID_RE.test(profile.id || "")) return;
+        setModelPickUser(profile.id);
+      })
+      .catch(() => {
+        // Bare relays predate the user plane; omit `user` so the server's
+        // owner fallback applies rather than inventing client-side identity.
+      });
+    return () => {
+      stop = true;
+    };
+  }, [activeInstance?.id, activeInstance?.endpoint?.base_url, activeInstance?.via, activeInstance?.user_id]);
 
   const pushToast = useCallback((message: string, kind: ToastItem["kind"] = "info") => {
     const id = crypto.randomUUID();
@@ -673,31 +716,129 @@ export function App() {
   // — provider manifests differ per host, so a pick must never bleed into
   // a differently-hosted chat (klanker#152 R12).
   const pickKey = `${selWs || "default"}::${openChat?.session || selPersona || "default"}::${chatHostBinding.host || "local"}`;
-  // Model pick lives on the relay (/v1/model): a session-scoped pick
-  // always wins; the workspace last-used pick only seeds chats that don't
-  // have their own selection yet. Remote-bound chats skip the local
-  // relay's pick store entirely — their pick rides the turn payload.
+  const modelPickRemoteDeviceId = chatProviderScope.kind === "remote" ? chatProviderScope.deviceId : undefined;
+
+  const modelPickRouteOpts = useCallback(() => ({
+    user: modelPickUserRef.current || undefined,
+    remoteDeviceId: chatProviderScopeRef.current.kind === "remote"
+      ? chatProviderScopeRef.current.deviceId
+      : undefined,
+  }), []);
+
+  const persistChatModelPick = useCallback((key: string, pick: ChatPick, session: string) => {
+    const inst = activeInstance;
+    if (!inst) return null;
+    const writeKey = `${key}::${session || "user"}`;
+    const routeOpts = modelPickRouteOpts();
+    const prior = modelPickWritesRef.current.get(writeKey);
+    const write = (prior || Promise.resolve()).then(async () => {
+      try {
+        if (routeOpts.remoteDeviceId && !routeOpts.user) {
+          throw new Error("canonical user identity unavailable on the local host");
+        }
+        const saved = await api.setModelPick(inst, selWs, pick.provider, pick.model, session, {
+          ...routeOpts,
+          options: pick.options || {},
+        });
+        if (routeOpts.user && saved.user !== routeOpts.user) {
+          throw new Error("execution host does not persist user-scoped picks (upgrade agents-relay)");
+        }
+        if (saved.options === undefined && Object.keys(pick.options || {}).length) {
+          throw new Error("execution host does not persist pick options (upgrade agents-relay)");
+        }
+        setChatPicks((prev) => {
+          if (!pick.provider && !pick.model) {
+            if (prev[key]?.provider || prev[key]?.model) return prev;
+            const next = { ...prev };
+            const resolved = normalizePickOptions({
+              provider: saved.provider,
+              model: saved.model,
+              options: saved.options,
+              scope: saved.scope,
+            }, key);
+            if (resolved.provider || resolved.model) next[key] = resolved;
+            else delete next[key];
+            return next;
+          }
+          const cur = prev[key];
+          if (!cur || cur.provider !== pick.provider || cur.model !== pick.model) return prev;
+          if (JSON.stringify(cleanExecutionOptions(cur.options)) !== JSON.stringify(cleanExecutionOptions(pick.options))) return prev;
+          return {
+            ...prev,
+            [key]: {
+              ...cur,
+              scope: session ? "session_user" : "user",
+              // A draft user-recency write must still pin once the session is
+              // minted; a completed session write is fully saved and must not
+              // be rewritten before every later turn.
+              chosen: session ? false : cur.chosen,
+            },
+          };
+        });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error || "relay unavailable");
+        pushToast(`model pick not saved: ${detail}`, "error");
+      }
+    });
+    modelPickWritesRef.current.set(writeKey, write);
+    void write.finally(() => {
+      if (modelPickWritesRef.current.get(writeKey) === write) modelPickWritesRef.current.delete(writeKey);
+    });
+    return write;
+  }, [activeInstance, selWs, pushToast, modelPickRouteOpts]);
+
+  const flushChatModelPickWrites = useCallback(async (key: string, session: string) => {
+    const writeKey = `${key}::${session || "user"}`;
+    const pending = modelPickWritesRef.current.get(writeKey);
+    if (pending) await pending;
+  }, []);
+
+  // Model pick lives on the execution host's relay. Session+user state is
+  // authoritative; user/workspace/env resolutions seed chats that do not have
+  // local in-memory state yet. Remote-bound chats use the same contract through
+  // the local `/v1/remote/dev-<id>` mount — never a parallel client cache.
   useEffect(() => {
     const inst = activeInstance;
     if (!inst || !selKey) return;
-    if (chatProviderScope.kind === "remote") return;
+    // A remote execution host must never guess that its owner is this
+    // operator. Wait for the local canonical user id; local hosts may use
+    // their server-side owner fallback while the profile is still loading.
+    if (modelPickRemoteDeviceId && !modelPickUser) return;
     let stop = false;
     void api
-      .getModelPick(inst, selWs, openChat?.session || "")
+      .getModelPick(inst, selWs, openChat?.session || "", {
+        user: modelPickUser || undefined,
+        remoteDeviceId: modelPickRemoteDeviceId,
+      })
       .then((pick) => {
         if (stop || (!pick.provider && !pick.model)) return;
-        setChatPicks((prev) =>
-          pick.scope === "session" || !prev[pickKey]
-            ? { ...prev, [pickKey]: { provider: pick.provider, model: pick.model } }
-            : prev
-        );
+        if (!modelPickRemoteDeviceId && !modelPickUserRef.current && USER_ID_RE.test(pick.user || "")) {
+          setModelPickUser(pick.user || "");
+        }
+        const next = normalizePickOptions({ provider: pick.provider, model: pick.model, options: pick.options, scope: pick.scope }, pickKey);
+        // Lazy lossless migration: a legacy userless session pick was already
+        // an explicit selection. When retired localStorage contributes options
+        // for it, write the same selection back as session+user state once.
+        // Workspace/env fallbacks are never promoted — they were not proof of
+        // this user's own choice.
+        if (pick.scope === "session" && openChat?.session && Object.keys(next.options || {}).length) {
+          void persistChatModelPick(pickKey, next, openChat.session);
+        }
+        setChatPicks((prev) => {
+          const exact = pick.scope === "session_user" || pick.scope === "session";
+          // Never let an in-flight save-on-pick response race backwards over
+          // a newer local operator choice. Failed writes stay explicit via the
+          // error toast instead of being silently reverted.
+          if (!prev[pickKey] || (exact && !prev[pickKey].chosen)) return { ...prev, [pickKey]: next };
+          return prev;
+        });
       })
       .catch(() => {});
     return () => {
       stop = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selKey, pickKey, openChat?.session]);
+  }, [selKey, pickKey, openChat?.session, modelPickUser, modelPickRemoteDeviceId, activeInstance?.id]);
 
   // A pending ask on a remote-bound turn is a mirrored remote approval —
   // the banner names the host the user is deciding for.
@@ -932,6 +1073,7 @@ export function App() {
       } else if (ev.kind === "persona.changed") {
         invalidateSWRDomain("personas");
         invalidateSWRDomain("sessions");
+        invalidateSWRDomain("archive");
         tree.refreshPersonas(ev.workspace || undefined);
       } else if (ev.kind === "remote.changed") {
         void inst.refreshInstances();
@@ -1326,20 +1468,43 @@ export function App() {
    *  is not conversation content. opts.reuseAssistant (only with
    *  /retry): stream the regenerated answer into the last assistant
    *  bubble instead of stacking a duplicate pair (klanker#169 U15). */
-  const acpModeStorageKey = `klanker.acp-mode.${pickKey}`;
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(acpModeStorageKey);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as { provider?: string; mode?: string };
-      if (!parsed.mode) return;
-      setAcpModes((prev) => prev[pickKey] ? prev : { ...prev, [pickKey]: { provider: parsed.provider || "", mode: parsed.mode || "" } });
-    } catch {}
-  }, [acpModeStorageKey, pickKey]);
+  const storedDisplayedPick = chatPicks[pickKey];
+  const resolvedDisplayedPick = resolveTurnProvider({
+    providers: chatProviders,
+    pick: storedDisplayedPick,
+    instanceProvider: activeInstance?.provider || "",
+  });
+  const displayedChatPick: ChatPick | undefined = storedDisplayedPick?.provider || storedDisplayedPick?.model
+    ? storedDisplayedPick
+    : resolvedDisplayedPick.provider
+      ? { provider: resolvedDisplayedPick.provider, model: resolvedDisplayedPick.model, options: storedDisplayedPick?.options }
+      : storedDisplayedPick;
 
-  const selectedAcpMode = acpModes[pickKey]?.provider === (chatPicks[pickKey]?.provider || "")
-    ? acpModes[pickKey]?.mode || ""
-    : "";
+  const handleExecutionOptionsChange = useCallback((patch: Partial<NonNullable<ChatPick["options"]>>) => {
+    const stored = chatPicksRef.current[pickKey];
+    const resolved = resolveTurnProvider({
+      providers: chatProviders,
+      pick: stored,
+      instanceProvider: activeInstance?.provider || "",
+    });
+    const base: ChatPick | undefined = stored?.provider || stored?.model
+      ? stored
+      : resolved.provider
+        ? { provider: resolved.provider, model: resolved.model, options: stored?.options }
+        : undefined;
+    if (!base?.provider) {
+      pushToast("execution options not saved: no provider selected", "error");
+      return;
+    }
+    const baseOptions = base.options !== undefined
+      ? base.options
+      : legacyExecutionOptionsForPick(base.provider, base.model, pickKey);
+    const options = mergeExecutionOptions(baseOptions, patch);
+    if (JSON.stringify(options) === JSON.stringify(baseOptions) && base.chosen) return;
+    const nextPick: ChatPick = { ...base, options, chosen: true };
+    setChatPicks((prev) => ({ ...prev, [pickKey]: nextPick }));
+    persistChatModelPick(pickKey, nextPick, openChat?.session || "");
+  }, [activeInstance?.provider, chatProviders, openChat?.session, persistChatModelPick, pickKey, pushToast]);
 
   const handleSendMessage = async (
     text: string,
@@ -1437,8 +1602,22 @@ export function App() {
     let turnCostUsd = 0;
     try {
       // Provider = raw host manifest name (acp.devin, lmstudio.local, …);
-      // "" = host default. The relay resolves session pick > ws pick > env.
-      const pick = chatPicks[pickKey];
+      // "" = host default. `/v1/model` owns execution-option memory now;
+      // retired localStorage keys only seed an older relay that omits options.
+      let pick = chatPicksRef.current[pickKey];
+      if ((pick?.chosen || pick?.scope === "user") && pick.provider) {
+        await flushChatModelPickWrites(pickKey, "");
+        await flushChatModelPickWrites(pickKey, session);
+        pick = chatPicksRef.current[pickKey];
+        // A draft selection was already written to user recency when picked.
+        // Pin that explicit selection to the freshly minted session before the
+        // first turn leaves, satisfying save-before-send rather than inferring
+        // state from the turn payload. An already-completed session write is
+        // not duplicated when the user sent while it was in flight.
+        if ((pick?.chosen || pick?.scope === "user") && pick.provider) {
+          await persistChatModelPick(pickKey, pick, session);
+        }
+      }
       const resolved = resolveTurnProvider({
         providers: chatProviders,
         pick,
@@ -1447,39 +1626,28 @@ export function App() {
       const provider = resolved.provider;
       const model = (pick && (pick.provider || pick.model) ? pick.model : resolved.model || inst0.model).trim();
       const providerIsAcp = provider.toLowerCase().startsWith("acp.");
-      const acpPref = providerIsAcp ? readAcpPref(provider) : {};
       const acpProviderRow = providerIsAcp ? chatProviders.find((row) => row.name === provider) : undefined;
-      const reasoning = readReasoningLevel();
-      const acpMode = acpPref.mode || selectedAcpMode || undefined;
+      const options = pick?.options !== undefined
+        ? cleanExecutionOptions(pick.options)
+        : legacyExecutionOptionsForPick(provider, model, pickKey);
+      const acpMode = providerIsAcp ? options.acp_mode || undefined : undefined;
+      const reasoning: "off" | "low" | "medium" | "high" | undefined = options.reasoning === "off" || options.reasoning === "low" || options.reasoning === "medium" || options.reasoning === "high"
+        ? options.reasoning
+        : undefined;
       const sendBody = {
         text,
         run: busy.run,
         session,
         workspace: selWs || undefined,
         persona: selPersona || undefined,
+        user_id: modelPickUserRef.current || undefined,
         provider: provider || undefined,
         model: model || undefined,
         mode: acpMode,
-        acp_mode: providerIsAcp ? acpMode : undefined,
-        thought_level: providerIsAcp
-          ? (() => {
-              // Per-model memory wins over the agent-level pref — effort is
-              // remembered per model, not global per provider.
-              const saved = readModelEffort(`${provider}:${model}`);
-              const levels = acpProviderRow?.thought_levels;
-              const suffix = splitEffortSuffix(model)?.effort;
-              return (
-                (saved && levels?.includes(saved) ? saved : undefined) ||
-                acpPref.thought_level ||
-                (suffix && levels?.includes(suffix) ? suffix : undefined) ||
-                acpProviderRow?.thought_level ||
-                levels?.[0] ||
-                undefined
-              );
-            })()
-          : undefined,
-        speed: providerIsAcp ? acpPref.speed || acpProviderRow?.speed || acpProviderRow?.speeds?.[0] || undefined : undefined,
-        reasoning: !providerIsAcp && reasoning !== "auto" ? reasoning : undefined,
+        acp_mode: acpMode,
+        thought_level: providerIsAcp ? options.thought_level || acpProviderRow?.thought_level || acpProviderRow?.thought_levels?.[0] || undefined : undefined,
+        speed: providerIsAcp ? options.speed || acpProviderRow?.speed || acpProviderRow?.speeds?.[0] || undefined : undefined,
+        reasoning: !providerIsAcp ? reasoning : undefined,
         turn_mode: "auto" as const,
         attachments: attachments && attachments.length ? attachments : undefined,
       };
@@ -1925,14 +2093,6 @@ export function App() {
       }
       window.setTimeout(() => window.dispatchEvent(new Event("klanker:focus-composer")), 0);
     };
-    const acpMode = (event: Event) => {
-      const d = detailOf(event);
-      const mode = String(d.mode || "").trim();
-      if (!mode) return;
-      const value = { provider: String(d.provider || ""), mode };
-      setAcpModes((prev) => ({ ...prev, [pickKey]: value }));
-      try { localStorage.setItem(acpModeStorageKey, JSON.stringify(value)); } catch {}
-    };
     const listeners: [string, (event: Event) => void][] = [
       ["klanker:open-detail", openDetail],
       ["klanker:fork-session", fork],
@@ -1941,12 +2101,11 @@ export function App() {
       ["klanker:providers-refreshed", providers],
       ["klanker:refresh-providers", providers],
       ["klanker:open-session", openSession],
-      ["klanker:acp-mode", acpMode],
     ];
     for (const [name, fn] of listeners) window.addEventListener(name, fn);
     return () => { for (const [name, fn] of listeners) window.removeEventListener(name, fn); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [forkChat, refreshProviders, pickKey, acpModeStorageKey]);
+  }, [forkChat, refreshProviders, pickKey]);
 
   const toggleTheme = useCallback(() => {
     const pref = readThemePreference();
@@ -2171,7 +2330,7 @@ export function App() {
     const target: PersonaNameTarget = {
       workspaceId: ws,
       personaId: "",
-      suggestedName: hint || nextDefaultPersonaLabel(tree.personasOf(ws) || []),
+      ...(hint ? { suggestedName: hint } : {}),
     };
     setSelWs(ws);
     setNamingPersona(target);
@@ -2381,7 +2540,7 @@ export function App() {
         mode: "create" as const,
         workspaceId: pendingName.workspaceId,
         personaId: pendingName.personaId,
-        initialName: pendingName.suggestedName || nextDefaultPersonaLabel(tree.personasOf(pendingName.workspaceId)),
+        initialName: pendingName.suggestedName || "",
         initialInstruction: "",
         mark: createMark,
         onSkip: skipPendingPersonaCard,
@@ -2526,7 +2685,6 @@ export function App() {
             setNavOpen(false);
           }}
           onOpenPalette={() => setPaletteOpen(true)}
-          onOpenSettings={() => openSettings()}
           focusSession={sessionFocus}
           onDeleteWorkspace={handleArchiveWorkspace}
           onNewPersona={(ws) => openPersonaNameStep(ws)}
@@ -2694,16 +2852,9 @@ export function App() {
                     sessionLabel={openChat?.session || "new"}
                     sendHold={sendHold}
                     providers={chatProviders}
-                    pick={(() => {
-                      const stored = chatPicks[pickKey];
-                      if (stored?.provider || stored?.model) return stored;
-                      const resolved = resolveTurnProvider({
-                        providers: chatProviders,
-                        pick: stored,
-                        instanceProvider: activeInstance.provider,
-                      });
-                      return resolved.provider ? { provider: resolved.provider, model: resolved.model } : stored;
-                    })()}
+                    pick={displayedChatPick}
+                    executionOptions={displayedChatPick?.options}
+                    onExecutionOptionsChange={handleExecutionOptionsChange}
                     favorites={chatFavorites}
                     providersStale={providersStale}
                     providersDisabled={providersDisabled}
@@ -2738,22 +2889,22 @@ export function App() {
                       }
                     }}
                     onPick={(p) => {
+                      const previous = chatPicksRef.current[pickKey];
+                      const inherited = p.options === undefined && previous?.provider === p.provider
+                        ? previous.options
+                        : p.options;
+                      const nextPick = { ...normalizePickOptions({ ...p, options: inherited }, pickKey), chosen: true };
                       setChatPicks((prev) => {
                         const next = { ...prev };
-                        if (p.provider || p.model) next[pickKey] = p;
+                        if (nextPick.provider || nextPick.model) next[pickKey] = nextPick;
                         else delete next[pickKey];
                         return next;
                       });
-                      // Session pick wins server-side; the ws pick stays the
-                      // last-used seed for new chats. Remote-bound chats must
-                      // NEVER write the local /v1/model store — their pick
-                      // rides the turn payload only (provider/model already
-                      // travel in sendBody).
-                      if (activeInstance && chatProviderScope.kind !== "remote") {
-                        void api
-                          .setModelPick(activeInstance, selWs, p.provider || "", p.model || "", openChat?.session || "")
-                          .catch(() => {});
-                      }
+                      // Save-on-pick is the contract for every execution host.
+                      // Existing sessions write session+user state; drafts write
+                      // user recency now and are pinned to the minted session
+                      // before the first turn leaves.
+                      persistChatModelPick(pickKey, nextPick, openChat?.session || "");
                     }}
                     emptyState={(() => {
                       const rawWorkdir = (selectedWsRow?.workdir || "").trim().replace(/[\\/]+$/, "");

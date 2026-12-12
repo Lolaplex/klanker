@@ -49,7 +49,10 @@ export const FirstPersonaCard: React.FC<{
   onNamed: (result: NamedPersona) => void;
   onSkip: () => void;
 }> = ({ instance, workspaceId, personaId, mode = "first", mark, inDialog = false, initialName = "", initialInstruction = "", onNamed, onSkip }) => {
-  const [name, setName] = useState("");
+  // Create-mode explicit suggestions (for example a name typed in the job
+  // setup) are real input, not placeholder stand-ins. First-run mode keeps
+  // its old placeholder-only behavior untouched.
+  const [name, setName] = useState(mode === "create" ? initialName : "");
   const [instruction, setInstruction] = useState(initialInstruction.slice(0, PERSONA_GOAL_MAX));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -60,15 +63,20 @@ export const FirstPersonaCard: React.FC<{
 
   const save = async () => {
     if (busy) return;
-    const effectiveName = name.trim() ? name : initialName;
-    const rejection = nameRejection(effectiveName);
-    if (rejection === "empty") {
+    const typedName = name.trim();
+    const effectiveName = mode === "create"
+      ? typedName
+      : (typedName || initialName.trim());
+    if (!effectiveName && mode !== "create") {
       setNote("Enter a name.");
       return;
     }
-    if (rejection === "reserved") {
-      setNote("Enter a different name.");
-      return;
+    if (effectiveName) {
+      const rejection = nameRejection(effectiveName);
+      if (rejection === "reserved") {
+        setNote("Enter a different name.");
+        return;
+      }
     }
     setBusy(true);
     setNote(null);
@@ -92,11 +100,11 @@ export const FirstPersonaCard: React.FC<{
           ...(avatar !== undefined ? { avatar } : {}),
         },
       );
-      await api.savePersona(instance, workspaceId, id, fields);
+      const saved = await api.savePersona(instance, workspaceId, id, fields);
       if (stored && id !== personaId) rememberFace(workspaceId, id, stored);
       onNamed({
         personaId: id,
-        name: fields.name,
+        name: saved.name || effectiveName,
         instruction: fields.system_append,
       });
     } catch (e) {
@@ -150,7 +158,7 @@ export const FirstPersonaCard: React.FC<{
             value={name}
             maxLength={PERSONA_NAME_MAX}
             onChange={(e) => setName(e.target.value)}
-            placeholder={initialName || "A short name"}
+            placeholder={initialName || (mode === "create" ? "Klanker #N" : "A short name")}
             aria-label="Name"
             autoFocus
             disabled={busy}
@@ -186,7 +194,7 @@ export const FirstPersonaCard: React.FC<{
           </button>
         </div>
         <p className="text-[10px] leading-relaxed text-ink-dim">
-          {mode === "create" ? "Skip does not save this Klanker." : "You can name this Klanker later."}
+          {mode === "create" ? "Leave empty to use the next real Klanker #N. Skip does not save this Klanker." : "You can name this Klanker later."}
         </p>
       </form>
     </section>

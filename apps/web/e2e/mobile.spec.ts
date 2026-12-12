@@ -91,7 +91,8 @@ test("sidebar opens over chat on mobile", async ({ page }) => {
 test("settings panel opens and cancels", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByPlaceholder(/Message .+\.\.\./)).toBeVisible({ timeout: 15_000 });
-  await page.getByRole("button", { name: "Settings", exact: true }).tap();
+  await page.getByRole("button", { name: "More actions" }).tap();
+  await page.getByTestId("mobile-action-settings").tap();
   await expect(page.getByRole("button", { name: "Save" })).toBeVisible({ timeout: 5_000 });
   await page.getByRole("button", { name: "Cancel" }).tap();
   await expect(page.getByRole("button", { name: "Save" })).toBeHidden();

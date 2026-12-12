@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from agents_workspace import Workspace
+from agents_workspace import Host, Workspace
 
 log = logging.getLogger("klanker.routine")
 
@@ -420,7 +420,8 @@ def add_routine(
         target.mkdir(parents=True, exist_ok=True)
     else:
         if (workspace or "").strip():
-            resolved = Workspace.resolve(workspace)
+            host = Host.from_env()
+            resolved = host.workspace(workspace) if host.workspace_exists(workspace) else None
             if resolved is None:
                 raise ValueError(f"unknown workspace: {workspace}")
             target = resolved.schedules
@@ -694,7 +695,8 @@ def _job_workspace(job: dict[str, Any]) -> "Workspace | None":
     ref = str(job.get("workspace") or "").strip()
     if ref:
         try:
-            resolved = Workspace.resolve(ref)
+            host = Host.from_env()
+            resolved = host.workspace(ref) if host.workspace_exists(ref) else None
         except Exception:
             resolved = None
         if resolved is not None:

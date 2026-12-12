@@ -193,6 +193,35 @@ describe("PersonaEditorModal structure", () => {
   });
 });
 
+describe("PersonaEditorModal legacy unnamed persona", () => {
+  it("labels the empty name as unnamed instead of using the id as naming guidance", async () => {
+    const stub = stubFetch(() => jsonRes({
+      personas: [{ id: "default", name: "default", role: "", system_append: "" }],
+    }));
+    const r = await renderInDom(
+      React.createElement(PersonaEditorModal, {
+        instance: inst,
+        workspace: "alpha",
+        persona: "default",
+        onSaved: () => {},
+        onClose: () => {},
+      } as never)
+    );
+    try {
+      await act(async () => {
+        await new Promise((res) => setTimeout(res, 30));
+      });
+      const input = document.querySelector('input[aria-label="Klanker name"]') as HTMLInputElement | null;
+      assert.ok(input, "name input missing");
+      assert.equal(input.value, "");
+      assert.equal(input.placeholder, "no name — shown as Klanker #1");
+    } finally {
+      stub.restore();
+      r.unmount();
+    }
+  });
+});
+
 describe("PersonaEditorModal allow_peers wire contract", () => {
   function modalFetch(initialAllow: unknown) {
     let posted: Record<string, unknown> | null = null;

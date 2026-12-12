@@ -36,7 +36,8 @@ def _workspace(ref: str):
     except Exception:  # noqa: BLE001 - agents-workspace unavailable
         return None
     try:
-        ws = Workspace.resolve(ref)
+        host = Host.from_env()
+        ws = host.workspace(ref) if host.workspace_exists(ref) else None
     except Exception:  # noqa: BLE001 - resolver must never break emit
         ws = None
     if ws is not None:

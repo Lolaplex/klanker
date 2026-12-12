@@ -17,7 +17,6 @@ import {
   markPersonaNameSkipped,
   nameRejection,
   needsFirstPersonaName,
-  nextDefaultPersonaLabel,
   personaNameSkipKey,
   personaSaveFields,
   personaVisibleLabel,
@@ -136,32 +135,6 @@ describe("needsFirstPersonaName", () => {
   });
 });
 
-describe("nextDefaultPersonaLabel", () => {
-  it("starts at Klanker #1 for an empty workspace", () => {
-    assert.equal(nextDefaultPersonaLabel([]), "Klanker #1");
-    assert.equal(nextDefaultPersonaLabel(null), "Klanker #1");
-    assert.equal(nextDefaultPersonaLabel(undefined), "Klanker #1");
-  });
-
-  it("counts even a renamed existing persona", () => {
-    assert.equal(nextDefaultPersonaLabel([{ id: "default", name: "Accounting" }]), "Klanker #2");
-  });
-
-  it("reuses the next count after the second persona is archived", () => {
-    const rows = [
-      { id: "default", name: "Accounting" },
-      { id: "scout", name: "Scout" },
-    ];
-    const afterArchive = rows.slice(0, 1);
-    assert.equal(nextDefaultPersonaLabel(afterArchive), "Klanker #2");
-  });
-
-  it("skips a taken sequential label", () => {
-    assert.equal(nextDefaultPersonaLabel([{ id: "scout", name: "Klanker #2" }]), "Klanker #3");
-    assert.equal(nextDefaultPersonaLabel([{ id: "scout", name: "klanker #2" }]), "Klanker #3");
-  });
-});
-
 describe("persona save fields", () => {
   const current = {
     id: "default",
@@ -183,7 +156,7 @@ describe("persona save fields", () => {
       accepts_messages: false,
       allow_peers: [],
     });
-    const next = applyPersonaName([current], "default", fields.name);
+    const next = applyPersonaName([current], "default", fields.name || "");
     assert.equal(needsFirstPersonaName(next), false);
     assert.equal(personaVisibleLabel(next[0]), "Nova");
   });
@@ -193,10 +166,11 @@ describe("persona save fields", () => {
     assert.equal(fields.system_append, "keep this");
   });
 
-  it("rejects an empty name and the reserved label", () => {
+  it("omits an empty create-time name and still rejects the reserved label", () => {
     assert.equal(nameRejection("   "), "empty");
     assert.equal(nameRejection("Default"), "reserved");
-    assert.throws(() => personaSaveFields({ name: " ", instruction: "" }), /Enter a name/);
+    const fields = personaSaveFields({ name: " ", instruction: "" });
+    assert.equal(Object.hasOwn(fields, "name"), false);
     assert.throws(() => personaSaveFields({ name: "default", instruction: "x" }), /different name/);
   });
 });
@@ -433,7 +407,7 @@ describe("new persona name step", () => {
     assert.equal(needsFirstPersonaName(rows), false);
   });
 
-  it("accepts the suggested next default label for a new persona", async () => {
+  it("prefills an explicit suggested name for a new persona", async () => {
     let named: { personaId: string; name: string; instruction: string } | null = null;
     let gets = 0;
     const stub = stubFetch((_url, init) => {
@@ -464,7 +438,7 @@ describe("new persona name step", () => {
     try {
       const input = document.querySelector('input[aria-label="Name"]') as HTMLInputElement | null;
       assert.ok(input, "name input missing");
-      assert.equal(input.value, "");
+      assert.equal(input.value, "Klanker #2");
       assert.equal(input.placeholder, "Klanker #2");
       const button = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "Start");
       assert.ok(button, "Start button missing");
@@ -477,6 +451,56 @@ describe("new persona name step", () => {
       const body = JSON.parse(String(post.init?.body || "{}"));
       assert.equal(body.name, "Klanker #2");
       assert.deepEqual(named, { personaId: "scout", name: "Klanker #2", instruction: "" });
+    } finally {
+      stub.restore();
+      r.unmount();
+    }
+  });
+
+  it("empty create submits no client stand-in and uses the server-materialized name", async () => {
+    let named: { personaId: string; name: string; instruction: string } | null = null;
+    let gets = 0;
+    const stub = stubFetch((_url, init) => {
+      const method = (init?.method || "GET").toUpperCase();
+      if (method === "POST") return jsonRes({ ok: true }, 201);
+      gets += 1;
+      if (gets === 1) return jsonRes({ personas: [{ id: "default", name: "Nova" }] });
+      return jsonRes({
+        personas: [
+          { id: "default", name: "Nova" },
+          { id: "klanker", name: "Klanker #2", role: "", system_append: "", notes: "", accepts_messages: true, allow_peers: true },
+        ],
+      });
+    });
+    const r = await renderInDom(
+      React.createElement(FirstPersonaCard, {
+        instance: inst,
+        workspaceId: "alpha",
+        personaId: "",
+        mode: "create",
+        onNamed: (result) => {
+          named = result;
+        },
+        onSkip: () => {},
+      })
+    );
+    try {
+      const input = document.querySelector('input[aria-label="Name"]') as HTMLInputElement | null;
+      assert.ok(input, "name input missing");
+      assert.equal(input.value, "");
+      assert.equal(input.placeholder, "Klanker #N");
+      const button = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "Start");
+      assert.ok(button, "Start button missing");
+      await act(async () => {
+        button.click();
+        await new Promise((res) => setTimeout(res, 20));
+      });
+      const post = stub.calls.find((call) => (call.init?.method || "").toUpperCase() === "POST");
+      assert.ok(post, "empty create must still save");
+      const body = JSON.parse(String(post.init?.body || "{}"));
+      assert.equal(body.id, "klanker");
+      assert.equal(Object.hasOwn(body, "name"), false, "client must not invent Klanker #N");
+      assert.deepEqual(named, { personaId: "klanker", name: "Klanker #2", instruction: "" });
     } finally {
       stub.restore();
       r.unmount();

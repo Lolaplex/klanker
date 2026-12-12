@@ -627,7 +627,8 @@ describe("W11 mainstream provider picker", () => {
     }));
     try {
       const trigger = document.querySelector('button[aria-label="Choose provider and model"]');
-      assert.ok(trigger?.textContent?.includes("claude-sonnet-5.5"), "compact trigger lacks short model");
+      // klanker#259: display is the prettified human label, not the raw id.
+      assert.ok(trigger?.textContent?.includes("Claude Sonnet 5.5"), "compact trigger lacks short model");
       assert.ok(!trigger.textContent?.includes("openrouter.local"), "trigger wastes space on raw provider slug");
       click(trigger);
       await flush(15);
@@ -644,10 +645,10 @@ describe("W11 mainstream provider picker", () => {
       setInputValue(search, "deepseek");
       await flush(15);
       assert.equal(document.querySelector('[data-testid="provider-group-openrouter.local"]'), null, "search must leave grouped browsing mode");
-      assert.equal(document.body.textContent?.includes("workspace default"), false, "workspace default row must not crowd search results");
+      assert.equal(document.querySelector('[data-testid="model-picker-scroll"] button[title="Auto"]'), null, "the unset-pick row must not crowd search results");
       const flatRow = document.querySelector('[role="dialog"] button[title="openrouter.local:deepseek/deepseek-v4.1-flash-1017"]');
       assert.ok(flatRow, "flat search row missing");
-      assert.ok(flatRow.textContent?.includes("deepseek-v4.1-flash-1017"), "primary model missing");
+      assert.ok(flatRow.textContent?.includes("DeepSeek V4.1 Flash 1017"), "primary model missing");
       assert.ok(flatRow.textContent?.includes("OpenRouter"), "short provider badge missing in flat search");
       assert.ok(!flatRow.textContent?.includes("openrouter.local"), "raw provider slug leaked into row text");
       assert.ok(flatRow.querySelector("span.font-mono"), "model primary is not the monospace first field");
@@ -662,7 +663,7 @@ describe("W11 mainstream provider picker", () => {
     }
   });
 
-  it("keeps browsing ordered workspace default → favorites → grouped LLM sections → ACP, and hides unconfigured hosted rows", async () => {
+  it("keeps browsing ordered unset-pick row → favorites → grouped LLM sections → ACP, and hides unconfigured hosted rows", async () => {
     const providers: ProviderRow[] = [
       { name: "openrouter", kind: "openai_compat", key_env: "OPENROUTER_API_KEY", key_required: true, key_configured: false, auto_discover: true, models: ["openai/gpt-5"] },
       { name: "lmstudio", kind: "openai_compat", key_env: "LMSTUDIO_API_KEY", key_required: false, key_configured: false, auto_discover: true, models: ["qwen3-coder", "llama.cpp"] },
@@ -683,13 +684,18 @@ describe("W11 mainstream provider picker", () => {
       const text = document.body.textContent || "";
       assert.ok(!text.includes("OpenRouter"), "unconfigured required-key OpenRouter must be invisible in the picker");
       assert.ok(document.querySelector('[data-testid="provider-group-lmstudio"]'), "keyless LM Studio group missing");
-      const modelsHeader = text.indexOf("MODELS");
+      assert.ok(!text.includes("workspace default"), "klanker#260: workspace-default provenance copy must be gone");
+      // klanker#260: the unset-pick row reads "Auto" with no provenance copy.
+      // Order is checked inside the scroll panel so the trigger's own empty
+      // "Auto" label cannot shadow the row position.
+      const panelText = document.querySelector('[data-testid="model-picker-scroll"]')?.textContent || "";
+      const modelsHeader = panelText.indexOf("MODELS");
       const order = [
-        text.indexOf("workspace default"),
-        text.indexOf("favorites"),
+        panelText.indexOf("Auto"),
+        panelText.indexOf("favorites"),
         modelsHeader,
-        text.indexOf("LM Studio", modelsHeader),
-        text.indexOf("CODING AGENTS · ACP"),
+        panelText.indexOf("LM Studio", modelsHeader),
+        panelText.indexOf("CODING AGENTS · ACP"),
       ];
       assert.ok(order.every((idx) => idx >= 0), `browsing section missing: ${order.join(",")}`);
       assert.deepEqual([...order].sort((a, b) => a - b), order, `browsing order broken: ${order.join(",")}`);
@@ -825,17 +831,18 @@ describe("W11 mainstream composer", () => {
   it("keeps one thumb-sized control row on mobile while keeping compact desktop density", () => {
     const src = (p: string) => readFileSync(p, "utf-8");
     const s = src("src/components/PowerComposer.tsx");
-    assert.match(s, /flex items-center gap-1\.5 border-t border-subtle/, "composer control strip stays a single row at every width");
-    // ACP thinking/speed live in the model picker's agent-options drill; the
-    // editing mode stays as a pill on the single composer row.
-    assert.ok(!/acp-mode-controls|order-3|basis-full/.test(s), "second-row ACP controls returned to the composer");
-    assert.match(s, /testId="acp-mode-select"/, "ACP editing mode pill missing from the composer row");
+    // klanker#257 + dev-stream strip polish: ONE row (plus input) at every
+    // width — the strip is a CSS size container, so collapse is driven by the
+    // strip's own width, identical on phone and cramped desktop.
+    assert.match(s, /composer-strip flex items-center gap-1\.5 border-t border-subtle/, "composer control strip stays a single size-container row at every width");
+    assert.ok(!/acp-mode-controls|order-3|basis-full/.test(s), "no control may drop to a second full-width row on mobile");
     assert.match(s, /ml-auto flex items-center justify-end/, "send/mic cluster stays right-pinned; the picker trigger shrinks+truncates to yield width");
-    assert.match(s, /icon=\{/, "ACP mode select must carry a mode icon (icon-only on mobile, icon+label on desktop)");
     assert.match(s, /h-10 w-10 shrink-0 items-center justify-center rounded-full[^"]*md:h-7 md:w-7/, "attach must be a 40px circle on mobile, 28px on desktop");
     assert.match(s, /md:h-8 md:w-8/, "send/voice desktop compact sizing missing");
     assert.ok(!s.includes('data-testid="turn-mode-selector"'), "W23: AUTO/FAST/AGENT turn-mode selector removed — routing is always dynamic");
     assert.ok(!s.includes('testId="reasoning-selector"'), "W23: standalone Think: selector removed — reasoning effort lives inside the model picker");
+    const modePicker = src("src/components/AgentModePicker.tsx");
+    assert.match(modePicker, /h-10 w-10[^"]*md:h-8 md:w-8/, "agent mode control matches the uniform 40px strip on mobile and compacts on desktop");
     const picker = src("src/components/ProviderModelPicker.tsx");
     assert.match(picker, /h-10 min-w-0 max-w-\[55vw\] shrink md:h-8/, "composer provider trigger stays content-sized on mobile (no flex-1 stretch) and compacts on desktop");
     assert.match(picker, /min-h-11/, "picker rows must be thumb-height on mobile");

@@ -18,6 +18,8 @@ import type {
   KlankerInstance,
   MemberProfileCard,
   ModelPick,
+  ResolvedModelPick,
+  ExecutionOptions,
   NotificationChannel,
   NotificationChannelStatusEntry,
   NotificationHostMeta,
@@ -54,6 +56,7 @@ import { incompatibleRelayDetail } from "../relayCompat.ts";
 import { remoteMountId } from "../hostPicker.ts";
 import { mergeHiddenProviders, readHiddenProviders, setLocalProviderEnvActive, writeHiddenProviders } from "./providerCatalog.ts";
 import { normalizeNotificationItem, normalizeNotificationPrefs } from "../notifications.ts";
+import { cleanExecutionOptions } from "./turnMode.ts";
 
 const DEFAULT_SETTINGS: DesktopSettings = { workspace: "", autostart: false, hub_mode: false };
 
@@ -505,6 +508,15 @@ const wbool = (v: unknown): boolean | undefined =>
   typeof v === "boolean" ? v : undefined;
 const wnum = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined;
+/** string→string record narrowed at the wire edge (discovery model names). */
+const wstrmap = (v: unknown): Record<string, string> | undefined => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (typeof val === "string" && val.trim()) out[k] = val.trim();
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+};
 
 /** Peer-allowlist wire contract: null/omitted = all peers, [] = none,
  *  non-empty string array = explicit allowlist. Legacy booleans map onto
@@ -943,17 +955,23 @@ export const api = {
       // /v1/auth/status is public and answers 200 for everyone.
       // A 404/501 here is an old relay (PyPI klanker + agents-relay 0.1.0):
       // /health is 200, so this must not report "running".
-      let workspacesStatus: number | undefined;
+      // Channel mounts pair by device credential, not a user-supplied remote
+      // secret — and bare /v1/workspaces enumeration is deliberately denied
+      // device-side as a privacy boundary (klanker#254). The compat probe for
+      // them is /v1/capabilities, and a 401/403 there can never be a stale
+      // user secret, so it is never classified "unauthorized".
+      const isChannel = inst.via === "channel";
+      let probeStatus: number | undefined;
       try {
-        const a = await authedFetch(inst, base(inst) + "/v1/workspaces", { headers: headers(inst) });
-        workspacesStatus = a.status;
-        if (a.status === 401 || a.status === 403) {
+        const a = await authedFetch(inst, base(inst) + (isChannel ? "/v1/capabilities" : "/v1/workspaces"), { headers: headers(inst) });
+        probeStatus = a.status;
+        if (!isChannel && (a.status === 401 || a.status === 403)) {
           const stale = incompatibleRelayDetail(version, a.status);
           if (stale) return { is_running: false, port: 0, state: "incompatible", detail: stale };
           return { is_running: true, port: 0, state: "running", detail: "unauthorized" };
         }
       } catch {}
-      const stale = incompatibleRelayDetail(version, workspacesStatus);
+      const stale = incompatibleRelayDetail(version, probeStatus);
       if (stale) return { is_running: false, port: 0, state: "incompatible", detail: stale };
       return { is_running: true, port: 0, state: "running" };
     } catch {
@@ -1032,25 +1050,38 @@ export const api = {
     return mapWorkspaceRow(w, id);
   },
 
-  /** Effective pick for a chat: session override when `session` is given,
-   *  else the workspace last-used pick. `scope` names the source — older
-   *  relays omit it and behave as "workspace". Stored on the relay. */
-  async getModelPick(inst: KlankerInstance, workspace: string, session = ""): Promise<{ provider: string; model: string; scope: "session" | "workspace" }> {
+  /** Effective server pick for a chat. `scope` is provenance
+   *  (`session_user`/`session`/`user`/`workspace`/`env`); older relays omit
+   *  options/user and are treated as legacy workspace picks. When
+   *  `remoteDeviceId` is set the call deliberately rides the local relay's
+   *  `/v1/remote/dev-…` mount so state lands on the execution host. */
+  async getModelPick(
+    inst: KlankerInstance,
+    workspace: string,
+    session = "",
+    opts: { user?: string; remoteDeviceId?: string } = {},
+  ): Promise<ResolvedModelPick> {
     const params = new URLSearchParams();
     if (workspace) params.set("workspace", workspace);
     if (session) params.set("session", session);
+    if (opts.user) params.set("user", opts.user);
     const q = params.toString() ? `?${params}` : "";
+    const path = `/v1/model${q}`;
     try {
-      const r = await req<{ provider?: string; model?: string; scope?: string }>(inst, `/v1/model${q}`, {
-        headers: headers(inst),
-      });
+      const r = opts.remoteDeviceId
+        ? await localRelayJson<Record<string, unknown>>(`/v1/remote/${remoteMountId(opts.remoteDeviceId)}${path}`)
+        : await req<Record<string, unknown>>(inst, path, { headers: headers(inst) });
+      const hasOptions = r.options && typeof r.options === "object" && !Array.isArray(r.options);
       return {
-        provider: r.provider || "",
-        model: r.model || "",
-        scope: r.scope === "session" ? "session" : "workspace",
+        provider: String(r.provider || ""),
+        model: String(r.model || ""),
+        options: hasOptions ? cleanExecutionOptions(r.options) : undefined,
+        scope: String(r.scope || "workspace"),
+        user: String(r.user || ""),
+        ts: typeof r.ts === "number" ? r.ts : 0,
       };
     } catch {
-      return { provider: "", model: "", scope: "workspace" };
+      return { provider: "", model: "", scope: "workspace", options: undefined };
     }
   },
 
@@ -1059,16 +1090,34 @@ export const api = {
     workspace: string,
     provider: string,
     model: string,
-    session = ""
-  ): Promise<{ provider: string; model: string }> {
-    const r = await jsonReq<{ provider?: string; model?: string }>(inst, `/v1/model`, {
+    session = "",
+    opts: { user?: string; remoteDeviceId?: string; options?: ExecutionOptions } = {},
+  ): Promise<ResolvedModelPick> {
+    const body: Record<string, unknown> = {
       workspace: workspace || undefined,
       provider: provider || undefined,
       model: model || undefined,
       session: session || undefined,
       clear: provider ? undefined : true,
-    });
-    return { provider: r.provider || "", model: r.model || "" };
+    };
+    if (opts.user) body.user = opts.user;
+    if (opts.options !== undefined) body.options = cleanExecutionOptions(opts.options);
+    const r = opts.remoteDeviceId
+      ? await localRelayJson<Record<string, unknown>>(
+          `/v1/remote/${remoteMountId(opts.remoteDeviceId)}/v1/model`,
+          "POST",
+          body,
+        )
+      : await jsonReq<Record<string, unknown>>(inst, `/v1/model`, body);
+    const hasOptions = r.options && typeof r.options === "object" && !Array.isArray(r.options);
+    return {
+      provider: String(r.provider || provider || ""),
+      model: String(r.model || model || ""),
+      options: hasOptions ? cleanExecutionOptions(r.options) : undefined,
+      scope: String(r.scope || (session ? "session" : "workspace")),
+      user: typeof r.user === "string" ? r.user : undefined,
+      ts: typeof r.ts === "number" ? r.ts : 0,
+    };
   },
 
   async createWorkspace(inst: KlankerInstance, label: string): Promise<string> {
@@ -1214,7 +1263,11 @@ export const api = {
   ): Promise<{ id: string; name?: string; role?: string; system_append?: string }> {
     await jsonReq(inst, `/v1/workspaces/${encodeURIComponent(workspace)}/personas`, {
       id,
-      name: fields.name || "",
+      // Creation omits `name` when the user left it empty so the relay is
+      // the authority that materializes the next real `Klanker #N`. An
+      // explicit empty string still means "clear this existing name" in the
+      // editor and is verified exactly.
+      ...(fields.name !== undefined ? { name: fields.name } : {}),
       role: fields.role || "",
       system_append: fields.system_append || "",
       notes: fields.notes || "",
@@ -1225,16 +1278,18 @@ export const api = {
     });
     const rows = await this.listPersonas(inst, workspace);
     const row = rows.find((r) => r.id === id);
-    // row.name falls back to the id server-side when the manifest name is
-    // empty — the expected read-back mirrors that exactly.
-    const expectedName = fields.name || id;
-    const nameOk = !!row && (row.name || row.id) === expectedName;
+    // row.name falls back to the id client-side when a legacy manifest is
+    // unnamed. Therefore an omitted create-time name is only verified when
+    // the read-back carries a real non-id name — no client-side stand-in.
+    const nameOk = !!row && (fields.name !== undefined
+      ? (row.name || row.id) === (fields.name || row.id)
+      : !!row.name && row.name !== row.id);
     const roleOk = !!row && (row.role || "") === (fields.role || "");
     const appendOk = !!row && (row.system_append || "") === (fields.system_append || "");
     if (!row || !nameOk || !roleOk || !appendOk) {
       throw new Error("relay did not persist the Klanker update — it needs a newer agents-relay (update endpoint)");
     }
-    return { id, ...fields };
+    return { id: row.id, name: row.name, role: row.role, system_append: row.system_append };
   },
 
   /** Store the look and the picture on the instance. The relay manifest
@@ -1425,6 +1480,7 @@ export const api = {
           models: Array.isArray(p.models)
             ? p.models.filter((m): m is string => typeof m === "string" && m !== "")
             : undefined,
+          mode: wstr(p.mode),
           modes: Array.isArray(p.modes)
             ? p.modes.filter((m): m is string => typeof m === "string")
             : undefined,
@@ -1452,6 +1508,7 @@ export const api = {
           key_present: wbool(p.key_present),
           models_ts: wnum(p.models_ts),
           models_error: wstr(p.models_error),
+          model_names: wstrmap(p.model_names),
           shadows_builtin: wbool(p.shadows_builtin),
           auth_methods: Array.isArray(p.auth_methods)
             ? p.auth_methods.filter((m): m is string => typeof m === "string")
@@ -1507,6 +1564,7 @@ export const api = {
           models: Array.isArray(p.models)
             ? p.models.filter((m): m is string => typeof m === "string" && m !== "")
             : undefined,
+          mode: wstr(p.mode),
           modes: Array.isArray(p.modes)
             ? p.modes.filter((m): m is string => typeof m === "string")
             : undefined,
@@ -1534,6 +1592,7 @@ export const api = {
           key_present: wbool(p.key_present),
           models_ts: wnum(p.models_ts),
           models_error: wstr(p.models_error),
+          model_names: wstrmap(p.model_names),
           shadows_builtin: wbool(p.shadows_builtin),
           auth_methods: Array.isArray(p.auth_methods)
             ? p.auth_methods.filter((m): m is string => typeof m === "string")
