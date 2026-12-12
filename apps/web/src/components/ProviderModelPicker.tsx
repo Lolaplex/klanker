@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Bot, Check, ChevronDown, Cpu, RefreshCw, Star } from "lucide-react";
 import { Select } from "./ui/Select";
 import type { ModelPick, ProviderRow } from "../types/klanker";
@@ -78,11 +79,15 @@ export function ProviderModelPicker({
   const cardRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [cardPos, setCardPos] = useState<{ left: number; top: number } | null>(null);
+  const pillLeaveRef = useRef<number>(0);
+  const [pillDrill, setPillDrill] = useState<EffortMenuTarget | null>(null);
+  const [pillCardPos, setPillCardPos] = useState<{ left: number; top: number; above: boolean } | null>(null);
 
   useEffect(() => {
     if (open) {
       setFilter("");
       setEffortDrill(null);
+      setPillDrill(null);
       setExpandedAgents({});
       window.setTimeout(() => {
         if (!sheetModeRef.current) inputRef.current?.focus();
@@ -115,8 +120,13 @@ export function ProviderModelPicker({
     const parentRect = cardRef.current?.offsetParent?.getBoundingClientRect();
     const px = parentRect?.left ?? 0;
     const py = parentRect?.top ?? 0;
-    let left = r.right + 8;
-    if (left + cardW > window.innerWidth - 8) left = Math.max(8, r.left - cardW - 8);
+    // Prefer the row's right side; when it overflows, clamp into the viewport
+    // even if that overlaps the list a little — flipping fully left covers the
+    // rows far more. Whichever side covers less of the anchor wins.
+    const rightPos = Math.max(8, Math.min(r.right + 8, window.innerWidth - cardW - 8));
+    const leftPos = Math.max(8, r.left - cardW - 8);
+    const overlap = (x: number) => Math.max(0, Math.min(r.right, x + cardW) - Math.max(r.left, x));
+    const left = overlap(leftPos) < overlap(rightPos) ? leftPos : rightPos;
     let top = Math.min(r.top, window.innerHeight - cardH - 8);
     if (sc && cardH <= sc.height) top = Math.min(top, sc.bottom - cardH);
     top = Math.max(8, top);
@@ -473,6 +483,47 @@ export function ProviderModelPicker({
         }
       : {};
 
+  // Hovering the composer pill surfaces the picked model's options card
+  // without opening the list — same card, anchored to the pill.
+  const pillRow: PickRow | null = pick?.provider
+    ? { provider: pick.provider, model: pick.model, label: pick.model, group: pick.provider }
+    : null;
+  const pillTarget: EffortMenuTarget | null = pillRow
+    ? isAcpPick
+      ? pickProviderRow
+        ? { kind: "acp", provider: pickProviderRow, row: pillRow }
+        : null
+      : { kind: "llm", row: pillRow }
+    : null;
+  const pillHoverProps = {
+    onMouseEnter: (e: React.MouseEvent) => {
+      if (disabled || open || !pillTarget || sheetModeRef.current) return;
+      try {
+        if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+      } catch {
+        return;
+      }
+      const el = e.currentTarget as HTMLElement;
+      window.clearTimeout(pillLeaveRef.current);
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = window.setTimeout(() => {
+        const r = el.getBoundingClientRect();
+        const above = r.top > 240;
+        setPillCardPos({
+          left: Math.max(8, Math.min(r.left, window.innerWidth - 308)),
+          top: above ? r.top - 8 : r.bottom + 8,
+          above,
+        });
+        setPillDrill(pillTarget);
+      }, 350);
+    },
+    onMouseLeave: () => {
+      window.clearTimeout(hoverTimerRef.current);
+      window.clearTimeout(pillLeaveRef.current);
+      pillLeaveRef.current = window.setTimeout(() => setPillDrill(null), 220);
+    },
+  };
+
   const renderRow = (row: PickRow, showProvider: boolean, trailingAction?: ReactNode, acpProvider?: ProviderRow) => {
     const selected = picksEqual(pick, row);
     const starred = isStarred(row, favorites);
@@ -770,6 +821,7 @@ export function ProviderModelPicker({
   const tIconCls = placement === "composer" ? "h-3.5 w-3.5 md:h-3 md:w-3" : "h-3 w-3";
 
   return (
+    <>
     <AdaptivePopover
       open={open}
       onOpenChange={setOpen}
@@ -786,9 +838,10 @@ export function ProviderModelPicker({
           aria-disabled={disabled || undefined}
           aria-label="Choose provider and model"
           title={disabled ? `Host offline — ${fullLabel} (read-only)` : fullLabel}
+          {...(placement === "composer" ? pillHoverProps : {})}
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
             placement === "composer"
-              ? "h-10 min-w-0 max-w-[55vw] shrink md:h-8 md:max-w-[220px] md:flex-none"
+              ? "h-10 min-w-0 max-w-[55vw] shrink md:h-8 md:max-w-[220px]"
               : "h-8 max-w-[220px]"
           } ${
             disabled
@@ -974,5 +1027,22 @@ export function ProviderModelPicker({
         )
       ) : null}
     </AdaptivePopover>
+  {pillDrill && pillCardPos && !open
+    ? createPortal(
+        <div
+          className="fixed z-[95] w-[300px] rounded-md border border-strong bg-surface shadow-lg"
+          style={{ left: pillCardPos.left, top: pillCardPos.top, transform: pillCardPos.above ? "translateY(-100%)" : undefined }}
+          onMouseEnter={() => window.clearTimeout(pillLeaveRef.current)}
+          onMouseLeave={() => {
+            window.clearTimeout(pillLeaveRef.current);
+            pillLeaveRef.current = window.setTimeout(() => setPillDrill(null), 220);
+          }}
+        >
+          {renderDrillCard(pillDrill)}
+        </div>,
+        document.body,
+      )
+    : null}
+  </>
   );
 }
