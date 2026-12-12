@@ -125,9 +125,11 @@ def test_ws_share_two_serves_end_to_end(e2e):
     assert dev_b
 
     # --- ws on A + share to B ------------------------------------------------
-    mk = _klanker(["workspace", "create", "e2ews", "--label", "E2E"],
-                  hosts["A"])
-    assert mk.returncode == 0, mk.stderr[-300:]
+    # Creation is setup, not the surface under test: the low-level Host API
+    # still accepts explicit ids (the operator CLI always mints; #263).
+    from agents_workspace import Host
+
+    Host.open(hosts["A"]).create("e2ews", label="E2E")
     sh = _klanker(["workspace", "share", "e2ews", "--to", dev_b],
                   hosts["A"])
     assert sh.returncode == 0, sh.stderr[-300:]

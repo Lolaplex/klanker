@@ -102,7 +102,7 @@ def _check_workspace() -> Check:
             Host.from_env()
         except Exception as host_exc:
             return Check("workspace", "fail", str(host_exc), "set AGENTS_HOST_DIR")
-        return Check("workspace", "warn", str(exc), "klanker workspace create <id>")
+        return Check("workspace", "warn", str(exc), "klanker workspace create <label>")
 
 
 def _check_mcp() -> list[Check]:

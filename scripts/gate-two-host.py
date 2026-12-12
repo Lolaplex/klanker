@@ -143,6 +143,19 @@ def klanker_cli(node: dict, *args: str,
         capture_output=True, text=True, timeout=timeout)
 
 
+def create_ws(node: dict, ws_id: str, label: str) -> None:
+    """Gate setup creation with a deterministic cross-node id.
+
+    Board #263: the `klanker workspace create` positional is a label now
+    (the CLI always mints). The gate is sync/convergence infrastructure
+    whose scenarios key on a fixed id propagated via ws:announce/invite —
+    explicit-id creation stays available on the low-level Host API for
+    exactly this class of caller."""
+    from agents_workspace import Host
+
+    Host(dir=Path(node["host_dir"])).create(ws_id, label=label)
+
+
 def probe(node: dict, code: str,
           timeout: float = 30.0) -> subprocess.CompletedProcess:
     """python -c <code> with the node's host env — store probes only."""
@@ -740,10 +753,12 @@ class Gate:
             return True
         node_a, node_b, node_h = self.nodes[A], self.nodes[B], self.nodes[HUB]
         if ws_meta(node_a, ALPHA).get("id") != ALPHA:
-            mk = klanker_cli(node_a, "workspace", "create", ALPHA,
-                             "--label", "gate alpha")
-            self.check("setup: create shared ws on A", mk.returncode == 0,
-                       (mk.stderr or mk.stdout).strip()[-160:])
+            try:
+                create_ws(node_a, ALPHA, "gate alpha")
+                mk_err = ""
+            except Exception as exc:  # noqa: BLE001
+                mk_err = str(exc)
+            self.check("setup: create shared ws on A", not mk_err, mk_err)
 
         # The same workspace.json mutation `workspace invite` performs
         # before POSTing — done up front so the announce it triggers can
@@ -830,10 +845,8 @@ class Gate:
         node_a, node_h = self.nodes[A], self.nodes[HUB]
         only_hub = f"hubonly{SUFFIX}"
         solo = f"solo{SUFFIX}"
-        klanker_cli(node_h, "workspace", "create", only_hub,
-                    "--label", "hub only")
-        klanker_cli(node_a, "workspace", "create", solo,
-                    "--label", "A local")
+        create_ws(node_h, only_hub, "hub only")
+        create_ws(node_a, solo, "A local")
         wrote = ingest_datoms(
             node_a, solo,
             [(f"solo:{SUFFIX}", "msg:text", "local-only")])
