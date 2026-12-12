@@ -1181,10 +1181,11 @@ def _b_voice_speak(kernel, params, _caller, _scope):
         else:
             voicepack = s  # a cached clone name (agents-voice voicepack add) — needs pack=tts-zipvoice
     speed = float(params.get("speed") or 1.0)
+    steps = int(params.get("steps") or 4)  # zipvoice decoder steps; ~linear cost, 2 = fast/low quality
     try:
         wav = synthesize_local(
             text, resolve_models_dir(load_config()), pack=pack,
-            sid=sid, speed=speed, voicepack=voicepack,
+            sid=sid, speed=speed, voicepack=voicepack, num_steps=steps,
         )
     except VerbError:
         raise
@@ -2047,7 +2048,7 @@ PACKS: list[dict[str, Any]] = [
                 "signature": {
                     "type": "object",
                     "required": ["text"],
-                    "properties": {"text": {"type": "string"}, "pack": {"type": "string"}, "voice": {"type": "string"}, "speed": {"type": "number"}},
+                    "properties": {"text": {"type": "string"}, "pack": {"type": "string"}, "voice": {"type": "string"}, "speed": {"type": "number"}, "steps": {"type": "integer"}},
                 },
             },
             {
