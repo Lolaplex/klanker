@@ -165,6 +165,12 @@ STATE_ATTRS = {
 ARTIFACT_ATTRS = {
     "artifact:id": ("text", "one"),
     "artifact:row": ("json", "one"),
+    # klanker#293 tombstone lane: artifact:host names the owning/producing
+    # node so exactly one host may retract a vanished index row, and
+    # artifact:deleted is the durable tombstone flag — same deleted-flag
+    # pattern as the ufile lane (ufile:host / ufile:deleted).
+    "artifact:host": ("text", "one"),
+    "artifact:deleted": ("bool", "one"),
 }
 
 ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS, **ARTIFACT_ATTRS}

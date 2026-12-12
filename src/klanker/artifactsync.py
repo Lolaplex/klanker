@@ -24,6 +24,8 @@ log = logging.getLogger(__name__)
 ARTIFACT_ID_RE = re.compile(r"^art_[0-9a-f]{16}$")
 ARTIFACT_ROW_ATTR = "artifact:row"
 ARTIFACT_ID_ATTR = "artifact:id"
+ARTIFACT_HOST_ATTR = "artifact:host"
+ARTIFACT_DELETED_ATTR = "artifact:deleted"
 ARTIFACT_ROW_MAX_BYTES = 16 * 1024
 
 # The datom lane carries the artifact index contract, never arbitrary index
@@ -104,9 +106,39 @@ def _current_attrs(conn, entity: str) -> dict[str, str]:
     return {
         str(a): str(v)
         for a, v in conn.execute(
-            "SELECT a, v FROM v_current WHERE e = ? AND a IN (?, ?)",
-            (entity, ARTIFACT_ID_ATTR, ARTIFACT_ROW_ATTR))
+            "SELECT a, v FROM v_current WHERE e = ? AND a LIKE 'artifact:%'",
+            (entity,))
     }
+
+
+def _live_artifact_entities(conn) -> dict[str, dict[str, str]]:
+    """entity -> current artifact attrs for every artifact:* entity whose
+    row is still live (not retracted).  The deletion scan keys off this:
+    once a tombstone retraction lands the entity vanishes from the scan,
+    so re-running never double-deletes."""
+    out: dict[str, dict[str, str]] = {}
+    for entity, a, v in conn.execute(
+            "SELECT e, a, v FROM v_current WHERE e LIKE 'artifact:%'"):
+        out.setdefault(str(entity), {})[str(a)] = str(v)
+    return {e: attrs for e, attrs in out.items()
+            if attrs.get(ARTIFACT_ROW_ATTR)}
+
+
+def _delete_datoms(entity: str, current: dict[str, str]) -> list[tuple[str, str, str, bool]]:
+    """Tombstone one vanished artifact: retract every live artifact facet
+    at the tombstone ord (so the current view can never interleave stale
+    metadata beside the tombstone) and assert the deleted flag — the same
+    deleted-flag pattern the ufile lane uses for vanished source files.
+    History remains append-only; hard redaction remains scrub's job."""
+    datoms: list[tuple[str, str, str, bool]] = []
+    for attr, value in sorted(current.items()):
+        if not attr.startswith("artifact:"):
+            continue
+        if attr == ARTIFACT_DELETED_ATTR and value == "true":
+            continue
+        datoms.append((entity, attr, value, False))
+    datoms.append((entity, ARTIFACT_DELETED_ATTR, "true", True))
+    return datoms
 
 
 def _ingest_projection(conn, entity: str, node: str, datoms) -> int:
@@ -131,13 +163,15 @@ def project_artifacts(conn, ws_dir: Path | str, node: str = "") -> dict[str, int
     ensure_domains(conn)
     node = node or local_node_id()
     ws_dir = Path(ws_dir)
-    stats = {"rows": 0, "projected": 0, "dupes": 0, "skipped": 0}
+    stats = {"rows": 0, "projected": 0, "dupes": 0, "skipped": 0, "deleted": 0}
+    indexed: set[str] = set()
     for artifact_id, raw_row in sorted(_read_index(ws_dir).items()):
         row = canonical_row(str(artifact_id), raw_row, ws_dir)
         if row is None:
             stats["skipped"] += 1
             continue
         stats["rows"] += 1
+        indexed.add(str(artifact_id))
         encoded = canonical_json(row)
         if len(encoded.encode("utf-8")) > ARTIFACT_ROW_MAX_BYTES:
             log.warning(
@@ -148,10 +182,19 @@ def project_artifacts(conn, ws_dir: Path | str, node: str = "") -> dict[str, int
         entity = f"artifact:{artifact_id}"
         current = _current_attrs(conn, entity)
         datoms: list[tuple[str, str, str, bool]] = []
+        # Resurrection/overwrite: a retracted tombstone flag is lifted in
+        # the same tx as the fresh live facets, mirroring the ufile lane —
+        # concurrent versions resolve as one whole artifact version.
+        if current.get(ARTIFACT_DELETED_ATTR) == "true":
+            datoms.append((entity, ARTIFACT_DELETED_ATTR, "true", False))
         if current.get(ARTIFACT_ID_ATTR) != artifact_id:
             datoms.append((entity, ARTIFACT_ID_ATTR, artifact_id, True))
         if current.get(ARTIFACT_ROW_ATTR) != encoded:
             datoms.append((entity, ARTIFACT_ROW_ATTR, encoded, True))
+        if current.get(ARTIFACT_HOST_ATTR) != node:
+            datoms.append((entity, ARTIFACT_HOST_ATTR, node, True))
+        if current.get(ARTIFACT_DELETED_ATTR) != "false":
+            datoms.append((entity, ARTIFACT_DELETED_ATTR, "false", True))
         if not datoms:
             stats["dupes"] += 1
             continue
@@ -160,4 +203,27 @@ def project_artifacts(conn, ws_dir: Path | str, node: str = "") -> dict[str, int
             stats["projected"] += 1
         else:
             stats["dupes"] += 1
+
+    # Deletion propagation (klanker#293): an artifact vanished from the
+    # local index tombstones here — but ONLY entities this node owns
+    # (artifact:host).  A peer that merely replicated the index rows has
+    # no index.json at all; without the ownership pin it would tombstone
+    # every artifact the producing host still serves.  Rows projected
+    # before the host facet existed carry no ownership and are never
+    # auto-tombstoned — that legacy residue is deliberate (fail closed:
+    # deleting metadata fleet-wide on a guess is worse than a stale row).
+    for entity, attrs in sorted(_live_artifact_entities(conn).items()):
+        artifact_id = entity[len("artifact:"):]
+        if artifact_id in indexed:
+            continue
+        if attrs.get(ARTIFACT_HOST_ATTR) != node:
+            continue
+        if attrs.get(ARTIFACT_DELETED_ATTR) == "true":
+            continue
+        applied = _ingest_projection(
+            conn, entity, node, _delete_datoms(entity, attrs))
+        if applied:
+            stats["deleted"] += 1
+            log.info("artifact %s vanished from index; tombstone projected",
+                     artifact_id)
     return stats
