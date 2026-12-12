@@ -205,7 +205,7 @@ export async function ensureLocalServePort(): Promise<number | null> {
 
 /** via relay OR via hub channel — both ride the serving relay's
  *  /v1/remote/<id> mount; the remote secret lives server-side. */
-const isMounted = (inst: KlankerInstance): boolean =>
+export const isMounted = (inst: KlankerInstance): boolean =>
   inst.via === "relay" || inst.via === "channel";
 
 const base = (inst: KlankerInstance): string =>
