@@ -188,12 +188,13 @@ def test_voice_duplex_declared_missing(kernel):
     assert err["code"] == "missing_capability"
 
 
-def test_speaker_diarize_declared_missing(kernel):
+def test_speaker_diarize_missing_without_models(kernel):
+    # engine+vad+speaker packs gated -> honestly missing on bare test hosts.
     row = _verb_row(kernel, "ears", "speaker.diarize")
     assert row["availability"] == "missing"
-    assert "SPEAKER" in row["reason"] or "diarization" in row["reason"]
+    assert row["reason"]
     assert _ok(_resolve(kernel, "speaker.diarize"))["status"] == "missing"
-    err = _err(_cap_invoke(kernel, "speaker.diarize"))
+    err = _err(_cap_invoke(kernel, "speaker.diarize", {"wav": "captures/x.wav"}))
     assert err["code"] == "missing_capability"
 
 

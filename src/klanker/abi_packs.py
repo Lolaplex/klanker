@@ -1267,6 +1267,40 @@ def _probe_ears_wake(kernel) -> str | None:
     return None
 
 
+def _probe_ears_diarize(kernel) -> str | None:
+    missing = _probe_ears_engine(kernel)
+    if missing:
+        return missing
+    from agents_ears.config import load_config
+    from agents_ears.models import list_packs
+
+    packs = list_packs(load_config().models_path())
+    needed = [n for n in ("vad", "speaker") if not packs[n]["present"]]
+    if needed:
+        return f"speaker.diarize needs model packs {needed} (agents-ears models fetch {' '.join(needed)})"
+    return None
+
+
+def _b_speaker_diarize(kernel, params, _caller, scope):
+    """Diarize a captured meeting wav: VAD segments -> embeddings -> clusters."""
+    ws = _scope_workspace(kernel, scope)
+    rel = _require_str(params, "wav", "speaker.diarize")
+    target = _confined(Path(ws.dir), rel, surface="speaker.diarize")
+    if not target.is_file():
+        raise VerbError("not_found", "audio file not found in workspace", {"path": rel})
+    from agents_ears.diarize import diarize_wav
+
+    try:
+        res = diarize_wav(target, threshold=float(params.get("threshold") or 0.55))
+    except VerbError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise VerbError("provider_unavailable", f"{type(e).__name__}: {e}", {"surface": "speaker.diarize"})
+    if not res.get("ok"):
+        raise VerbError("provider_unavailable", str(res.get("error") or "diarize failed"), {"surface": "speaker.diarize"})
+    return res
+
+
 def _b_ears_wake(kernel, params, _caller, _scope):
     """Wake-word lane: attach a sherpa KeywordSpotter to the capture
     session — ``wake.detected`` topic rows on keyword hits."""
@@ -1419,7 +1453,31 @@ def _b_meeting_archive(kernel, params, _caller, scope):
     ]
     if duration_s is not None:
         lines.append(f"- duration: {float(duration_s):.1f}s")
-    lines.append("- speakers: SPEAKER (placeholder — speaker.diarize unbound)")
+
+    speakers, diarize_err = None, None
+    try:
+        from agents_ears.diarize import diarize_wav
+        from agents_ears.models import list_packs
+        from agents_ears.config import load_config
+
+        packs = list_packs(load_config().models_path())
+        if packs["speaker"]["present"] and packs["vad"]["present"]:
+            res = diarize_wav(wav)
+            if res.get("ok"):
+                speakers = res["rows"]
+            else:
+                diarize_err = res.get("error")
+        else:
+            diarize_err = "speaker/vad model packs absent (agents-ears models fetch)"
+    except Exception as e:  # noqa: BLE001 — degrade honestly: note records why
+        diarize_err = f"{type(e).__name__}: {e}"
+    if speakers:
+        lines.append(f"- speakers: {len({r['speaker'] for r in speakers})} (diarized)")
+        lines += ["", "## Speaker turns", ""]
+        for r in speakers:
+            lines.append(f"- {r['t0']:.1f}s–{r['t1']:.1f}s {r['speaker']}")
+    else:
+        lines.append(f"- speakers: SPEAKER (placeholder — {diarize_err})")
     lines += ["", "## Transcript", "", transcript or "(no transcript)"]
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -2024,11 +2082,10 @@ PACKS: list[dict[str, Any]] = [
             },
             {
                 "verb": "speaker.diarize",
-                "binding": None,
-                "declared": "missing",
-                "reason": "no diarization lane exists yet — transcript rows carry the honest SPEAKER placeholder instead of invented names",
-                "description": "Speaker diarization over captured meeting audio. Declared-missing until a real lane lands.",
-                "signature": _OBJECT_SCHEMA,
+                "binding": _b_speaker_diarize,
+                "probe": _probe_ears_diarize,
+                "description": "Speaker diarization over a captured meeting wav: silero segments -> speaker-embedding clusters -> SPEAKER_N rows (generic vectors, no enrollment).",
+                "signature": {"type": "object", "properties": {"wav": {"type": "string"}, "threshold": {"type": "number"}}, "required": ["wav"]},
             },
         ],
     },
