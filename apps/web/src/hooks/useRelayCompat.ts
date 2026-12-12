@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { KlankerInstance, ProcessStatus } from "../types/klanker";
 import { api, caps } from "../services/api";
-import { RelayCompat, compatOf } from "../relayCompat";
+import { compatOf, type RelayCompat } from "../relayCompat";
 
 /**
  * Relay version compat (klanker#106): probes each running instance's
@@ -23,7 +23,11 @@ export function useRelayCompat(args: {
   const { activeInstance, managedId, herd } = args;
   const [probes, setProbes] = useState<Record<string, { version?: string } | null>>({});
   const probed = useRef(new Set<string>());
-  const hintShown = useRef(false);
+  const hintClaimed = useRef(false);
+  // The one-shot "version unknown" hint latches to the instance that
+  // claimed it, set inside the probe callback — a ref mutated during
+  // render made the note appear for exactly one paint, then vanish.
+  const [unknownHintId, setUnknownHintId] = useState<string | null>(null);
   const [upgrading, setUpgrading] = useState(false);
 
   const instId = activeInstance?.id;
@@ -34,6 +38,10 @@ export function useRelayCompat(args: {
     probed.current.add(inst.id);
     void api.relayVersion(inst).then((info) => {
       setProbes((prev) => ({ ...prev, [inst.id]: info }));
+      if (!info?.version && !hintClaimed.current) {
+        hintClaimed.current = true;
+        setUnknownHintId(inst.id);
+      }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instId, running]);
@@ -42,8 +50,7 @@ export function useRelayCompat(args: {
   if (activeInstance && running && instId && instId in probes) {
     const info = probes[instId];
     const compat = compatOf(info?.version ?? null, instId === managedId);
-    if (compat && (compat.kind !== "unknown" || !hintShown.current)) {
-      if (compat?.kind === "unknown") hintShown.current = true;
+    if (compat && (compat.kind !== "unknown" || instId === unknownHintId)) {
       note = { compat, instance: activeInstance };
     }
   }

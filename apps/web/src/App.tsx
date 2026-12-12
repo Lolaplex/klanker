@@ -2621,7 +2621,7 @@ export function App() {
               onRetry={() => void refreshLiveLanes()}
               cachedMeta={offlineShell ? offlineMeta : null}
             />
-            <UpdateBanner />
+            <UpdateBanner hidden={settingsOpen} />
           </div>
           {activeInstance ? (
             <>

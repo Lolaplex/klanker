@@ -9,6 +9,7 @@ export const UpdaterSection: React.FC = () => {
   const { info, currentVersion, phase, error, check, install } = useDesktopUpdater();
   if (!isDesktopRuntime()) return null;
 
+  const availableVersion = info?.available ? info.version ?? "" : "";
   const status =
     phase === "checking"
       ? "Checking…"
@@ -16,8 +17,8 @@ export const UpdaterSection: React.FC = () => {
         ? "Installing…"
         : phase === "error"
           ? error || "Update failed"
-          : info?.available
-            ? `Version ${info.version} available`
+          : availableVersion
+            ? `Version v${availableVersion} available${availableVersion === "0.0.1" ? " (dev)" : availableVersion.includes("-") ? " (canary)" : ""}`
             : info
               ? "Up to date"
               : "Not checked yet";
@@ -27,7 +28,10 @@ export const UpdaterSection: React.FC = () => {
       <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Updates</div>
       <div className="flex items-center gap-2">
         {currentVersion && (
-          <span className="text-[10px] text-ink-dim">current {currentVersion}</span>
+          <span className="text-[10px] text-ink-dim">
+            current v{currentVersion}
+            {currentVersion === "0.0.1" ? " (dev)" : currentVersion.includes("-") ? " (canary)" : ""}
+          </span>
         )}
         <span
           className={`text-[10px] ${phase === "error" ? "text-red-500" : info?.available ? "text-ink-primary" : "text-ink-dim"}`}

@@ -167,7 +167,7 @@ jobs:
           projectPath: klanker/apps/desktop
           tagName: canary
           releaseName: 'Klanker Canary'
-          releaseBody: 'Rolling canary build off `dev`. Stable releases ship on `v*.*.*` tags.'
+          releaseBody: "Rolling canary build off `dev`.\nStable releases ship on `v*.*.*` tags."
           releaseDraft: false
           prerelease: true
           includeUpdaterJson: true

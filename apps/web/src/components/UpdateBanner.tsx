@@ -5,10 +5,14 @@ import { useDesktopUpdater } from "../hooks/useDesktopUpdater.ts";
 /** Compact dismissible auto-update banner (klanker#170 W21B). Runs one
  *  silent delayed startup check on mount; renders only when an update is
  *  actually available. Theme variables only — dark and light both clean. */
-export const UpdateBanner: React.FC<{ startupDelayMs?: number }> = ({ startupDelayMs = 4000 }) => {
+export const UpdateBanner: React.FC<{ startupDelayMs?: number; hidden?: boolean }> = ({ startupDelayMs = 4000, hidden = false }) => {
   const updater = useDesktopUpdater({ autoCheckDelayMs: startupDelayMs });
   const { info, phase, error, dismissed, install, dismiss } = updater;
-  if (!info?.available || dismissed) return null;
+  if (hidden || !info?.available || dismissed) return null;
+  // Channel marker: canary builds are numeric-prerelease (`0.3.0-16`),
+  // `0.0.1` is a local dev bundle, anything else is a stable tag.
+  const version = info.version ?? "";
+  const channel = version === "0.0.1" ? "dev" : version.includes("-") ? "canary" : null;
   return (
     <div
       className="flex items-center gap-2 px-2 py-1.5 border border-accent rounded-md bg-surface"
@@ -18,7 +22,8 @@ export const UpdateBanner: React.FC<{ startupDelayMs?: number }> = ({ startupDel
       <Download size={13} className="shrink-0 text-ink-primary" aria-hidden />
       <div className="flex flex-col min-w-0">
         <span className="text-[11px] text-ink-primary truncate">
-          Klanker {info.version} available
+          Klanker v{version} available
+          {channel && <span className="ml-1 text-ink-dim">({channel})</span>}
         </span>
         {info.body && (
           <span className="text-[10px] text-ink-dim truncate">{info.body.split("\n")[0]}</span>
