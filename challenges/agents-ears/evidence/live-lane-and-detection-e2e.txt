@@ -74,13 +74,30 @@ the SpeechSegment -> TypeError). e2e_listen_vad.py: SAPI utterance ->
 contract proven. speaker.diarize still unbound (no speaker-embedding
 models in models_dir).
 
+== 2026-12-12 pass 4: speaker.diarize + models registry ==
+`agents-ears models list|fetch` — pinned pack registry (kws/asr-streaming/
+asr-offline/vad/speaker -> sherpa-onnx release assets); fetched
+wespeaker_en_voxceleb_resnet34_LM.onnx (25MB) into models_dir/speaker.
+NOT a custom voice — generic embedding extractor, clusters SPEAKER_N,
+no enrollment.
+
+diarize.py: VAD -> ~4s windows -> wespeaker embeddings -> greedy cosine
+clustering (threshold 0.65) -> SPEAKER_N rows, adjacent same-cluster
+windows merged. Window-size lesson measured: at 2s same-voice cosine
+dips to 0.14 below cross-voice 0.64 (content confounds); at 4s same is
+0.76-0.82 vs cross 0.36-0.56 — clean cut.
+e2e two_speakers.wav (SAPI Hedda vs Zira, 4 alternating turns):
+speakers=2, rows alternate SPEAKER_1/SPEAKER_2 exactly per truth.
+speaker.diarize flipped declared-missing -> probed (vad+speaker packs);
+meeting.archive writes real '## Speaker turns' when packs exist, else
+placeholder + reason.
+
 == regression ==
 python tests/run_all_tests.py: 15/15 (listen plumbing, delta shape,
 speaker placeholder, honest missing-models/missing-stream errors,
 discard-without-wav; wake lane hit emission, queue sentinel, status
 shape, honest errors).
-python tests/run_all_tests.py: 17/17 (+ vad lane segment->delta,
-stop-flushes-vad).
+python tests/run_all_tests.py: 22/22 (+ vad lane, windows/cluster seams).
 klanker tests/test_kernel_wave_a4.py: 22/22 (incl. stt.listen,
 meeting.archive note+artifact roundtrip, ears.wake declared-missing,
 speaker.diarize declared-missing).
