@@ -97,9 +97,11 @@ def add_reminder(
     ws_obj = None
     if ws_ref:
         try:
-            from agents_workspace import Workspace
+            from agents_workspace import Host
 
-            ws_obj = Workspace.resolve(ws_ref)
+            host = Host.from_env()
+            if host.workspace_exists(ws_ref):
+                ws_obj = host.workspace(ws_ref)
         except Exception:  # noqa: BLE001 - env default remains valid
             ws_obj = None
     kwargs: dict[str, Any] = {}
