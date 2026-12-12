@@ -1242,7 +1242,7 @@ def _b_stt_listen(kernel, params, _caller, _scope):
     from agents_ears.listen import LISTEN
 
     if action == "start":
-        res = LISTEN.start(str(params.get("source") or "loopback"))
+        res = LISTEN.start(str(params.get("source") or "loopback"), vad=bool(params.get("vad")))
         if not res.get("ok"):
             raise VerbError("provider_unavailable", str(res.get("error") or "listen start failed"), {"surface": "stt.listen"})
         return res
@@ -1995,8 +1995,8 @@ PACKS: list[dict[str, Any]] = [
                 "binding": _b_stt_listen,
                 "probe": _probe_ears_listen,
                 "affordances": ["sync", "local"],
-                "description": "Live transcript lane: attach a streaming-ASR consumer to the capture session (or open one) and emit transcript.delta topic rows while it runs. Speaker labels are the SPEAKER placeholder until speaker.diarize exists.",
-                "signature": {"type": "object", "properties": {"action": {"type": "string"}, "source": {"type": "string"}}},
+                "description": "Live transcript lane: attach an ASR consumer to the capture session (or open one) and emit transcript.delta topic rows while it runs. vad=true gates on silero utterance segments decoded by the offline whisper lane (bounded final rows, no partial deltas). Speaker labels are the SPEAKER placeholder until speaker.diarize exists.",
+                "signature": {"type": "object", "properties": {"action": {"type": "string"}, "source": {"type": "string"}, "vad": {"type": "boolean"}}},
             },
             {
                 "verb": "meeting.archive",
