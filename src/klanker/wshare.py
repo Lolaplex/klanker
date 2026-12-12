@@ -43,6 +43,83 @@ def _device_id(raw: str) -> str:
     return s[4:] if s.startswith("dev-") else s
 
 
+def _upstream_device_role(device_id: str, hub_id: str = "") -> tuple[str, str]:
+    """Resolve one device role from the paired upstream hub.
+
+    Returns ``(role, problem)``. A 404 is an authoritative unknown and
+    returns ``("", "")`` so the caller uses the ordinary non-host refusal;
+    transport/auth/malformed-answer failures return a human problem string
+    and must fail closed. This helper is scoped to workspace-share fleet
+    fan-out only — user-plane authorization never consumes upstream roles.
+    """
+    rows = _hub_rows()
+    if not rows:
+        return "", "no upstream hub is paired"
+    if hub_id:
+        row = rows.get(hub_id)
+        if row is None:
+            return "", f"unknown upstream hub {hub_id!r}"
+    else:
+        if len(rows) != 1:
+            return "", ("multiple upstream hubs are paired — pass --hub "
+                        "to name the role-proof hub")
+        hub_id, row = next(iter(rows.items()))
+
+    hub_url = str(row.get("hub_url") or "").strip().rstrip("/")
+    own = str(row.get("device_id") or "").strip()
+    if not hub_url or not own:
+        return "", f"hubs.json row for upstream hub {hub_id} is incomplete"
+    try:
+        from agents_relay.channel_client import hub_token
+
+        # The hub stores its copy as DEVICE_<device-id>_TOKEN; the spoke's
+        # copy of that same credential is keyed by hub link as
+        # HUB_<hub-id>_TOKEN. channel_client.hub_token is therefore the
+        # correct local read — a DEVICE_* key on this host would belong to
+        # this host's own downstream registry, not to the upstream hub.
+        token = hub_token(hub_id)
+    except Exception as exc:  # noqa: BLE001 - missing credential fails closed
+        return "", f"device token for upstream hub {hub_id} is unreadable ({exc})"
+    if not token:
+        return "", f"no device token for upstream hub {hub_id}"
+
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    from .outbound import outbound_headers
+
+    quoted = urllib.parse.quote(device_id, safe="")
+    req = urllib.request.Request(
+        f"{hub_url}/v1/hub/devices/{quoted}/role",
+        headers={"Authorization": f"Bearer {token}",
+                 "X-Device-Id": own,
+                 **outbound_headers()},
+        method="GET")
+    resp = None
+    try:
+        resp = urllib.request.urlopen(req, timeout=15)
+        payload = json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return "", ""
+        return "", (f"upstream hub {hub_id} refused the role lookup "
+                    f"(HTTP {exc.code})")
+    except Exception as exc:  # noqa: BLE001 - unreachable/malformed fails closed
+        return "", f"upstream hub {hub_id} role lookup failed ({exc})"
+    finally:
+        if resp is not None:
+            close = getattr(resp, "close", None)
+            if callable(close):
+                close()
+    if not isinstance(payload, dict):
+        return "", f"upstream hub {hub_id} returned a malformed role answer"
+    role = str(payload.get("role") or "").strip()
+    if not role:
+        return "", f"upstream hub {hub_id} returned a malformed role answer"
+    return role, ""
+
+
 def cmd_ws_share(args) -> int:
     from agents_workspace import Host
 
@@ -64,10 +141,34 @@ def cmd_ws_share(args) -> int:
               file=sys.stderr)
         return 2
     target_role = _device_role(target)
+    lookup_problem = ""
+    if not target_role:
+        # A spoke has no paired-device registry of its own. For this one
+        # workspace-share decision, ask the hub that already authenticated
+        # this device; a locally known non-host never gets reclassified by
+        # the wire, and user-plane authorization remains local-only.
+        upstream_role, lookup_problem = _upstream_device_role(
+            target, getattr(args, "hub", "") or "")
+        if upstream_role:
+            target_role = upstream_role
     if target_role != "host":
-        # `share --to` is fleet replication, not guest access.  Unknown is
-        # non-host for this privacy decision: the registry is the only role
-        # proof, and guessing wrong would reopen the user-plane boundary.
+        # `share --to` is fleet replication, not guest access. Unknown is
+        # non-host for this privacy decision: guessing wrong would reopen
+        # the user-plane boundary. When even the upstream proof channel is
+        # missing, say plainly that the hub host is the authority instead of
+        # making the refusal look like a target-device defect.
+        if lookup_problem:
+            print(
+                "Error: target device must have role 'host' for "
+                "`workspace share` (got unknown); local registry has no row "
+                f"and {lookup_problem}. `workspace share` requires a "
+                "verified host-role target; fleet-share role proof is "
+                "authoritative on the hub host — restore/re-pair the "
+                "upstream link or run this command on the hub host; use "
+                "`workspace invite` for guests",
+                file=sys.stderr,
+            )
+            return 2
         print(
             "Error: target device must have role 'host' for `workspace share` "
             f"(got {target_role or 'unknown'}); use `workspace invite` for guests",
