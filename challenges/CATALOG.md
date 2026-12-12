@@ -32,6 +32,17 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | oplog-frame-signing | wire | pairing-challenge-response | any | open | M |
 | pairing-challenge-response | wire | — | any | open | M |
 | persona-synced-lifecycle | serve | — | daemon | open | M |
+| plugin-browser | serve | plugin-web-shell-host | web | open | D |
+| plugin-calendar-view | serve | plugin-web-shell-host | web | open | D |
+| plugin-design-studio | serve | plugin-notes, plugin-web-shell-host | web | open | D |
+| plugin-dwa | serve | plugin-web-shell-host | web | open | D |
+| plugin-issues-board | serve | plugin-web-shell-host | web | open | D |
+| plugin-notes | serve | plugin-web-shell-host | web | open | D |
+| plugin-terminal | serve | plugin-web-shell-host | web | open | D |
+| plugin-voxry-remote-desktop | serve | plugin-web-shell-host | web | open | D |
+| plugin-web-shell-host | serve | — | web | claimed | M |
+| plugin-workshop-migration | serve | plugin-web-shell-host | web | open | D |
+| plugin-world-map | serve | plugin-web-shell-host | web | open | D |
 | room-conversation-context | relay | — | relay | open | M |
 | sandboxed-desktop-stream | serve | — | web | open | D |
 | scrub-tombstone-metadata | cli | — | any | open | D |

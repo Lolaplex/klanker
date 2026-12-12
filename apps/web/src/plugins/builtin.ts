@@ -1,0 +1,30 @@
+import type { LoadedPlugin } from "./types";
+
+/** First-party plugins bundled with the shell — same manifest + slot
+ *  contract as workspace plugins (`origin: "first-party"`, assets under
+ *  `public/builtin/<id>/`). `builtin.probe` is the host's own instrument:
+ *  a shadow-wc tab exercising state.set/get, synced state, and
+ *  stream.subscribe — the end-to-end proof the mount path works before
+ *  real plugins land on it. */
+export const BUILTIN_PLUGINS: LoadedPlugin[] = [
+  {
+    origin: "first-party",
+    row: { id: "builtin.probe", version: "0.1.0", trust_tier: "L0", enabled: true, origin: "first-party" },
+    manifest: {
+      schema: "plugin/v1",
+      id: "builtin.probe",
+      name: "Probe",
+      version: "0.1.0",
+      trust_tier: "L0",
+      render: "shadow-wc",
+      entry: "./index.js",
+      element: "klanker-probe",
+      icon: { kind: "symbol", value: "activity" },
+      contributions: {
+        tabs: [{ id: "probe", title: "Probe" }],
+      },
+      approved_capabilities: ["workspace.state.rw", "stream.subscribe:ui-state"],
+      state: { persist: true, maxBytes: 32768, schemaVersion: 1 },
+    },
+  },
+];

@@ -1,0 +1,16 @@
+{
+  "schema": "plugin/v1",
+  "id": "builtin.probe",
+  "name": "Probe",
+  "version": "0.1.0",
+  "trust_tier": "L0",
+  "render": "shadow-wc",
+  "entry": "./index.js",
+  "element": "klanker-probe",
+  "icon": { "kind": "symbol", "value": "activity" },
+  "contributions": {
+    "tabs": [{ "id": "probe", "title": "Probe" }]
+  },
+  "approved_capabilities": ["workspace.state.rw", "stream.subscribe:ui-state"],
+  "state": { "persist": true, "maxBytes": 32768, "schemaVersion": 1 }
+}

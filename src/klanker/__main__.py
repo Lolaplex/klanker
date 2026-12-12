@@ -570,6 +570,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Assert an unmarked legacy hub link as an owner-fleet host pairing")
     hub_mark.add_argument("hub", help="Hub id from clients/hubs.json")
 
+    plugin_p = sub.add_parser("plugin", help="Validate, list, install, enable plugins in a workspace")
+    plugin_sub = plugin_p.add_subparsers(dest="plugin_cmd")
+    plugin_validate = plugin_sub.add_parser("validate", help="Validate a plugin dir (plugin.json + dist contract)")
+    plugin_validate.add_argument("dir", help="Plugin directory containing plugin.json")
+    plugin_sub.add_parser("list", help="List plugins in the workspace")
+    plugin_install = plugin_sub.add_parser("install", help="Install a plugin dir into the workspace")
+    plugin_install.add_argument("dir", help="Plugin directory containing plugin.json (+ dist/)")
+    for _sub, _help in (("enable", "Enable an installed plugin"), ("disable", "Disable a plugin"), ("uninstall", "Remove a plugin"), ("reload", "Re-verify and reload an installed plugin")):
+        sp = plugin_sub.add_parser(_sub, help=_help)
+        sp.add_argument("plugin_id")
+
     # 4. Run background cron / scheduled flows
     cron_p = sub.add_parser("cron", help="Run scheduled care flows via harness executor")
     cron_p.add_argument("op", nargs="?", default="", help="'add' synthesises a new flow manifest")
@@ -712,6 +723,7 @@ KNOWN_SUBCOMMANDS = {
     "pair",
     "evidence",
     "persona",
+    "plugin",
     "workspace",
     "hub",
     "session",
@@ -1049,6 +1061,11 @@ def main(argv: list[str] | None = None) -> int:
             iso = getattr(w, "isolation", "") or "local"
             print(f"{w.id}  {w.label or ''}  isolation={iso}")
         return 0
+
+    elif args.command == "plugin":
+        from . import plugincli
+
+        return plugincli.main(args)
 
     elif args.command == "_session-gate":
         from .session import cmd_session_gate
