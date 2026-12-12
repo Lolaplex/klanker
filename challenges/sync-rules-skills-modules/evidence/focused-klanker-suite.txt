@@ -1,0 +1,6 @@
+python -m pytest -q tests/test_rsm_sync.py tests/test_mgmt.py tests/test_usermigrate.py tests/test_evidence.py tests/test_suite_upgrade.py tests/test_w31_notifications.py --tb=short
+130 passed, 2 skipped in 21.50s
+
+This focused suite covers the lane oracle plus management mutation guards,
+user-split scrub/cursor behavior, evidence consumers, suite packaging, and
+routine notification integrations after the final one-shot consumption work.

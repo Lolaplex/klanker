@@ -4,8 +4,8 @@ area: wire
 needs: []
 accept: python -m pytest -q (agents-store) — new failing-then-passing tests for D1/D2 orderings
 surface: any
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: read-only audit agents-store@7ef6d377 + maintainer decision 2026-12-11
 ---
 

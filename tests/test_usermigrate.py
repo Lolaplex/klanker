@@ -156,6 +156,77 @@ def test_migration_moves_files_and_scrubs_mem_datoms(tmp_path):
     assert not (ws.memory / "projection" / "USER.md").exists()
 
 
+def test_migration_scrubs_workspace_rules_skills_ufiles_but_not_postsplit_writes(tmp_path):
+    """Legacy rules/skills become private during user split; their workspace
+    ufile history must not keep replicating. A genuinely new post-split
+    workspace rule is a different write and remains projectable."""
+    from klanker.ufilesync import project_workspace_ufiles
+
+    host = Host.from_env()
+    ws = _legacy_workspace(host, "default")
+    ws.rules.mkdir(parents=True, exist_ok=True)
+    (ws.rules / "HARD.md").write_text("- legacy private rule\n", encoding="utf-8")
+    ws.skills.mkdir(parents=True, exist_ok=True)
+    (ws.skills / "private").mkdir()
+    (ws.skills / "private" / "SKILL.md").write_text(
+        "---\nname: private\n---\nbody\n", encoding="utf-8")
+    conn = connect(ws.store_db)
+    try:
+        stats = project_workspace_ufiles(conn, ws.dir, node="nodeTest")
+        assert stats["projected"] >= 2
+    finally:
+        conn.close()
+
+    stats = run_auto_user_split(host)
+    st = stats["default"]
+    assert st["status"] == "migrated", st
+    uid = host.owner_user_id(create=False)
+    assert (host.users_dir / uid / "rules" / "HARD.md").is_file()
+    assert (host.users_dir / uid / "skills" / "private" / "SKILL.md").is_file()
+
+    rule_entity = "ufile:rules/HARD.md"
+    skill_entity = "ufile:skills/private/SKILL.md"
+    from klanker.msgsync import _load_cursors
+
+    cursor_states = _load_cursors(ws.dir).get("ufile") or {}
+    assert rule_entity not in cursor_states
+    assert skill_entity not in cursor_states
+
+    conn = connect(ws.store_db)
+    try:
+        for entity in (rule_entity, skill_entity):
+            assert conn.execute(
+                "SELECT 1 FROM scrubbed WHERE e = ?", (entity,)).fetchone()
+            assert conn.execute(
+                "SELECT COUNT(*) FROM datom WHERE e = ?", (entity,)).fetchone()[0] == 0
+        assert not (ws.rules / "projection" / "HARD.md").exists()
+
+        # Dropping cursor state must not be defeated by historical projection
+        # tx actors: the scrub itself is already the stronger tombstone, so an
+        # absent moved-away source does not mint a redundant post-scrub delete.
+        stats = project_workspace_ufiles(conn, ws.dir, node="nodeTest")
+        assert stats["deleted"] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM datom WHERE e = ?", (rule_entity,)).fetchone()[0] == 0
+
+        # The scrub is cutoff-ordered, not a permanent path blacklist. A new
+        # post-split workspace rule is workspace-scoped and syncs normally.
+        ws.rules.mkdir(parents=True, exist_ok=True)
+        post = ws.rules / "HARD.md"
+        with open(post, "w", encoding="utf-8", newline="") as handle:
+            handle.write("- post-split workspace rule\n")
+        future = time.time() + 1
+        os.utime(post, (future, future))
+        stats = project_workspace_ufiles(conn, ws.dir, node="nodeTest")
+        assert stats["projected"] == 1
+        row = conn.execute(
+            "SELECT v FROM v_current WHERE e = ? AND a = 'ufile:content'",
+            (rule_entity,)).fetchone()
+        assert row and row[0] == "- post-split workspace rule\n"
+    finally:
+        conn.close()
+
+
 def test_second_run_is_idempotent(tmp_path):
     host = Host.from_env()
     ws = _legacy_workspace(host, "default")

@@ -1,0 +1,10 @@
+python -m pytest -q tests/test_rsm_sync.py::test_fleet_convergence_roundtrip_acceptance --tb=short
+1 passed in 1.52s
+
+Fleet-roundtrip coverage in that oracle:
+- workspace A projects one rule, one skill bundle manifest, and one schedule manifest into ufile:* datoms;
+- user A projects one user-plane HARD.md rule into the parallel user-plane lane;
+- both A -> hub -> C fan-out paths converge through real WsSync/UserSync ingest and generated-overlay renders;
+- C reads the rule through agents_memory.rules.load_rules(), loads the skill through runner.skills.load_skill(), and enumerates the schedule through runner.schedule.list_dynamic_schedules();
+- A then deletes the workspace and user rule sources; the deletes project as tombstones, propagate back across hub to C, hide the union reads, and never write source files on C;
+- after three extra drain/pump rounds all workspace and user queues are empty, proving convergence quiesces without ack/echo frame storms.

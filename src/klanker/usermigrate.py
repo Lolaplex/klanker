@@ -33,10 +33,14 @@ Bombproofing contract:
   naturally idempotent (nothing left to move -> empty plan).
 - Shared workspaces (``ws.is_shared()``) are never touched.
 
-Only ``mem:*`` entities are scrubbed. rules/skills/calendar have no
-datom representation in the workspace store domain registry
-(``store_domains.ALL_ATTRS`` carries no ``rule:``/``skill:``/``cal:``
-attrs), so there is nothing outside the mem namespace to redact.
+``mem:*`` entities are not the only scrub set once the ufile lane exists:
+legacy user-split moves the whole workspace ``rules/`` and ``skills/``
+trees into the private user plane, so their ``ufile:rules/...`` and
+``ufile:skills/...`` datom histories are scrubbed with the memory rows.
+Post-cutoff writes to the same paths remain legitimate new workspace-scoped
+files; the scrub tombstone blocks only pre-split history, exactly like the
+store's distributed scrub contract. Calendar remains file-only and outside
+the datom registry.
 """
 from __future__ import annotations
 
@@ -250,6 +254,29 @@ def split_mem_entities(conn) -> dict[str, dict]:
     return out
 
 
+def split_ufile_entities(conn) -> dict[str, dict]:
+    """Workspace rules/skills ufile entities with any datom history.
+
+    The user-split files leg moves those whole trees into the private user
+    plane. Unlike memory's live-row scan, this intentionally uses the
+    append-only ``datom`` table: an ordinary ufile deletion tombstone still
+    has the deleted content in earlier history, and privacy redaction must
+    erase that history rather than merely the current row.
+    """
+    out: dict[str, dict] = {}
+    for (entity,) in conn.execute(
+            "SELECT DISTINCT e FROM datom"
+            " WHERE e LIKE 'ufile:rules/%' OR e LIKE 'ufile:skills/%'"):
+        entity = str(entity)
+        rel = entity.split("/", 1)[1] if "/" in entity else ""
+        attrs = {
+            str(a): str(v) for a, v in conn.execute(
+                "SELECT a, v FROM v_current WHERE e = ?", (entity,)).fetchall()
+        }
+        out[entity] = {"file": rel, "attrs": attrs}
+    return out
+
+
 def _dump_scrub_backup(host, ws_id: str, conn, entities: dict) -> Path:
     """Preserve the FULL datom history of every entity about to be
     scrubbed in a host-local JSON log. This is the no-data-loss guarantee:
@@ -271,7 +298,7 @@ def _dump_scrub_backup(host, ws_id: str, conn, entities: dict) -> Path:
         "workspace": ws_id,
         "ts": time.time(),
         "entities": rows,
-        "note": ("pre-scrub backup: full datom history of mem entities "
+        "note": ("pre-scrub backup: full datom history of memory/ufile entities "
                  "redacted by the user-split migration; host-local, never synced"),
     }
     tmp = path.with_name(f".{path.name}.tmp")
@@ -340,6 +367,29 @@ def _ensure_user_split_epoch(ws, *, node: str,
         conn.close()
 
 
+def _drop_ufile_cursor_states(ws, entities: dict) -> None:
+    """Forget scrubbed ufile file-projection cursor rows on this host.
+
+    Without this, the next workspace scan would treat the moved-away source
+    as an ordinary local delete and mint a redundant deletion op on top of
+    the stronger scrub tombstone. The cursor is local scanner state, never
+    sync truth; dropping exact scrubbed entities cannot hide peer data.
+    """
+    wanted = {str(e) for e in entities if str(e).startswith("ufile:")}
+    if not wanted:
+        return
+    from .msgsync import _load_cursors, _save_cursors
+
+    cursors = _load_cursors(ws.dir)
+    states = cursors.get("ufile")
+    if not isinstance(states, dict):
+        return
+    kept = {e: row for e, row in states.items() if str(e) not in wanted}
+    if len(kept) != len(states):
+        cursors["ufile"] = kept
+        _save_cursors(ws.dir, cursors)
+
+
 def _ordered_workspaces(host) -> list:
     """Entry/default workspace first (its personal memory is most likely
     canonical; later conflicts quarantine instead of overwriting), then
@@ -391,14 +441,29 @@ def _ws_store_entities(ws) -> dict:
         conn.close()
 
 
+def _ws_store_ufile_entities(ws) -> dict:
+    """Rules/skills ufile scrub candidates in an existing ws store."""
+    store = ws.store_db
+    if not store.is_file():
+        return {}
+    from agents_store import connect
+
+    conn = connect(store)
+    try:
+        return split_ufile_entities(conn)
+    finally:
+        conn.close()
+
+
 def _ws_store_scan(ws) -> tuple[dict, bool]:
-    """(matching mem entities, epoch-present) in an existing ws store.
+    """(scrub candidates, epoch-present) in an existing ws store.
     Never creates a store.db that does not already exist."""
     store = ws.store_db
     if not store.is_file():
         return {}, False
     try:
-        entities = _ws_store_entities(ws)
+        entities = dict(_ws_store_entities(ws))
+        entities.update(_ws_store_ufile_entities(ws))
         from agents_store import connect
 
         from .migrate import user_split_epoch_present
@@ -614,9 +679,10 @@ def _run_locked(host, *, log, workspace: str, dry_run: bool,
                         conn.close()
                 try:
                     scrubbed_n, removed = _scrub_ws_store(ws, entities, node=node)
+                    _drop_ufile_cursor_states(ws, entities)
                     entry["entities_scrubbed"] = scrubbed_n
                     entry["datoms_removed"] = removed
-                    log.info("user-split: %s scrubbed %d mem entities"
+                    log.info("user-split: %s scrubbed %d memory/ufile entities"
                              " (%d datoms) from workspace store",
                              ws_id, scrubbed_n, removed)
                 except Exception as exc:  # noqa: BLE001
@@ -654,8 +720,15 @@ def _run_locked(host, *, log, workspace: str, dry_run: bool,
                             proj = render_memory_projection(conn, ws.dir)
                             if proj.get("removed"):
                                 log.info("user-split: %s dropped %d stale"
-                                         " projection files", ws_id,
+                                         " memory projection files", ws_id,
                                          proj["removed"])
+                            from .ufilesync import render_workspace_ufiles
+
+                            uproj = render_workspace_ufiles(conn, ws.dir)
+                            if uproj.get("removed"):
+                                log.info("user-split: %s dropped %d stale"
+                                         " ufile projection files", ws_id,
+                                         uproj["removed"])
                         finally:
                             conn.close()
                 except Exception as exc:  # noqa: BLE001 - projection is cosmetic

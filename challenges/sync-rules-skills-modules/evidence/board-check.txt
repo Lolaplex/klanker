@@ -1,0 +1,11 @@
+bash scripts/board.sh --write
+board: CATALOG.md regenerated
+board: clean
+
+bash scripts/board.sh --check
+board: CATALOG.md fresh
+board: clean
+
+Status decision recorded in the same uncommitted diff:
+- store-oplog-scrub-redelivery-defects: open/D -> landed/M after measuring the clean agents-store suite and focused D1/D2 oracle;
+- sync-rules-skills-modules: open -> landed after the acceptance oracle, fleet roundtrip, cross-repo suites, and full klanker baseline comparison.

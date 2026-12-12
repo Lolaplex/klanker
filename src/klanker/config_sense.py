@@ -157,7 +157,10 @@ def skills_report() -> dict[str, Any]:
     root = skills_dir()
     names: list[str] = []
     if root.is_dir():
-        for path in sorted(root.iterdir()):
-            if path.is_dir() and (path / "SKILL.md").is_file():
-                names.append(path.name)
+        from agents_workspace.fileoverlay import effective_entries
+
+        for rel in effective_entries(root):
+            parts = rel.split("/")
+            if len(parts) == 2 and parts[1] == "SKILL.md" and parts[0] != "projection":
+                names.append(parts[0])
     return {"skills_dir": str(root), "skills": names}

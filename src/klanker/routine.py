@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import inspect
 import json
 import logging
@@ -458,20 +459,30 @@ def list_routines(ws: "Workspace | None" = None) -> list[dict[str, Any]]:
         if ws is not None
         else _routine_dirs()
     )
+    from agents_workspace.fileoverlay import effective_entries
+
     for label, root in dirs:
         if not root.is_dir():
             continue
-        for path in sorted(root.glob("*.json")):
-            if path.name.startswith("."):
+        for rel, effective in effective_entries(root).items():
+            # Schedule replication is manifest-only: direct *.json files.
+            # Nested trees, locks, tick state, and routine-run evidence stay
+            # host-local even when they sit in the same schedules directory.
+            lowered = rel.lower()
+            if "/" in rel or not lowered.endswith(".json") or rel.startswith("."):
                 continue
+            path = effective.path
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                raw = path.read_bytes()
+                data = json.loads(raw.decode("utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 continue
             if isinstance(data, dict) and data.get("kind") == "routine":
                 data["paused"] = bool(data.get("paused"))
                 data["workspace"] = label
                 data["_file"] = str(path)
+                if effective.origin == "projection":
+                    data["_ufile_sha256"] = hashlib.sha256(raw).hexdigest()
                 rows.append(data)
     return rows
 
@@ -487,19 +498,65 @@ def job_path(name: str, ws: "Workspace | None" = None) -> Path:
     return schedules_dir() / f"{slug}.json"
 
 
+def job_read_path(name: str, ws: "Workspace | None" = None) -> Path | None:
+    """Read path for one manifest through the source+sync union.
+
+    ``job_path`` remains the canonical write path. Reads may resolve to the
+    generated projection copy; mutations that use ``load_routine`` still write
+    back through ``job_path`` and thereby adopt the content as a local source
+    write instead of editing generated state in place.
+    """
+    slug = slugify(name)
+    rel = f"{slug}.json"
+    from agents_workspace.fileoverlay import effective_file, read_projection_manifest
+
+    def _read_in(root: Path) -> Path | None:
+        effective = effective_file(root, rel)
+        if effective is not None:
+            return effective
+        if rel in read_projection_manifest(root):
+            return None
+        return root / rel
+
+    if ws is not None:
+        return _read_in(ws.schedules)
+    blocked: set[str] = set()
+    for _label, root in _routine_dirs():
+        effective = effective_file(root, rel)
+        if effective is not None:
+            return effective
+        if rel in read_projection_manifest(root):
+            blocked.add(str(root.resolve()))
+    fallback_root = schedules_dir()
+    try:
+        fallback_key = str(fallback_root.resolve())
+    except OSError:
+        fallback_key = str(fallback_root)
+    if fallback_key in blocked:
+        return None
+    return fallback_root / rel
+
+
 def load_routine(name: str, ws: "Workspace | None" = None) -> dict[str, Any]:
-    path = job_path(name, ws)
-    if not path.is_file():
+    path = job_read_path(name, ws)
+    if path is None or not path.is_file():
         raise FileNotFoundError(name)
-    data = json.loads(path.read_text(encoding="utf-8"))
+    raw = path.read_bytes()
+    data = json.loads(raw.decode("utf-8"))
     if not isinstance(data, dict) or data.get("kind") != "routine":
         raise ValueError(f"{name} is not a routine")
     data["_file"] = str(path)
+    if path.parent.name == "projection":
+        data["_ufile_sha256"] = hashlib.sha256(raw).hexdigest()
     return data
 
 
 def _write_job(path: Path, data: dict[str, Any]) -> None:
-    body = {key: value for key, value in data.items() if key != "_file"}
+    body = {
+        key: value
+        for key, value in data.items()
+        if key not in ("_file", "_ufile_sha256")
+    }
     path.write_text(json.dumps(body, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
@@ -525,7 +582,16 @@ def resume_routine(name: str, ws: "Workspace | None" = None) -> dict[str, Any]:
 
 def remove_routine(name: str, ws: "Workspace | None" = None) -> bool:
     path = job_path(name, ws)
-    if not path.is_file():
+    root = Path(ws.schedules) if ws is not None else schedules_dir()
+    rel = f"{slugify(name)}.json"
+    from agents_workspace.fileoverlay import effective_file_entry
+
+    effective = effective_file_entry(root, rel)
+    if effective is not None and effective.origin == "projection":
+        raise PermissionError(
+            "routine is a newer replicated projection; delete the source on its owning host"
+        )
+    if effective is None or not path.is_file():
         return False
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("kind") != "routine":
@@ -808,6 +874,61 @@ def _register_failure_handler_once(sched: Any) -> None:
         _FAILURE_HANDLER_READY = True
 
 
+def _own_channel_device_ids(host: Any) -> set[str]:
+    """Channel device ids owned by this host across paired hubs."""
+    try:
+        hubs_path = Path(host.clients) / "hubs.json"
+        rows = (json.loads(hubs_path.read_text(encoding="utf-8")) or {}).get("hubs") or {}
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return set()
+    return {str(row.get("device_id") or "") for row in rows.values() if row.get("device_id")}
+
+
+def execution_owner_allows(ws: "Workspace | None") -> bool:
+    """True when this host is the workspace execution owner.
+
+    Ownerless legacy/local workspaces keep their pre-sync behavior. Once an
+    owner is stamped, automatic and manual execution on every other host is
+    refuse-closed; either the durable host id or one of this host's paired
+    channel device ids may be the owner representation.
+    """
+    if ws is None:
+        return True
+    owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+    if not owner:
+        # Ownerless local workspaces retain the pre-sync single-host behavior.
+        # A replicated-capable workspace without an owner has no execution
+        # authority at all; running the same manifest on every peer would be
+        # the silent multi-execution hazard this boundary exists to prevent.
+        policy = str(getattr(ws, "sync_policy", "local") or "local").strip().lower()
+        return policy == "local"
+    host = getattr(ws, "host", None)
+    if host is None:
+        try:
+            from agents_workspace import Host
+
+            host = Host.from_env()
+        except Exception:  # noqa: BLE001 - owner exists but identity cannot be proven
+            return False
+    ids = _own_channel_device_ids(host)
+    try:
+        hid = str(host.host_id() or "")
+    except Exception:  # noqa: BLE001
+        hid = ""
+    if hid:
+        ids.add(hid)
+    return owner in ids
+
+
+def _assert_execution_owner(ws: "Workspace | None") -> None:
+    if not execution_owner_allows(ws):
+        owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+        raise PermissionError(
+            f"routine execution is bound to workspace owner {owner!r}; "
+            "this host is a failover/copy host"
+        )
+
+
 def perform_routine(
     job: dict[str, Any],
     *,
@@ -838,11 +959,43 @@ def perform_routine(
             "stdout_tail": "",
             "stderr_tail": "paused",
         }
-    path = Path(str(job.get("_file") or job_path(str(job.get("name") or ""))))
+    read_path = Path(str(job.get("_file") or job_path(str(job.get("name") or ""))))
+    ws = workspace or _job_workspace(job)
+    path = read_path
+    if ws is not None:
+        try:
+            # ``_file`` is a read path and may point into generated
+            # ``schedules/projection``. Claims, locks, minute stamps, and
+            # one-shot consumption are execution writes and therefore always
+            # use the canonical source path *for the same manifest filename*.
+            # A missing canonical remote-copy is not ordinary delete authority;
+            # successful owner-bound one-shot execution instead uses a
+            # hash-pinned ufile-exec tombstone, and the generated copy is never
+            # unlinked by hand. Malformed/foreign shapes keep legacy behavior.
+            schedules_root = Path(ws.schedules)
+            try:
+                generated_rel = read_path.relative_to(
+                    schedules_root / "projection")
+            except ValueError:
+                generated_rel = None
+            if generated_rel is not None and len(generated_rel.parts) == 1:
+                path = schedules_root / generated_rel.name
+            else:
+                try:
+                    source_rel = read_path.relative_to(schedules_root)
+                except ValueError:
+                    source_rel = None
+                if source_rel is not None and len(source_rel.parts) == 1:
+                    path = read_path
+                else:
+                    path = job_path(str(job.get("name") or ""), ws)
+        except Exception:  # noqa: BLE001 - malformed names keep legacy read-path behavior
+            path = read_path
+    _assert_execution_owner(ws)
+    _pin_projected_input_hash(job, read_path, ws)
     minute = minute_key(job)
     if not claim_minute(path, minute, force=force):
         return {"status": "skipped", "reply": "", "name": job.get("name")}
-    ws = workspace or _job_workspace(job)
     if turn is None:
         runner = lambda j: default_turn(j, ws)
     else:
@@ -857,17 +1010,24 @@ def perform_routine(
     try:
         code, reply = runner(job)
     except Exception:
+        if under_harness:
+            # Harness terminal semantics remove a failed one-shot rather than
+            # retrying it. The replicated form of that removal is the same
+            # exact-version control tombstone used after a successful run.
+            _consume_one_shot(job, path, read_path=read_path, workspace=ws)
         _release()
         raise
     if code != 0:
         artifact = _record_run(job, minute, "failed", reply, workspace=ws)
         _emit_routine_failure(job, reply, code, minute, ws)
+        if under_harness:
+            _consume_one_shot(job, path, read_path=read_path, workspace=ws)
         _release()
         return {"status": "failed", "reply": reply, "name": job.get("name"), "artifact": artifact}
     if is_no_update(reply) or not reply.strip():
         quiet = "no_update" if reply.strip() else "empty"
         artifact = _record_run(job, minute, quiet, reply, workspace=ws)
-        _consume_one_shot(job, path)
+        _consume_one_shot(job, path, read_path=read_path, workspace=ws)
         return {"status": quiet, "reply": reply, "name": job.get("name"), "artifact": artifact}
     user = str(job.get("user") or "").strip()
     channel = resolve_channel(str(job.get("channel") or ""))
@@ -908,10 +1068,12 @@ def perform_routine(
             status = "local"
     except Exception:
         _record_run(job, minute, "undelivered", reply, workspace=ws)
+        if under_harness:
+            _consume_one_shot(job, path, read_path=read_path, workspace=ws)
         _release()
         raise
     artifact = _record_run(job, minute, status, reply, workspace=ws)
-    _consume_one_shot(job, path)
+    _consume_one_shot(job, path, read_path=read_path, workspace=ws)
     return {
         "status": status,
         "reply": reply,
@@ -929,12 +1091,98 @@ def _unlink_quiet(path: Path) -> None:
         log.warning("could not remove %s", path)
 
 
-def _consume_one_shot(job: dict[str, Any], path: Path) -> None:
+def _projection_schedule_rel(read_path: Path, ws: "Workspace | None") -> str:
+    """Direct manifest rel when ``read_path`` is a generated schedule copy."""
+
+    if ws is None:
+        return ""
+    try:
+        schedules_root = Path(ws.schedules)
+        rel_path = Path(read_path).relative_to(schedules_root / "projection")
+    except (AttributeError, TypeError, ValueError):
+        return ""
+    if len(rel_path.parts) != 1 or rel_path.suffix.lower() != ".json":
+        return ""
+    return rel_path.as_posix()
+
+
+def _pin_projected_input_hash(job: dict[str, Any], read_path: Path,
+                              ws: "Workspace | None") -> None:
+    """Remember the exact generated bytes this execution is consuming."""
+
+    if not job.get("one_shot") or job.get("_ufile_sha256"):
+        return
+    if not _projection_schedule_rel(read_path, ws):
+        return
+    try:
+        job["_ufile_sha256"] = hashlib.sha256(read_path.read_bytes()).hexdigest()
+    except OSError:
+        pass
+
+
+def _tombstone_projected_one_shot(rel: str, expected_sha256: str,
+                                  ws: "Workspace | None") -> None:
+    """Make one-shot consumption a replicated data tombstone.
+
+    The execution-owner check has already happened in ``perform_routine``.
+    This is deliberately not general delete authority: the hash must match
+    the exact projected bytes that were executed, and the write is stamped
+    with the distinct ``ufile-exec`` actor rather than file-projection
+    ownership.  Failure is loud and leaves the generated input intact; the
+    alternative, silently unlinking a generated cache file, would be a false
+    local consumption while peers continued to see the live manifest.
+    """
+
+    if ws is None:
+        log.warning("one-shot schedule %s executed without workspace sync context", rel)
+        return
+    try:
+        schedules_root = Path(ws.schedules)
+        plane_dir = Path(getattr(ws, "dir", schedules_root.parent))
+        store_db = Path(getattr(ws, "store_db", plane_dir / "store.db"))
+    except (AttributeError, TypeError):
+        log.warning("one-shot schedule %s has malformed workspace sync context", rel)
+        return
+    if not expected_sha256:
+        log.warning("one-shot schedule %s has no pinned input hash; not consumed", rel)
+        return
+    if not store_db.is_file():
+        log.warning("one-shot schedule %s has no workspace store; not consumed", rel)
+        return
+    conn = None
+    try:
+        from agents_store.db import connect
+        from .ufilesync import consume_replicated_schedule, render_workspace_ufiles
+
+        conn = connect(store_db)
+        consumed = consume_replicated_schedule(
+            conn, rel, expected_sha256=expected_sha256)
+        if consumed:
+            render_workspace_ufiles(conn, plane_dir)
+        else:
+            log.warning(
+                "one-shot schedule %s changed before consumption; replicated "
+                "projection left intact", rel)
+    except Exception:  # noqa: BLE001 - execution already happened; surface and continue
+        log.exception("could not tombstone consumed replicated schedule %s", rel)
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _consume_one_shot(job: dict[str, Any], path: Path, *,
+                      read_path: Path | None = None,
+                      workspace: "Workspace | None" = None) -> None:
     if not job.get("one_shot"):
         return
+    read_path = Path(read_path or path)
+    rel = _projection_schedule_rel(read_path, workspace)
+    expected_sha256 = str(job.get("_ufile_sha256") or "")
     _unlink_quiet(path)
     _unlink_quiet(_stamp_path(path))
     _unlink_quiet(path.with_suffix(".lock"))
+    if rel:
+        _tombstone_projected_one_shot(rel, expected_sha256, workspace)
 
 
 def routine_handler(job: dict[str, Any]) -> dict[str, Any]:
@@ -979,19 +1227,48 @@ def default_tick() -> None:
         _register_once(sched, handler)
 
     if "workspace" not in params:
+        ws = Workspace.from_env()
+        if not execution_owner_allows(ws):
+            owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+            log.info("schedule tick skipped; execution owner is %s", owner)
+            return
         tick(**kwargs)
         return
     for ws in Workspace.list_all():
+        if not execution_owner_allows(ws):
+            owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+            log.info("schedule tick skipped for %s; execution owner is %s", ws.id, owner)
+            continue
         tick(workspace=ws, **kwargs)
 
 
-def run_due_schedules(tick_fn: Callable[[], None] | None = None) -> bool:
+def run_due_schedules(
+    tick_fn: Callable[[], None] | None = None,
+    *,
+    workspace: "Workspace | None" = None,
+) -> bool:
     """Run one tick.
 
     New harness locks ``tick.lock`` inside ``tick()``. Skip the outer
     ``.tick.lock`` in that case. Older harness still uses the outer lock.
-    Return False only when that older lock is already held.
+    Return False only when that older lock is already held. A non-owner
+    failover/copy host never even claims replicated jobs.
     """
+    ws = workspace
+    # ``default_tick`` itself fans out over every workspace and applies the
+    # owner filter per workspace. Only pre-gate a caller-supplied tick or an
+    # explicitly scoped workspace; pre-gating the ambient env workspace here
+    # would incorrectly suppress other workspaces for which this host IS owner.
+    if tick_fn is not None or workspace is not None:
+        if ws is None:
+            try:
+                ws = Workspace.from_env()
+            except Exception:  # noqa: BLE001 - legacy ownerless test/CLI shapes may not resolve
+                ws = None
+        if ws is not None and not execution_owner_allows(ws):
+            owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+            log.info("schedule tick skipped; execution owner is %s", owner)
+            return True
     if harness_owns_tick_lock():
         (tick_fn or default_tick)()
         return True
