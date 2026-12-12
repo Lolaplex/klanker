@@ -115,6 +115,7 @@ PACK_CAPABILITY_PROVIDERS = {
         "meeting.status",
         "meeting.watch",
         "meeting.events",
+        "meeting.archive",
         "ears.capture",
         # wave A5: workshop pack (bounded aggregate, hosts, map:* datoms)
         "workshop.snapshot",

@@ -1472,6 +1472,44 @@ def _b_stt_transcribe(kernel, params, _caller, scope):
     return {"text": text, "path": rel, "lane": lane, "engine": "sherpa-onnx"}
 
 
+def _probe_ears_listen(kernel) -> str | None:
+    missing = _probe_ears_engine(kernel)
+    if missing:
+        return missing
+    from agents_ears.capture import capture_available
+
+    if not capture_available():
+        return "pyaudiowpatch is not installed on this host (agents-ears[capture])"
+    return None
+
+
+def _b_stt_listen(kernel, params, _caller, _scope):
+    """Attach/detach the live transcript lane on the capture session.
+
+    ``stt.listen`` is a second explicit verb beside ``ears.capture``:
+    starting it attaches a streaming-ASR consumer to the running capture
+    (or opens one when idle) and emits ``transcript.delta`` topic rows —
+    speaker labels are the honest ``SPEAKER`` placeholder while
+    ``speaker.diarize`` stays declared-missing.
+    """
+    action = str(params.get("action") or "status")
+    from agents_ears.listen import LISTEN
+
+    if action == "start":
+        res = LISTEN.start(str(params.get("source") or "loopback"))
+        if not res.get("ok"):
+            raise VerbError("provider_unavailable", str(res.get("error") or "listen start failed"), {"surface": "stt.listen"})
+        return res
+    if action == "stop":
+        res = LISTEN.stop()
+        if not res.get("ok"):
+            raise VerbError("invalid_request", str(res.get("error") or "no live transcript running"), {"surface": "stt.listen"})
+        return res
+    if action == "status":
+        return LISTEN.status()
+    raise VerbError("invalid_request", f"unknown stt.listen action {action!r}", {"surface": "stt.listen"})
+
+
 def _b_meeting_status(kernel, _params, _caller, _scope):
     from agents_ears.config import load_config
     from agents_ears.watch import STATE as WATCH, meeting_holders
@@ -1565,6 +1603,66 @@ def _b_ears_capture(kernel, params, _caller, scope):
             res["workspace_path"] = str(target.relative_to(Path(ws.dir)))
         return res
     raise VerbError("invalid_request", f"unknown ears.capture action {action!r}", {"surface": "ears.capture"})
+
+
+def _b_meeting_archive(kernel, params, _caller, scope):
+    """Land a finished meeting in the workspace: note + artifact cards.
+
+    Writes ``meetings/<ts>-<process>.md`` (metadata + transcript, speaker
+    labels stay the honest SPEAKER placeholder) and registers the wav and
+    the note through ``runner.artifacts`` — the index rows are what sync
+    projects into ``artifact:*`` datoms. No LLM summary here: the note is
+    the honest record; richer summarization is the attachable flow path.
+    """
+    ws = _scope_workspace(kernel, scope)
+    rel = _require_str(params, "wav", "meeting.archive")
+    wav = _confined(Path(ws.dir), rel, surface="meeting.archive")
+    if not wav.is_file():
+        raise VerbError("not_found", "audio file not found in workspace", {"path": rel})
+    transcript = str(params.get("transcript") or "").strip()
+    process = str(params.get("process") or "meeting").strip() or "meeting"
+    proc_slug = "".join(c if c.isalnum() else "-" for c in process.lower()).strip("-") or "meeting"
+    title = str(params.get("title") or "").strip()
+    duration_s = params.get("duration_s")
+    if duration_s is not None and not isinstance(duration_s, (int, float)):
+        raise VerbError("invalid_request", "meeting.archive duration_s must be a number")
+
+    import time as _time
+
+    stamp = _time.strftime("%Y%m%d-%H%M%S", _time.localtime())
+    note_rel = f"meetings/{stamp}-{proc_slug}.md"
+    note = _confined(Path(ws.dir), note_rel, surface="meeting.archive")
+    lines = [
+        f"# {title or f'Meeting — {process}'}",
+        "",
+        f"- captured: {stamp}",
+        f"- process: {process}",
+        f"- audio: {rel}",
+    ]
+    if duration_s is not None:
+        lines.append(f"- duration: {float(duration_s):.1f}s")
+    lines.append("- speakers: SPEAKER (placeholder — speaker.diarize unbound)")
+    lines += ["", "## Transcript", "", transcript or "(no transcript)"]
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # register_artifact_bytes (not _file): captures/ and meetings/ are the
+    # caller-confined spool dirs, not one of the harness's artifact source
+    # roots — the bytes path is the same one tools use for generated output.
+    from runner.artifacts import register_artifact_bytes
+
+    refs = [
+        register_artifact_bytes(wav.read_bytes(), ws=ws, name=wav.name, mime="audio/wav", module="builtin.meet", tool="meeting.archive"),
+        register_artifact_bytes(note.read_bytes(), ws=ws, name=note.name, mime="text/markdown", module="builtin.meet", tool="meeting.archive"),
+    ]
+    from agents_ears.topics import emit
+
+    emit("meeting.ended", process=process, note=note_rel, artifacts=[r.get("id") for r in refs])
+    return {
+        "note": note_rel,
+        "wav": rel,
+        "artifacts": [{"id": r.get("id"), "name": r.get("name"), "size": r.get("size")} for r in refs],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2135,6 +2233,39 @@ PACKS: list[dict[str, Any]] = [
                 "probe": _probe_ears,
                 "description": "Explicit host audio capture: start mic/loopback recording, stop and write a 16kHz wav into the workspace captures/ dir. Never fires from detection alone.",
                 "signature": {"type": "object", "properties": {"action": {"type": "string"}, "source": {"type": "string"}}},
+            },
+            {
+                "verb": "stt.listen",
+                "binding": _b_stt_listen,
+                "probe": _probe_ears_listen,
+                "affordances": ["sync", "local"],
+                "description": "Live transcript lane: attach a streaming-ASR consumer to the capture session (or open one) and emit transcript.delta topic rows while it runs. Speaker labels are the SPEAKER placeholder until speaker.diarize exists.",
+                "signature": {"type": "object", "properties": {"action": {"type": "string"}, "source": {"type": "string"}}},
+            },
+            {
+                "verb": "meeting.archive",
+                "binding": _b_meeting_archive,
+                "probe": _probe_modules("agents_ears", "runner.artifacts"),
+                "description": "Land a finished meeting in the workspace: writes meetings/<ts>-<process>.md (metadata + transcript) and registers wav + note as workspace artifacts — the rows sync projects into artifact:* datoms.",
+                "signature": {
+                    "type": "object",
+                    "required": ["wav"],
+                    "properties": {
+                        "wav": {"type": "string"},
+                        "transcript": {"type": "string"},
+                        "process": {"type": "string"},
+                        "title": {"type": "string"},
+                        "duration_s": {"type": "number"},
+                    },
+                },
+            },
+            {
+                "verb": "speaker.diarize",
+                "binding": None,
+                "declared": "missing",
+                "reason": "no diarization lane exists yet — transcript rows carry the honest SPEAKER placeholder instead of invented names",
+                "description": "Speaker diarization over captured meeting audio. Declared-missing until a real lane lands.",
+                "signature": _OBJECT_SCHEMA,
             },
         ],
     },

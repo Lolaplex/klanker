@@ -41,6 +41,28 @@ interface CaptureStatus {
   error?: string | null;
 }
 
+interface ListenStatus {
+  running?: boolean;
+  source?: string;
+  emitted?: number;
+  owns_capture?: boolean;
+  error?: string | null;
+}
+
+interface TranscriptDelta {
+  ts?: number;
+  text?: string;
+  speaker?: string;
+  final?: boolean;
+  capture_s?: number;
+}
+
+interface ArchivedResult {
+  note?: string;
+  wav?: string;
+  artifacts?: Array<{ id?: string; name?: string; size?: number }>;
+}
+
 interface InvokeResult<T> {
   provider_id?: string;
   output?: T;
@@ -64,7 +86,10 @@ export function MeetPanel({ inst, workspaceId }: MeetPanelProps) {
   const [meeting, setMeeting] = useState<MeetingStatus | null>(null);
   const [events, setEvents] = useState<Array<Record<string, unknown>>>([]);
   const [capture, setCapture] = useState<CaptureStatus | null>(null);
+  const [listen, setListen] = useState<ListenStatus | null>(null);
+  const [deltas, setDeltas] = useState<TranscriptDelta[]>([]);
   const [transcript, setTranscript] = useState<{ path: string; text: string } | null>(null);
+  const [archived, setArchived] = useState<ArchivedResult | null>(null);
   const [lastWav, setLastWav] = useState<string | null>(null);
   const [source, setSource] = useState<"loopback" | "mic">("loopback");
   const [busy, setBusy] = useState(false);
@@ -89,17 +114,26 @@ export function MeetPanel({ inst, workspaceId }: MeetPanelProps) {
   const refresh = useCallback(async () => {
     if (!inst) return;
     try {
-      const [e, m, ev, c] = await Promise.all([
+      const [e, m, ev, c, td] = await Promise.all([
         invoke<EarsStatus>("ears.status"),
         invoke<MeetingStatus>("meeting.status"),
         invoke<MeetingEvents>("meeting.events", { topic: "meeting.detected", n: 20 }),
         invoke<CaptureStatus>("ears.capture", { action: "status" }),
+        invoke<MeetingEvents>("meeting.events", { topic: "transcript.delta", n: 80 }).catch(() => ({ events: [] })),
       ]);
+      let ls: ListenStatus | null = null;
+      try {
+        ls = await invoke<ListenStatus>("stt.listen", { action: "status" });
+      } catch {
+        ls = null; // engine-gated verb — honest absent, not an error
+      }
       if (!mounted.current) return;
       setEars(e);
       setMeeting(m);
       setEvents(ev.events ?? []);
       setCapture(c);
+      setListen(ls);
+      setDeltas((td.events ?? []) as TranscriptDelta[]);
       setUnavailable(null);
     } catch (e) {
       if (!mounted.current) return;
@@ -217,6 +251,21 @@ export function MeetPanel({ inst, workspaceId }: MeetPanelProps) {
         <div className="flex items-center justify-between border-b border-subtle px-3 py-2">
           <span className={label}>Capture</span>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className={btn}
+              disabled={busy || Boolean(unavailable)}
+              data-testid="meet-listen-toggle"
+              title="Live transcript lane (streaming ASR → transcript.delta)"
+              onClick={() =>
+                void act(() =>
+                  invoke("stt.listen", { action: listen?.running ? "stop" : "start", source })
+                )
+              }
+            >
+              <Mic className={`h-3 w-3 ${listen?.running ? "text-accent" : ""}`} />
+              {listen?.running ? "stop live" : "live transcribe"}
+            </button>
             <select
               value={source}
               onChange={(e) => setSource(e.target.value as "loopback" | "mic")}
@@ -291,13 +340,70 @@ export function MeetPanel({ inst, workspaceId }: MeetPanelProps) {
         </div>
       </div>
 
-      {transcript && (
+      {(deltas.length > 0 || listen?.running) && (
         <div className={card}>
           <div className="border-b border-subtle px-3 py-2">
+            <span className={label}>
+              Live transcript {listen?.running ? `— listening (${listen.emitted ?? 0} deltas)` : `— ${deltas.length} deltas`}
+            </span>
+          </div>
+          <div className="max-h-48 overflow-y-auto px-3 py-2" data-testid="meet-live-transcript">
+            {deltas.length === 0 ? (
+              <span className="text-ink-dim">listening…</span>
+            ) : (
+              deltas.map((d, i) => (
+                <div key={i} className="flex gap-2 text-ink-secondary">
+                  <span className="shrink-0 text-ink-dim">[{d.speaker ?? "SPEAKER"}]</span>
+                  <span className={d.final ? "font-semibold" : ""}>{d.text}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {transcript && (
+        <div className={card}>
+          <div className="flex items-center justify-between border-b border-subtle px-3 py-2">
             <span className={label}>Transcript — {transcript.path}</span>
+            <button
+              type="button"
+              className={btn}
+              disabled={busy}
+              data-testid="meet-archive"
+              onClick={() =>
+                void act(async () => {
+                  const res = await invoke<ArchivedResult>("meeting.archive", {
+                    wav: transcript.path,
+                    transcript: transcript.text,
+                    duration_s: capture?.seconds,
+                  });
+                  setArchived(res);
+                })
+              }
+            >
+              archive meeting
+            </button>
           </div>
           <div className="whitespace-pre-wrap break-words px-3 py-2 text-ink-secondary" data-testid="meet-transcript">
             {transcript.text || "(empty)"}
+          </div>
+        </div>
+      )}
+
+      {archived && (
+        <div className={`${card} border-accent/40`}>
+          <div className="border-b border-subtle px-3 py-2">
+            <span className={label}>Archived — {archived.note}</span>
+          </div>
+          <div className="px-3 py-2 text-ink-secondary" data-testid="meet-archived">
+            {(archived.artifacts ?? []).map((a) => (
+              <div key={a.id} className="flex items-center gap-2">
+                <span className="text-accent">{a.id}</span>
+                <span>{a.name}</span>
+                <span className="text-ink-dim">{a.size} B</span>
+              </div>
+            ))}
           </div>
         </div>
       )}

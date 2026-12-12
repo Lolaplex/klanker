@@ -1,0 +1,53 @@
+agents-ears live lane + real detection e2e (2026-12-12, this box,
+spike venv py3.11 sherpa 2.0.4 + pyaudiowpatch 0.2.12.9, agents-ears@1da78f7)
+
+== ConsentStore hive correction (was silently blind) ==
+watch.py pointed at DeviceAccess\Global\{2EEF81BE-...}\ConsentStore —
+empty legacy stub on this build, mic_holders() always [].
+Real hive: HKCU\Software\Microsoft\Windows\CurrentVersion\
+CapabilityAccessManager\ConsentStore\microphone. Win32 apps nest under
+NonPackaged keyed by full path (C:#dir#bin#app.exe).
+Live truth while probing: real Discord.exe holds visible in NonPackaged,
+plus 3 STALE entries (LastUsedTimeStop==0 from crashed/killed processes,
+oldest since_s Nov 2024) — dead processes can't hold a mic, so
+meeting_holders now psapi-liveness-checks NonPackaged image paths and
+drops phantoms (packaged keys keep registry truth).
+
+== ConsentStore timing ==
+Entries materialize only when audio actually flows (frame reads), not
+at stream open. A renamed venv exe registers under the REAL base image
+(Python311#python.exe), not the shim name — allowlist leaf matching
+means binary-name spoofing via renamed shims doesn't work.
+
+== e2e: detection (spike venv, agents-ears editable) ==
+MicWatcher(allowlist=['python.exe'], 1s) + python.exe holding mic dev 1
+via pyaudiowpatch reads:
+  EVENT meeting.detected  process=python.exe  (~1.6s after hold start)
+  holder released ->      EVENT meeting.ended (~4s)
+  E2E PASS — decline path trivially true: detection never captures.
+
+== e2e: live transcript lane (loopback + SAPI playback) ==
+LISTEN.start('loopback') -> ok, owns_capture=true
+SAPI speech "this is a live meeting transcript test from the ears lane"
+through the whole-mix -> 10 transcript.delta rows, all
+speaker='SPEAKER' (placeholder, speaker.diarize unbound), final=True
+row on stop. E2E PASS. Sample:
+  SPEAKER |  THIS | final: False
+  SPEAKER |  MEETING | final: False
+  ...final: ON THIS MEETING TRANSCURPED TEST FROM ZEALSLANNA
+(zipformer-en word accuracy on SAPI-over-loopback is rough — model
+tier issue, the delta pipeline contract is what this proves.)
+
+== kws + streaming through the package ==
+agents-ears kws-test out/hey_klanker.wav -> {"hits":["HEY KLANKER"]}
+agents-ears transcribe --lane streaming -> text (garbles coined words,
+documented model-tier issue).
+
+== regression ==
+python tests/run_all_tests.py: 9/9 (listen plumbing, delta shape,
+speaker placeholder, honest missing-models/missing-stream errors,
+discard-without-wav).
+klanker tests/test_kernel_wave_a4.py: 21/21 (incl. stt.listen,
+meeting.archive note+artifact roundtrip, speaker.diarize
+declared-missing).
+web: tsc --noEmit clean; plugins.test 9/9.
