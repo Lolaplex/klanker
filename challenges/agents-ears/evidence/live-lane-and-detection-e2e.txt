@@ -63,11 +63,24 @@ Caveat: the 22050Hz wav fixture through speaker->loopback resampling
 does NOT hit KWS offline either — fixture-quality issue, not a lane
 bug (spot_chunks hits on the file directly and on SAPI-voice capture).
 
+== 2026-12-12 pass 3: VAD-gated utterance lane ==
+listen --vad: silero segments buffer speech; each finished utterance
+decodes once through offline whisper -> transcript.delta lane=vad+offline,
+final=True, t0/t1 bounded. Silence never decoded. Wired through
+LISTEN.start(source, vad), ears_listen vad param, stt.listen vad param.
+Fix caught live: sherpa-onnx Vad.front is a PROPERTY (calling it invokes
+the SpeechSegment -> TypeError). e2e_listen_vad.py: SAPI utterance ->
+2 bounded deltas. whisper-tiny garbles SAPI cadence — model tier,
+contract proven. speaker.diarize still unbound (no speaker-embedding
+models in models_dir).
+
 == regression ==
 python tests/run_all_tests.py: 15/15 (listen plumbing, delta shape,
 speaker placeholder, honest missing-models/missing-stream errors,
 discard-without-wav; wake lane hit emission, queue sentinel, status
 shape, honest errors).
+python tests/run_all_tests.py: 17/17 (+ vad lane segment->delta,
+stop-flushes-vad).
 klanker tests/test_kernel_wave_a4.py: 22/22 (incl. stt.listen,
 meeting.archive note+artifact roundtrip, ears.wake declared-missing,
 speaker.diarize declared-missing).
