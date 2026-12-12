@@ -1148,6 +1148,50 @@ def _b_voice_synthesize(kernel, params, _caller, _scope):
     return {"audio_base64": base64.b64encode(blob).decode("ascii"), "format": "mp3", "bytes": len(blob)}
 
 
+def _probe_voice_local(kernel) -> str | None:
+    missing = _importable("agents_voice.local", "agents_voice.models", "agents_voice.config")
+    if missing:
+        return missing
+    try:
+        import sherpa_onnx  # noqa: F401
+    except ImportError:
+        return "sherpa-onnx is not installed on this host (agents-voice local lane)"
+    from agents_voice.config import load_config, resolve_models_dir
+    from agents_voice.models import list_packs
+
+    packs = list_packs(resolve_models_dir(load_config()))
+    if not any(p["present"] for p in packs.values()):
+        return "no local tts pack present (agents-voice models fetch tts-melo)"
+    return None
+
+
+def _b_voice_speak(kernel, params, _caller, _scope):
+    """Local TTS — sherpa-onnx OfflineTts over a fetched pack. Wav bytes out."""
+    text = _require_str(params, "text", "voice.speak")
+    from agents_voice.config import load_config, resolve_models_dir
+    from agents_voice.local import synthesize_local
+
+    pack = str(params.get("pack") or "tts-melo")
+    try:
+        sid = int(params.get("voice") or 0)
+    except ValueError:
+        raise VerbError("invalid_request", "voice.speak voice must be a speaker-id integer", {"surface": "voice.speak"})
+    speed = float(params.get("speed") or 1.0)
+    try:
+        wav = synthesize_local(text, resolve_models_dir(load_config()), pack=pack, sid=sid, speed=speed)
+    except VerbError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise VerbError("provider_unavailable", f"{type(e).__name__}: {e}", {"surface": "voice.speak"})
+    return {
+        "audio_base64": base64.b64encode(wav).decode("ascii"),
+        "format": "wav",
+        "bytes": len(wav),
+        "provider": "sherpa-local",
+        "pack": pack,
+    }
+
+
 # ---------------------------------------------------------------------------
 # ears.* / meeting.* / stt.* — agents-ears local media/voice input pack
 #
@@ -1984,6 +2028,18 @@ PACKS: list[dict[str, Any]] = [
                     "type": "object",
                     "required": ["text"],
                     "properties": {"text": {"type": "string"}, "voice": {"type": "string"}, "model": {"type": "string"}},
+                },
+            },
+            {
+                "verb": "voice.speak",
+                "binding": _b_voice_speak,
+                "probe": _probe_voice_local,
+                "affordances": ["sync", "batch"],
+                "description": "Local TTS — sherpa-onnx OfflineTts over a fetched pack (agents-voice models fetch), returns wav bytes as base64. The offline counterpart to voice.synthesize (Groq cloud).",
+                "signature": {
+                    "type": "object",
+                    "required": ["text"],
+                    "properties": {"text": {"type": "string"}, "pack": {"type": "string"}, "voice": {"type": "string"}, "speed": {"type": "number"}},
                 },
             },
             {

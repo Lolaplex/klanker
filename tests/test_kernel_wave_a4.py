@@ -170,6 +170,15 @@ def test_pack_verbs_are_not_kernel_verbs(kernel):
     assert err["code"] in ("unknown_verb", "invalid_request")
 
 
+def test_voice_speak_missing_without_sherpa(kernel):
+    # local TTS lane: sherpa+pack gated -> honestly missing on bare hosts.
+    row = _verb_row(kernel, "voice", "voice.speak")
+    assert row["availability"] == "missing"
+    assert _ok(_resolve(kernel, "voice.speak"))["status"] == "missing"
+    err = _err(_cap_invoke(kernel, "voice.speak", {"text": "hi"}))
+    assert err["code"] == "missing_capability"
+
+
 def test_ears_wake_missing_without_keywords(kernel):
     # engine+models+keywords gated -> honestly missing on bare test hosts.
     row = _verb_row(kernel, "ears", "ears.wake")
