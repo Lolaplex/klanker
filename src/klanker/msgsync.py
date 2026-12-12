@@ -86,7 +86,13 @@ PROJ_ROLES = ("user", "assistant", "system")
 # them into exact per-host prefixes for ops_since(local_origins=...), so
 # a peer's projections relayed through the hub are never echoed back.
 # ``state`` is the abi/v1 synced-store chrome lane (kernel/state.py).
-LOCAL_ACTOR_KINDS = ("proj", "import", "bind", "notif", "map", "board", "state")
+# ``relay`` is agents-relay's storeproj lane (session/persona lifecycle):
+# those txs are minted locally on the host even though they arrive
+# through ingest() — without the kind here a session tombstone written
+# on a spoke was filtered out of the origin_only upstream drain and
+# never reached the hub or other spokes (klanker#327).
+LOCAL_ACTOR_KINDS = ("proj", "import", "bind", "notif", "map", "board", "state",
+                     "relay")
 
 
 def actor(kind: str, node: str, rest: str) -> str:
