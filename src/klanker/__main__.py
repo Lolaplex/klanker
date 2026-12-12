@@ -550,6 +550,14 @@ def build_parser() -> argparse.ArgumentParser:
     ws_join.add_argument("invite", help="Invite code or pair URL")
     ws_join.add_argument("--label", default="", help="Device label")
 
+    # 3f. Hub link operator repair commands
+    hub_p = sub.add_parser("hub", help="Manage paired hub links")
+    hub_sub = hub_p.add_subparsers(dest="hub_cmd")
+    hub_mark = hub_sub.add_parser(
+        "mark-owner",
+        help="Assert an unmarked legacy hub link as an owner-fleet host pairing")
+    hub_mark.add_argument("hub", help="Hub id from clients/hubs.json")
+
     # 4. Run background cron / scheduled flows
     cron_p = sub.add_parser("cron", help="Run scheduled care flows via harness executor")
     cron_p.add_argument("op", nargs="?", default="", help="'add' synthesises a new flow manifest")
@@ -693,6 +701,7 @@ KNOWN_SUBCOMMANDS = {
     "evidence",
     "persona",
     "workspace",
+    "hub",
     "session",
     "_session-gate",
     "import",
@@ -749,7 +758,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         _update_check()
     nucleus = None
-    if args.command != "serve":
+    if args.command not in ("serve", "hub"):
         # Resolve through the module attribute so tests and embedders patching
         # ``klanker.__main__.Nucleus`` intercept the construction.
         nucleus = getattr(sys.modules[__name__], "Nucleus")()
@@ -961,6 +970,25 @@ def main(argv: list[str] | None = None) -> int:
               + " -- rotate or delete them if they contain credentials",
               file=sys.stderr)
         return 0
+
+    elif args.command == "hub":
+        if getattr(args, "hub_cmd", "") == "mark-owner":
+            from .mgmt import hub_mark_owner
+
+            out = hub_mark_owner(args.hub)
+            if not out.get("ok"):
+                print(f"Error: {out.get('error') or 'hub mark-owner failed'}", file=sys.stderr)
+                return 2
+            device = str(out.get("device_id") or "")
+            suffix = f" for device {device}" if device else ""
+            state = "already marked" if not out.get("changed") else "marked"
+            print(f"hub {out.get('hub_id')}: owner_link=true {state}{suffix}")
+            if out.get("changed"):
+                print("this device is now eligible for user-sync host selection; "
+                      "the next owner reconcile will also consider it")
+            return 0
+        print("Error: missing hub subcommand (expected mark-owner)", file=sys.stderr)
+        return 2
 
     elif args.command == "workspace":
         from agents_workspace import Host

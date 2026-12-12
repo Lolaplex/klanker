@@ -62,6 +62,13 @@ def _hub_rows() -> dict:
         return {}
 
 
+def _write_hub_rows(rows: dict) -> None:
+    """Persist hub rows in the exact redeem-time shape (metadata only)."""
+    path = _hubs_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"hubs": rows}, indent=1), encoding="utf-8")
+
+
 def _http_json(url: str, *, token: str = "", device_id: str = "",
                method: str = "GET", body: dict | None = None,
                timeout: float = 5.0) -> tuple[int, dict]:
@@ -354,13 +361,27 @@ def spoke_hosts(ws_id: str) -> dict | None:
 
 
 def hub_links() -> dict:
-    """GET /v1/hub/links — public row metadata + live attach state."""
+    """GET /v1/hub/links — public row metadata + live attach state.
+
+    The owner-link fields are evidence state, never a write: unmarked legacy
+    rows stay ambiguous until the operator explicitly repairs them with
+    ``klanker hub mark-owner <hub>`` or redeems a fresh link.
+    """
+    from .usersync import owner_link_state
+
     rt = _runtime()
     links = []
-    for hub_id, row in sorted(_hub_rows().items()):
+    legacy_hubs: list[str] = []
+    for hub_id, raw in sorted(_hub_rows().items()):
+        row = raw if isinstance(raw, dict) else {}
+        state = owner_link_state(row)
+        legacy = state == "legacy"
+        if legacy:
+            legacy_hubs.append(hub_id)
         status = (rt.client_status(hub_id) if rt is not None
                   else {"connected": False, "revoked": False,
                         "last_error": ""})
+        marker = row.get("owner_link")
         links.append({
             "hub_id": hub_id,
             "hub_url": str(row.get("hub_url") or ""),
@@ -370,8 +391,71 @@ def hub_links() -> dict:
             "connected": bool(status.get("connected")),
             "revoked": bool(status.get("revoked")),
             "last_error": str(status.get("last_error") or ""),
+            "owner_link": marker if isinstance(marker, bool) else None,
+            "owner_link_state": state,
+            "needs_owner_link_assertion": legacy,
         })
-    return {"links": links}
+    return {
+        "links": links,
+        "legacy_owner_links": legacy_hubs,
+        "owner_link_nudge": {
+            "needed": bool(legacy_hubs),
+            "count": len(legacy_hubs),
+            "hubs": legacy_hubs,
+            "command": "klanker hub mark-owner <hub>",
+        },
+    }
+
+
+def hub_mark_owner(hub_id: str) -> dict:
+    """Explicitly assert one legacy hub link as an owner-fleet pairing.
+
+    This is deliberately narrow: the command exists because pre-marker rows
+    are unknowable post hoc, not because credential kind is negotiable. A row
+    already marked ``owner_link: false`` is redeem-time proof of a ws_member
+    guest credential and is never rewritten; only missing/malformed markers
+    may be asserted by the operator.
+    """
+    from .usersync import owner_link_state
+
+    hub_id = str(hub_id or "").strip()
+    if not hub_id:
+        return {"ok": False, "error": "hub id is required", "status": 400}
+    rows = _hub_rows()
+    row = rows.get(hub_id)
+    if not isinstance(row, dict):
+        return {"ok": False, "error": f"unknown hub: {hub_id}", "status": 404}
+    if row.get("owner_link") is False:
+        return {
+            "ok": False,
+            "error": (
+                f"hub {hub_id} is marked as a ws_member credential; "
+                "refusing to assert owner_link"
+            ),
+            "status": 409,
+            "hub_id": hub_id,
+        }
+    if owner_link_state(row) == "owner":
+        return {
+            "ok": True,
+            "hub_id": hub_id,
+            "device_id": str(row.get("device_id") or ""),
+            "owner_link": True,
+            "changed": False,
+        }
+    row["owner_link"] = True
+    try:
+        _write_hub_rows(rows)
+    except OSError as exc:
+        return {"ok": False, "error": f"hubs.json write failed: {exc}",
+                "status": 500}
+    return {
+        "ok": True,
+        "hub_id": hub_id,
+        "device_id": str(row.get("device_id") or ""),
+        "owner_link": True,
+        "changed": True,
+    }
 
 
 def _parse_connect(body: dict) -> tuple[str, str]:
@@ -424,7 +508,7 @@ def hub_connect(body: dict) -> dict:
                 hub_id = str(row.get("hub_id") or "")
                 if hub_id in rows:
                     rows[hub_id]["label"] = hub_label
-                    _hubs_path().write_text(json.dumps({"hubs": rows}, indent=1))
+                    _write_hub_rows(rows)
             except Exception:  # noqa: BLE001
                 pass
     except Exception as exc:  # noqa: BLE001
@@ -438,12 +522,13 @@ def hub_connect(body: dict) -> dict:
         # device. User-plane sync must only ever flow over owner links —
         # the marker is the spoke-side evidence (the spoke's own registry
         # does not know its own role). Legacy rows without the marker are
-        # ambiguous and stay excluded until the link is re-established.
+        # ambiguous and stay excluded until an explicit operator assertion
+        # or a fresh redeem supplies credential-kind evidence.
         try:
             rows = _hub_rows()
             if hub_id in rows:
                 rows[hub_id]["owner_link"] = not ws_grant
-                _hubs_path().write_text(json.dumps({"hubs": rows}, indent=1))
+                _write_hub_rows(rows)
         except Exception as exc:  # noqa: BLE001
             log.warning("hub %s owner_link marker write failed: %s",
                         hub_id, exc)
@@ -996,6 +1081,47 @@ def _user_public(user) -> dict[str, Any]:
     }
 
 
+def _validate_user_sync_hosts(value) -> list[str]:
+    """Validate user-plane sync_hosts against local host evidence.
+
+    The paired-device registry role is the primary proof that a device is a
+    compute host. A spoke's own device id in an explicitly owner-marked hub
+    link is equally strong evidence: the marker was written only when redeem
+    proved the pairing was not a ws invite, and reconcile already relies on
+    that id for user-plane upload. Unknown, legacy-unmarked, ws_member, and
+    client devices all fail closed — a user-plane ACL must never be widened
+    on a guess.
+    """
+    if value is None:
+        return []
+    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
+        raise ValueError("sync_hosts must be a list of hub device ids")
+    out: list[str] = []
+    from .wssync import _device_role
+    from .usersync import owner_link_state
+
+    owner_link_ids = set()
+    for row in _hub_rows().values():
+        if not isinstance(row, dict) or owner_link_state(row) != "owner":
+            continue
+        did = str(row.get("device_id") or "").strip()
+        if did:
+            owner_link_ids.add(did)
+
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError(f"sync_hosts entries must be strings: {item!r}")
+        peer = item.strip()
+        if not peer:
+            raise ValueError("sync_hosts entries must be non-empty device ids")
+        if _device_role(peer) != "host" and peer not in owner_link_ids:
+            raise ValueError(
+                f"sync_hosts device {peer!r} is not a paired host device")
+        if peer not in out:
+            out.append(peer)
+    return out
+
+
 def _notify_user_plane() -> None:
     rt = _user_runtime()
     if rt is not None and hasattr(rt, "notify"):
@@ -1536,6 +1662,46 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
 def _put(h: Any, path: str, q: dict[str, str]) -> None:
     body = h._read_json()
     if body is None:
+        return
+    if path == f"{_PREFIX}/user":
+        user_ref = (q.get("user") or str(body.get("user") or "")).strip()
+        try:
+            user = _resolve_user(user_ref)
+        except KeyError as exc:
+            h.send_error(404, str(exc).strip("'"))
+            return
+        allowed = {"user", "sync_policy", "sync_hosts"}
+        extra = sorted(str(k) for k in body if k not in allowed)
+        if extra:
+            h.send_error(400, f"unknown user profile fields: {', '.join(extra)}")
+            return
+        if "sync_policy" not in body and "sync_hosts" not in body:
+            h.send_error(400, "sync_policy or sync_hosts is required")
+            return
+        kwargs: dict[str, Any] = {}
+        if "sync_policy" in body:
+            policy_raw = body.get("sync_policy")
+            if not isinstance(policy_raw, str):
+                h.send_error(400, "sync_policy must be a string")
+                return
+            policy = policy_raw.strip().lower()
+            if policy not in ("local", "synced"):
+                h.send_error(400, "sync_policy must be local or synced")
+                return
+            kwargs["sync_policy"] = policy
+        if "sync_hosts" in body:
+            try:
+                kwargs["sync_hosts"] = _validate_user_sync_hosts(body.get("sync_hosts"))
+            except ValueError as exc:
+                h.send_error(400, str(exc))
+                return
+        try:
+            updated = user.host.update_user(user.id, **kwargs)
+        except (TypeError, ValueError) as exc:
+            h.send_error(400, str(exc))
+            return
+        _notify_user_plane()
+        h._write_json({"ok": True, "user": _user_public(updated)}, 200)
         return
     if path == f"{_PREFIX}/user/memory/file":
         user_ref = (q.get("user") or str(body.get("user") or "")).strip()

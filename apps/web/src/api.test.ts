@@ -93,6 +93,34 @@ test("fetchHubLinks/devices/leases GET the local relay and parse rows", async ()
   }
 });
 
+test("fetchHubLinksState preserves owner-link evidence without inferring legacy rows", async () => {
+  const { restore } = stubFetch(async (url) => {
+    assert.equal(url, "/v1/hub/links");
+    return jsonRes({
+      ok: true,
+      links: [
+        { hub_id: "hub-legacy", hub_url: "https://old", device_id: "dev-legacy", label: "old", connected_at: 1, connected: false, owner_link: null, owner_link_state: "legacy", needs_owner_link_assertion: true },
+        { hub_id: "hub-guest", hub_url: "https://guest", device_id: "dev-guest", label: "guest", connected_at: 1, connected: false, owner_link: false, owner_link_state: "ws_member", needs_owner_link_assertion: false },
+      ],
+      legacy_owner_links: ["hub-legacy"],
+      owner_link_nudge: { needed: true, count: 1, hubs: ["hub-legacy"], command: "klanker hub mark-owner <hub>" },
+    });
+  });
+  try {
+    const state = await api.fetchHubLinksState();
+    assert.deepEqual(state.legacy_owner_links, ["hub-legacy"]);
+    assert.equal(state.owner_link_nudge?.needed, true);
+    assert.equal(state.owner_link_nudge?.command, "klanker hub mark-owner <hub>");
+    assert.equal(state.links[0].owner_link, null);
+    assert.equal(state.links[0].owner_link_state, "legacy");
+    assert.equal(state.links[0].needs_owner_link_assertion, true);
+    assert.equal(state.links[1].owner_link_state, "ws_member");
+    assert.equal(state.links[1].needs_owner_link_assertion, false);
+  } finally {
+    restore();
+  }
+});
+
 test("connectHub POSTs the invite to /v1/hub/connect", async () => {
   const { calls, restore } = stubFetch(async (url, init) => {
     assert.equal(url, "/v1/hub/connect");
@@ -657,8 +685,12 @@ test("user-plane memory and member profile APIs use the canonical routes", async
   reset();
   const inst = remoteInst("http://r");
   const { calls, restore } = stubFetch(async (url, init) => {
-    if (url === "http://r/v1/klanker/user") {
+    if (url === "http://r/v1/klanker/user" && !init?.method) {
       return jsonRes({ ok: true, user: { id: "u_1", did: "did:key:zabc", sync_policy: "synced", sync_hosts: ["dev-a"] } });
+    }
+    if (url === "http://r/v1/klanker/user?user=u_1" && init?.method === "PUT") {
+      assert.deepEqual(JSON.parse(String(init.body)), { sync_policy: "synced", sync_hosts: ["dev-host"] });
+      return jsonRes({ ok: true, user: { id: "u_1", sync_policy: "synced", sync_hosts: ["dev-host"] } });
     }
     if (url === "http://r/v1/klanker/user/memory?user=u_1&q=md") {
       return jsonRes({ ok: true, files: [{ path: "USER.md", bytes: 12 }] });
@@ -683,6 +715,8 @@ test("user-plane memory and member profile APIs use the canonical routes", async
     const user = await api.fetchUserProfile(inst);
     assert.equal(user.id, "u_1");
     assert.deepEqual(user.sync_hosts, ["dev-a"]);
+    const savedUser = await api.updateUserProfile(inst, "u_1", { sync_policy: "synced", sync_hosts: ["dev-host"] });
+    assert.deepEqual(savedUser.sync_hosts, ["dev-host"]);
     assert.deepEqual(await api.listUserMemory(inst, "u_1", "md"), [{ path: "USER.md", bytes: 12 }]);
     assert.equal(await api.readUserMemory(inst, "USER.md", "u_1"), "# private\n");
     await api.writeUserMemory(inst, "USER.md", "# private\n", "u_1");
