@@ -855,13 +855,13 @@ export function ProviderModelPicker({
           {isAcpPick ? <Bot className={`${tIconCls} shrink-0 text-ink-secondary cq-hide`} /> : null}
           {isAcpPick && pick?.model ? (
             <>
-              <span className="shrink-0 font-mono cq-hide">{acpAgentLabel}&nbsp;·&nbsp;</span>
+              <span className="shrink-0 font-mono cq-hide">{acpAgentLabel}{" · "}</span>
               <span className="min-w-0 truncate font-mono">{pickModelLabel}</span>
             </>
           ) : (
             <span className="min-w-0 truncate font-mono">{shortLabel}</span>
           )}
-          {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">&nbsp;{effortTag}</span> : null}
+          {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">{" "}{effortTag}</span> : null}
           <ChevronDown className={`${tIconCls} shrink-0 text-ink-dim`} />
         </button>
       }
