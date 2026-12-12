@@ -861,7 +861,7 @@ export function ProviderModelPicker({
           ) : (
             <span className="min-w-0 truncate font-mono">{shortLabel}</span>
           )}
-          {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">&nbsp;· {effortTag}</span> : null}
+          {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">&nbsp;{effortTag}</span> : null}
           <ChevronDown className={`${tIconCls} shrink-0 text-ink-dim`} />
         </button>
       }
