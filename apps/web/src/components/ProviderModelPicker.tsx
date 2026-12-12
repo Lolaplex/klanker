@@ -765,6 +765,8 @@ export function ProviderModelPicker({
     );
   };
 
+  const tIconCls = placement === "composer" ? "h-3.5 w-3.5 md:h-3 md:w-3" : "h-3 w-3";
+
   return (
     <AdaptivePopover
       open={open}
@@ -784,7 +786,7 @@ export function ProviderModelPicker({
           title={disabled ? `Host offline — ${fullLabel} (read-only)` : fullLabel}
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
             placement === "composer"
-              ? "h-11 min-w-0 max-w-[55vw] shrink md:h-8 md:max-w-[220px] md:flex-none"
+              ? "h-10 min-w-0 max-w-[55vw] shrink md:h-8 md:max-w-[220px] md:flex-none"
               : "h-8 max-w-[220px]"
           } ${
             disabled
@@ -794,11 +796,11 @@ export function ProviderModelPicker({
                 : "border-subtle text-ink-secondary cursor-pointer hover:border-strong hover:bg-hover hover:text-ink-primary"
           }`}
         >
-          {stale ? <RefreshCw className="h-3 w-3 shrink-0 text-ink-dim" /> : null}
-          {isAcpPick ? <Bot className="h-3 w-3 shrink-0 text-ink-secondary" /> : null}
+          {stale ? <RefreshCw className={`${tIconCls} shrink-0 text-ink-dim`} /> : null}
+          {isAcpPick ? <Bot className={`${tIconCls} shrink-0 text-ink-secondary`} /> : null}
           <span className="min-w-0 truncate font-mono">{shortLabel}</span>
           {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">&nbsp;· {effortTag}</span> : null}
-          <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" />
+          <ChevronDown className={`${tIconCls} shrink-0 text-ink-dim`} />
         </button>
       }
     >

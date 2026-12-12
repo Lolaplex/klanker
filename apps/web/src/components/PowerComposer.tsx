@@ -268,16 +268,16 @@ export function PowerComposer(props: {
       disabled={!onStop}
       aria-label="Stop current turn"
       title="Stop (Ctrl/⌘ .)"
-      className="inline-flex h-11 w-11 shrink-0 md:h-8 md:w-8 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover disabled:opacity-40"
+      className="inline-flex h-10 w-10 shrink-0 md:h-8 md:w-8 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover disabled:opacity-40"
     >
-      <Square className="h-3 w-3 fill-current" />
+      <Square className="h-3.5 w-3.5 fill-current" />
     </button>
   ) : isLoading ? (
     <button
       type="submit"
       aria-label="Steer turn"
       title="Steer turn"
-      className="inline-flex h-11 w-11 shrink-0 md:h-8 md:w-8 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover"
+      className="inline-flex h-10 w-10 shrink-0 md:h-8 md:w-8 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover"
     >
       <ArrowUp className="h-4 w-4" />
     </button>
@@ -287,7 +287,7 @@ export function PowerComposer(props: {
       disabled={sendHold}
       aria-label="Send message"
       title="Send"
-      className="inline-flex h-11 w-11 shrink-0 md:h-8 md:w-8 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover disabled:bg-hover disabled:text-ink-dim"
+      className="inline-flex h-10 w-10 shrink-0 md:h-8 md:w-8 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover disabled:bg-hover disabled:text-ink-dim"
     >
       <ArrowUp className="h-4 w-4" />
     </button>
@@ -297,7 +297,7 @@ export function PowerComposer(props: {
       disabled
       aria-label="Send message"
       title="Send"
-      className="inline-flex h-11 w-11 shrink-0 md:h-8 md:w-8 cursor-default items-center justify-center rounded-full border border-subtle bg-hover/70 text-ink-dim/60"
+      className="inline-flex h-10 w-10 shrink-0 md:h-8 md:w-8 cursor-default items-center justify-center rounded-full border border-subtle bg-hover/70 text-ink-dim/60"
     >
       <ArrowUp className="h-4 w-4" />
     </button>
@@ -372,8 +372,8 @@ export function PowerComposer(props: {
           />
         </div>
         <div className="flex items-center gap-2 border-t border-subtle px-2.5 pb-2 pt-1 text-[10px] text-ink-muted md:gap-1.5">
-          <button type="button" onClick={() => fileRef.current?.click()} title="Attach files" aria-label="Attach files" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
-            <Paperclip className="h-3.5 w-3.5" />
+          <button type="button" onClick={() => fileRef.current?.click()} title="Attach files" aria-label="Attach files" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
+            <Paperclip className="h-4 w-4 md:h-3.5 md:w-3.5" />
           </button>
           {isAcp && modes.length ? (
             <Select
@@ -381,8 +381,8 @@ export function PowerComposer(props: {
               testId="acp-mode-select"
               value={acpModeValue}
               variant="pill"
-              className="max-w-36 shrink"
-              mobileIcon={(() => { const I = modeIcon(acpModeValue); return <I className="h-3.5 w-3.5" />; })()}
+              className="max-w-36 shrink-0"
+              mobileIcon={(() => { const I = modeIcon(acpModeValue); return <I className="h-4 w-4" />; })()}
               options={modes.map((m) => ({ value: m, label: m }))}
               onChange={(mode) => {
                 if (!mode) return;
@@ -408,8 +408,8 @@ export function PowerComposer(props: {
             {note || steerNote ? (
               <span className="hidden min-w-0 max-w-40 truncate text-[10px] text-ink-muted md:inline" title={note || steerNote}>{note || steerNote}</span>
             ) : null}
-            <button type="button" onClick={recording ? stopRecording : () => void startRecording()} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8" aria-label="Voice input" title="Voice input">
-              <Mic className={`h-3.5 w-3.5 ${recording ? "animate-pulse text-ink-primary" : ""}`} />
+            <button type="button" onClick={recording ? stopRecording : () => void startRecording()} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8" aria-label="Voice input" title="Voice input">
+              <Mic className={`h-4 w-4 md:h-3.5 md:w-3.5 ${recording ? "animate-pulse text-ink-primary" : ""}`} />
             </button>
             {sendButton}
           </div>

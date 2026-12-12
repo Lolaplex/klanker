@@ -1163,10 +1163,10 @@ export function App() {
   };
 
   const openSettings = (tab?: SettingsTab | unknown) => {
+    setNavOpen(false);
     // Wired both as a deep-link opener and a bare click handler — a raw
     // MouseEvent arriving as `tab` must degrade to the default, never
     // poison settingsInitialTab into an empty panel.
-    setNavOpen(false);
     setSettingsInitialTab(typeof tab === "string" && tab ? (tab as SettingsTab) : "providers");
     setSettingsOpen(true);
   };

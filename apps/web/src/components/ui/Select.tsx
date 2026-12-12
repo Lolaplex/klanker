@@ -38,8 +38,11 @@ export function Select({
 }) {
   const hasWidth = /(?:^|\s)w-/.test(className);
   const selectedOption = options.find((o) => o.value === value);
+  const pillBase = "inline-flex items-center gap-1.5 rounded-full border border-subtle bg-transparent text-[11px] font-mono text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary focus:border-strong outline-none transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed h-10 md:h-8 whitespace-nowrap";
   const variantClass = variant === "pill"
-    ? "inline-flex items-center justify-between gap-1.5 rounded-full border border-subtle bg-transparent px-2.5 text-[11px] font-mono text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary focus:border-strong outline-none transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed h-11 md:h-8 whitespace-nowrap"
+    ? mobileIcon
+      ? `${pillBase} w-10 justify-center px-0 md:w-auto md:justify-between md:px-2.5`
+      : `${pillBase} justify-between px-2.5`
     : variant === "compact"
       ? `${hasWidth ? "" : "w-full "}h-8 min-h-0 bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2 py-1 text-[11px] text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`
       : `${hasWidth ? "" : "w-full "}bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`;
