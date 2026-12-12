@@ -273,12 +273,16 @@ web bundle). `klanker serve` is where the layers join:
   pick the newest semantic `updated_at` snapshot from the op log and
   merge through `merge_portable_prefs` without touching host-local
   channels, targets, vault secrets, or re-firing the save hook.
-- `migrate.py` — `klanker migrate --to-store`: folds `personas/`,
-  `config.json`, `memory/` into `persona:<id>` / `cfg:<key>` /
-  `mem:<slug>` datoms (`origin_actor="import@<host>:store"`). The store
-  copy is scrubbed — secret-named keys, credential-shaped values and
-  embedded credentials are redacted; only env-indirection names survive.
-  `--archive` moves sources to `<ws>/archive/pre-store/` unchanged.
+- `migrate.py` — `klanker migrate --to-store`: folds `personas/` and
+  `memory/` into `persona:<id>` / `mem:<slug>` datoms
+  (`origin_actor="import@<host>:store"`). The store copy is scrubbed —
+  secret-named keys, credential-shaped values and embedded credentials
+  are redacted; only env-indirection names survive. `--archive` moves
+  sources to `<ws>/archive/pre-store/` unchanged. `config.json` is
+  deliberately not projected (agents-board #272): the runtime reads the
+  file, nothing consumed cfg:* datoms, and projecting them broadcast
+  topology data to every peer for zero function. The cfg attrs stay
+  registered so historical ops never hit unknown_attr refusals.
 - `usermigrate.py` — automatic user-plane migration, run once per
   serve boot inside the init thread strictly BEFORE
   `sync_rt.start()`/`user_rt.start()` (a `project_memory` tick during

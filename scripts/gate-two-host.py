@@ -981,16 +981,16 @@ class Gate:
                    and SUFFIX in gen.read_text(encoding="utf-8"),
                    f"render={ren} file={gen.name if gen.is_file() else '-'}")
 
-        # --- cfg domain convergence (second syncable domain) -------------
-        cfg_ok = ingest_datoms(
+        # --- persona domain convergence (second syncable domain) ---------
+        persona_ok = ingest_datoms(
             node_a, ALPHA,
-            [(f"cfg:gate{SUFFIX}", "cfg:value", f"cfg-{SUFFIX}")]) >= 1
-        cfg_ok = cfg_ok and poll(lambda: _sql(
+            [(f"persona:gate{SUFFIX}", "persona:name", f"gate-{SUFFIX}")]) >= 1
+        persona_ok = persona_ok and poll(lambda: _sql(
             node_b, ALPHA,
-            "SELECT v FROM v_current WHERE e=? AND a='cfg:value'",
-            (f"cfg:gate{SUFFIX}",)) == [[f"cfg-{SUFFIX}"]] or None,
+            "SELECT v FROM v_current WHERE e=? AND a='persona:name'",
+            (f"persona:gate{SUFFIX}",)) == [[f"gate-{SUFFIX}"]] or None,
             timeout=90)
-        self.check("cfg:* datom converges A -> B", bool(cfg_ok))
+        self.check("persona:* datom converges A -> B", bool(persona_ok))
 
         # --- a paired non-member device (dev_c) probes every ACL ---------
         dev_c, tok_c = self._pair_dev_c(node_h)
