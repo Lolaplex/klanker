@@ -64,6 +64,12 @@ RUN --mount=type=secret,id=github_token \
     python scripts/dev-suite.py --emit > /tmp/suite-reqs.txt; \
     pip install --no-cache-dir -r /tmp/suite-reqs.txt
 
+# See Dockerfile: operator-owned workspace tooling (personal_tools.py —
+# briefing cron, backup verbs) runs inside the image and needs httpx
+# (klanker#287). Image-level requirement, verified at build time.
+RUN pip install --no-cache-dir "httpx>=0.27,<1" \
+    && python -c "import httpx; print('httpx image check:', httpx.__version__)"
+
 COPY src ./src
 COPY --from=web /web/dist ./src/klanker/_web
 RUN if [ "$SUITE_REF" = "main" ]; then export KLANKER_RELEASE=1; fi; \
