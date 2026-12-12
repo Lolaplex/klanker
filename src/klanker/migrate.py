@@ -2,9 +2,13 @@
 
 One-way, idempotent import (klanker#143 / frontier #19):
 - personas/<id>/persona.json  -> persona:<id> entities
-- config.json scalar settings -> cfg:<key> entities (key_env refs only —
-  secret *values* never become datoms)
 - memory/**/*.md, *.yaml, *.yml -> mem:<slug> entities (text redacted)
+
+config.json is deliberately NOT projected: the runtime reads the file,
+nothing consumes cfg:* datoms, and projecting them broadcast topology/
+preference data to every peer for zero function (agents-board #272). The
+attrs stay registered in store_domains.py so historical/in-flight ops
+never hit unknown_attr refusals — they are simply never written anymore.
 
 Identity: origin_actor="import@<host>:store", origin_seq=1..N per run,
 monotonic across runs and assigned in deterministic (domain, relpath,
@@ -821,52 +825,6 @@ def project_personas(conn, ws_dir: Path, node: str = "") -> dict:
     return stats
 
 
-def _migrate_config(conn, ws_dir: Path, imp: _Importer):
-    """Collect config units. Returns (stats, pending, cfg_path)."""
-    cfg = ws_dir / "config.json"
-    stats = {"imported": 0, "dupes": 0, "skipped_secret": 0, "archived": 0}
-    pending = []
-    if not cfg.is_file():
-        return stats, pending, cfg
-    try:
-        doc = json.loads(cfg.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return stats, pending, cfg
-    if not isinstance(doc, dict):
-        return stats, pending, cfg
-    clean, refs, dropped = scrub_secrets(doc)
-    stats["skipped_secret"] += dropped + len(refs)
-    # Only an env indirection may be recorded for a secret -- never a value.
-    for path, env in refs:
-        e = f"cfg:{path}"
-        u = imp.submit("config", "config.json", f"env:{path}",
-                       [(e, "cfg:key", path, True),
-                        (e, "cfg:key_env", env, True)])
-        pending.append((u, cfg))
-    for key in sorted(clean):
-        v = clean[key]
-        if isinstance(v, (dict, list)):
-            v = json.dumps(v, sort_keys=True)
-        e = f"cfg:{key}"
-        u = imp.submit("config", "config.json", key,
-                       [(e, "cfg:key", key, True),
-                        (e, "cfg:value", str(v), True)])
-        pending.append((u, cfg))
-    return stats, pending, cfg
-
-
-def migrate_config(conn, ws_dir: Path, archive: bool,
-                   node: str = "") -> dict:
-    imp = _Importer(conn, node)
-    stats, pending, cfg = _migrate_config(conn, ws_dir, imp)
-    imp.flush()
-    settled = _settle(stats, pending, False, ws_dir)
-    if archive and pending and cfg.is_file():
-        _archive(ws_dir, cfg)
-        settled["archived"] += 1
-    return settled
-
-
 MEMORY_SUFFIXES = (".md", ".yaml", ".yml")
 MEMORY_MAX_BYTES = 1024 * 1024
 MEMORY_MAX_ENV = "KLANKER_MIGRATE_MEMORY_MAX_BYTES"
@@ -1310,16 +1268,11 @@ def migrate_to_store(ws_dir: str | Path, *, archive: bool = False,
         imp = _Importer(conn, node)
         warnings: list[str] = []
         pstats, ppending = _migrate_personas(conn, ws_dir, imp)
-        cstats, cpending, ccfg = _migrate_config(conn, ws_dir, imp)
         mstats, mpending = _migrate_memory(
             conn, ws_dir, imp, memory_max_bytes, warnings)
         imp.flush()
         out: dict = {}
         out["personas"] = _settle(pstats, ppending, archive, ws_dir)
-        out["config"] = _settle(cstats, cpending, False, ws_dir)
-        if archive and cpending and ccfg.is_file():
-            _archive(ws_dir, ccfg)
-            out["config"]["archived"] += 1
         out["memory"] = _settle(mstats, mpending, archive, ws_dir)
         # store -> files leg right after import: retracted mem:* entities
         # drop their generated projection file (klanker#155)

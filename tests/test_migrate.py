@@ -1,4 +1,4 @@
-"""migrate --to-store: personas/config/memory -> store.db, idempotent."""
+"""migrate --to-store: personas/memory -> store.db, idempotent."""
 import json
 import os
 import time
@@ -346,24 +346,29 @@ def test_project_personas_scrubs_secrets_everywhere(tmp_path):
         conn.close()
 
 
-def test_config_secrets_never_import_values(tmp_path):
+def test_config_is_never_projected(tmp_path):
+    """agents-board #272: config.json is runtime-read file state, not a
+    datom domain — a migrated workspace produces zero cfg:* datoms and the
+    file is left alone."""
     ws = _ws(tmp_path)
     (ws / "config.json").write_text(json.dumps({
         "model": "k2",
         "openai_api_key": "sk-live-secret",
-        "relay_token": "RELAY_TOKEN",   # env indirection, allowed
+        "relay_token": "RELAY_TOKEN",
     }), encoding="utf-8")
     stats = migrate_to_store(ws, archive=False)
-    assert stats["config"]["skipped_secret"] == 2
+    assert "config" not in stats
     conn = connect(ws / "store.db")
-    store = Store(conn, "t")
-    assert "cfg:value" not in _view(store, "cfg:openai_api_key")
-    assert _view(store, "cfg:model")["cfg:value"] == "k2"
-    assert _view(store, "cfg:relay_token")["cfg:key_env"] == "RELAY_TOKEN"
-    # raw secret nowhere in the db
-    for row in conn.execute("SELECT v FROM datom"):
-        assert "sk-live-secret" not in str(row[0])
-    conn.close()
+    try:
+        cfg_rows = [r for r in conn.execute(
+            "SELECT e, a, v FROM datom WHERE e LIKE 'cfg:%'")]
+        assert cfg_rows == []
+        for row in conn.execute("SELECT v FROM datom"):
+            assert "sk-live-secret" not in str(row[0])
+    finally:
+        conn.close()
+    assert json.loads((ws / "config.json").read_text(
+        encoding="utf-8"))["model"] == "k2"
 
 
 def test_memory_md_import(tmp_path):
@@ -397,39 +402,27 @@ def test_default_keeps_sources(tmp_path):
 
 def test_nested_secrets_never_import(tmp_path):
     ws = _ws(tmp_path)
-    (ws / "config.json").write_text(json.dumps({
-        "theme": "dark",
-        "providers": {
-            "openrouter": {"api_key": "sk-or-NESTED1", "model": "x/y"},
-            "local": {"url": "http://127.0.0.1:1234", "api_key": "LOCAL_KEY",
-                      "headers": {"Authorization": "Bearer NESTED2"}},
-            "list": [{"token": "NESTED3"}, "ghp_NESTED4abcdefgh", "ok"],
-        },
-        "hotkey": "ctrl+space",
-    }), encoding="utf-8")
     (ws / "personas" / "coder" / "persona.json").write_text(json.dumps(
         {"id": "coder", "env": {"GITHUB_TOKEN": "gho_NESTED5"},
-         "mcp": [{"password": "NESTED6"}]}), encoding="utf-8")
+         "mcp": [{"password": "NESTED6"}],
+         "providers": {
+             "openrouter": {"api_key": "sk-or-NESTED1", "model": "x/y"},
+             "local": {"url": "http://127.0.0.1:1234",
+                       "headers": {"Authorization": "Bearer NESTED2"}},
+             "list": [{"token": "NESTED3"}, "ghp_NESTED4abcdefgh", "ok"],
+         }}), encoding="utf-8")
     stats = migrate_to_store(ws)
-    assert stats["config"]["skipped_secret"] == 5  # 4 values + 1 env ref
-    assert stats["personas"]["skipped_secret"] == 2
+    assert stats["personas"]["skipped_secret"] >= 2
     conn = connect(ws / "store.db")
     blob = " ".join(str(r[0]) for r in conn.execute("SELECT v FROM datom"))
     for n in range(1, 7):
         assert f"NESTED{n}" not in blob
-    store = Store(conn, "t")
-    prov = json.loads(_view(store, "cfg:providers")["cfg:value"])
-    assert prov["openrouter"] == {"model": "x/y"}
-    assert prov["list"] == [{}, "ok"]
-    assert "api_key" not in prov["local"]
-    assert _view(store, "cfg:providers.local.api_key")["cfg:key_env"] == "LOCAL_KEY"
-    assert _view(store, "cfg:hotkey")["cfg:value"] == "ctrl+space"
     conn.close()
 
 
 def test_import_actor_is_host_scoped(tmp_path):
     ws = _ws(tmp_path)
-    (ws / "config.json").write_text(json.dumps({"model": "k2"}), encoding="utf-8")
+    (ws / "memory" / "N.md").write_text("# n", encoding="utf-8")
     migrate_to_store(ws, node="hostA")
     conn = connect(ws / "store.db")
     actors = {r[0] for r in conn.execute(
@@ -441,10 +434,10 @@ def test_import_actor_is_host_scoped(tmp_path):
 def test_import_seq_is_monotonic_and_deterministic(tmp_path):
     """origin_seq runs 1..N in (domain, relpath, line) order — never mtime."""
     ws = _ws(tmp_path)
-    (ws / "config.json").write_text(json.dumps({"b": "2", "a": "1"}), encoding="utf-8")
     (ws / "personas" / "coder" / "persona.json").write_text(
         json.dumps({"id": "coder"}), encoding="utf-8")
     (ws / "memory" / "N.md").write_text("# n", encoding="utf-8")
+    (ws / "memory" / "M.md").write_text("# m", encoding="utf-8")
     migrate_to_store(ws, node="h")
     conn = connect(ws / "store.db")
     seqs = [r[0] for r in conn.execute(
@@ -455,13 +448,13 @@ def test_import_seq_is_monotonic_and_deterministic(tmp_path):
     n_tx = conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0]
     conn.close()
     stats = migrate_to_store(ws, node="h")
-    assert stats["config"]["dupes"] == 2
+    assert stats["memory"]["dupes"] == 2
     conn = connect(ws / "store.db")
     assert conn.execute("SELECT COUNT(*) FROM tx").fetchone()[0] == n_tx
     # a changed file re-imports under the NEXT seq — not a reused mtime
-    (ws / "config.json").write_text(json.dumps({"b": "2", "a": "9"}), encoding="utf-8")
+    (ws / "memory" / "N.md").write_text("# n changed", encoding="utf-8")
     stats = migrate_to_store(ws, node="h")
-    assert stats["config"]["imported"] == 1
+    assert stats["memory"]["imported"] == 1
     seqs = [r[0] for r in conn.execute(
         "SELECT origin_seq FROM tx WHERE origin_actor = 'import@h:store'"
         " ORDER BY origin_seq")]
@@ -486,17 +479,17 @@ def test_idempotent_and_archive(tmp_path):
 
 def test_changed_file_reimports(tmp_path):
     ws = _ws(tmp_path)
-    cfg = ws / "config.json"
-    cfg.write_text(json.dumps({"model": "k1"}), encoding="utf-8")
+    mem = ws / "memory" / "N.md"
+    mem.write_text("# v1", encoding="utf-8")
     migrate_to_store(ws, archive=False)
     time.sleep(0.01)
-    os.utime(cfg, (time.time() + 5, time.time() + 5))
-    cfg.write_text(json.dumps({"model": "k2"}), encoding="utf-8")
-    os.utime(cfg, (time.time() + 5, time.time() + 5))
+    os.utime(mem, (time.time() + 5, time.time() + 5))
+    mem.write_text("# v2", encoding="utf-8")
+    os.utime(mem, (time.time() + 5, time.time() + 5))
     stats = migrate_to_store(ws, archive=False)
-    assert stats["config"]["imported"] == 1
+    assert stats["memory"]["imported"] == 1
     conn = connect(ws / "store.db")
-    assert _view(Store(conn, "t"), "cfg:model")["cfg:value"] == "k2"
+    assert "v2" in _view(Store(conn, "t"), "mem:N")["mem:text"]
     conn.close()
 
 
@@ -799,8 +792,8 @@ def test_cli_rejects_negative_memory_limit_env(tmp_path, monkeypatch, capsys):
 
 def test_secret_named_container_redacts_all_leaves(tmp_path):
     ws = _ws(tmp_path)
-    (ws / "config.json").write_text(json.dumps({
-        "model": "k2",
+    (ws / "personas" / "coder" / "persona.json").write_text(json.dumps({
+        "id": "coder",
         "secrets": {"db": "plain", "other": {"deep": "hidden"}},
         "vault": ["a1", {"x": "b2"}, 3],
     }), encoding="utf-8")
@@ -813,11 +806,7 @@ def test_secret_named_container_redacts_all_leaves(tmp_path):
         conn.close()
     for leaked in ("plain", "hidden", "a1", "b2"):
         assert leaked not in blob
-    assert stats["config"]["skipped_secret"] >= 2
-    store = Store(conn2 := connect(ws / "store.db"), "t")
-    prov = json.loads(_view(store, "cfg:secrets")["cfg:value"])
-    assert prov == {"db": "[REDACTED]", "other": {"deep": "[REDACTED]"}}
-    conn2.close()
+    assert stats["personas"]["skipped_secret"] >= 2
 
 
 def test_redact_text_inline_comment_before_whitespace():

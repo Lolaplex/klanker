@@ -477,7 +477,7 @@ def build_parser() -> argparse.ArgumentParser:
         "migrate", help="Migrate file domains into store.db datoms")
     migrate_p.add_argument(
         "--to-store", action="store_true",
-        help="Import personas/config/memory into <ws>/store.db")
+        help="Import personas/memory into <ws>/store.db")
     migrate_p.add_argument(
         "--user-split", action="store_true",
         help="Move personal memory/rules/skills/calendar into the user plane"

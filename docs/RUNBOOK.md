@@ -77,8 +77,10 @@ klanker migrate --to-store --workspace <id> --archive
 ```
 
 - Imports `personas/<id>/persona.json` → `persona:<id>`,
-  `config.json` scalars → `cfg:<key>`, `memory/**` → `mem:<slug>`
-  datoms (idempotent; `origin_actor="import@<host>:store"`).
+  `memory/**` → `mem:<slug>` datoms (idempotent;
+  `origin_actor="import@<host>:store"`). `config.json` is not
+  projected (agents-board #272) — the cfg attrs stay registered for
+  historical ops, nothing writes them.
 - The store copy is scrubbed: secret-named keys, credential-shaped
   values and embedded credentials are redacted; only env-indirection
   names (`"OPENAI_API_KEY"`) may be recorded.
