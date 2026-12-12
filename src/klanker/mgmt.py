@@ -740,12 +740,17 @@ def ws_invite_proxy(ws_id: str, ttl_sec: int = 86400) -> dict | None:
                 "status": 502}
     try:
         from .wshare import _post_ws_announce
+        from .wssync import (_effective_policy, _metadata_payload_fields,
+                             _workspace_metadata)
 
+        ws = host.workspace(ws_id)  # refresh post policy/owner writes
         payload = {
             "ws": ws_id,
             "label": str(getattr(ws, "label", "") or ""),
             "owner": own,
             "sync_hosts": sorted(members),
+            "sync_policy": _effective_policy(ws),
+            **_metadata_payload_fields(_workspace_metadata(ws)),
             "seq": int(time.time() * 1000),
         }
         origin = str(getattr(ws, "origin_host_id", "") or "")

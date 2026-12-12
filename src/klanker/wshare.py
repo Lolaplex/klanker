@@ -381,13 +381,20 @@ def cmd_ws_invite(args) -> int:
     try:
         # The hub authorizes /v1/ws/invite against ITS workspace copy.
         # A short-lived CLI cannot wait for the serve reconcile tick, so
-        # upstream the ownership announce synchronously first.
+        # upstream the ownership announce synchronously first. It must carry
+        # the same portable metadata as runtime announces — an invited spoke
+        # may adopt before this short-lived CLI host ever runs serve again.
+        from .wssync import (_metadata_payload_fields,
+                             _workspace_metadata)
+
+        ws = host.workspace(ws_id)  # refresh post policy/owner writes
         payload = {
             "ws": ws_id,
             "label": str(getattr(ws, "label", "") or ""),
             "owner": own,
             "sync_hosts": sorted(members),
             "sync_policy": policy,
+            **_metadata_payload_fields(_workspace_metadata(ws)),
             "seq": int(time.time() * 1000),
         }
         origin = str(getattr(ws, "origin_host_id", "") or "")

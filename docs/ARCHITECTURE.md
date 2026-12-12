@@ -54,6 +54,24 @@ hub channel. Nothing else crosses the wire.
   - `execution`: `{owner, failover: standby | none, lease_sec}` —
     `owner` is the peer id that owns execution (or `""`),
     `lease_sec` an int in `[15, 3600]`.
+  - `ws:announce` carries the portable workspace-metadata desired state:
+    `repos` (strictly without checkout paths), `default_host`, the
+    execution triple `owner/failover/lease_sec`, `default_persona`, and
+    `isolation`. One canonical metadata digest participates in the
+    announce fingerprint, so metadata-only edits re-gossip. In mixed
+    fleets, a frame with none of these keys is a legacy announce and
+    leaves existing metadata alone; if any key is present, all parts are
+    required and malformed/partial metadata rejects the whole announce
+    before provisioning. The wire `execution.owner` is a claim for
+    dispatch/UX; hub ownership guards, explicit succession, leases, and
+    409 conflict resolution remain the authority — gossip never by
+    itself licenses execution.
+  - The remaining execution knobs are host-local hardening/capability
+    overrides and never enter the wire blob: `allow_guest_local`,
+    `allow_host_git`, `guest_mode`, `container_net`,
+    `container_pids_limit`, `container_memory`, and `container_cpus`.
+    Likewise `workdir`, attached-folder paths, browser profile, and
+    approval mode stay host-local.
 - `secrets.py` owns the host vault: `<host>/secrets/host.json` and
   `<host>/secrets/ws-<id>.json` (0700/0600). `resolve_secret` default
   order for workspace/provider secrets is `ws-<id>.json` > legacy
