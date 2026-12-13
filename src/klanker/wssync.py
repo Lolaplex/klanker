@@ -909,6 +909,7 @@ class WsSync:
         self._event_peer = _safe_peer(peer_id)
         self._send = send          # fn(kind, payload) -> channel frame
         self._origin_only = origin_only
+        self._is_hub = bool(is_hub)
         self._last_push = 0.0
         # DID-D3 frame signing (klanker#331): the default signer auto-signs
         # outgoing ops whenever this host holds a device key (never mints
@@ -934,12 +935,22 @@ class WsSync:
         elif verify_envelope is not None:
             self._verify_envelope = verify_envelope
         else:
-            from .oplog_auth import make_ws_verifier
+            from .oplog_auth import make_ws_verifier, store_trusted_signers
 
+            if trusted_signers is False:
+                eff_trusted = None
+            elif trusted_signers is not None:
+                eff_trusted = trusted_signers
+            elif not is_hub:
+                # klanker#339: Spokes automatically pin signers against the
+                # hub-published fleet_key:* directory once replicated.
+                eff_trusted = lambda conn=self.conn: store_trusted_signers(conn)
+            else:
+                eff_trusted = None
             self._verify_envelope = make_ws_verifier(
                 self.conn, ws_id, peer_device_id=peer_id,
                 peer_node=peer_node, is_hub=is_hub,
-                trusted_signers=trusted_signers)
+                trusted_signers=eff_trusted)
 
     def close(self) -> None:
         with self._db:
@@ -2787,6 +2798,18 @@ class SyncRuntime:
                     is_hub=True,
                 )
                 self._hub_workers[key] = w
+                # klanker#339: seed fleet pubkey directory before first fan-out
+                # so spokes receive trusted signers ahead of peer ops.
+                try:
+                    from .oplog_auth import publish_fleet_keys
+
+                    members = set(entry.get("hosts") or ())
+                    with w._db:
+                        publish_fleet_keys(
+                            w.conn, ws_members=members, node=w.local_node)
+                except Exception:  # noqa: BLE001 - best-effort on keyless hosts
+                    log.debug("ws %s: fleet_key publish on worker create skipped",
+                              ws_id, exc_info=True)
             return w
 
     @staticmethod
@@ -3211,6 +3234,14 @@ class SyncRuntime:
         from .ufilesync import project_workspace_ufiles, render_workspace_ufiles
 
         with w._db:
+            if getattr(w, "_is_hub", False):
+                from .oplog_auth import publish_fleet_keys
+
+                with self._lock:
+                    entry = self._ws_lookup.get(w.ws_id) or {}
+                    members = set(entry.get("hosts") or ())
+                publish_fleet_keys(
+                    w.conn, ws_members=members, node=w.local_node)
             project_traces(w.conn, w.ws_dir, node=w.local_node)
             project_memory(w.conn, w.ws_dir, node=w.local_node)
             project_personas(w.conn, w.ws_dir, node=w.local_node)

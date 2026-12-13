@@ -69,6 +69,7 @@ class UserSync:
         peer_node: str = "",
         sign_envelope=None,
         verify_envelope=None,
+        expected_did=None,
     ) -> None:
         self.uid = str(uid)
         self.peer = str(peer_id)
@@ -105,9 +106,33 @@ class UserSync:
         elif verify_envelope is not None:
             self._verify_envelope = verify_envelope
         else:
-            from .oplog_auth import make_user_verifier
+            from .oplog_auth import (
+                make_user_verifier,
+                record_user_signer_pin,
+                resolve_user_expected_did,
+            )
 
-            self._verify_envelope = make_user_verifier(self.conn, self.uid)
+            if expected_did is False:
+                eff_expected = None
+                on_verified = None
+            elif expected_did is not None:
+                eff_expected = expected_did
+                on_verified = None
+            else:
+                # klanker#340: Pin user-plane signers to local user key,
+                # replicated user_key:<uid>, user.json did, or TOFU pin.
+                eff_expected = (
+                    lambda conn=self.conn, u=self.uid, d=self.user_dir:
+                    resolve_user_expected_did(conn, u, d)
+                )
+                on_verified = (
+                    lambda did, u=self.uid, d=self.user_dir:
+                    record_user_signer_pin(d, u, did)
+                )
+            self._verify_envelope = make_user_verifier(
+                self.conn, self.uid,
+                expected_did=eff_expected,
+                on_verified_signer=on_verified)
 
     def close(self) -> None:
         with self._db:
@@ -125,6 +150,14 @@ class UserSync:
         return frame
 
     def _deliver_once(self) -> int:
+        # klanker#340: Publish local user-plane signing DID idempotently so
+        # sibling owner hosts receive user_key:<uid> and pin the signer.
+        try:
+            from .oplog_auth import publish_user_key
+
+            publish_user_key(self.conn, self.uid, node=self.local_node)
+        except Exception:  # noqa: BLE001 - keyless host stays no-op
+            log.debug("user %s: publish_user_key skipped", self.uid, exc_info=True)
         local = local_origin_prefixes(self.local_node)
         exclude = local_origin_prefixes(self.peer_node) \
             if self.peer_node and self.peer_node != self.local_node else ()

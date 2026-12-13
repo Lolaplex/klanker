@@ -20,9 +20,12 @@ history stays valid — revocation never rewrites the past.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
+import tempfile
 import threading
+from pathlib import Path
 from typing import Any, Callable
 
 log = logging.getLogger(__name__)
@@ -177,6 +180,297 @@ def is_signer_revoked(conn, signer_did: str, op_hlc: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Fleet pubkey directory (klanker#339) & user-plane signer pinning (#340)
+# ---------------------------------------------------------------------------
+
+def _local_device_did() -> str:
+    """This host's device did:key when a key file already exists, else ''."""
+    try:
+        from agents_keys.store import key_path, load
+        from agents_relay.devicekeys import DEVICE_KEY_SLUG
+
+        if not key_path(DEVICE_KEY_SLUG).is_file():
+            return ""
+        _key, did, _path = load(DEVICE_KEY_SLUG)
+        did = str(did or "").strip()
+        return did if did.startswith("did:key:z") else ""
+    except Exception:  # noqa: BLE001 - relay/keys absent or unkeyed
+        return ""
+
+
+def _local_user_did(uid: str) -> str:
+    """This host's user-plane did:key for ``uid`` when present, else ''."""
+    try:
+        from agents_keys.store import key_path, load
+        from agents_relay.devicekeys import user_key_slug
+
+        slug = user_key_slug(uid)
+        if not key_path(slug).is_file():
+            return ""
+        _key, did, _path = load(slug)
+        did = str(did or "").strip()
+        return did if did.startswith("did:key:z") else ""
+    except Exception:  # noqa: BLE001 - relay/keys absent or unkeyed
+        return ""
+
+
+def _bool_datom(value: Any, *, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    if text in ("true", "1", "yes"):
+        return True
+    if text in ("false", "0", "no"):
+        return False
+    return default
+
+
+def store_fleet_key_directory(conn) -> dict[str, dict[str, Any]]:
+    """``{did: {device_id, role, host_id, active}}`` from ``fleet_key:*`` datoms.
+
+    Fail-closed: DB query errors raise loudly instead of returning an empty map.
+    """
+    try:
+        rows = conn.execute(
+            "SELECT e, a, v FROM v_current WHERE a IN ("
+            "'fleet_key:did', 'fleet_key:device_id', 'fleet_key:role',"
+            " 'fleet_key:host_id', 'fleet_key:active')").fetchall()
+    except Exception as exc:  # noqa: BLE001 - fail closed loud
+        log.error("store_fleet_key_directory query failed: %s", exc)
+        raise
+    per: dict[str, dict[str, str]] = {}
+    for entity, attr, value in rows:
+        per.setdefault(str(entity), {})[str(attr)] = str(value or "")
+    out: dict[str, dict[str, Any]] = {}
+    for entity, rec in per.items():
+        did = rec.get("fleet_key:did", "").strip()
+        if not did and entity.startswith("fleet_key:"):
+            did = entity.removeprefix("fleet_key:").strip()
+        if not did.startswith("did:key:z"):
+            continue
+        out[did] = {
+            "device_id": rec.get("fleet_key:device_id", "").strip(),
+            "role": rec.get("fleet_key:role", "").strip() or "host",
+            "host_id": rec.get("fleet_key:host_id", "").strip(),
+            "active": _bool_datom(rec.get("fleet_key:active"), default=True),
+        }
+    return out
+
+
+def store_trusted_signers(conn) -> set[str]:
+    """Active fleet pubkey DIDs from the replicated ``fleet_key:*`` directory.
+
+    Empty set before the first directory arrives (cold bootstrap); once
+    populated, spokes enforce ``untrusted_signer`` against this live set.
+    """
+    return {
+        did for did, row in store_fleet_key_directory(conn).items()
+        if row.get("active")
+    }
+
+
+def publish_fleet_keys(conn, *, ws_members: set[str] | None = None,
+                       node: str = "") -> int:
+    """Idempotently publish hub + paired-device pubkeys into ``fleet_key:*``.
+
+    No-op on keyless hosts (so we never emit unsigned ``fleet_key:*`` datoms).
+    Minimal disclosure: when ``ws_members`` is given, non-``host`` guest
+    devices outside that workspace's member set are omitted.
+    """
+    hub_did = _local_device_did()
+    if not hub_did:
+        return 0
+    from agents_store.ingest import ingest
+    from agents_wire.hlc import fresh_ord
+
+    from .msgsync import actor, local_node_id, next_seq
+    from .store_domains import ensure_domains
+
+    ensure_domains(conn)
+    node = node or local_node_id()
+    hub_host_id = ""
+    try:
+        from agents_workspace import Host
+
+        hub_host_id = str(Host.from_env().host_id() or "")
+    except Exception:  # noqa: BLE001
+        pass
+
+    desired: dict[str, dict[str, Any]] = {
+        hub_did: {
+            "device_id": node,
+            "role": "host",
+            "host_id": hub_host_id or node,
+            "active": True,
+        },
+    }
+    try:
+        from agents_relay.devices import load_devices
+
+        devices = load_devices() or {}
+    except Exception:  # noqa: BLE001
+        devices = {}
+    for dev_id, meta in sorted(devices.items()):
+        if not isinstance(meta, dict):
+            continue
+        did = str(meta.get("pubkey_did") or "").strip()
+        if not did.startswith("did:key:z"):
+            continue
+        role = str(meta.get("role") or "host").strip() or "host"
+        if ws_members is not None and role != "host" and str(dev_id) not in ws_members:
+            continue
+        desired[did] = {
+            "device_id": str(dev_id),
+            "role": role,
+            "host_id": str(meta.get("host_id") or ""),
+            "active": True,
+        }
+
+    current = store_fleet_key_directory(conn)
+    # Deactivate previously-published keys no longer in the active fleet set.
+    for did, prev in current.items():
+        if did not in desired and prev.get("active"):
+            desired[did] = {
+                "device_id": prev.get("device_id", ""),
+                "role": prev.get("role", "host"),
+                "host_id": prev.get("host_id", ""),
+                "active": False,
+            }
+
+    changed = [
+        (did, entry) for did, entry in sorted(desired.items())
+        if current.get(did) != entry
+    ]
+    if not changed:
+        return 0
+
+    hlc = fresh_ord(conn, node)
+    datoms: list[tuple[str, str, str, bool]] = []
+    for did, entry in changed:
+        entity = f"fleet_key:{did}"
+        datoms.extend([
+            (entity, "fleet_key:did", did, True),
+            (entity, "fleet_key:device_id", str(entry["device_id"]), True),
+            (entity, "fleet_key:role", str(entry["role"]), True),
+            (entity, "fleet_key:host_id", str(entry["host_id"]), True),
+            (entity, "fleet_key:active", "true" if entry["active"] else "false", True),
+        ])
+    origin = actor("proj", node, "fleet_key")
+    res = ingest(conn, origin, next_seq(conn, origin), hlc, datoms)
+    if res.refused:
+        log.warning("fleet_key directory datoms refused (%d)", len(res.refused))
+        return 0
+    return len(changed)
+
+
+def store_user_key_did(conn, uid: str) -> str:
+    """Replicated ``user_key:<uid>`` signing DID from ``v_current``, or ''."""
+    entity = f"user_key:{uid}"
+    try:
+        rows = conn.execute(
+            "SELECT v FROM v_current WHERE e = ? AND a = 'user_key:did'",
+            (entity,)).fetchall()
+    except Exception as exc:  # noqa: BLE001 - fail closed loud
+        log.error("store_user_key_did query failed: %s", exc)
+        raise
+    for (val,) in rows:
+        did = str(val or "").strip()
+        if did.startswith("did:key:z"):
+            return did
+    return ""
+
+
+def publish_user_key(conn, uid: str, *, node: str = "") -> bool:
+    """Idempotently publish this host's user-plane DID into ``user_key:<uid>``."""
+    did = _local_user_did(uid)
+    if not did:
+        return False
+    from agents_store.ingest import ingest
+    from agents_wire.hlc import fresh_ord
+
+    from .msgsync import actor, local_node_id, next_seq
+    from .store_domains import ensure_domains
+
+    ensure_domains(conn)
+    if store_user_key_did(conn, uid) == did:
+        return False
+    node = node or local_node_id()
+    hlc = fresh_ord(conn, node)
+    entity = f"user_key:{uid}"
+    origin = actor("proj", node, f"user_key:{uid}")
+    datoms = [
+        (entity, "user_key:uid", str(uid), True),
+        (entity, "user_key:did", did, True),
+    ]
+    res = ingest(conn, origin, next_seq(conn, origin), hlc, datoms)
+    if res.refused:
+        log.warning("user_key datoms refused for %s", uid)
+        return False
+    return True
+
+
+def _read_json_did(path: Path) -> str:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    did = str(data.get("did") or "").strip()
+    return did if did.startswith("did:key:z") else ""
+
+
+def record_user_signer_pin(user_dir: str | Path, uid: str, did: str) -> None:
+    """Persist TOFU user-plane signer pin in ``<user_dir>/signer_pin.json``."""
+    did = str(did or "").strip()
+    if not did.startswith("did:key:z"):
+        return
+    base = Path(user_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    target = base / "signer_pin.json"
+    if _read_json_did(target) == did:
+        return
+    fd, tmp = tempfile.mkstemp(dir=str(base), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"uid": str(uid), "did": did},
+                                ensure_ascii=False, separators=(",", ":")) + "\n")
+        os.replace(tmp, target)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def resolve_user_expected_did(conn, uid: str,
+                              user_dir: str | Path | None = None) -> str:
+    """Resolve the pinned signing DID for user plane ``uid`` (klanker#340).
+
+    Precedence:
+      1. Local user key file on disk (ground truth when this host holds it).
+      2. Replicated ``user_key:<uid>`` datom in ``store.db``.
+      3. ``<user_dir>/user.json`` ``did`` field (set by hello convergence).
+      4. ``<user_dir>/signer_pin.json`` (TOFU pin from first verified frame).
+    """
+    local_did = _local_user_did(uid)
+    if local_did:
+        return local_did
+    store_did = store_user_key_did(conn, uid)
+    if store_did:
+        return store_did
+    if user_dir is not None:
+        base = Path(user_dir)
+        meta_did = _read_json_did(base / "user.json")
+        if meta_did and not is_signer_revoked(conn, meta_did, ""):
+            return meta_did
+        pin_did = _read_json_did(base / "signer_pin.json")
+        if pin_did and not is_signer_revoked(conn, pin_did, ""):
+            return pin_did
+    return ""
+
+
+# ---------------------------------------------------------------------------
 # Signer factories
 # ---------------------------------------------------------------------------
 
@@ -263,6 +557,9 @@ def _frame_datoms(env: dict) -> list[dict]:
     return out
 
 
+_UNSIGNED_FORBIDDEN_PREFIXES = ("signer_rev:", "fleet_key:", "user_key:")
+
+
 def _touches_signer_rev(env: dict) -> bool:
     """True when the frame writes signer-revocation datoms."""
     for d in _frame_datoms(env):
@@ -273,19 +570,24 @@ def _touches_signer_rev(env: dict) -> bool:
     return False
 
 
+def _touches_unsigned_forbidden(env: dict) -> bool:
+    """True when the frame writes trust-directory or revocation datoms."""
+    for d in _frame_datoms(env):
+        e = str(d.get("e") or "")
+        a = str(d.get("a") or "")
+        if e.startswith(_UNSIGNED_FORBIDDEN_PREFIXES) or a.startswith(_UNSIGNED_FORBIDDEN_PREFIXES):
+            return True
+    return False
+
+
 def _touches_privileged(env: dict) -> bool:
-    """True when the frame writes revocation datoms or is a scrub op."""
+    """True when the frame writes revocation/trust-dir datoms or is a scrub op."""
     if str(env.get("op") or "") == "scrub":
         return True
     for row in env.get("events") or []:
         if isinstance(row, dict) and str(row.get("op") or "") == "scrub":
             return True
-    for d in _frame_datoms(env):
-        e = str(d.get("e") or "")
-        a = str(d.get("a") or "")
-        if e.startswith("signer_rev:") or a.startswith("signer_rev:"):
-            return True
-    return False
+    return _touches_unsigned_forbidden(env)
 
 
 def _refuse_auth(conn, env: dict, reason: str, detail: str) -> bool:
@@ -333,10 +635,11 @@ def make_ws_verifier(conn, ws_id: str, *, peer_device_id: str = "",
                 return _refuse_auth(conn, env, reason,
                                     f"ws={ws_id} signer={signer}")
             # unsigned
-            if _touches_signer_rev(env):
-                # Signer revocation must never travel unsigned — grace is
-                # for plain datoms only, otherwise a legacy unkeyed member
-                # could revoke keys fleet-wide without any signature.
+            if _touches_unsigned_forbidden(env):
+                # Signer revocation and trust-directory updates must never
+                # travel unsigned — grace is for plain datoms only, otherwise
+                # a legacy unkeyed member could revoke keys or poison fleet
+                # trust without any signature.
                 # Scrub frames are narrower in grace: #325 gates ws_member
                 # unsigned scrubs at the hub and #316 gates keyed
                 # attr-hmac scrubs. Spoke-side refusal of unsigned entity
@@ -441,15 +744,28 @@ def make_ws_verifier(conn, ws_id: str, *, peer_device_id: str = "",
                         return _refuse_auth(
                             conn, env, "signer_unauthorized",
                             f"peer={peer_device_id} role={role} privileged-op")
-            elif reg is not None and str(reg.get("role") or "") != "host":
-                # Spokes cannot fail closed on an absent registry row yet:
-                # devices.json is hub-local until fleet pubkey trust
-                # distribution lands in #339. Registered non-host keys are
-                # still refused here; unregistered signers wait on #339's
-                # spoke trust distribution.
-                return _refuse_auth(
-                    conn, env, "signer_unauthorized",
-                    f"signer={signer} role={reg.get('role')} privileged-op")
+            else:
+                # Spoke-side privileged-op gate (klanker#339): check local
+                # devices.json first; once the replicated fleet_key directory
+                # has bootstrapped on this spoke, fail closed unless signer
+                # is an active role=='host' key in the directory.
+                if reg is not None and str(reg.get("role") or "") != "host":
+                    return _refuse_auth(
+                        conn, env, "signer_unauthorized",
+                        f"signer={signer} role={reg.get('role')} privileged-op")
+                try:
+                    fleet_dir = store_fleet_key_directory(conn)
+                except Exception:  # noqa: BLE001 - directory query error fails closed
+                    return _refuse_auth(
+                        conn, env, "signer_unauthorized",
+                        f"signer={signer} fleet-dir-error privileged-op")
+                if fleet_dir:
+                    entry = fleet_dir.get(signer)
+                    if entry is None or not entry.get("active") or entry.get("role") != "host":
+                        role = None if entry is None else entry.get("role")
+                        return _refuse_auth(
+                            conn, env, "signer_unauthorized",
+                            f"signer={signer} role={role} active={entry.get('active') if entry else None} privileged-op")
         return True
 
     return verify_envelope
@@ -457,7 +773,8 @@ def make_ws_verifier(conn, ws_id: str, *, peer_device_id: str = "",
 
 def make_user_verifier(conn, uid: str, *,
                        expected_did: Callable[[], str] | None = None,
-                       require_signed: bool | None = None):
+                       require_signed: bool | None = None,
+                       on_verified_signer: Callable[[str], None] | None = None):
     """``verify_envelope(env, scope) -> bool`` for ``user:<uid>`` frames.
 
     User-plane frames are signed by the user's own DID — never merely a
@@ -487,7 +804,7 @@ def make_user_verifier(conn, uid: str, *,
         if not ok:
             if reason in ("bad_auth", "bad_signature"):
                 return _refuse_auth(conn, env, reason, f"user={uid} signer={signer}")
-            if _touches_signer_rev(env):
+            if _touches_unsigned_forbidden(env):
                 return _refuse_auth(conn, env, "unsigned_privileged",
                                     f"user={uid} actor={actor}")
             if _strict(require_signed):
@@ -502,6 +819,11 @@ def make_user_verifier(conn, uid: str, *,
         if expected and signer != expected:
             return _refuse_auth(conn, env, "signer_mismatch",
                                 f"user={uid} signer={signer} expected={expected}")
+        if not expected and signer and on_verified_signer is not None:
+            try:
+                on_verified_signer(signer)
+            except Exception:  # noqa: BLE001 - TOFU pin persistence is best-effort
+                log.warning("user signer TOFU pin write failed for %s", uid, exc_info=True)
         return True
 
     return verify_envelope
