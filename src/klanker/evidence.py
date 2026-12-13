@@ -383,14 +383,25 @@ def enumerate_tree(
     """
     if not root.is_dir():
         return [], False
+    from .linkguard import is_link_or_reparse
+
     found: list[Artifact] = []
     seen = 0
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(name for name in dirnames if name not in _SKIP_DIRS and not name.startswith("."))
+        # Windows junctions are reparse points, not symlinks: os.walk
+        # descends into them silently, so a planted junction would leak
+        # out-of-tree content into briefings (klanker#312). Prune them
+        # from the descent exactly like hidden/skip dirs.
+        dirnames[:] = sorted(
+            name for name in dirnames
+            if name not in _SKIP_DIRS and not name.startswith(".")
+            and not is_link_or_reparse(Path(dirpath) / name))
         for name in sorted(filenames):
             if name.startswith("."):
                 continue
             path = Path(dirpath) / name
+            if is_link_or_reparse(path):
+                continue
             if name != "index.jsonl" and path.suffix.lower() not in _SUFFIXES:
                 continue
             seen += 1

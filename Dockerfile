@@ -70,6 +70,17 @@ RUN --mount=type=secret,id=github_token \
     python scripts/dev-suite.py --emit > /tmp/suite-reqs.txt; \
     pip install --no-cache-dir -r /tmp/suite-reqs.txt
 
+# User workspace tooling (the deployment's personal_tools.py — briefing
+# cron, backup verbs) runs INSIDE this image and is operator-owned code,
+# not suite source: it never enters a pyproject dep list. The briefing
+# cron died with ModuleNotFoundError: httpx on the deployed image
+# (klanker#287). httpx is the image-level requirement for that tooling
+# surface — declared here because klanker itself installs --no-deps (its
+# agents-* deps must resolve from git refs, not PyPI) and no suite
+# package may depend on a client library only user tools import.
+RUN pip install --no-cache-dir "httpx>=0.27,<1" \
+    && python -c "import httpx; print('httpx image check:', httpx.__version__)"
+
 # agents-browser is the Python CDP client only. Chromium is not installed;
 # set AGENTS_BROWSER_BIN when a browser binary is required.
 # SUITE_REF=main stamps klanker at [project].version (KLANKER_RELEASE=1).
