@@ -67,6 +67,8 @@ class UserSync:
         local_node: str | None = None,
         book: PeerBook | None = None,
         peer_node: str = "",
+        sign_envelope=None,
+        verify_envelope=None,
     ) -> None:
         self.uid = str(uid)
         self.peer = str(peer_id)
@@ -86,6 +88,26 @@ class UserSync:
         self.seen = BoundedSeen()
         self._send = send
         self._origin_only = origin_only
+        # DID-D3 user-plane signing (klanker#331): frames sign with the
+        # user-plane ed25519 key of this uid when it exists on this host —
+        # never minted from inside a sync worker. sign_envelope=False
+        # opts out explicitly.
+        if sign_envelope is False:
+            self._sign_envelope = None
+        elif sign_envelope is not None:
+            self._sign_envelope = sign_envelope
+        else:
+            from .oplog_auth import make_user_signer
+
+            self._sign_envelope = make_user_signer(self.uid)
+        if verify_envelope is False:
+            self._verify_envelope = None
+        elif verify_envelope is not None:
+            self._verify_envelope = verify_envelope
+        else:
+            from .oplog_auth import make_user_verifier
+
+            self._verify_envelope = make_user_verifier(self.conn, self.uid)
 
     def close(self) -> None:
         with self._db:
@@ -115,6 +137,16 @@ class UserSync:
             except TypeError:
                 return ops_since(self.conn, since, origin_only=self._origin_only)
 
+        sign_kw = {}
+        if self._sign_envelope is not None:
+            try:
+                import inspect
+
+                if "sign_envelope" in inspect.signature(deliver).parameters:
+                    sign_kw = {"sign_envelope": self._sign_envelope,
+                               "scope": f"user:{self.uid}"}
+            except (TypeError, ValueError):  # pragma: no cover
+                pass
         return deliver(
             _ops,
             self.book,
@@ -123,6 +155,7 @@ class UserSync:
             lambda batch: self._send("user:op", self._frame(batch)),
             exclude_origin=self.peer,
             exclude_origin_prefixes=exclude,
+            **sign_kw,
         )
 
     def drain(self) -> int:
@@ -176,7 +209,18 @@ class UserSync:
         if str((payload or {}).get("user") or "") != self.uid:
             return
         with self._db:
-            stats = receive(payload.get("envelopes") or [], self._ingest, self.seen)
+            verify_kw = {}
+            if self._verify_envelope is not None:
+                try:
+                    import inspect
+
+                    if "verify_envelope" in inspect.signature(receive).parameters:
+                        verify_kw = {"verify_envelope": self._verify_envelope,
+                                     "scope": f"user:{self.uid}"}
+                except (TypeError, ValueError):  # pragma: no cover
+                    pass
+            stats = receive(payload.get("envelopes") or [], self._ingest, self.seen,
+                            **verify_kw)
         if stats["applied"]:
             log.info("user %s: +%d datoms from %s", self.uid, stats["applied"], self.peer)
             self._materialize_hooks(payload.get("envelopes") or [])
@@ -193,13 +237,15 @@ class UserSync:
         if bc is not None and not (stats.get("refused") or stats.get("errors")):
             self._send("user:ack", {"user": self.uid, "cursor": bc})
 
-    def _ingest(self, actor, seq, hlc, datoms, *, op="assert", note=None):
+    def _ingest(self, actor, seq, hlc, datoms, *, op="assert", note=None,
+                  origin_signer=None, origin_sig=None):
         try:
             return ingest(
                 self.conn, actor, seq, hlc, datoms,
                 op=op, note=note, clock=self.store._clock,
                 local_node_id=self.node_id,
                 scrub_keys=_fleet_scrub_keys(),
+                origin_signer=origin_signer, origin_sig=origin_sig,
             )
         except TypeError:
             if op == "scrub" and str(note or "").strip().startswith("attr-hmac:"):

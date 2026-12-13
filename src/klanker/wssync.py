@@ -853,6 +853,10 @@ class WsSync:
         peer_node: str = "",
         forward_events: bool = False,
         scrub_authorizer=None,
+        sign_envelope=None,
+        verify_envelope=None,
+        is_hub: bool = False,
+        trusted_signers=None,
     ) -> None:
         self.ws_id = ws_id
         self.peer = peer_id
@@ -906,6 +910,36 @@ class WsSync:
         self._send = send          # fn(kind, payload) -> channel frame
         self._origin_only = origin_only
         self._last_push = 0.0
+        # DID-D3 frame signing (klanker#331): the default signer auto-signs
+        # outgoing ops whenever this host holds a device key (never mints
+        # one — keyless unit-test/pre-pairing hosts stay unsigned). Pass
+        # sign_envelope=False to opt out explicitly.
+        if sign_envelope is False:
+            self._sign_envelope = None
+        elif sign_envelope is not None:
+            self._sign_envelope = sign_envelope
+        else:
+            from .oplog_auth import make_ws_signer
+
+            self._sign_envelope = make_ws_signer()
+        # DID-D3/D4 verification gate: signed frames are checked
+        # cryptographically at THIS peer's ingest — never trusted because
+        # the hub fanned them out — then gated on revocation, sender/actor
+        # consistency, trust, and privileged-op authority. Legacy unkeyed
+        # peers pass through the loud grace window; a key-registered peer
+        # can never downgrade to unsigned. Pass verify_envelope=False to
+        # opt out explicitly.
+        if verify_envelope is False:
+            self._verify_envelope = None
+        elif verify_envelope is not None:
+            self._verify_envelope = verify_envelope
+        else:
+            from .oplog_auth import make_ws_verifier
+
+            self._verify_envelope = make_ws_verifier(
+                self.conn, ws_id, peer_device_id=peer_id,
+                peer_node=peer_node, is_hub=is_hub,
+                trusted_signers=trusted_signers)
 
     def close(self) -> None:
         with self._db:
@@ -930,6 +964,16 @@ class WsSync:
             except TypeError:
                 return ops_since(
                     self.conn, since, origin_only=self._origin_only)
+        sign_kw = {}
+        if self._sign_envelope is not None:
+            try:
+                import inspect
+
+                if "sign_envelope" in inspect.signature(deliver).parameters:
+                    sign_kw = {"sign_envelope": self._sign_envelope,
+                               "scope": f"ws:{self.ws_id}"}
+            except (TypeError, ValueError):  # pragma: no cover - exotic callables
+                pass
         return deliver(
             _ops,
             self.book, self.peer, self.node_id,
@@ -937,6 +981,7 @@ class WsSync:
             exclude_origin=self.peer,
             exclude_origin_prefixes=exclude,
             ws=self.ws_id,
+            **sign_kw,
         )
 
     def drain(self) -> int:
@@ -1227,11 +1272,21 @@ class WsSync:
                         _write_json_atomic(self._event_state_path(), state)
                     return 0
                 seq = state["next_seq"]
+                # hlc must be canonical spec form or empty — the raw ISO
+                # event ts is not a valid HLC and strict v2 validation
+                # refuses it (klanker#324 adoption). Convert the latest
+                # event clock to epoch-ms HLC shape, preserving the
+                # original ordering intent.
+                from agents_wire.hlc import format_hlc, normalize_node_id
+
+                from .msgsync import _ms
+
+                ev_ms = _ms(str(rows[-1].get("ts") or ""))
                 env = pack_events(
                     rows,
                     self.node_id,
                     seq=seq,
-                    hlc=str(rows[-1].get("ts") or ""),
+                    hlc=format_hlc(ev_ms, 0, normalize_node_id(self.node_id)) if ev_ms else "",
                 )
                 pending = {
                     "seq": seq,
@@ -1403,8 +1458,19 @@ class WsSync:
             self.on_events(payload)
             return
         with self._db:
+            verify_kw = {}
+            if self._verify_envelope is not None:
+                try:
+                    import inspect
+
+                    if "verify_envelope" in inspect.signature(receive).parameters:
+                        verify_kw = {"verify_envelope": self._verify_envelope,
+                                     "scope": f"ws:{self.ws_id}"}
+                except (TypeError, ValueError):  # pragma: no cover
+                    pass
             stats = receive(
-                payload.get("envelopes") or [], self._ingest, self.seen)
+                payload.get("envelopes") or [], self._ingest, self.seen,
+                **verify_kw)
         if stats["applied"]:
             log.info("ws %s: +%d datoms from %s",
                      self.ws_id, stats["applied"], self.peer)
@@ -1489,7 +1555,8 @@ class WsSync:
             # instead of silently holed (klanker#155).
             self._send("ack", {"ws": self.ws_id, "cursor": bc})
 
-    def _ingest(self, actor, seq, hlc, datoms, *, op="assert", note=None):
+    def _ingest(self, actor, seq, hlc, datoms, *, op="assert", note=None,
+                  origin_signer=None, origin_sig=None):
         allow_scrub = True
         if op == "scrub" and self._scrub_authorizer is not None:
             try:
@@ -1510,7 +1577,8 @@ class WsSync:
             return ingest(
                 self.conn, actor, seq, hlc, datoms, op=op, note=note,
                 clock=self.store._clock, local_node_id=self.node_id,
-                allow_scrub=allow_scrub, scrub_keys=_fleet_scrub_keys())
+                allow_scrub=allow_scrub, scrub_keys=_fleet_scrub_keys(),
+                origin_signer=origin_signer, origin_sig=origin_sig)
         except TypeError:
             if op == "scrub" and str(note or "").strip().startswith("attr-hmac:"):
                 # old agents-store without the keyed-scrub lane: NEVER
@@ -2716,6 +2784,7 @@ class SyncRuntime:
                     peer_node=self._device_host(device_id),
                     forward_events=True,
                     scrub_authorizer=_sender_scrub_authorizer(device_id),
+                    is_hub=True,
                 )
                 self._hub_workers[key] = w
             return w

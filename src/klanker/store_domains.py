@@ -186,7 +186,17 @@ SCHED_RUN_ATTRS = {
     "sched_run:minute": ("text", "one"),
 }
 
-ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS, **ARTIFACT_ATTRS, **SCHED_RUN_ATTRS}
+SIGNER_REV_ATTRS = {
+    # klanker#332 (DID-D4): owner-authored signer revocation. One entity per
+    # revoked did:key; ops signed by that key with hlc > after_ord refuse
+    # fleet-wide, pre-cutoff history stays valid (no history rewrite).
+    "signer_rev:did": ("text", "one"),
+    "signer_rev:after_ord": ("text", "one"),
+    "signer_rev:revoked_by": ("text", "one"),
+    "signer_rev:reason": ("text", "one"),
+}
+
+ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS, **ARTIFACT_ATTRS, **SCHED_RUN_ATTRS, **SIGNER_REV_ATTRS}
 
 
 def ensure_domains(conn) -> None:
