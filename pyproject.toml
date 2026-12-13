@@ -24,6 +24,7 @@ dependencies = [
     "agents-keys>=0.0.5",
     "agents-voice>=0.2.0",
     "agents-store>=0.0.1",
+    "agents-oplog-spec>=0.1.0,<1",
     "agents-browser>=0.48.0",
     "packaging>=24",
 ]

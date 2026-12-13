@@ -32,6 +32,14 @@ from pathlib import Path
 
 from agents_store.ingest import ingest
 
+# klanker#324: the actor/origin grammar and HLC primitives are canonical in
+# agents-oplog-spec — these names are thin re-exports so every existing
+# caller keeps working against the one suite-wide implementation.
+from agents_oplog_spec.hlc import fresh_ord as _spec_fresh_ord
+from agents_oplog_spec.hlc import next_seq as _spec_next_seq
+from agents_oplog_spec.origin import LOCAL_ACTOR_KINDS as _SPEC_LOCAL_ACTOR_KINDS
+from agents_oplog_spec.origin import local_origin_prefixes as _spec_local_origin_prefixes
+
 MSG_ATTRS = {
     "msg:session": ("text", "one"),
     "msg:role": ("text", "one"),
@@ -93,8 +101,7 @@ PROJ_ROLES = ("user", "assistant", "system")
 # through ingest() — without the kind here a session tombstone written
 # on a spoke was filtered out of the origin_only upstream drain and
 # never reached the hub or other spokes (klanker#327).
-LOCAL_ACTOR_KINDS = ("proj", "import", "bind", "notif", "map", "board", "state",
-                     "relay")
+LOCAL_ACTOR_KINDS = _SPEC_LOCAL_ACTOR_KINDS
 
 
 def actor(kind: str, node: str, rest: str) -> str:
@@ -102,7 +109,7 @@ def actor(kind: str, node: str, rest: str) -> str:
 
 
 def local_origin_prefixes(node: str) -> tuple[str, ...]:
-    return tuple(f"{k}@{node}:" for k in LOCAL_ACTOR_KINDS)
+    return _spec_local_origin_prefixes(node)
 
 
 def local_node_id() -> str:
@@ -119,11 +126,9 @@ def local_node_id() -> str:
 
 def next_seq(conn, origin_actor: str) -> int:
     """Next origin_seq for ``origin_actor`` -- continues past anything the
-    store already holds, so a lost cursor file can never reuse a seq."""
-    row = conn.execute(
-        "SELECT MAX(origin_seq) FROM tx WHERE origin_actor = ?",
-        (origin_actor,)).fetchone()
-    return int(row[0] or 0) + 1 if row else 1
+    store already holds, so a lost cursor file can never reuse a seq.
+    Canonical implementation: ``agents_oplog_spec.hlc.next_seq``."""
+    return _spec_next_seq(conn, origin_actor)
 
 
 def ensure_domain(conn) -> None:
@@ -197,23 +202,11 @@ def _fresh_ord(conn, node: str) -> str:
     Deletion marks and session:* maintenance are rewrites relative to the
     projected event stream, so they need a live clock (not a ts-derived
     ord) to win v_current's max-ord rule on every host, replay included.
-    Seeded over ``HLC_GLOB`` only — a non-HLC ord shape must never
-    inflate the seed (klanker#155).
+    Canonical implementation: ``agents_oplog_spec.hlc.fresh_ord`` — seeded
+    over strict-HLC candidates only, so a non-HLC or malformed ord shape
+    never inflates the seed (klanker#155).
     """
-    import time
-
-    try:
-        from agents_store.hlc import HLC_GLOB
-    except ImportError:
-        HLC_GLOB = "[0-9]*.[0-9]*.*"
-    ms = int(time.time() * 1000)
-    row = conn.execute(
-        "SELECT MAX(ord) FROM datom WHERE ord GLOB ?",
-        (HLC_GLOB,)).fetchone()
-    head = str(row[0]).split(".", 1)[0] if row and row[0] else ""
-    if head.isdigit():
-        ms = max(ms, int(head) + 1)
-    return f"{ms:013d}.00000.{_node_part(node)}"
+    return _spec_fresh_ord(conn, node)
 
 
 def _redact_local_paths(text: str, ws_dir) -> str:

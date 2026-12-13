@@ -1990,7 +1990,10 @@ def test_trace_event_poison_row_quarantined_valid_row_acked(tmp_path):
                lambda k, p: sent.append((k, p)))
     try:
         valid = _trace_event(event_id="evt_valid")
-        env = pack_events([valid], "nodeA", seq=1, hlc=valid["ts"])
+        # strict v2 validation refuses a non-canonical hlc — the ISO
+        # event ts is not HLC shape, so the wire-correct fixture leaves
+        # the envelope hlc empty (klanker#324 contract tightening).
+        env = pack_events([valid], "nodeA", seq=1, hlc="")
         env["events"].append({"event_id": "evt_bad", "type": "chat_reaction"})
         w.on_events({
             "v": 2, "ws": "ws1", "op": "events", "batch_cursor": 7,
