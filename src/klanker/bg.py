@@ -153,18 +153,28 @@ def spawn(
     provider: str = "",
     workspace: str = "",
     workdir: str = "",
+    actor: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Detach one background turn. Returns the session row."""
     task = (task or "").strip()
     if not task:
         raise ValueError("task is required")
     ws_id, wd, ws_obj = _resolve_bg_context(workspace=workspace, workdir=workdir)
+    if actor is None and ws_obj is not None:
+        try:
+            from .actorplane import owner_actor
+
+            actor = owner_actor(ws_obj)
+        except Exception:  # noqa: BLE001 - unproven operator identity is planeless
+            actor = {}
+    actor = dict(actor or {})
     bid = "bg_" + secrets.token_hex(4)
     meta: dict[str, Any] = {
         "id": bid,
         "session": f"ses_{bid}",
         "task": task,
         "user": user,
+        "actor": actor,
         "provider": provider or "",
         "workspace": ws_id,
         "workdir": wd,
@@ -189,8 +199,8 @@ def spawn(
         from .userplane import hardened_workspace_env
 
         kwargs["env"] = (
-            hardened_workspace_env(ws_obj, workdir=wd)
-            if wd else hardened_workspace_env(ws_obj)
+            hardened_workspace_env(ws_obj, workdir=wd, actor=actor)
+            if wd else hardened_workspace_env(ws_obj, actor=actor)
         )
     if os.name == "nt":
         kwargs["creationflags"] = (
@@ -244,6 +254,7 @@ def restart(bid: str) -> dict[str, Any]:
         provider=str(meta.get("provider") or ""),
         workspace=str(meta.get("workspace") or ""),
         workdir=str(meta.get("workdir") or ""),
+        actor=dict(meta.get("actor") or {}) if isinstance(meta.get("actor"), dict) else None,
     )
 
 
@@ -329,6 +340,7 @@ def run_child(bid: str, *, user: str, provider: str) -> int:
             provider=eff_provider,
             workspace=ws_obj,
             workdir=wd,
+            actor=dict(meta.get("actor") or {}) if isinstance(meta.get("actor"), dict) else {},
         )
     except Exception as exc:  # child must always write its end state
         print(f"bg run failed: {exc}", file=sys.stderr)

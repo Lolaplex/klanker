@@ -173,6 +173,43 @@ def _caller_role(handler) -> str:
     return role
 
 
+def _actor_from_body(body: dict | None) -> dict:
+    row = (body or {}).get("actor") if isinstance(body, dict) else None
+    return dict(row) if isinstance(row, dict) else {}
+
+
+def _caller_actor(handler, body: dict | None = None) -> dict:
+    """Actor tuple of the original caller, fail-closed like member profiles.
+
+    Direct requests resolve only their authenticated edge context.  After a
+    dispatch hop, ``X-Caller-Actor`` (and the actor tuple embedded in the
+    already-admitted body for channel RPC) is trusted in the same v1 threat
+    model as ``X-Caller-Role``.  There is no owner fallback.
+    """
+    ws_id = str((body or {}).get("workspace") or "").strip()
+    ws = _ws_obj(ws_id)
+    if ws is None:
+        return {}
+    try:
+        from .actorplane import resolve_request_actor
+
+        return resolve_request_actor(
+            ws, handler, fallback_actor=_actor_from_body(body))
+    except Exception:  # noqa: BLE001 - resolution failure is no actor
+        return {}
+
+
+def _body_with_actor(body: dict | None, actor: dict) -> dict | None:
+    """Return a copy whose actor tuple carries only authoritative plane keys."""
+    if body is None:
+        return None
+    from .actorplane import merge_actor_tuple
+
+    out = dict(body)
+    out["actor"] = merge_actor_tuple(out.get("actor"), actor)
+    return out
+
+
 def _ordered_hub_rows(rows: dict, bound: str) -> list[tuple[str, dict]]:
     return sorted((rows or {}).items(), key=lambda item: item[0] != bound)
 
@@ -287,9 +324,12 @@ def _proxy_channel(handler, ch, device_id: str, path: str,
                    method: str = "POST") -> None:
     """Hub -> spoke over the live channel: http-RPC frames streamed
     through verbatim (SSE deltas arrive as chunk frames)."""
+    actor = _caller_actor(handler, body)
+    body = _body_with_actor(body, actor)
     req: dict = {"method": method, "path": path,
                  "x_klanker_hop": hop,
-                 "caller_role": _caller_role(handler)}
+                 "caller_role": _caller_role(handler),
+                 "caller_actor": str(actor.get("uid") or "")}
     if body is not None:
         import base64
 
@@ -402,6 +442,8 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
         remote_id = device if device.startswith("dev-") else f"dev-{device}"
         suffix = f"/v1/remote/{remote_id}{suffix}"
     url = row["hub_url"].rstrip("/") + suffix
+    actor = _caller_actor(handler, body)
+    body = _body_with_actor(body, actor)
     req = urllib.request.Request(
         url,
         data=json.dumps(body).encode() if body is not None else None,
@@ -417,6 +459,9 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
             # credential, so without the header a guest turn would
             # launder into host execution on the target spoke.
             "X-Caller-Role": _caller_role(handler),
+            # original actor plane identity across the same re-dispatch;
+            # empty is a declarative planeless turn, never owner fallback.
+            "X-Caller-Actor": str(actor.get("uid") or ""),
             **outbound_headers(),
         },
         method=method)

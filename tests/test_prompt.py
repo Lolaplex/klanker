@@ -126,6 +126,52 @@ def test_shared_workspace_has_no_private_candidates_but_scans_workspace_memory(t
     assert _probe_user_memory_empty(ws.dir) is False
 
 
+def test_shared_workspace_env_actor_plane_is_prompt_memory_root(tmp_path, monkeypatch):
+    from agents_workspace import Host
+
+    from klanker.prompt import _user_memory_paths
+
+    host = Host.open(tmp_path / "host")
+    host.dir.mkdir(parents=True, exist_ok=True)
+    owner = host.ensure_owner_user()
+    owner.memory.mkdir(parents=True, exist_ok=True)
+    (owner.memory / "USER.md").write_text("# private actor\n", encoding="utf-8")
+    ws = host.create("shared-actor", sync_policy="shared", sync_hosts=["dev-a"])
+
+    monkeypatch.setenv("AGENTS_USER", owner.id)
+    monkeypatch.setenv("AGENTS_USER_DIR", str(owner.dir))
+    candidates, root = _user_memory_paths(ws.dir)
+    assert candidates[0] == owner.memory / "USER.md"
+    assert root == owner.memory
+    assert _probe_user_memory_empty(ws.dir) is False
+
+    monkeypatch.delenv("AGENTS_USER")
+    monkeypatch.delenv("AGENTS_USER_DIR")
+    candidates, root = _user_memory_paths(ws.dir)
+    assert candidates == []
+    assert root == ws.memory
+
+
+def test_planeless_turn_marker_blocks_solo_owner_prompt_probe(tmp_path, monkeypatch):
+    from agents_workspace import Host
+
+    from klanker.prompt import _user_memory_paths
+
+    host = Host.open(tmp_path / "host")
+    host.dir.mkdir(parents=True, exist_ok=True)
+    owner = host.ensure_owner_user()
+    owner.memory.mkdir(parents=True, exist_ok=True)
+    (owner.memory / "USER.md").write_text("# private owner\n", encoding="utf-8")
+    ws = host.create("solo-planeless")
+
+    monkeypatch.delenv("AGENTS_USER", raising=False)
+    monkeypatch.delenv("AGENTS_USER_DIR", raising=False)
+    monkeypatch.setenv("KLANKER_TURN_ACTOR_RESOLVED", "1")
+    candidates, root = _user_memory_paths(ws.dir)
+    assert candidates == []
+    assert root == ws.memory
+
+
 def test_container_workspace_has_no_private_user_candidates(tmp_path):
     from agents_workspace import Host
 

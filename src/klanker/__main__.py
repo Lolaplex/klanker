@@ -72,6 +72,15 @@ def _cli_chat_turn(
             session=session,
             detached=detached,
         )
+    actor = {}
+    try:
+        from agents_workspace import Workspace
+
+        from .actorplane import owner_actor
+
+        actor = owner_actor(Workspace.from_env())
+    except Exception:  # noqa: BLE001 - no provable operator owner is planeless
+        actor = {}
     return nucleus.run_turn(
         message=message,
         user=user,
@@ -81,6 +90,7 @@ def _cli_chat_turn(
         persona=persona,
         session=session or None,
         detached=detached,
+        actor=actor,
     )
 
 

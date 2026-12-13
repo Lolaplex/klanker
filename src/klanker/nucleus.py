@@ -73,6 +73,7 @@ class Nucleus:
         workdir: str = "",
         persona: str = "",
         detached: bool = False,
+        actor: object = None,
     ) -> int:
         """Execute one conversational turn using available runner or fallback."""
         from agents_workspace import Workspace
@@ -114,6 +115,14 @@ class Nucleus:
                 cmd.append("--detached-session")
             if persona:
                 cmd.extend(["--persona", persona])
+            if actor:
+                import json
+
+                actor_row = dict(actor) if isinstance(actor, dict) else {"uid": str(actor)}
+                cmd.extend([
+                    "--actor-json",
+                    json.dumps(actor_row, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                ])
             if seal:
                 cmd.append("--seal")
 
@@ -136,6 +145,7 @@ class Nucleus:
                     workdir=workdir,
                     role=role,
                     provider_key_env=key_env,
+                    actor=actor,
                 )
                 if workdir
                 else hardened_workspace_env(
@@ -143,6 +153,7 @@ class Nucleus:
                     persona=persona,
                     role=role,
                     provider_key_env=key_env,
+                    actor=actor,
                 )
             )
             # Bind gate must be armed even when this turn carries no

@@ -250,7 +250,9 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     # variables it deliberately omits (notably AGENTS_USER/AGENTS_USER_DIR in
     # a shared room) must be removed from the long-lived serve process too.
     # A bare update() would preserve exactly those inherited foreign values.
-    serve_env = hardened_workspace_env(entry_ws)
+    # The long-lived serve process is ambient control plane, not a human
+    # turn: no actor means no user-plane identity in its environment.
+    serve_env = hardened_workspace_env(entry_ws, actor=None)
     for key in list(os.environ):
         if key not in serve_env:
             os.environ.pop(key, None)
