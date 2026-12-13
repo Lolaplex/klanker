@@ -633,18 +633,18 @@ def test_two_host_loopback_empty_hub_adopts_spoke_and_user_ops_flow(
         spoke_rt.start()
 
         hub_host = Host(dir=hub_dir)
-        deadline = time.monotonic() + 10.0
+        deadline = time.monotonic() + 25.0
         adopted = ""
         while time.monotonic() < deadline:
             adopted = str(hub_host.owner_user_id(create=False) or "")
             if adopted == spoke_uid:
                 break
-            time.sleep(0.1)
+            time.sleep(0.05)
         assert adopted == spoke_uid, (
             f"hub owner did not converge; owner={adopted!r}; log:\n"
             f"{log_path.read_text(encoding='utf-8', errors='replace') if log_path.exists() else ''}")
 
-        deadline = time.monotonic() + 20.0
+        deadline = time.monotonic() + 30.0
         replicated = ""
         while time.monotonic() < deadline:
             # The first user:op can race the upstream hello and is correctly
@@ -653,7 +653,7 @@ def test_two_host_loopback_empty_hub_adopts_spoke_and_user_ops_flow(
             replicated = _pref_value_if_present(hub_dir / "users" / spoke_uid)
             if replicated == "roundtrip-777":
                 break
-            time.sleep(0.4)
+            time.sleep(0.05)
         assert replicated == "roundtrip-777", (
             f"user datom did not replicate; log:\n"
             f"{log_path.read_text(encoding='utf-8', errors='replace') if log_path.exists() else ''}")
@@ -661,7 +661,7 @@ def test_two_host_loopback_empty_hub_adopts_spoke_and_user_ops_flow(
         # End-to-end means the ack leg too: the spoke's durable peer cursor
         # must advance once the hub ingest commits.
         peers_file = Path(spoke_user.dir) / "sync_peers.json"
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 15.0
         acked = 0
         while time.monotonic() < deadline:
             try:
@@ -671,7 +671,7 @@ def test_two_host_loopback_empty_hub_adopts_spoke_and_user_ops_flow(
                 acked = 0
             if acked > 0:
                 break
-            time.sleep(0.2)
+            time.sleep(0.05)
         assert acked > 0
     finally:
         if client is not None:

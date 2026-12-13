@@ -735,6 +735,147 @@ def _send_to_user(send_to_user: Callable[..., Any], cfg: Any, chat_id: int, text
     send_to_user(**kwargs)
 
 
+_SCHED_RUN_SUMMARY_MAX = 2000
+
+
+def _safe_minute(minute: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_\-\.]", "_", str(minute or ""))
+
+
+def record_schedule_run_datom(
+    ws: "Workspace | None",
+    *,
+    name: str,
+    minute: str,
+    status: str,
+    reply_summary: str = "",
+    one_shot: bool = True,
+    fired_at: str = "",
+    fired_by: str = "",
+) -> str:
+    """Replicated one-shot result record (klanker#317).
+
+    The firing host writes one ``sched_run:<slug>:<minute>`` entity into
+    the workspace store so EVERY synced peer displays the outcome from
+    its own replica — hub-fires-display-everywhere. Best-effort: a write
+    failure must never hide or re-fire the turn result. Returns the
+    entity id ("" when ws is None or the write failed)."""
+    if ws is None:
+        return ""
+    slug = slugify(str(name or ""))
+    if not slug:
+        return ""
+    entity = f"sched_run:{slug}:{_safe_minute(minute)}"
+    summary = str(reply_summary or "")[:_SCHED_RUN_SUMMARY_MAX]
+    if not fired_at:
+        fired_at = datetime.now(timezone.utc).isoformat()
+    try:
+        plane_dir = Path(getattr(ws, "dir", Path(ws.schedules).parent))
+        store_db = Path(getattr(ws, "store_db", plane_dir / "store.db"))
+    except (AttributeError, TypeError):
+        return ""
+    conn = None
+    try:
+        from agents_store.db import connect
+        from agents_store.ingest import ingest
+
+        from .msgsync import _fresh_ord, actor, local_node_id, next_seq
+        from .store_domains import ensure_domains
+
+        conn = connect(store_db)
+        ensure_domains(conn)
+        node = local_node_id()
+        origin = actor("proj", node, f"sched_run:{slug}")
+        datoms = [
+            (entity, "sched_run:name", str(name or ""), True),
+            (entity, "sched_run:status", str(status or ""), True),
+            (entity, "sched_run:minute", str(minute or ""), True),
+            (entity, "sched_run:fired_at", str(fired_at), True),
+            (entity, "sched_run:fired_by", str(fired_by or node), True),
+            (entity, "sched_run:one_shot",
+             "true" if one_shot else "false", True),
+        ]
+        if summary:
+            datoms.append((entity, "sched_run:reply_summary", summary, True))
+        res = ingest(conn, origin, next_seq(conn, origin),
+                     _fresh_ord(conn, node), datoms)
+        if res.refused:
+            log.warning("sched_run datom refused for %s", entity)
+            return ""
+    except Exception:  # noqa: BLE001 - recording is best-effort by contract
+        log.debug("could not record sched_run datom for %s", entity, exc_info=True)
+        return ""
+    finally:
+        if conn is not None:
+            conn.close()
+    try:
+        from .wssync import _emit_local_event, _get_runtime
+
+        _emit_local_event(
+            "schedule.fired",
+            {"name": str(name or ""), "minute": str(minute or ""),
+             "status": str(status or ""), "entity": entity},
+            workspace=str(getattr(ws, "id", "") or ""))
+        rt = _get_runtime()
+        if rt is not None:
+            rt.notify()
+    except Exception:  # noqa: BLE001 - the next sync tick still drains
+        log.debug("sched_run sync wake failed", exc_info=True)
+    return entity
+
+
+def list_schedule_runs(
+    ws_or_conn,
+    *,
+    name: str = "",
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Replicated one-shot results straight from the store replica.
+
+    Any host (owner or peer) displays the same outcome rows because the
+    datoms converge over sync — newest ``fired_at`` first."""
+    conn = None
+    close = False
+    try:
+        if hasattr(ws_or_conn, "execute"):
+            conn = ws_or_conn
+        else:
+            ws = ws_or_conn
+            if ws is None:
+                return []
+            plane_dir = Path(getattr(ws, "dir", Path(ws.schedules).parent))
+            store_db = Path(getattr(ws, "store_db", plane_dir / "store.db"))
+            if not store_db.is_file():
+                return []
+            from agents_store.db import connect
+
+            conn = connect(store_db)
+            close = True
+        rows = conn.execute(
+            "SELECT e, a, v FROM v_current WHERE e LIKE 'sched_run:%'"
+        ).fetchall()
+    except Exception:  # noqa: BLE001 - read-side degradation is an empty list
+        log.debug("list_schedule_runs read failed", exc_info=True)
+        return []
+    finally:
+        if close and conn is not None:
+            conn.close()
+    runs: dict[str, dict[str, Any]] = {}
+    for entity, attr, value in rows:
+        if not str(attr).startswith("sched_run:"):
+            continue
+        rec = runs.setdefault(str(entity), {"entity": str(entity)})
+        key = str(attr)[len("sched_run:"):]
+        rec[key] = value
+    out = []
+    for rec in runs.values():
+        if name and str(rec.get("name") or "") != str(name):
+            continue
+        out.append(rec)
+    out.sort(key=lambda r: str(r.get("fired_at") or ""), reverse=True)
+    return out[: max(1, int(limit))]
+
+
 def _record_run(
     job: dict[str, Any],
     minute: str,
@@ -754,6 +895,18 @@ def _record_run(
     except Exception:
         log.warning("could not record routine run %s (%s)", job.get("name"), status, exc_info=True)
         return ""
+    if job.get("one_shot"):
+        # Replicated display record: peers must render the one-shot outcome
+        # from their own replica even though the turn only ever ran on the
+        # owner host (klanker#317 hub-fires-display-everywhere).
+        try:
+            record_schedule_run_datom(
+                workspace or _job_workspace(job),
+                name=str(job.get("name") or ""),
+                minute=minute, status=status, reply_summary=reply,
+                one_shot=True)
+        except Exception:  # noqa: BLE001 - never mask the turn result
+            log.debug("sched_run datom write failed", exc_info=True)
     return str(row.get("path") or "")
 
 
@@ -888,6 +1041,17 @@ def _own_channel_device_ids(host: Any) -> set[str]:
     return {str(row.get("device_id") or "") for row in rows.values() if row.get("device_id")}
 
 
+def _execution_owner_label(ws: "Workspace | None") -> str:
+    """Effective execution-owner representation: explicit execution.owner,
+    falling back to default_host (klanker#317)."""
+    if ws is None:
+        return ""
+    owner = str((getattr(ws, "execution", None) or {}).get("owner") or "").strip()
+    if not owner:
+        owner = str(getattr(ws, "default_host", "") or "").strip()
+    return owner
+
+
 def execution_owner_allows(ws: "Workspace | None") -> bool:
     """True when this host is the workspace execution owner.
 
@@ -898,7 +1062,13 @@ def execution_owner_allows(ws: "Workspace | None") -> bool:
     """
     if ws is None:
         return True
-    owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+    owner = str((getattr(ws, "execution", None) or {}).get("owner") or "").strip()
+    if not owner:
+        # Fallback pinning (klanker#317): an explicit execution.owner wins,
+        # but a workspace that only ever stamped default_host still means
+        # THAT host — otherwise every peer would evaluate ownerless and a
+        # replicated one-shot could fire nowhere or everywhere.
+        owner = str(getattr(ws, "default_host", "") or "").strip()
     if not owner:
         # Ownerless local workspaces retain the pre-sync single-host behavior.
         # A replicated-capable workspace without an owner has no execution
@@ -926,7 +1096,7 @@ def execution_owner_allows(ws: "Workspace | None") -> bool:
 
 def _assert_execution_owner(ws: "Workspace | None") -> None:
     if not execution_owner_allows(ws):
-        owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+        owner = _execution_owner_label(ws)
         raise PermissionError(
             f"routine execution is bound to workspace owner {owner!r}; "
             "this host is a failover/copy host"
@@ -1312,14 +1482,14 @@ def default_tick() -> None:
     if "workspace" not in params:
         ws = Workspace.from_env()
         if not execution_owner_allows(ws):
-            owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+            owner = _execution_owner_label(ws)
             log.info("schedule tick skipped; execution owner is %s", owner)
             return
         tick(**kwargs)
         return
     for ws in Workspace.list_all():
         if not execution_owner_allows(ws):
-            owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+            owner = _execution_owner_label(ws)
             log.info("schedule tick skipped for %s; execution owner is %s", ws.id, owner)
             continue
         tick(workspace=ws, **kwargs)
@@ -1349,7 +1519,7 @@ def run_due_schedules(
             except Exception:  # noqa: BLE001 - legacy ownerless test/CLI shapes may not resolve
                 ws = None
         if ws is not None and not execution_owner_allows(ws):
-            owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+            owner = _execution_owner_label(ws)
             log.info("schedule tick skipped; execution owner is %s", owner)
             return True
     if harness_owns_tick_lock():

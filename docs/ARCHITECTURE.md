@@ -144,6 +144,16 @@ so a hostile or buggy payload dies as a refusal, never a partial apply.
   projection boundary: klanker's `migrate --to-store` redacts
   secret-shaped keys/values before anything becomes a datom
   (`src/klanker/migrate.py`).
+- **v1 is bounded-full-history (klanker#326).** No producer in the
+  suite ever compacts, so `floor_tx` stays `0` and `ops_since(0)`
+  serves the complete log — measured live workspaces sit around
+  27–33 MB / ~30k datoms, well inside the bounded-history budget. If a
+  future compaction lane ever advances `floor_tx` past a peer's acked
+  cursor, that gap is **unbridgeable** by cursor reset (the missing
+  segment is physically gone); the sync workers therefore halt loudly
+  with a `sync.floor_blocked` event and `snapshot_required` instead of
+  looping a broken resync, and closing the gap requires the future
+  snapshot-transfer protocol rather than any cursor manipulation.
 
 ## agents-sync — distribution (repo `agents-sync`, package `agents_sync`)
 

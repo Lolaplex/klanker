@@ -21,12 +21,12 @@ import time
 from pathlib import Path
 
 from agents_store.db import connect
-from agents_store.ingest import ResyncRequired, ingest, ops_since
+from agents_store.ingest import ResyncRequired, floor_tx, ingest, ops_since
 from agents_store.store import Store
 from agents_sync.opdist import BoundedSeen, PeerBook, deliver, receive
 
 from .msgsync import local_origin_prefixes
-from .wssync import TICK_SEC, _batch_scrubs, _device_role, _emit_local_event
+from .wssync import TICK_SEC, _batch_scrubs, _device_role, _emit_local_event, _fleet_scrub_keys
 
 log = logging.getLogger(__name__)
 
@@ -130,8 +130,34 @@ class UserSync:
         with self._db:
             try:
                 return self._deliver_once()
-            except ResyncRequired:
-                log.warning("user %s: %s cursor behind floor — resyncing", self.uid, self.peer)
+            except ResyncRequired as exc:
+                # Honest v1 bounded-full-history contract (klanker#326):
+                # a NONZERO compaction floor can never be bridged by
+                # resetting the peer cursor to 0 — halt loudly instead of
+                # looping a structurally broken resync; closing the gap
+                # requires the future snapshot protocol. floor == 0 means
+                # a corrupt/inconsistent cursor with the full history
+                # still present — the cursor-reset fallback is sound there.
+                floor = getattr(exc, "floor", None)
+                if floor is None:
+                    floor = floor_tx(self.conn)
+                cursor = getattr(exc, "cursor", None)
+                if cursor is None:
+                    cursor = self.book.acked(self.peer)
+                if int(floor or 0) > 0:
+                    log.error(
+                        "user %s: sync HALTED for peer %s — cursor %d is "
+                        "behind nonzero compaction floor %d "
+                        "(snapshot_required, v1 bounded-full-history "
+                        "contract)", self.uid, self.peer,
+                        int(cursor or 0), int(floor))
+                    _emit_local_event(
+                        "sync.floor_blocked",
+                        {"scope": "user", "user": self.uid,
+                         "peer": self.peer, "cursor": int(cursor or 0),
+                         "floor": int(floor), "reason": "snapshot_required"})
+                    return -1
+                log.warning("user %s: %s cursor inconsistent (floor 0) — resyncing", self.uid, self.peer)
                 self.book.resync(self.peer)
                 try:
                     return self._deliver_once()
@@ -168,11 +194,30 @@ class UserSync:
             self._send("user:ack", {"user": self.uid, "cursor": bc})
 
     def _ingest(self, actor, seq, hlc, datoms, *, op="assert", note=None):
-        return ingest(
-            self.conn, actor, seq, hlc, datoms,
-            op=op, note=note, clock=self.store._clock,
-            local_node_id=self.node_id,
-        )
+        try:
+            return ingest(
+                self.conn, actor, seq, hlc, datoms,
+                op=op, note=note, clock=self.store._clock,
+                local_node_id=self.node_id,
+                scrub_keys=_fleet_scrub_keys(),
+            )
+        except TypeError:
+            if op == "scrub" and str(note or "").strip().startswith("attr-hmac:"):
+                # old agents-store without the keyed-scrub lane: never fall
+                # back to an unkeyed ingest for a keyed scrub note — the
+                # fingerprint target would misparse and the tombstone would
+                # silently hole (klanker#316 fail-closed).
+                log.warning(
+                    "agents-store too old for keyed scrub tombstones; "
+                    "refusing attr-hmac op")
+                from agents_store.ingest import IngestResult
+
+                return IngestResult(tx=0, applied=0, dupes=0, refused=1)
+            return ingest(
+                self.conn, actor, seq, hlc, datoms,
+                op=op, note=note, clock=self.store._clock,
+                local_node_id=self.node_id,
+            )
 
     def _materialize_hooks(self, envelopes: list) -> None:
         """Run the local materializers for replicated user-plane rows."""
