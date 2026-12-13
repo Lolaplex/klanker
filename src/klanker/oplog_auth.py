@@ -1,7 +1,7 @@
 """Op-log frame signing & signer revocation for klanker sync (klanker#331/#332).
 
 DID wave D3/D4: every ws/user op-log envelope can carry an Ed25519
-``auth`` object (``agents-oplog-spec`` ``oplog-sig-ed25519/1``) minted by
+``auth`` object (``agents-wire`` ``oplog-sig-ed25519/1``) minted by
 the originating device's host-only key. Verification runs at the RECEIVING
 peer's ingest gate — never at the hub, which only fans bytes out — so a
 compromised hub cannot rewrite, forge, or downgrade ops without every
@@ -87,7 +87,7 @@ def revoke_signer(conn, target_did: str, *, after_ord: str = "",
     Replicates to every peer like any other datom; verification gates on
     it at ingest time. Returns the effective ``after_ord`` cutoff.
     """
-    from agents_oplog_spec.hlc import fresh_ord
+    from agents_wire.hlc import fresh_ord
 
     from .msgsync import actor, local_node_id, next_seq
     from .store_domains import ensure_domains
@@ -382,8 +382,8 @@ def make_ws_verifier(conn, ws_id: str, *, peer_device_id: str = "",
                         f"ws={ws_id} peer={peer_device_id} signer={signer} registered={reg_pub}")
                 # Actor spoofing gate: the actor's node must be one of the
                 # peer's own identities — never a sibling device's.
-                from agents_oplog_spec.hlc import normalize_node_id
-                from agents_oplog_spec.origin import parse_actor
+                from agents_wire.hlc import normalize_node_id
+                from agents_wire.origin import parse_actor
 
                 try:
                     actor_node = parse_actor(actor).node

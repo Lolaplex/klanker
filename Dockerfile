@@ -51,7 +51,7 @@ ARG SYNC_REF=${SUITE_REF}
 ARG KEYS_REF=${SUITE_REF}
 ARG VOICE_REF=${SUITE_REF}
 ARG STORE_REF=${SUITE_REF}
-ARG OPLOG_SPEC_REF=${SUITE_REF}
+ARG WIRE_REF=${SUITE_REF}
 
 # The suite dep list is generated from pyproject.toml — adding an agents-*
 # dep there reaches the image automatically; the *_REF ARGs stay the
@@ -67,7 +67,7 @@ RUN --mount=type=secret,id=github_token \
         export GIT_CONFIG_KEY_0=credential.helper; \
         export GIT_CONFIG_VALUE_0='!f() { echo username=x-access-token; printf "password=%s\n" "$(tr -d "\r\n" </run/secrets/github_token)"; }; f'; \
     fi; \
-    echo "klanker-suite cache=${CACHE_BUST} ref=${SUITE_REF} workspace=${WORKSPACE_REF} harness=${HARNESS_REF} relay=${RELAY_REF} memory=${MEMORY_REF} traces=${TRACES_REF} terminal=${TERMINAL_REF} calendar=${CALENDAR_REF} browser=${BROWSER_REF} sync=${SYNC_REF} keys=${KEYS_REF} voice=${VOICE_REF} store=${STORE_REF} oplog_spec=${OPLOG_SPEC_REF}"; \
+    echo "klanker-suite cache=${CACHE_BUST} ref=${SUITE_REF} workspace=${WORKSPACE_REF} harness=${HARNESS_REF} relay=${RELAY_REF} memory=${MEMORY_REF} traces=${TRACES_REF} terminal=${TERMINAL_REF} calendar=${CALENDAR_REF} browser=${BROWSER_REF} sync=${SYNC_REF} keys=${KEYS_REF} voice=${VOICE_REF} store=${STORE_REF} wire=${WIRE_REF}"; \
     python scripts/dev-suite.py --emit > /tmp/suite-reqs.txt; \
     pip install --no-cache-dir -r /tmp/suite-reqs.txt
 

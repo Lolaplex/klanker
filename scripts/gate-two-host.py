@@ -581,7 +581,7 @@ def signed_envelope(node: dict, env: dict, scope: str) -> dict:
     """
     from agents_keys.store import (
         did_key_from_signing_key, sign_b64url, signing_key_from_file)
-    from agents_oplog_spec.signing import SIG_VERSION, signing_preimage, validate_auth
+    from agents_wire.signing import SIG_VERSION, signing_preimage, validate_auth
 
     key = signing_key_from_file(node["host_dir"] / "keys" / "device.ed25519")
     did = did_key_from_signing_key(key)

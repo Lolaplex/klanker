@@ -1,7 +1,7 @@
 """QA Gate 2 (klanker#331/#332, DID-D3/D4): 3-node end-to-end proof.
 
 Spoke A -> Hub -> Spoke B over in-memory frame queues, with REAL
-agents-oplog-spec / agents-store / agents-sync / agents-relay /
+agents-wire / agents-store / agents-sync / agents-relay /
 agents-keys / agents-workspace underneath:
 
 1. legitimate signed ws op converges with origin_signer/origin_sig intact
@@ -19,7 +19,7 @@ import json
 import pytest
 
 pytest.importorskip("agents_keys")
-pytest.importorskip("agents_oplog_spec")
+pytest.importorskip("agents_wire")
 
 from agents_store import Change, connect  # noqa: E402
 from agents_store.code_hash import code_hash_for_impl_ref  # noqa: E402
@@ -54,7 +54,7 @@ def _signer_for(slug):
     """sign_envelope closure minting auth with one explicit test key slug."""
     def sign_envelope(env, scope):
         from agents_keys.store import load, sign_b64url
-        from agents_oplog_spec.signing import SIG_VERSION, signing_preimage, validate_auth
+        from agents_wire.signing import SIG_VERSION, signing_preimage, validate_auth
 
         key, did, _p = load(slug)
         sig = sign_b64url(key, signing_preimage(env, scope))

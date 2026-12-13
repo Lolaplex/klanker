@@ -1277,7 +1277,7 @@ class WsSync:
                 # refuses it (klanker#324 adoption). Convert the latest
                 # event clock to epoch-ms HLC shape, preserving the
                 # original ordering intent.
-                from agents_oplog_spec.hlc import format_hlc, normalize_node_id
+                from agents_wire.hlc import format_hlc, normalize_node_id
 
                 from .msgsync import _ms
 

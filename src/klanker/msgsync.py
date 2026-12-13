@@ -33,12 +33,12 @@ from pathlib import Path
 from agents_store.ingest import ingest
 
 # klanker#324: the actor/origin grammar and HLC primitives are canonical in
-# agents-oplog-spec — these names are thin re-exports so every existing
+# agents-wire — these names are thin re-exports so every existing
 # caller keeps working against the one suite-wide implementation.
-from agents_oplog_spec.hlc import fresh_ord as _spec_fresh_ord
-from agents_oplog_spec.hlc import next_seq as _spec_next_seq
-from agents_oplog_spec.origin import LOCAL_ACTOR_KINDS as _SPEC_LOCAL_ACTOR_KINDS
-from agents_oplog_spec.origin import local_origin_prefixes as _spec_local_origin_prefixes
+from agents_wire.hlc import fresh_ord as _spec_fresh_ord
+from agents_wire.hlc import next_seq as _spec_next_seq
+from agents_wire.origin import LOCAL_ACTOR_KINDS as _SPEC_LOCAL_ACTOR_KINDS
+from agents_wire.origin import local_origin_prefixes as _spec_local_origin_prefixes
 
 MSG_ATTRS = {
     "msg:session": ("text", "one"),
@@ -127,7 +127,7 @@ def local_node_id() -> str:
 def next_seq(conn, origin_actor: str) -> int:
     """Next origin_seq for ``origin_actor`` -- continues past anything the
     store already holds, so a lost cursor file can never reuse a seq.
-    Canonical implementation: ``agents_oplog_spec.hlc.next_seq``."""
+    Canonical implementation: ``agents_wire.hlc.next_seq``."""
     return _spec_next_seq(conn, origin_actor)
 
 
@@ -202,7 +202,7 @@ def _fresh_ord(conn, node: str) -> str:
     Deletion marks and session:* maintenance are rewrites relative to the
     projected event stream, so they need a live clock (not a ts-derived
     ord) to win v_current's max-ord rule on every host, replay included.
-    Canonical implementation: ``agents_oplog_spec.hlc.fresh_ord`` — seeded
+    Canonical implementation: ``agents_wire.hlc.fresh_ord`` — seeded
     over strict-HLC candidates only, so a non-HLC or malformed ord shape
     never inflates the seed (klanker#155).
     """

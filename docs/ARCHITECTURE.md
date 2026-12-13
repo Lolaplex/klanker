@@ -11,7 +11,7 @@ claim can be re-verified with `git grep`.
  transport agents-sync        opdist op-log envelopes + peer cursors
  log       agents-store       store.db: datoms, HLC ord, v_current views
  root      agents-workspace   Host/Workspace split, workspace.json, vault
- contract  agents-oplog-spec  pure-stdlib op-log wire contract, canonical JSON, HLC, signing profile
+ contract  agents-wire  pure-stdlib op-log wire contract, canonical JSON, HLC, signing profile
 ```
 
 A turn flows top-down: klanker resolves the workspace, the harness runs
@@ -417,7 +417,7 @@ web bundle). `klanker serve` is where the layers join:
 
 ## Op-log signing & revocation (DID-D3/D4)
 
-- `oplog_auth.py` implements Ed25519 op-log envelope signing and verification under `agents-oplog-spec`'s `oplog-sig-ed25519/1` profile, scope-bound to `ws:<id>` (signed by `<host>/keys/device.ed25519`) or `user:<uid>` (signed by `<host>/keys/user-<uid>.ed25519`). Verification runs at each receiving peer's ingest gate, recording auditable refusal rows without touching dedupe so healed redeliveries still apply.
+- `oplog_auth.py` implements Ed25519 op-log envelope signing and verification under `agents-wire`'s `oplog-sig-ed25519/1` profile, scope-bound to `ws:<id>` (signed by `<host>/keys/device.ed25519`) or `user:<uid>` (signed by `<host>/keys/user-<uid>.ed25519`). Verification runs at each receiving peer's ingest gate, recording auditable refusal rows without touching dedupe so healed redeliveries still apply.
 - **Anti-downgrade & fail-loud signers:** a device with a registered `pubkey_did` can never downgrade to unsigned (`unsigned_downgrade`). Losing `<host>/keys/device.ed25519` after pairing intentionally bricks sync until the device is re-paired via D2 — keys never auto-rotate and a broken key file raises rather than degrading to unsigned.
 - **Hub privileged-op gate:** on hubs (`is_hub=True`), privileged ops (`op='scrub'` and `signer_rev:*`) fail closed unless both the signing pubkey and the authenticated transport peer are registered with `role="host"`.
 - **Monotonic signer revocation (`signer_rev:<did>`):** revocations replicate as ordinary datoms and are read directly from append-only `datom` assertions (`added=1`) taking the minimum `after_ord` cutoff per DID. Pre-cutoff history stays valid; later writes or retractions can never loosen an established cutoff. Unsigned `signer_rev:*` frames refuse as `unsigned_privileged` even in grace mode.
