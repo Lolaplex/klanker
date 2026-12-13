@@ -53,6 +53,22 @@ def _memory_text_has_content(path: Path) -> bool:
     return False
 
 
+def _prompt_actor_hint() -> object:
+    """Actor hint represented by this process' reconciled turn environment.
+
+    Inside ``klanker.turn`` the absence of ``AGENTS_USER`` is a positive
+    planeless declaration, not license to inspect the host owner.  Outside a
+    turn (notably ``klanker prompt`` inspection) preserve the legacy env /
+    solo-owner fallback behavior.
+    """
+    uid = (os.environ.get("AGENTS_USER") or "").strip()
+    if uid:
+        return uid
+    if os.environ.get("KLANKER_TURN_ACTOR_RESOLVED") == "1":
+        return {}
+    return None
+
+
 def _user_memory_paths(workspace_dir: Path | None) -> tuple[list[Path], Path]:
     """Return private USER/profile candidates plus the memory scan root.
 
@@ -75,8 +91,13 @@ def _user_memory_paths(workspace_dir: Path | None) -> tuple[list[Path], Path]:
     except Exception:  # noqa: BLE001 - fall back to path-only legacy behavior
         ws_obj = None
     if ws_obj is not None:
-        candidates = [Path(p) for p in user_memory_candidates(ws_obj)]
-        plane = user_plane_memory(ws_obj)
+        # ``klanker.turn`` reconciles AGENTS_USER before runner.loop renders
+        # the prompt.  In a shared room that variable can therefore only be
+        # the already-proven actor plane (or be absent for planeless turns);
+        # use it as the actor hint instead of reopening the owner fallback.
+        env_actor = _prompt_actor_hint()
+        candidates = [Path(p) for p in user_memory_candidates(ws_obj, actor=env_actor)]
+        plane = user_plane_memory(ws_obj, actor=env_actor)
         return candidates, Path(plane) if plane is not None else memory
     host_memory = ws_path.parent.parent / "memory" if ws_path.parent.name == "workspaces" else ws_path.parent / "memory"
     return [
@@ -106,10 +127,16 @@ def _user_memory_scan_roots(workspace_dir: Path | None) -> list[Path]:
         from .userplane import is_shared_workspace, user_plane_memory, workspace_from_dir
 
         ws_obj = workspace_from_dir(ws_path)
-        if ws_obj is not None and not is_shared_workspace(ws_obj):
-            plane = user_plane_memory(ws_obj)
+        if ws_obj is not None:
+            env_actor = _prompt_actor_hint()
+            plane = user_plane_memory(ws_obj, actor=env_actor)
             legacy = Path(getattr(ws_obj, "memory", ws_path / "memory"))
-            roots = [p for p in (plane, legacy) if p is not None]
+            if not is_shared_workspace(ws_obj):
+                roots = [p for p in (plane, legacy) if p is not None]
+            elif plane is not None:
+                # A shared-room actor plane is evidence for that actor only;
+                # planeless ambient turns keep the workspace-local root.
+                roots = [Path(plane)]
     except Exception:  # noqa: BLE001 - primary path-only answer remains useful
         pass
     out: list[Path] = []

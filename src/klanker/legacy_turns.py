@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from .abi_wiring import _LEGACY_INPUT_KEY
+from .actorplane import merge_actor_tuple, resolve_request_actor
 
 log = logging.getLogger(__name__)
 
@@ -131,6 +132,69 @@ def _legacy_fields_from_kwargs(turn_kwargs: dict[str, Any], *, surface: str = "t
     return row
 
 
+def _resolve_legacy_actor(handler, workspace_id: str, raw_actor) -> dict[str, Any]:
+    """Resolve/sanitize plane identity once for one legacy edge request."""
+    try:
+        from agents_workspace import Host
+
+        ws_obj = Host.from_env().workspace(workspace_id)
+    except Exception:  # noqa: BLE001 - unknown workspace means no actor
+        ws_obj = None
+    try:
+        resolved = resolve_request_actor(
+            ws_obj,
+            handler,
+            fallback_actor=raw_actor if isinstance(raw_actor, dict) else {},
+        )
+    except Exception:  # noqa: BLE001 - actor resolution failure is planeless
+        resolved = {}
+    return merge_actor_tuple(raw_actor, resolved)
+
+
+def mediate_params_actor(handler, params):
+    """Sanitize a mutable relay ``TurnParams`` actor in place and return it."""
+    try:
+        workspace_id = _workspace_id(str(getattr(params, "workspace", "") or ""))
+        params.actor = _resolve_legacy_actor(
+            handler, workspace_id, getattr(params, "actor", {}))
+    except Exception:  # noqa: BLE001 - failure to prove identity is planeless
+        try:
+            params.actor = merge_actor_tuple(getattr(params, "actor", {}), {})
+        except Exception:  # noqa: BLE001
+            pass
+    return params
+
+
+def _strip_client_user_plane_env(row: dict[str, Any]) -> dict[str, Any]:
+    """Remove user-plane identity claims from caller-controlled extra_env.
+
+    ``AGENTS_USER``/``AGENTS_USER_DIR`` are execution-plane outputs of actor
+    resolution, not request parameters.  runner.loop children reconcile them
+    again in ``klanker.turn``, but foreign ACP executions do not pass through
+    that choke point; strip them at the HTTP edge in every path.
+    """
+    extra = row.get("extra_env")
+    if isinstance(extra, dict):
+        cleaned = dict(extra)
+        cleaned.pop("AGENTS_USER", None)
+        cleaned.pop("AGENTS_USER_DIR", None)
+        row["extra_env"] = cleaned
+    return row
+
+
+def mediate_turn_kwargs_actor(handler, turn_kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of relay ``turn_kwargs`` with authoritative actor plane keys.
+
+    This seam covers the legacy-driver escape hatch and custom turn hooks as
+    well as the normal kernel path: even when execution bypasses abi/v1, a
+    client body can never assert ``uid``/``member_id`` directly.
+    """
+    out = dict(turn_kwargs or {})
+    workspace_id = _workspace_id(str(out.get("workspace") or ""))
+    out["actor"] = _resolve_legacy_actor(handler, workspace_id, out.get("actor"))
+    return _strip_client_user_plane_env(out)
+
+
 def _submit_legacy_turn(
     handler,
     *,
@@ -149,6 +213,11 @@ def _submit_legacy_turn(
     """
     kernel = _kernel_for(handler)
     workspace_id = _workspace_id(workspace)
+    legacy = dict(legacy or {})
+    body = getattr(handler, "_klanker_last_body", None)
+    body_actor = body.get("actor") if isinstance(body, dict) else None
+    raw_actor = body_actor if isinstance(body_actor, dict) else legacy.get("actor")
+    legacy["actor"] = _resolve_legacy_actor(handler, workspace_id, raw_actor)
     scope_session = str(session or "").strip() or f"legacy-unbound-{uuid.uuid4().hex}"
     input_obj = {"text": str(text or ""), _LEGACY_INPUT_KEY: dict(legacy)}
     envelope = {
@@ -412,6 +481,7 @@ def chat_driver_factory(run: str, entry: dict[str, Any], params, config, handler
     """Start the legacy chat run through turn.submit, or legacy when escaped."""
     import agents_relay.web as web
 
+    params = mediate_params_actor(handler, params)
     if not abi_turns_enabled():
         return web._start_run_driver(run, entry, params, config)
 
@@ -513,6 +583,7 @@ def _stream_client_detached(handler) -> bool:
 
 def legacy_stream_hook(handler, params, attachment_notes: list[str]) -> bool:
     """Kernel-backed replacement for the synchronous legacy /v1/stream loop."""
+    params = mediate_params_actor(handler, params)
     if not abi_turns_enabled():
         return False
     legacy = _legacy_fields_from_params(params, surface="stream", timeout_sec=600)

@@ -159,18 +159,18 @@ def _session_freshness_sig(ws: Any) -> tuple[str, int, int, int, int]:
     return (newest_name, newest_size, newest_mtime, store_size, store_mtime)
 
 
-def _extract_user_context(ws: Any, host: Any) -> str:
-    """Compact private user profile summary, user-plane-first and never shared.
+def _extract_user_context(ws: Any, host: Any, *, actor: object = None) -> str:
+    """Compact profile summary for exactly the resolved actor plane.
 
-    Shared/multi-member workspaces return no owner memory at all.  Solo
-    workspaces prefer ``<host>/users/<uid>/memory`` and only then fall back
-    to legacy workspace/host mirror locations for unmigrated installs.
+    Per-actor fast turns never read owner memory by default.  With no actor
+    this returns empty; the legacy solo fallback order is only for non-turn
+    inspection helpers, not an ambient execution path.
     """
     del host  # host memory is only a legacy fallback inside userplane
     try:
         from .userplane import user_memory_candidates
 
-        candidates = user_memory_candidates(ws)
+        candidates = user_memory_candidates(ws, actor=actor) if actor is not None else []
     except Exception:  # noqa: BLE001 - private-memory resolution fails closed
         candidates = []
     raw = ""
@@ -247,16 +247,17 @@ def _parse_effective_hard_rules(root: Path) -> tuple[list[str], bool]:
     return [], False
 
 
-def _hard_rule_lines(ws: Any) -> list[str]:
+def _hard_rule_lines(ws: Any, *, actor: object = None) -> list[str]:
     """User+workspace hard rules with canonical layering and privacy gates.
 
     This replicates ``agents_memory.rules.load_rules()`` for one explicit
     workspace object. The public loader itself resolves through process env,
     which is unsafe in serve where concurrent fast turns span workspaces.
-    ``ws.env`` is therefore evaluated as a value (never exported) and its
-    freshly computed ``AGENTS_USER_DIR`` — not inherited ``os.environ`` — is
-    the user-plane source. Shared and container workspaces read workspace
-    rules only, with no legacy private fallback.
+    ``hardened_workspace_env`` is therefore evaluated as a value (never
+    exported) and the explicitly resolved actor's ``AGENTS_USER_DIR`` — not
+    inherited ``os.environ`` or an owner fallback — is the user-plane source.
+    Planeless and container turns read workspace rules only, with no legacy
+    private fallback.
     """
     ws_rules, ws_present = _parse_effective_hard_rules(Path(ws.rules))
     try:
@@ -264,22 +265,33 @@ def _hard_rule_lines(ws: Any) -> list[str]:
             hardened_workspace_env, is_container_workspace, is_shared_workspace,
         )
 
-        gated = is_shared_workspace(ws) or is_container_workspace(ws)
+        container = is_container_workspace(ws)
+        shared = is_shared_workspace(ws)
     except Exception:  # noqa: BLE001 - privacy gate fails closed
-        gated = True
-    if gated:
+        container = True
+        shared = True
+    del shared  # explicit actor planes are lawful in shared rooms on their own device
+    try:
+        from .actorplane import resolve_actor_plane_uid
+
+        plane_actor = resolve_actor_plane_uid(ws, actor)
+    except Exception:  # noqa: BLE001
+        plane_actor = ""
+    if container or not plane_actor:
         return ws_rules
 
     user_rules: list[str] = []
     user_present = False
     user_memory: Path | None = None
     split_plane = False
+    plane_available = False
     try:
-        env = hardened_workspace_env(ws)
+        env = hardened_workspace_env(ws, actor=actor)
         raw_user_dir = str(env.get("AGENTS_USER_DIR") or "").strip()
         if raw_user_dir:
             user_dir = Path(raw_user_dir)
             if (user_dir / "user.json").is_file():
+                plane_available = True
                 candidate_memory = user_dir / "memory"
                 # agents-memory's has_split_user_plane is a path fact, not
                 # merely the presence of a user: a user plane pointing at the
@@ -294,8 +306,16 @@ def _hard_rule_lines(ws: Any) -> list[str]:
     except Exception:  # noqa: BLE001 - no user plane rather than a privacy guess
         user_memory = None
         split_plane = False
+        plane_available = False
         user_rules = []
         user_present = False
+
+    if not plane_available:
+        # The member binding may name a plane that physically lives on another
+        # device.  Execution here is planeless for private memory: workspace
+        # rules still apply, but migration residue under workspace memory is
+        # never reinterpreted as that actor's user plane.
+        return ws_rules
 
     layered: list[str] = list(user_rules)
     for rule in ws_rules:
@@ -320,9 +340,9 @@ def _hard_rule_lines(ws: Any) -> list[str]:
     return _parse_hard_rule_file(legacy_memory / "rules" / "HARD.md")
 
 
-def _extract_hard_rules(ws: Any, persona_id: str) -> str:
-    """Read layered user/workspace ``HARD.md`` rules without subprocesses."""
-    rules = _hard_rule_lines(ws)
+def _extract_hard_rules(ws: Any, persona_id: str, *, actor: object = None) -> str:
+    """Read layered actor/workspace ``HARD.md`` rules without subprocesses."""
+    rules = _hard_rule_lines(ws, actor=actor)
     try:
         from runner.personas import memory_mode, persona_memory_root
 
@@ -378,12 +398,13 @@ def _build_fast_system_prompt(
     persona_id: str,
     use_escalate_sentinel: bool,
     speaker_user: str = "",
+    actor: object = None,
 ) -> str:
     """Build a lean, static, KV-prefix-cacheable system prompt for fast turns."""
     persona_name, persona_append = _load_persona_prompt(ws, persona_id)
-    user_ctx = _extract_user_context(ws, host)
+    user_ctx = _extract_user_context(ws, host, actor=actor)
     speaker_ctx = _extract_speaker_context(ws, speaker_user)
-    hard_rules = _extract_hard_rules(ws, persona_id)
+    hard_rules = _extract_hard_rules(ws, persona_id, actor=actor)
 
     lines = [
         f"You are Klanker (v{__version__}), a fast, direct, local-first agent shell.",
@@ -859,12 +880,14 @@ def try_fast_turn(
                 return False
 
         use_sentinel = turn_mode == "auto" and not pure_conv
+        actor_row = getattr(params, "actor", None)
         system_prompt = _build_fast_system_prompt(
             ws=ws,
             host=host_obj,
             persona_id=persona_id,
             use_escalate_sentinel=use_sentinel,
             speaker_user=str(getattr(params, "user", "") or ""),
+            actor=actor_row if isinstance(actor_row, dict) else None,
         )
     except Exception:  # noqa: BLE001 - fall back to subprocess engine on any setup edge case
         log.debug("in-process fast turn setup fell back to subprocess", exc_info=True)

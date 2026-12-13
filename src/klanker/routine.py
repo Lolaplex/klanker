@@ -654,7 +654,9 @@ def default_turn(
         isolation = isolation_of(ws)
         role = "container" if isolation == "container" else "turn"
         key_env = _provider_key_env(provider)
-        env = hardened_workspace_env(ws, role=role, provider_key_env=key_env)
+        # Cron/routine execution is ambient: there is no authenticated human
+        # actor at this edge, so the child is explicitly planeless.
+        env = hardened_workspace_env(ws, role=role, provider_key_env=key_env, actor=None)
         if isolation == "container":
             cmd = to_container_argv(ws, cmd)
             env = to_container_env(ws, env)

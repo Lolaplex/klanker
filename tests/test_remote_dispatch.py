@@ -304,6 +304,141 @@ def test_dispatch_replays_unknown_remote_when_no_hub_owns_spoke(
     assert b"unknown remote: dev-other-spoke" in h.wfile.getvalue()
 
 
+class _DeviceHandler(_Handler):
+    def __init__(self, headers=None, *, device_id="dev-guest"):
+        super().__init__(headers)
+        self._device_id = device_id
+
+    def _auth_ctx(self):
+        return {"kind": "device", "device_id": self._device_id,
+                "role": "ws_member"}
+
+
+def _actor_ws(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from agents_workspace.members import write_members
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    ws = host.create("w1")
+    write_members(ws, [
+        {"id": "dev-guest", "role": "member", "user_id": "u_guest0000001"},
+    ])
+    return ws
+
+
+def test_channel_dispatch_forwards_resolved_actor_and_strips_client_claim(
+        local_env, monkeypatch, tmp_path):
+    _actor_ws(monkeypatch, tmp_path)
+    monkeypatch.setattr(rd, "_session_state",
+                        lambda s, w: {"host": "dev-b", "branch": "",
+                                      "repo": "", "wip_unpushed": False})
+    seen = {}
+
+    class _Hub:
+        def is_connected(self, dev):
+            return dev == "dev-b"
+
+        def rpc_call(self, device_id, kind, req, timeout_sec=0):
+            seen.update(req["req"])
+            yield {"status": 200, "content_type": "application/json",
+                   "body": json.dumps({"ok": True})}
+
+    import agents_relay.channel as ch_mod
+    monkeypatch.setattr(ch_mod, "hub", lambda: _Hub())
+    h = _DeviceHandler()
+    assert rd.remote_turn_dispatch(
+        h, "/v1/turn",
+        {"session": "s1", "workspace": "w1",
+         "actor": {"provider": "discord", "subject": "123",
+                   "uid": "u_attacker000", "member_id": "dev-owner"},
+         "text": "hi"}) is True
+    assert seen["caller_actor"] == "u_guest0000001"
+    import base64
+
+    body = json.loads(base64.b64decode(seen["body_b64"]).decode())
+    assert body["actor"]["uid"] == "u_guest0000001"
+    assert body["actor"]["member_id"] == "dev-guest"
+    assert body["actor"]["provider"] == "discord"
+    assert body["actor"]["subject"] == "123"
+
+
+def test_spoke_dispatch_forwards_actor_header_and_rewritten_body(
+        local_env, monkeypatch, tmp_path):
+    _actor_ws(monkeypatch, tmp_path)
+    rows = {"host_hub": {"hub_url": "http://hub-target.example",
+                         "device_id": "dev-me"}}
+    _bind_hub_spoke(monkeypatch, "dev-other-spoke", rows)
+    reqs = _capture_proxy_requests(monkeypatch)
+    h = _DeviceHandler({"Accept": "application/json"})
+    assert rd.remote_turn_dispatch(
+        h, "/v1/chat/stream",
+        {"session": "s1", "workspace": "w1",
+         "actor": {"provider": "web", "uid": "u_attacker000"},
+         "text": "hi"}) is True
+    req = reqs[0]
+    assert _req_header(req, "X-Caller-Actor") == "u_guest0000001"
+    body = json.loads(req.data.decode())
+    assert body["actor"]["uid"] == "u_guest0000001"
+    assert body["actor"]["member_id"] == "dev-guest"
+    assert body["actor"]["provider"] == "web"
+
+
+def test_resolve_request_actor_direct_claims_are_erased_but_hop_claims_survive(
+        monkeypatch, tmp_path):
+    ws = _actor_ws(monkeypatch, tmp_path)
+    from klanker.actorplane import resolve_request_actor
+
+    direct = _DeviceHandler()
+    assert resolve_request_actor(
+        ws, direct,
+        fallback_actor={"uid": "u_attacker000", "member_id": "dev-owner"}) == {
+        "member_id": "dev-guest", "uid": "u_guest0000001"}
+
+    class _AdminHandler(_Handler):
+        def _auth_ctx(self):
+            return {"kind": "admin", "device_id": "", "role": ""}
+
+    forwarded = _AdminHandler({
+        "X-Klanker-Hop": "1",
+        "X-Caller-Actor": "u_guest0000001",
+    })
+    assert resolve_request_actor(
+        ws, forwarded,
+        fallback_actor={"uid": "u_guest0000001", "member_id": "dev-guest"}) == {
+        "member_id": "dev-guest", "uid": "u_guest0000001"}
+
+    malicious_direct = _Handler()
+    assert resolve_request_actor(
+        ws, malicious_direct,
+        fallback_actor={"uid": "u_guest0000001", "member_id": "dev-guest"}) == {}
+
+    spoofed_member_hop = _DeviceHandler({
+        "X-Klanker-Hop": "1",
+        "X-Caller-Actor": "u_attacker000",
+    })
+    assert resolve_request_actor(
+        ws, spoofed_member_hop,
+        fallback_actor={"uid": "u_attacker000", "member_id": "dev-owner"}) == {
+        "member_id": "dev-guest", "uid": "u_guest0000001"}
+
+    malformed_forward = _AdminHandler({
+        "X-Klanker-Hop": "1",
+        "X-Caller-Actor": "bad id",
+    })
+    assert resolve_request_actor(
+        ws, malformed_forward,
+        fallback_actor={"uid": "u_guest0000001", "member_id": "dev-guest"}) == {}
+    contradictory_forward = _AdminHandler({
+        "X-Klanker-Hop": "1",
+        "X-Caller-Actor": "u_guest0000001",
+    })
+    assert resolve_request_actor(
+        ws, contradictory_forward,
+        fallback_actor={"uid": "u_other00000001", "member_id": "dev-guest"}) == {}
+
+
 # -- leases -----------------------------------------------------------------
 
 @pytest.fixture

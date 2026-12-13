@@ -48,6 +48,7 @@ klanker migrate --to-store          # fold personas/config/memory into <ws>/stor
 - `src/klanker/__main__.py` — CLI parser and dispatch.
 - `src/klanker/wssync.py` — `SyncRuntime`/`WsSync`: per-workspace op-log sync workers over relay channel clients (spoke drain + hub fan-out, ack-gated).
 - `src/klanker/usersync.py` + `src/klanker/userplane.py` — per-user op-log sync over `user:op`/`user:ack` frames, user-store resolution, memory projection, and privacy helpers. User stores never use workspace fan-out.
+- `src/klanker/actorplane.py` — fail-closed per-turn actor resolution (`{member_id, uid}`) from authenticated edge context, explicit CLI owner resolution, and forwarded-hop actor validation. Client-supplied plane claims are never authoritative.
 - `src/klanker/wshare.py` — `workspace share|unshare|members` + `invite|join` + manual `privacy heal` (desired-state reconciliation into ws frames).
 - `src/klanker/session.py` — `session:host` binding datoms and per-session git worktrees (`klanker/s-<session-id>`, checkpoints).
 - `src/klanker/remote_dispatch.py` — remote turn/query dispatch on `session:host`, run-lock leases, fail-loud offline handling.

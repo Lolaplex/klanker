@@ -2376,7 +2376,24 @@ def handler_class(base: type) -> type:
         web_turn_steer_hook = staticmethod(legacy_turns.web_turn_steer_hook)
         legacy_stream_hook = staticmethod(legacy_turns.legacy_stream_hook)
 
+        def _read_json(self):
+            """Capture the admitted request body for transport-sealed actor threading.
+
+            agents-relay's unary ``/v1/turn`` adapter intentionally copies only
+            legacy execution fields into ``turn_kwargs``.  The body remains the
+            remote-dispatch carrier for the already-resolved actor tuple over
+            channel RPC; keeping the last parsed body on this handler lets the
+            klanker edge consume that tuple without changing relay channel code.
+            Direct client claims are still discarded unless a dispatch hop is
+            present (see actorplane.resolve_request_actor).
+            """
+            body = super()._read_json()
+            if isinstance(body, dict):
+                self._klanker_last_body = body
+            return body
+
         def _run_turn(self, turn_kwargs: dict):
+            turn_kwargs = legacy_turns.mediate_turn_kwargs_actor(self, turn_kwargs)
             if getattr(self, "turn_hook", None) is not None or not legacy_turns.abi_turns_enabled():
                 return super()._run_turn(turn_kwargs)
             return legacy_turns.run_unary_turn(self, turn_kwargs)

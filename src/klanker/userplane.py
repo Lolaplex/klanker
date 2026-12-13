@@ -33,25 +33,43 @@ def is_container_workspace(ws, *, env: Mapping[str, str] | None = None) -> bool:
         return str(getattr(ws, "isolation", "") or "").strip().lower() == "container"
 
 
-def user_plane_memory(ws, *, env: Mapping[str, str] | None = None) -> Path | None:
-    """Initialized user-plane memory dir for a solo local workspace, else None.
+def user_plane_memory(
+    ws,
+    *,
+    env: Mapping[str, str] | None = None,
+    actor: object = None,
+) -> Path | None:
+    """Initialized memory dir for the explicitly resolved actor plane.
 
-    Shared/multi-member workspaces and container executions get no owner
-    profile under any circumstance.  Explicit ``AGENTS_USER_DIR``/``AGENTS_USER``
-    win when valid; otherwise the host owner user is used.  Missing or malformed
-    state fails closed to None rather than to a legacy private path.
+    An actor never inherits or falls back to the host owner.  Explicit
+    ``AGENTS_USER_DIR``/``AGENTS_USER`` env wins only when no actor was
+    supplied (legacy solo inspection paths); per-actor turns pass ``actor``
+    and resolve exactly that uid on this host.  Containers remain planeless.
     """
     env_map = os.environ if env is None else env
-    if ws is None or is_shared_workspace(ws) or is_container_workspace(ws, env=env_map):
+    if ws is None or is_container_workspace(ws, env=env_map):
         return None
-    raw_dir = str(env_map.get("AGENTS_USER_DIR") or "").strip()
-    if raw_dir:
-        udir = Path(raw_dir).expanduser()
-        return udir / "memory" if (udir / "user.json").is_file() else None
     host = getattr(ws, "host", None)
     if host is None:
         return None
     try:
+        from .actorplane import resolve_actor_plane_uid
+
+        uid = resolve_actor_plane_uid(ws, actor)
+        if uid:
+            try:
+                return Path(host.resolve_user(uid, create=False).memory)
+            except Exception:  # noqa: BLE001 - unknown/nonlocal plane is no plane
+                return None
+        if actor is not None:
+            # A supplied but unresolvable actor is planeless, never owner.
+            return None
+        if is_shared_workspace(ws):
+            return None
+        raw_dir = str(env_map.get("AGENTS_USER_DIR") or "").strip()
+        if raw_dir:
+            udir = Path(raw_dir).expanduser()
+            return udir / "memory" if (udir / "user.json").is_file() else None
         raw_user = str(env_map.get("AGENTS_USER") or "").strip()
         if raw_user:
             try:
@@ -64,47 +82,105 @@ def user_plane_memory(ws, *, env: Mapping[str, str] | None = None) -> Path | Non
         user_fn = getattr(host, "user", None)
         if not (callable(owner_fn) and callable(exists_fn) and callable(user_fn)):
             return None
-        uid = str(owner_fn(create=False) or "").strip()
-        if uid and exists_fn(uid):
-            return Path(user_fn(uid).memory)
+        owner = str(owner_fn(create=False) or "").strip()
+        if owner and exists_fn(owner):
+            return Path(user_fn(owner).memory)
     except Exception:  # noqa: BLE001 - profile lookup must never break a turn
         return None
     return None
 
 
-def hardened_workspace_env(ws, base: Mapping[str, str] | None = None, **kwargs) -> dict[str, str]:
-    """``ws.env(...)`` plus klanker-side shared-room hardening.
+def _resolved_actor_user(ws, actor: object):
+    """Resolve actor input to an initialized local user object, or None."""
+    try:
+        from .actorplane import resolve_actor_plane_uid
 
-    agents-workspace currently keys ``AGENTS_WORKDIR_LOCK`` on the raw
-    ``sync_policy == "shared"`` field, while the privacy boundary is the
-    broader ``is_shared()`` predicate (explicit shared OR multi-member).
-    Klanker cannot patch the sibling package, so every child-turn env it
-    assembles goes through here: multi-party workspaces are always locked
-    and never carry user-plane identity, even for legacy member-row-only
-    shared rooms.  The shared check itself is fail-closed.
+        uid = resolve_actor_plane_uid(ws, actor)
+    except Exception:  # noqa: BLE001
+        uid = ""
+    if not uid:
+        # A User object is already resolved and needs no registry lookup.
+        if hasattr(actor, "id") and hasattr(actor, "dir"):
+            return actor
+        return None
+    try:
+        return ws.host.resolve_user(uid, create=False)
+    except Exception:  # noqa: BLE001 - unresolved actor means no user plane
+        return None
+
+
+def hardened_workspace_env(
+    ws,
+    base: Mapping[str, str] | None = None,
+    *,
+    actor: object = None,
+    **kwargs,
+) -> dict[str, str]:
+    """``ws.env(...)`` plus the per-actor user-plane boundary.
+
+    ``actor`` is the already-resolved user-plane uid (or actor tuple carrying
+    ``uid``).  A resolvable actor is passed explicitly as ``ws.env(user=uid)``;
+    when agents-workspace's legacy shared-room zero-exception gate drops the
+    vars, klanker restores exactly that initialized local plane because the
+    execution-locality ruling makes this host the actor's own device.  No
+    actor — or an actor that does not resolve locally — means no user plane
+    at all, never owner fallback.  Containers stay planeless unconditionally.
+    Multi-party workspaces remain workdir-locked fail-closed.
     """
+    user = _resolved_actor_user(ws, actor)
+    if user is not None:
+        kwargs["user"] = user
     env = ws.env(base, **kwargs) if base is not None else ws.env(**kwargs)
     if is_shared_workspace(ws):
         env["AGENTS_WORKDIR_LOCK"] = "1"
+    role = str(kwargs.get("role") or "").strip().lower()
+    container = role == "container" or is_container_workspace(ws, env=base)
+    if user is None or container:
         env.pop("AGENTS_USER", None)
         env.pop("AGENTS_USER_DIR", None)
+    else:
+        env["AGENTS_USER"] = str(user.id)
+        env["AGENTS_USER_DIR"] = str(user.dir)
     return env
 
 
-def user_memory_candidates(ws) -> list[Path]:
+def user_memory_candidates(ws, *, actor: object = None) -> list[Path]:
     """Private USER/profile candidates in precedence order for ``ws``.
 
-    User plane first for solo local workspaces, legacy workspace/host
-    locations after it for unmigrated installs.  Shared and container
-    workspaces return an empty list — legacy mirrors are exactly the
-    privacy bypass this ordering replaces.
+    With an actor tuple/uid, that actor's initialized local plane leads.
+    Owner actors in solo workspaces keep the one-release legacy mirror
+    fallback; non-owner/shared actors never inherit workspace residue.
+    Without an actor the legacy solo-only inspection order is preserved for
+    non-turn callers; shared and container workspaces still return empty.
     """
     out: list[Path] = []
-    plane = user_plane_memory(ws)
+    explicit_actor = actor is not None
+    if explicit_actor:
+        try:
+            from .actorplane import resolve_actor_plane_uid
+
+            if not resolve_actor_plane_uid(ws, actor):
+                return []
+        except Exception:  # noqa: BLE001
+            return []
+    plane = user_plane_memory(ws, actor=actor)
     if plane is not None:
         out.extend((Path(plane) / "USER.md", Path(plane) / "profile.md"))
-    if ws is None or is_shared_workspace(ws) or is_container_workspace(ws):
+    elif explicit_actor:
         return []
+    if ws is None or is_shared_workspace(ws) or is_container_workspace(ws):
+        return out if explicit_actor else []
+    if explicit_actor:
+        # Migration-era owner installs may still carry the owner's profile in
+        # the solo workspace/host mirrors.  That compatibility fallback is
+        # owner-only; a non-owner actor never inherits workspace residue.
+        try:
+            host = getattr(ws, "host", None)
+            owner = str(host.owner_user_id(create=False) or "") if host is not None else ""
+            if not owner or resolve_actor_plane_uid(ws, actor) != owner:
+                return out
+        except Exception:  # noqa: BLE001 - unproven owner compatibility is no fallback
+            return out
     memory = getattr(ws, "memory", None)
     if memory is not None:
         root = Path(memory)

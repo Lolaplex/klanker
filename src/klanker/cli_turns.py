@@ -463,6 +463,12 @@ def run_kernel_chat_turn(
         session=session,
     )
     try:
+        from .actorplane import owner_actor
+
+        mediation["actor"] = owner_actor(ws)
+    except Exception:  # noqa: BLE001 - no provable owner actor means planeless
+        mediation["actor"] = {}
+    try:
         sub, response, _scope_session = submit_cli_turn(
             kernel,
             message=message,

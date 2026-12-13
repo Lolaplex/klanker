@@ -6,6 +6,7 @@ Installs harness argv shims, then delegates to ``runner.loop``.
 from __future__ import annotations
 
 import importlib.util
+import json
 import logging
 import os
 from pathlib import Path
@@ -117,6 +118,54 @@ def session_from_argv(argv: list[str]) -> str:
     return ""
 
 
+def actor_from_argv(argv: list[str]) -> dict:
+    """Return the signed-edge actor tuple carried by ``--actor-json``."""
+    raw = ""
+    for index, arg in enumerate(argv):
+        if arg == "--actor-json" and index + 1 < len(argv):
+            raw = argv[index + 1].strip()
+            break
+        if arg.startswith("--actor-json="):
+            raw = arg.split("=", 1)[1].strip()
+            break
+    if not raw:
+        return {}
+    try:
+        row = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return dict(row) if isinstance(row, dict) else {}
+
+
+def apply_actor_plane_env(ws: object, args: list[str]) -> None:
+    """Reconcile this child process' user-plane vars with the turn actor.
+
+    The relay necessarily builds a generic workspace env before it knows how
+    klanker interprets actor identity.  ``klanker.turn`` is the execution
+    choke point: exactly the resolved actor's plane survives here, while
+    ambient/planeless turns drop both variables even when the generic env
+    defaulted to the host owner.
+    """
+    # Internal execution-turn marker: prompt/memory probes use it to tell an
+    # explicitly planeless turn apart from legacy non-turn inspection, where
+    # the solo owner mirror remains a compatibility fallback.
+    os.environ["KLANKER_TURN_ACTOR_RESOLVED"] = "1"
+    try:
+        from .actorplane import resolve_actor_plane_uid
+        from .userplane import hardened_workspace_env
+
+        uid = resolve_actor_plane_uid(ws, actor_from_argv(args))
+        env = hardened_workspace_env(ws, base=dict(os.environ), actor=uid or None)
+        for key in ("AGENTS_USER", "AGENTS_USER_DIR"):
+            if env.get(key):
+                os.environ[key] = str(env[key])
+            else:
+                os.environ.pop(key, None)
+    except Exception:  # noqa: BLE001 - failure to prove a plane is planeless
+        os.environ.pop("AGENTS_USER", None)
+        os.environ.pop("AGENTS_USER_DIR", None)
+
+
 def propagate_turn_context(args: list[str]) -> None:
     """Expose the current turn's channel/user/chat target to routine children."""
     channel = channel_from_argv(args)
@@ -142,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     ws = Workspace.from_env()
     os.environ.setdefault("AGENTS_MODULES_DIR", str(ws.modules))
     args = list(sys.argv[1:] if argv is None else argv)
+    apply_actor_plane_env(ws, args)
     os.environ["AGENTS_STORE_DB"] = str(ws.store_db)
     if not os.environ.get("AGENTS_ACTOR_DID", "").strip():
         os.environ["AGENTS_ACTOR_DID"] = resolve_actor_did(

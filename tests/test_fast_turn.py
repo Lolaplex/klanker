@@ -112,6 +112,7 @@ def test_pure_conversational_runs_inproc_with_zero_tools_and_records_trace(
     from runner.providers import CompletionResult
 
     host, ws = _setup_host(tmp_path, monkeypatch)
+    owner = host.ensure_owner_user()
 
     def _forbid_popen(*_a, **_kw):
         raise AssertionError("fast turn must not spawn a subprocess")
@@ -132,7 +133,7 @@ def test_pure_conversational_runs_inproc_with_zero_tools_and_records_trace(
     cancel = threading.Event()
 
     handled = fast_turn.try_fast_turn(
-        _make_params(message="Hallöle"),
+        _make_params(message="Hallöle", actor={"uid": owner.id}),
         _make_config(),
         cancel,
         sink,
@@ -179,7 +180,7 @@ def test_pure_conversational_runs_inproc_with_zero_tools_and_records_trace(
     # Turn 2 reuses identical static messages[0] prefix and cached turn 1 history.
     sink2 = _FakeSink()
     handled2 = fast_turn.try_fast_turn(
-        _make_params(message="Danke!"),
+        _make_params(message="Danke!", actor={"uid": owner.id}),
         _make_config(),
         cancel,
         sink2,
@@ -304,6 +305,7 @@ def test_concurrent_fast_turns_across_workspaces_do_not_mutate_env(
     from runner.providers import CompletionResult
 
     host, ws_a = _setup_host(tmp_path, monkeypatch, ws_id="ws_alpha00001")
+    owner = host.ensure_owner_user()
     ws_b = host.create("ws_beta000002")
     ws_b.memory.mkdir(parents=True, exist_ok=True)
     (ws_b.memory / "USER.md").write_text("## Who\n- Name: Clara\n", encoding="utf-8")
@@ -321,7 +323,7 @@ def test_concurrent_fast_turns_across_workspaces_do_not_mutate_env(
 
         sink = _FakeSink()
         ok = fast_turn.try_fast_turn(
-            _make_params(workspace=ws_id, session=session_id, message="Moin!"),
+            _make_params(workspace=ws_id, session=session_id, message="Moin!", actor={"uid": owner.id}),
             _make_config(),
             threading.Event(),
             sink,
@@ -550,13 +552,28 @@ def test_hard_rules_layer_user_then_workspace_for_solo_workspace(tmp_path, monke
         encoding="utf-8")
     env_before = dict(os.environ)
     fast_turn.clear_caches()
-    text = fast_turn._extract_hard_rules(ws, "")
+    text = fast_turn._extract_hard_rules(ws, "", actor={"uid": owner.id})
     assert "- user rule" in text
     assert "- workspace rule" in text
     assert text.index("- user rule") < text.index("- workspace rule")
     assert text.count("- shared duplicate") == 1
     assert "# owner rules" not in text
     assert dict(os.environ) == env_before
+
+
+def test_hard_rules_and_user_context_no_actor_are_planeless_even_solo(tmp_path, monkeypatch):
+    host, ws = _setup_host(tmp_path, monkeypatch)
+    owner = host.ensure_owner_user()
+    owner.rules.mkdir(parents=True, exist_ok=True)
+    (owner.rules / "HARD.md").write_text("- owner private rule\n", encoding="utf-8")
+    owner.memory.mkdir(parents=True, exist_ok=True)
+    (owner.memory / "USER.md").write_text("## Who\n- Name: PlaneUser\n", encoding="utf-8")
+    (ws.rules / "HARD.md").write_text("- workspace rule\n", encoding="utf-8")
+    fast_turn.clear_caches()
+    rules = fast_turn._extract_hard_rules(ws, "", actor=None)
+    assert "workspace rule" in rules
+    assert "owner private rule" not in rules
+    assert fast_turn._extract_user_context(ws, host, actor=None) == ""
 
 
 def test_hard_rules_ignore_inherited_user_env_across_workspaces(tmp_path, monkeypatch):
@@ -574,7 +591,7 @@ def test_hard_rules_ignore_inherited_user_env_across_workspaces(tmp_path, monkey
     monkeypatch.setenv("AGENTS_USER_DIR", str(foreign))
     monkeypatch.setenv("AGENTS_USER", "foreign-user")
     fast_turn.clear_caches()
-    text = fast_turn._extract_hard_rules(ws, "")
+    text = fast_turn._extract_hard_rules(ws, "", actor={"uid": owner.id})
     assert "correct owner rule" in text
     assert "foreign leak" not in text
 
@@ -622,14 +639,14 @@ def test_hard_rules_empty_split_plane_matches_canonical_legacy_fallback(
     (ws_legacy / "HARD.md").write_text(
         "- workspace migration residue\n", encoding="utf-8")
     fast_turn.clear_caches()
-    assert fast_turn._extract_hard_rules(ws, "") == ""
+    assert fast_turn._extract_hard_rules(ws, "", actor={"uid": owner.id}) == ""
 
     user_legacy = owner.memory / "rules"
     user_legacy.mkdir(parents=True, exist_ok=True)
     (user_legacy / "HARD.md").write_text(
         "- user-plane legacy rule\n", encoding="utf-8")
     fast_turn.clear_caches()
-    text = fast_turn._extract_hard_rules(ws, "")
+    text = fast_turn._extract_hard_rules(ws, "", actor={"uid": owner.id})
     assert "user-plane legacy rule" in text
     assert "workspace migration residue" not in text
 
@@ -643,7 +660,7 @@ def test_extract_user_context_prefers_user_plane_for_solo_workspace(tmp_path, mo
         encoding="utf-8",
     )
     fast_turn.clear_caches()
-    text = fast_turn._extract_user_context(ws, host)
+    text = fast_turn._extract_user_context(ws, host, actor={"uid": owner.id})
     assert "PlaneUser" in text
     assert "Felix" not in text  # legacy workspace mirror loses precedence
 
@@ -658,6 +675,34 @@ def test_extract_user_context_is_empty_for_shared_workspace(tmp_path, monkeypatc
     (shared.memory / "USER.md").write_text("## Who\n- Name: Leaked\n", encoding="utf-8")
     fast_turn.clear_caches()
     assert fast_turn._extract_user_context(shared, host) == ""
+
+
+def test_fast_context_shared_workspace_uses_exact_actor_plane(tmp_path, monkeypatch):
+    host, _solo = _setup_host(tmp_path, monkeypatch)
+    shared = host.create("ws_shared_actor", sync_policy="shared", sync_hosts=["dev-a"])
+    guest = host.user("u_guest0000001").init()
+    guest.memory.mkdir(parents=True, exist_ok=True)
+    (guest.memory / "USER.md").write_text("## Who\n- Name: GuestPlane\n", encoding="utf-8")
+    guest.rules.mkdir(parents=True, exist_ok=True)
+    (guest.rules / "HARD.md").write_text("- guest private rule\n", encoding="utf-8")
+    fast_turn.clear_caches()
+    actor = {"member_id": "dev-guest", "uid": guest.id}
+    assert "GuestPlane" in fast_turn._extract_user_context(shared, host, actor=actor)
+    assert "guest private rule" in fast_turn._extract_hard_rules(shared, "", actor=actor)
+    assert fast_turn._extract_user_context(shared, host, actor=None) == ""
+    assert "guest private rule" not in fast_turn._extract_hard_rules(shared, "", actor=None)
+
+
+def test_fast_rules_nonlocal_actor_plane_never_reads_workspace_residue(tmp_path, monkeypatch):
+    host, _solo = _setup_host(tmp_path, monkeypatch)
+    shared = host.create("ws_shared_missing_plane", sync_policy="shared", sync_hosts=["dev-a"])
+    legacy = shared.memory / "rules"
+    legacy.mkdir(parents=True, exist_ok=True)
+    (legacy / "HARD.md").write_text("- owner migration residue\n", encoding="utf-8")
+    fast_turn.clear_caches()
+
+    actor = {"member_id": "dev-guest", "uid": "u_missing000"}
+    assert fast_turn._extract_hard_rules(shared, "", actor=actor) == ""
 
 
 def test_fast_prompt_shared_workspace_contains_only_bounded_speaker_card(tmp_path, monkeypatch):
@@ -691,6 +736,6 @@ def test_fast_prompt_shared_workspace_contains_only_bounded_speaker_card(tmp_pat
 
 def test_extract_user_context_empty_user_plane_still_falls_back_solo_legacy(tmp_path, monkeypatch):
     host, ws = _setup_host(tmp_path, monkeypatch)
-    host.ensure_owner_user()  # initialized but empty user plane must not shadow legacy memory
+    owner = host.ensure_owner_user()  # initialized but empty user plane must not shadow legacy memory
     fast_turn.clear_caches()
-    assert "Felix" in fast_turn._extract_user_context(ws, host)
+    assert "Felix" in fast_turn._extract_user_context(ws, host, actor={"uid": owner.id})
