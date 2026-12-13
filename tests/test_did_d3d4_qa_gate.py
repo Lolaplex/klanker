@@ -342,6 +342,41 @@ def test_guest_key_privileged_op_hard_refused(fleet):
         hub_g.close()
 
 
+def test_unsigned_signer_rev_never_in_grace(fleet):
+    # A legacy unkeyed member may write plain datoms inside the grace
+    # window — but signer revocation must never travel unsigned, otherwise
+    # grace itself is a fleet-wide key-revoke hole. (Scrub frames need no
+    # twin rule at this layer: the store-layer host-capability gate #325
+    # plus keyed-scrub fail-closed #316 already refuse them downstream.)
+    from klanker.oplog_auth import reset_unsigned_grace_count, unsigned_grace_count
+
+    reset_unsigned_grace_count()
+    hub_legacy = WsSync(WS, fleet.tmp / "hub", "hubnode", "dev-legacy2",
+                        lambda k, p: None,
+                        is_hub=True, sign_envelope=False,
+                        book=fleet.hub_a.book)
+    try:
+        rev = {
+            "v": 1, "actor": "dev-legacy2", "seq": 1, "hlc": H1,
+            "op": "assert", "note": None,
+            "datoms": [{"e": "signer_rev:did:key:zowner", "a": "signer_rev:did",
+                        "v": "did:key:zowner", "added": True}],
+        }
+        hub_legacy.on_op({"ws": WS, "envelopes": [rev], "batch_cursor": 20})
+        conn = connect(fleet.tmp / "hub" / "store.db")
+        try:
+            n = conn.execute(
+                "SELECT COUNT(*) FROM refusal WHERE reason='unsigned_privileged'").fetchone()[0]
+        finally:
+            conn.close()
+        assert n >= 1
+        assert "unsigned_privileged" in _refusal_reasons(fleet.tmp / "hub")
+        # grace counter untouched — nothing about this frame was accepted
+        assert unsigned_grace_count() == 0
+    finally:
+        hub_legacy.close()
+
+
 def test_user_plane_signed_roundtrip_and_refusals(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     (tmp_path / "host").mkdir(parents=True, exist_ok=True)

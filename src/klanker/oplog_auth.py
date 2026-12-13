@@ -239,6 +239,16 @@ def _frame_datoms(env: dict) -> list[dict]:
     return out
 
 
+def _touches_signer_rev(env: dict) -> bool:
+    """True when the frame writes signer-revocation datoms."""
+    for d in _frame_datoms(env):
+        e = str(d.get("e") or "")
+        a = str(d.get("a") or "")
+        if e.startswith("signer_rev:") or a.startswith("signer_rev:"):
+            return True
+    return False
+
+
 def _touches_privileged(env: dict) -> bool:
     """True when the frame writes revocation datoms or is a scrub op."""
     if str(env.get("op") or "") == "scrub":
@@ -299,6 +309,15 @@ def make_ws_verifier(conn, ws_id: str, *, peer_device_id: str = "",
                 return _refuse_auth(conn, env, reason,
                                     f"ws={ws_id} signer={signer}")
             # unsigned
+            if _touches_signer_rev(env):
+                # Signer revocation must never travel unsigned — grace is
+                # for plain datoms only, otherwise a legacy unkeyed member
+                # could revoke keys fleet-wide without any signature.
+                # (Scrub frames need no twin rule here: the store-layer
+                # host-capability gate (#325) plus keyed-scrub fail-closed
+                # (#316) already refuse them downstream of this verifier.)
+                return _refuse_auth(conn, env, "unsigned_privileged",
+                                    f"ws={ws_id} actor={actor}")
             if _strict(require_signed):
                 return _refuse_auth(conn, env, "unsigned_frame", f"ws={ws_id} actor={actor}")
             if peer_device_id:
@@ -409,6 +428,9 @@ def make_user_verifier(conn, uid: str, *,
         if not ok:
             if reason in ("bad_auth", "bad_signature"):
                 return _refuse_auth(conn, env, reason, f"user={uid} signer={signer}")
+            if _touches_signer_rev(env):
+                return _refuse_auth(conn, env, "unsigned_privileged",
+                                    f"user={uid} actor={actor}")
             if _strict(require_signed):
                 return _refuse_auth(conn, env, "unsigned_frame", f"user={uid} actor={actor}")
             if expected:
