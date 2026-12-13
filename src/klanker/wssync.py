@@ -28,7 +28,7 @@ from pathlib import Path
 
 from agents_store.db import connect
 from agents_store.ingest import (
-    ResyncRequired, ingest, ops_since, cursor as store_cursor)
+    ResyncRequired, floor_tx, ingest, ops_since, cursor as store_cursor)
 from agents_store.store import Store
 from agents_sync.opdist import (
     BoundedSeen, PeerBook, deliver, pack_events, receive, receive_events)
@@ -92,6 +92,24 @@ def _emit_local_event(kind: str, payload: dict | None = None, *,
         _events.emit_event(kind, payload or {}, workspace=workspace)
     except Exception:  # noqa: BLE001 - no relay bus wired
         pass
+
+
+def _fleet_scrub_keys() -> dict:
+    """Fleet scrub key generations held in this host's vault (klanker#316).
+
+    Keyed ``attr-hmac:v<gen>:`` scrub tombstones can only replay/purge or
+    gate late arrivals when the generation's HMAC key is present. The keys
+    live exclusively in the host vault (never in datoms); they arrive via
+    owner-mediated host pairing. An unavailable vault or relay package
+    yields an empty mapping — ingest then fails closed loudly on keyed
+    scrubs (missing_scrub_key) instead of silently resurrecting content.
+    """
+    try:
+        from agents_relay.scrubkeys import load_fleet_scrub_keys
+
+        return dict(load_fleet_scrub_keys())
+    except Exception:  # noqa: BLE001 - vault/relay unavailable == no keys
+        return {}
 
 
 def _fp_parts(value) -> tuple[frozenset, str, str, str]:
@@ -934,12 +952,38 @@ class WsSync:
         with self._db:
             try:
                 return self._deliver_once()
-            except ResyncRequired:
-                # acked cursor fell behind the compaction floor: reset
-                # the peer book so the tail replays from 0 and flag the
-                # channel so the peer re-baselines its own cursor.
-                log.warning("ws %s: %s cursor behind floor — resyncing",
-                            self.ws_id, self.peer)
+            except ResyncRequired as exc:
+                # Honest v1 bounded-full-history contract (klanker#326):
+                # a NONZERO compaction floor can never be bridged by
+                # resetting the peer cursor to 0 — the missing segment is
+                # simply gone from the log and the reset re-raises forever.
+                # Halt loudly instead of looping a structurally broken
+                # resync; closing the gap requires the future snapshot
+                # protocol. floor == 0 means a corrupt/inconsistent cursor
+                # with the full history still present — the cursor-reset
+                # fallback is sound there.
+                floor = getattr(exc, "floor", None)
+                if floor is None:
+                    floor = floor_tx(self.conn)
+                cursor = getattr(exc, "cursor", None)
+                if cursor is None:
+                    cursor = self.book.acked(self.peer)
+                if int(floor or 0) > 0:
+                    log.error(
+                        "ws %s: sync HALTED for peer %s — cursor %d is "
+                        "behind nonzero compaction floor %d "
+                        "(snapshot_required, v1 bounded-full-history "
+                        "contract)", self.ws_id, self.peer,
+                        int(cursor or 0), int(floor))
+                    _emit_local_event(
+                        "sync.floor_blocked",
+                        {"scope": "workspace", "ws": self.ws_id,
+                         "peer": self.peer, "cursor": int(cursor or 0),
+                         "floor": int(floor), "reason": "snapshot_required"},
+                        workspace=self.ws_id)
+                    return -1
+                log.warning("ws %s: %s cursor inconsistent (floor 0) — "
+                            "resyncing", self.ws_id, self.peer)
                 self.book.resync(self.peer)
                 try:
                     self._send("resync", {"ws": self.ws_id})
@@ -1380,6 +1424,13 @@ class WsSync:
                               ("inbox:",)):
                 _emit_local_event("inbox.changed", {"source": "sync"},
                                   workspace=self.ws_id)
+            if _batch_touches(payload.get("envelopes") or [],
+                              ("sched_run:",)):
+                # klanker#317: a replicated one-shot result landed — UIs
+                # refresh the schedule surface without waiting for local
+                # execution (which only ever happens on the owner host).
+                _emit_local_event("schedule.fired", {"source": "sync"},
+                                  workspace=self.ws_id)
             if _batch_touches(payload.get("envelopes") or [], ("ufile:",)) \
                     or _batch_scrubs(payload.get("envelopes") or [], ("ufile:",)):
                 try:
@@ -1459,14 +1510,35 @@ class WsSync:
             return ingest(
                 self.conn, actor, seq, hlc, datoms, op=op, note=note,
                 clock=self.store._clock, local_node_id=self.node_id,
-                allow_scrub=allow_scrub)
+                allow_scrub=allow_scrub, scrub_keys=_fleet_scrub_keys())
         except TypeError:
+            if op == "scrub" and str(note or "").strip().startswith("attr-hmac:"):
+                # old agents-store without the keyed-scrub lane: NEVER
+                # fall back to an unkeyed ingest for a keyed scrub note —
+                # it would misparse the fingerprint target and silently
+                # skip the tombstone (klanker#316 fail-closed).
+                log.warning(
+                    "agents-store too old for keyed scrub tombstones; "
+                    "refusing attr-hmac op")
+                from agents_store.ingest import IngestResult
+
+                return IngestResult(tx=0, applied=0, dupes=0, refused=1)
             if allow_scrub or op != "scrub":
-                # older agents-store without the capability kwarg: behavior
-                # is identical whenever the scrub is not being refused
-                return ingest(
-                    self.conn, actor, seq, hlc, datoms, op=op, note=note,
-                    clock=self.store._clock, local_node_id=self.node_id)
+                # mid-version agents-store with the capability gate but no
+                # keyed-scrub lane: keep the gate intact, drop only the
+                # scrub_keys kwarg.
+                try:
+                    return ingest(
+                        self.conn, actor, seq, hlc, datoms, op=op, note=note,
+                        clock=self.store._clock, local_node_id=self.node_id,
+                        allow_scrub=allow_scrub)
+                except TypeError:
+                    # older agents-store without the capability kwarg:
+                    # behavior is identical whenever the scrub is not
+                    # being refused
+                    return ingest(
+                        self.conn, actor, seq, hlc, datoms, op=op, note=note,
+                        clock=self.store._clock, local_node_id=self.node_id)
             # old store AND an unauthorized scrub: never apply it — drop
             # the envelope loudly instead of falling back to an ungated
             # ingest (klanker#325).

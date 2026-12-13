@@ -173,7 +173,20 @@ ARTIFACT_ATTRS = {
     "artifact:deleted": ("bool", "one"),
 }
 
-ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS, **ARTIFACT_ATTRS}
+SCHED_RUN_ATTRS = {
+    # klanker#317 hub-fires-display-everywhere: the execution owner writes
+    # one result entity per one-shot firing; every synced peer renders the
+    # outcome from its own replica.
+    "sched_run:name": ("text", "one"),
+    "sched_run:status": ("text", "one"),
+    "sched_run:reply_summary": ("text", "one"),
+    "sched_run:fired_at": ("instant", "one"),
+    "sched_run:fired_by": ("text", "one"),
+    "sched_run:one_shot": ("bool", "one"),
+    "sched_run:minute": ("text", "one"),
+}
+
+ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS, **ARTIFACT_ATTRS, **SCHED_RUN_ATTRS}
 
 
 def ensure_domains(conn) -> None:
