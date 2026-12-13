@@ -456,3 +456,169 @@ def test_user_plane_signed_roundtrip_and_refusals(tmp_path, monkeypatch):
         ua.close()
         ub.close()
         ub_conn.close()
+
+
+def test_unkeyed_legacy_guest_cannot_self_sign_signer_rev(fleet):
+    """A legacy unkeyed ws_member (no pubkey_did in devices.json) must NEVER
+    be able to self-sign a signer_rev:* frame with a throwaway key and revoke
+    keys fleet-wide — the hub privileged-op gate must fail closed."""
+    dev_file = fleet.tmp / "host" / "clients" / "devices.json"
+    data = json.loads(dev_file.read_text(encoding="utf-8"))
+    data["devices"]["dev-legacy-guest"] = {
+        "label": "legacy-guest", "host_id": "host-lg", "role": "ws_member",
+        "created_at": 1, "last_seen": 1,
+    }
+    dev_file.write_text(json.dumps(data), encoding="utf-8")
+
+    hub_lg = WsSync(WS, fleet.tmp / "hub", "hubnode", "dev-legacy-guest",
+                    lambda k, p: None,
+                    peer_node="host-lg", is_hub=True, sign_envelope=False,
+                    book=fleet.hub_a.book)
+    try:
+        env = _signed_env(
+            "key-attacker", "dev-legacy-guest", 1010, H1,
+            [("signer_rev:" + fleet.dids["key-a"], "signer_rev:did", fleet.dids["key-a"], True),
+             ("signer_rev:" + fleet.dids["key-a"], "signer_rev:after_ord", "0000000000001.00000.x", True)])
+        hub_lg.on_op({"ws": WS, "envelopes": [env], "batch_cursor": 30})
+        assert "signer_unauthorized" in _refusal_reasons(fleet.tmp / "hub")
+        from klanker.oplog_auth import store_revoked_signers
+
+        conn = connect(fleet.tmp / "hub" / "store.db")
+        try:
+            assert fleet.dids["key-a"] not in store_revoked_signers(conn)
+        finally:
+            conn.close()
+    finally:
+        hub_lg.close()
+
+
+def test_revocation_cutoff_is_monotonic(fleet):
+    """A later looser signer_rev:after_ord assertion (or a retraction) must
+    never weaken an earlier revocation cutoff."""
+    from agents_store.ingest import ingest
+    from klanker.oplog_auth import is_signer_revoked, revoke_signer, store_revoked_signers
+
+    t1 = "0000000001500.00000.hubnode"
+    t_mid = "0000000002000.00000.dev-a"
+    t2 = "0000000009000.00000.hubnode"
+    target = fleet.dids["key-a"]
+    entity = f"signer_rev:{target}"
+
+    conn = connect(fleet.tmp / "hub" / "store.db")
+    try:
+        revoke_signer(conn, target, after_ord=t1, revoked_by="owner", node="hubnode")
+        # Attempt to loosen cutoff via a higher-HLC write AND retract the attr
+        ingest(conn, "hubnode", 701, "0000000002500.00000.hubnode",
+               [(entity, "signer_rev:after_ord", t2, True)])
+        ingest(conn, "hubnode", 702, "0000000002600.00000.hubnode",
+               [(entity, "signer_rev:after_ord", t1, False),
+                (entity, "signer_rev:did", target, False)])
+        conn.commit()
+        assert store_revoked_signers(conn)[target] == t1
+        assert is_signer_revoked(conn, target, t_mid) is True
+    finally:
+        conn.close()
+
+    mid_op = _signed_env("key-a", "dev-a", 1011, t_mid, [("eMid", "title", "sneak", True)])
+    fleet.hub_a.on_op({"ws": WS, "envelopes": [mid_op], "batch_cursor": 31})
+    assert "signer_revoked" in _refusal_reasons(fleet.tmp / "hub")
+    assert "sneak" not in _view_titles(fleet.tmp / "hub")
+
+
+def test_ws_signer_raises_on_corrupt_key_instead_of_silent_unsigned(tmp_path, monkeypatch):
+    """When device.ed25519 exists on disk but is corrupt/unreadable,
+    make_ws_signer must raise loudly instead of silently returning None."""
+    host_dir = tmp_path / "corrupt-host"
+    kdir = host_dir / "keys"
+    kdir.mkdir(parents=True, exist_ok=True)
+    (kdir / "device.ed25519").write_bytes(b"not-a-valid-ed25519-key")
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(host_dir))
+
+    from klanker.oplog_auth import make_ws_signer
+
+    signer = make_ws_signer()
+    assert signer is not None
+    env = {
+        "v": 1, "actor": "dev-a", "seq": 1, "hlc": H1,
+        "op": "assert", "note": None,
+        "datoms": [{"e": "e1", "a": "title", "v": "hi", "added": True}],
+    }
+    with pytest.raises(Exception):
+        signer(env, f"ws:{WS}")
+
+
+def test_same_ord_signed_conflict_converges_to_spoke(fleet):
+    """A signed envelope carrying two conflicting card-one values at the same
+    hlc canonicalizes at the hub (logging card_one_same_ord) and fans out
+    the winner to spoke B cleanly without bad_signature deadlock."""
+    conflict = _signed_env(
+        "key-a", "dev-a", 1020, H1,
+        [("eOrd", "title", "aaa-low", True),
+         ("eOrd", "title", "zzz-high", True)])
+    fleet.hub_a.on_op({"ws": WS, "envelopes": [conflict], "batch_cursor": 40})
+    assert "card_one_same_ord" in _refusal_reasons(fleet.tmp / "hub")
+    fleet.hub_b.drain()
+    fleet.pump()
+    assert "zzz-high" in _view_titles(fleet.tmp / "b")
+    assert "bad_signature" not in _refusal_reasons(fleet.tmp / "b")
+
+
+def test_scrubbed_signed_tx_catchup_converges_to_new_spoke(fleet):
+    """After scrub_datoms deletes one attr from a multi-attr signed tx on the
+    hub, a brand-new spoke catching up from cursor 0 must converge cleanly
+    with the surviving datom and zero bad_signature refusals."""
+    from agents_store.scrub import scrub_datoms
+
+    # One signed tx from A carrying two attrs (title + status) on one entity
+    mix_env = _signed_env(
+        "key-a", "dev-a", 1030, H1,
+        [("eScrubMix", "title", "keep-me", True),
+         ("eScrubMix", "status", "secret-val", True)])
+    fleet.hub_a.on_op({"ws": WS, "envelopes": [mix_env], "batch_cursor": 41})
+    assert any(s == fleet.dids["key-a"] for s, _ in _tx_auth(fleet.tmp / "hub"))
+
+    # Physically redact status="secret-val" on hub; title="keep-me" survives in the same tx
+    hub_conn = connect(fleet.tmp / "hub" / "store.db")
+    try:
+        removed = scrub_datoms(hub_conn, a="status", v="secret-val")
+        assert removed >= 1
+    finally:
+        hub_conn.close()
+
+    # Brand-new Spoke C joins from cursor 0 with strict trusted_signers
+    _seed_grants(fleet.tmp / "c")
+    q_h2c, q_c2h = [], []
+    hub_c = WsSync(WS, fleet.tmp / "hub", "hubnode", "dev-c",
+                   lambda k, p: q_h2c.append((k, p)),
+                   peer_node="host-c", is_hub=True,
+                   sign_envelope=_signer_for("key-hub"),
+                   book=fleet.hub_a.book)
+    spoke_c = WsSync(WS, fleet.tmp / "c", "dev-c", "hub",
+                     lambda k, p: q_c2h.append((k, p)),
+                     sign_envelope=_signer_for("key-b"),
+                     trusted_signers=fleet.fleet_signers)
+    try:
+        hub_c.drain()
+        rounds = 0
+        while q_h2c or q_c2h:
+            rounds += 1
+            assert rounds < 10
+            h2c, q_h2c = q_h2c, []
+            c2h, q_c2h = q_c2h, []
+            for kind, p in h2c:
+                getattr(spoke_c, f"on_{kind}")(p)
+            for kind, p in c2h:
+                getattr(hub_c, f"on_{kind}")(p)
+            hub_c.drain()
+        assert "keep-me" in _view_titles(fleet.tmp / "c")
+        c_conn = connect(fleet.tmp / "c" / "store.db")
+        try:
+            statuses = [r[0] for r in c_conn.execute(
+                "SELECT v FROM v_current WHERE e = 'eScrubMix' AND a = 'status'").fetchall()]
+            assert statuses == []
+        finally:
+            c_conn.close()
+        assert "bad_signature" not in _refusal_reasons(fleet.tmp / "c")
+    finally:
+        hub_c.close()
+        spoke_c.close()

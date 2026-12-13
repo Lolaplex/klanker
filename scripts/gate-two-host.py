@@ -569,6 +569,28 @@ def make_envelope(actor: str, seq: int, hlc: str, datoms: list,
             "op": op, "note": note, "datoms": datoms}
 
 
+def signed_envelope(node: dict, env: dict, scope: str) -> dict:
+    """Attach a real ``oplog-sig-ed25519/1`` auth to ``env`` using the
+    device key of the given gate node.
+
+    DID-D3 (klanker#331) tightened the wire: a key-registered device can
+    never downgrade to unsigned, so fixture frames that must reach ingest
+    (positive canonicalization/scrub-cutoff tests) have to carry a valid
+    signature from the sending device itself — the anti-downgrade gate
+    correctly refuses anything else.
+    """
+    from agents_keys.store import (
+        did_key_from_signing_key, sign_b64url, signing_key_from_file)
+    from agents_oplog_spec.signing import SIG_VERSION, signing_preimage, validate_auth
+
+    key = signing_key_from_file(node["host_dir"] / "keys" / "device.ed25519")
+    did = did_key_from_signing_key(key)
+    sig = sign_b64url(key, signing_preimage(env, scope))
+    out = dict(env)
+    out["auth"] = validate_auth({"v": SIG_VERSION, "signer": did, "sig": sig})
+    return out
+
+
 def leases(node_h: dict) -> list:
     st, res = api(node_h, "GET", "/v1/hub/leases")
     return res.get("leases") or [] if st == 200 else []
@@ -680,10 +702,14 @@ class Gate:
     # -- topology --------------------------------------------------------
 
     def make_nodes(self) -> None:
+        from agents_workspace import Host
+
         log_dir = Path(
             os.environ.get("KLANKER_GATE_LOG_DIR") or self.root / "logs")
         for name in (HUB, A, B):
             host_dir = self.root / f"host-{name}"
+            if not (host_dir / "workspaces" / "default").is_dir():
+                Host(dir=host_dir).create("default", label="Default")
             token = f"gate-{name}-{secrets.token_hex(6)}"
             port = free_port()
             self.nodes[name] = {
@@ -1256,12 +1282,17 @@ class Gate:
         # (e,a,ord) — ingest canonicalizes to max(v) and refusals-log the
         # loser (card_one_same_ord).
         tok_a, _ = _hub_token(node_a)
+        # DID-D3: the frame must be signed by dev_a's real key under its
+        # own device identity — unsigned or foreign-actor forgeries are
+        # correctly refused at the verification gate before ingest.
         st, res = frame_send(node_h, self.dev_a, tok_a, [op_frame(ALPHA, [
-            make_envelope("gateA-forge", 98, f"{ms + 2:013d}.00000.gateA",
-                          [{"e": ent_ord, "a": "msg:text", "v": "aaa-low",
-                            "added": True},
-                           {"e": ent_ord, "a": "msg:text", "v": "zzz-high",
-                            "added": True}])])])
+            signed_envelope(node_a,
+                            make_envelope(self.dev_a, 98, f"{ms + 2:013d}.00000.gateA",
+                                          [{"e": ent_ord, "a": "msg:text", "v": "aaa-low",
+                                            "added": True},
+                                           {"e": ent_ord, "a": "msg:text", "v": "zzz-high",
+                                            "added": True}]),
+                            f"ws:{ALPHA}")])])
         self.check("same-ord conflict frame POSTs", st == 200,
                    f"resp={res}")
         refused = poll(lambda: _sql(
@@ -1282,9 +1313,11 @@ class Gate:
         # hlc (ord <= scrub cutoff): ingest must drop it physically.
         zombie = f"zombie-{SUFFIX}"
         st, res = frame_send(node_h, self.dev_a, tok_a, [op_frame(ALPHA, [
-            make_envelope("gateA-forge", 99, "0000000000001.00000.gateforge",
-                          [{"e": ent_scrubbed, "a": "msg:text", "v": zombie,
-                            "added": True}])])])
+            signed_envelope(node_a,
+                            make_envelope(self.dev_a, 99, "0000000000001.00000.gateforge",
+                                          [{"e": ent_scrubbed, "a": "msg:text", "v": zombie,
+                                            "added": True}]),
+                            f"ws:{ALPHA}")])])
         self.check("backdated op frame POSTs (member device)",
                    st == 200, f"resp={res}")
         time.sleep(max(3.0, float(TICK)))
@@ -1300,8 +1333,10 @@ class Gate:
 
         # attr scrub of a never-syncable domain refuses loudly
         st, res = frame_send(node_h, self.dev_a, tok_a, [op_frame(ALPHA, [
-            make_envelope("gateA-forge", 100, f"{ms + 3:013d}.00000.gateA",
-                          [], op="scrub", note="attr:local:gate")])])
+            signed_envelope(node_a,
+                            make_envelope(self.dev_a, 100, f"{ms + 3:013d}.00000.gateA",
+                                          [], op="scrub", note="attr:local:gate"),
+                            f"ws:{ALPHA}")])])
         self.check("forbidden attr scrub frame POSTs", st == 200,
                    f"resp={res}")
         refused = poll(lambda: _sql(

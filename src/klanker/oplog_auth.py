@@ -123,20 +123,31 @@ def store_revoked_signers(conn) -> dict[str, str]:
     """
     try:
         rows = conn.execute(
-            "SELECT e, a, v FROM v_current WHERE a IN"
+            "SELECT e, a, v FROM datom WHERE added = 1 AND a IN"
             " ('signer_rev:did', 'signer_rev:after_ord')").fetchall()
     except Exception as exc:  # noqa: BLE001 - fail closed loud
         log.error("store_revoked_signers query failed: %s", exc)
         raise
-    per: dict[str, dict[str, str]] = {}
+    per: dict[str, dict[str, set[str]]] = {}
     for entity, attr, value in rows:
-        rec = per.setdefault(str(entity), {})
-        rec[str(attr)] = str(value or "")
+        rec = per.setdefault(str(entity), {
+            "signer_rev:did": set(), "signer_rev:after_ord": set()})
+        rec[str(attr)].add(str(value or ""))
     out: dict[str, str] = {}
     for rec in per.values():
-        did = rec.get("signer_rev:did") or ""
-        if did:
-            out[did] = rec.get("signer_rev:after_ord") or ""
+        dids = rec["signer_rev:did"]
+        if not dids:
+            continue
+        # Revocation is monotonic: append-only assertions, never LWW.
+        # The strictest cutoff wins; '' means all-time and a missing
+        # after_ord assertion is all-time too. Later looser assertions
+        # and retractions can never resurrect a revoked signing window.
+        cutoffs = rec["signer_rev:after_ord"]
+        entity_cutoff = min(cutoffs) if cutoffs else ""
+        for did in dids:
+            if not did:
+                continue
+            out[did] = min(out[did], entity_cutoff) if did in out else entity_cutoff
     return out
 
 
@@ -173,7 +184,8 @@ def make_ws_signer():
     """``sign_envelope(env, scope)`` minting this device's ws-plane auth.
 
     Returns None only when the relay/agents-keys signing substrate is
-    unavailable (minimal unit tests); a genuine signing failure logs loud.
+    unavailable (minimal unit tests) or no device key exists; a genuine
+    signing failure logs loud and raises rather than degrading to unsigned.
     """
     try:
         from agents_keys.store import key_path
@@ -183,17 +195,25 @@ def make_ws_signer():
         return None
 
     def sign_envelope(env: dict, scope: str):
+        # Auto-signs whenever a device key EXISTS — never mints inside
+        # a sync worker (key minting is a pairing-time act; a keyless
+        # unit-test or pre-pairing host stays unsigned rather than
+        # polluting the real host key dir).
         try:
-            # Auto-signs whenever a device key EXISTS — never mints inside
-            # a sync worker (key minting is a pairing-time act; a keyless
-            # unit-test or pre-pairing host stays unsigned rather than
-            # polluting the real host key dir).
             if not key_path(DEVICE_KEY_SLUG).is_file():
                 return None
+        except Exception:
+            log.error("device key path check failed for scope %s", scope, exc_info=True)
+            raise
+        try:
             return sign_oplog_envelope(env, scope)
-        except Exception:  # noqa: BLE001 - key store broken is loud, never silent-unsigned
-            log.warning("op-log envelope signing failed for scope %s", scope, exc_info=True)
-            return None
+        except Exception:
+            # A keyed host must never degrade to silent unsigned output:
+            # pack_ops would otherwise emit a frame the anti-downgrade
+            # gate itself forbids. Brick loudly until the key is repaired
+            # or the device is re-paired.
+            log.error("op-log envelope signing failed for scope %s", scope, exc_info=True)
+            raise
 
     return sign_envelope
 
@@ -208,15 +228,19 @@ def make_user_signer(uid: str):
         return None
 
     def sign_envelope(env: dict, scope: str):
+        # Same contract as the ws signer: sign when the user key
+        # exists, never mint from inside a sync worker.
         try:
-            # Same contract as the ws signer: sign when the user key
-            # exists, never mint from inside a sync worker.
             if not key_path(user_key_slug(uid)).is_file():
                 return None
+        except Exception:
+            log.error("user key path check failed for uid %s", uid, exc_info=True)
+            raise
+        try:
             return sign_oplog_envelope(env, scope, uid=uid)
-        except Exception:  # noqa: BLE001
-            log.warning("user op-log envelope signing failed for uid %s", uid, exc_info=True)
-            return None
+        except Exception:
+            log.error("user op-log envelope signing failed for uid %s", uid, exc_info=True)
+            raise
 
     return sign_envelope
 
@@ -292,7 +316,7 @@ def make_ws_verifier(conn, ws_id: str, *, peer_device_id: str = "",
     same op still applies.
     """
     from agents_relay.devicekeys import verify_oplog_envelope
-    from agents_relay.devices import all_device_pubkeys, device_pubkey
+    from agents_relay.devices import all_device_pubkeys, device_pubkey, load_devices
 
     def verify_envelope(env: dict, scope: str) -> bool:
         eff_scope = scope or f"ws:{ws_id}"
@@ -313,9 +337,13 @@ def make_ws_verifier(conn, ws_id: str, *, peer_device_id: str = "",
                 # Signer revocation must never travel unsigned — grace is
                 # for plain datoms only, otherwise a legacy unkeyed member
                 # could revoke keys fleet-wide without any signature.
-                # (Scrub frames need no twin rule here: the store-layer
-                # host-capability gate (#325) plus keyed-scrub fail-closed
-                # (#316) already refuse them downstream of this verifier.)
+                # Scrub frames are narrower in grace: #325 gates ws_member
+                # unsigned scrubs at the hub and #316 gates keyed
+                # attr-hmac scrubs. Spoke-side refusal of unsigned entity
+                # scrubs from a compromised hub requires
+                # KLANKER_REQUIRE_SIGNED_OPS=1 (strict mode / D8 cutover)
+                # because keyless loopback test fleets legitimately send
+                # unsigned scrubs during grace.
                 return _refuse_auth(conn, env, "unsigned_privileged",
                                     f"ws={ws_id} actor={actor}")
             if _strict(require_signed):
@@ -383,11 +411,42 @@ def make_ws_verifier(conn, ws_id: str, *, peer_device_id: str = "",
                 return _refuse_auth(conn, env, "untrusted_signer", f"signer={signer}")
 
         if _touches_privileged(env):
+            registry_error = False
             try:
                 reg = all_device_pubkeys().get(signer)
             except Exception:  # noqa: BLE001
                 reg = None
-            if reg is not None and str(reg.get("role") or "") != "host":
+                registry_error = True
+                log.warning("device pubkey registry read failed in privileged-op gate", exc_info=True)
+            if is_hub:
+                # Hubs fail closed: privileged ops physically redact rows
+                # or revoke keys fleet-wide, so both the signing key and
+                # the authenticated transport sender must be known owner
+                # hosts. In particular, a legacy unkeyed ws_member must
+                # never self-sign with a throwaway key and gain authority
+                # merely because its device row carries no pubkey_did.
+                if registry_error or reg is None or str(reg.get("role") or "") != "host":
+                    role = None if reg is None else reg.get("role")
+                    return _refuse_auth(
+                        conn, env, "signer_unauthorized",
+                        f"signer={signer} role={role} privileged-op")
+                if peer_device_id:
+                    try:
+                        meta = load_devices().get(peer_device_id)
+                    except Exception:  # noqa: BLE001 - fail closed loud
+                        meta = None
+                        log.warning("device registry read failed in privileged-op gate", exc_info=True)
+                    if meta is None or str(meta.get("role") or "") != "host":
+                        role = None if meta is None else meta.get("role")
+                        return _refuse_auth(
+                            conn, env, "signer_unauthorized",
+                            f"peer={peer_device_id} role={role} privileged-op")
+            elif reg is not None and str(reg.get("role") or "") != "host":
+                # Spokes cannot fail closed on an absent registry row yet:
+                # devices.json is hub-local until fleet pubkey trust
+                # distribution lands in #339. Registered non-host keys are
+                # still refused here; unregistered signers wait on #339's
+                # spoke trust distribution.
                 return _refuse_auth(
                     conn, env, "signer_unauthorized",
                     f"signer={signer} role={reg.get('role')} privileged-op")
