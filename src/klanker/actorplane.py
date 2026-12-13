@@ -8,7 +8,8 @@ the host owner.
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from pathlib import Path
+from typing import Any, Iterable, Mapping
 
 
 def clean_actor_uid(raw: Any) -> str:
@@ -235,3 +236,156 @@ def owner_actor(ws) -> dict[str, str]:
     if member_id:
         out["member_id"] = member_id
     return out
+
+
+def _none_memory_context(declared_planeless: bool = False) -> dict[str, Any]:
+    return {
+        "uid": None,
+        "plane_dir": None,
+        "source": "none",
+        "declared_planeless": bool(declared_planeless),
+    }
+
+
+def _verified_env_plane(ws, env: Mapping[str, str]):
+    """Local plane explicitly supplied by env, or None on any mismatch."""
+    host = getattr(ws, "host", None)
+    if host is None:
+        return None
+    raw_user = str(env.get("AGENTS_USER") or "").strip()
+    raw_dir = str(env.get("AGENTS_USER_DIR") or "").strip()
+    if raw_dir:
+        try:
+            udir = Path(raw_dir).expanduser().resolve()
+            uid = clean_actor_uid(raw_user or udir.name)
+            if not uid or not host.user_exists(uid):
+                return None
+            user = host.user(uid)
+            if udir != Path(user.dir).resolve() or not (udir / "user.json").is_file():
+                return None
+            return user
+        except Exception:  # noqa: BLE001 - explicit malformed claims fail closed
+            return None
+    if raw_user:
+        try:
+            user = host.resolve_user(raw_user, create=False)
+            if user is not None and host.user_exists(user.id) and (Path(user.dir) / "user.json").is_file():
+                return user
+        except Exception:  # noqa: BLE001
+            return None
+    return None
+
+
+def build_memory_context(
+    ws,
+    actor: Any = None,
+    *,
+    source: str = "local",
+    env: Mapping[str, str] | None = None,
+    declared_planeless: bool = False,
+) -> dict[str, Any]:
+    """Execution-local memory-plane facts for one turn record.
+
+    The context is provenance, not authority: ``plane_dir`` is local-only and
+    must be converted through ``portable_memory_context`` before replication.
+    A container, an unresolved actor, or an actor whose uid is absent on this
+    host is exactly ``source: "none"`` — never owner fallback.
+    """
+    none = _none_memory_context(declared_planeless)
+    if ws is None:
+        return none
+    try:
+        from .userplane import is_container_workspace
+
+        if is_container_workspace(ws, env=env):
+            return none
+    except Exception:  # noqa: BLE001 - unproven execution boundary is planeless
+        return none
+    host = getattr(ws, "host", None)
+    if host is None:
+        return none
+    user = None
+    uid = resolve_actor_plane_uid(ws, actor)
+    if uid:
+        try:
+            if host.user_exists(uid):
+                candidate = host.resolve_user(uid, create=False)
+                if candidate is not None and (Path(candidate.dir) / "user.json").is_file():
+                    user = candidate
+        except Exception:  # noqa: BLE001
+            user = None
+    elif actor is None and env is not None:
+        user = _verified_env_plane(ws, env)
+    if user is None:
+        return none
+    return {
+        "uid": str(user.id),
+        "plane_dir": str(user.dir),
+        "source": "routed" if source == "routed" else "local",
+        "declared_planeless": False,
+    }
+
+
+def portable_memory_context(ctx: Mapping[str, Any]) -> dict[str, Any]:
+    """Replication-safe memory context: never a host filesystem path."""
+    row = dict(ctx) if isinstance(ctx, Mapping) else {}
+    uid = clean_actor_uid(row.get("uid"))
+    source = str(row.get("source") or "none")
+    if source not in ("local", "routed", "none"):
+        source = "none"
+    if not uid:
+        source = "none"
+    return {
+        "uid": uid or None,
+        "plane_dir": f"users/{uid}" if uid else None,
+        "source": source,
+        "declared_planeless": bool(row.get("declared_planeless")) if not uid else False,
+    }
+
+
+def resolve_actor_device(
+    ws,
+    actor: Mapping[str, Any],
+    *,
+    connected: Iterable[str] = (),
+) -> str:
+    """Best bound device for an authenticated actor tuple, or ``""``.
+
+    Candidates are workspace members bound to the actor's uid and admitted on
+    the workspace sync allowlist.  The authenticated member id wins; otherwise
+    connected candidates win in sorted order, then disconnected candidates in
+    sorted order.  No connected/allowlisted proof means no route.
+    """
+    if ws is None or not isinstance(actor, Mapping):
+        return ""
+    uid = actor_uid(actor)
+    if not uid:
+        return ""
+    try:
+        admitted = {str(x) for x in (getattr(ws, "sync_hosts", None) or ())}
+    except Exception:  # noqa: BLE001 - malformed allowlist is no route
+        return ""
+    candidates: list[str] = []
+    member_id = str(actor.get("member_id") or "").strip()
+    if member_id and member_id in admitted:
+        candidates.append(member_id)
+    try:
+        from agents_workspace.members import member_user_id
+
+        for row in _member_rows(ws):
+            did = str(row.get("id") or "").strip()
+            if did and did in admitted and did not in candidates and clean_actor_uid(member_user_id(row)) == uid:
+                candidates.append(did)
+    except Exception:  # noqa: BLE001 - corrupt member proof is no implicit route
+        candidates = candidates[:1] if member_id in candidates else []
+    if not candidates:
+        return ""
+    live = {str(x) for x in (connected or ())}
+    if member_id in candidates and (not live or member_id in live):
+        return member_id
+    ordered = sorted(candidates)
+    for did in ordered:
+        if live and did not in live:
+            continue
+        return did
+    return ordered[0]

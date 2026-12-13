@@ -763,6 +763,7 @@ def record_routine_run(
     status: str,
     reply: str,
     workspace: "Workspace | None" = None,
+    memory_context: Mapping[str, Any] | None = None,
 ) -> dict[str, str]:
     """Write one finished run where a later turn can find it.
 
@@ -784,6 +785,13 @@ def record_routine_run(
     folder = root / slug
     folder.mkdir(parents=True, exist_ok=True)
     path = (folder / f"{safe_minute}.md").resolve()
+    ctx = dict(memory_context or {
+        "uid": None,
+        "plane_dir": None,
+        "source": "none",
+        "declared_planeless": False,
+    })
+    ctx_json = json.dumps(ctx, sort_keys=True, separators=(",", ":"))
     header = (
         "---\n"
         f"routine: {slug}\n"
@@ -792,6 +800,7 @@ def record_routine_run(
         f"day: {day}\n"
         f"status: {status}\n"
         f"channel: {channel}\n"
+        f"memory_context: {ctx_json}\n"
         "---\n\n"
     )
     row = {
@@ -802,6 +811,7 @@ def record_routine_run(
         "status": status,
         "path": str(path),
         "channel": channel,
+        "memory_context": ctx,
     }
     with _index_lock(root):
         _atomic_write(path, header + (reply or ""))

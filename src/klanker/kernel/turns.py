@@ -190,6 +190,7 @@ class TurnManager:
                 "operation_id": record["operation_id"],
                 "session_id": record["session_id"],
                 "status": "running",
+                "memory_context": deepcopy_json(record.get("memory_context") or {}),
                 "tokens": [],
                 "steers": [],
             }
@@ -202,6 +203,48 @@ class TurnManager:
 
     # --------------------------------------------------------------
     # submit / steer / cancel verb cores
+
+    @staticmethod
+    def _memory_context(
+        workspace_id: str,
+        input_obj: dict[str, Any],
+        caller: dict[str, Any],
+        *,
+        hop_count: int,
+        transport: str = "inproc",
+    ) -> dict[str, Any]:
+        """Best-effort execution-local plane record for this kernel process."""
+        try:
+            from agents_workspace import Host
+
+            from ..actorplane import build_memory_context
+
+            # Actor identity is transport-authenticated context only: the
+            # caller-supplied ABI ``input`` object is never authoritative, so
+            # a client cannot spoof memory provenance with a forged uid.
+            # ``_klanker_legacy`` is trusted only on the server-mediated
+            # legacy ingress (and same-process inproc callers) that construct
+            # it — a direct ABI submit passes ``params.input`` verbatim and
+            # could otherwise smuggle a forged legacy actor.
+            # ``declared_planeless`` is likewise never client-toggleable on
+            # turn.submit (Ruling #281) and stays False here.
+            actor = {}
+            legacy_actor: Any = {}
+            if transport in ("legacy-http", "inproc"):
+                legacy = input_obj.get("_klanker_legacy") if isinstance(input_obj, dict) else {}
+                legacy_actor = legacy.get("actor") if isinstance(legacy, dict) else {}
+            for row in (legacy_actor, caller.get("actor"), caller):
+                if isinstance(row, dict) and (row.get("uid") or row.get("member_id")):
+                    actor = row
+                    break
+            ws = Host.from_env().workspace(workspace_id) if workspace_id else Host.from_env().select_workspace()
+            return build_memory_context(
+                ws,
+                actor or None,
+                source="routed" if hop_count > 0 else "local",
+            )
+        except Exception:  # noqa: BLE001 - missing workspace proof means no plane
+            return {"uid": None, "plane_dir": None, "source": "none", "declared_planeless": False}
 
     def submit(
         self,
@@ -262,6 +305,13 @@ class TurnManager:
                     {"workspace_id": workspace_id, "session_id": session_id},
                 )
 
+        memory_context = self._memory_context(
+            workspace_id,
+            input_obj if isinstance(input_obj, dict) else {},
+            caller if isinstance(caller, dict) else {},
+            hop_count=hop_count,
+            transport=transport,
+        )
         record = {
             "turn_id": turn_id,
             "operation_id": operation_id,
@@ -270,6 +320,7 @@ class TurnManager:
             "persona_id": persona_id,
             "host_id": target_host or self.own_host_id,
             "status": "running",
+            "memory_context": memory_context,
             "tokens": [],
             "steers": [],
             "lease_acquired": acquire,
@@ -312,6 +363,7 @@ class TurnManager:
             "operation_id": operation_id,
             "turn_id": turn_id,
             "host_id": target_host or self.own_host_id,
+            "memory_context": deepcopy_json(memory_context),
             "stream_cursor": self.hub.cursor("turn"),
         }
 
@@ -424,6 +476,7 @@ class TurnManager:
             status = "settled" if error_code is None else ("cancelled" if error_code == "cancelled" else "failed")
             record["status"] = status
             operation_id = record["operation_id"]
+            memory_context = deepcopy_json(record.get("memory_context") or {})
         # The snapshot status transition is committed before the terminal is
         # published so gap-repair baselines never resurrect a running state
         # for an operation whose terminal a client already observed.
@@ -432,13 +485,16 @@ class TurnManager:
             body = {"turn_id": turn_id}
             if isinstance(result, dict):
                 body.update(deepcopy_json(result))
+            body["memory_context"] = memory_context
             self.hub.publish_terminal("turn", "turn_end", operation_id, result=body)
         else:
+            err_details = dict(details or {})
+            err_details.setdefault("memory_context", memory_context)
             self.hub.publish_terminal(
                 "turn",
                 "turn_end",
                 operation_id,
-                error=self.error_shape(error_code, error_message, details),
+                error=self.error_shape(error_code, error_message, err_details),
             )
         if record.get("lease_acquired"):
             try:

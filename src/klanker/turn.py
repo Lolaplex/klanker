@@ -137,33 +137,56 @@ def actor_from_argv(argv: list[str]) -> dict:
     return dict(row) if isinstance(row, dict) else {}
 
 
-def apply_actor_plane_env(ws: object, args: list[str]) -> None:
+def apply_actor_plane_env(ws: object, args: list[str]) -> dict:
     """Reconcile this child process' user-plane vars with the turn actor.
 
     The relay necessarily builds a generic workspace env before it knows how
     klanker interprets actor identity.  ``klanker.turn`` is the execution
     choke point: exactly the resolved actor's plane survives here, while
     ambient/planeless turns drop both variables even when the generic env
-    defaulted to the host owner.
+    defaulted to the host owner. Returns the turn's memory context record.
     """
     # Internal execution-turn marker: prompt/memory probes use it to tell an
     # explicitly planeless turn apart from legacy non-turn inspection, where
     # the solo owner mirror remains a compatibility fallback.
     os.environ["KLANKER_TURN_ACTOR_RESOLVED"] = "1"
+    actor = actor_from_argv(args)
     try:
-        from .actorplane import resolve_actor_plane_uid
+        from .actorplane import build_memory_context, resolve_actor_plane_uid
         from .userplane import hardened_workspace_env
 
-        uid = resolve_actor_plane_uid(ws, actor_from_argv(args))
+        uid = resolve_actor_plane_uid(ws, actor)
         env = hardened_workspace_env(ws, base=dict(os.environ), actor=uid or None)
         for key in ("AGENTS_USER", "AGENTS_USER_DIR"):
             if env.get(key):
                 os.environ[key] = str(env[key])
             else:
                 os.environ.pop(key, None)
+        ctx = build_memory_context(
+            ws,
+            actor,
+            source="routed" if os.environ.get("KLANKER_TURN_ROUTED") == "1" else "local",
+            env=os.environ,
+        )
     except Exception:  # noqa: BLE001 - failure to prove a plane is planeless
         os.environ.pop("AGENTS_USER", None)
         os.environ.pop("AGENTS_USER_DIR", None)
+        ctx = {"uid": None, "plane_dir": None, "source": "none", "declared_planeless": False}
+    os.environ["KLANKER_MEMORY_CONTEXT"] = json.dumps(ctx, separators=(",", ":"))
+    session = session_from_argv(args)
+    if session:
+        try:
+            from agents_traces.models import TraceEvent
+            from agents_traces.store import TraceStore
+
+            TraceStore(ws.traces).append(TraceEvent(
+                session=session,
+                type="memory_context",
+                metadata={"memory_context": ctx},
+            ))
+        except Exception:  # noqa: BLE001 - trace provenance must never block execution
+            log.debug("could not append memory_context trace", exc_info=True)
+    return ctx
 
 
 def propagate_turn_context(args: list[str]) -> None:

@@ -741,13 +741,15 @@ def _record_run(
     status: str,
     reply: str,
     workspace: "Workspace | None" = None,
+    memory_context: dict[str, Any] | None = None,
 ) -> str:
     """Persist the reply. A recording failure must not hide the turn result."""
     try:
         from .evidence import record_routine_run
 
         row = record_routine_run(
-            job, minute=minute, status=status, reply=reply, workspace=workspace
+            job, minute=minute, status=status, reply=reply, workspace=workspace,
+            memory_context=memory_context,
         )
     except Exception:
         log.warning("could not record routine run %s (%s)", job.get("name"), status, exc_info=True)
@@ -931,6 +933,53 @@ def _assert_execution_owner(ws: "Workspace | None") -> None:
         )
 
 
+def _routine_actor(job: dict[str, Any]) -> dict[str, Any]:
+    row = job.get("actor")
+    if isinstance(row, dict):
+        return dict(row)
+    out: dict[str, Any] = {}
+    for key in ("member_id", "uid"):
+        if job.get(key):
+            out[key] = str(job.get(key) or "")
+    return out
+
+
+def _routine_memory_context(ws: "Workspace | None", job: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from .actorplane import build_memory_context
+
+        return build_memory_context(ws, _routine_actor(job) or None, source="local")
+    except Exception:  # noqa: BLE001 - routine execution is ambient unless proven
+        return {"uid": None, "plane_dir": None, "source": "none", "declared_planeless": False}
+
+
+def _routine_actor_offline(ws: "Workspace | None", job: dict[str, Any]) -> str:
+    """Uid when an explicitly actor-bound routine cannot execute on this host."""
+    if ws is None:
+        return ""
+    actor = _routine_actor(job)
+    if not actor:
+        return ""
+    try:
+        shared = bool(ws.is_shared())
+    except Exception:  # noqa: BLE001 - privacy-sensitive failure is shared
+        shared = True
+    if not shared:
+        return ""
+    try:
+        from .actorplane import resolve_actor_plane_uid
+
+        uid = resolve_actor_plane_uid(ws, actor)
+    except Exception:  # noqa: BLE001
+        uid = ""
+    if not uid:
+        return ""
+    try:
+        return "" if ws.host.user_exists(uid) else uid
+    except Exception:  # noqa: BLE001 - unproven locality is offline
+        return uid
+
+
 def perform_routine(
     job: dict[str, Any],
     *,
@@ -996,6 +1045,37 @@ def perform_routine(
     _assert_execution_owner(ws)
     _pin_projected_input_hash(job, read_path, ws)
     minute = minute_key(job)
+    offline_uid = _routine_actor_offline(ws, job)
+    memory_context = _routine_memory_context(ws, job)
+    if offline_uid:
+        artifact = _record_run(
+            job, minute, "skipped", "actor_offline", workspace=ws,
+            memory_context=memory_context)
+        try:
+            from .notifsync import emit_klanker_notification
+
+            name = str(job.get("name") or "")
+            emit_klanker_notification(
+                type="failure",
+                severity="error",
+                title=f"Routine skipped: {job.get('name')}",
+                body=f"Actor plane {offline_uid} is not execution-local on this host; planeless fallback refused.",
+                workspace=ws.id if ws else "",
+                session=str(job.get("session") or ""),
+                source=f"routine:{job.get('name')}",
+                ref_id=name,
+                dedupe_key=f"routine-actor-offline:{name}:{minute}",
+            )
+        except Exception:  # noqa: BLE001 - notification is best-effort
+            pass
+        return {
+            "status": "skipped",
+            "reason": "actor_offline",
+            "reply": "",
+            "name": job.get("name"),
+            "artifact": artifact,
+            "memory_context": memory_context,
+        }
     if not claim_minute(path, minute, force=force):
         return {"status": "skipped", "reply": "", "name": job.get("name")}
     if turn is None:
@@ -1020,17 +1100,17 @@ def perform_routine(
         _release()
         raise
     if code != 0:
-        artifact = _record_run(job, minute, "failed", reply, workspace=ws)
+        artifact = _record_run(job, minute, "failed", reply, workspace=ws, memory_context=memory_context)
         _emit_routine_failure(job, reply, code, minute, ws)
         if under_harness:
             _consume_one_shot(job, path, read_path=read_path, workspace=ws)
         _release()
-        return {"status": "failed", "reply": reply, "name": job.get("name"), "artifact": artifact}
+        return {"status": "failed", "reply": reply, "name": job.get("name"), "artifact": artifact, "memory_context": memory_context}
     if is_no_update(reply) or not reply.strip():
         quiet = "no_update" if reply.strip() else "empty"
-        artifact = _record_run(job, minute, quiet, reply, workspace=ws)
+        artifact = _record_run(job, minute, quiet, reply, workspace=ws, memory_context=memory_context)
         _consume_one_shot(job, path, read_path=read_path, workspace=ws)
-        return {"status": quiet, "reply": reply, "name": job.get("name"), "artifact": artifact}
+        return {"status": quiet, "reply": reply, "name": job.get("name"), "artifact": artifact, "memory_context": memory_context}
     user = str(job.get("user") or "").strip()
     channel = resolve_channel(str(job.get("channel") or ""))
     target = explicit_routine_target(str(job.get("chat_target") or ""))
@@ -1069,18 +1149,19 @@ def perform_routine(
             print(reply)
             status = "local"
     except Exception:
-        _record_run(job, minute, "undelivered", reply, workspace=ws)
+        _record_run(job, minute, "undelivered", reply, workspace=ws, memory_context=memory_context)
         if under_harness:
             _consume_one_shot(job, path, read_path=read_path, workspace=ws)
         _release()
         raise
-    artifact = _record_run(job, minute, status, reply, workspace=ws)
+    artifact = _record_run(job, minute, status, reply, workspace=ws, memory_context=memory_context)
     _consume_one_shot(job, path, read_path=read_path, workspace=ws)
     return {
         "status": status,
         "reply": reply,
         "name": job.get("name"),
         "artifact": artifact,
+        "memory_context": memory_context,
     }
 
 

@@ -39,7 +39,18 @@
         "operation_id": {"type": "string"},
         "turn_id": {"type": "string"},
         "host_id": {"type": "string", "description": "Host the turn was bound to after session:host resolution."},
-        "stream_cursor": {"type": "string", "description": "Cursor for immediate stream.subscribe attach."}
+        "stream_cursor": {"type": "string", "description": "Cursor for immediate stream.subscribe attach."},
+        "memory_context": {
+          "type": "object",
+          "required": ["uid", "plane_dir", "source", "declared_planeless"],
+          "properties": {
+            "uid": {"type": ["string", "null"]},
+            "plane_dir": {"type": ["string", "null"]},
+            "source": {"type": "string", "enum": ["local", "routed", "none"]},
+            "declared_planeless": {"type": "boolean"}
+          },
+          "description": "Execution-local actor memory plane provenance for this turn; source none means planeless."
+        }
       },
       "additionalProperties": false
     },

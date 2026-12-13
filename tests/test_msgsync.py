@@ -333,3 +333,30 @@ def test_project_traces_skips_replicated_rows(ws):
     assert session_messages(conn, "s1") == []
     offsets = json.loads((ws_dir / "msg_cursors.json").read_text())["files"]
     assert offsets["2026-11-22.jsonl"] == day.stat().st_size
+
+
+def test_memory_context_projects_portable_session_and_message_rows(ws):
+    ws_dir, conn = ws
+    ctx = {
+        "uid": "u_guest0000001",
+        "plane_dir": "C:/host/planes/u_guest0000001",
+        "source": "local",
+        "declared_planeless": False,
+    }
+    ev = _ev("2026-11-22T10:00:00Z", "user", "hi")
+    ev.metadata["memory_context"] = ctx
+    ctx_ev = Ev("2026-11-22T10:00:01Z", "s1", type="memory_context",
+                metadata={"memory_context": ctx})
+    stats = project_session(conn, ws_dir, "s1", [ev, ctx_ev], node="h")
+    assert stats["projected"] == 2
+    from klanker.msgsync import query_memory_context
+
+    out = query_memory_context(conn, "s1")
+    assert out["session"] == {
+        "uid": "u_guest0000001",
+        "plane_dir": "users/u_guest0000001",
+        "source": "local",
+        "declared_planeless": False,
+    }
+    assert list(out["messages"].values()) == [out["session"]]
+    assert "C:/host" not in json.dumps(out)

@@ -182,6 +182,13 @@ def _strip_client_user_plane_env(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
+def _forwarded_hop(handler) -> bool:
+    try:
+        return int(getattr(handler, "headers", {}).get("X-Klanker-Hop") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def mediate_turn_kwargs_actor(handler, turn_kwargs: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of relay ``turn_kwargs`` with authoritative actor plane keys.
 
@@ -192,7 +199,12 @@ def mediate_turn_kwargs_actor(handler, turn_kwargs: dict[str, Any]) -> dict[str,
     out = dict(turn_kwargs or {})
     workspace_id = _workspace_id(str(out.get("workspace") or ""))
     out["actor"] = _resolve_legacy_actor(handler, workspace_id, out.get("actor"))
-    return _strip_client_user_plane_env(out)
+    out = _strip_client_user_plane_env(out)
+    if _forwarded_hop(handler):
+        extra = dict(out.get("extra_env") or {})
+        extra["KLANKER_TURN_ROUTED"] = "1"
+        out["extra_env"] = extra
+    return out
 
 
 def _submit_legacy_turn(
@@ -218,6 +230,10 @@ def _submit_legacy_turn(
     body_actor = body.get("actor") if isinstance(body, dict) else None
     raw_actor = body_actor if isinstance(body_actor, dict) else legacy.get("actor")
     legacy["actor"] = _resolve_legacy_actor(handler, workspace_id, raw_actor)
+    if _forwarded_hop(handler):
+        extra = dict(legacy.get("extra_env") or {})
+        extra["KLANKER_TURN_ROUTED"] = "1"
+        legacy["extra_env"] = extra
     scope_session = str(session or "").strip() or f"legacy-unbound-{uuid.uuid4().hex}"
     input_obj = {"text": str(text or ""), _LEGACY_INPUT_KEY: dict(legacy)}
     envelope = {

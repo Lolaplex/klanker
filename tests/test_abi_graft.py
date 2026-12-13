@@ -473,7 +473,7 @@ def test_turn_submit_stream_terminal_over_real_http_sse(abi_server):
         assert submitted["ok"] is True
         result = submitted["result"]
         # submit_result schema is closed: exactly these keys are allowed.
-        assert set(result) <= {"operation_id", "turn_id", "host_id", "stream_cursor"}
+        assert set(result) <= {"operation_id", "turn_id", "host_id", "stream_cursor", "memory_context"}
         assert result["operation_id"] and result["turn_id"]
         assert result["host_id"]
         assert result["stream_cursor"]

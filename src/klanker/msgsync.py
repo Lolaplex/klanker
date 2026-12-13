@@ -38,6 +38,7 @@ MSG_ATTRS = {
     "msg:text": ("text", "one"),
     "msg:ts": ("instant", "one"),
     "msg:host": ("text", "one"),
+    "msg:memory_context": ("json", "one"),
     "msg:persona": ("text", "one"),
     "msg:user": ("text", "one"),
     # display name of the human actor (room sessions): msg:user stays the
@@ -51,6 +52,7 @@ MSG_ATTRS = {
     # session binding state (klanker#136) -- slow fields only; the run
     # lock itself lives in hub leases, never in the log.
     "session:host": ("text", "one"),
+    "session:memory_context": ("json", "one"),
     "session:branch": ("text", "one"),
     "session:repo": ("text", "one"),
     "session:wip_unpushed": ("bool", "one"),
@@ -463,11 +465,40 @@ def project_frame(conn, node: str, ev, *, traces_dir=None) -> str:
     return "projected" if res.applied else "skipped"
 
 
+def _memory_context_value(meta: dict) -> str:
+    if not isinstance(meta, dict):
+        return ""
+    raw = meta.get("memory_context")
+    if not isinstance(raw, dict):
+        return ""
+    try:
+        from .actorplane import portable_memory_context
+
+        return json.dumps(
+            portable_memory_context(raw), sort_keys=True, separators=(",", ":"))
+    except Exception:  # noqa: BLE001 - malformed provenance never enters the log
+        return ""
+
+
+def project_memory_context(conn, node: str, ev) -> str:
+    """Project one compact turn memory_context trace event onto its session."""
+    session_id = str(getattr(ev, "session", "") or "")
+    value = _memory_context_value(getattr(ev, "metadata", None) or {})
+    if not session_id or not value:
+        return "skipped"
+    origin = actor("proj", node, session_id)
+    datoms = [(f"session:{session_id}", "session:memory_context", value, True)]
+    res = ingest(conn, origin, next_seq(conn, origin), _proj_hlc(str(getattr(ev, "ts", "") or "")), datoms)
+    return "projected" if res.applied else "skipped"
+
+
 def project_event(conn, node: str, ev, *, traces_dir=None) -> str:
     """Project one trace event. Returns "projected" | "skipped"."""
     etype = getattr(ev, "type", "")
     if etype == "frame":
         return project_frame(conn, node, ev, traces_dir=traces_dir)
+    if etype == "memory_context":
+        return project_memory_context(conn, node, ev)
     if etype != "message":
         return "skipped"
     session_id = str(getattr(ev, "session", "") or "")
@@ -535,6 +566,9 @@ def project_event(conn, node: str, ev, *, traces_dir=None) -> str:
         or "")
     if user_name:
         datoms.append((e, "msg:user_name", user_name, True))
+    memory_context = _memory_context_value(meta)
+    if memory_context:
+        datoms.append((e, "msg:memory_context", memory_context, True))
     cover = _covering_frame(conn, session_id, ts)
     if cover:
         # dead on arrival: the frame covering this span already landed
@@ -555,7 +589,7 @@ def project_session(conn, ws_dir, session_id: str, events, *,
     stats = {"projected": 0, "skipped": 0}
     evs = sorted(
         (e for e in events
-         if getattr(e, "type", "") in ("message", "frame")
+         if getattr(e, "type", "") in ("message", "frame", "memory_context")
          and str(getattr(e, "session", session_id) or session_id) == session_id),
         key=lambda e: getattr(e, "ts", "") or "")
     for ev in evs:
@@ -611,8 +645,9 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
             continue  # partial line still being written
         stats["files"] += 1
         for raw in chunk[: end + 1].splitlines():
-            if b'"message"' not in raw and b'"frame"' not in raw:
-                continue  # cheap pre-filter: only message/frame events
+            if (b'"message"' not in raw and b'"frame"' not in raw
+                    and b'"memory_context"' not in raw):
+                continue  # cheap pre-filter: only projected event kinds
             ev = TraceEvent.from_json(raw.decode("utf-8", errors="replace"))
             if ev is None or getattr(ev, "transport", None) == "replicated":
                 continue
@@ -636,6 +671,35 @@ def list_sessions(conn) -> list[str]:
     sids = [r[0] for r in conn.execute(
         "SELECT DISTINCT v FROM v_current WHERE a = 'msg:session'")]
     return sorted(s for s in sids if _live_msgs(conn, s))
+
+
+def _json_value(raw) -> dict | None:
+    try:
+        row = json.loads(str(raw or ""))
+    except (TypeError, json.JSONDecodeError):
+        return None
+    return row if isinstance(row, dict) else None
+
+
+def query_memory_context(conn, session_id: str) -> dict:
+    """Session-level plus per-message memory contexts for one session."""
+    ensure_domain(conn)
+    se = f"session:{session_id}"
+    row = conn.execute(
+        "SELECT v FROM v_current WHERE e = ? AND a = 'session:memory_context'",
+        (se,)).fetchone()
+    messages: dict[str, dict] = {}
+    for e, v in conn.execute(
+            "SELECT e, v FROM v_current WHERE a = 'msg:memory_context'"
+            " AND e IN (SELECT e FROM v_current WHERE a = 'msg:session' AND v = ?)",
+            (session_id,)):
+        val = _json_value(v)
+        if val is not None:
+            messages[str(e)] = val
+    return {
+        "session": _json_value(row[0]) if row else None,
+        "messages": messages,
+    }
 
 
 def session_messages(conn, session_id: str) -> list[dict]:

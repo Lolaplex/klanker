@@ -672,6 +672,40 @@ def _device_host(device_id: str) -> str:
     return ""
 
 
+def _ws_member_bound_to_uid(host, device_id: str, uid: str) -> bool:
+    """Prove a ws_member device is bound to exactly this uid in a workspace.
+
+    The proof is intentionally expensive and fail-closed: registry corruption,
+    malformed ids, workspace ACL denial, duplicate rows, and every exception
+    deny.  Most importantly a ws_member credential can never synchronize the
+    host owner's plane, even if somebody force-added it to that plane's
+    ``sync_hosts``.
+    """
+    device_id = str(device_id or "").strip()
+    uid = str(uid or "").strip()
+    if not device_id or not uid:
+        return False
+    try:
+        owner_uid = str(host.owner_user_id(create=False) or "").strip()
+        if not owner_uid or uid == owner_uid:
+            return False
+        from agents_workspace.members import member_user_id, read_members_strict
+
+        for ws in host.list_workspaces():
+            try:
+                if not ws.allows_device(device_id):
+                    continue
+                rows = read_members_strict(ws)
+                matches = [row for row in rows if str(row.get("id") or "") == device_id]
+                if len(matches) == 1 and member_user_id(matches[0]) == uid:
+                    return True
+            except Exception:  # noqa: BLE001 - one corrupt workspace is no proof
+                continue
+    except Exception:  # noqa: BLE001 - owner/registry truth failure is denial
+        return False
+    return False
+
+
 class UserSyncRuntime:
     """Serve-lifetime registry of UserSync workers for spoke and hub roles."""
 
@@ -740,6 +774,41 @@ class UserSyncRuntime:
         if not device_id or _device_role(device_id) != "host":
             return False
         return cls._user_allows_device(uid, device_id)
+
+    @classmethod
+    def _allows_user_device(cls, uid: str, device_id: str) -> bool:
+        """Transport-role-aware per-user ACL, fail-closed on every proof.
+
+        ``host`` devices keep owner-fleet semantics. ``ws_member`` devices are
+        admitted only when a shared workspace proves ``device -> uid`` through
+        a strict members row AND the user plane itself admits the device.
+        Owner planes are never available to ws_member credentials.
+        """
+        device_id = str(device_id or "").strip()
+        if not uid or not device_id:
+            return False
+        role = _device_role(device_id)
+        if role == "host":
+            return cls._user_allows_device(uid, device_id)
+        if role != "ws_member":
+            return False
+        try:
+            from agents_workspace import Host
+
+            bound = _ws_member_bound_to_uid(Host.from_env(), device_id, uid)
+        except Exception:  # noqa: BLE001 - binding proof failure is denial
+            bound = False
+        if not bound:
+            log.warning(
+                "user %s: ws_member device %s lacks member-binding proof",
+                uid, device_id)
+            return False
+        if not cls._user_allows_device(uid, device_id):
+            log.warning(
+                "user %s: ws_member device %s is not in user sync_hosts",
+                uid, device_id)
+            return False
+        return True
 
     # -- spoke role ------------------------------------------------------
 
@@ -874,7 +943,7 @@ class UserSyncRuntime:
 
     def _hub_user_op(self, device_id: str, payload: dict) -> None:
         uid = str((payload or {}).get("user") or "")
-        if not uid or not self._allows_host_device(uid, device_id):
+        if not uid or not self._allows_user_device(uid, device_id):
             log.warning("user %s: dropping op from unauthorized device %s", uid or "-", device_id)
             return
         worker = self._hub_worker(device_id, uid)
@@ -889,14 +958,14 @@ class UserSyncRuntime:
 
     def _hub_user_ack(self, device_id: str, payload: dict) -> None:
         uid = str((payload or {}).get("user") or "")
-        if not uid or not self._allows_host_device(uid, device_id):
+        if not uid or not self._allows_user_device(uid, device_id):
             return
         worker = self._hub_worker(device_id, uid)
         if worker is not None:
             worker.on_ack(payload)
 
     def _hub_worker(self, device_id: str, uid: str) -> UserSync | None:
-        if not self._allows_host_device(uid, device_id):
+        if not self._allows_user_device(uid, device_id):
             self._retire_hub_worker(uid, device_id)
             return None
         with self._lock:
@@ -948,7 +1017,7 @@ class UserSyncRuntime:
         except Exception:  # noqa: BLE001
             connected = set()
         for device_id in sorted(members):
-            if device_id not in connected or not self._allows_host_device(uid, device_id):
+            if device_id not in connected or not self._allows_user_device(uid, device_id):
                 continue
             worker = self._hub_worker(device_id, uid)
             if worker is not None:
@@ -1058,7 +1127,7 @@ class UserSyncRuntime:
             self._user_lookup = desired
             keys = list(self._hub_workers)
         for uid, device_id in keys:
-            if uid not in desired or not self._allows_host_device(uid, device_id):
+            if uid not in desired or not self._allows_user_device(uid, device_id):
                 self._retire_hub_worker(uid, device_id)
         for uid in desired:
             self._drain_user_members(uid)
