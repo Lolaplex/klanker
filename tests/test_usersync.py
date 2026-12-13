@@ -476,3 +476,74 @@ def test_reconcile_owner_link_unions_with_registry_hosts(tmp_path, monkeypatch):
     result = reconcile_owner_user_sync(host)
     assert result["changed"] is True
     assert set(host.user(owner.id).sync_hosts) == {"dev-remote", "dev-self"}
+
+
+def _member_plane_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from agents_workspace.members import write_members
+
+    host = Host.from_env()
+    owner = host.ensure_owner_user()
+    guest = host.user("u_cypoe0000001").init(sync_policy="synced", sync_hosts=["dev-cypoe"])
+    other = host.user("u_other0000001").init(sync_policy="synced", sync_hosts=["dev-cypoe"])
+    ws = host.create("wshared")
+    host.update_workspace("wshared", sync_policy="shared", sync_hosts=["dev-cypoe"])
+    ws = host.workspace("wshared")
+    write_members(ws, [{"id": "dev-cypoe", "role": "member", "user_id": guest.id}])
+    _write_devices(host, {"dev-cypoe": {"role": "ws_member", "allowlist": ["wshared"]}})
+    return host, owner, guest, other, ws
+
+
+def test_ws_member_bound_to_uid_can_sync_exact_own_plane(tmp_path, monkeypatch):
+    from klanker.usersync import UserSyncRuntime
+
+    _host, _owner, guest, _other, _ws = _member_plane_host(tmp_path, monkeypatch)
+    rt = UserSyncRuntime()
+    assert rt._allows_user_device(guest.id, "dev-cypoe") is True
+
+    hub = FakeUserHub(connected=("dev-cypoe",))
+    rt.attach_hub(hub, {guest.id: {"dir": guest.dir, "hosts": frozenset(guest.sync_hosts)}}, "hubNode")
+    conn = _write_pref(guest.dir, "h-other-origin", "456.0")
+    conn.close()
+    hub.user_op_handler("dev-cypoe", {"user": guest.id, "envelopes": [], "batch_cursor": 0})
+    assert (guest.id, "dev-cypoe") in rt._hub_workers
+    hub.user_ack_handler("dev-cypoe", {"user": guest.id, "cursor": 0})
+    rt._drain_user_members(guest.id)
+    assert any(dev == "dev-cypoe" and kind == "user:op" for dev, kind, _ in hub.published)
+    rt.stop()
+
+
+def test_ws_member_user_acl_negative_proofs_fail_closed(tmp_path, monkeypatch):
+    from klanker.usersync import UserSyncRuntime
+
+    host, owner, guest, other, ws = _member_plane_host(tmp_path, monkeypatch)
+    rt = UserSyncRuntime()
+    # Absolute owner guard, even when the device is forcibly listed on the owner plane.
+    host.user(owner.id).init(sync_policy="synced", sync_hosts=["dev-cypoe"])
+    assert rt._allows_user_device(owner.id, "dev-cypoe") is False
+    # Cross-user binding never widens sideways.
+    assert rt._allows_user_device(other.id, "dev-cypoe") is False
+    # No member user_id binding is no proof.
+    from agents_workspace.members import write_members
+
+    write_members(ws, [{"id": "dev-cypoe", "role": "member"}])
+    assert rt._allows_user_device(guest.id, "dev-cypoe") is False
+    # Corrupt members.json is never partially trusted.
+    ws.members.write_text("{not-json", encoding="utf-8")
+    assert rt._allows_user_device(guest.id, "dev-cypoe") is False
+    rt.stop()
+
+
+def test_ws_member_owner_hello_remains_ignored(tmp_path, monkeypatch):
+    _member_plane_host(tmp_path, monkeypatch)
+    from klanker.usersync import UserSyncRuntime
+
+    rt = UserSyncRuntime()
+    calls = []
+    monkeypatch.setattr(
+        "klanker.usersync.converge_owner_hello",
+        lambda *args, **kwargs: calls.append((args, kwargs)))
+    rt._hub_owner_hello("dev-cypoe", {"owner_user": "u_owner0000001"})
+    assert calls == []
+    rt.stop()

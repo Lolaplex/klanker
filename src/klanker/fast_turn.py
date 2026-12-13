@@ -695,6 +695,19 @@ def _record_fast_turn(
     user = str(getattr(params, "user", "") or "web")
     project = str(getattr(params, "project", "") or "")
     uid = str(getattr(getattr(resolved, "user", None), "id", "") or "")
+    actor_row = getattr(params, "actor", None)
+    try:
+        from .actorplane import build_memory_context
+
+        memory_context = build_memory_context(
+            ws, actor_row if isinstance(actor_row, dict) else None, source="local")
+    except Exception:  # noqa: BLE001 - provenance failure is planeless
+        memory_context = {"uid": None, "plane_dir": None, "source": "none", "declared_planeless": False}
+    trace_store.append(TraceEvent(
+        session=session_id,
+        type="memory_context",
+        metadata={"memory_context": memory_context},
+    ))
 
     record_message(
         session_id,
@@ -708,6 +721,7 @@ def _record_fast_turn(
         workspace=ws.id,
         persona=persona_id,
         producer="klanker.fast_turn",
+        metadata_extra={"memory_context": memory_context},
     )
     if isinstance(usage, dict):
         eff_model = str(usage.get("model") or model or "")
@@ -736,6 +750,7 @@ def _record_fast_turn(
             workspace=ws.id,
             persona=persona_id,
             producer="klanker.fast_turn",
+            metadata_extra={"memory_context": memory_context},
         )
 
 

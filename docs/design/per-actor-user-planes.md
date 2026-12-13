@@ -1,10 +1,9 @@
 # Per-actor user planes — design
 
-Status: draft for maintainer review (board klanker#281, challenge
-`design-per-actor-user-planes`). Authored 2026-12-12 against klanker dev
-post-#273/#274-research. Zero code in this card — it pins rulings; the
-implementation workstreams in §8 become execution cards only after
-maintainer sign-off.
+Status: accepted (ratified 2026-12-12, board klanker#281; refined with
+hard execution-locality — no planeless hub fallback). Authored 2026-12-12
+against klanker dev post-#273/#274-research. This card pins rulings; the
+implementation workstreams in §8 are execution cards.
 
 ## Target model (maintainer-stated, accepted)
 
@@ -80,36 +79,40 @@ closed, never owner-inferred.**
 
 ### 2. Execution routing — where a member's turn runs
 
-**Ruling: (a) default — route to the actor's device when one is bound
-or reachable; (b) explicit planeless fallback on the hub, never silent;
-(c) wire-injected memory is REJECTED for v1.**
+**Ruling: hard execution-locality — route to the actor's device when one
+is bound or reachable; if it is not, refuse loudly with
+`503 actor_offline`. There is no planeless hub fallback for an attributed
+actor turn, explicit or silent. Wire-injected memory is REJECTED.**
 
-- (a) Actor-device execution: member acts in shared ws → turn routes to
-  a member device via session:host binding / default_host where the
-  actor's plane physically exists. Memory never crosses the wire. This
-  is the steelman: it satisfies the target model with zero new trust
-  surface.
-- (b) Planeless hub execution: if the actor's device is offline, the
-  turn MAY still run on the hub — but declared planeless
-  (`memory_context: none`), visibly in the UI, at the actor's explicit
-  per-turn choice. Never silently: a turn that secretly drops the
-  actor's memory is a correctness violation, not a degradation.
-- (c) Wire-injected memory on the hub is rejected in v1. It contradicts
-  the zero-exception boundary as implemented (`denied_paths` +
-  `hardened_workspace_env` hard-deny `<host>/users/` in shared ws);
-  plaintext would enter ws-shared traces; the consent semantics are a
-  redesign of the privacy floor, not a routing option. If ever
-  revisited it needs its own boundary-redesign card with redaction
-  proofs. **Open maintainer question Q1 below.**
+- Actor-device execution: member acts in shared ws → turn routes to a
+  member device where the actor's plane physically exists. Memory never
+  crosses the wire. An explicit remote `session:host` binding remains an
+  explicit routing override; otherwise local execution is lawful exactly
+  when this host holds the actor uid's initialized plane.
+- Offline actor execution: if no actor device is reachable and this host
+  does not hold the plane, the turn does not execute on the hub or any
+  standby host. The refusal is visible as `503 actor_offline` plus a
+  local `actor.offline`/notification event. This is the ratified
+  refinement of the original explicit-consent fallback idea: consent
+  cannot make absent memory present, and a silently memoryless answer is
+  a correctness violation.
+- Wire-injected memory on the hub is rejected. It contradicts the
+  zero-exception boundary (`denied_paths` + `hardened_workspace_env`
+  permit only the execution-local actor plane and deny every other user
+  plane); plaintext would enter ws-shared traces, and the consent
+  semantics are a redesign of the privacy floor, not a routing option.
+  If ever revisited it needs its own boundary-redesign card with
+  redaction proofs.
 
 ### 3. Offline/failover semantics
 
 **Ruling: member offline ⇒ the turn does not run with that member's
 memory, full stop.** Scheduled member turns skip loudly (visible in the
-inbox/routine surface as `skipped: actor offline`). Ad-hoc turns fall
-to ruling 2(b) only by explicit actor choice. `execution.failover:
-standby` applies to workspace-level execution ownership, NOT to user
-planes — a standby host never impersonates an actor's memory.
+inbox/routine surface as `skipped: actor offline`). Ad-hoc attributed
+turns refuse loudly as `503 actor_offline`; there is no planeless hub
+fallback. `execution.failover: standby` applies to workspace-level
+execution ownership, NOT to user planes — a standby host never
+impersonates an actor's memory.
 
 ### 4. Ambient/hub-originated turns
 
@@ -144,8 +147,10 @@ memory_context: {
 Written into the turn's trace/store records at spawn time by the same
 choke point that builds the env (`hardened_workspace_env`). Inspectable
 in traces, queryable for debugging, and the evidence surface for the
-privacy claims in §2. `declared_planeless: true` distinguishes explicit
-2(b) consent from absence.
+privacy claims in §2. Replicated store datoms carry the portable form
+(`plane_dir: users/<uid>`), never a host OS path. `declared_planeless`
+is reserved schema provenance for future explicitly planeless ambient
+surfaces; attributed actor turns never use it as a fallback bypass.
 
 ## 7. Sync topology
 
@@ -186,20 +191,15 @@ convergence is a precondition (landed); the usersync ACL workstream
 aren't moving under a security-sensitive change. Recommended order:
 WS-1 → WS-2 → WS-4/WS-5 → WS-6 → WS-3 last.
 
-## 10. Open questions for the maintainer
+## 10. Maintainer questions
 
-- **Q1** — wire-injection: confirm rejection for v1, or should a
-  separate boundary-redesign exploration card exist? (Recommendation:
-  confirm rejection; the use case it serves — member acts while their
-  device is offline AND wants memory — is rare and the privacy cost is
-  the entire floor.)
-- **Q2** — member→uid binding shape: first-class `user_id` field
-  (recommended — auditable, explicit) vs. overloading `known_as` with a
-  `user` provider pseudo-binding. `known_as` currently means
-  provider-identity claims (telegram/discord subject); mixing planes
-  identity into it muddies both.
-- **Q3** — should remote turns require the actor's credential to
-  co-sign the actor claim (prevents a hub operator from forging
-  `X-Caller-Actor` on behalf of a member)? v1 trusts the hub edge like
-  it already trusts `X-Caller-Role`; flagging because actor identity is
-  privacy-bearing in a way role-narrowing isn't.
+- **Q1 — resolved:** wire-injection is rejected. No separate exploration
+  card is part of this design; any revisit must be a boundary-redesign
+  card with redaction proofs.
+- **Q2 — resolved:** member→uid binding is the first-class `user_id`
+  field on members.json rows. `known_as` remains provider-identity
+  claims only.
+- **Q3 — deferred:** whether remote turns require the actor's credential
+  to co-sign the actor claim. v1 trusts the hub edge like it already
+  trusts `X-Caller-Role`; actor identity is privacy-bearing in a way
+  role-narrowing isn't, so hardening remains future work.

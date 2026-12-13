@@ -171,11 +171,12 @@ def test_pure_conversational_runs_inproc_with_zero_tools_and_records_trace(
 
     events = list(TraceStore(traces_dir=ws.traces).get_events_for_session("ses_fast_001"))
     types = [e.type for e in events]
-    assert types == ["message", "llm_call", "message"]
-    assert events[0].metadata["role"] == "user"
-    assert events[0].metadata["content"] == "Hallöle"
-    assert events[2].metadata["role"] == "assistant"
-    assert events[2].metadata["content"] == "Moin Felix!"
+    assert types == ["memory_context", "message", "llm_call", "message"]
+    assert events[0].type == "memory_context"
+    assert events[1].metadata["role"] == "user"
+    assert events[1].metadata["content"] == "Hallöle"
+    assert events[3].metadata["role"] == "assistant"
+    assert events[3].metadata["content"] == "Moin Felix!"
 
     # Turn 2 reuses identical static messages[0] prefix and cached turn 1 history.
     sink2 = _FakeSink()

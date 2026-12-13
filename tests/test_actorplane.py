@@ -1,6 +1,18 @@
 """Per-actor user-plane edge resolution and child-env threading (klanker#319)."""
 
+import os
+
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _restore_environ():
+    # apply_actor_plane_env mutates os.environ directly as the child-process
+    # choke point; tests must not leak those mutations into later modules.
+    before = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(before)
 
 
 @pytest.fixture
@@ -256,3 +268,153 @@ def test_owner_actor_is_explicit_cli_resolution_not_fallback(host):
     host.user(owner.id).dir.mkdir(parents=True, exist_ok=True)
     (host.user(owner.id).dir / "user.json").unlink()
     assert owner_actor(ws) == {}
+
+
+def test_memory_context_local_routed_none_and_portable(host, monkeypatch):
+    import json
+    import os
+
+    from klanker.actorplane import build_memory_context, portable_memory_context
+    from klanker.turn import apply_actor_plane_env
+
+    guest = _plane_user(host, "u_guest0000001")
+    ws = host.create("w1")
+    actor = {"member_id": "dev-guest", "uid": guest.id}
+    ctx = build_memory_context(ws, actor)
+    assert ctx == {
+        "uid": guest.id,
+        "plane_dir": str(guest.dir),
+        "source": "local",
+        "declared_planeless": False,
+    }
+    assert portable_memory_context(ctx) == {
+        "uid": guest.id,
+        "plane_dir": f"users/{guest.id}",
+        "source": "local",
+        "declared_planeless": False,
+    }
+    assert build_memory_context(ws, {"uid": "u_missing000"})["source"] == "none"
+    assert build_memory_context(ws, None)["source"] == "none"
+
+    monkeypatch.setenv("KLANKER_TURN_ROUTED", "1")
+    out = apply_actor_plane_env(ws, [
+        "--actor-json", json.dumps(actor), "--session", "ses_ctx"])
+    assert out["source"] == "routed"
+    assert json.loads(os.environ["KLANKER_MEMORY_CONTEXT"]) == out
+    trace_text = "\n".join(
+        p.read_text(encoding="utf-8") for p in ws.traces.glob("*.jsonl"))
+    assert '"memory_context"' in trace_text
+    assert guest.id in trace_text
+
+
+def test_kernel_turn_record_carries_memory_context(host, monkeypatch):
+    from klanker.kernel.events import StreamHub
+    from klanker.kernel.turns import TurnManager
+
+    guest = _plane_user(host, "u_guest0000001")
+    ws = host.create("w1")
+    hub = StreamHub()
+    mgr = TurnManager(
+        hub,
+        lambda code, message, details: {"code": code, "message": message, "details": details or {}},
+        "host-local",
+    )
+    seen = {}
+
+    class _Handle:
+        def cancel(self):
+            return True
+
+        def steer(self, _text):
+            return True
+
+    class _Provider:
+        def start(self, request, sink):
+            seen["sink"] = sink
+            return _Handle()
+
+    mgr.register_provider(_Provider())
+    result = mgr.submit(
+        workspace_id=ws.id,
+        session_id="s1",
+        text="hi",
+        input_obj={},
+        persona_id="",
+        host_id="",
+        hop_count=0,
+        lease_conf={"acquire": False},
+        caller={"actor": {"member_id": "dev-guest", "uid": guest.id}},
+        envelope={"params": {}},
+    )
+    expected = {
+        "uid": guest.id,
+        "plane_dir": str(guest.dir),
+        "source": "local",
+        "declared_planeless": False,
+    }
+    assert result["memory_context"] == expected
+    row = hub.state["turn"]["turns"][result["turn_id"]]
+    assert row["memory_context"] == expected
+    seen["sink"].complete({"text": "ok"})
+    terminal = hub.replay["turn"][-1]
+    assert terminal["kind"] == "turn_end"
+    assert terminal["result"]["memory_context"] == expected
+
+    # Negative proof: a raw caller-supplied input actor is never authoritative.
+    spoofed = mgr.submit(
+        workspace_id=ws.id,
+        session_id="s1",
+        text="hi",
+        input_obj={"actor": {"uid": guest.id}, "declared_planeless": True},
+        persona_id="",
+        host_id="",
+        hop_count=0,
+        lease_conf={"acquire": False},
+        caller={},
+        envelope={"params": {}},
+    )
+    none_ctx = spoofed["memory_context"]
+    assert none_ctx["uid"] is None
+    assert none_ctx["plane_dir"] is None
+    assert none_ctx["source"] == "none"
+    assert none_ctx["declared_planeless"] is False
+
+    # Negative proof: a smuggled _klanker_legacy actor on the direct ABI
+    # transport is not authoritative either — only server-mediated legacy
+    # ingress constructs that key.
+    smuggled = mgr.submit(
+        workspace_id=ws.id,
+        session_id="s1",
+        text="hi",
+        input_obj={"_klanker_legacy": {"actor": {"member_id": "dev-guest", "uid": guest.id}}},
+        persona_id="",
+        host_id="",
+        hop_count=0,
+        lease_conf={"acquire": False},
+        caller={},
+        envelope={"params": {}},
+        transport="http",
+    )
+    assert smuggled["memory_context"]["uid"] is None
+    assert smuggled["memory_context"]["source"] == "none"
+
+
+def test_resolve_actor_device_prefers_member_then_connected(host):
+    from agents_workspace.members import write_members
+    from klanker.actorplane import resolve_actor_device
+
+    guest = _plane_user(host, "u_guest0000001")
+    ws = host.create("w1")
+    host.update_workspace("w1", sync_policy="shared", sync_hosts=["dev-z", "dev-a", "dev-guest"])
+    ws = host.workspace("w1")
+    write_members(ws, [
+        {"id": "dev-guest", "role": "member", "user_id": guest.id},
+        {"id": "dev-z", "role": "member", "user_id": guest.id},
+        {"id": "dev-a", "role": "member", "user_id": guest.id},
+        {"id": "dev-other", "role": "member", "user_id": "u_other00000001"},
+    ])
+    actor = {"member_id": "dev-guest", "uid": guest.id}
+    assert resolve_actor_device(ws, actor, connected=["dev-z"]) == "dev-z"
+    assert resolve_actor_device(ws, {"uid": guest.id}, connected=["dev-z"]) == "dev-z"
+    assert resolve_actor_device(ws, {"uid": guest.id}, connected=[]) == "dev-a"
+    assert resolve_actor_device(ws, {"uid": "u_other00000001"}, connected=[]) == ""

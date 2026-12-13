@@ -981,3 +981,83 @@ def test_caller_role_narrows_from_x_caller_role_header_only(local_env):
     assert rd._caller_role(narrowed) == "ws_member"
     not_widened = _RoleHandler({"X-Caller-Role": "host"}, role="ws_member")
     assert rd._caller_role(not_widened) == "ws_member"
+
+
+def _shared_actor_ws(monkeypatch, tmp_path, uid="u_bob000000001"):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from agents_workspace.members import write_members
+
+    host = Host.from_env()
+    ws = host.create("wshared")
+    host.update_workspace("wshared", sync_policy="shared", sync_hosts=["dev-bob"])
+    ws = host.workspace("wshared")
+    write_members(ws, [{"id": "dev-bob", "role": "member", "user_id": uid}])
+    monkeypatch.setattr(rd, "_ws_obj", lambda _ws_id: ws)
+    monkeypatch.setattr(rd, "_session_state",
+                        lambda s, w: {"host": "", "branch": "", "repo": "", "wip_unpushed": False})
+    monkeypatch.setattr(rd, "_own_device_ids", lambda: {"dev-hub"})
+    monkeypatch.setattr(rd, "_hub_rows", lambda: {})
+    return host, ws, uid
+
+
+def test_shared_actor_routes_to_connected_actor_device(local_env, monkeypatch, tmp_path):
+    _host, _ws, uid = _shared_actor_ws(monkeypatch, tmp_path)
+    seen = {}
+
+    class _Hub:
+        def connected_devices(self):
+            return ["dev-bob"]
+
+        def is_connected(self, dev):
+            return dev == "dev-bob"
+
+        def rpc_call(self, device_id, kind, req, timeout_sec=0):
+            seen["device_id"] = device_id
+            seen.update(req["req"])
+            yield {"status": 200, "content_type": "application/json", "body": json.dumps({"ok": True})}
+
+    import agents_relay.channel as ch_mod
+    monkeypatch.setattr(ch_mod, "hub", lambda: _Hub())
+    h = _DeviceHandler(device_id="dev-bob")
+    assert rd.remote_turn_dispatch(
+        h, "/v1/turn", {"session": "s1", "workspace": "wshared", "text": "hi"}) is True
+    assert h.status == 200
+    assert seen["device_id"] == "dev-bob"
+    assert seen["caller_actor"] == uid
+
+
+def test_shared_actor_offline_refuses_planeless_hub_fallback(local_env, monkeypatch, tmp_path):
+    _host, _ws, uid = _shared_actor_ws(monkeypatch, tmp_path)
+    emitted = []
+
+    class _Hub:
+        def connected_devices(self):
+            return []
+
+        def is_connected(self, _dev):
+            return False
+
+    import agents_relay.channel as ch_mod
+    monkeypatch.setattr(ch_mod, "hub", lambda: _Hub())
+    monkeypatch.setattr(rd, "_emit_actor_offline", lambda *args: emitted.append(args))
+    h = _DeviceHandler(device_id="dev-bob")
+    assert rd.remote_turn_dispatch(
+        h, "/v1/turn", {"session": "s1", "workspace": "wshared", "text": "hi"}) is True
+    assert h.status == 503
+    assert h.json_body["error"] == "actor_offline"
+    assert h.json_body["actor_uid"] == uid
+    assert h.json_body["actor_member"] == "dev-bob"
+    assert h.json_body["bound_host"] == "dev-bob"
+    assert emitted
+
+
+def test_shared_actor_executes_locally_when_plane_is_execution_local(local_env, monkeypatch, tmp_path):
+    host, _ws, uid = _shared_actor_ws(monkeypatch, tmp_path)
+    host.user(uid).init()
+    host.update_workspace("wshared", default_host="dev-other")
+    monkeypatch.setattr(rd, "_execution_policy", lambda _ws: {"failover": "none"})
+    h = _DeviceHandler(device_id="dev-bob")
+    assert rd.remote_turn_dispatch(
+        h, "/v1/turn", {"session": "s1", "workspace": "wshared", "text": "hi"}) is False
+    assert h.status is None
