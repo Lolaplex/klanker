@@ -34,6 +34,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | pairing-challenge-response | wire | — | any | open | M |
 | persona-synced-lifecycle | serve | — | daemon | open | M |
 | plugin-audio-booth | serve | plugin-web-shell-host | any | open | D |
+| plugin-board-live | serve | plugin-web-shell-host | any | open | D |
 | plugin-books | serve | plugin-web-shell-host | web | open | D |
 | plugin-browser | serve | plugin-web-shell-host | web | open | D |
 | plugin-calendar-view | serve | plugin-web-shell-host | web | open | D |
@@ -69,7 +70,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```agent-identity-github-app, agent-teams, apps-reorg, cfg-dead-lane-removal, cold-start-auth, deepseek-chat-demo-harvest, design-per-actor-user-planes, explore-store-integration, generative-spaces, goblin-harvest, intent-ui, memory-index-plane-ownership, mixed-host-privacy-heal, pairing-challenge-response, persona-synced-lifecycle, plugin-audio-booth, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, room-conversation-context, sandboxed-desktop-stream, scrub-tombstone-metadata, share-remote-role-lookup, sync-content-blob-fetch, sync-inbox-handoffs, sync-tombstone-propagation, sync-workspace-metadata, unified-session-history, user-identity-convergence, user-sync-operator-ux, ws-invite-signed-grants
+```agent-identity-github-app, agent-teams, apps-reorg, cfg-dead-lane-removal, cold-start-auth, deepseek-chat-demo-harvest, design-per-actor-user-planes, explore-store-integration, generative-spaces, goblin-harvest, intent-ui, memory-index-plane-ownership, mixed-host-privacy-heal, pairing-challenge-response, persona-synced-lifecycle, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, room-conversation-context, sandboxed-desktop-stream, scrub-tombstone-metadata, share-remote-role-lookup, sync-content-blob-fetch, sync-inbox-handoffs, sync-tombstone-propagation, sync-workspace-metadata, unified-session-history, user-identity-convergence, user-sync-operator-ux, ws-invite-signed-grants
 ```
 
 <!-- board:end -->
