@@ -25,6 +25,7 @@ from agents_store import Change, connect  # noqa: E402
 from agents_store.code_hash import code_hash_for_impl_ref  # noqa: E402
 from agents_store.grant import grant  # noqa: E402
 
+from klanker.usersync import UserSync  # noqa: E402
 from klanker.wssync import WsSync  # noqa: E402
 
 _IMPL = "agents_store.wrappers.markdown.MarkdownWrapper"
@@ -622,3 +623,303 @@ def test_scrubbed_signed_tx_catchup_converges_to_new_spoke(fleet):
     finally:
         hub_c.close()
         spoke_c.close()
+
+
+# ---------------------------------------------------------------------------
+# #339 Fleet pubkey trust distribution + #340 User-plane signer pinning
+# ---------------------------------------------------------------------------
+
+def test_fleet_key_directory_pins_spoke_and_refuses_compromised_hub_key(fleet, monkeypatch):
+    """#339: Hub publishes fleet_key:*; spoke with default production wiring
+    (no explicit trusted_signers arg, no local devices.json) accepts fleet
+    members and refuses a compromised hub injecting a fresh attacker key."""
+    from agents_keys.store import key_path
+    from klanker.oplog_auth import publish_fleet_keys, store_trusted_signers
+
+    # Point DEVICE_KEY_SLUG at hub's key for publish_fleet_keys
+    hub_key = key_path("key-hub").read_bytes()
+    dev_key_file = key_path("device")
+    dev_key_file.write_bytes(hub_key)
+    try:
+        hub_conn = connect(fleet.tmp / "hub" / "store.db")
+        try:
+            n = publish_fleet_keys(hub_conn, node="hubnode")
+            assert n >= 3  # hub + dev-a + dev-b (+ dev-guest)
+        finally:
+            hub_conn.close()
+    finally:
+        dev_key_file.unlink(missing_ok=True)
+
+    # Fresh production-default Spoke D (NO trusted_signers= override!)
+    _seed_grants(fleet.tmp / "d")
+    q_h2d, q_d2h = [], []
+    hub_d = WsSync(WS, fleet.tmp / "hub", "hubnode", "dev-b",
+                   lambda k, p: q_h2d.append((k, p)),
+                   peer_node="host-b", is_hub=True,
+                   sign_envelope=_signer_for("key-hub"),
+                   book=fleet.hub_a.book)
+    spoke_d = WsSync(WS, fleet.tmp / "d", "dev-b", "hub",
+                     lambda k, p: q_d2h.append((k, p)),
+                     sign_envelope=_signer_for("key-b"))
+    try:
+        # Simulate empty devices.json on pure spoke D during verification
+        monkeypatch.setattr("agents_relay.devices.all_device_pubkeys", lambda: {})
+        hub_d.drain()
+        while q_h2d:
+            kind, p = q_h2d.pop(0)
+            getattr(spoke_d, f"on_{kind}")(p)
+        d_conn = connect(fleet.tmp / "d" / "store.db")
+        try:
+            trusted = store_trusted_signers(d_conn)
+            assert fleet.dids["key-hub"] in trusted
+            assert fleet.dids["key-a"] in trusted
+            assert fleet.dids["key-b"] in trusted
+        finally:
+            d_conn.close()
+
+        # Legitimate op from Spoke A passes
+        ok_env = _signed_env("key-a", "dev-a", 2001, H1, [("eLegit", "title", "from-a", True)])
+        spoke_d.on_op({"ws": WS, "envelopes": [ok_env], "batch_cursor": 50})
+        assert "from-a" in _view_titles(fleet.tmp / "d")
+
+        # Compromised hub mints a fresh attacker key and tries to inject
+        evil_env = _signed_env("key-attacker", "hubnode", 2002, H2, [("eEvil", "title", "injected", True)])
+        spoke_d.on_op({"ws": WS, "envelopes": [evil_env], "batch_cursor": 51})
+        assert "untrusted_signer" in _refusal_reasons(fleet.tmp / "d")
+        assert "injected" not in _view_titles(fleet.tmp / "d")
+    finally:
+        hub_d.close()
+        spoke_d.close()
+
+
+def test_spoke_privileged_op_gate_refuses_ws_member_after_fleet_dir(fleet, monkeypatch):
+    """#339: Once fleet_key:* replicates to a pure spoke (no local devices.json),
+    a compromised hub forwarding a ws_member's privileged op (signer_rev /
+    fleet_key / scrub) is refused signer_unauthorized on the spoke."""
+    from agents_keys.store import key_path
+    from klanker.oplog_auth import publish_fleet_keys
+
+    dev_key_file = key_path("device")
+    dev_key_file.write_bytes(key_path("key-hub").read_bytes())
+    try:
+        hub_conn = connect(fleet.tmp / "hub" / "store.db")
+        try:
+            publish_fleet_keys(hub_conn, node="hubnode")
+        finally:
+            hub_conn.close()
+    finally:
+        dev_key_file.unlink(missing_ok=True)
+
+    _seed_grants(fleet.tmp / "e")
+    q_h2e = []
+    hub_e = WsSync(WS, fleet.tmp / "hub", "hubnode", "dev-b",
+                   lambda k, p: q_h2e.append((k, p)),
+                   peer_node="host-b", is_hub=True,
+                   sign_envelope=_signer_for("key-hub"),
+                   book=fleet.hub_a.book)
+    spoke_e = WsSync(WS, fleet.tmp / "e", "dev-b", "hub",
+                     lambda k, p: None,
+                     sign_envelope=_signer_for("key-b"))
+    try:
+        monkeypatch.setattr("agents_relay.devices.all_device_pubkeys", lambda: {})
+        hub_e.drain()
+        while q_h2e:
+            kind, p = q_h2e.pop(0)
+            getattr(spoke_e, f"on_{kind}")(p)
+
+        # Guest IS in fleet_key (active, role=ws_member) so normal datoms pass
+        guest_ok = _signed_env("key-guest", "dev-guest", 2101, H1, [("eGuest", "title", "guest-hi", True)])
+        spoke_e.on_op({"ws": WS, "envelopes": [guest_ok], "batch_cursor": 60})
+        assert "guest-hi" in _view_titles(fleet.tmp / "e")
+
+        # Guest trying to write fleet_key:* or signer_rev:* is refused on spoke!
+        guest_poison = _signed_env(
+            "key-guest", "dev-guest", 2102, H2,
+            [(f"fleet_key:{fleet.dids['key-attacker']}", "fleet_key:did", fleet.dids["key-attacker"], True),
+             (f"fleet_key:{fleet.dids['key-attacker']}", "fleet_key:role", "host", True),
+             (f"fleet_key:{fleet.dids['key-attacker']}", "fleet_key:active", "true", True)])
+        spoke_e.on_op({"ws": WS, "envelopes": [guest_poison], "batch_cursor": 61})
+        assert "signer_unauthorized" in _refusal_reasons(fleet.tmp / "e")
+    finally:
+        hub_e.close()
+        spoke_e.close()
+
+
+def test_unsigned_fleet_key_and_user_key_refused_in_grace(fleet):
+    """#339/#340: Unsigned trust-directory datoms refuse unsigned_privileged even in grace."""
+    unsigned_fk = {
+        "v": 1, "actor": "dev-legacy", "seq": 2201, "hlc": H1,
+        "op": "assert", "note": None,
+        "datoms": [
+            {"e": f"fleet_key:{fleet.dids['key-attacker']}", "a": "fleet_key:did",
+             "v": fleet.dids["key-attacker"], "added": True},
+        ],
+    }
+    fleet.b.on_op({"ws": WS, "envelopes": [unsigned_fk], "batch_cursor": 70})
+    assert "unsigned_privileged" in _refusal_reasons(fleet.tmp / "b")
+
+    u_dir = fleet.tmp / "u-unsigned"
+    u_sync = UserSync("u-test", u_dir, "dev-b", "hub", lambda k, p: None,
+                      sign_envelope=False)
+    try:
+        unsigned_uk = {
+            "v": 1, "actor": "dev-legacy", "seq": 2202, "hlc": H1,
+            "op": "assert", "note": None,
+            "datoms": [
+                {"e": "user_key:u-test", "a": "user_key:did",
+                 "v": fleet.dids["key-attacker"], "added": True},
+            ],
+        }
+        u_sync.on_op({"user": "u-test", "envelopes": [unsigned_uk], "batch_cursor": 71})
+        assert "unsigned_privileged" in _refusal_reasons(u_dir)
+    finally:
+        u_sync.close()
+
+
+def test_fleet_key_deactivation_evicts_removed_device(fleet, monkeypatch):
+    """#339: Removing a device from hub devices.json sets fleet_key:active=false
+    and causes spokes to refuse subsequent ops from the removed key."""
+    from agents_keys.store import key_path
+    from klanker.oplog_auth import publish_fleet_keys, store_trusted_signers
+
+    dev_key_file = key_path("device")
+    dev_key_file.write_bytes(key_path("key-hub").read_bytes())
+    _seed_grants(fleet.tmp / "f")
+    q_h2f = []
+    hub_f = WsSync(WS, fleet.tmp / "hub", "hubnode", "dev-b",
+                   lambda k, p: q_h2f.append((k, p)),
+                   peer_node="host-b", is_hub=True,
+                   sign_envelope=_signer_for("key-hub"),
+                   book=fleet.hub_a.book)
+    spoke_f = WsSync(WS, fleet.tmp / "f", "dev-b", "hub",
+                     lambda k, p: None,
+                     sign_envelope=_signer_for("key-b"))
+    try:
+        hub_conn = connect(fleet.tmp / "hub" / "store.db")
+        try:
+            publish_fleet_keys(hub_conn, node="hubnode")
+        finally:
+            hub_conn.close()
+        hub_f.drain()
+        while q_h2f:
+            kind, p = q_h2f.pop(0)
+            getattr(spoke_f, f"on_{kind}")(p)
+
+        # Now remove dev-a from hub's devices.json and republish
+        dev_file = fleet.tmp / "host" / "clients" / "devices.json"
+        doc = json.loads(dev_file.read_text(encoding="utf-8"))
+        doc["devices"].pop("dev-a", None)
+        dev_file.write_text(json.dumps(doc), encoding="utf-8")
+        hub_conn = connect(fleet.tmp / "hub" / "store.db")
+        try:
+            changed = publish_fleet_keys(hub_conn, node="hubnode")
+            assert changed >= 1
+        finally:
+            hub_conn.close()
+        hub_f.drain()
+        monkeypatch.setattr("agents_relay.devices.all_device_pubkeys", lambda: {})
+        while q_h2f:
+            kind, p = q_h2f.pop(0)
+            getattr(spoke_f, f"on_{kind}")(p)
+
+        f_conn = connect(fleet.tmp / "f" / "store.db")
+        try:
+            assert fleet.dids["key-a"] not in store_trusted_signers(f_conn)
+        finally:
+            f_conn.close()
+        env_a = _signed_env("key-a", "dev-a", 2301, H2, [("eGone", "title", "after-remove", True)])
+        spoke_f.on_op({"ws": WS, "envelopes": [env_a], "batch_cursor": 80})
+        assert "untrusted_signer" in _refusal_reasons(fleet.tmp / "f")
+        assert "after-remove" not in _view_titles(fleet.tmp / "f")
+    finally:
+        dev_key_file.unlink(missing_ok=True)
+        hub_f.close()
+        spoke_f.close()
+
+
+def test_user_plane_signer_pinning_refuses_wrong_key_and_downgrade(fleet):
+    """#340: Production UserSync (no explicit expected_did) replicates user_key:<uid>,
+    pins the owner's DID on a sibling host without a local user key, and refuses
+    both wrong-key frames (signer_mismatch) and unsigned frames (unsigned_downgrade)."""
+    from agents_keys.store import key_path
+    from agents_relay.devicekeys import user_key_slug
+    from klanker.oplog_auth import publish_user_key, store_user_key_did
+
+    uid = "u_pin_owner"
+    u_src_dir = fleet.tmp / "u-src"
+    u_dst_dir = fleet.tmp / "u-dst"
+
+    # Host 1 holds the user's signing key and publishes user_key + a user datom
+    u_key_file = key_path(user_key_slug(uid))
+    u_key_file.write_bytes(key_path("user-u_one").read_bytes())
+    q_s2d = []
+    u_src = UserSync(uid, u_src_dir, "dev-a", "hub",
+                     lambda k, p: q_s2d.append((k, p)))
+    u_dst = UserSync(uid, u_dst_dir, "dev-b", "hub", lambda k, p: None,
+                     sign_envelope=False)
+    try:
+        from agents_store.ingest import ingest
+        _seed_grants(u_src_dir)
+        _seed_grants(u_dst_dir)
+        assert publish_user_key(u_src.conn, uid, node="dev-a") is True
+        ingest(u_src.conn, "dev-a", 1, H1, [("u1", "title", "owner-note", True)])
+        u_src.conn.commit()
+        u_src.drain()
+        assert q_s2d
+
+        # Simulate Host 2 NOT holding the user private key locally
+        u_key_file.unlink(missing_ok=True)
+        for kind, p in q_s2d:
+            assert kind == "user:op"
+            u_dst.on_op(p)
+
+        assert store_user_key_did(u_dst.conn, uid) == fleet.dids["user-u_one"]
+        assert "owner-note" in _view_titles(u_dst_dir)
+
+        # Wrong key on user plane -> signer_mismatch
+        bad_env = _signed_env("key-attacker", "dev-a", 50, H2,
+                              [("uBad", "title", "forged-user", True)],
+                              scope=f"user:{uid}")
+        u_dst.on_op({"user": uid, "envelopes": [bad_env], "batch_cursor": 50})
+        assert "signer_mismatch" in _refusal_reasons(u_dst_dir)
+        assert "forged-user" not in _view_titles(u_dst_dir)
+
+        # Unsigned frame on pinned user plane -> unsigned_downgrade
+        unsigned_env = {
+            "v": 1, "actor": "dev-a", "seq": 51, "hlc": H2,
+            "op": "assert", "note": None,
+            "datoms": [{"e": "uDown", "a": "title", "v": "downgraded", "added": True}],
+        }
+        u_dst.on_op({"user": uid, "envelopes": [unsigned_env], "batch_cursor": 51})
+        assert "unsigned_downgrade" in _refusal_reasons(u_dst_dir)
+        assert "downgraded" not in _view_titles(u_dst_dir)
+    finally:
+        u_key_file.unlink(missing_ok=True)
+        u_src.close()
+        u_dst.close()
+
+
+def test_user_plane_tofu_pin_without_user_key_datom(fleet):
+    """#340: Even without an explicit user_key:<uid> datom, the first verified
+    signed user-plane frame writes signer_pin.json and pins subsequent frames."""
+    uid = "u_tofu"
+    u_dir = fleet.tmp / "u-tofu"
+    _seed_grants(u_dir)
+    u_sync = UserSync(uid, u_dir, "dev-b", "hub", lambda k, p: None,
+                      sign_envelope=False)
+    try:
+        first = _signed_env("user-u_one", "dev-a", 10, H1,
+                            [("eTofu", "title", "first-signed", True)],
+                            scope=f"user:{uid}")
+        u_sync.on_op({"user": uid, "envelopes": [first], "batch_cursor": 10})
+        assert "first-signed" in _view_titles(u_dir)
+        assert (u_dir / "signer_pin.json").is_file()
+
+        second_wrong = _signed_env("key-attacker", "dev-a", 11, H2,
+                                   [("eTofu2", "title", "hijack", True)],
+                                   scope=f"user:{uid}")
+        u_sync.on_op({"user": uid, "envelopes": [second_wrong], "batch_cursor": 11})
+        assert "signer_mismatch" in _refusal_reasons(u_dir)
+        assert "hijack" not in _view_titles(u_dir)
+    finally:
+        u_sync.close()

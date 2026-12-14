@@ -196,7 +196,25 @@ SIGNER_REV_ATTRS = {
     "signer_rev:reason": ("text", "one"),
 }
 
-ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS, **ARTIFACT_ATTRS, **SCHED_RUN_ATTRS, **SIGNER_REV_ATTRS}
+FLEET_KEY_ATTRS = {
+    # klanker#339: Hub-published fleet pubkey directory so spokes can pin
+    # trusted signers and verify privileged-op authority locally without
+    # direct access to the hub's devices.json.
+    "fleet_key:did": ("text", "one"),
+    "fleet_key:device_id": ("text", "one"),
+    "fleet_key:role": ("text", "one"),
+    "fleet_key:host_id": ("text", "one"),
+    "fleet_key:active": ("bool", "one"),
+}
+
+USER_KEY_ATTRS = {
+    # klanker#340: User-plane signer pin (uid -> did:key). Replicates across
+    # the owner's fleet so every host pins the user's signing DID.
+    "user_key:uid": ("text", "one"),
+    "user_key:did": ("text", "one"),
+}
+
+ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS, **ARTIFACT_ATTRS, **SCHED_RUN_ATTRS, **SIGNER_REV_ATTRS, **FLEET_KEY_ATTRS, **USER_KEY_ATTRS}
 
 
 def ensure_domains(conn) -> None:
