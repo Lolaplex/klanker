@@ -1403,24 +1403,41 @@ def _b_voice_synthesize(kernel, params, _caller, scope):
 
 
 def _probe_voice_local(kernel) -> str | None:
+    """Available when ANY local lane is usable: sherpa pack, or the
+    qwentts sidecar lane (exes + GGUF pack, or an already-running server)."""
     missing = _importable("agents_voice.local", "agents_voice.models", "agents_voice.config")
     if missing:
         return missing
-    try:
-        import sherpa_onnx  # noqa: F401
-    except ImportError:
-        return "sherpa-onnx is not installed on this host (agents-voice local lane)"
     from agents_voice.config import load_config, resolve_models_dir
     from agents_voice.models import list_packs
 
-    packs = list_packs(resolve_models_dir(load_config()))
-    if not any(p["present"] for p in packs.values()):
-        return "no local tts pack present (agents-voice models fetch tts-melo)"
-    return None
+    models_dir = resolve_models_dir(load_config())
+    packs = list_packs(models_dir)
+    reasons = []
+    try:
+        import sherpa_onnx  # noqa: F401
+    except ImportError:
+        reasons.append("sherpa-onnx is not installed on this host (agents-voice local lane)")
+    else:
+        if any(p["present"] for k, p in packs.items() if k != "tts-qwentts"):
+            return None
+        reasons.append("no local tts pack present (agents-voice models fetch tts-melo)")
+    # qwentts lane: a live server answers, or exes + GGUFs can spawn one
+    try:
+        from agents_voice.qwentts import _bin_dir, _ggufs
+
+        _ggufs(models_dir)
+        if _bin_dir() is not None:
+            return None
+        reasons.append("tts-qwentts GGUFs present but no exes (AGENTS_QWENTTS_BIN unset)")
+    except Exception as e:  # noqa: BLE001
+        reasons.append(f"qwentts lane unavailable: {e}")
+    return "; ".join(reasons)
 
 
 def _b_voice_speak(kernel, params, _caller, _scope):
-    """Local TTS — sherpa-onnx OfflineTts over a fetched pack. Wav bytes out."""
+    """Local TTS — sherpa-onnx OfflineTts over a fetched pack; pack
+    'tts-qwentts' routes to the qwentts.cpp sidecar lane. Wav bytes out."""
     text = _require_str(params, "text", "voice.speak")
     from agents_voice.config import load_config, resolve_models_dir
     from agents_voice.local import synthesize_local
@@ -1437,10 +1454,17 @@ def _b_voice_speak(kernel, params, _caller, _scope):
     speed = float(params.get("speed") or 1.0)
     steps = int(params.get("steps") or 4)  # zipvoice decoder steps; ~linear cost, 2 = fast/low quality
     try:
-        wav = synthesize_local(
-            text, resolve_models_dir(load_config()), pack=pack,
-            sid=sid, speed=speed, voicepack=voicepack, num_steps=steps,
-        )
+        if pack == "tts-qwentts":
+            from agents_voice.qwentts import synthesize_qwentts
+
+            wav = synthesize_qwentts(
+                text, resolve_models_dir(load_config()), voice=voicepack,
+            )
+        else:
+            wav = synthesize_local(
+                text, resolve_models_dir(load_config()), pack=pack,
+                sid=sid, speed=speed, voicepack=voicepack, num_steps=steps,
+            )
     except VerbError:
         raise
     except Exception as e:  # noqa: BLE001
@@ -1449,7 +1473,7 @@ def _b_voice_speak(kernel, params, _caller, _scope):
         "audio_base64": base64.b64encode(wav).decode("ascii"),
         "format": "wav",
         "bytes": len(wav),
-        "provider": "sherpa-local",
+        "provider": "qwentts-sidecar" if pack == "tts-qwentts" else "sherpa-local",
         "pack": pack,
         "voicepack": voicepack or None,
     }
