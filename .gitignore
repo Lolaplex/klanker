@@ -34,3 +34,4 @@ node_modules/
 
 # abi/v1 conformance receipts are local measured artifacts
 tests/abi/receipts/
+.testmondata
