@@ -8,6 +8,9 @@ typed store, control-plane grant gating, and real-provider roundtrips
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from agents_workspace import Host
 
@@ -60,6 +63,14 @@ BOUND_VERBS = {
     "onboarding.apply",
     "onboarding.providers",
     "voice.status",
+    # ears pack (agents-ears — config/engine-gated like voice transports;
+    # resolves ok once the suite seam + models_dir exist)
+    "ears.status",
+    "meeting.status",
+    "meeting.watch",
+    "meeting.events",
+    "meeting.archive",
+    "ears.capture",
     # wave A5
     "secret.mediate",
     "secret.mediate.revoke",
@@ -152,11 +163,29 @@ def test_all_bound_pack_verbs_resolve_ok(kernel):
 def test_pack_verbs_are_not_kernel_verbs(kernel):
     from klanker.kernel.dispatcher import KERNEL_VERBS
 
-    for verb in BOUND_VERBS | {"voice.duplex", "secret.get", "voice.transcribe", "voice.synthesize"}:
+    for verb in BOUND_VERBS | {"voice.duplex", "secret.get", "voice.transcribe", "voice.synthesize", "speaker.diarize"}:
         assert verb not in KERNEL_VERBS
         assert "result" in _invoke(kernel, "capability.list", {})
     err = _err(_invoke(kernel, "memory.list", {}))
     assert err["code"] in ("unknown_verb", "invalid_request")
+
+
+def test_voice_speak_missing_without_sherpa(kernel):
+    # local TTS lane: sherpa+pack gated -> honestly missing on bare hosts.
+    row = _verb_row(kernel, "voice", "voice.speak")
+    assert row["availability"] == "missing"
+    assert _ok(_resolve(kernel, "voice.speak"))["status"] == "missing"
+    err = _err(_cap_invoke(kernel, "voice.speak", {"text": "hi"}))
+    assert err["code"] == "missing_capability"
+
+
+def test_ears_wake_missing_without_keywords(kernel):
+    # engine+models+keywords gated -> honestly missing on bare test hosts.
+    row = _verb_row(kernel, "ears", "ears.wake")
+    assert row["availability"] == "missing"
+    assert _ok(_resolve(kernel, "ears.wake"))["status"] == "missing"
+    err = _err(_cap_invoke(kernel, "ears.wake", {"action": "start"}))
+    assert err["code"] == "missing_capability"
 
 
 def test_voice_duplex_declared_missing(kernel):
@@ -165,6 +194,16 @@ def test_voice_duplex_declared_missing(kernel):
     assert "SSE" in row["reason"] or "duplex" in row["reason"]
     assert _ok(_resolve(kernel, "voice.duplex"))["status"] == "missing"
     err = _err(_cap_invoke(kernel, "voice.duplex"))
+    assert err["code"] == "missing_capability"
+
+
+def test_speaker_diarize_missing_without_models(kernel):
+    # engine+vad+speaker packs gated -> honestly missing on bare test hosts.
+    row = _verb_row(kernel, "ears", "speaker.diarize")
+    assert row["availability"] == "missing"
+    assert row["reason"]
+    assert _ok(_resolve(kernel, "speaker.diarize"))["status"] == "missing"
+    err = _err(_cap_invoke(kernel, "speaker.diarize", {"wav": "captures/x.wav"}))
     assert err["code"] == "missing_capability"
 
 
@@ -194,12 +233,12 @@ def test_describe_verb_packs_catalog(kernel):
     result = _ok(_invoke(kernel, "system.describe", {}))
     packs = result["verb_packs"]
     names = {pack["name"] for pack in packs}
-    # 13 mediated packs (workshop landed in A5, board in P5) +
-    # host/workspace declared-only.
+    # 14 mediated packs (workshop landed in A5, board in P5, ears is the
+    # agents-ears input pack) + host/workspace declared-only.
     assert names == {
         "session", "memory", "skills", "mcp", "usage", "keyring", "secret",
-        "files", "docs", "onboarding", "voice", "host", "workshop", "workspace",
-        "board",
+        "files", "docs", "onboarding", "voice", "ears", "host", "workshop",
+        "workspace", "board",
     }
     mediated = {p["name"]: p for p in packs if "verbs" in p}
     for name, pack in mediated.items():
@@ -311,3 +350,30 @@ def test_docs_artifacts_empty(kernel):
 def test_onboarding_get(kernel):
     out = _ok(_cap_invoke(kernel, "onboarding.get", {"user": "local"}))
     assert isinstance(out["output"], dict)
+
+
+def test_meeting_archive_lands_note_and_artifacts(kernel, host):
+    ws = host.workspace(WS)
+    wav = Path(ws.dir) / "captures" / "capture-test.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    wav.write_bytes(b"RIFF$\x00\x00\x00WAVEfmt " + b"\x00" * 32)
+    out = _ok(
+        _cap_invoke(
+            kernel,
+            "meeting.archive",
+            {"wav": "captures/capture-test.wav", "transcript": "SPEAKER: hello meeting", "process": "zoom.exe", "duration_s": 4.2},
+        )
+    )["output"]
+    assert out["note"].startswith("meetings/")
+    note = Path(ws.dir) / out["note"]
+    assert note.is_file()
+    body = note.read_text(encoding="utf-8")
+    assert "SPEAKER" in body and "hello meeting" in body and "zoom.exe" in body
+    assert len(out["artifacts"]) == 2
+    index = json.loads((Path(ws.dir) / "artifacts" / "index.json").read_text(encoding="utf-8"))
+    assert set(index.get("artifacts", {})) == {a["id"] for a in out["artifacts"]}
+
+
+def test_meeting_archive_missing_wav(kernel):
+    err = _err(_cap_invoke(kernel, "meeting.archive", {"wav": "captures/nope.wav"}))
+    assert err["code"] == "not_found"

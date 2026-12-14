@@ -24,20 +24,20 @@ projection.
 
 | column | deferred | fail | forbidden | missing | pass | unmeasured |
 |---|---|---|---|---|---|---|
-| inproc-fake | 12 | 0 | 1 | 7 | 78 | 0 |
-| http-fake | 12 | 0 | 1 | 7 | 78 | 0 |
-| inproc-real | 12 | 0 | 1 | 11 | 71 | 3 |
-| http-serve | 12 | 0 | 1 | 4 | 11 | 70 |
-| cli | 12 | 0 | 1 | 82 | 0 | 3 |
-| desktop-rpc | 7 | 0 | 1 | 4 | 0 | 86 |
-| mcp | 0 | 0 | 0 | 98 | 0 | 0 |
-| TOTAL | 67 | 0 | 6 | 213 | 238 | 162 |
+| inproc-fake | 12 | 0 | 1 | 12 | 78 | 6 |
+| http-fake | 12 | 0 | 1 | 12 | 78 | 6 |
+| inproc-real | 12 | 0 | 1 | 16 | 77 | 3 |
+| http-serve | 12 | 0 | 1 | 9 | 11 | 76 |
+| cli | 12 | 0 | 1 | 93 | 0 | 3 |
+| desktop-rpc | 7 | 0 | 1 | 9 | 0 | 92 |
+| mcp | 0 | 0 | 0 | 109 | 0 | 0 |
+| TOTAL | 67 | 0 | 6 | 260 | 244 | 186 |
 
-Declared verbs: **98**.  Real-kernel probe:
+Declared verbs: **109**.  Real-kernel probe:
 32 kernel verbs,
-15 verb packs,
-51 capability ids across
-51 providers.
+16 verb packs,
+57 capability ids across
+57 providers.
 
 ## Backend matrix (provider × verb)
 
@@ -48,6 +48,16 @@ Declared verbs: **98**.  Real-kernel probe:
 | board | `board.status` | ok | missing | missing | unmeasured |
 | board | `board.unpin` | ok | missing | missing | unmeasured |
 | docs | `docs.artifacts` | ok | pass (1) | pass (1) | pass (2) |
+| ears | `ears.capture` | ok | unmeasured | unmeasured | pass (1) |
+| ears | `ears.status` | ok | unmeasured | unmeasured | pass (1) |
+| ears | `ears.wake` | missing | missing | missing | missing |
+| ears | `meeting.archive` | ok | unmeasured | unmeasured | pass (1) |
+| ears | `meeting.events` | ok | unmeasured | unmeasured | pass (1) |
+| ears | `meeting.status` | ok | unmeasured | unmeasured | pass (1) |
+| ears | `meeting.watch` | ok | unmeasured | unmeasured | pass (1) |
+| ears | `speaker.diarize` | missing | missing | missing | missing |
+| ears | `stt.listen` | missing | missing | missing | missing |
+| ears | `stt.transcribe` | missing | missing | missing | missing |
 | files | `files.git` | ok | pass (1) | pass (1) | pass (2) |
 | files | `files.grep` | ok | pass (1) | pass (1) | pass (2) |
 | files | `files.list` | ok | pass (1) | pass (1) | pass (2) |
@@ -132,6 +142,7 @@ Declared verbs: **98**.  Real-kernel probe:
 | usage | `usage.sessions` | ok | pass (1) | pass (1) | pass (2) |
 | usage | `usage.stats` | ok | pass (1) | pass (1) | pass (2) |
 | voice | `voice.duplex` | missing | missing | missing | missing |
+| voice | `voice.speak` | missing | missing | missing | missing |
 | voice | `voice.status` | ok | pass (2) | pass (1) | pass (3) |
 | voice | `voice.synthesize` | missing | missing | missing | missing |
 | voice | `voice.transcribe` | missing | missing | missing | missing |
@@ -151,6 +162,16 @@ Declared verbs: **98**.  Real-kernel probe:
 | board | `board.status` | unmeasured | missing | unmeasured | missing |
 | board | `board.unpin` | unmeasured | missing | unmeasured | missing |
 | docs | `docs.artifacts` | unmeasured | missing | unmeasured | missing |
+| ears | `ears.capture` | unmeasured | missing | unmeasured | missing |
+| ears | `ears.status` | unmeasured | missing | unmeasured | missing |
+| ears | `ears.wake` | missing | missing | missing | missing |
+| ears | `meeting.archive` | unmeasured | missing | unmeasured | missing |
+| ears | `meeting.events` | unmeasured | missing | unmeasured | missing |
+| ears | `meeting.status` | unmeasured | missing | unmeasured | missing |
+| ears | `meeting.watch` | unmeasured | missing | unmeasured | missing |
+| ears | `speaker.diarize` | missing | missing | missing | missing |
+| ears | `stt.listen` | missing | missing | missing | missing |
+| ears | `stt.transcribe` | missing | missing | missing | missing |
 | files | `files.git` | unmeasured | missing | unmeasured | missing |
 | files | `files.grep` | unmeasured | missing | unmeasured | missing |
 | files | `files.list` | unmeasured | missing | unmeasured | missing |
@@ -235,6 +256,7 @@ Declared verbs: **98**.  Real-kernel probe:
 | usage | `usage.sessions` | unmeasured | missing | unmeasured | missing |
 | usage | `usage.stats` | unmeasured | missing | unmeasured | missing |
 | voice | `voice.duplex` | missing | missing | missing | missing |
+| voice | `voice.speak` | missing | missing | missing | missing |
 | voice | `voice.status` | unmeasured | missing | unmeasured | missing |
 | voice | `voice.synthesize` | missing | missing | missing | missing |
 | voice | `voice.transcribe` | missing | missing | missing | missing |

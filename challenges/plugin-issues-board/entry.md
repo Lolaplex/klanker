@@ -6,6 +6,7 @@ accept: board tab lists real cards from board.lolaplex.org through the MCP conne
 surface: web
 status: open
 evidence: D
+board: klanker#310
 provenance: docs/plans/klanker-plugin-architecture.md §12.5 + Lolaplex/agents-board docs/mcp.md
 ---
 

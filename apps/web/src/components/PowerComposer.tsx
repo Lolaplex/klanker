@@ -38,6 +38,28 @@ function imageSrc(a: OutAttachment): string | null {
   return a.mime?.startsWith("image/") && a.data ? `data:${a.mime};base64,${a.data}` : null;
 }
 
+/** Minimal Web Speech API surface — SpeechRecognition lives behind a
+ *  webkit prefix and isn't in lib.dom yet, so the shape is declared here. */
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((ev: {
+    resultIndex: number;
+    results: { length: number; [i: number]: { isFinal: boolean; [j: number]: { transcript: string } } };
+  }) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+
+function speechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
+  const w = window as unknown as Record<string, unknown>;
+  const ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  return typeof ctor === "function" ? (ctor as new () => SpeechRecognitionLike) : null;
+}
+
 export function PowerComposer(props: {
   instance: KlankerInstance;
   input: string;
@@ -92,8 +114,48 @@ export function PowerComposer(props: {
   const [mentions, setMentions] = useState<Mention[]>([]);
   const [note, setNote] = useState("");
   const [recording, setRecording] = useState(false);
+  const [recElapsed, setRecElapsed] = useState(0);
+  const recStartRef = useRef(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const srStopRef = useRef(false);
+  const dictateBaseRef = useRef("");
+  const dictatedRef = useRef("");
+  // Voice lane: the configured backend STT (voice.transcribe) always wins;
+  // live browser dictation is only the unset-path fallback. Resolved once
+  // per mount via capability.resolve, then persisted so a later unset flips
+  // it back without re-probing every click.
+  const [voiceLane, setVoiceLane] = useState<"unknown" | "backend" | "sr">(() => {
+    try { return (localStorage.getItem("klanker:voice-lane") as "backend" | "sr" | null) ?? "unknown"; }
+    catch { return "unknown"; }
+  });
+  const setLane = (lane: "backend" | "sr") => {
+    setVoiceLane(lane);
+    try { localStorage.setItem("klanker:voice-lane", lane); } catch { /* storage optional */ }
+  };
+  useEffect(() => {
+    let dead = false;
+    void api.abiCall<{ status?: string }>(
+      instance,
+      "capability.resolve",
+      { capability_id: "voice.transcribe" },
+      { workspace_id: workspace }
+    ).then((r) => {
+      if (dead) return;
+      setLane(r?.status === "ok" ? "backend" : "sr");
+    }).catch(() => { /* probe failure keeps last-known lane */ });
+    return () => { dead = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instance, workspace]);
+
+  useEffect(() => {
+    if (!recording) return;
+    recStartRef.current = Date.now();
+    setRecElapsed(0);
+    const t = window.setInterval(() => setRecElapsed((Date.now() - recStartRef.current) / 1000), 250);
+    return () => window.clearInterval(t);
+  }, [recording]);
   const slashes = useMemo(() => slashMatches(input), [input]);
   const mquery = useMemo(() => mentionQuery(input), [input]);
   const activeProvider = pick?.provider || pickProvider || "";
@@ -117,6 +179,11 @@ export function PowerComposer(props: {
     return () => clearTimeout(t);
   }, [note]);
 
+  useEffect(() => () => {
+    if (recognitionRef.current) { srStopRef.current = true; recognitionRef.current.stop(); }
+    recorderRef.current?.stop();
+  }, []);
+
   useEffect(() => {
     const insertMention = (event: Event) => {
       const detail = ((event as CustomEvent<Record<string, unknown>>).detail || {}) as Record<string, unknown>;
@@ -132,7 +199,18 @@ export function PowerComposer(props: {
       window.setTimeout(() => textareaRef.current?.focus(), 0);
     };
     window.addEventListener("klanker:insert-mention", insertMention);
-    return () => window.removeEventListener("klanker:insert-mention", insertMention);
+    const setText = (event: Event) => {
+      const detail = ((event as CustomEvent<Record<string, unknown>>).detail || {}) as Record<string, unknown>;
+      const text = typeof detail.text === "string" ? detail.text : "";
+      if (!text.trim()) return;
+      onInputRef.current(text);
+      window.setTimeout(() => textareaRef.current?.focus(), 0);
+    };
+    window.addEventListener("klanker:composer-set", setText);
+    return () => {
+      window.removeEventListener("klanker:insert-mention", insertMention);
+      window.removeEventListener("klanker:composer-set", setText);
+    };
   }, [textareaRef]);
 
   useEffect(() => {
@@ -229,6 +307,53 @@ export function PowerComposer(props: {
   };
 
   const startRecording = async () => {
+    const Ctor = speechRecognitionCtor();
+    // The configured STT lane wins; live dictation is only the unset path.
+    if (Ctor && voiceLane === "sr") {
+      // Live lane: interim results stream straight into the composer — no
+      // audio upload, no backend transcription round-trip.
+      try {
+        const rec = new Ctor();
+        rec.lang = navigator.language || "en-US";
+        rec.continuous = true;
+        rec.interimResults = true;
+        dictateBaseRef.current = inputRef.current;
+        dictatedRef.current = "";
+        srStopRef.current = false;
+        rec.onresult = (ev) => {
+          let interim = "";
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const r = ev.results[i];
+            if (r.isFinal) dictatedRef.current += (dictatedRef.current ? " " : "") + r[0].transcript.trim();
+            else interim += r[0].transcript;
+          }
+          const base = dictateBaseRef.current;
+          const sep = base && !base.endsWith(" ") ? " " : "";
+          const tail = dictatedRef.current + (interim ? (dictatedRef.current ? " " : "") + interim : "");
+          onInputRef.current(`${base}${sep}${tail}`);
+        };
+        rec.onerror = (ev) => {
+          if (ev.error && ev.error !== "no-speech" && ev.error !== "aborted") setNote(`speech: ${ev.error}`);
+        };
+        rec.onend = () => {
+          // The recognizer ends on a silence gap; keep dictating until the
+          // mic button is pressed again.
+          if (!srStopRef.current) {
+            try { rec.start(); return; } catch { /* fall through */ }
+          }
+          recognitionRef.current = null;
+          setRecording(false);
+          setNote("");
+        };
+        recognitionRef.current = rec;
+        rec.start();
+        setRecording(true);
+        setNote("listening…");
+        return;
+      } catch {
+        recognitionRef.current = null;
+      }
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const rec = new MediaRecorder(stream);
@@ -238,8 +363,13 @@ export function PowerComposer(props: {
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
         void transcribeVoice(instance, blob).then((r) => {
-          if (r.ok) onInput(`${input}${input.endsWith(" ") || !input ? "" : " "}${r.text}`);
-          else setNote(r.unavailable ? "voice transcription unavailable" : r.error);
+          if (r.ok) {
+            setLane("backend");
+            onInput(`${input}${input.endsWith(" ") || !input ? "" : " "}${r.text}`);
+          } else {
+            if (r.unavailable) setLane("sr");
+            setNote(r.unavailable ? "voice transcription unavailable" : r.error);
+          }
         });
       };
       recorderRef.current = rec;
@@ -252,6 +382,18 @@ export function PowerComposer(props: {
   };
 
   const stopRecording = () => {
+    if (recognitionRef.current) {
+      // Commit only finalized segments — the trailing interim is dropped.
+      srStopRef.current = true;
+      recognitionRef.current.stop();
+      const base = dictateBaseRef.current;
+      const sep = base && !base.endsWith(" ") ? " " : "";
+      onInputRef.current(`${base}${sep}${dictatedRef.current}`);
+      recognitionRef.current = null;
+      setRecording(false);
+      setNote("");
+      return;
+    }
     recorderRef.current?.stop();
     recorderRef.current = null;
     setRecording(false);
@@ -399,11 +541,16 @@ export function PowerComposer(props: {
             onExecutionOptionsChange={onExecutionOptionsChange}
           />
           <div className="ml-auto flex items-center justify-end gap-1.5">
-            {note || steerNote ? (
+            {recording ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/50 px-2 py-0.5 text-[10px] text-red-500" data-testid="composer-recording" title="listening — click the mic again to finish">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />
+                {Math.floor(recElapsed / 60)}:{String(Math.floor(recElapsed) % 60).padStart(2, "0")}
+              </span>
+            ) : note || steerNote ? (
               <span className="hidden min-w-0 max-w-40 truncate text-[10px] text-ink-muted md:inline" title={note || steerNote}>{note || steerNote}</span>
             ) : null}
-            <button type="button" onClick={recording ? stopRecording : () => void startRecording()} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8" aria-label="Voice input" title="Voice input">
-              <Mic className={`h-4 w-4 md:h-3.5 md:w-3.5 ${recording ? "animate-pulse text-ink-primary" : ""}`} />
+            <button type="button" onClick={recording ? stopRecording : () => void startRecording()} className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 ${recording ? "bg-red-500/15 text-red-500" : "text-ink-muted"}`} aria-label="Voice input" title={recording ? "Stop — finish dictation" : voiceLane === "backend" ? "Voice input — transcribe (configured STT lane)" : "Voice input — live dictation"}>
+              <Mic className={`h-4 w-4 md:h-3.5 md:w-3.5 ${recording ? "animate-pulse" : ""}`} />
             </button>
             {sendButton}
           </div>

@@ -1,0 +1,33 @@
+plugin-meet live transcript + archive lane (2026-12-12)
+
+== what landed this pass ==
+- stt.listen kernel verb (ears pack, engine+models+capture probed):
+  attaches the streaming-ASR consumer to the capture session — or opens
+  one — and emits transcript.delta rows to the topic spool.
+- MeetPanel gains: "live transcribe" toggle on the capture card, a live
+  transcript card fed from transcript.delta tails (1s poll while
+  recording), SPEAKER-labeled delta rows, and an "archive meeting"
+  action on finished transcripts.
+- meeting.archive kernel verb: writes meetings/<ts>-<process>.md
+  (metadata + transcript, SPEAKER placeholder noted) into the workspace
+  and registers wav + note via runner.artifacts register_artifact_bytes
+  -> artifact:* datoms through the index -> artifact cards land.
+- speaker.diarize declared-missing in the ears pack catalog — resolve
+  answers missing with the SPEAKER-placeholder reason, never a fake.
+
+== measured ==
+- wave_a4 21/21: meeting.archive writes the note + 2 artifact index
+  rows from a fixture wav; missing wav -> not_found; speaker.diarize
+  missing_capability.
+- spike-venv e2e (agents-ears@1da78f7): listen on loopback over SAPI
+  playback emitted 10 SPEAKER-labeled transcript.delta rows + final —
+  the same rows the panel polls.
+- detection e2e: real mic-hold -> meeting.detected -> ended through the
+  ConsentStore watcher (hive corrected to CapabilityAccessManager).
+
+== still open for landed ==
+- Live detection->popup->capture->archive loop through the web shell
+  end-to-end (kernel path proven per-verb; UI walkthrough unmeasured).
+- Real LLM summary in the meeting note (v1 ships the honest structured
+  note; the summarize pass is the attachable flow.run path).
+- speaker.diarize real lane; meet-hud overlay (native mounts tab-only).
