@@ -16,6 +16,7 @@ Delivery is ack-gated: a peer's cursor advances only on `ack`, so the
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -591,17 +592,32 @@ def _payload_metadata(payload: Mapping) -> dict | None:
     }
 
 
-def _write_default_persona(host, ws_id: str, persona: str):
-    """Patch the one portable workspace.json key Host.update_workspace lacks.
+def _host_update_supports_default_persona(host) -> bool:
+    """Whether this agents-workspace build validates default_persona itself."""
+    try:
+        update = host.update_workspace
+    except AttributeError:
+        return False
+    try:
+        params = inspect.signature(update).parameters
+    except (TypeError, ValueError):
+        return False
+    return "default_persona" in params
 
-    Persona ids use the same strict workspace-id grammar as persona manifest
-    directories.  The write is one atomic JSON replacement; every other
-    metadata field still goes through Host.update_workspace validation.
+
+def _write_default_persona(host, ws_id: str, persona: str):
+    """Patch the portable workspace.json default persona key.
+
+    Current agents-workspace builds own the validated atomic write through
+    ``Host.update_workspace``.  The direct JSON patch below is only the
+    compatibility leg for older builds whose updater lacked the keyword.
     """
     ws = host.workspace(ws_id)
     persona = _validate_wire_persona(persona)
     if str(getattr(ws, "default_persona", "") or "default") == persona:
         return ws
+    if _host_update_supports_default_persona(host):
+        return host.update_workspace(ws_id, default_persona=persona)
     path = Path(getattr(ws, "workspace_file", Path(ws.dir) / "workspace.json"))
     try:
         meta = json.loads(path.read_text(encoding="utf-8"))

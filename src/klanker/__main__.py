@@ -529,6 +529,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Isolation backend (default: AGENTS_WS_ISOLATION or local)")
     ws_create.add_argument("--image", default="", help="Container image (isolation=container)")
     ws_sub.add_parser("list", help="List workspaces")
+    ws_set_persona = ws_sub.add_parser(
+        "set-persona", help="Set the default persona for an existing workspace")
+    ws_set_persona.add_argument("id", help="Workspace id")
+    ws_set_persona.add_argument("persona", help="Persona id")
     ws_share = ws_sub.add_parser(
         "share", help="Share a workspace with a paired owner-fleet host device (klanker#145)")
     ws_share.add_argument("id", help="Workspace id")
@@ -1048,6 +1052,19 @@ def main(argv: list[str] | None = None) -> int:
                 image=getattr(args, "image", "") or "",
             )
             print(f"workspace {ws.id} created (label: {ws.label})")
+            return 0
+        if cmd == "set-persona":
+            from .wssync import _write_default_persona
+
+            if not host.workspace_exists(args.id):
+                print(f"Error: unknown workspace id: {args.id!r}", file=sys.stderr)
+                return 2
+            try:
+                ws = _write_default_persona(host, args.id, args.persona)
+            except (FileNotFoundError, KeyError, ValueError) as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 2
+            print(f"workspace {ws.id} default_persona={ws.default_persona}")
             return 0
         if cmd in ("share", "unshare", "members", "invite", "join"):
             from . import wshare
