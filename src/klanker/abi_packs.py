@@ -1121,12 +1121,34 @@ def _b_voice_status(kernel, _params, _caller, _scope):
     return out
 
 
+def _ears_eureka_url() -> str:
+    """Configured eureka --ear base URL for STT, or '' when unset/uninstalled."""
+    try:
+        from agents_ears.config import load_config
+
+        cfg = load_config()
+        if cfg.stt_backend.lower() == "eureka" and cfg.eureka_url.strip():
+            return cfg.eureka_url.strip()
+    except Exception:  # noqa: BLE001 — agents-ears absent or config unreadable
+        pass
+    return ""
+
+
 def _b_voice_transcribe(kernel, params, _caller, scope):
     ws = _scope_workspace(kernel, scope)
     rel = _require_str(params, "path", "voice.transcribe")
     target = _confined(Path(ws.dir), rel, surface="voice.transcribe")
     if not target.is_file():
         raise VerbError("not_found", "audio file not found in workspace", {"path": rel})
+    eureka_url = _ears_eureka_url()
+    if eureka_url:
+        from agents_ears.engine import EurekaAsr
+
+        try:
+            text = EurekaAsr(eureka_url).transcribe_file(target)
+        except Exception as e:  # noqa: BLE001 — surface the real lane failure
+            raise VerbError("unavailable", f"eureka ASR lane failed: {e}", {"surface": "voice.transcribe"})
+        return {"text": text, "path": rel, "engine": "eureka-ear"}
     from agents_relay.voice import transcribe_audio
 
     text = transcribe_audio(target, kernel.relay_config.groq_api_key)
@@ -1285,21 +1307,27 @@ def _b_stt_transcribe(kernel, params, _caller, scope):
     if not target.is_file():
         raise VerbError("not_found", "audio file not found in workspace", {"path": rel})
     from agents_ears.config import load_config
-    from agents_ears.engine import OfflineAsr, StreamingAsr, read_wav_16k
+    from agents_ears.engine import EurekaAsr, OfflineAsr, StreamingAsr, read_wav_16k
     from agents_ears.topics import emit
 
     cfg = load_config()
-    models = cfg.models_path()
-    if models is None:
-        raise VerbError("missing_capability", "ears models_dir is not configured", {"surface": "stt.transcribe"})
     lane = str(params.get("lane") or "offline")
+    eureka_lane = lane != "streaming" and cfg.stt_backend.lower() == "eureka"
+    models = cfg.models_path()
+    if models is None and not eureka_lane:
+        raise VerbError("missing_capability", "ears models_dir is not configured", {"surface": "stt.transcribe"})
     samples = read_wav_16k(target)
     if lane == "streaming":
         text = StreamingAsr(models, num_threads=cfg.num_threads).transcribe(samples)
+        engine = "sherpa-onnx"
+    elif eureka_lane:
+        text = EurekaAsr(cfg.eureka_url).transcribe(samples)
+        engine = "eureka-ear"
     else:
         text = OfflineAsr(models, num_threads=cfg.num_threads).transcribe(samples)
+        engine = "sherpa-onnx"
     emit("transcript.delta", source="stt.transcribe", workspace=ws.id, path=rel, text=text, final=True)
-    return {"text": text, "path": rel, "lane": lane, "engine": "sherpa-onnx"}
+    return {"text": text, "path": rel, "lane": lane, "engine": engine}
 
 
 def _probe_ears_listen(kernel) -> str | None:
@@ -1601,6 +1629,14 @@ def _probe_modules(*modules: str) -> Callable[[Any], str | None]:
 
 
 def _probe_groq(kernel) -> str | None:
+    return _groq_probe(kernel)
+
+
+def _probe_voice_transcribe(kernel) -> str | None:
+    # Local-first: a configured eureka --ear lane satisfies STT; Groq is
+    # the cloud fallback.
+    if _ears_eureka_url():
+        return None
     return _groq_probe(kernel)
 
 
@@ -2053,9 +2089,9 @@ PACKS: list[dict[str, Any]] = [
             {
                 "verb": "voice.transcribe",
                 "binding": _b_voice_transcribe,
-                "probe": _probe_groq,
+                "probe": _probe_voice_transcribe,
                 "affordances": ["sync", "batch"],
-                "description": "Batch STT over a workspace-confined audio file (Groq whisper via agents-relay).",
+                "description": "Batch STT over a workspace-confined audio file (eureka --ear when configured, else Groq whisper via agents-relay).",
                 "signature": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}},
             },
             {
