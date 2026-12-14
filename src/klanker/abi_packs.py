@@ -1183,7 +1183,8 @@ def _probe_voice_local(kernel) -> str | None:
 
 def _b_voice_speak(kernel, params, _caller, _scope):
     """Local TTS — sherpa-onnx OfflineTts over a fetched pack; pack
-    'tts-qwentts' routes to the qwentts.cpp sidecar lane. Wav bytes out."""
+    'tts-qwentts' routes to the qwentts.cpp HTTP sidecar lane,
+    'tts-llbspeak' to the native eureka-protocol worker. Wav bytes out."""
     text = _require_str(params, "text", "voice.speak")
     from agents_voice.config import load_config, resolve_models_dir
     from agents_voice.local import synthesize_local
@@ -1200,7 +1201,13 @@ def _b_voice_speak(kernel, params, _caller, _scope):
     speed = float(params.get("speed") or 1.0)
     steps = int(params.get("steps") or 4)  # zipvoice decoder steps; ~linear cost, 2 = fast/low quality
     try:
-        if pack == "tts-qwentts":
+        if pack == "tts-llbspeak":
+            from agents_voice.llbspeak import synthesize_llbspeak
+
+            wav = synthesize_llbspeak(
+                text, resolve_models_dir(load_config()), voice=voicepack,
+            )
+        elif pack == "tts-qwentts":
             from agents_voice.qwentts import synthesize_qwentts
 
             wav = synthesize_qwentts(
@@ -1219,7 +1226,7 @@ def _b_voice_speak(kernel, params, _caller, _scope):
         "audio_base64": base64.b64encode(wav).decode("ascii"),
         "format": "wav",
         "bytes": len(wav),
-        "provider": "qwentts-sidecar" if pack == "tts-qwentts" else "sherpa-local",
+        "provider": {"tts-qwentts": "qwentts-sidecar", "tts-llbspeak": "llbspeak-worker"}.get(pack, "sherpa-local"),
         "pack": pack,
         "voicepack": voicepack or None,
     }
