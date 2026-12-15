@@ -29,6 +29,7 @@ import { PersonaAvatar } from "./PersonaAvatar";
 import { currentFace, manifestFor, subscribeLooks, type BlockLook, type PersonaPicture } from "../activity/appearance";
 import { formatRelativeTime, newestSession } from "../sidebarTime";
 import { isSessionUnread } from "../readState";
+import { originSearchText, originShortLabel, sessionOrigin } from "../sessionOrigin";
 import {
   defaultSidebarPrefs,
   dropEdge,
@@ -53,6 +54,9 @@ export interface SessionRow {
   last_message?: string;
   last_role?: "user" | "assistant";
   channel?: string;
+  /** Relay-stamped unified-history origin channel (agents-relay). Wins over
+   *  the legacy `channel` field when both are present. */
+  origin_channel?: string;
 }
 
 export interface PersonaRow {
@@ -163,6 +167,21 @@ const StaticPersonaAvatar: React.FC<{ ws: string; persona: PersonaRow; size: num
   return <PersonaAvatar state="idle" look={look} size={size} slot="sidebar" allowSleep={false} manifest={manifestFor(effectiveFace, look)} animate={false} />;
 };
 
+/** Compact, accessible origin-channel pill for session rows (Phase 2.3
+ *  unified session history). Short labels (TG/DC/ACP/CRON/CLI/…) keep the
+ *  row compact; hidden below 340px viewport width so a 320px mobile layout
+ *  never crowds the chat title. */
+export const OriginChannelPill: React.FC<{ origin: string }> = ({ origin }) => (
+  <span
+    className="shrink-0 rounded-full border border-strong px-1 text-[8px] uppercase leading-3 text-ink-dim max-[340px]:hidden"
+    title={`via ${origin}`}
+    aria-label={`Origin: ${origin}`}
+    data-channel-pill={origin}
+  >
+    {originShortLabel(origin)}
+  </span>
+);
+
 /** Sidebar: one active workspace, compact single-line Klanker rows,
  *  focused thread expansion, and a bottom workspace switcher. */
 export const KlankerList: React.FC<KlankerListProps> = (props) => {
@@ -181,6 +200,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   // grid-rows collapse animates; never-opened cards skip the session DOM.
   const openedPersonas = useRef(new Set<string>());
   const [query, setQuery] = useState("");
+  const [originFilter, setOriginFilter] = useState("");
   const [renaming, setRenaming] = useState("");
   const [renameText, setRenameText] = useState("");
   const [isDragging, setIsDragging] = useState(false);
@@ -239,6 +259,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     setDropIndicator(null);
     dragRef.current = null;
     setDraggingKey("");
+    setOriginFilter("");
   }, [activeWsId]);
 
   const updatePrefs = (mutate: (cur: SidebarPrefs) => SidebarPrefs) => {
@@ -371,10 +392,38 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
 
   const activePersonas = activeWs ? personasOf(activeWs.id) : undefined;
   const rowsFor = (personaId: string) => (activeWs ? sessionRowsOf(activeWs.id, personaId) : undefined);
+
+  // Unified session history (Phase 2.3): the relay stamps `origin_channel`
+  // on session rows. The effective origin falls back to the legacy `channel`
+  // wire field; search matches the raw channel and its short label (typing
+  // `tg`, `discord` or `cron` finds those sessions), and compact filter
+  // pills appear once multiple distinct origins exist in the list.
+  const renderOriginPill = (s: SessionRow) => {
+    const origin = sessionOrigin(s);
+    if (!origin || origin === "web" || origin === "local") return null;
+    return <OriginChannelPill origin={origin} />;
+  };
+  const passesOriginFilter = (s: SessionRow) => !originFilter || sessionOrigin(s) === originFilter;
+  const distinctOrigins = (() => {
+    if (!activeWs) return [] as string[];
+    const seen = new Set<string>();
+    for (const p of activePersonas || []) {
+      for (const s of rowsFor(p.id) || []) {
+        const o = sessionOrigin(s);
+        if (o) seen.add(o);
+      }
+    }
+    return [...seen].sort();
+  })();
+  const sessionQueryMatch = (s: SessionRow, extra: (string | undefined)[] = []) =>
+    match(q, s.label, s.session, s.branch, s.repo, s.host, s.last_message, originSearchText(sessionOrigin(s)), ...extra);
+
   const personaMatches = (p: PersonaRow) => {
-    if (!q || !activeWs) return true;
+    if (!activeWs) return true;
     const rows = rowsFor(p.id) || [];
-    return match(q, activeWs.label, activeWs.id, p.name, p.id, p.role) || rows.some((s) => match(q, s.label, s.session, s.branch, s.repo, s.host, s.last_message));
+    if (originFilter && !rows.some((s) => passesOriginFilter(s))) return false;
+    if (!q) return true;
+    return match(q, activeWs.label, activeWs.id, p.name, p.id, p.role) || rows.some((s) => passesOriginFilter(s) && sessionQueryMatch(s));
   };
   const visiblePersonas = (activePersonas || []).filter(personaMatches);
 
@@ -434,7 +483,8 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     for (const p of sortedPersonas) {
       if (!personaMatches(p)) continue;
       for (const s of rowsFor(p.id) || []) {
-        if (q && !match(q, activeWs.label, activeWs.id, p.name, p.id, s.label, s.session, s.branch, s.repo, s.host, s.last_message)) continue;
+        if (!passesOriginFilter(s)) continue;
+        if (q && !match(q, activeWs.label, activeWs.id, p.name, p.id, s.label, s.session, s.branch, s.repo, s.host, s.last_message, originSearchText(sessionOrigin(s)))) continue;
         const key = s.session || s.chatId;
         const existing = bySession.get(key);
         if (existing) {
@@ -620,9 +670,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                 session: s.session,
               }) : null}
               <span className="sidebar-label-choreo min-w-0 flex-1 truncate">{s.label}</span>
-              {s.channel && s.channel !== "web" && s.channel !== "local" && (
-                <span className="shrink-0 rounded-full border border-strong px-1 text-[8px] uppercase text-ink-dim" title={`via ${s.channel}`} data-channel-pill={s.channel}>{s.channel}</span>
-              )}
+              {renderOriginPill(s)}
               {time && <span className="shrink-0 text-[9px] text-ink-dim">{time}</span>}
               {unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title="Unread reply" data-unread-dot="true" />}
               {s.wip_unpushed && <span className="shrink-0 rounded-full bg-accent px-1 text-[8px] uppercase text-accent-ink" title="unpushed work">wip</span>}
@@ -649,7 +697,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     const selected = selWs === ws && selPersona === p.id;
     const expanded = q ? true : expandedPersonaId === p.id;
     const allRows = rowsFor(p.id);
-    const rows = sortSessionRows((allRows || []).filter((s) => !q || match(q, activeWs.label, activeWs.id, p.name, p.id, s.label, s.session, s.branch, s.repo, s.host, s.last_message)));
+    const rows = sortSessionRows((allRows || []).filter((s) => passesOriginFilter(s) && (!q || match(q, activeWs.label, activeWs.id, p.name, p.id, s.label, s.session, s.branch, s.repo, s.host, s.last_message, originSearchText(sessionOrigin(s))))));
     const newest = newestSession(allRows);
     const unreadChat = Boolean(newest && unreadRow(ws, p.id, newest));
     const handoffCount = p.unread ?? 0;
@@ -779,9 +827,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
             <span className="flex min-w-0 items-center gap-1.5">
               {unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" data-unread-dot="true" />}
               <span className="sidebar-label-choreo min-w-0 flex-1 truncate">{s.label}</span>
-              {s.channel && s.channel !== "web" && s.channel !== "local" && (
-                <span className="shrink-0 rounded-full border border-strong px-1 text-[8px] uppercase text-ink-dim" title={`via ${s.channel}`} data-channel-pill={s.channel}>{s.channel}</span>
-              )}
+              {renderOriginPill(s)}
               {time && <span className="shrink-0 text-[9px] text-ink-dim">{time}</span>}
             </span>
             <span className="flex min-w-0 items-center gap-1" data-flat-badges="true">
@@ -931,6 +977,30 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
               <Plus className="h-3.5 w-3.5" />
             </button>
           </div>
+          {/* Origin-channel filter chips: only once the session list actually
+              carries multiple distinct origins — a single-origin list never
+              grows this row. Click toggles; the active chip is aria-pressed. */}
+          {!iconMode && distinctOrigins.length >= 2 && (
+            <div className="mt-1 flex flex-wrap items-center gap-1" data-testid="origin-filter-pills" role="group" aria-label="Filter by origin channel">
+              {distinctOrigins.map((origin) => {
+                const active = originFilter === origin;
+                return (
+                  <button
+                    key={origin}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`Filter by origin: ${origin}`}
+                    title={`Filter by origin: ${origin}`}
+                    data-origin-filter={origin}
+                    onClick={() => setOriginFilter(active ? "" : origin)}
+                    className={`rounded-full border px-1.5 py-px font-mono text-[8px] uppercase leading-3 transition-colors ${active ? "border-accent bg-accent text-accent-ink" : "border-strong text-ink-dim hover:text-ink-primary"}`}
+                  >
+                    {originShortLabel(origin)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {iconMode ? (

@@ -365,6 +365,26 @@ export interface WsRepoPatch {
   checkout_mode?: "worktree" | "shared" | string;
 }
 
+/** Session summary row (`GET .../personas/<id>/sessions` → sessions[]).
+ *  `origin_channel` is the relay-stamped unified-history origin
+ *  ("web" | "telegram" | "discord" | "acp" | "cron" | "cli" | any string);
+ *  `channel` is the legacy wire field older relays carry instead. */
+export interface SessionListRow {
+  id: string;
+  goal?: string;
+  title?: string;
+  host?: string;
+  created_at?: string;
+  last_active?: string;
+  branch?: string;
+  repo?: string;
+  wip_unpushed?: boolean;
+  last_message?: string;
+  last_role?: "user" | "assistant";
+  origin_channel?: string;
+  channel?: string;
+}
+
 /** Relay session/trace event (`GET .../sessions/<id>` → events[]).
  *  `metadata` fields vary by `type` — readers narrow what they need. */
 export interface SessionEvent {

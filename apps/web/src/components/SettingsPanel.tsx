@@ -10,6 +10,7 @@ import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { DevicesPanel, type DevicesPanelProps } from "./DevicesPanel";
+import { PasskeysCard } from "./PasskeysCard";
 import { ArchivePanel } from "./ArchivePanel";
 import { UserProfileSettings } from "./UserProfileSettings";
 import { Dialog } from "./ui/Dialog";
@@ -246,6 +247,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </p>
             </div>
             <UpdaterSection />
+            <PasskeysCard />
             <div className="border border-subtle rounded-md p-3">
               <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">This device</div>
               <label className="flex flex-col gap-1">

@@ -14,6 +14,7 @@ user plane simply remains local.
 """
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import threading
@@ -180,16 +181,188 @@ class UserSync:
                                "scope": f"user:{self.uid}"}
             except (TypeError, ValueError):  # pragma: no cover
                 pass
+        # klanker#344: compaction-floor escape hatch — signed snapshot
+        # instead of a wedged cursor. Default-on when keyed.
+        try:
+            if "snapshot_builder" in inspect.signature(deliver).parameters                     and self._snapshot_sender_available():
+                sign_kw["snapshot_builder"] = self._snapshot_builder
+        except (TypeError, ValueError):  # pragma: no cover
+            pass
+        # klanker#250: optional E2E op-log sealing lane.
+        try:
+            if "seal_op" in inspect.signature(deliver).parameters:
+                seal = self._seal_op_fn()
+                if seal is not None:
+                    sign_kw["seal_op"] = seal
+        except (TypeError, ValueError):  # pragma: no cover
+            pass
+
+        def _send_batch(batch):
+            if str(batch.get("kind") or "") == "user:snapshot":
+                # Snapshot frames must keep their exact wire shape.
+                self._send("user:op", {"user": self.uid,
+                                       "kind": "user:snapshot",
+                                       "snapshot": batch})
+            else:
+                self._send("user:op", self._frame(batch))
+
         return deliver(
             _ops,
             self.book,
             self.peer,
             self.node_id,
-            lambda batch: self._send("user:op", self._frame(batch)),
+            _send_batch,
             exclude_origin=self.peer,
             exclude_origin_prefixes=exclude,
             **sign_kw,
         )
+
+    # -- snapshot + floor recovery (klanker#344) -------------------------
+
+    def export_snapshot_frame(self, *, origin_host_id: str = "") -> dict:
+        """Sign + export this user store's live-state snapshot frame."""
+        from agents_sync.snapshot_sync import build_snapshot_frame
+
+        from .oplog_auth import device_secret_bytes
+
+        secret, _did = device_secret_bytes()
+        if not secret:
+            raise RuntimeError(
+                "no device key on this host — cannot sign a snapshot frame")
+        with self._db:
+            return build_snapshot_frame(
+                self.store, secret, plane="user", plane_id=self.uid,
+                origin_host_id=origin_host_id or self.local_node)
+
+    def _snapshot_sender_available(self) -> bool:
+        """A signed snapshot can only be minted when this host is keyed."""
+        try:
+            from .oplog_auth import device_secret_bytes
+
+            secret, _did = device_secret_bytes()
+            return bool(secret)
+        except Exception:  # noqa: BLE001 - key substrate absent == no sender
+            return False
+
+    def _snapshot_builder(self, **_kwargs) -> dict:
+        """deliver() floor escape hatch — the db lock is already held."""
+        from agents_sync.snapshot_sync import build_snapshot_frame
+
+        from .oplog_auth import device_secret_bytes
+
+        secret, _did = device_secret_bytes()
+        if not secret:
+            raise RuntimeError(
+                "no device key on this host — cannot sign a snapshot frame")
+        return build_snapshot_frame(
+            self.store, secret, plane="user", plane_id=self.uid,
+            origin_host_id=self.local_node)
+
+    def _snapshot_trusted_signers(self) -> set[str]:
+        """Owner keys trusted to sign user-plane snapshots (klanker#340).
+
+        The pinned user DID (local key file / replicated user_key:<uid> /
+        user.json / TOFU pin) plus the owner-fleet device DIDs — a user
+        snapshot is owner-plane infrastructure, never guest verifiable.
+        """
+        out: set[str] = set()
+        try:
+            from .oplog_auth import resolve_user_expected_did
+
+            did = resolve_user_expected_did(self.conn, self.uid, self.user_dir)
+            if did:
+                out.add(did)
+        except Exception:  # noqa: BLE001 - pin resolution failure is no trust
+            log.warning("user %s: signer pin resolution failed for "
+                        "snapshot trust", self.uid, exc_info=True)
+        try:
+            from agents_relay.devices import all_device_pubkeys
+
+            out |= {str(d) for d in (all_device_pubkeys() or {})
+                    if str(d).startswith("did:key:z")}
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from .oplog_auth import device_secret_bytes
+
+            _s, did = device_secret_bytes()
+            if did:
+                out.add(did)
+        except Exception:  # noqa: BLE001
+            pass
+        return out
+
+    def apply_incoming_snapshot(self, frame: dict, *,
+                                trusted_signers=None) -> dict:
+        """Fail-closed install of one incoming user:snapshot frame.
+
+        Verification failures raise inside ``apply_snapshot_frame`` before
+        the store or cursors are touched — never swallowed here.
+        """
+        from agents_sync.snapshot_sync import apply_snapshot_frame
+
+        signers = trusted_signers
+        if signers is None:
+            signers = self._snapshot_trusted_signers()
+        with self._db:
+            result = apply_snapshot_frame(
+                self.store, frame,
+                trusted_signers=signers,
+                expected_plane="user",
+                expected_plane_id=self.uid,
+                peer_book=self.book, peer_id=self.peer)
+        log.warning("user %s: installed signed snapshot from %s at head %s",
+                    self.uid, self.peer,
+                    frame.get("envelope", {}).get("head_ord"))
+        head_ord = int(frame["envelope"]["head_ord"])
+        try:
+            self._materialize_hooks([])
+        except Exception:  # noqa: BLE001 - projections re-render next tick
+            log.warning("user %s: post-snapshot materialization failed",
+                        self.uid, exc_info=True)
+        _emit_local_event(
+            "sync.snapshot_installed",
+            {"scope": "user", "user": self.uid, "peer": self.peer,
+             "head_ord": head_ord})
+        try:
+            self._send("user:ack", {"user": self.uid, "cursor": head_ord})
+        except Exception:  # noqa: BLE001 - ack loss redelivers the snapshot
+            pass
+        return result
+
+    # -- E2E op-log encryption (klanker#250) ------------------------------
+
+    def _seal_op_fn(self):
+        """seal_op callable for deliver() when this plane is E2E-enabled."""
+        try:
+            from .e2e_plane import plane_e2e_enabled
+
+            if not plane_e2e_enabled("user", self.uid):
+                return None
+        except Exception:  # noqa: BLE001 - state unreadable == not enabled
+            return None
+
+        def seal(frame):
+            from .e2e_plane import seal_frame
+            from .oplog_auth import device_secret_bytes
+
+            _secret, did = device_secret_bytes()
+            if not did:
+                raise RuntimeError(
+                    "e2e user plane requires a device key for sealing")
+            return seal_frame(frame, "user", self.uid, did)
+
+        return seal
+
+    def _unseal_op_fn(self):
+        """unseal_op callable for receive() — fail-closed on missing keys."""
+
+        def unseal(frame):
+            from .e2e_plane import unseal_frame
+
+            return unseal_frame(frame, "user", self.uid)
+
+        return unseal
 
     def drain(self) -> int:
         """Deliver the unacked local tail. Returns the batch cursor."""
@@ -241,6 +414,16 @@ class UserSync:
     def on_op(self, payload: dict) -> None:
         if str((payload or {}).get("user") or "") != self.uid:
             return
+        # klanker#344: snapshot frames ride the user:op channel — route
+        # them through the fail-closed install path, never the op ingest.
+        if str((payload or {}).get("kind") or "") == "user:snapshot":
+            frame = (payload or {}).get("snapshot")
+            try:
+                self.apply_incoming_snapshot(frame)
+            except Exception as exc:  # noqa: BLE001 - fail closed loud, store untouched
+                log.warning("user %s: REFUSED snapshot frame from %s: %s",
+                            self.uid, self.peer, exc)
+            return
         with self._db:
             verify_kw = {}
             if self._verify_envelope is not None:
@@ -252,6 +435,17 @@ class UserSync:
                                      "scope": f"user:{self.uid}"}
                 except (TypeError, ValueError):  # pragma: no cover
                     pass
+            # klanker#250: unseal E2E frames before verification; when the
+            # plane requires E2E, plaintext frames refuse loudly.
+            try:
+                if "unseal_op" in inspect.signature(receive).parameters:
+                    verify_kw["unseal_op"] = self._unseal_op_fn()
+                    from .e2e_plane import plane_require_e2e
+
+                    if plane_require_e2e("user", self.uid):
+                        verify_kw["require_e2e"] = True
+            except (TypeError, ValueError):  # pragma: no cover
+                pass
             stats = receive(payload.get("envelopes") or [], self._ingest, self.seen,
                             **verify_kw)
         if stats["applied"]:

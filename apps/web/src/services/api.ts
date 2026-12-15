@@ -36,6 +36,7 @@ import type {
   RoutineActionResult,
   RoutineRow,
   SessionEvent,
+  SessionListRow,
   WsRepoPatch,
   SessionHostSwitch,
   StoreListResult,
@@ -1170,7 +1171,7 @@ export const api = {
     provider: string,
     model: string,
     session = "",
-    opts: { user?: string; remoteDeviceId?: string; options?: ExecutionOptions } = {},
+    opts: { user?: string; remoteDeviceId?: string; options?: ExecutionOptions; scope?: "session" | "persona" | "workspace" | "user" | string } = {},
   ): Promise<ResolvedModelPick> {
     const body: Record<string, unknown> = {
       workspace: workspace || undefined,
@@ -1179,6 +1180,9 @@ export const api = {
       session: session || undefined,
       clear: provider ? undefined : true,
     };
+    // Explicit scope (POST /v1/model accepts scope: "session" with a session
+    // id) — omitted unless requested so legacy wire shape is byte-identical.
+    if (opts.scope) body.scope = opts.scope;
     if (opts.user) body.user = opts.user;
     if (opts.options !== undefined) body.options = cleanExecutionOptions(opts.options);
     const r = opts.remoteDeviceId
@@ -1478,7 +1482,7 @@ export const api = {
     inst: KlankerInstance,
     workspace: string,
     persona: string
-  ): Promise<{ id: string; goal?: string; title?: string; host?: string; created_at?: string; last_active?: string; branch?: string; repo?: string; wip_unpushed?: boolean; last_message?: string; last_role?: "user" | "assistant" }[]> {
+  ): Promise<SessionListRow[]> {
     try {
       const r = await req<{ sessions?: WireRow[] }>(
         inst,
@@ -1497,6 +1501,8 @@ export const api = {
         last_active: wstr(s.last_active) || wstr(s.updated_at),
         last_message: wstr(s.last_message),
         last_role: s.last_role === "user" || s.last_role === "assistant" ? s.last_role : undefined,
+        origin_channel: wstr(s.origin_channel) || undefined,
+        channel: wstr(s.channel) || undefined,
       }));
     } catch {
       return [];
@@ -1882,6 +1888,39 @@ export const api = {
       } catch {}
       return next;
     }
+  },
+
+  /** Replace the whole favorites list (POST /v1/favorites {favorites: [...]},
+   *  agents-relay#39). Mirrors the result into the same localStorage cache
+   *  starFavorite uses so the offline fallback stays coherent. */
+  async setFavorites(inst: KlankerInstance, favorites: ModelPick[]): Promise<ModelPick[]> {
+    const cacheKey = `klanker.favorites.${inst.id}`;
+    const clean = favorites.filter((f) => f && f.provider);
+    const r = await jsonReq<{ favorites?: ModelPick[] }>(inst, "/v1/favorites", {
+      favorites: clean,
+    });
+    const rows = (r.favorites || []).filter((f) => f && f.provider);
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(rows));
+    } catch {}
+    return rows;
+  },
+
+  /** Unstar one pick via DELETE /v1/favorites (body or query carries
+   *  provider/model; agents-relay#39). Throws on transport failure — the
+   *  caller decides whether to fall back to the star POST shape. */
+  async deleteFavorite(inst: KlankerInstance, provider: string, model: string): Promise<ModelPick[]> {
+    const cacheKey = `klanker.favorites.${inst.id}`;
+    const r = await req<{ favorites?: ModelPick[] }>(inst, "/v1/favorites", {
+      method: "DELETE",
+      headers: headers(inst, true),
+      body: JSON.stringify({ provider, model }),
+    });
+    const rows = (r.favorites || []).filter((f) => f && f.provider);
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(rows));
+    } catch {}
+    return rows;
   },
 
   /** VAPID public key for web push; null when the relay predates push. */
