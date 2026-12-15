@@ -4,6 +4,13 @@ import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { BottomSheet } from "./ui/BottomSheet";
 import { bindingText, type HostBinding, type HostRow } from "../hostPicker";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
+import type { RibbonEntry } from "../plugins/host";
+import { RibbonGlyph } from "../plugins/mounts";
+
+export interface HeaderPluginEntry {
+  entry: RibbonEntry;
+  assetBase?: string;
+}
 
 interface HeaderProps {
   activeInstance: KlankerInstance | null;
@@ -49,6 +56,9 @@ interface HeaderProps {
   notificationCenter?: React.ReactNode;
   /** Mobile-accessible transcript export/copy menu for the open chat. */
   exportMenu?: { disabled?: boolean; onExport: (format: "md" | "json", action: "download" | "copy") => void };
+  /** Ordered plugin ribbon entries exposed through the mobile overflow sheet. */
+  pluginEntries?: HeaderPluginEntry[];
+  onPluginAction?: (entry: RibbonEntry) => void;
 }
 
 type TauriWindow = { minimize(): Promise<void>; toggleMaximize(): Promise<void>; close(): Promise<void> };
@@ -156,6 +166,8 @@ export const Header: React.FC<HeaderProps> = ({
   personaMark,
   notificationCenter,
   exportMenu,
+  pluginEntries = [],
+  onPluginAction,
 }) => {
   const win = tauriWindow();
   const run = (fn: (w: TauriWindow) => Promise<void>) => () => {
@@ -487,6 +499,21 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={mobileAction(onOpenSettings)}
             testId="mobile-action-settings"
           />
+          {pluginEntries.length ? (
+            <div data-testid="mobile-plugin-section">
+              <div className="px-3 pb-1 pt-3 text-[10px] uppercase tracking-wider text-ink-muted">Apps &amp; Plugins</div>
+              {pluginEntries.map(({ entry, assetBase }) => (
+                <SheetRow
+                  key={entry.key}
+                  icon={<RibbonGlyph icon={entry.icon} assetBase={assetBase} />}
+                  label={entry.label}
+                  detail={entry.pluginId}
+                  onClick={mobileAction(() => onPluginAction?.(entry))}
+                  testId={`mobile-plugin-${entry.key}`}
+                />
+              ))}
+            </div>
+          ) : null}
         </div>
       </BottomSheet>
     </header>

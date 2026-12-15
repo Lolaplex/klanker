@@ -13,7 +13,7 @@ const SYMBOL_ICONS: Record<string, typeof Activity> = {
   terminal: Terminal, mic: Mic,
 };
 
-function RibbonGlyph({ icon, assetBase }: { icon?: PluginIcon; assetBase?: string }) {
+export function RibbonGlyph({ icon, assetBase }: { icon?: PluginIcon; assetBase?: string }) {
   if (icon?.kind === "image" && assetBase) {
     return <img src={`${assetBase}/${icon.value.replace(/^\.\//, "")}`} alt="" className="h-4 w-4" />;
   }
@@ -22,6 +22,19 @@ function RibbonGlyph({ icon, assetBase }: { icon?: PluginIcon; assetBase?: strin
   }
   const Cmp = (icon?.kind === "symbol" && SYMBOL_ICONS[icon.value]) || Puzzle;
   return <Cmp className="h-4 w-4" />;
+}
+
+export function orderedRibbonEntries(entries: RibbonEntry[], order: string[]): RibbonEntry[] {
+  const byKey = new Map(entries.map((e) => [e.key, e]));
+  return [
+    ...order.map((k) => byKey.get(k)).filter((e): e is RibbonEntry => Boolean(e)),
+    ...entries.filter((e) => !order.includes(e.key)),
+  ];
+}
+
+export function ribbonAssetBase(entry: RibbonEntry, plugins: LoadedPlugin[]): string | undefined {
+  const plugin = plugins.find((p) => p.manifest.id === entry.pluginId);
+  return plugin?.origin === "first-party" ? `/builtin/${entry.pluginId}` : undefined;
 }
 
 /** Right-edge ribbon — Obsidian-style icon strip for every plugin surface.
@@ -40,21 +53,16 @@ export function PluginRibbon({
   onAction: (entry: RibbonEntry) => void;
   onReorder: (order: string[]) => void;
 }) {
-  const byKey = new Map(entries.map((e) => [e.key, e]));
-  const ordered = [
-    ...order.map((k) => byKey.get(k)).filter((e): e is RibbonEntry => Boolean(e)),
-    ...entries.filter((e) => !order.includes(e.key)),
-  ];
+  const ordered = orderedRibbonEntries(entries, order);
   const dragKey = useRef<string | null>(null);
   if (!ordered.length) return null;
   return (
     <div
-      className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto border-l border-subtle bg-surface py-2"
+      className="hidden md:flex fixed right-3 top-16 z-30 max-h-[60vh] flex-col items-center gap-1 overflow-y-auto rounded-xl border border-subtle bg-surface/90 p-1 shadow-lg backdrop-blur-md opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100"
       data-testid="plugin-ribbon"
     >
       {ordered.map((e) => {
-        const plugin = plugins.find((p) => p.manifest.id === e.pluginId);
-        const assetBase = plugin?.origin === "first-party" ? `/builtin/${e.pluginId}` : undefined;
+        const assetBase = ribbonAssetBase(e, plugins);
         return (
           <button
             key={e.key}

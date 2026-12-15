@@ -14,7 +14,7 @@ import {
 } from "./types/klanker";
 import { api, caps, isMounted, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
 import { usePlugins, loadRibbonOrder, saveRibbonOrder, loadOverlayPos, saveOverlayPos } from "./plugins/usePlugins";
-import { PluginRibbon, PluginTabStrip, PluginTabSurface, PluginOverlayWindow } from "./plugins/mounts";
+import { PluginRibbon, PluginTabStrip, PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries, ribbonAssetBase } from "./plugins/mounts";
 import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
 import type { RibbonEntry } from "./plugins/host";
 import { dialogs } from "./services/dialogs";
@@ -507,6 +507,14 @@ export function App() {
   const [activePluginTab, setActivePluginTab] = useState<string | null>(null);
   const [openOverlays, setOpenOverlays] = useState<string[]>([]);
   const [overlayPos, setOverlayPos] = useState<Record<string, { x: number; y: number }>>({});
+  const orderedPluginRibbonEntries = useMemo(
+    () => orderedRibbonEntries(plugins.ribbon, ribbonOrder),
+    [plugins.ribbon, ribbonOrder]
+  );
+  const mobilePluginEntries = useMemo(
+    () => orderedPluginRibbonEntries.map((entry) => ({ entry, assetBase: ribbonAssetBase(entry, plugins.plugins) })),
+    [orderedPluginRibbonEntries, plugins.plugins]
+  );
 
   useEffect(() => {
     if (!activeInstance || !effectiveSelWs) return;
@@ -2874,6 +2882,8 @@ export function App() {
             </Suspense>
           ) : undefined}
           exportMenu={{ disabled: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
+          pluginEntries={activeInstance ? mobilePluginEntries : []}
+          onPluginAction={onRibbonAction}
           mobileHost={activeInstance && wsHosts && hostPickerVisible(wsHosts) ? {
             rows: hostPickerRows(wsHosts),
             binding: chatHostBinding,
