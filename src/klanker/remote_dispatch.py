@@ -41,6 +41,247 @@ _HELD: dict[tuple[str, str], dict] = {}
 _HELD_LOCK = threading.Lock()
 
 
+# ---------------------------------------------------------------------------
+# Signed dispatch envelopes (klanker#247)
+#
+# Every device-to-device forwarded turn/query/lease request carries a
+# dispatch-ed25519/1 envelope in the X-Klanker-Dispatch-Auth header, signed
+# with the calling device's host-only key. Receiving devices verify
+# fail-closed: shape, signature, expiry, payload digest binding, caller
+# trust, and a bounded anti-replay nonce cache. Legacy unsigned forwards
+# pass with a loud warning during grace; KLANKER_REQUIRE_SIGNED_DISPATCH=1
+# refuses them. Invalid/tampered/replayed signatures are ALWAYS a loud 403
+# dispatch_auth_failed, grace or not.
+# ---------------------------------------------------------------------------
+
+DISPATCH_AUTH_HEADER = "X-Klanker-Dispatch-Auth"
+
+_LEASE_ACTION_MAP = {
+    "acquire": "lease_acquire",
+    "renew": "lease_renew",
+    "release": "lease_release",
+}
+
+
+class DispatchNonceCache:
+    """Bounded TTL anti-replay nonce set for verified dispatch envelopes.
+
+    OrderedDict-backed LRU with capacity ~4096 and a 10-minute TTL —
+    sized so a legitimate fleet never evicts a live nonce inside its
+    envelope validity window (default ttl 120s). Mutable-set interface
+    (``in`` + ``add``) matching what ``agents_wire.grants.verify_dispatch``
+    expects: the nonce inserts only after every check passes, so a
+    re-verified envelope after a transient downstream failure is still a
+    replay refusal.
+    """
+
+    def __init__(self, capacity: int = 4096, ttl_sec: float = 600.0) -> None:
+        from collections import OrderedDict
+
+        self._rows: OrderedDict[str, float] = OrderedDict()
+        self._capacity = max(16, int(capacity))
+        self._ttl = max(0.01, float(ttl_sec))
+        self._lock = threading.Lock()
+
+    def _prune_locked(self) -> None:
+        now = time.time()
+        while self._rows:
+            nonce, ts = next(iter(self._rows.items()))
+            if now - ts <= self._ttl:
+                break
+            self._rows.popitem(last=False)
+        while len(self._rows) > self._capacity:
+            self._rows.popitem(last=False)
+
+    def __contains__(self, nonce: object) -> bool:
+        with self._lock:
+            self._prune_locked()
+            return str(nonce) in self._rows
+
+    def add(self, nonce: str) -> None:
+        with self._lock:
+            self._prune_locked()
+            self._rows[str(nonce)] = time.time()
+            self._rows.move_to_end(str(nonce))
+
+    def clear(self) -> None:
+        with self._lock:
+            self._rows.clear()
+
+
+_NONCES = DispatchNonceCache()
+
+
+def dispatch_nonce_cache() -> DispatchNonceCache:
+    """Process-wide anti-replay cache (test isolation: ``.clear()``)."""
+    return _NONCES
+
+
+def require_signed_dispatch() -> bool:
+    """Operator opt-in strict mode: unsigned dispatch refuses everywhere."""
+    return os.environ.get("KLANKER_REQUIRE_SIGNED_DISPATCH", "").strip() \
+        in ("1", "true", "yes")
+
+
+def trusted_dispatch_callers(extra=None) -> set[str]:
+    """Fleet device DIDs accepted as dispatch callers.
+
+    Local paired-device registry pubkeys plus this host's own device DID —
+    the same trust base the op-log fleet directory replicates (klanker#339).
+    """
+    out: set[str] = set()
+    try:
+        from agents_relay.devices import all_device_pubkeys
+
+        out |= {str(did) for did in (all_device_pubkeys() or {})
+                if str(did).startswith("did:key:z")}
+    except Exception:  # noqa: BLE001 - registry absent in bare tests
+        pass
+    try:
+        from .oplog_auth import device_secret_bytes
+
+        _secret, did = device_secret_bytes()
+        if did:
+            out.add(did)
+    except Exception:  # noqa: BLE001
+        pass
+    for did in (extra or ()):
+        if str(did).startswith("did:key:z"):
+            out.add(str(did))
+    return out
+
+
+def sign_dispatch_envelope(action: str, ws_id: str, session_id: str,
+                           target_device_id: str, payload: dict) -> dict | None:
+    """Sign one outgoing dispatch with the local device key.
+
+    Returns None on keyless hosts (legacy unsigned grace); a genuine
+    signing failure raises loud — a keyed host never degrades silently.
+    """
+    from agents_wire.grants import sign_dispatch
+
+    from .oplog_auth import device_secret_bytes
+
+    secret, _did = device_secret_bytes()
+    if not secret:
+        return None
+    caller = sorted(_own_device_ids()) or ["local"]
+    return sign_dispatch(
+        secret, action=action, ws_id=str(ws_id or ""),
+        session_id=str(session_id or ""),
+        caller_device_id=caller[0],
+        target_device_id=str(target_device_id or ""),
+        payload=payload if isinstance(payload, dict) else {})
+
+
+def verify_dispatch_envelope(envelope, payload: dict, *,
+                             expected_target_device_id: str = "",
+                             ws_id: str = "", action: str = "",
+                             trusted_callers=None,
+                             nonces=None) -> dict:
+    """Fail-closed verification of one incoming dispatch envelope.
+
+    Raises ``agents_wire.errors.DispatchError`` on any failure. Defaults
+    to the process-wide anti-replay cache and the fleet caller trust base.
+    """
+    from agents_wire.grants import verify_dispatch
+
+    if isinstance(envelope, str):
+        envelope = json.loads(envelope)
+    callers = trusted_callers
+    if callers is None:
+        callers = trusted_dispatch_callers()
+        own = ""
+        try:
+            from .oplog_auth import device_secret_bytes
+
+            _s, own = device_secret_bytes()
+        except Exception:  # noqa: BLE001
+            own = ""
+        if not (set(callers) - {own}):
+            # Trust bootstrap: a freshly paired device knows no fleet DID
+            # beyond its own — nothing local to pin against, so the caller
+            # is TOFU (loud) while signature, expiry, payload binding and
+            # replay still verify fail-closed. Once any fleet DID is known
+            # the pin enforcedly applies.
+            log.warning("dispatch caller accepted TOFU — no fleet device "
+                        "DIDs known locally to pin against")
+            callers = None
+    return verify_dispatch(
+        envelope, payload if isinstance(payload, dict) else {},
+        expected_target_device_id=expected_target_device_id or None,
+        expected_ws_id=ws_id or None,
+        expected_action=action or None,
+        trusted_callers=callers,
+        seen_nonces=nonces if nonces is not None else _NONCES)
+
+
+def _attach_dispatch_auth(headers: dict, action: str, ws_id: str,
+                          session_id: str, target_device_id: str,
+                          payload: dict | None) -> None:
+    """Sign + attach the dispatch auth header when this host is keyed."""
+    try:
+        env = sign_dispatch_envelope(
+            action, ws_id, session_id, target_device_id,
+            payload if isinstance(payload, dict) else {})
+    except Exception:  # noqa: BLE001 - signing failure must be loud
+        log.error("dispatch signing failed for %s ws=%s — sending "
+                  "unsigned is NOT a fallback", action, ws_id, exc_info=True)
+        raise
+    if env is not None:
+        headers[DISPATCH_AUTH_HEADER] = json.dumps(
+            env, separators=(",", ":"))
+
+
+def dispatch_query_payload(query) -> dict:
+    """Canonical flat scalar payload for a forwarded GET query string.
+
+    Signer and verifier MUST digest the exact same mapping — empty values
+    drop exactly like ``urllib.parse.urlencode({k: v ... if v})`` does
+    when the forward path rebuilds the query string.
+    """
+    return {str(k): str(v) for k, v in (query or {}).items() if v}
+
+
+def verify_incoming_dispatch(headers, body: dict | None, *,
+                             action: str, ws_id: str, session_id: str,
+                             nonces=None) -> tuple[bool, str]:
+    """Gate one forwarded (hop >= 1) dispatch request.
+
+    Returns ``(ok, error)``. Missing signatures warn loudly and pass in
+    the legacy grace window; they refuse when
+    KLANKER_REQUIRE_SIGNED_DISPATCH=1. Invalid/tampered/replayed/untrusted
+    signatures ALWAYS fail closed.
+    """
+    raw = ""
+    try:
+        raw = str(headers.get(DISPATCH_AUTH_HEADER) or "") if headers else ""
+    except Exception:  # noqa: BLE001 - exotic header mapping
+        raw = ""
+    payload = body if isinstance(body, dict) else {}
+    if not raw:
+        if require_signed_dispatch():
+            log.warning("dispatch_auth_failed: missing signature on %s "
+                        "ws=%s session=%s (KLANKER_REQUIRE_SIGNED_DISPATCH=1)",
+                        action, ws_id, session_id)
+            return False, "missing_dispatch_signature"
+        log.warning("DEPRECATION: unsigned %s dispatch for ws=%s session=%s "
+                    "accepted in grace — pair signing keys; strict mode "
+                    "refuses via KLANKER_REQUIRE_SIGNED_DISPATCH=1",
+                    action, ws_id, session_id)
+        return True, ""
+    target = sorted(_own_device_ids()) or [""]
+    try:
+        verify_dispatch_envelope(
+            raw, payload, expected_target_device_id="",
+            ws_id=ws_id, action=action, nonces=nonces)
+    except Exception as exc:  # noqa: BLE001 - DispatchError or corrupt JSON
+        log.warning("dispatch_auth_failed: %s ws=%s session=%s: %s",
+                    action, ws_id, session_id, exc)
+        return False, str(exc)
+    return True, ""
+
+
 def _hub_rows() -> dict:
     from agents_workspace import Host
 
@@ -352,6 +593,16 @@ def remote_turn_dispatch(handler, path: str, body: dict) -> bool:
     if not session:
         return False
     ws_id = str(body.get("workspace") or "").strip()
+    if hop >= 1:
+        # klanker#247: a hop>=1 request IS a device-to-device dispatch —
+        # verify the signed envelope fail-closed before any forwarding or
+        # execution decision. Missing signatures pass only in grace.
+        ok, err = verify_incoming_dispatch(
+            handler.headers, body, action="turn",
+            ws_id=ws_id, session_id=session)
+        if not ok:
+            return _fail(handler, 403, error="dispatch_auth_failed",
+                         detail=err)
     ws = _ws_obj(ws_id)
     locality = _actor_locality_dispatch(handler, path, body, ws, session, hop + 1)
     if locality is True:
@@ -403,6 +654,14 @@ def remote_query_dispatch(handler, path: str, query: dict) -> bool:
     if not session:
         return False
     ws_id = str((query or {}).get("workspace") or "").strip()
+    if hop >= 1:
+        # klanker#247: same signed-dispatch gate for forwarded queries.
+        ok, err = verify_incoming_dispatch(
+            handler.headers, dispatch_query_payload(query), action="query",
+            ws_id=ws_id, session_id=session)
+        if not ok:
+            return _fail(handler, 403, error="dispatch_auth_failed",
+                         detail=err)
     bound = _resolve_target(session, ws_id)
     if not bound or bound in _own_device_ids():
         return False
@@ -457,6 +716,26 @@ def _proxy_channel(handler, ch, device_id: str, path: str,
                  "x_klanker_hop": hop,
                  "caller_role": _caller_role(handler),
                  "caller_actor": str(actor.get("uid") or "")}
+    # klanker#247: sign the channel-forwarded dispatch too — the target
+    # device verifies the same envelope shape regardless of transport.
+    try:
+        if method == "GET":
+            _pn, _sep, _qs = path.partition("?")
+            q_payload = dispatch_query_payload(
+                {k: v[0] for k, v in urllib.parse.parse_qs(
+                    _qs, keep_blank_values=True).items()})
+            env = sign_dispatch_envelope(
+                "query", str(q_payload.get("workspace") or ""),
+                str(q_payload.get("session") or ""), device_id, q_payload)
+        else:
+            env = sign_dispatch_envelope(
+                "turn", str((body or {}).get("workspace") or ""),
+                str((body or {}).get("session") or ""), device_id, body)
+        if env is not None:
+            req["dispatch_auth"] = env
+    except Exception:  # noqa: BLE001 - keyed host failing to sign fails loud
+        log.warning("channel dispatch signing failed", exc_info=True)
+        raise
     if body is not None:
         import base64
 
@@ -571,26 +850,48 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
     url = row["hub_url"].rstrip("/") + suffix
     actor = _caller_actor(handler, body)
     body = _body_with_actor(body, actor)
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": str(handler.headers.get("Accept")
+                      or "application/json"),
+        "Authorization": f"Bearer {token}",
+        "X-Device-Id": str(row.get("device_id") or ""),
+        "X-Klanker-Hop": str(hop),
+        # original caller role across the hub re-dispatch — the
+        # hub-side auth ctx only ever sees THIS device's host-role
+        # credential, so without the header a guest turn would
+        # launder into host execution on the target spoke.
+        "X-Caller-Role": _caller_role(handler),
+        # original actor plane identity across the same re-dispatch;
+        # empty is a declarative planeless turn, never owner fallback.
+        "X-Caller-Actor": str(actor.get("uid") or ""),
+        **outbound_headers(),
+    }
+    # klanker#247: sign the forwarded dispatch with this device's key.
+    # GET payloads digest the canonical flat query mapping so the
+    # receiver's gate binds the exact same bytes.
+    try:
+        if method == "GET":
+            q_payload = dispatch_query_payload(
+                {k: v[0] for k, v in urllib.parse.parse_qs(
+                    qs, keep_blank_values=True).items()})
+            _attach_dispatch_auth(
+                headers, "query",
+                str(q_payload.get("workspace") or ""),
+                str(q_payload.get("session") or ""), device, q_payload)
+        else:
+            _attach_dispatch_auth(
+                headers, "turn",
+                str((body or {}).get("workspace") or ""),
+                str((body or {}).get("session") or ""), device, body)
+    except Exception:  # noqa: BLE001 - a keyed host that cannot sign must fail loud
+        log.warning("dispatch signing failed; forwarding unsigned is "
+                    "refused for keyed hosts", exc_info=True)
+        return False
     req = urllib.request.Request(
         url,
         data=json.dumps(body).encode() if body is not None else None,
-        headers={
-            "Content-Type": "application/json",
-            "Accept": str(handler.headers.get("Accept")
-                          or "application/json"),
-            "Authorization": f"Bearer {token}",
-            "X-Device-Id": str(row.get("device_id") or ""),
-            "X-Klanker-Hop": str(hop),
-            # original caller role across the hub re-dispatch — the
-            # hub-side auth ctx only ever sees THIS device's host-role
-            # credential, so without the header a guest turn would
-            # launder into host execution on the target spoke.
-            "X-Caller-Role": _caller_role(handler),
-            # original actor plane identity across the same re-dispatch;
-            # empty is a declarative planeless turn, never owner fallback.
-            "X-Caller-Actor": str(actor.get("uid") or ""),
-            **outbound_headers(),
-        },
+        headers=headers,
         method=method)
     resp = None
     error_body: bytes | None = None
@@ -900,14 +1201,28 @@ def _hub_lease_call(action: str, ws: str, session: str, **extra) -> dict:
         token = hub_token(hub_id)
         if not token:
             continue
+        lease_payload = {"action": action, "ws": ws,
+                         "session": session, **extra}
+        headers = {"Content-Type": "application/json",
+                   "Authorization": f"Bearer {token}",
+                   "X-Device-Id": str(row.get("device_id") or ""),
+                   **outbound_headers()}
+        # klanker#247: lease acquire/renew/release are dispatches too —
+        # sign with this device's key when one exists. Keyless hosts
+        # stay in the unsigned grace window.
+        wire_action = _LEASE_ACTION_MAP.get(action, "lease_acquire")
+        try:
+            _attach_dispatch_auth(headers, wire_action, ws, session,
+                                  str(hub_id), lease_payload)
+        except Exception:  # noqa: BLE001 - keyed host that cannot sign fails loud
+            log.warning("lease dispatch signing failed for ws=%s", ws,
+                        exc_info=True)
+            return {"granted": False, "error": "dispatch_signing_failed",
+                    "status": 503}
         req = urllib.request.Request(
             row["hub_url"].rstrip("/") + "/v1/hub/lease",
-            data=json.dumps({"action": action, "ws": ws,
-                             "session": session, **extra}).encode(),
-            headers={"Content-Type": "application/json",
-                     "Authorization": f"Bearer {token}",
-                     "X-Device-Id": str(row.get("device_id") or ""),
-                     **outbound_headers()},
+            data=json.dumps(lease_payload).encode(),
+            headers=headers,
             method="POST")
         try:
             return json.loads(

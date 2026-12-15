@@ -1003,15 +1003,205 @@ class WsSync:
                                "scope": f"ws:{self.ws_id}"}
             except (TypeError, ValueError):  # pragma: no cover - exotic callables
                 pass
+        # klanker#344: compaction-floor escape hatch — when the drain hits
+        # a nonzero floor, a keyed host sends a signed snapshot frame
+        # instead of wedging. Default-on when this host holds a device key.
+        try:
+            if "snapshot_builder" in inspect.signature(deliver).parameters                     and self._snapshot_sender_available():
+                sign_kw["snapshot_builder"] = self._snapshot_builder
+        except (TypeError, ValueError):  # pragma: no cover
+            pass
+        # klanker#250: optional E2E op-log sealing lane.
+        try:
+            if "seal_op" in inspect.signature(deliver).parameters:
+                seal = self._seal_op_fn()
+                if seal is not None:
+                    sign_kw["seal_op"] = seal
+        except (TypeError, ValueError):  # pragma: no cover
+            pass
+
+        def _send_batch(batch):
+            if str(batch.get("kind") or "") == "ws:snapshot":
+                # Snapshot frames must keep their exact wire shape — never
+                # merge the ws key into them (strict frame validation).
+                self._send("op", {"ws": self.ws_id, "kind": "ws:snapshot",
+                                  "snapshot": batch})
+            else:
+                self._send("op", dict(batch, ws=self.ws_id))
+
         return deliver(
             _ops,
             self.book, self.peer, self.node_id,
-            lambda batch: self._send("op", dict(batch, ws=self.ws_id)),
+            _send_batch,
             exclude_origin=self.peer,
             exclude_origin_prefixes=exclude,
             ws=self.ws_id,
             **sign_kw,
         )
+
+    # -- snapshot + floor recovery (klanker#344) -------------------------
+
+    def export_snapshot_frame(self, *, origin_host_id: str = "") -> dict:
+        """Sign + export this workspace store's live-state snapshot frame.
+
+        Signed with the host device key — the same trust root the fleet
+        directory replicates. Raises loud on keyless hosts: an unsigned
+        snapshot must never exist because install is fail-closed anyway.
+        """
+        from agents_sync.snapshot_sync import build_snapshot_frame
+
+        from .oplog_auth import device_secret_bytes
+
+        secret, _did = device_secret_bytes()
+        if not secret:
+            raise RuntimeError(
+                "no device key on this host — cannot sign a snapshot frame")
+        with self._db:
+            return build_snapshot_frame(
+                self.store, secret, plane="workspace", plane_id=self.ws_id,
+                origin_host_id=origin_host_id or self.local_node)
+
+    def _snapshot_sender_available(self) -> bool:
+        """A signed snapshot can only be minted when this host is keyed."""
+        try:
+            from .oplog_auth import device_secret_bytes
+
+            secret, _did = device_secret_bytes()
+            return bool(secret)
+        except Exception:  # noqa: BLE001 - key substrate absent == no sender
+            return False
+
+    def _snapshot_builder(self, **_kwargs) -> dict:
+        """deliver() floor escape hatch — the db lock is already held."""
+        from agents_sync.snapshot_sync import build_snapshot_frame
+
+        from .oplog_auth import device_secret_bytes
+
+        secret, _did = device_secret_bytes()
+        if not secret:
+            raise RuntimeError(
+                "no device key on this host — cannot sign a snapshot frame")
+        return build_snapshot_frame(
+            self.store, secret, plane="workspace", plane_id=self.ws_id,
+            origin_host_id=self.local_node)
+
+    def _snapshot_trusted_signers(self) -> set[str]:
+        """Fleet device DIDs trusted to sign workspace snapshots."""
+        out: set[str] = set()
+        try:
+            from .oplog_auth import store_trusted_signers
+
+            out |= set(store_trusted_signers(self.conn) or set())
+        except Exception:  # noqa: BLE001 - directory query failure is no trust
+            log.warning("ws %s: fleet key directory read failed for "
+                        "snapshot trust", self.ws_id, exc_info=True)
+        try:
+            from agents_relay.devices import all_device_pubkeys
+
+            out |= {str(d) for d in (all_device_pubkeys() or {})
+                    if str(d).startswith("did:key:z")}
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from .oplog_auth import device_secret_bytes
+
+            _s, did = device_secret_bytes()
+            if did:
+                out.add(did)
+        except Exception:  # noqa: BLE001
+            pass
+        return out
+
+    def apply_incoming_snapshot(self, frame: dict, *,
+                                trusted_signers=None) -> dict:
+        """Fail-closed install of one incoming ws:snapshot frame.
+
+        On ANY verification failure ``apply_snapshot_frame`` raises before
+        touching the store or the cursors — this method never swallows
+        that exception. On success the materialization hooks re-project
+        local surfaces and a ``sync.snapshot_installed`` event fires.
+        """
+        from agents_sync.snapshot_sync import apply_snapshot_frame
+
+        signers = trusted_signers
+        if signers is None:
+            signers = self._snapshot_trusted_signers()
+        with self._db:
+            result = apply_snapshot_frame(
+                self.store, frame,
+                trusted_signers=signers,
+                expected_plane="workspace",
+                expected_plane_id=self.ws_id,
+                peer_book=self.book, peer_id=self.peer)
+        log.warning("ws %s: installed signed snapshot from %s at head %s",
+                    self.ws_id, self.peer,
+                    frame.get("envelope", {}).get("head_ord"))
+        try:
+            self._post_snapshot_materialize()
+        except Exception:  # noqa: BLE001 - projections re-render on next tick
+            log.warning("ws %s: post-snapshot materialization failed",
+                        self.ws_id, exc_info=True)
+        head_ord = int(frame["envelope"]["head_ord"])
+        _emit_local_event(
+            "sync.snapshot_installed",
+            {"scope": "workspace", "ws": self.ws_id, "peer": self.peer,
+             "head_ord": head_ord},
+            workspace=self.ws_id)
+        # The sender's producer cursor advances only on our ack — tell it
+        # the installed baseline so incremental drain resumes after head.
+        try:
+            self._send("ack", {"ws": self.ws_id, "cursor": head_ord})
+        except Exception:  # noqa: BLE001 - ack loss redelivers the snapshot
+            pass
+        return result
+
+    def _post_snapshot_materialize(self) -> None:
+        """Re-project local surfaces after a wholesale state replacement."""
+        try:
+            from .ufilesync import render_workspace_ufiles
+
+            with self._db:
+                render_workspace_ufiles(self.conn, self.ws_dir)
+        except Exception:  # noqa: BLE001 - ufile projection is best-effort
+            log.debug("ws %s: ufile render after snapshot failed",
+                      self.ws_id, exc_info=True)
+        for kind in ("session.changed", "persona.changed", "inbox.changed",
+                     "ufile.changed", "notif.changed", "store.changed"):
+            _emit_local_event(kind, {"source": "sync", "snapshot": True},
+                              workspace=self.ws_id)
+
+    # -- E2E op-log encryption (klanker#250) ------------------------------
+
+    def _seal_op_fn(self):
+        """seal_op callable for deliver() when this plane is E2E-enabled."""
+        try:
+            from .e2e_plane import plane_e2e_enabled, seal_frame
+
+            if not plane_e2e_enabled("workspace", self.ws_id):
+                return None
+        except Exception:  # noqa: BLE001 - state unreadable == not enabled
+            return None
+
+        def seal(frame):
+            from .oplog_auth import device_secret_bytes
+
+            _secret, did = device_secret_bytes()
+            if not did:
+                raise RuntimeError(
+                    "e2e workspace plane requires a device key for sealing")
+            return seal_frame(frame, "workspace", self.ws_id, did)
+
+        return seal
+
+    def _unseal_op_fn(self):
+        """unseal_op callable for receive() — None when keys are absent."""
+
+        def unseal(frame):
+            from .e2e_plane import unseal_frame
+
+            return unseal_frame(frame, "workspace", self.ws_id)
+
+        return unseal
 
     def drain(self) -> int:
         """Deliver unacked local tail to the peer. Returns batch cursor.
@@ -1486,6 +1676,16 @@ class WsSync:
                 str((payload or {}).get("op") or "") == "events":
             self.on_events(payload)
             return
+        # klanker#344: snapshot frames ride the op channel — route them
+        # through the fail-closed install path, never the op ingest.
+        if str((payload or {}).get("kind") or "") == "ws:snapshot":
+            frame = (payload or {}).get("snapshot")
+            try:
+                self.apply_incoming_snapshot(frame)
+            except Exception as exc:  # noqa: BLE001 - fail closed loud, store untouched
+                log.warning("ws %s: REFUSED snapshot frame from %s: %s",
+                            self.ws_id, self.peer, exc)
+            return
         with self._db:
             verify_kw = {}
             if self._verify_envelope is not None:
@@ -1497,6 +1697,17 @@ class WsSync:
                                      "scope": f"ws:{self.ws_id}"}
                 except (TypeError, ValueError):  # pragma: no cover
                     pass
+            # klanker#250: unseal E2E frames before verification; when the
+            # plane requires E2E, plaintext frames refuse loudly.
+            try:
+                if "unseal_op" in inspect.signature(receive).parameters:
+                    verify_kw["unseal_op"] = self._unseal_op_fn()
+                    from .e2e_plane import plane_require_e2e
+
+                    if plane_require_e2e("workspace", self.ws_id):
+                        verify_kw["require_e2e"] = True
+            except (TypeError, ValueError):  # pragma: no cover
+                pass
             stats = receive(
                 payload.get("envelopes") or [], self._ingest, self.seen,
                 **verify_kw)

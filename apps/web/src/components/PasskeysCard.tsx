@@ -1,0 +1,191 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  deletePasskey,
+  fetchAuthStatus,
+  isPasskeyCancellation,
+  isWebAuthnAvailable,
+  listPasskeys,
+  passkeyRegisterOptions,
+  passkeyRegisterVerify,
+  serializeAttestation,
+  toCreationOptions,
+  type PasskeyRow,
+} from "../services/passkeyApi";
+
+/** Passkey management card (klanker#335/#336): list registered passkeys,
+ *  register a new one through navigator.credentials.create, remove with an
+ *  inline confirm. The relay enrollment endpoints are operator-only — a
+ *  401/403 surfaces as a visible error, never a silent empty list. */
+export const PasskeysCard: React.FC = () => {
+  const [rows, setRows] = useState<PasskeyRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [label, setLabel] = useState("");
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [didAuthEnabled, setDidAuthEnabled] = useState<boolean | null>(null);
+  const webauthn = isWebAuthnAvailable();
+
+  const refresh = useCallback(async () => {
+    try {
+      const list = await listPasskeys();
+      setRows(list);
+      setError(null);
+    } catch (e) {
+      setRows([]);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    void fetchAuthStatus()
+      .then((s) => setDidAuthEnabled(s.did_auth_enabled))
+      .catch(() => setDidAuthEnabled(null));
+  }, [refresh]);
+
+  const register = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      const options = await passkeyRegisterOptions();
+      const credential = (await navigator.credentials.create({
+        publicKey: toCreationOptions(options),
+      })) as PublicKeyCredential | null;
+      if (!credential) {
+        setNote("passkey registration cancelled");
+        return;
+      }
+      const cleanLabel = label.trim();
+      await passkeyRegisterVerify(serializeAttestation(credential, cleanLabel || undefined));
+      setLabel("");
+      setNote("passkey registered");
+      await refresh();
+    } catch (e) {
+      if (isPasskeyCancellation(e)) {
+        setNote("passkey registration cancelled");
+      } else {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (credentialId: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      await deletePasskey(credentialId);
+      setConfirmId(null);
+      setNote("passkey removed");
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (didAuthEnabled === false) {
+    return (
+      <div className="border border-subtle rounded-md p-3" data-testid="passkeys-card">
+        <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Passkeys</div>
+        <p className="text-[10px] text-ink-dim">DID/Passkey auth is not enabled on this relay.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="border border-subtle rounded-md p-3" data-testid="passkeys-card">
+      <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Passkeys</div>
+      <p className="text-[10px] text-ink-dim mb-2">
+        Sign in to this relay without the web token. Passkeys never leave this host.
+      </p>
+      {rows === null ? (
+        <p className="text-[10px] text-ink-dim">loading…</p>
+      ) : rows.length === 0 && !error ? (
+        <p className="text-[10px] text-ink-dim" data-testid="passkeys-empty">no passkeys registered yet.</p>
+      ) : (
+        <ul className="space-y-1 mb-2" data-testid="passkeys-list">
+          {rows.map((row) => (
+            <li
+              key={row.credential_id}
+              className="flex items-center gap-2 bg-surface border border-subtle rounded-md px-2.5 py-1.5"
+              data-testid="passkey-row"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] text-ink-primary truncate">{row.label || "passkey"}</div>
+                <div className="text-[10px] text-ink-dim">
+                  {row.created_at ? `added ${new Date(row.created_at * 1000).toLocaleDateString()}` : "added —"}
+                  {typeof row.sign_count === "number" ? ` · used ${row.sign_count}×` : ""}
+                </div>
+              </div>
+              {confirmId === row.credential_id ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void remove(row.credential_id)}
+                    data-testid="passkey-confirm-remove"
+                    className="inline-flex min-h-7 items-center px-2 py-0.5 border border-danger/50 rounded-md text-[10px] text-danger hover:border-strong disabled:opacity-50"
+                  >
+                    confirm remove
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmId(null)}
+                    className="inline-flex min-h-7 items-center px-2 py-0.5 border border-subtle rounded-md text-[10px] text-ink-secondary hover:border-strong disabled:opacity-50"
+                  >
+                    keep
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmId(row.credential_id)}
+                  data-testid="passkey-remove"
+                  className="inline-flex min-h-7 items-center px-2 py-0.5 border border-subtle rounded-md text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary disabled:opacity-50"
+                >
+                  remove
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {webauthn ? (
+        <div className="flex items-center gap-2">
+          <input
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="label (e.g. laptop touch id)"
+            aria-label="new passkey label"
+            className="min-w-0 flex-1 bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-[11px] text-ink-primary outline-none"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void register()}
+            data-testid="passkey-register"
+            className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
+          >
+            {busy ? "…" : "Register new passkey"}
+          </button>
+        </div>
+      ) : (
+        <p className="text-[10px] text-ink-dim" data-testid="passkeys-webauthn-missing">
+          this browser does not support passkeys — registration unavailable.
+        </p>
+      )}
+      {error && <p className="text-[10px] text-danger mt-1" data-testid="passkeys-error">{error}</p>}
+      {note && <p className="text-[10px] text-ink-dim mt-1">{note}</p>}
+    </div>
+  );
+};

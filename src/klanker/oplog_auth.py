@@ -183,6 +183,29 @@ def is_signer_revoked(conn, signer_did: str, op_hlc: str) -> bool:
 # Fleet pubkey directory (klanker#339) & user-plane signer pinning (#340)
 # ---------------------------------------------------------------------------
 
+def device_secret_bytes() -> tuple[bytes, str]:
+    """This host's device Ed25519 secret bytes + did:key, or ``(b"", "")``.
+
+    Never mints: key creation is a pairing-time act. The 64-byte libsodium
+    secret is accepted verbatim by every ``agents-wire`` signing profile
+    (``normalize_ed25519_secret``). The bytes are host-only secret material
+    and must never cross the wire, a trace, or a datom.
+    """
+    try:
+        from agents_keys.store import key_path, load, sodium_secret_bytes
+        from agents_relay.devicekeys import DEVICE_KEY_SLUG
+
+        if not key_path(DEVICE_KEY_SLUG).is_file():
+            return b"", ""
+        key, did, _path = load(DEVICE_KEY_SLUG)
+        did = str(did or "").strip()
+        if not did.startswith("did:key:z"):
+            return b"", ""
+        return sodium_secret_bytes(key), did
+    except Exception:  # noqa: BLE001 - relay/keys absent or unkeyed host
+        return b"", ""
+
+
 def _local_device_did() -> str:
     """This host's device did:key when a key file already exists, else ''."""
     try:

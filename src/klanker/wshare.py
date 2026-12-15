@@ -229,6 +229,19 @@ def cmd_ws_unshare(args) -> int:
     members.discard(target)
     host.update_workspace(
         ws_id, sync_hosts=sorted(members) if members else [])
+    # klanker#333: revoke every outstanding signed invite grant minted
+    # for this workspace — the membership close and the grant revocation
+    # are one privacy act. The reconcile loop emits the ws:revoke frame;
+    # the jti ledger is the local half of that same revocation so a
+    # replayed invite verifies as revoked (grant_rev).
+    try:
+        revoked = revoke_ws_grants(ws_id, subject_device=target)
+        if revoked:
+            print(f"workspace {ws_id}: revoked {len(revoked)} grant(s) "
+                  f"({', '.join(revoked)})")
+    except Exception as exc:  # noqa: BLE001 - revocation ledger failure is loud, never silent
+        print(f"warning: grant revocation ledger write failed: {exc}",
+              file=sys.stderr)
     print(f"workspace {ws_id}: unshared <- {target} "
           f"(members: {', '.join(sorted(members)) or 'none — closed'})")
     return 0
@@ -296,6 +309,233 @@ def _restore_preinvite_owner(host, ws_id: str, prev_exec: dict,
             ws_id, execution={**prev_exec, "owner": ""})
     except Exception:  # noqa: BLE001
         pass
+
+
+# ---------- signed workspace grants (klanker#333) --------------------------
+#
+# Every invite this host mints can carry a ws-grant-ed25519/1 grant signed
+# with the host's device key. The joiner verifies fail-closed: shape,
+# signature, expiry, issuer trust, and the local jti revocation store.
+# Legacy unsigned invites keep working during the grace window; setting
+# KLANKER_REQUIRE_SIGNED_GRANTS=1 refuses them loudly. `workspace unshare`
+# records the revoked grant jtis so a replayed invite credential verifies
+# as revoked on any host that learned the revocation.
+
+
+def require_signed_grants() -> bool:
+    """Operator opt-in strict mode: unsigned invites refuse everywhere."""
+    import os
+
+    return os.environ.get("KLANKER_REQUIRE_SIGNED_GRANTS", "").strip() \
+        in ("1", "true", "yes")
+
+
+def _grant_store_path():
+    """Local grant mint/revocation ledger, share_state-adjacent."""
+    try:
+        from agents_workspace import Host
+
+        return Host.from_env().clients / "grants.json"
+    except Exception:  # noqa: BLE001 - no host dir (bare tests)
+        return None
+
+
+def _load_grant_store() -> dict:
+    path = _grant_store_path()
+    if path is None or not path.is_file():
+        return {"grants": {}}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        # A corrupt trust ledger fails closed loud: treating it as empty
+        # would silently un-revoke every revoked grant jti.
+        raise RuntimeError(
+            f"grant store at {path} is unreadable ({exc}); refusing to "
+            "proceed — repair or delete it manually") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("grants"), dict):
+        return {"grants": {}}
+    return data
+
+
+def _save_grant_store(store: dict) -> None:
+    import os
+    import tempfile
+
+    path = _grant_store_path()
+    if path is None:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(store, ensure_ascii=False, separators=(",", ":")) + "\n")
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def mint_ws_grant(ws_id: str, *, subject_did: str = "*", role: str = "member",
+                  ttl_seconds: int = 3600, min_ord: int | None = None,
+                  issuer_device_id: str = "") -> dict | None:
+    """Mint one signed ws-grant-ed25519/1 grant with the device key.
+
+    Returns None on keyless hosts (legacy unsigned grace); key errors
+    propagate loud. The jti is recorded in the local grant ledger so a
+    later `workspace unshare` can revoke exactly the outstanding invites.
+    """
+    from agents_wire.grants import sign_ws_grant
+
+    from .oplog_auth import device_secret_bytes
+
+    secret, did = device_secret_bytes()
+    if not secret:
+        return None
+    issuer = issuer_device_id or (sorted(_own_device_ids()) or ["local"])[0]
+    grant = sign_ws_grant(
+        secret, ws_id=ws_id, issuer_device_id=issuer,
+        subject_did=subject_did, role=role, ttl_seconds=ttl_seconds,
+        min_ord=min_ord)
+    store = _load_grant_store()
+    store.setdefault("grants", {})[grant["jti"]] = {
+        "jti": grant["jti"], "ws": ws_id, "issuer_did": did,
+        "subject_did": subject_did, "role": role,
+        "issued_at": grant["issued_at"], "exp": grant["exp"],
+        "revoked": False,
+    }
+    _save_grant_store(store)
+    return grant
+
+
+def revoked_grant_jtis() -> set[str]:
+    """Every locally revoked grant jti (empty when the ledger is absent)."""
+    try:
+        store = _load_grant_store()
+    except RuntimeError:
+        raise
+    except Exception:  # noqa: BLE001 - no host dir in bare tests
+        return set()
+    return {str(j) for j, row in (store.get("grants") or {}).items()
+            if isinstance(row, dict) and row.get("revoked")}
+
+
+def revoke_ws_grants(ws_id: str, *, subject_device: str = "",
+                     reason: str = "unshare") -> list[str]:
+    """Revoke every locally minted outstanding grant for ``ws_id``.
+
+    ``subject_device`` narrows the revocation to grants issued for one
+    device when the mint recorded one (open ``*`` invites are workspace
+    scoped and always revoke). Returns the revoked jtis.
+    """
+    store = _load_grant_store()
+    out: list[str] = []
+    for jti, row in (store.get("grants") or {}).items():
+        if not isinstance(row, dict) or row.get("revoked"):
+            continue
+        if str(row.get("ws") or "") != str(ws_id):
+            continue
+        row["revoked"] = True
+        row["revoked_at"] = int(time.time())
+        row["revoke_reason"] = str(reason or "unshare")
+        if subject_device:
+            row["revoke_subject_device"] = str(subject_device)
+        out.append(str(jti))
+    if out:
+        _save_grant_store(store)
+    return out
+
+
+def trusted_grant_issuers(extra=None) -> set[str]:
+    """Fleet device DIDs this host may accept invite grants from.
+
+    The local paired-device registry pubkeys plus this host's own device
+    DID — the same trust base the op-log fleet directory replicates.
+    """
+    out: set[str] = set()
+    try:
+        from agents_relay.devices import all_device_pubkeys
+
+        out |= {str(did) for did in (all_device_pubkeys() or {})
+                if str(did).startswith("did:key:z")}
+    except Exception:  # noqa: BLE001 - registry absent in bare tests
+        pass
+    try:
+        from .oplog_auth import device_secret_bytes
+
+        _secret, did = device_secret_bytes()
+        if did:
+            out.add(did)
+    except Exception:  # noqa: BLE001
+        pass
+    for did in (extra or ()):  # caller-pinned additional issuers
+        if str(did).startswith("did:key:z"):
+            out.add(str(did))
+    return out
+
+
+def verify_invite_grant(grant, ws_id: str = "", *, trusted_issuers=None,
+                        subject_did: str = "") -> dict:
+    """Fail-closed verification of one signed invite grant.
+
+    Raises ``agents_wire.errors.GrantError`` on any failure — never
+    returns a half-verdict. Trust pins: local fleet device DIDs unless
+    the caller passes an explicit issuer set; revocation from the local
+    grant ledger.
+    """
+    from agents_wire.grants import verify_ws_grant
+
+    if trusted_issuers is not None:
+        issuers = trusted_issuers
+    else:
+        issuers = trusted_grant_issuers()
+        own = ""
+        try:
+            from .oplog_auth import device_secret_bytes
+
+            _s, own = device_secret_bytes()
+        except Exception:  # noqa: BLE001
+            own = ""
+        if not (set(issuers) - {own}):
+            # Trust bootstrap: a freshly joining device knows no fleet DID
+            # beyond its own — there is nothing local to pin against, so
+            # the issuer is TOFU (loud) while signature, expiry, ws binding
+            # and revocation still verify fail-closed. Once ANY fleet DID
+            # is locally known (paired registry, prior join) the pin
+            # enforcedly applies.
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "invite grant issuer %s accepted TOFU — no fleet device "
+                "DIDs known locally to pin against; pair trust establishes "
+                "on first sync", str(grant.get("issuer_did") or "")[:24])
+            issuers = None
+    return verify_ws_grant(
+        grant,
+        expected_ws_id=ws_id or None,
+        expected_subject_did=subject_did or None,
+        trusted_issuers=issuers,
+        revoked_jtis=revoked_grant_jtis())
+
+
+def _encode_grant_fragment(grant: dict) -> str:
+    """base64url JSON for one invite-URL fragment param."""
+    import base64
+
+    return base64.urlsafe_b64encode(
+        json.dumps(grant, separators=(",", ":")).encode()).decode().rstrip("=")
+
+
+def _decode_grant_fragment(text: str) -> dict | None:
+    import base64
+
+    try:
+        raw = base64.urlsafe_b64decode(str(text) + "=" * (-len(str(text)) % 4))
+        data = json.loads(raw.decode("utf-8"))
+    except Exception:  # noqa: BLE001 - malformed is not a grant
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def cmd_ws_invite(args) -> int:
@@ -437,19 +677,36 @@ def cmd_ws_invite(args) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"Error: invite failed: {exc}", file=sys.stderr)
         return 2
+    # klanker#333: sign the invite with this host's device key when one
+    # exists. The grant travels inside the invite URL fragment so the
+    # joiner verifies issuer trust + revocation before redeeming; keyless
+    # hosts mint legacy unsigned invites during the grace window.
+    grant = None
+    try:
+        grant = mint_ws_grant(ws_id, issuer_device_id=own)
+    except Exception as exc:  # noqa: BLE001 - signing failure is loud, never silent unsigned
+        print(f"warning: signed grant minting failed ({exc}) — "
+              "invite is unsigned legacy form", file=sys.stderr)
+        grant = None
+    pair_url = str(res["pair_url"])
+    if grant and "#" in pair_url:
+        pair_url = pair_url + "&grant=" + _encode_grant_fragment(grant)
     if want_json:
-        print(json.dumps({
+        out = {
             "ok": True, "ws": ws_id, "hub": hub_id,
-            "code": res["code"], "pair_url": res["pair_url"],
-            "expires_in": res.get("expires_in")}))
+            "code": res["code"], "pair_url": pair_url,
+            "expires_in": res.get("expires_in")}
+        if grant:
+            out["grant"] = grant
+        print(json.dumps(out))
         return 0
     print(f"workspace {ws_id} invite on {hub_id} "
           f"(expires in {res.get('expires_in', '?')}s):")
     print(f"  code: {res['code']}")
-    print(f"  url:  {res['pair_url']}")
+    print(f"  url:  {pair_url}")
     try:
         from .qr import render_qr_unicode
-        print(render_qr_unicode(res["pair_url"]))
+        print(render_qr_unicode(pair_url))
     except Exception:  # noqa: BLE001
         pass
     return 0
@@ -487,9 +744,10 @@ def _parse_invite(raw: str) -> tuple[str, str]:
     if m:
         params = urllib.parse.parse_qs(
             m.group(2), keep_blank_values=True)
-        # strict: only the fragment keys pairing.py mints — a smuggled
-        # param (`&evil=1`) rejects the whole invite (klanker#147)
-        if not set(params) <= {"pair", "kind", "ws"}:
+        # strict: only the fragment keys pairing.py mints plus the
+        # klanker#333 signed-grant param — a smuggled param (`&evil=1`)
+        # rejects the whole invite (klanker#147)
+        if not set(params) <= {"pair", "kind", "ws", "grant"}:
             return "", ""
         token = str((params.get("pair") or [""])[0])
         if re.fullmatch(_TOKEN_RE_SRC, token):
@@ -498,6 +756,38 @@ def _parse_invite(raw: str) -> tuple[str, str]:
     if _BARE_CODE_RE.match(raw):
         return "", raw
     return "", ""
+
+
+def _invite_fragment_params(raw: str) -> dict:
+    """Parsed fragment params of one invite URL ({} for bare/legacy)."""
+    import re
+    import urllib.parse
+
+    m = re.match(r"^(https?://[^#\s]+)#(.+)$", raw or "")
+    if not m:
+        return {}
+    try:
+        params = urllib.parse.parse_qs(m.group(2), keep_blank_values=True)
+    except Exception:  # noqa: BLE001
+        return {}
+    if not set(params) <= {"pair", "kind", "ws", "grant"}:
+        return {}
+    return params
+
+
+def extract_invite_grant(raw: str) -> dict | None:
+    """The embedded signed grant of one invite URL, or None when absent."""
+    params = _invite_fragment_params(raw)
+    text = str((params.get("grant") or [""])[0])
+    if not text:
+        return None
+    return _decode_grant_fragment(text)
+
+
+def extract_invite_ws(raw: str) -> str:
+    """The ``ws`` fragment hint of one invite URL ('' when absent)."""
+    params = _invite_fragment_params(raw)
+    return str((params.get("ws") or [""])[0])
 
 
 def _join_via_live_serve(hub_url: str, credential: str,
@@ -558,6 +848,28 @@ def _join_via_live_serve(hub_url: str, credential: str,
     return out, "", True
 
 
+def check_invite_grant(raw: str) -> str:
+    """Pre-redeem signed-grant gate for one invite URL/code.
+
+    Returns "" when the invite may redeem, else the refusal reason.
+    A signed grant in the fragment verifies fail-closed (trust, expiry,
+    revocation, ws binding); a missing grant is the legacy unsigned form —
+    allowed in grace, refused under KLANKER_REQUIRE_SIGNED_GRANTS=1.
+    """
+    grant = extract_invite_grant(raw)
+    if grant is not None:
+        ws_hint = extract_invite_ws(raw)
+        try:
+            verify_invite_grant(grant, ws_hint)
+        except Exception as exc:  # noqa: BLE001 - GrantError or ledger failure
+            return f"invite grant refused: {exc}"
+        return ""
+    if require_signed_grants():
+        return ("unsigned invite refused — "
+                "KLANKER_REQUIRE_SIGNED_GRANTS=1 requires a signed grant")
+    return ""
+
+
 def cmd_ws_join(args) -> int:
     """Redeem a ws invite: pairs the device and grants ws membership.
 
@@ -579,6 +891,13 @@ def cmd_ws_join(args) -> int:
         print("Error: malformed invite — pass the full "
               "<hub>/#pair=XXXX-XXXX URL or a bare XXXX-XXXX code",
               file=sys.stderr)
+        return 2
+    # klanker#333: a signed grant in the invite fragment is verified
+    # fail-closed BEFORE the single-use credential is consumed — an
+    # untrusted, tampered, expired, or revoked grant never redeems.
+    refusal = check_invite_grant(raw)
+    if refusal:
+        print(f"Error: {refusal}", file=sys.stderr)
         return 2
     rows = _hub_rows()
     if not hub_url:

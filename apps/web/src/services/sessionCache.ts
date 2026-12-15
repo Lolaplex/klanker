@@ -14,6 +14,10 @@ export type SidebarSession = {
   /** Origin channel (telegram/discord/web/local) — projected sessions
    *  carry it via session:channel; local records from the session file. */
   channel?: string;
+  /** Relay-stamped unified-history origin channel (agents-relay:
+   *  "web" | "telegram" | "discord" | "acp" | "cron" | "cli" | any string).
+   *  Wins over `channel` when both are present. */
+  origin_channel?: string;
 };
 
 /** Canonical per-persona session-list cache key. The persona is part of the
