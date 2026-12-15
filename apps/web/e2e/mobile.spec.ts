@@ -205,6 +205,9 @@ test("app shell renders + chat send/receive streams reply", async ({ page }) => 
   await page.goto("/");
   const input = page.getByPlaceholder("Message E2E...");
   await expect(input).toBeVisible({ timeout: 15_000 });
+  const ribbon = page.getByTestId("plugin-ribbon");
+  await expect(ribbon).toHaveClass(/hidden md:flex fixed/, { timeout: 10_000 });
+  await expect(ribbon).toBeHidden();
   await input.tap();
   await input.fill("ping");
   await expect(input).toHaveValue("ping");
@@ -226,6 +229,9 @@ test("settings panel opens and cancels", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByPlaceholder(/Message .+\.\.\./)).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "More actions" }).tap();
+  await expect(page.getByTestId("mobile-plugin-section")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("mobile-plugin-builtin.workshop:workshop")).toBeVisible();
+  await expect(page.getByTestId("mobile-plugin-builtin.probe:probe")).toBeVisible();
   await page.getByTestId("mobile-action-settings").tap();
   await page.getByRole("tab", { name: "Host & Desktop" }).tap();
   await expect(page.getByRole("button", { name: "Save" })).toBeVisible({ timeout: 5_000 });
