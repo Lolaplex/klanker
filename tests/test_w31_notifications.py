@@ -17,7 +17,7 @@ def test_notif_domains_registered_and_actor_kind(tmp_path):
 
     expected = {
         "notif:id", "notif:type", "notif:severity", "notif:title",
-        "notif:body", "notif:url", "notif:workspace", "notif:persona",
+        "notif:body", "notif:url", "notif:workspace", "notif:scope", "notif:persona",
         "notif:session", "notif:source", "notif:ref_id", "notif:dedupe_key",
         "notif:ts", "notif:created_at", "notif:read", "notif:read_at",
         "notif:dismissed", "notif:dismissed_at", "notif:resolved_at",
@@ -57,6 +57,7 @@ def test_write_and_materialize_roundtrip_redacts_and_converges(tmp_path):
         "body": f"body in {Path.home()}",
         "url": "/?workspace=alpha",
         "workspace": "alpha",
+        "scope": "workspace",
         "persona": "default",
         "session": "ses_alpha",
         "source": "routine:alpha",

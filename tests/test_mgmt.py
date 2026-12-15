@@ -431,3 +431,113 @@ def test_projection_winning_skill_delete_is_refused_without_unlinking(tmp_path):
     assert raised.value.code == "conflict"
     assert source.is_file()
     assert generated.is_file()
+
+
+def test_workspace_home_endpoint_marks_home(host):
+    class FakeHandler:
+        relay_secret = "secret"
+        config = None
+
+        class _Headers:
+            def get(self, name, default=""):
+                return "secret" if name in ("X-Relay-Secret", "Authorization") else default
+
+        headers = _Headers()
+
+        def __init__(self):
+            self.rows = []
+            self.errors = []
+
+        def _auth_ctx(self):
+            return {"kind": "operator"}
+
+        def _read_json(self):
+            return {}
+
+        def _write_json(self, row, status=200):
+            self.rows.append((status, row))
+
+        def send_error(self, status, message=""):
+            self.errors.append((status, message))
+
+    ws = host.create("home-alpha")
+    h = FakeHandler()
+    mgmt._post(h, f"/v1/klanker/workspaces/{ws.id}/home", {})
+    assert h.errors == []
+    assert h.rows[0][0] == 200
+    assert h.rows[0][1]["ok"] is True
+    assert h.rows[0][1]["home_workspace"] == ws.id
+    assert h.rows[0][1]["workspace"]["is_home"] is True
+    assert host.home_workspace_id() == ws.id
+
+    class DeviceHandler(FakeHandler):
+        def _auth_ctx(self):
+            return {"kind": "device"}
+
+    device = DeviceHandler()
+    mgmt._post(device, f"/v1/klanker/workspaces/{ws.id}/home", {})
+    assert device.errors and device.errors[0][0] == 403
+
+    missing = FakeHandler()
+    mgmt._post(missing, "/v1/klanker/workspaces/nope/home", {})
+    assert missing.errors and missing.errors[0][0] == 404
+
+
+def test_routine_rows_include_scope_and_run_history(host):
+    from klanker.routine import add_routine, record_schedule_run_datom
+
+    ws = host.create("routine-alpha", label="Routine Alpha")
+    job = add_routine(
+        name="backup-check",
+        prompt="check backups",
+        user="felix",
+        cron="0 8 * * *",
+        ws=ws,
+    )
+    record_schedule_run_datom(
+        ws,
+        name="backup-check",
+        minute="2026-01-01T08:00",
+        status="delivered",
+        reply_summary="backup ok",
+        fired_at="2026-01-01T08:00:01Z",
+        fired_by="host-a",
+        one_shot=True,
+    )
+    personal = add_routine(
+        name="morning-briefing",
+        prompt="brief me",
+        user="felix",
+        cron="30 7 * * *",
+        scope="user",
+    )
+
+    rows = mgmt._routine_rows(scope="all")
+    by_name = {row["name"]: row for row in rows}
+    assert by_name["backup-check"]["scope"] == "workspace"
+    assert by_name["backup-check"]["workspace"] == "routine-alpha"
+    assert by_name["backup-check"]["last_run"]["status"] == "delivered"
+    assert by_name["backup-check"]["last_run"]["fired_by"] == "host-a"
+    assert by_name["backup-check"]["recent_runs"][0]["reply_summary"] == "backup ok"
+    assert by_name["morning-briefing"]["scope"] == "user"
+    assert by_name["morning-briefing"]["last_run"] is None
+
+    from klanker.routine import record_user_schedule_run_datom
+
+    record_user_schedule_run_datom(
+        name="morning-briefing",
+        minute="2026-01-01T07:30",
+        status="delivered",
+        reply_summary="briefing sent",
+        fired_at="2026-01-01T07:30:01Z",
+        fired_by="host-a",
+        one_shot=True,
+    )
+    user_rows = {row["name"]: row for row in mgmt._routine_rows(scope="user")}
+    assert user_rows["morning-briefing"]["last_run"]["status"] == "delivered"
+    assert user_rows["morning-briefing"]["recent_runs"][0]["reply_summary"] == "briefing sent"
+
+    assert [row["name"] for row in mgmt._routine_rows(scope="user")] == ["morning-briefing"]
+    assert "morning-briefing" not in {row["name"] for row in mgmt._routine_rows(scope="workspace")}
+    assert job["scope"] == "workspace"
+    assert personal["scope"] == "user"

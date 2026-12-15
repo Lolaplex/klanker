@@ -62,6 +62,9 @@ NOTIF_ATTRS = {
     "notif:body": ("text", "one"),
     "notif:url": ("text", "one"),
     "notif:workspace": ("text", "one"),
+    # ``user`` rides the owner user-plane store; ``workspace`` rides the
+    # workspace op log. Legacy rows without this attr mean ``workspace``.
+    "notif:scope": ("text", "one"),
     "notif:persona": ("text", "one"),
     "notif:session": ("text", "one"),
     "notif:source": ("text", "one"),
@@ -175,8 +178,8 @@ ARTIFACT_ATTRS = {
 
 SCHED_RUN_ATTRS = {
     # klanker#317 hub-fires-display-everywhere: the execution owner writes
-    # one result entity per one-shot firing; every synced peer renders the
-    # outcome from its own replica.
+    # one result entity per firing; every synced peer renders routine run
+    # history from its own replica.
     "sched_run:name": ("text", "one"),
     "sched_run:status": ("text", "one"),
     "sched_run:reply_summary": ("text", "one"),

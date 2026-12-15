@@ -169,3 +169,19 @@ describe("WorkspaceSwitcherFooter ordering", () => {
     }
   });
 });
+
+describe("WorkspaceSwitcherFooter home workspace", () => {
+  it("shows a crisp Home badge on the home workspace row", async () => {
+    const rows = [{ ...ws("alpha", "Alpha"), is_home: true }, ws("beta", "Beta")];
+    const r = await renderFooter(rows, rows[0]);
+    try {
+      await openSwitcher();
+      const alpha = document.querySelector('[data-workspace-id="alpha"]') as HTMLElement;
+      assert.ok(alpha.querySelector('[data-testid="workspace-home-badge"]'), "home badge missing");
+      const beta = document.querySelector('[data-workspace-id="beta"]') as HTMLElement;
+      assert.equal(beta.querySelector('[data-testid="workspace-home-badge"]'), null);
+    } finally {
+      r.unmount();
+    }
+  });
+});

@@ -529,6 +529,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Isolation backend (default: AGENTS_WS_ISOLATION or local)")
     ws_create.add_argument("--image", default="", help="Container image (isolation=container)")
     ws_sub.add_parser("list", help="List workspaces")
+    ws_set_home = ws_sub.add_parser(
+        "set-home", help="Mark a workspace as the host home workspace")
+    ws_set_home.add_argument("id", help="Workspace id")
     ws_set_persona = ws_sub.add_parser(
         "set-persona", help="Set the default persona for an existing workspace")
     ws_set_persona.add_argument("id", help="Workspace id")
@@ -630,6 +633,7 @@ def build_parser() -> argparse.ArgumentParser:
     routine_add.add_argument("--timezone", default="", dest="timezone_name")
     routine_add.add_argument("--timeout", type=int, default=None, dest="timeout_sec", help="Job timeout in seconds (default: approval wait + 330s)")
     routine_add.add_argument("--workspace", default="", help="Workspace id")
+    routine_add.add_argument("--scope", choices=("workspace", "user"), default="workspace", help="Routine plane (default: workspace)")
     routine_say = routine_sub.add_parser("say", help="Create a routine from one sentence plus --at or --cron")
     routine_say.add_argument("prompt", help="Prompt sentence")
     routine_say.add_argument("--name", default="")
@@ -641,15 +645,21 @@ def build_parser() -> argparse.ArgumentParser:
     routine_say.add_argument("--timezone", default="", dest="timezone_name")
     routine_say.add_argument("--timeout", type=int, default=None, dest="timeout_sec")
     routine_say.add_argument("--workspace", default="", help="Workspace id")
-    routine_sub.add_parser("list", help="List routines")
+    routine_say.add_argument("--scope", choices=("workspace", "user"), default="workspace", help="Routine plane (default: workspace)")
+    routine_list = routine_sub.add_parser("list", help="List routines")
+    routine_list.add_argument("--scope", choices=("all", "workspace", "user"), default="all", help="Routine plane filter")
     routine_pause = routine_sub.add_parser("pause", help="Keep a routine and stop it firing")
     routine_pause.add_argument("name")
+    routine_pause.add_argument("--scope", choices=("workspace", "user"), default="workspace", help="Routine plane")
     routine_resume = routine_sub.add_parser("resume", help="Let a paused routine fire again")
     routine_resume.add_argument("name")
+    routine_resume.add_argument("--scope", choices=("workspace", "user"), default="workspace", help="Routine plane")
     routine_rm = routine_sub.add_parser("remove", help="Remove a routine")
     routine_rm.add_argument("name")
+    routine_rm.add_argument("--scope", choices=("workspace", "user"), default="workspace", help="Routine plane")
     routine_run = routine_sub.add_parser("run", help="Run a routine now")
     routine_run.add_argument("name")
+    routine_run.add_argument("--scope", choices=("workspace", "user"), default="workspace", help="Routine plane")
     routine_run.add_argument("--scheduled", action="store_true", help="Respect same-minute dedupe (ticker path)")
     routine_run.add_argument("--force", action="store_true", help="Run even if this minute already ran")
 
@@ -1053,6 +1063,17 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"workspace {ws.id} created (label: {ws.label})")
             return 0
+        if cmd == "set-home":
+            if not host.workspace_exists(args.id):
+                print(f"Error: unknown workspace id: {args.id!r}", file=sys.stderr)
+                return 2
+            try:
+                ws = host.set_home_workspace(args.id)
+            except (KeyError, ValueError) as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 2
+            print(f"workspace {ws.id} is now home")
+            return 0
         if cmd == "set-persona":
             from .wssync import _write_default_persona
 
@@ -1084,9 +1105,16 @@ def main(argv: list[str] | None = None) -> int:
             print("Error: workspace privacy requires the heal subcommand",
                   file=sys.stderr)
             return 2
+        home_id = ""
+        try:
+            home_id = str(host.home_workspace_id() or "")
+        except Exception:  # noqa: BLE001 - older agents-workspace fallback
+            home_id = ""
         for w in host.list_workspaces():
             iso = getattr(w, "isolation", "") or "local"
-            print(f"{w.id}  {w.label or ''}  isolation={iso}")
+            is_home = bool(getattr(w, "is_home", False)) or (home_id and w.id == home_id)
+            marker = "  (home)" if is_home else ""
+            print(f"{w.id}  {w.label or ''}  isolation={iso}{marker}")
         return 0
 
     elif args.command == "plugin":

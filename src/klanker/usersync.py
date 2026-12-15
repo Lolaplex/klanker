@@ -311,6 +311,20 @@ class UserSync:
                 log.debug("user %s: notif prefs apply failed", self.uid, exc_info=True)
             _emit_local_event(
                 "notif.changed", {"source": "sync", "prefs": True, "user": self.uid})
+        if _batch_touches(envelopes, ("notif:",)):
+            conn = None
+            try:
+                from .notifsync import materialize_user_from_envelopes
+
+                conn = _connect_db(self.user_dir / "store.db")
+                materialize_user_from_envelopes(conn, envelopes)
+            except Exception:  # noqa: BLE001 - materialization retries on redelivery/tick
+                log.debug("user %s: notification materialize failed", self.uid, exc_info=True)
+            finally:
+                if conn is not None:
+                    conn.close()
+            _emit_local_event(
+                "notif.changed", {"source": "sync", "user": self.uid})
         if _batch_touches(envelopes, ("mem:",)):
             try:
                 from .migrate import render_memory_projection

@@ -339,7 +339,14 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     { id: "workspace-settings", label: "Workspace settings", icon: <Settings2 className={iconClass} />, onSelect: () => onWorkspaceSettings(w.id) },
     { id: "share-invite", label: "Share / Invite", icon: <Share2 className={iconClass} />, disabled: !onWorkspaceShare, onSelect: () => onWorkspaceShare?.(w.id) },
     { id: "workspace-separator", separator: true },
-    { id: "archive-workspace", label: "Archive workspace", icon: <Archive className={iconClass} />, danger: true, onSelect: () => onDeleteWorkspace(w.id) },
+    {
+      id: "archive-workspace",
+      label: w.is_home ? "Archive workspace (move Home first)" : "Archive workspace",
+      icon: <Archive className={iconClass} />,
+      danger: true,
+      disabled: !!w.is_home,
+      onSelect: () => onDeleteWorkspace(w.id),
+    },
   ];
 
   const personaMenuItems = (ws: string, persona: PersonaRow): ContextMenuItem[] => [

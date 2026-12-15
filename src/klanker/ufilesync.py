@@ -23,7 +23,8 @@ Lane contract (board #277):
 
 Domain set is deliberately narrow. Workspace planes sync ``rules/``,
 ``skills/``, and direct ``schedules/*.json`` manifests. User planes sync
-``rules/``, ``skills/``, and ``persona-templates/``. ``modules/`` is excluded:
+``rules/``, ``skills/``, ``persona-templates/``, and direct
+``schedules/*.json`` personal-routine manifests. ``modules/`` is excluded:
 those manifests carry executable Cordis verbs/commands, MCP/A2A wiring, and
 trust-sensitive instructions, so replicating them as inert documents would be
 a remote command/configuration channel rather than file sync. Schedule
@@ -125,6 +126,12 @@ USER_FILE_DOMAINS = (
     UfileDomain("rules"),
     UfileDomain("skills"),
     UfileDomain("persona-templates"),
+    UfileDomain(
+        "schedules",
+        direct_only=True,
+        suffixes=(".json",),
+        exclude_names=frozenset({"tick-state.json"}),
+    ),
 )
 
 
