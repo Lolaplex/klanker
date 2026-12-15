@@ -567,8 +567,9 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             _cc.on_client(lambda c: setattr(c, "on_approval", approval_apply))
             try:
                 from agents_relay import notifications as _notifs
-                from .notifsync import project_current_host_notif_prefs, write_notif_datoms
+                from .notifsync import install_relay_scope_bridge, project_current_host_notif_prefs, write_notif_datoms
 
+                install_relay_scope_bridge()
                 _notifs.on_notification_change_fn = write_notif_datoms
                 set_prefs_hook = getattr(_notifs, "set_prefs_saved_hook", None)
                 if callable(set_prefs_hook):

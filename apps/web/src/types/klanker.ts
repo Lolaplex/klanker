@@ -338,6 +338,7 @@ export interface WorkspaceRow {
   isolation?: string;
   effective_isolation?: string;
   effective_workdir_lock?: boolean;
+  is_home?: boolean;
 }
 
 export interface ArchivedWorkspaceRow {
@@ -381,13 +382,27 @@ export interface JobRow {
   created_at?: string;
 }
 
+export interface ScheduleRunRow {
+  entity?: string;
+  name?: string;
+  status?: string;
+  minute?: string;
+  fired_at?: string;
+  fired_by?: string;
+  one_shot?: string | boolean;
+  reply_summary?: string;
+}
+
 export interface RoutineRow {
   name: string;
   workspace?: string;
+  scope?: "user" | "workspace";
   prompt?: string;
   at?: string;
   cron?: string;
   paused?: boolean;
+  last_run?: ScheduleRunRow | null;
+  recent_runs?: ScheduleRunRow[];
 }
 
 export interface RoutineActionResult {
@@ -427,6 +442,7 @@ export interface NotificationItem {
   body: string;
   url: string;
   workspace: string;
+  scope?: "user" | "workspace";
   persona?: string;
   session?: string;
   source?: string;

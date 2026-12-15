@@ -78,6 +78,7 @@ export const WorkspaceModal: React.FC<Props> = ({
   const [note, setNote] = useState<string | null>(null);
   const [adoptBusy, setAdoptBusy] = useState(false);
   const [adoptError, setAdoptError] = useState<string | null>(null);
+  const [homeBusy, setHomeBusy] = useState(false);
 
   const showSharing = instance.kind === "local" || instance.id === "local";
   // Legacy rows may read `shared` from disk — the backend enforces it
@@ -249,6 +250,20 @@ export const WorkspaceModal: React.FC<Props> = ({
     }
   };
 
+  const setAsHome = async () => {
+    if (homeBusy || workspace.is_home) return;
+    setHomeBusy(true);
+    setNote(null);
+    try {
+      const row = await api.setWorkspaceHome(instance, workspace.id);
+      onSaved(row || { ...workspace, is_home: true });
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setHomeBusy(false);
+    }
+  };
+
   const save = async () => {
     if (busy) return;
     setBusy(true);
@@ -336,6 +351,24 @@ export const WorkspaceModal: React.FC<Props> = ({
                   <span className={labelClass}>label</span>
                   <input className={inputClass} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={workspace.id} />
                 </label>
+                <div className="flex items-center gap-2">
+                  {workspace.is_home ? (
+                    <span className="rounded-full border border-subtle px-2 py-0.5 text-[10px] uppercase tracking-wider text-ink-secondary" data-testid="workspace-home-badge">Home workspace</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void setAsHome()}
+                      disabled={homeBusy}
+                      className="rounded-md border border-subtle px-2.5 py-1 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary disabled:opacity-50"
+                      data-testid="set-workspace-home"
+                    >
+                      {homeBusy ? "setting…" : "Set as Home"}
+                    </button>
+                  )}
+                  {workspace.is_home && (
+                    <span className="text-[10px] text-ink-dim">Move Home to another workspace before archiving or deleting this one.</span>
+                  )}
+                </div>
                 <label className="flex items-center gap-2">
                   <Switch
                     checked={!!recallOn}

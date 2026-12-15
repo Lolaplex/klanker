@@ -729,3 +729,55 @@ test("user-plane memory and member profile APIs use the canonical routes", async
     restore();
   }
 });
+
+test("workspace home mapping and setWorkspaceHome use the klanker home endpoint", async () => {
+  const inst = remoteInst("http://r");
+  const { calls, restore } = stubFetch(async (url, init) => {
+    if (url === "http://r/v1/klanker/workspaces/w1/home") {
+      assert.equal(init?.method, "POST");
+      return jsonRes({ ok: true, workspace: { id: "w1", label: "Home", is_home: true }, home_workspace: "w1" });
+    }
+    if (url === "http://r/v1/workspaces") {
+      return jsonRes({ workspaces: [{ id: "w1", label: "Home", is_home: true }] });
+    }
+    return jsonRes({}, 404);
+  });
+  try {
+    const rows = await api.listWorkspaces(inst);
+    assert.equal(rows[0].is_home, true);
+    const row = await api.setWorkspaceHome(inst, "w1");
+    assert.equal(row?.is_home, true);
+    assert.ok(calls.some((c) => c.url === "http://r/v1/klanker/workspaces/w1/home"));
+  } finally {
+    restore();
+  }
+});
+
+test("listRoutines hydrates scope, last_run, and recent run history", async () => {
+  const inst = remoteInst("http://r");
+  const { restore } = stubFetch(async (url) => {
+    assert.equal(url, "http://r/v1/klanker/routines?scope=all");
+    return jsonRes({
+      routines: [{
+        name: "morning",
+        scope: "user",
+        prompt: "brief me",
+        cron: "0 8 * * *",
+        last_run: { status: "delivered", fired_at: "2026-01-01T08:00:00Z", fired_by: "host-a", reply_summary: "done" },
+        recent_runs: [
+          { status: "delivered", fired_at: "2026-01-01T08:00:00Z", fired_by: "host-a", reply_summary: "done" },
+          { status: "failed", fired_at: "2025-12-31T08:00:00Z", fired_by: "host-b", reply_summary: "boom" },
+        ],
+      }],
+    });
+  });
+  try {
+    const rows = await api.listRoutines(inst);
+    assert.equal(rows[0].scope, "user");
+    assert.equal(rows[0].last_run?.status, "delivered");
+    assert.equal(rows[0].recent_runs?.length, 2);
+    assert.equal(rows[0].recent_runs?.[1].reply_summary, "boom");
+  } finally {
+    restore();
+  }
+});

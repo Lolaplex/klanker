@@ -2489,7 +2489,12 @@ export function App() {
   // the AuthGate early return below.
   const handleArchiveWorkspace = useCallback(async (ws: string) => {
     const inst0 = activeInstance;
-    const wsLabel = tree.workspaces.find((row) => row.id === ws)?.label || ws;
+    const wsRow = tree.workspaces.find((row) => row.id === ws);
+    const wsLabel = wsRow?.label || ws;
+    if (wsRow?.is_home) {
+      setWsNote("workspace: move Home to another workspace first before archiving or deleting");
+      return;
+    }
     if (!inst0 || !(await dialogs.confirm(`Archive workspace "${wsLabel}"? You can restore or permanently delete it in Settings → Archive.`, { danger: true }))) return;
     void api
       .deleteWorkspace(inst0, ws)
@@ -3240,7 +3245,9 @@ export function App() {
               else newChat(ws, persona);
             }}
             onSaved={(row) => {
-              tree.setWorkspaces((tree.workspaces || []).map((w) => (w.id === row.id ? { ...w, ...row } : w)));
+              tree.setWorkspaces((tree.workspaces || []).map((w) => (
+                w.id === row.id ? { ...w, ...row } : row.is_home ? { ...w, is_home: false } : w
+              )));
               // Policy/default_host may have changed — refresh the hosts
               // payload instead of waiting for workspace.changed.
               tree.refreshHosts(row.id);

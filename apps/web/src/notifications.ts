@@ -128,6 +128,7 @@ export function normalizeNotificationItem(raw: unknown): NotificationItem | null
     body,
     url: str(row.url),
     workspace: str(row.workspace),
+    ...(str(row.scope) === "user" || str(row.scope) === "workspace" ? { scope: str(row.scope) as "user" | "workspace" } : {}),
     persona: str(row.persona) || undefined,
     session: str(row.session) || undefined,
     source: str(row.source) || undefined,

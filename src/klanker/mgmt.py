@@ -1200,12 +1200,61 @@ def _notify_user_plane() -> None:
         rt.notify()
 
 
-def _routine_rows(ws=None) -> list[dict[str, Any]]:
-    from .routine import list_routines
+def _routine_rows(ws=None, *, scope: str = "all") -> list[dict[str, Any]]:
+    from .routine import list_routines, list_schedule_runs
 
+    try:
+        jobs = list_routines(ws, scope=scope)
+    except ValueError:
+        raise
     rows = []
-    for job in list_routines(ws):
-        rows.append({k: v for k, v in job.items() if not k.startswith("_")})
+    workspace_by_label: dict[str, Any] = {}
+    workspace_by_id: dict[str, Any] = {}
+    try:
+        from agents_workspace import Workspace
+
+        for item in Workspace.list_all():
+            workspace_by_label[str(item.label or item.id or item.dir.name)] = item
+            workspace_by_id[str(item.id)] = item
+    except Exception:  # noqa: BLE001 - hydration remains best-effort
+        pass
+    user_conn = None
+    user_conn_open = False
+    for job in jobs:
+        row = {k: v for k, v in job.items() if not k.startswith("_")}
+        row.setdefault("scope", "workspace")
+        runs: list[dict[str, Any]] = []
+        try:
+            if row.get("scope") == "user":
+                if user_conn is None and not user_conn_open:
+                    from agents_store.db import connect
+                    from agents_workspace import Host
+
+                    host = Host.from_env()
+                    uid = str(host.owner_user_id(create=False) or "")
+                    user = host.user(uid) if uid and host.user_exists(uid) else None
+                    if user is not None and Path(user.store_db).is_file():
+                        user_conn = connect(user.store_db)
+                    user_conn_open = True
+                if user_conn is not None:
+                    runs = list_schedule_runs(user_conn, name=str(job.get("name") or ""), limit=5)
+            else:
+                target = ws
+                if target is None:
+                    ref = str(job.get("workspace") or "")
+                    target = workspace_by_id.get(ref) or workspace_by_label.get(ref)
+                if target is not None:
+                    runs = list_schedule_runs(target, name=str(job.get("name") or ""), limit=5)
+        except Exception:  # noqa: BLE001 - a missing replica renders as never-run
+            runs = []
+        row["recent_runs"] = runs
+        row["last_run"] = runs[0] if runs else None
+        rows.append(row)
+    if user_conn is not None:
+        try:
+            user_conn.close()
+        except Exception:  # noqa: BLE001
+            pass
     return rows
 
 
@@ -1304,7 +1353,11 @@ def _get(h: Any, path: str, q: dict[str, str]) -> None:
     if path == f"{_PREFIX}/routines":
         ws_filter = (q.get("workspace") or "").strip()
         ws = _resolve_ws(ws_filter) if ws_filter else None
-        h._write_json({"ok": True, "routines": _routine_rows(ws)}, 200)
+        scope = (q.get("scope") or "all").strip().lower()
+        if scope not in ("all", "workspace", "user"):
+            h.send_error(400, "scope must be all, workspace, or user")
+            return
+        h._write_json({"ok": True, "routines": _routine_rows(ws, scope=scope)}, 200)
         return
     if path == f"{_PREFIX}/user/conflicts":
         from .usersync import owner_identity_conflicts
@@ -1661,6 +1714,34 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
         safe_row = {k: v for k, v in updated.items() if k != "log"}
         h._write_json({"ok": True, "session": safe_row}, 200)
         return
+    if path.startswith(f"{_PREFIX}/workspaces/") and path.rstrip("/").endswith("/home"):
+        parts = path.rstrip("/").split("/")
+        ws_id = urllib.parse.unquote(parts[4]) if len(parts) == 6 else ""
+        if not ws_id:
+            h.send_error(400, "workspace id is required")
+            return
+        from agents_relay.http_adapter import _check_secret
+
+        if not _check_secret(h, getattr(h, "relay_secret", ""), q):
+            h.send_error(401, "unauthorized")
+            return
+        ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
+        if ctx.get("kind") == "device":
+            h.send_error(403, "workspace home is operator-only")
+            return
+        try:
+            from agents_relay.workspaces import set_workspace_home
+
+            row = set_workspace_home(ws_id)
+            row["is_home"] = True
+            h._write_json({"ok": True, "workspace": row, "home_workspace": ws_id}, 200)
+        except KeyError:
+            h.send_error(404, "unknown workspace")
+        except ValueError as exc:
+            h.send_error(400, str(exc))
+        except NotImplementedError as exc:
+            h.send_error(501, str(exc))
+        return
     if path == f"{_PREFIX}/recall":
         ws = _resolve_ws(q.get("workspace", "") or str(body.get("workspace") or ""))
         cfg = _load_config(ws)
@@ -1688,6 +1769,7 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
                 ws=_resolve_ws(str(body.get("workspace") or ""))
                 if str(body.get("workspace") or "").strip()
                 else None,
+                scope=str(body.get("scope") or "workspace"),
             )
         except ValueError as exc:
             h.send_error(400, str(exc))
@@ -1707,21 +1789,25 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
 
         ws_ref = (q.get("workspace") or str(body.get("workspace") or "")).strip()
         ws = _resolve_ws(ws_ref) if ws_ref else None
+        scope = (q.get("scope") or str(body.get("scope") or "workspace")).strip().lower()
+        if scope not in ("workspace", "user"):
+            h.send_error(400, "scope must be workspace or user")
+            return
         try:
             if action == "pause":
-                job = pause_routine(slug, ws)
+                job = pause_routine(slug, ws, scope=scope)
                 h._write_json({"ok": True, "routine": {k: v for k, v in job.items() if not k.startswith("_")}}, 200)
                 return
             if action == "resume":
-                job = resume_routine(slug, ws)
+                job = resume_routine(slug, ws, scope=scope)
                 h._write_json({"ok": True, "routine": {k: v for k, v in job.items() if not k.startswith("_")}}, 200)
                 return
             if action == "run":
-                result = perform_routine(load_routine(slug, ws), force=True, workspace=ws)
+                result = perform_routine(load_routine(slug, ws, scope=scope), force=True, workspace=ws)
                 h._write_json({"ok": True, "result": {k: result.get(k) for k in ("status", "reply", "name")}}, 200)
                 return
             if action == "remove":
-                if not remove_routine(slug, ws):
+                if not remove_routine(slug, ws, scope=scope):
                     h.send_error(404, "unknown routine")
                     return
                 h._write_json({"ok": True}, 200)
@@ -2273,6 +2359,78 @@ def _serve_plugin_statics(h: Any, path: str, query: dict[str, str]) -> bool:
     return False
 
 
+def _notification_create_route(h: Any, path: str, query: dict[str, str]) -> None:
+    """Relay-compatible create lane with klanker's stricter plane inference.
+
+    The wire contract stays exactly the relay contract (validation, status,
+    aliases); the only semantic difference is that an omitted scope is resolved
+    before relay's legacy ``workspace implies workspace-scope`` default, so a
+    solo-workspace owner alert remains user-plane.
+    """
+    from agents_relay.http_adapter import _check_secret, _ws_allowed
+    from agents_relay.turn import valid_id
+
+    if not _check_secret(h, h.relay_secret, query):
+        h.send_error(401, "unauthorized")
+        return
+    parts = path.rstrip("/").split("/")
+    workspace_route = ""
+    if len(parts) == 5 and parts[1] == "v1" and parts[2] == "workspaces" and parts[4] == "notifications":
+        workspace_route = urllib.parse.unquote(parts[3])
+    body = h._read_json()
+    if body is None:
+        return
+    body_ws = str(body.get("workspace") or "").strip()
+    ws_ref = workspace_route or body_ws
+    if workspace_route and body_ws and body_ws != workspace_route:
+        h.send_error(400, "workspace mismatch")
+        return
+    if ws_ref and not valid_id(ws_ref):
+        h.send_error(400, f"invalid workspace id: {ws_ref!r}")
+        return
+    if not _ws_allowed(h._auth_ctx(), ws_ref):
+        h.send_error(403, "workspace not in allowlist")
+        return
+    title = str(body.get("title") or "").strip()
+    if not title:
+        h.send_error(400, "title is required")
+        return
+    scope = str(body.get("scope") or "").strip().lower()
+    if scope and scope not in ("user", "workspace"):
+        h.send_error(400, "scope must be user or workspace")
+        return
+    from .notifsync import infer_notification_scope
+
+    effective_scope = scope or infer_notification_scope({"workspace": ws_ref})
+    if effective_scope == "user" and h._auth_ctx().get("role") == "ws_member":
+        h.send_error(403, "user-plane notifications are owner-only")
+        return
+    raw_skip = body.get("skip_channels") or ()
+    skip_channels = {str(item) for item in raw_skip} if isinstance(raw_skip, (list, tuple, set)) else ()
+    from .notifsync import emit_klanker_notification
+
+    record = emit_klanker_notification(
+        type=str(body.get("type") or "system"),
+        title=title,
+        body=str(body.get("body") or ""),
+        severity=str(body.get("severity") or ""),
+        url=str(body.get("url") or ""),
+        workspace=ws_ref,
+        persona=str(body.get("persona") or ""),
+        session=str(body.get("session") or ""),
+        source=str(body.get("source") or "http"),
+        ref_id=str(body.get("ref_id") or body.get("ref") or ""),
+        dedupe_key=str(body.get("dedupe_key") or ""),
+        target=str(body.get("target") or ""),
+        deliver_spec=str(body.get("deliver_spec") or body.get("deliver") or body.get("deliver_to") or ""),
+        skip_channels=skip_channels,
+        emit_external=bool(body.get("emit_external", True)),
+        scope=scope,
+        _force_local=True,
+    )
+    h._write_json({"ok": True, "notification": record, "id": record.get("id")}, 201)
+
+
 def _dispatch(h: Any, method: str) -> bool:
     """Handle ``/v1/klanker/*``, ``/v1/workspaces/<ws>/repo-paths`` and the
     jailed plugin-static mount; returns True when the request was consumed.
@@ -2291,6 +2449,14 @@ def _dispatch(h: Any, method: str) -> bool:
 
         return abi_http.dispatch(h, method)
     if method == "GET" and _serve_plugin_statics(h, path, query):
+        return True
+    notification_parts = path.rstrip("/").split("/")
+    if method == "POST" and (
+        path.rstrip("/") == "/v1/notifications"
+        or (len(notification_parts) == 5 and notification_parts[1] == "v1"
+            and notification_parts[2] == "workspaces" and notification_parts[4] == "notifications")
+    ):
+        _notification_create_route(h, path.rstrip("/"), query)
         return True
     if method == "POST" and path.startswith("/v1/workspaces/") \
             and path.rstrip("/").endswith("/adopt"):

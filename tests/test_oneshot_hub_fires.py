@@ -177,7 +177,7 @@ def test_ownerless_local_workspace_keeps_legacy_behavior(tmp_path, monkeypatch):
     assert execution_owner_allows(ws) is True
 
 
-def test_cron_routines_write_no_sched_run_rows(tmp_path, monkeypatch):
+def test_cron_routines_write_sched_run_rows(tmp_path, monkeypatch):
     host, ws = _ws(tmp_path, monkeypatch)
     host.update_workspace("wsched", execution={"owner": host_host_id(monkeypatch)})
     ws = host.workspace("wsched")
@@ -189,4 +189,7 @@ def test_cron_routines_write_no_sched_run_rows(tmp_path, monkeypatch):
             job, force=True, turn=lambda _j: (0, "cron reply"),
             deliver=lambda *a: None, workspace=ws)
     assert out["status"] in ("delivered", "local")
-    assert list_schedule_runs(ws) == []
+    runs = list_schedule_runs(ws)
+    assert len(runs) == 1
+    assert runs[0]["status"] in ("delivered", "local")
+    assert runs[0]["one_shot"] == "false"

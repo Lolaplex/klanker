@@ -1124,6 +1124,11 @@ export const api = {
     return mapWorkspaceRow(w, id);
   },
 
+  async setWorkspaceHome(inst: KlankerInstance, id: string): Promise<WorkspaceRow | null> {
+    const r = await jsonReq<{ workspace?: WireRow }>(inst, `/v1/klanker/workspaces/${encodeURIComponent(id)}/home`, {});
+    return r.workspace ? mapWorkspaceRow(r.workspace, id) : null;
+  },
+
   /** Effective server pick for a chat. `scope` is provenance
    *  (`session_user`/`session`/`user`/`workspace`/`env`); older relays omit
    *  options/user and are treated as legacy workspace picks. When
@@ -2379,27 +2384,45 @@ export const api = {
     await req(inst, `/v1/klanker/skills/${encodeURIComponent(name)}${q}`, { method: "DELETE", headers: headers(inst) });
   },
 
-  async listRoutines(inst: KlankerInstance): Promise<RoutineRow[]> {
-    const r = await req<{ routines?: WireRow[] }>(inst, "/v1/klanker/routines", { headers: headers(inst) });
+  async listRoutines(inst: KlankerInstance, scope: "all" | "workspace" | "user" = "all"): Promise<RoutineRow[]> {
+    const r = await req<{ routines?: WireRow[] }>(inst, `/v1/klanker/routines?scope=${encodeURIComponent(scope)}`, { headers: headers(inst) });
+    const mapRun = (v: unknown): RoutineRow["last_run"] => {
+      if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+      const row = v as WireRow;
+      return {
+        entity: wstr(row.entity), name: wstr(row.name), status: wstr(row.status),
+        minute: wstr(row.minute), fired_at: wstr(row.fired_at), fired_by: wstr(row.fired_by),
+        one_shot: row.one_shot as string | boolean | undefined,
+        reply_summary: wstr(row.reply_summary),
+      };
+    };
     return (r.routines || []).map((row) => ({
       name: wstr(row.name) || "",
       workspace: wstr(row.workspace),
+      scope: wstr(row.scope) === "user" ? "user" : "workspace",
       prompt: wstr(row.prompt),
       at: wstr(row.at),
       cron: wstr(row.cron),
       paused: wbool(row.paused),
+      last_run: mapRun(row.last_run),
+      recent_runs: Array.isArray(row.recent_runs) ? row.recent_runs.map(mapRun).filter(Boolean) as NonNullable<RoutineRow["last_run"]>[] : [],
     }));
   },
 
   async createRoutine(
     inst: KlankerInstance,
-    body: { name: string; prompt: string; at?: string; cron?: string; timezone?: string; workspace?: string; user?: string }
+    body: { name: string; prompt: string; at?: string; cron?: string; timezone?: string; workspace?: string; user?: string; scope?: "user" | "workspace" }
   ): Promise<void> {
     await jsonReq(inst, "/v1/klanker/routines", body);
   },
 
-  async routineAction(inst: KlankerInstance, name: string, action: "pause" | "resume" | "run" | "remove"): Promise<RoutineActionResult> {
-    return jsonReq<RoutineActionResult>(inst, `/v1/klanker/routines/${encodeURIComponent(name)}`, { action });
+  async routineAction(
+    inst: KlankerInstance,
+    name: string,
+    action: "pause" | "resume" | "run" | "remove",
+    opts: { workspace?: string; scope?: "user" | "workspace" } = {}
+  ): Promise<RoutineActionResult> {
+    return jsonReq<RoutineActionResult>(inst, `/v1/klanker/routines/${encodeURIComponent(name)}`, { action, ...opts });
   },
 
   async listMemory(inst: KlankerInstance, workspace: string, q = ""): Promise<{ path: string; bytes: number }[]> {
@@ -3239,6 +3262,7 @@ function mapWorkspaceRow(w: WireRow | string, fallbackId = ""): WorkspaceRow {
   if (o.isolation !== undefined) row.isolation = wstr(o.isolation);
   if (o.effective_isolation !== undefined) row.effective_isolation = wstr(o.effective_isolation);
   if (o.effective_workdir_lock !== undefined) row.effective_workdir_lock = wbool(o.effective_workdir_lock);
+  if (o.is_home !== undefined) row.is_home = wbool(o.is_home);
   return row;
 }
 

@@ -360,6 +360,41 @@ def harness_owns_tick_lock() -> bool:
     return callable(getattr(sched, "register_routine_handler", None))
 
 
+def owner_schedules_dir(create: bool = True) -> Path | None:
+    """User-plane schedule root for owner/personal routines."""
+    try:
+        host = Host.from_env()
+        user = host.ensure_owner_user() if create else (
+            host.user(host.owner_user_id(create=False))
+            if host.owner_user_id(create=False) and host.user_exists(host.owner_user_id(create=False))
+            else None
+        )
+        if user is None:
+            return None
+        path = Path(user.dir) / "schedules"
+        if create:
+            path.mkdir(parents=True, exist_ok=True)
+        return path
+    except Exception:  # noqa: BLE001 - user plane is additive in old hosts
+        log.debug("owner schedules dir unavailable", exc_info=True)
+        return None
+
+
+def _routine_scope(job: dict[str, Any]) -> str:
+    return "user" if str((job or {}).get("scope") or "").strip().lower() == "user" else "workspace"
+
+
+def _routine_notification_scope(job: dict[str, Any]) -> str:
+    return _routine_scope(job)
+
+
+def _routine_notification_workspace(job: dict[str, Any], ws: "Workspace | None") -> str:
+    """Wire workspace for routine alerts; Home is only the execution room."""
+    if _routine_scope(job) == "user":
+        return ""
+    return str(getattr(ws, "id", "") or "") if ws is not None else ""
+
+
 def add_routine(
     *,
     name: str = "",
@@ -373,10 +408,16 @@ def add_routine(
     workspace: str = "",
     chat_target: str = "",
     ws: "Workspace | None" = None,
+    scope: str = "workspace",
 ) -> dict[str, Any]:
     if not (prompt or "").strip():
         raise ValueError("prompt is required")
-    if not (user or "").strip():
+    scope = str(scope or "workspace").strip().lower()
+    if scope not in ("workspace", "user"):
+        raise ValueError("scope must be workspace or user")
+    if scope == "user" and (ws is not None or (workspace or "").strip()):
+        raise ValueError("personal routines do not take a workspace")
+    if scope == "workspace" and not (user or "").strip():
         raise ValueError("user is required")
     if not (at or cron):
         raise ValueError("at or cron is required")
@@ -391,7 +432,7 @@ def add_routine(
         "prompt": prompt.strip(),
         "user": str(user).strip(),
         "session": session,
-        "verb": f"python -m klanker routine run {slug} --scheduled",
+        "verb": f"python -m klanker routine run {slug} --scheduled" + (" --scope user" if scope == "user" else ""),
         "cadence": "one_shot" if at else "cron",
         "rests_on": f"Klanker routine {slug}",
         "expected_exit": 0,
@@ -400,6 +441,7 @@ def add_routine(
         "paused": False,
         "channel": resolve_channel(channel),
         "timezone": zone,
+        "scope": scope,
     }
     if ws is not None:
         manifest["workspace"] = ws.id
@@ -416,7 +458,11 @@ def add_routine(
         manifest["cron"] = cron.strip()
         manifest["cadence"] = "cron"
         manifest["one_shot"] = False
-    if ws is not None:
+    if scope == "user":
+        target = owner_schedules_dir(create=True)
+        if target is None:
+            raise ValueError("owner user plane is unavailable")
+    elif ws is not None:
         target = ws.schedules
         target.mkdir(parents=True, exist_ok=True)
     else:
@@ -447,21 +493,36 @@ def _routine_dirs() -> list[tuple[str, Path]]:
         if key in seen:
             continue
         seen.add(key)
-        rows.append((ws.label or ws.id or ws.dir.name, path))
+        rows.append((ws.id or ws.dir.name, path))
     return rows
 
 
-def list_routines(ws: "Workspace | None" = None) -> list[dict[str, Any]]:
-    """All workspaces' routines, or only ``ws``'s when given."""
+def list_routines(
+    ws: "Workspace | None" = None,
+    *,
+    scope: str = "all",
+) -> list[dict[str, Any]]:
+    """Workspace routines plus owner user-plane routines when requested."""
     rows: list[dict[str, Any]] = []
+    scope = str(scope or "all").strip().lower()
+    if scope not in ("all", "workspace", "user"):
+        raise ValueError("scope must be all, workspace, or user")
     dirs = (
-        [(ws.label or ws.id or ws.dir.name, ws.schedules)]
+        [(ws.id or ws.dir.name, ws.schedules, "workspace")]
         if ws is not None
-        else _routine_dirs()
+        else [(label, root, "workspace") for label, root in _routine_dirs()]
     )
+    if ws is None and scope in ("all", "user"):
+        user_root = owner_schedules_dir(create=False)
+        if user_root is not None:
+            dirs.append(("", user_root, "user"))
+    if scope == "user":
+        dirs = [row for row in dirs if row[2] == "user"]
+    elif scope == "workspace":
+        dirs = [row for row in dirs if row[2] == "workspace"]
     from agents_workspace.fileoverlay import effective_entries
 
-    for label, root in dirs:
+    for label, root, plane in dirs:
         if not root.is_dir():
             continue
         for rel, effective in effective_entries(root).items():
@@ -479,7 +540,8 @@ def list_routines(ws: "Workspace | None" = None) -> list[dict[str, Any]]:
                 continue
             if isinstance(data, dict) and data.get("kind") == "routine":
                 data["paused"] = bool(data.get("paused"))
-                data["workspace"] = label
+                data["scope"] = plane
+                data["workspace"] = "" if plane == "user" else label
                 data["_file"] = str(path)
                 if effective.origin == "projection":
                     data["_ufile_sha256"] = hashlib.sha256(raw).hexdigest()
@@ -487,8 +549,13 @@ def list_routines(ws: "Workspace | None" = None) -> list[dict[str, Any]]:
     return rows
 
 
-def job_path(name: str, ws: "Workspace | None" = None) -> Path:
+def job_path(name: str, ws: "Workspace | None" = None, *, scope: str = "workspace") -> Path:
     slug = slugify(name)
+    if str(scope or "").strip().lower() == "user":
+        root = owner_schedules_dir(create=True)
+        if root is None:
+            raise FileNotFoundError(name)
+        return root / f"{slug}.json"
     if ws is not None:
         return ws.schedules / f"{slug}.json"
     for _label, root in _routine_dirs():
@@ -498,7 +565,7 @@ def job_path(name: str, ws: "Workspace | None" = None) -> Path:
     return schedules_dir() / f"{slug}.json"
 
 
-def job_read_path(name: str, ws: "Workspace | None" = None) -> Path | None:
+def job_read_path(name: str, ws: "Workspace | None" = None, *, scope: str = "workspace") -> Path | None:
     """Read path for one manifest through the source+sync union.
 
     ``job_path`` remains the canonical write path. Reads may resolve to the
@@ -509,6 +576,17 @@ def job_read_path(name: str, ws: "Workspace | None" = None) -> Path | None:
     slug = slugify(name)
     rel = f"{slug}.json"
     from agents_workspace.fileoverlay import effective_file, read_projection_manifest
+
+    if str(scope or "").strip().lower() == "user":
+        root = owner_schedules_dir(create=False)
+        if root is None:
+            return None
+        effective = effective_file(root, rel)
+        if effective is not None:
+            return effective
+        if rel in read_projection_manifest(root):
+            return None
+        return root / rel
 
     def _read_in(root: Path) -> Path | None:
         effective = effective_file(root, rel)
@@ -537,8 +615,8 @@ def job_read_path(name: str, ws: "Workspace | None" = None) -> Path | None:
     return fallback_root / rel
 
 
-def load_routine(name: str, ws: "Workspace | None" = None) -> dict[str, Any]:
-    path = job_read_path(name, ws)
+def load_routine(name: str, ws: "Workspace | None" = None, *, scope: str = "workspace") -> dict[str, Any]:
+    path = job_read_path(name, ws, scope=scope)
     if path is None or not path.is_file():
         raise FileNotFoundError(name)
     raw = path.read_bytes()
@@ -561,28 +639,31 @@ def _write_job(path: Path, data: dict[str, Any]) -> None:
 
 
 def set_paused(
-    name: str, paused: bool, ws: "Workspace | None" = None
+    name: str, paused: bool, ws: "Workspace | None" = None, *, scope: str = "workspace"
 ) -> dict[str, Any]:
     """Keep the job file. ``paused`` stops the ticker from running a turn."""
-    path = job_path(name, ws)
-    job = load_routine(name, ws)
+    path = job_path(name, ws, scope=scope)
+    job = load_routine(name, ws, scope=scope)
     job["paused"] = bool(paused)
     _write_job(path, job)
     job["_file"] = str(path)
     return job
 
 
-def pause_routine(name: str, ws: "Workspace | None" = None) -> dict[str, Any]:
-    return set_paused(name, True, ws)
+def pause_routine(name: str, ws: "Workspace | None" = None, *, scope: str = "workspace") -> dict[str, Any]:
+    return set_paused(name, True, ws, scope=scope)
 
 
-def resume_routine(name: str, ws: "Workspace | None" = None) -> dict[str, Any]:
-    return set_paused(name, False, ws)
+def resume_routine(name: str, ws: "Workspace | None" = None, *, scope: str = "workspace") -> dict[str, Any]:
+    return set_paused(name, False, ws, scope=scope)
 
 
-def remove_routine(name: str, ws: "Workspace | None" = None) -> bool:
-    path = job_path(name, ws)
-    root = Path(ws.schedules) if ws is not None else schedules_dir()
+def remove_routine(name: str, ws: "Workspace | None" = None, *, scope: str = "workspace") -> bool:
+    user_plane = str(scope or "").strip().lower() == "user"
+    path = job_path(name, ws, scope=scope)
+    root = owner_schedules_dir(create=False) if user_plane else (Path(ws.schedules) if ws is not None else schedules_dir())
+    if root is None:
+        return False
     rel = f"{slugify(name)}.json"
     from agents_workspace.fileoverlay import effective_file_entry
 
@@ -654,9 +735,16 @@ def default_turn(
         isolation = isolation_of(ws)
         role = "container" if isolation == "container" else "turn"
         key_env = _provider_key_env(provider)
-        # Cron/routine execution is ambient: there is no authenticated human
-        # actor at this edge, so the child is explicitly planeless.
-        env = hardened_workspace_env(ws, role=role, provider_key_env=key_env, actor=None)
+        # Workspace cron execution is ambient/planeless. Personal routines
+        # are the one explicit exception: they run as the locally initialized
+        # owner plane inside the proven non-shared home execution room.
+        actor = None
+        if _routine_scope(job) == "user":
+            try:
+                actor = ws.host.ensure_owner_user().id
+            except Exception:  # noqa: BLE001 - unproven actor stays planeless
+                actor = None
+        env = hardened_workspace_env(ws, role=role, provider_key_env=key_env, actor=actor)
         if isolation == "container":
             cmd = to_container_argv(ws, cmd)
             env = to_container_env(ws, env)
@@ -742,6 +830,71 @@ def _safe_minute(minute: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_\-\.]", "_", str(minute or ""))
 
 
+def record_user_schedule_run_datom(
+    *,
+    name: str,
+    minute: str,
+    status: str,
+    reply_summary: str = "",
+    fired_at: str = "",
+    fired_by: str = "",
+    one_shot: bool = False,
+) -> str:
+    """Persist a personal-routine outcome in the owner user-plane store."""
+    try:
+        host = Host.from_env()
+        user = host.ensure_owner_user()
+    except Exception:  # noqa: BLE001
+        return ""
+    slug = slugify(str(name or ""))
+    if not slug:
+        return ""
+    entity = f"sched_run:{slug}:{_safe_minute(minute)}"
+    summary = str(reply_summary or "")[:_SCHED_RUN_SUMMARY_MAX]
+    if not fired_at:
+        fired_at = datetime.now(timezone.utc).isoformat()
+    conn = None
+    try:
+        from agents_store.db import connect
+        from agents_store.ingest import ingest
+
+        from .msgsync import _fresh_ord, actor, local_node_id, next_seq
+        from .store_domains import ensure_domains
+
+        conn = connect(user.store_db)
+        ensure_domains(conn)
+        node = local_node_id()
+        origin = actor("proj", node, f"sched_run:{slug}")
+        datoms = [
+            (entity, "sched_run:name", str(name or ""), True),
+            (entity, "sched_run:status", str(status or ""), True),
+            (entity, "sched_run:minute", str(minute or ""), True),
+            (entity, "sched_run:fired_at", str(fired_at), True),
+            (entity, "sched_run:fired_by", str(fired_by or node), True),
+            (entity, "sched_run:one_shot", "true" if one_shot else "false", True),
+        ]
+        if summary:
+            datoms.append((entity, "sched_run:reply_summary", summary, True))
+        res = ingest(conn, origin, next_seq(conn, origin), _fresh_ord(conn, node), datoms)
+        if res.refused:
+            return ""
+    except Exception:  # noqa: BLE001 - recording is best-effort by contract
+        log.debug("could not record user sched_run datom for %s", entity, exc_info=True)
+        return ""
+    finally:
+        if conn is not None:
+            conn.close()
+    try:
+        from .usersync import _get_runtime
+
+        rt = _get_runtime()
+        if rt is not None:
+            rt.notify()
+    except Exception:  # noqa: BLE001
+        log.debug("user sched_run sync wake failed", exc_info=True)
+    return entity
+
+
 def record_schedule_run_datom(
     ws: "Workspace | None",
     *,
@@ -753,10 +906,10 @@ def record_schedule_run_datom(
     fired_at: str = "",
     fired_by: str = "",
 ) -> str:
-    """Replicated one-shot result record (klanker#317).
+    """Replicated schedule-run result record (klanker#317).
 
     The firing host writes one ``sched_run:<slug>:<minute>`` entity into
-    the workspace store so EVERY synced peer displays the outcome from
+    the workspace store so EVERY synced peer displays run history from
     its own replica — hub-fires-display-everywhere. Best-effort: a write
     failure must never hide or re-fire the turn result. Returns the
     entity id ("" when ws is None or the write failed)."""
@@ -830,7 +983,7 @@ def list_schedule_runs(
     name: str = "",
     limit: int = 50,
 ) -> list[dict[str, Any]]:
-    """Replicated one-shot results straight from the store replica.
+    """Replicated schedule-run results straight from the store replica.
 
     Any host (owner or peer) displays the same outcome rows because the
     datoms converge over sync — newest ``fired_at`` first."""
@@ -872,7 +1025,19 @@ def list_schedule_runs(
         if name and str(rec.get("name") or "") != str(name):
             continue
         out.append(rec)
-    out.sort(key=lambda r: str(r.get("fired_at") or ""), reverse=True)
+
+    def _sort_key(rec: dict[str, Any]) -> tuple[float, str]:
+        raw = str(rec.get("fired_at") or "")
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            ts = parsed.timestamp()
+        except (TypeError, ValueError):
+            ts = 0.0
+        return ts, str(rec.get("minute") or "")
+
+    out.sort(key=_sort_key, reverse=True)
     return out[: max(1, int(limit))]
 
 
@@ -895,23 +1060,102 @@ def _record_run(
     except Exception:
         log.warning("could not record routine run %s (%s)", job.get("name"), status, exc_info=True)
         return ""
-    if job.get("one_shot"):
-        # Replicated display record: peers must render the one-shot outcome
-        # from their own replica even though the turn only ever ran on the
-        # owner host (klanker#317 hub-fires-display-everywhere).
-        try:
+    # Replicated display record: peers render outcomes from their own replica
+    # even though the turn only ever ran on the execution owner. One-shots
+    # established this lane (klanker#317); recurring personal/workspace jobs
+    # use the same minute-keyed entities for run history.
+    try:
+        if _routine_scope(job) == "user":
+            record_user_schedule_run_datom(
+                name=str(job.get("name") or ""),
+                minute=minute, status=status, reply_summary=reply,
+                one_shot=bool(job.get("one_shot")))
+        else:
             record_schedule_run_datom(
                 workspace or _job_workspace(job),
                 name=str(job.get("name") or ""),
                 minute=minute, status=status, reply_summary=reply,
-                one_shot=True)
-        except Exception:  # noqa: BLE001 - never mask the turn result
-            log.debug("sched_run datom write failed", exc_info=True)
+                one_shot=bool(job.get("one_shot")))
+    except Exception:  # noqa: BLE001 - never mask the turn result
+        log.debug("sched_run datom write failed", exc_info=True)
     return str(row.get("path") or "")
+
+
+def _user_routine_execution_workspace() -> "Workspace | None":
+    """Safe execution room for a personal routine.
+
+    The home workspace is the explicit personal execution room. A shared or
+    unproven home is never good enough: planeless fallback would either leak
+    host env or put private output where guests can read it.
+    """
+    try:
+        host = Host.from_env()
+        home_id = str(host.home_workspace_id() or "")
+        if not home_id or not host.workspace_exists(home_id):
+            return None
+        ws = host.workspace(home_id)
+        return None if ws.is_shared() else ws
+    except Exception:  # noqa: BLE001 - unproven means no execution authority
+        return None
+
+
+def user_execution_owner_allows(user=None) -> bool:
+    """Deterministic owner-fleet election for user-plane schedules.
+
+    The lexicographically first configured sync host executes. Local planes
+    keep single-host behavior; a synced plane with no proven membership stays
+    closed rather than duplicating. No failover is inferred: an offline elected
+    host is preferable to duplicated personal jobs.
+    """
+    try:
+        host = Host.from_env()
+        if user is None:
+            user = host.ensure_owner_user()
+        hosts = sorted(str(x).strip() for x in (getattr(user, "sync_hosts", ()) or ()) if str(x).strip())
+        if not hosts:
+            # A merely declared synced fleet with no proven membership is not
+            # single-host evidence; executing there can duplicate everywhere.
+            return str(getattr(user, "sync_policy", "local") or "local") != "synced"
+        ids = _own_channel_device_ids(host)
+        try:
+            hid = str(host.host_id() or "")
+            if hid:
+                ids.add(hid)
+        except Exception:  # noqa: BLE001
+            pass
+        return hosts[0] in ids
+    except Exception:  # noqa: BLE001 - fail closed against duplicate execution
+        return False
+
+
+class _UserScheduleWorkspace:
+    """Harness duck-type whose only truthful root is the user schedules dir."""
+
+    def __init__(self, user):
+        self.user = user
+        self.host = user.host
+        self.dir = Path(user.dir)
+        self.schedules = Path(user.dir) / "schedules"
+        self.config = Path(user.dir) / "config.json"
+        self.store_db = Path(user.store_db)
+        self.id = ""
+        self.label = "personal"
+
+    def is_shared(self) -> bool:
+        return False
+
+
+def _user_schedule_owner() -> "_UserScheduleWorkspace | None":
+    try:
+        return _UserScheduleWorkspace(Host.from_env().ensure_owner_user())
+    except Exception:  # noqa: BLE001 - no truthful schedule owner
+        return None
 
 
 def _job_workspace(job: dict[str, Any]) -> "Workspace | None":
     """The workspace this routine belongs to: handler object > ref > env."""
+    if _routine_scope(job) == "user":
+        return _user_routine_execution_workspace()
     ws = job.get("workspace_obj")
     if ws is not None:
         return ws
@@ -983,11 +1227,12 @@ def _emit_routine_failure(
         type="failure",
         title=f"Routine failed: {job.get('name')}",
         body=(reply or f"exit {code}")[:1000],
-        workspace=ws.id if ws else "",
+        workspace=_routine_notification_workspace(job, ws),
         session=str(job.get("session") or ""),
         source=f"routine:{job.get('name')}",
         ref_id=name,
         dedupe_key=f"routine-fail:{name}:{minute}",
+        scope=_routine_notification_scope(job),
     )
 
 
@@ -1018,6 +1263,7 @@ def _schedule_failure_notification(
         source=f"schedule:{name}",
         ref_id=name,
         dedupe_key=f"schedule-fail:{name}:{minute}",
+        scope=_routine_notification_scope(schedule),
     )
 
 
@@ -1180,10 +1426,53 @@ def perform_routine(
             "stdout_tail": "",
             "stderr_tail": "paused",
         }
-    read_path = Path(str(job.get("_file") or job_path(str(job.get("name") or ""))))
-    ws = workspace or _job_workspace(job)
+    if _routine_scope(job) == "user":
+        job = dict(job)
+        try:
+            job.setdefault("uid", Host.from_env().ensure_owner_user().id)
+        except Exception:  # noqa: BLE001 - explicit uid is best-effort metadata
+            pass
+    read_path = Path(str(job.get("_file") or job_path(str(job.get("name") or ""), scope=_routine_scope(job))))
+    ws = _user_routine_execution_workspace() if _routine_scope(job) == "user" else (workspace or _job_workspace(job))
+    schedule_owner = _user_schedule_owner() if _routine_scope(job) == "user" else ws
+    if _routine_scope(job) == "user" and not user_execution_owner_allows():
+        return {
+            "status": "skipped",
+            "reason": "not_execution_owner",
+            "reply": "",
+            "name": job.get("name"),
+            "artifact": "",
+        }
+    if _routine_scope(job) == "user" and ws is None:
+        minute = minute_key(job)
+        artifact = _record_run(job, minute, "skipped", "no_safe_home_workspace", workspace=None)
+        try:
+            from .notifsync import emit_klanker_notification
+
+            name = str(job.get("name") or "")
+            emit_klanker_notification(
+                type="failure",
+                severity="error",
+                title=f"Personal routine skipped: {name}",
+                body="No proven non-shared Home workspace exists on the elected execution host; planeless/shared fallback refused.",
+                session=str(job.get("session") or ""),
+                source=f"routine:{name}",
+                ref_id=name,
+                dedupe_key=f"routine-no-safe-home:{name}:{minute}",
+                scope="user",
+            )
+        except Exception:  # noqa: BLE001 - the skipped run row remains truthful
+            log.debug("no-safe-home notification failed", exc_info=True)
+        return {
+            "status": "skipped",
+            "reason": "no_safe_home_workspace",
+            "reply": "",
+            "name": job.get("name"),
+            "artifact": artifact,
+        }
     path = read_path
-    if ws is not None:
+    execution_root_ws = schedule_owner if _routine_scope(job) == "user" else ws
+    if execution_root_ws is not None:
         try:
             # ``_file`` is a read path and may point into generated
             # ``schedules/projection``. Claims, locks, minute stamps, and
@@ -1193,7 +1482,7 @@ def perform_routine(
             # successful owner-bound one-shot execution instead uses a
             # hash-pinned ufile-exec tombstone, and the generated copy is never
             # unlinked by hand. Malformed/foreign shapes keep legacy behavior.
-            schedules_root = Path(ws.schedules)
+            schedules_root = Path(execution_root_ws.schedules)
             try:
                 generated_rel = read_path.relative_to(
                     schedules_root / "projection")
@@ -1208,12 +1497,15 @@ def perform_routine(
                     source_rel = None
                 if source_rel is not None and len(source_rel.parts) == 1:
                     path = read_path
+                elif _routine_scope(job) == "user":
+                    path = job_path(str(job.get("name") or ""), scope="user")
                 else:
                     path = job_path(str(job.get("name") or ""), ws)
         except Exception:  # noqa: BLE001 - malformed names keep legacy read-path behavior
             path = read_path
-    _assert_execution_owner(ws)
-    _pin_projected_input_hash(job, read_path, ws)
+    if _routine_scope(job) != "user":
+        _assert_execution_owner(ws)
+    _pin_projected_input_hash(job, read_path, schedule_owner)
     minute = minute_key(job)
     offline_uid = _routine_actor_offline(ws, job)
     memory_context = _routine_memory_context(ws, job)
@@ -1230,11 +1522,12 @@ def perform_routine(
                 severity="error",
                 title=f"Routine skipped: {job.get('name')}",
                 body=f"Actor plane {offline_uid} is not execution-local on this host; planeless fallback refused.",
-                workspace=ws.id if ws else "",
+                workspace=_routine_notification_workspace(job, ws),
                 session=str(job.get("session") or ""),
                 source=f"routine:{job.get('name')}",
                 ref_id=name,
                 dedupe_key=f"routine-actor-offline:{name}:{minute}",
+                scope=_routine_notification_scope(job),
             )
         except Exception:  # noqa: BLE001 - notification is best-effort
             pass
@@ -1266,20 +1559,20 @@ def perform_routine(
             # Harness terminal semantics remove a failed one-shot rather than
             # retrying it. The replicated form of that removal is the same
             # exact-version control tombstone used after a successful run.
-            _consume_one_shot(job, path, read_path=read_path, workspace=ws)
+            _consume_one_shot(job, path, read_path=read_path, workspace=schedule_owner)
         _release()
         raise
     if code != 0:
         artifact = _record_run(job, minute, "failed", reply, workspace=ws, memory_context=memory_context)
         _emit_routine_failure(job, reply, code, minute, ws)
         if under_harness:
-            _consume_one_shot(job, path, read_path=read_path, workspace=ws)
+            _consume_one_shot(job, path, read_path=read_path, workspace=schedule_owner)
         _release()
         return {"status": "failed", "reply": reply, "name": job.get("name"), "artifact": artifact, "memory_context": memory_context}
     if is_no_update(reply) or not reply.strip():
         quiet = "no_update" if reply.strip() else "empty"
         artifact = _record_run(job, minute, quiet, reply, workspace=ws, memory_context=memory_context)
-        _consume_one_shot(job, path, read_path=read_path, workspace=ws)
+        _consume_one_shot(job, path, read_path=read_path, workspace=schedule_owner)
         return {"status": quiet, "reply": reply, "name": job.get("name"), "artifact": artifact, "memory_context": memory_context}
     user = str(job.get("user") or "").strip()
     channel = resolve_channel(str(job.get("channel") or ""))
@@ -1294,11 +1587,12 @@ def perform_routine(
                 type="routine",
                 title=f"Routine: {job.get('name')}",
                 body=reply,
-                workspace=ws.id if ws else "",
+                workspace=_routine_notification_workspace(job, ws),
                 session=str(job.get("session") or ""),
                 source=f"routine:{job.get('name')}",
                 ref_id=name,
                 target=notification_target,
+                scope=_routine_notification_scope(job),
             )
             if _external_delivery_succeeded(record):
                 status = "delivered"
@@ -1321,11 +1615,11 @@ def perform_routine(
     except Exception:
         _record_run(job, minute, "undelivered", reply, workspace=ws, memory_context=memory_context)
         if under_harness:
-            _consume_one_shot(job, path, read_path=read_path, workspace=ws)
+            _consume_one_shot(job, path, read_path=read_path, workspace=schedule_owner)
         _release()
         raise
     artifact = _record_run(job, minute, status, reply, workspace=ws, memory_context=memory_context)
-    _consume_one_shot(job, path, read_path=read_path, workspace=ws)
+    _consume_one_shot(job, path, read_path=read_path, workspace=schedule_owner)
     return {
         "status": status,
         "reply": reply,
@@ -1405,13 +1699,16 @@ def _tombstone_projected_one_shot(rel: str, expected_sha256: str,
     conn = None
     try:
         from agents_store.db import connect
-        from .ufilesync import consume_replicated_schedule, render_workspace_ufiles
+        from .ufilesync import consume_replicated_schedule, render_user_ufiles, render_workspace_ufiles
 
         conn = connect(store_db)
         consumed = consume_replicated_schedule(
             conn, rel, expected_sha256=expected_sha256)
         if consumed:
-            render_workspace_ufiles(conn, plane_dir)
+            if hasattr(ws, "user"):
+                render_user_ufiles(conn, plane_dir)
+            else:
+                render_workspace_ufiles(conn, plane_dir)
         else:
             log.warning(
                 "one-shot schedule %s changed before consumption; replicated "
@@ -1493,6 +1790,17 @@ def default_tick() -> None:
             log.info("schedule tick skipped for %s; execution owner is %s", ws.id, owner)
             continue
         tick(workspace=ws, **kwargs)
+    try:
+        host = Host.from_env()
+        user = host.ensure_owner_user()
+        root = Path(user.dir) / "schedules"
+        if root.is_dir():
+            if not user_execution_owner_allows(user):
+                log.info("user schedule tick skipped; another owner-fleet host is elected")
+            else:
+                tick(workspace=_UserScheduleWorkspace(user), **kwargs)
+    except Exception:  # noqa: BLE001 - personal schedules must never break ws ticks
+        log.debug("user schedule tick failed", exc_info=True)
 
 
 def run_due_schedules(
@@ -1586,27 +1894,28 @@ def dispatch(args: argparse.Namespace) -> int:
                 channel=getattr(args, "channel", "") or "",
                 workspace=getattr(args, "workspace", "") or "",
                 chat_target=getattr(args, "chat_target", "") or "",
+                scope=getattr(args, "scope", "workspace") or "workspace",
             )
             print(json.dumps(row, indent=2, ensure_ascii=False))
             return 0
         if cmd == "list":
-            print(json.dumps(list_routines(), indent=2, ensure_ascii=False))
+            print(json.dumps(list_routines(scope=getattr(args, "scope", "all") or "all"), indent=2, ensure_ascii=False))
             return 0
         if cmd == "pause":
-            print(json.dumps(pause_routine(args.name), indent=2, ensure_ascii=False))
+            print(json.dumps(pause_routine(args.name, scope=getattr(args, "scope", "workspace") or "workspace"), indent=2, ensure_ascii=False))
             return 0
         if cmd == "resume":
-            print(json.dumps(resume_routine(args.name), indent=2, ensure_ascii=False))
+            print(json.dumps(resume_routine(args.name, scope=getattr(args, "scope", "workspace") or "workspace"), indent=2, ensure_ascii=False))
             return 0
         if cmd == "remove":
-            ok = remove_routine(args.name)
+            ok = remove_routine(args.name, scope=getattr(args, "scope", "workspace") or "workspace")
             if not ok:
                 print(f"Routine '{args.name}' not found", file=sys.stderr)
                 return 1
             print(f"Removed routine '{args.name}'")
             return 0
         if cmd == "run":
-            job = load_routine(args.name)
+            job = load_routine(args.name, scope=getattr(args, "scope", "workspace") or "workspace")
             force = bool(args.force or not args.scheduled)
             result = perform_routine(job, force=force)
             status = result["status"]

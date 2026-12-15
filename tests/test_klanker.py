@@ -778,3 +778,28 @@ def test_ambient_chat_target_only_defaults_new_routine_targets():
         assert default_routine_target("") == "discord:777:123:456"
         assert explicit_routine_target("") == ""
         assert explicit_routine_target("discord:777:123:456") == "discord:777:123:456"
+
+
+def test_workspace_set_home_and_list_marker(tmp_path, monkeypatch, capsys):
+    from agents_workspace import Host
+    from klanker.__main__ import main
+
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = Host.from_env()
+    one = host.create("one")
+    two = host.create("two")
+
+    assert main(["workspace", "set-home", two.id]) == 0
+    assert host.home_workspace_id() == two.id
+    set_home_out = capsys.readouterr().out
+    assert "workspace" in set_home_out and "is now home" in set_home_out
+
+    assert main(["workspace", "list"]) == 0
+    out = capsys.readouterr().out
+    assert f"{two.id}" in out and "(home)" in out
+    lines = [line for line in out.splitlines() if one.id in line]
+    assert lines and "(home)" not in lines[0]
+
+    assert main(["workspace", "set-home", "missing"]) == 2
+    err = capsys.readouterr().err
+    assert "unknown workspace id" in err

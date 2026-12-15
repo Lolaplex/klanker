@@ -7,6 +7,8 @@ relay JSON without re-emitting sync hooks or external chat delivery.
 """
 from __future__ import annotations
 
+import functools
+import inspect
 import json
 import logging
 import math
@@ -28,6 +30,103 @@ log = logging.getLogger("klanker.notifsync")
 
 _CLOCKS: dict[str, object] = {}
 _WRITE_LOCK = threading.RLock()
+_LOCAL = threading.local()
+_SCOPE_FILE = "notif_scopes.json"
+_VALID_SCOPES = {"user", "workspace"}
+
+
+def _clean_scope(value: Any) -> str:
+    scope = str(value or "").strip().lower()
+    return scope if scope in _VALID_SCOPES else ""
+
+
+def _scope_sidecar_path() -> Path | None:
+    try:
+        from agents_workspace import Host
+
+        return Path(Host.from_env().run) / _SCOPE_FILE
+    except Exception:  # noqa: BLE001 - no host means no durable marker
+        return None
+
+
+def _read_scope_sidecar() -> dict[str, str]:
+    path = _scope_sidecar_path()
+    if path is None:
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    rows = data.get("scopes") if isinstance(data, dict) else None
+    if not isinstance(rows, dict):
+        return {}
+    return {
+        str(key): scope
+        for key, value in rows.items()
+        if (scope := _clean_scope(value))
+    }
+
+
+def remember_notification_scope(notif_id: str, scope: str) -> None:
+    """Persist host-local scope truth for relay rows that predate scope.
+
+    agents-relay's canonical JSON intentionally stays additive/compatible and
+    older builds drop unknown record keys. The op-log attr is the replicated
+    truth; this sidecar only lets later local read/dismiss mutations find the
+    same plane again after a process restart.
+    """
+    ident = str(notif_id or "").strip()
+    scope = _clean_scope(scope)
+    path = _scope_sidecar_path()
+    if not ident or not scope or path is None:
+        return
+    with _WRITE_LOCK:
+        rows = _read_scope_sidecar()
+        if rows.get(ident) == scope:
+            return
+        rows[ident] = scope
+        if len(rows) > 5000:
+            rows = dict(list(rows.items())[-5000:])
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"scopes": rows}, sort_keys=True), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            log.debug("notification scope sidecar write failed", exc_info=True)
+
+
+def _pending_scope() -> str:
+    return _clean_scope(getattr(_LOCAL, "scope", ""))
+
+
+def infer_notification_scope(record: dict[str, Any]) -> str:
+    """Resolve the plane for one canonical notification, fail-closed.
+
+    Explicit scope wins. Without it, only a proven multi-party workspace is a
+    workspace notification; owner/personal alerts default to the user plane
+    even when they reference a solo workspace. This ordering is deliberate:
+    a personal notification must never fall into a shared workspace store
+    because of a guess.
+    """
+    explicit = _clean_scope((record or {}).get("scope"))
+    if explicit:
+        return explicit
+    pending = _pending_scope()
+    if pending:
+        return pending
+    ident = str((record or {}).get("id") or "").strip()
+    if ident and ident in _read_scope_sidecar():
+        return _read_scope_sidecar()[ident]
+    ws_ref = str((record or {}).get("workspace") or "").strip()
+    ws = _workspace(ws_ref) if ws_ref else None
+    if ws is not None:
+        try:
+            if bool(ws.is_shared()):
+                return "workspace"
+        except Exception:  # noqa: BLE001 - unproven sharing state stays owner-private
+            return "user"
+    return "user"
 
 
 def _workspace(ref: str):
@@ -89,7 +188,7 @@ def _epoch_text(value: Any) -> str:
         return str(time.time())
 
 
-def _desired_datoms(record: dict[str, Any], ws) -> dict[str, str]:
+def _desired_datoms(record: dict[str, Any], ws=None, *, scope: str = "") -> dict[str, str]:
     notif_id = str(record.get("id") or "").strip()
     ws_dir = getattr(ws, "dir", None)
     title = _redact_local_paths(_text(record.get("title")), ws_dir)
@@ -103,6 +202,7 @@ def _desired_datoms(record: dict[str, Any], ws) -> dict[str, str]:
         "notif:body": body,
         "notif:url": _text(record.get("url")),
         "notif:workspace": _text(record.get("workspace")),
+        "notif:scope": _clean_scope(scope) or infer_notification_scope(record),
         "notif:persona": _text(record.get("persona")),
         "notif:session": _text(record.get("session")),
         "notif:source": _text(record.get("source")),
@@ -495,34 +595,63 @@ def apply_replicated_notif_prefs(user, *, host=None) -> bool:
     return False
 
 
-def write_notif_datoms(record: dict[str, Any]) -> bool:
-    """Project one workspace-scoped relay notification into store.db.
+def _owner_user_plane(create: bool = True):
+    return _owner_user(None, create=create)
 
-    Host-global notifications deliberately stay host-local: an empty
-    ``workspace`` means there is no workspace op-log that may lawfully carry
-    the record. All failures are quiet because notification emission must
-    never crash its caller; sync is a projection, not the write source.
+
+def _notify_store_runtime(*, user_plane: bool) -> None:
+    try:
+        if user_plane:
+            from .usersync import _get_runtime
+        else:
+            from .wssync import _get_runtime
+        rt = _get_runtime()
+        if rt:
+            rt.notify()
+    except Exception:  # noqa: BLE001 - the next tick still drains
+        log.debug("notif sync wake failed", exc_info=True)
+
+
+def write_notif_datoms(record: dict[str, Any]) -> bool:
+    """Project one relay notification into exactly one lawful plane.
+
+    ``scope=user`` rows live in the owner user-plane store and replicate only
+    to that owner's paired devices. ``scope=workspace`` rows live in the
+    workspace op log. The split is fail-closed: a user row is never written
+    into a workspace store, even when it mentions that workspace.
     """
     if not isinstance(record, dict):
-        return False
-    workspace = str(record.get("workspace") or "").strip()
-    if not workspace:
         return False
     notif_id = str(record.get("id") or "").strip()
     if not notif_id:
         return False
-    ws = _workspace(workspace)
-    if ws is None:
-        return False
+    scope = infer_notification_scope(record)
+    remember_notification_scope(notif_id, scope)
+
+    if scope == "user":
+        user = _owner_user_plane(create=True)
+        if user is None or not getattr(user, "store_db", None):
+            return False
+        target_path = Path(user.store_db)
+        ws = None
+    else:
+        workspace = str(record.get("workspace") or "").strip()
+        if not workspace:
+            return False
+        ws = _workspace(workspace)
+        if ws is None:
+            return False
+        target_path = Path(ws.store_db)
+
     conn = None
     datoms: list[tuple[str, str, str, bool]] = []
     try:
-        conn = _connect(Path(ws.store_db))
+        conn = _connect(target_path)
         ensure_domains(conn)
         node = local_node_id()
         origin_actor = actor("notif", node, notif_id)
         entity = f"notif:{notif_id}"
-        desired = _desired_datoms(record, ws)
+        desired = _desired_datoms(record, ws, scope=scope)
         with _WRITE_LOCK:
             current = {
                 a: v for a, v in conn.execute(
@@ -543,14 +672,7 @@ def write_notif_datoms(record: dict[str, Any]) -> bool:
                 hlc = _clock(conn, node).tick()
                 ingest(conn, origin_actor, seq, hlc, datoms)
         if datoms:
-            try:
-                from .wssync import _get_runtime
-
-                rt = _get_runtime()
-                if rt:
-                    rt.notify()
-            except Exception:  # noqa: BLE001 - the next tick still drains
-                log.debug("notif sync wake failed", exc_info=True)
+            _notify_store_runtime(user_plane=(scope == "user"))
         return True
     except Exception:  # noqa: BLE001 - projection is best-effort by contract
         log.debug("notification projection failed", exc_info=True)
@@ -602,6 +724,7 @@ def _record_from_store(conn, entity: str) -> dict[str, Any]:
         "body": str(attrs.get("notif:body") or ""),
         "url": str(attrs.get("notif:url") or ""),
         "workspace": str(attrs.get("notif:workspace") or ""),
+        "scope": _clean_scope(attrs.get("notif:scope")) or "workspace",
         "persona": str(attrs.get("notif:persona") or ""),
         "session": str(attrs.get("notif:session") or ""),
         "source": str(attrs.get("notif:source") or ""),
@@ -634,10 +757,40 @@ def materialize_from_envelopes(ws_id: str, conn, envelopes: list[dict]) -> int:
     for entity in _entities(envelopes):
         try:
             record = _record_from_store(conn, entity)
+            if str(record.get("scope") or "workspace") != "workspace":
+                continue  # plane boundary: user datoms never enter ws materialization
             upsert_from_sync(cfg, record)
             count += 1
         except Exception:  # noqa: BLE001 - one malformed entity never stalls sync
             log.debug("notification materialize failed for %s", entity, exc_info=True)
+    return count
+
+
+def materialize_user_from_envelopes(conn, envelopes: list[dict]) -> int:
+    """Materialize incoming user-plane ``notif:*`` entities into relay JSON.
+
+    ``upsert_from_sync`` suppresses sync hooks but still runs relay's normal
+    web-push delivery for a newly created unread row, with its existing
+    notif-id delivery ledger preventing duplicate pushes on re-ingest.
+    """
+    count = 0
+    try:
+        from agents_relay.config import RelayConfig
+        from agents_relay.notifications import upsert_from_sync
+    except Exception:  # noqa: BLE001 - relay is absent in bare-store tests
+        log.debug("relay notification materializer unavailable", exc_info=True)
+        return 0
+    cfg = RelayConfig.from_env()
+    for entity in _entities(envelopes):
+        try:
+            record = _record_from_store(conn, entity)
+            if str(record.get("scope") or "") != "user":
+                continue  # workspace rows have no lawful user-plane materialization
+            remember_notification_scope(str(record.get("id") or ""), "user")
+            upsert_from_sync(cfg, record)
+            count += 1
+        except Exception:  # noqa: BLE001 - one malformed entity never stalls sync
+            log.debug("user notification materialize failed for %s", entity, exc_info=True)
     return count
 
 
@@ -686,6 +839,37 @@ def _post_notification(url: str, payload: dict[str, Any], token: str) -> dict[st
     return dict(record) if isinstance(record, dict) else None
 
 
+def install_relay_scope_bridge() -> bool:
+    """Make relay-internal omitted scopes obey klanker's plane inference.
+
+    Current relay builds materialize a compatibility default into every
+    canonical row, so the projection hook cannot distinguish "caller explicit"
+    from "relay inferred" after the fact. This tiny in-process wrapper sees the
+    caller's kwargs before that normalization. Explicit scope still wins; only
+    an omitted scope is resolved with the shared-workspace-only rule.
+    """
+    try:
+        from agents_relay import notifications as notifs
+    except Exception:  # noqa: BLE001
+        return False
+    original = getattr(notifs, "_klanker_scope_unwrapped_emit", None)
+    if original is None:
+        original = notifs.emit_notification
+        setattr(notifs, "_klanker_scope_unwrapped_emit", original)
+    if getattr(notifs.emit_notification, "_klanker_scope_bridge", False):
+        return True
+
+    @functools.wraps(original)
+    def scoped_emit(config, *args, **kwargs):
+        if not _clean_scope(kwargs.get("scope")):
+            kwargs["scope"] = infer_notification_scope({"workspace": kwargs.get("workspace")})
+        return original(config, *args, **kwargs)
+
+    setattr(scoped_emit, "_klanker_scope_bridge", True)
+    notifs.emit_notification = scoped_emit
+    return True
+
+
 def emit_klanker_notification(
     *,
     type: str,
@@ -703,6 +887,8 @@ def emit_klanker_notification(
     deliver_spec: str = "",
     skip_channels: set[str] | tuple[str, ...] = (),
     emit_external: bool = True,
+    scope: str = "",
+    _force_local: bool = False,
 ) -> dict[str, Any]:
     """Emit through the live relay when possible, else directly in-process.
 
@@ -735,17 +921,49 @@ def emit_klanker_notification(
         "skip_channels": list(skip_channels or ()),
         "emit_external": emit_external,
     }
+    scope = _clean_scope(scope)
+    if not scope:
+        # Klanker is stricter than relay's legacy wire default: a mere solo
+        # workspace reference is metadata, not evidence that a personal alert
+        # may enter a workspace op log. Compute the plane before relay fills
+        # its compatibility default so the hook cannot mistake it for caller
+        # intent.
+        scope = infer_notification_scope({"workspace": workspace})
+    if scope:
+        payload["scope"] = scope
     try:
         cfg = RelayConfig.from_env()
         in_serve = getattr(notifs, "on_notification_change_fn", None) is not None
-        if not in_serve:
+        if not in_serve and not _force_local:
             token = str(getattr(cfg, "relay_secret", "") or getattr(cfg, "web_token", "") or "").strip()
             record = _post_notification(_discover_relay_url(), payload, token)
             if record is not None:
                 return record
         kwargs = dict(payload)
         kwargs.pop("type")
-        return notifs.emit_notification(cfg, type=type, **kwargs)
+        try:
+            if "scope" not in inspect.signature(notifs.emit_notification).parameters:
+                kwargs.pop("scope", None)  # pre-scope agents-relay compatibility
+        except (TypeError, ValueError):
+            kwargs.pop("scope", None)
+        previous_scope = getattr(_LOCAL, "scope", "")
+        if scope:
+            _LOCAL.scope = scope
+        try:
+            record = notifs.emit_notification(cfg, type=type, **kwargs)
+        finally:
+            if scope:
+                _LOCAL.scope = previous_scope
+        if isinstance(record, dict) and record.get("id"):
+            # The hook normally ran synchronously above. This second write is
+            # deliberately idempotent and covers older hook wiring while
+            # carrying the caller's explicit scope through relay's additive
+            # compatibility boundary.
+            scoped = dict(record)
+            if scope:
+                scoped["scope"] = scope
+            write_notif_datoms(scoped)
+        return record if isinstance(record, dict) else {}
     except Exception:  # noqa: BLE001 - notification emission is best-effort
         log.debug("unified notification emit failed", exc_info=True)
         return {}

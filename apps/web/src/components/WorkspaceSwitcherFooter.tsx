@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronsUpDown, Cloud, Globe, GripVertical, LayoutGrid, Plus, Settings2, Share2, Users, WifiOff } from "lucide-react";
+import { Check, ChevronsUpDown, Cloud, Globe, GripVertical, Home, LayoutGrid, Plus, Settings2, Share2, Users, WifiOff } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge, WsBadgeKind } from "../wsTree";
 import { AdaptivePopover, isCoarsePointer } from "./ui/AdaptivePopover";
@@ -202,6 +202,11 @@ export function WorkspaceSwitcherFooter({
                 {(label.trim()[0] || "?").toUpperCase()}
               </span>
               <span className="min-w-0 flex-1 truncate">{label}</span>
+              {w.is_home && (
+                <span className="shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px] text-ink-secondary" title="Home workspace" aria-label="Home workspace" data-testid="workspace-home-badge">
+                  <Home className="h-2.5 w-2.5" />Home
+                </span>
+              )}
               {badge.kind !== "local" && <SyncBadge badge={badge} />}
               <span className="inline-flex w-4 shrink-0 justify-center">{active && <Check className="h-3.5 w-3.5" />}</span>
             </button>
