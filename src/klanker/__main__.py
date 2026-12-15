@@ -1163,6 +1163,12 @@ def main(argv: list[str] | None = None) -> int:
         return traces_main(sub_argv)
 
     elif args.command == "serve":
+        try:
+            from .onboarding import apply_setup_env, read_progress
+
+            apply_setup_env(read_progress())
+        except Exception as exc:  # noqa: BLE001 - onboarding defaults are additive; serve must still boot
+            log.warning("onboarding provider defaults unavailable: %s: %s", type(exc).__name__, exc)
         from .serve_boot import serve_command
 
         return serve_command(

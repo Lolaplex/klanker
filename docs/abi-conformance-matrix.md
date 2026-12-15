@@ -24,20 +24,20 @@ projection.
 
 | column | deferred | fail | forbidden | missing | pass | unmeasured |
 |---|---|---|---|---|---|---|
-| inproc-fake | 12 | 0 | 1 | 7 | 78 | 0 |
-| http-fake | 12 | 0 | 1 | 7 | 78 | 0 |
-| inproc-real | 12 | 0 | 1 | 11 | 71 | 3 |
-| http-serve | 12 | 0 | 1 | 4 | 11 | 70 |
-| cli | 12 | 0 | 1 | 82 | 0 | 3 |
-| desktop-rpc | 7 | 0 | 1 | 4 | 0 | 86 |
-| mcp | 0 | 0 | 0 | 98 | 0 | 0 |
-| TOTAL | 67 | 0 | 6 | 213 | 238 | 162 |
+| inproc-fake | 12 | 0 | 2 | 9 | 78 | 0 |
+| http-fake | 12 | 0 | 2 | 9 | 78 | 0 |
+| inproc-real | 12 | 0 | 2 | 11 | 73 | 3 |
+| http-serve | 12 | 0 | 2 | 4 | 11 | 72 |
+| cli | 12 | 0 | 2 | 84 | 0 | 3 |
+| desktop-rpc | 7 | 0 | 2 | 4 | 0 | 88 |
+| mcp | 0 | 0 | 0 | 101 | 0 | 0 |
+| TOTAL | 67 | 0 | 12 | 222 | 240 | 166 |
 
-Declared verbs: **98**.  Real-kernel probe:
+Declared verbs: **101**.  Real-kernel probe:
 32 kernel verbs,
 15 verb packs,
-51 capability ids across
-51 providers.
+53 capability ids across
+53 providers.
 
 ## Backend matrix (provider × verb)
 
@@ -111,10 +111,13 @@ Declared verbs: **98**.  Real-kernel probe:
 | onboarding | `onboarding.get` | ok | pass (1) | pass (1) | pass (2) |
 | onboarding | `onboarding.providers` | ok | pass (1) | pass (1) | pass (2) |
 | secret | `secret.delete` | ok | pass (1) | pass (1) | pass (2) |
+| secret | `secret.detect` | ok | missing | missing | pass (1) |
 | secret | `secret.get` | forbidden | forbidden | forbidden | forbidden |
 | secret | `secret.mediate` | ok | pass (2) | pass (1) | pass (4) |
 | secret | `secret.mediate.revoke` | ok | pass (2) | pass (1) | pass (4) |
+| secret | `secret.redact` | ok | missing | missing | pass (1) |
 | secret | `secret.set` | ok | pass (2) | pass (1) | pass (3) |
+| secret | `secret.substitute` | forbidden | forbidden | forbidden | forbidden |
 | session | `session.archive` | deferred @P6 | deferred | deferred | deferred |
 | session | `session.create` | deferred @P6 | deferred | deferred | deferred |
 | session | `session.fork` | ok | pass (1) | pass (1) | pass (2) |
@@ -214,10 +217,13 @@ Declared verbs: **98**.  Real-kernel probe:
 | onboarding | `onboarding.get` | unmeasured | missing | unmeasured | missing |
 | onboarding | `onboarding.providers` | unmeasured | missing | unmeasured | missing |
 | secret | `secret.delete` | unmeasured | missing | unmeasured | missing |
+| secret | `secret.detect` | unmeasured | missing | unmeasured | missing |
 | secret | `secret.get` | forbidden | forbidden | forbidden | missing |
 | secret | `secret.mediate` | unmeasured | missing | unmeasured | missing |
 | secret | `secret.mediate.revoke` | unmeasured | missing | unmeasured | missing |
+| secret | `secret.redact` | unmeasured | missing | unmeasured | missing |
 | secret | `secret.set` | unmeasured | missing | unmeasured | missing |
+| secret | `secret.substitute` | forbidden | forbidden | forbidden | missing |
 | session | `session.archive` | deferred | deferred | deferred | missing |
 | session | `session.create` | deferred | deferred | deferred | missing |
 | session | `session.fork` | unmeasured | missing | unmeasured | missing |

@@ -532,6 +532,14 @@ describe("start frame", () => {
       assert.deepEqual(saved, { action: "answer", place: "local" });
       const toggle = document.querySelector('[role="switch"][aria-label="Remote host"]') as HTMLButtonElement;
       await act(async () => toggle.click());
+      assert.equal(cont.disabled, true, "remote without a URL must stay locked");
+      const hostUrl = document.querySelector("#start-host-url") as HTMLInputElement;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        setter?.call(hostUrl, "https://remote.example");
+        hostUrl.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      assert.equal(cont.disabled, false);
       await act(async () => cont.click());
       assert.deepEqual(saved, { action: "answer", place: "remote" });
       await act(async () => {

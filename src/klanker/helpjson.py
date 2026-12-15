@@ -318,6 +318,52 @@ def _module_name(alias: str, command: str) -> str:
     return re.sub(r"[^a-zA-Z0-9._-]", "_", raw)
 
 
+def _instruction_text(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", value.replace("\r\n", "\n").replace("\r", "\n")).strip()
+
+
+def command_agent_instructions(
+    spec: dict[str, Any],
+    meta: dict[str, Any],
+    *,
+    alias: str,
+    module: str,
+    command: str,
+    read: bool,
+    description: str,
+) -> str:
+    """Instructions for one generated command overlay.
+
+    Command-level curated instructions win exactly. A package-level curated
+    string is the next-best source. Without either one, derive a concise
+    command-specific contract from the manifest instead of leaving the model
+    to infer usage from a bare CLI name.
+    """
+    curated = _instruction_text(meta.get("agent_instructions")) or _instruction_text(spec.get("agent_instructions"))
+    if curated:
+        return curated
+    cli = command.replace(".", " ")
+    effect = "read-only" if read else "mutating"
+    action = description or f"run {module} {cli}"
+    guidance = (
+        f"Use this capability for `{module} {cli}`: {action}. "
+        f"It is {effect}. Pass only parameters declared in the loaded schema and supply every required parameter. "
+    )
+    if read:
+        guidance += "Prefer it over shell inspection when this information is needed."
+    else:
+        guidance += "Use it only when the user intends that side effect and respect approval outcomes."
+    if alias == "memory":
+        guidance += " Search before adding near-duplicate durable memory."
+    elif alias == "terminal":
+        guidance += " Keep file operations inside the approved workspace boundary."
+    elif alias == "browser":
+        guidance += " Prefer search/read verbs for research before interactive browser control."
+    return guidance
+
+
 def build_manifests(
     spec: dict[str, Any],
     *,
@@ -340,6 +386,15 @@ def build_manifests(
         description = str(meta.get("description") or meta.get("help") or command).strip()
         cli = command.replace(".", " ")
         name = _module_name(alias, command)
+        instructions = command_agent_instructions(
+            spec,
+            meta,
+            alias=alias,
+            module=module,
+            command=command,
+            read=read,
+            description=description,
+        )
         rows.append(
             {
                 "name": name,
@@ -353,6 +408,8 @@ def build_manifests(
                 "as_tool": True,
                 "mutates": not read,
                 "generated_by": GENERATED_BY,
+                "agent_instructions": instructions,
+                "agent_instructions_trusted": True,
                 "parameters": schema_for(meta),
             }
         )
@@ -377,6 +434,11 @@ def _passthrough(alias: str, module: str, spec: dict[str, Any]) -> dict[str, Any
         "as_tool": True,
         "mutates": True,
         "generated_by": GENERATED_BY,
+        "agent_instructions": (
+            f"Use this raw argv passthrough for `{module}` only when no narrower generated command overlay fits. "
+            "Pass complete CLI tokens in argv, including the command, and treat the call as mutating unless the selected command declares read-only side effects."
+        ),
+        "agent_instructions_trusted": True,
         "parameters": {
             "type": "object",
             "properties": {

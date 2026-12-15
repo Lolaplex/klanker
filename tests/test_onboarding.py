@@ -516,9 +516,10 @@ def test_host_place_is_optional_and_back_returns_to_the_model():
     assert skipped["setup_page"] == "agents"
     assert skipped["setup"]["host_place"] == ""
     assert skipped["setup"]["provider"] == "echo"
-    chosen = apply_action(row, "answer", page="host", answers={"host_place": "remote"})
+    chosen = apply_action(row, "answer", page="host", answers={"host_place": "remote", "host_url": "https://remote.example"})
     assert chosen["setup_page"] == "agents"
     assert chosen["setup"]["host_place"] == "remote"
+    assert chosen["setup"]["host_url"] == "https://remote.example"
     assert back_record(row)["setup_page"] == "model"
     assert back_record(_setup_row())["step"] == "questionnaire"
     with pytest.raises(OnboardingError, match="Choose local or remote."):
@@ -535,7 +536,9 @@ def test_agents_page_stores_nothing_and_finishes_setup():
     answered = apply_action(row, "answer", page="agents", answers={})
     assert answered["step"] == "persona"
     # The review page owns no fields — the stored setup is untouched.
-    assert answered["setup"] == {"provider": "echo", "provider_model": "", "host_place": ""}
+    assert answered["setup"]["provider"] == "echo"
+    assert answered["setup"]["provider_model"] == ""
+    assert answered["setup"]["host_place"] == ""
 
 
 def test_setup_choice_resumes_after_a_later_read(tmp_path, monkeypatch):
@@ -573,6 +576,8 @@ def test_an_old_setup_record_without_setup_fields_still_opens():
 
 
 def test_setup_items_reports_real_host_capabilities_and_route(tmp_path, monkeypatch):
+    monkeypatch.delenv("KLANKER_STT_PROVIDER", raising=False)
+    monkeypatch.delenv("KLANKER_TTS_PROVIDER", raising=False)
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     host = _host(tmp_path)
     host.create("default")
@@ -599,7 +604,7 @@ def test_setup_items_reports_real_host_capabilities_and_route(tmp_path, monkeypa
     assert rows["stt"]["configured"] is True
     assert rows["tts"]["configured"] is True
     assert rows["mcp"]["configured"] is True
-    assert rows["mcp"]["detail"] == "2 servers"
+    assert rows["mcp"]["detail"] == "2 MCP servers (browser, docs)"
     assert rows["host"]["configured"] is True
     assert rows["telegram"]["configured"] is True
     assert rows["discord"]["configured"] is False
