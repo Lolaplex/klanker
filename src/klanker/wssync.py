@@ -904,8 +904,10 @@ class WsSync:
         # no silent skip — an unregistered migrate domain would strand
         # persona:*, cfg:* and mem:* ops as refusals on this host.
         from .store_domains import ensure_domains
+        from .ws_lifecycle import ensure_ws_lifecycle_domains
 
         ensure_domains(self.conn)
+        ensure_ws_lifecycle_domains(self.conn)
         self.store = Store(self.conn, node_id)
         # One PeerBook per workspace, shared across every worker/link —
         # peer cursors must be single-writer or sibling saves clobber
@@ -1581,6 +1583,21 @@ class WsSync:
             # cursor and re-delivers, so a fixable refusal is retried
             # instead of silently holed (klanker#155).
             self._send("ack", {"ws": self.ws_id, "cursor": bc})
+        if stats["applied"] and _batch_touches(
+                payload.get("envelopes") or [], ("ws_meta:",)):
+            # Physical archive/restore follows the synced truth, but only
+            # after this frame has been ingested and acked. The timer lets
+            # the channel writer flush first; worker retirement inside the
+            # transition closes this very worker, so synchronous application
+            # would deadlock/self-close while the frame is still being
+            # processed (klanker#268).
+            try:
+                rt = _runtime()
+                if rt is not None:
+                    rt.schedule_workspace_lifecycle_apply(self.ws_id)
+            except Exception:  # noqa: BLE001 - next redelivery retries
+                log.warning("ws %s: lifecycle apply scheduling failed",
+                            self.ws_id, exc_info=True)
 
     def _ingest(self, actor, seq, hlc, datoms, *, op="assert", note=None,
                   origin_signer=None, origin_sig=None):
@@ -1712,6 +1729,8 @@ class SyncRuntime:
         self._policy_seq: dict[str, int] = {}
         self._policy_seen: dict[tuple[str, str], int] = {}
         self._pending_revokes: set[tuple[str, str]] = set()
+        self._lifecycle_timers: dict[str, threading.Timer] = {}
+        self._lifecycle_attempts: dict[str, int] = {}
         # Spoke-side adoption bookkeeping (klanker#186): explicit joins,
         # revoked prior shares, and refused collision announces are durable
         # so a re-share/user opt-in never depends on a second hub announce.
@@ -2123,6 +2142,157 @@ class SyncRuntime:
             log.info("hub channel detached live: %s", hub_id)
             return True
         return False
+
+    def retire_workspace_workers(self, ws_id: str) -> int:
+        """Close and detach every sync worker bound to one workspace.
+
+        Archive/restore moves the directory underneath the store. Workers
+        are deliberately recreated by ordinary desired-state reconciliation
+        at the new path instead of mutating live SQLite handles.
+        """
+        ws_id = str(ws_id)
+        doomed = []
+        with self._lock:
+            hub_keys = [key for key in self._hub_workers if key[0] == ws_id]
+            for key in hub_keys:
+                worker = self._hub_workers.pop(key, None)
+                if worker is not None:
+                    doomed.append(worker)
+            for hub_id, workers in list(self._client_workers.items()):
+                keep = []
+                for worker in workers:
+                    if worker.ws_id == ws_id:
+                        doomed.append(worker)
+                    else:
+                        keep.append(worker)
+                self._client_workers[hub_id] = keep
+            for key, timer in list(self._lifecycle_timers.items()):
+                if key == ws_id and not timer.is_alive():
+                    self._lifecycle_timers.pop(key, None)
+        for worker in doomed:
+            try:
+                worker.close()
+            except Exception:  # noqa: BLE001
+                pass
+        return len(doomed)
+
+    def schedule_workspace_lifecycle_apply(
+            self, ws_id: str, *, delay: float = 0.35, fresh: bool = True) -> None:
+        """Debounce application of the currently synced lifecycle state."""
+        ws_id = str(ws_id)
+        with self._lock:
+            if fresh:
+                self._lifecycle_attempts.pop(ws_id, None)
+            prior = self._lifecycle_timers.get(ws_id)
+            if prior is not None and prior.is_alive():
+                return
+            timer = threading.Timer(
+                delay, self.apply_workspace_lifecycle, args=(ws_id,))
+            timer.daemon = True
+            self._lifecycle_timers[ws_id] = timer
+            timer.start()
+
+    def _retry_workspace_lifecycle(self, ws_id: str) -> None:
+        """Bounded transient-failure retry. Redelivery alone cannot heal a
+        failed physical apply because the already-ingested op dedupes."""
+        with self._lock:
+            attempt = int(self._lifecycle_attempts.get(ws_id, 0)) + 1
+            self._lifecycle_attempts[ws_id] = attempt
+        if attempt <= 3:
+            self.schedule_workspace_lifecycle_apply(
+                ws_id, delay=float(attempt * 2), fresh=False)
+        else:
+            with self._lock:
+                self._lifecycle_attempts.pop(ws_id, None)
+            log.warning("ws %s: lifecycle apply gave up after 3 retries", ws_id)
+
+    def _workspace_lifecycle_store_path(self, ws_id: str) -> tuple[Path | None, bool, str]:
+        """Resolve the live or newest archived store path for ``ws_id``.
+
+        Returns ``(workspace_dir, active, archive_id)``. Newest-first archive
+        order is the same order the relay archive API exposes.
+        """
+        from agents_workspace import Host
+
+        host = Host.from_env()
+        try:
+            if host.workspace_exists(ws_id):
+                return Path(host.workspace(ws_id).dir), True, ""
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            rows = host.list_archived_workspaces()
+        except Exception:  # noqa: BLE001
+            rows = []
+        for row in rows:
+            if str(row.get("id") or "") == ws_id:
+                return Path(str(row.get("dir") or "")), False, str(row.get("archive_id") or "")
+        return None, False, ""
+
+    def apply_workspace_lifecycle(self, ws_id: str) -> bool:
+        """Apply replicated archive truth to the physical workspace pool.
+
+        The store projection is authoritative. Applying it uses the original
+        Host archive/restore operations under the lifecycle-write suppression
+        guard, so convergence never mints echo transitions back onto the wire.
+        Missing local copies are a no-op: provisioning/announce flow owns
+        creation, this hook owns only active <-> archived transitions.
+        """
+        ws_id = str(ws_id)
+        with self._lock:
+            self._lifecycle_timers.pop(ws_id, None)
+        try:
+            from agents_store import connect
+            from agents_workspace import Host
+
+            from .ws_lifecycle import (
+                ensure_ws_lifecycle_domains,
+                read_workspace_lifecycle,
+                suppress_lifecycle_writes,
+            )
+
+            ws_dir, active, archive_id = self._workspace_lifecycle_store_path(ws_id)
+            if ws_dir is None or not (ws_dir / "store.db").exists():
+                return False
+            conn = connect(ws_dir / "store.db", check_same_thread=False)
+            try:
+                ensure_ws_lifecycle_domains(conn)
+                state = read_workspace_lifecycle(conn, ws_id)
+            finally:
+                conn.close()
+            archived = str(state.get("archived") or "").lower() == "true"
+            host = Host.from_env()
+            if archived and active:
+                self.retire_workspace_workers(ws_id)
+                with suppress_lifecycle_writes():
+                    host.delete(ws_id)
+                log.info("ws %s: applied synced archive lifecycle", ws_id)
+                _emit_local_event(
+                    "workspace.changed",
+                    {"source": "sync", "action": "archive", "ws": ws_id},
+                    workspace=ws_id)
+                with self._lock:
+                    self._lifecycle_attempts.pop(ws_id, None)
+                return True
+            if not archived and not active and archive_id:
+                self.retire_workspace_workers(ws_id)
+                with suppress_lifecycle_writes():
+                    host.restore_workspace(archive_id)
+                log.info("ws %s: applied synced restore lifecycle", ws_id)
+                _emit_local_event(
+                    "workspace.changed",
+                    {"source": "sync", "action": "restore", "ws": ws_id},
+                    workspace=ws_id)
+                with self._lock:
+                    self._lifecycle_attempts.pop(ws_id, None)
+                return True
+            with self._lock:
+                self._lifecycle_attempts.pop(ws_id, None)
+            return False
+        except Exception as exc:  # noqa: BLE001 - bounded retry below
+            log.warning("ws %s: lifecycle apply failed: %s", ws_id, exc)
+            self._retry_workspace_lifecycle(ws_id)
+            return False
 
     def client_connected(self, hub_id: str) -> bool:
         with self._lock:
@@ -3004,6 +3174,19 @@ class SyncRuntime:
                     w.close()
                     continue
                 if w.ws_id in fresh:
+                    # Archive/restore moves the same logical workspace between
+                    # <host>/workspaces/<id> and .trash. That is not a revoke;
+                    # retire only the path-stale worker so the spawn pass below
+                    # recreates it against the moved store (klanker#268).
+                    try:
+                        desired_dir = Path(fresh[w.ws_id]["dir"])
+                        if Path(w.ws_dir) != desired_dir:
+                            with self._lock:
+                                if w in self._client_workers.get(hub_id, []):
+                                    self._client_workers[hub_id].remove(w)
+                            w.close()
+                    except Exception:  # noqa: BLE001
+                        pass
                     continue
                 try:
                     client.send("ws:revoke", {
@@ -3099,6 +3282,20 @@ class SyncRuntime:
                 continue
             old = set(entry.get("hosts") or ())
             f = fresh.get(ws_id)
+            if f is not None:
+                try:
+                    desired_dir = Path(f["dir"])
+                    if Path(entry.get("dir") or "") != desired_dir:
+                        # Path-only lifecycle move: workers bound to the old
+                        # store path must die, but membership/announce state
+                        # is unchanged and no revoke is emitted.
+                        for dev in sorted(old):
+                            self._evict_hub_worker(ws_id, dev)
+                        entry["dir"] = desired_dir
+                        with self._lock:
+                            self._ws_lookup[ws_id] = entry
+                except Exception:  # noqa: BLE001
+                    pass
             if f is None:
                 # went local / deleted on this host: revoke every member
                 with self._lock:
@@ -3309,6 +3506,54 @@ def record_pending_adopt(hub_id: str, ws_id: str,
         log.warning("ws pending adopt persist failed: %s", exc)
 
 
+def _archived_workspace_objects() -> list:
+    """Newest archived object per workspace id, preserving ownership fields.
+
+    Archived workspaces intentionally remain in desired sync state: their
+    lifecycle datoms must keep flowing while the directory lives under
+    ``workspaces/.trash`` or a restore transition could never converge back
+    onto peers (klanker#268).
+    """
+    try:
+        from agents_workspace import Host, Workspace
+        from agents_workspace.workspace import _ownership_from_meta
+    except Exception:  # noqa: BLE001
+        return []
+    try:
+        host = Host.from_env()
+        rows = host.list_archived_workspaces()
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    seen = set()
+    for row in rows:
+        ws_id = str(row.get("id") or "").strip()
+        if not ws_id or ws_id in seen:
+            continue
+        root = Path(str(row.get("dir") or ""))
+        meta = _read_json(root / "workspace.json")
+        try:
+            ws = Workspace(
+                host=host,
+                dir=root,
+                workdir=root / "work",
+                id=ws_id,
+                label=str(meta.get("label") or row.get("label") or ""),
+                default_persona=str(meta.get("default_persona") or "default"),
+                parent_workspace=str(meta.get("parent_workspace") or ""),
+                isolation=str(meta.get("isolation") or ""),
+                image=str(meta.get("image") or ""),
+                origin_host_id=str(meta.get("origin_host_id") or row.get("origin_host_id") or ""),
+                **_ownership_from_meta(meta),
+                apply_overrides=False,
+            )
+        except Exception:  # noqa: BLE001 - malformed archive fails closed/local
+            continue
+        seen.add(ws_id)
+        out.append(ws)
+    return out
+
+
 def sync_workspaces() -> dict:
     """ws_id -> desired sync state for emittable ws.
 
@@ -3329,7 +3574,11 @@ def sync_workspaces() -> dict:
     from agents_workspace import Workspace
 
     out = {}
-    for ws in Workspace.list_all():
+    active_workspaces = Workspace.list_all()
+    archived_by_id = {str(ws.id): ws for ws in _archived_workspace_objects()}
+    for ws in active_workspaces:
+        archived_by_id.pop(str(ws.id), None)  # active path wins after restore
+    for ws in [*active_workspaces, *archived_by_id.values()]:
         syncable = getattr(ws, "is_syncable", None)
         if callable(syncable):
             if not syncable():
@@ -3347,6 +3596,7 @@ def sync_workspaces() -> dict:
             "origin_host_id": _origin_host_id(ws),
             "policy": _effective_policy(ws),
             "metadata": _workspace_metadata(ws),
+            "archived": str(ws.id) in archived_by_id,
         }
     return out
 

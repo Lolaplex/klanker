@@ -925,15 +925,14 @@ describe("composer cleanup", () => {
     }
   });
 
-  it("keeps the auto wire field while dropping client turn-mode plumbing", () => {
+  it("passes the canonical plain-LLM turn mode after one-time legacy cleanup", () => {
     const app = src("src/App.tsx");
-    assert.ok(app.includes('turn_mode: "auto"'), "App no longer passes turn_mode as permanent auto");
-    assert.doesNotMatch(app, /readTurnMode|writeTurnMode|TurnMode/, "App still imports turn-mode plumbing");
+    assert.ok(app.includes("readTurnMode()"), "App no longer passes the selected plain-LLM turn mode");
     const tm = src("src/services/turnMode.ts");
-    assert.doesNotMatch(tm, /readTurnMode|writeTurnMode|export type TurnMode|export const TURN_MODE_STORAGE_KEY/);
+    assert.match(tm, /export type TurnMode = "ask" \| "plan" \| "auto" \| "bypass"/);
     assert.match(tm, /migrateLegacyTurnMode/);
     const api = src("src/services/api.ts");
-    assert.match(api, /turn_mode: "auto";/, "streamChat still exposes non-auto turn modes");
+    assert.match(api, /turn_mode: "ask" \| "plan" \| "auto" \| "bypass"/, "streamChat does not expose canonical turn modes");
     const main = src("src/main.tsx");
     assert.match(main, /migrateLegacyTurnMode\(\);/, "boot does not invoke the legacy turn-mode cleanup");
   });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bot, Brain, Check, ChevronDown, RefreshCw, Star, Zap } from "lucide-react";
+import { Brain, Check, ChevronDown, RefreshCw, Star, Zap } from "lucide-react";
 import type { ExecutionOptions, ModelPick, ProviderRow } from "../types/klanker";
 import { groupRows, isStarred, parseFreeId, pickerEligible, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
 import { modelDisplayLabel, prettifyModelId, providerDisplayName } from "../providerDisplay";
@@ -24,6 +24,7 @@ import { speedBadgeLabel } from "../acpModes";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
+import { VendorBadge } from "./VendorBadge";
 
 type EffortMenuTarget =
   | { kind: "family"; family: EffortFamilyGroup<PickRow> }
@@ -561,7 +562,7 @@ export function ProviderModelPicker({
           } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
         >
           <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
-          {row.provider.toLowerCase().startsWith("acp.") ? <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" /> : null}
+          <VendorBadge provider={row.provider} model={row.model} />
           <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{primaryFor(row)}</span>
           {soloEffort ? (
             <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">
@@ -620,7 +621,7 @@ export function ProviderModelPicker({
           } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
         >
           <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
-          {family.provider.toLowerCase().startsWith("acp.") ? <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" /> : null}
+          <VendorBadge provider={family.provider} model={family.base} />
           <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">
             {prettifyModelId(family.base)}
           </span>
@@ -705,7 +706,7 @@ export function ProviderModelPicker({
             onClick={() => setExpandedAgents((cur) => ({ ...cur, [provider.name]: !(expandedAgents[provider.name] ?? activeAgent) }))}
             className="flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-ink-secondary hover:bg-hover hover:text-ink-primary"
           >
-            <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+            <VendorBadge provider={provider.name} />
             <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink-primary">{label}</span>
             <span className="shrink-0 rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">ACP</span>
             <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{count} {count === 1 ? "model" : "models"}</span>
@@ -764,7 +765,7 @@ export function ProviderModelPicker({
           }`}
         >
           {stale ? <RefreshCw className={`${tIconCls} shrink-0 text-ink-dim`} /> : null}
-          {isAcpPick ? <Bot className={`${tIconCls} shrink-0 text-ink-secondary cq-hide`} /> : null}
+          {active && pick?.provider ? <VendorBadge provider={pick.provider} model={pick.model || ""} className="cq-hide" /> : null}
           {isAcpPick && pick?.model ? (
             // The agent prefix and bot icon drop below ~480px of strip room
             // (container query, not viewport); the model name ellipsizes and

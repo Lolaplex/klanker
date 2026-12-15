@@ -3,8 +3,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from klanker.prompt import save_system_prompt, system_prompt_file
 from klanker.sensing import HostCapabilities, probe_host
+
+
+@pytest.fixture(autouse=True)
+def _pin_auto_turn_mode(monkeypatch):
+    # Prompt cache materialization is mode-scoped by design; these tests pin
+    # the default mode instead of inheriting whichever turn-mode test ran first.
+    monkeypatch.setenv("KLANKER_TURN_MODE", "auto")
 
 
 def test_save_system_prompt_uses_host_run(tmp_path, monkeypatch):

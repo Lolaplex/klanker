@@ -19,6 +19,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   ollama: "Ollama",
   "ollama.local": "Ollama",
   echo: "Echo",
+  cohere: "Cohere",
   "acp.devin": "Devin",
   "acp.claude": "Claude Code",
   "acp.codex": "Codex",
@@ -127,4 +128,62 @@ export function modelDisplayLabel(model: string, explicitName?: string): string 
   const name = (explicitName || "").trim();
   if (name) return name;
   return prettifyModelId(model) || model.trim();
+}
+
+export interface VendorBadgeSpec {
+  key: string;
+  monogram: string;
+  label: string;
+  bg: string;
+  fg: string;
+}
+
+const VENDOR_BADGES: Record<string, Omit<VendorBadgeSpec, "key">> = {
+  anthropic: { monogram: "AN", label: "Anthropic", bg: "#4a2d21", fg: "#ffb08a" },
+  openai: { monogram: "OA", label: "OpenAI", bg: "#173b35", fg: "#7de3c3" },
+  google: { monogram: "GM", label: "Gemini", bg: "#1e3a5f", fg: "#8ab4ff" },
+  gemini: { monogram: "GM", label: "Gemini", bg: "#1e3a5f", fg: "#8ab4ff" },
+  deepseek: { monogram: "DS", label: "DeepSeek", bg: "#26324f", fg: "#9db7ff" },
+  xai: { monogram: "XI", label: "xAI", bg: "#33213f", fg: "#d4a7ff" },
+  grok: { monogram: "XI", label: "xAI", bg: "#33213f", fg: "#d4a7ff" },
+  groq: { monogram: "GQ", label: "Groq", bg: "#3d2815", fg: "#ffbe73" },
+  openrouter: { monogram: "OR", label: "OpenRouter", bg: "#263b3f", fg: "#8fd6dd" },
+  ollama: { monogram: "OL", label: "Ollama", bg: "#30343f", fg: "#c7cede" },
+  lmstudio: { monogram: "LM", label: "LM Studio", bg: "#332d45", fg: "#c4b5fd" },
+  mistral: { monogram: "MI", label: "Mistral", bg: "#432f1e", fg: "#ffb36b" },
+  cohere: { monogram: "CO", label: "Cohere", bg: "#1f4038", fg: "#91e4c1" },
+  acp: { monogram: "AG", label: "Agent", bg: "#20344d", fg: "#94c7ff" },
+};
+
+const FALLBACK_COLORS: Array<[string, string]> = [
+  ["#343a46", "#d4dbe8"],
+  ["#3b3446", "#d7c9f2"],
+  ["#463438", "#f0bec7"],
+  ["#31463c", "#b5dfc7"],
+  ["#464134", "#e4d5a8"],
+  ["#2f4149", "#a9d7e3"],
+];
+
+function vendorKey(raw: string): string {
+  const clean = raw.trim().toLowerCase().replace(/\.(local|default)$/i, "");
+  if (!clean) return "";
+  if (clean.startsWith("acp.")) return clean === "acp" ? "acp" : stripProviderSlug(clean).toLowerCase();
+  return clean;
+}
+
+/** Deterministic vendor badge description for one provider/model pair.
+ *  OpenRouter-style model prefixes win over the transport provider so a
+ *  routed row shows the model vendor; unknown providers receive a stable
+ *  two-letter monogram and hash-derived dark-surface color pair. */
+export function providerVendorBadge(provider: string, model = ""): VendorBadgeSpec {
+  const modelVendor = model.includes("/") ? model.split("/", 1)[0].trim().toLowerCase() : "";
+  const key = vendorKey(modelVendor || provider);
+  const known = VENDOR_BADGES[key];
+  if (known) return { key, ...known };
+  const base = stripProviderSlug(key || provider).trim() || "provider";
+  const letters = base.replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase() || "PR";
+  let hash = 0;
+  for (const ch of base.toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const [bg, fg] = FALLBACK_COLORS[hash % FALLBACK_COLORS.length];
+  return { key: base.toLowerCase(), monogram: letters, label: providerDisplayName(provider), bg, fg };
 }

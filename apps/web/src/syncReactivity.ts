@@ -50,10 +50,11 @@ export function syncReactivityEffect(ev: RelayEvent): SyncReactivityEffect | nul
   if (!ev || typeof ev.kind !== "string") return null;
   const workspace = (ev.workspace || "").trim() || undefined;
   if (ev.kind === "workspace.changed") {
-    // Share announce/revoke or a policy patch: the workspace list itself
-    // plus every scoped lane underneath it may have changed.
+    // Share announce/revoke, a policy patch, or a synced archive/restore:
+    // the workspace list itself plus every scoped lane underneath it may
+    // have changed. Archive rows are a workspace-lifecycle projection too.
     return {
-      domains: ["workspaces", "personas", "sessions"],
+      domains: ["workspaces", "personas", "sessions", "archive"],
       refreshWorkspaces: true,
       refreshSessions: false,
       workspace,

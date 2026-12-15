@@ -204,6 +204,8 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
 
     from .gating import apply_approval_env, telegram_refusal, telegram_would_poll
     from .overlay import ensure_workspace_overlay, install_overlay
+    from .turn_modes import install_relay_turn_mode_compat
+    from .ws_lifecycle import install_workspace_lifecycle_hooks
 
     refusal = telegram_refusal(no_telegram=no_telegram)
     if refusal:
@@ -218,6 +220,9 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             file=sys.stderr,
         )
         return 1
+
+    install_relay_turn_mode_compat()
+    install_workspace_lifecycle_hooks()
 
     entry_ws = host.resolve_entry_workspace()
     entry_ws.ensure()

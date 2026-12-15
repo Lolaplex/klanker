@@ -3,8 +3,12 @@ import { ArrowUp, Mic, Paperclip, Square, X } from "lucide-react";
 import type { ExecutionOptions, KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
 import { api } from "../services/api";
 import {
+  TURN_MODES,
   acpPrefFromExecutionOptions,
   readAcpPref,
+  readTurnMode,
+  writeTurnMode,
+  type TurnMode,
 } from "../services/turnMode";
 import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi";
 import type { OutAttachment } from "./ChatConsole";
@@ -109,6 +113,12 @@ export function PowerComposer(props: {
   const effectiveMode = serverAcpPref.mode || legacyAcpPref.mode || providerRow?.mode || modes[0] || "";
   const setAgentMode = (mode: string) => {
     onExecutionOptionsChange?.({ acp_mode: mode });
+  };
+  const [plainMode, setPlainMode] = useState<TurnMode>(() => readTurnMode());
+  const setPlainModePersisted = (mode: string) => {
+    const next = mode === "ask" || mode === "plan" || mode === "auto" || mode === "bypass" ? mode : "auto";
+    writeTurnMode(next);
+    setPlainMode(next);
   };
 
   useEffect(() => {
@@ -383,6 +393,13 @@ export function PowerComposer(props: {
               value={effectiveMode}
               disabled={providersDisabled}
               onChange={setAgentMode}
+            />
+          ) : !isAcp ? (
+            <AgentModePicker
+              modes={TURN_MODES}
+              value={plainMode}
+              disabled={providersDisabled}
+              onChange={setPlainModePersisted}
             />
           ) : null}
           <ProviderModelPicker

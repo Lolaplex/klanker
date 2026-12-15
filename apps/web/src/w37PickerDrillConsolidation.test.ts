@@ -214,7 +214,7 @@ describe("agent mode icon control", () => {
     }
   });
 
-  it("composer shows the control for mode-capable ACP picks and hides it for plain providers", async () => {
+  it("composer shows agent modes for ACP and the canonical four-mode control for plain providers", async () => {
     const acp = await renderInDom(React.createElement(PowerComposer, composerProps({
       providers: [devinCaps],
       pick: { provider: "acp.devin", model: "adaptive", options: {} },
@@ -233,7 +233,7 @@ describe("agent mode icon control", () => {
       onExecutionOptionsChange: () => {},
     })));
     try {
-      assert.equal(document.querySelector('[data-testid="agent-mode-trigger"]'), null, "plain LLM providers have no modes — no control");
+      assert.ok(document.querySelector('[data-testid="agent-mode-trigger"]'), "plain LLM providers must show the canonical mode control");
     } finally {
       plain.unmount();
     }
@@ -247,6 +247,33 @@ describe("agent mode icon control", () => {
       assert.equal(document.querySelector('[data-testid="agent-mode-trigger"]'), null, "ACP agents without a modes capability hide the control");
     } finally {
       noCaps.unmount();
+    }
+  });
+
+
+  it("plain-LLM mode control persists every canonical mode and marks bypass as dangerous", async () => {
+    const plain = await renderInDom(React.createElement(PowerComposer, composerProps({
+      providers: [{ name: "anthropic", kind: "llm", models: ["claude-sonnet-4-5"] }] as never,
+      pick: { provider: "anthropic", model: "claude-sonnet-4-5", options: {} },
+      executionOptions: {},
+      onExecutionOptionsChange: () => {},
+    })));
+    try {
+      for (const mode of ["ask", "plan", "auto", "bypass"]) {
+        await click(document.querySelector('[data-testid="agent-mode-trigger"]') as HTMLButtonElement);
+        const row = document.querySelector(`[data-testid="agent-mode-row-${mode}"]`) as HTMLButtonElement;
+        assert.ok(row, `${mode} row missing`);
+        await click(row);
+        assert.equal(localStorage.getItem("klanker.turnMode"), mode, `${mode} did not persist`);
+      }
+      await click(document.querySelector('[data-testid="agent-mode-trigger"]') as HTMLButtonElement);
+      const bypass = document.querySelector('[data-testid="agent-mode-row-bypass"]') as HTMLButtonElement;
+      assert.ok(bypass.className.includes("text-amber"), "bypass row lacks the amber danger treatment");
+      assert.ok((bypass.textContent || "").includes("no approval prompts"), "bypass warning copy missing");
+      const trigger = document.querySelector('[data-testid="agent-mode-trigger"]') as HTMLButtonElement;
+      assert.ok(trigger.className.includes("text-amber"), "active bypass trigger lacks the amber warning treatment");
+    } finally {
+      plain.unmount();
     }
   });
 

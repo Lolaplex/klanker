@@ -132,6 +132,7 @@ import {
   cleanExecutionOptions,
   legacyExecutionOptionsForPick,
   mergeExecutionOptions,
+  readTurnMode,
 } from "./services/turnMode";
 import { markSessionRead, sessionReadKey } from "./readState";
 import { newestSession } from "./sidebarTime";
@@ -1735,7 +1736,7 @@ export function App() {
         thought_level: providerIsAcp ? options.thought_level || acpProviderRow?.thought_level || acpProviderRow?.thought_levels?.[0] || undefined : undefined,
         speed: providerIsAcp ? options.speed || acpProviderRow?.speed || acpProviderRow?.speeds?.[0] || undefined : undefined,
         reasoning: !providerIsAcp ? reasoning : undefined,
-        turn_mode: "auto" as const,
+        turn_mode: providerIsAcp ? "auto" : readTurnMode(),
         attachments: attachments && attachments.length ? attachments : undefined,
       };
       // A dead client stream (iOS "Load failed", suspend, network switch) is

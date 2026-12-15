@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { modelDisplayLabel, prettifyModelId } from "./providerDisplay.ts";
+import { modelDisplayLabel, prettifyModelId, providerVendorBadge } from "./providerDisplay.ts";
 
 // klanker#259: fallback humanization for model ids without a provider-supplied
 // name (ACP agents, manual manifest entries). Examples pin the board card's
@@ -61,5 +61,41 @@ describe("modelDisplayLabel", () => {
     assert.equal(modelDisplayLabel("openai/gpt-5.2"), "GPT 5.2");
     assert.equal(modelDisplayLabel("openai/gpt-5.2", ""), "GPT 5.2");
     assert.equal(modelDisplayLabel("openai/gpt-5.2", "   "), "GPT 5.2");
+  });
+});
+
+
+// klanker#269: deterministic vendor monograms in the picker. Known vendors pin
+// brand identity; custom providers pin a stable non-empty two-letter fallback.
+describe("providerVendorBadge", () => {
+  it("pins distinct known vendor monograms", () => {
+    const vendors = ["anthropic", "openai", "google", "deepseek", "xai", "groq", "openrouter", "ollama", "lmstudio", "mistral", "cohere"];
+    const specs = vendors.map((vendor) => providerVendorBadge(vendor));
+    assert.deepEqual(specs.map((spec) => spec.monogram), ["AN", "OA", "GM", "DS", "XI", "GQ", "OR", "OL", "LM", "MI", "CO"]);
+    assert.equal(new Set(specs.map((spec) => spec.monogram)).size, vendors.length);
+    for (const spec of specs) {
+      assert.match(spec.bg, /^#[0-9a-f]{6}$/);
+      assert.match(spec.fg, /^#[0-9a-f]{6}$/);
+    }
+  });
+
+  it("prefers routed model vendor prefixes over the transport provider", () => {
+    assert.equal(providerVendorBadge("openrouter", "anthropic/claude-sonnet-4-5").monogram, "AN");
+    assert.equal(providerVendorBadge("openrouter", "openai/gpt-5.2").monogram, "OA");
+  });
+
+  it("normalizes local/default suffixes and ACP agent slugs", () => {
+    assert.equal(providerVendorBadge("anthropic.local").monogram, "AN");
+    assert.equal(providerVendorBadge("openai.default").monogram, "OA");
+    assert.equal(providerVendorBadge("acp.devin").monogram, "DE");
+  });
+
+  it("uses deterministic two-letter fallbacks for custom providers", () => {
+    const one = providerVendorBadge("my-custom-lab");
+    const two = providerVendorBadge("my-custom-lab");
+    assert.equal(one.monogram, "MY");
+    assert.deepEqual(one, two);
+    assert.notEqual(providerVendorBadge("other-lab").monogram, "");
+    assert.match(providerVendorBadge("!!").monogram, /^PR$/);
   });
 });

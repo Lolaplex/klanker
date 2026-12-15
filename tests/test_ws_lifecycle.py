@@ -1,0 +1,186 @@
+"""klanker#268: synced workspace archive lifecycle datoms."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from pathlib import Path
+
+from agents_store import connect
+
+from klanker.ws_lifecycle import (
+    ensure_ws_lifecycle_domains,
+    install_workspace_lifecycle_hooks,
+    read_workspace_lifecycle,
+    write_workspace_lifecycle,
+)
+
+
+def _host(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    return host
+
+
+def _create_pair(host):
+    host.create("home")  # never archive the home workspace in tests
+    ws = host.create("wsx")
+    return ws
+
+
+@contextmanager
+def _lifecycle_hooks():
+    from agents_workspace import Host
+
+    original_delete = Host.delete
+    original_restore = Host.restore_workspace
+    try:
+        install_workspace_lifecycle_hooks()
+        yield
+    finally:
+        Host.delete = original_delete
+        Host.restore_workspace = original_restore
+
+
+def test_lifecycle_write_and_projection_roundtrip(tmp_path, monkeypatch):
+    host = _host(tmp_path, monkeypatch)
+    ws = _create_pair(host)
+
+    assert write_workspace_lifecycle(
+        ws.dir, "wsx", label="Workspace X", archived=True, node="nodeA")
+    conn = connect(ws.dir / "store.db")
+    try:
+        ensure_ws_lifecycle_domains(conn)
+        row = read_workspace_lifecycle(conn, "wsx")
+    finally:
+        conn.close()
+    assert row["archived"] == "true"
+    assert row["label"] == "Workspace X"
+    assert row["lifecycle_host"] == "nodeA"
+    assert row["archived_at"]
+
+    assert write_workspace_lifecycle(
+        ws.dir, "wsx", label="Workspace X", archived=False, node="nodeA")
+    conn = connect(ws.dir / "store.db")
+    try:
+        row = read_workspace_lifecycle(conn, "wsx")
+    finally:
+        conn.close()
+    assert row["archived"] == "false"
+    assert row["archived_at"] == ""
+
+
+def test_lifecycle_datoms_replicate_through_wssync(tmp_path):
+    from test_wssync import FakeLink
+
+    link = FakeLink("wsx", tmp_path / "a", tmp_path / "b")
+    try:
+        assert write_workspace_lifecycle(
+            link.a.ws_dir, "wsx", label="Workspace X", archived=True, node="nodeA")
+        link.a.drain()
+        link.pump()
+        row = read_workspace_lifecycle(link.b.conn, "wsx")
+        assert row["archived"] == "true"
+        assert row["label"] == "Workspace X"
+        assert row["lifecycle_host"] == "nodeA"
+    finally:
+        link.a.close()
+        link.b.close()
+
+
+def test_host_hooks_write_archive_and_restore_before_physical_move(tmp_path, monkeypatch):
+    host = _host(tmp_path, monkeypatch)
+    ws = _create_pair(host)
+    with _lifecycle_hooks():
+        archive_path = host.delete("wsx")
+        row = host.list_archived_workspaces()[0]
+        assert Path(row["dir"]) == archive_path
+        conn = connect(archive_path / "store.db")
+        try:
+            archived = read_workspace_lifecycle(conn, "wsx")
+        finally:
+            conn.close()
+        assert archived["archived"] == "true"
+        assert archived["archived_at"]
+
+        host.restore_workspace(row["archive_id"])
+        conn = connect(ws.dir / "store.db")
+        try:
+            restored = read_workspace_lifecycle(conn, "wsx")
+        finally:
+            conn.close()
+        assert restored["archived"] == "false"
+        assert restored["archived_at"] == ""
+
+
+def test_sync_workspaces_keeps_synced_archives_on_the_wire(tmp_path, monkeypatch):
+    host = _host(tmp_path, monkeypatch)
+    ws = _create_pair(host)
+    host.update_workspace("wsx", sync_policy="synced", sync_hosts=["dev-a"])
+    archive_path = host.delete("wsx")
+
+    from klanker.wssync import sync_workspaces
+
+    rows = sync_workspaces()
+    assert "wsx" in rows
+    assert rows["wsx"]["archived"] is True
+    assert Path(rows["wsx"]["dir"]) == archive_path
+    assert rows["wsx"]["hosts"] == frozenset({"dev-a"})
+    assert rows["wsx"]["policy"] == "synced"
+
+
+def test_sync_runtime_applies_replicated_archive_and_restore_truth(tmp_path, monkeypatch):
+    host = _host(tmp_path, monkeypatch)
+    ws = _create_pair(host)
+    host.update_workspace("wsx", sync_policy="synced", sync_hosts=["dev-a"])
+
+    from klanker.wssync import SyncRuntime
+
+    rt = SyncRuntime()
+    with _lifecycle_hooks():
+        assert write_workspace_lifecycle(
+            ws.dir, "wsx", label="wsx", archived=True, node="nodeA")
+        assert rt.apply_workspace_lifecycle("wsx") is True
+        assert host.workspace_exists("wsx") is False
+        archived = host.list_archived_workspaces()
+        assert len(archived) == 1
+
+        assert write_workspace_lifecycle(
+            archived[0]["dir"], "wsx", label="wsx", archived=False, node="nodeA")
+        assert rt.apply_workspace_lifecycle("wsx") is True
+        assert host.workspace_exists("wsx") is True
+        assert host.list_archived_workspaces() == []
+
+
+def test_hard_delete_does_not_mint_lifecycle_truth(tmp_path, monkeypatch):
+    host = _host(tmp_path, monkeypatch)
+    ws = _create_pair(host)
+    with _lifecycle_hooks():
+        host.delete("wsx", hard=True)
+        assert not (ws.dir / "store.db").exists()
+        assert host.list_archived_workspaces() == []
+
+
+def test_synced_archive_refuses_to_move_when_lifecycle_write_fails(tmp_path, monkeypatch):
+    host = _host(tmp_path, monkeypatch)
+    ws = _create_pair(host)
+    host.update_workspace("wsx", sync_policy="synced", sync_hosts=["dev-a"])
+
+    import klanker.ws_lifecycle as lifecycle
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("store unavailable")
+
+    monkeypatch.setattr(lifecycle, "write_workspace_lifecycle", broken)
+    with _lifecycle_hooks():
+        try:
+            host.delete("wsx")
+        except RuntimeError as exc:
+            assert "store unavailable" in str(exc)
+        else:  # pragma: no cover - explicit failure oracle
+            raise AssertionError("synced archive moved without lifecycle truth")
+        assert host.workspace_exists("wsx") is True
+        assert host.list_archived_workspaces() == []
+        assert ws.dir.exists()
