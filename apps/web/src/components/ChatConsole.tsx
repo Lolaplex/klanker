@@ -1,5 +1,5 @@
 import { Bot, Copy, GitFork, Paperclip, RotateCcw, User, Volume2 } from "lucide-react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { focusWithoutScroll, shouldSubmitOnEnter } from "../chatUi";
 import type { HostBinding, HostRow } from "../hostPicker";
 import { api } from "../services/api";
@@ -96,6 +96,9 @@ interface ChatConsoleProps {
   approvalQueue?: { index: number; total: number };
   /** Small persona mark for the thinking line. The shell owns the state. */
   thinkingMark?: React.ReactNode;
+  /** Newest-message render window. Tests can lower it; production keeps the
+   *  default bounded slice so long threads do not mount hundreds of bubbles. */
+  visibleWindow?: number;
 }
 
 export const ChatConsole: React.FC<ChatConsoleProps> = ({
@@ -133,6 +136,7 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
   emptyState,
   approvalQueue,
   thinkingMark,
+  visibleWindow = 80,
 }) => {
   const [files, setFiles] = useState<OutAttachment[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -154,6 +158,9 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
   const activeSessionRef = useRef("");
   const liveTimelineRef = useRef(false);
   const wasLoadingRef = useRef(false);
+  const windowSize = Math.max(1, Math.floor(visibleWindow || 80));
+  const [renderLimit, setRenderLimit] = useState(windowSize);
+  const expandAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
 
   const scrollToBottom = () => {
     const el = listRef.current;
@@ -197,6 +204,18 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
     liveTimelineRef.current = false;
     steerSeenRef.current.clear();
   }, [activeSession, workspace, persona, instance.id]);
+
+  useEffect(() => {
+    setRenderLimit(windowSize);
+  }, [windowSize, activeSession, workspace, persona, instance.id]);
+
+  useLayoutEffect(() => {
+    const anchor = expandAnchorRef.current;
+    const el = listRef.current;
+    if (!anchor || !el) return;
+    expandAnchorRef.current = null;
+    el.scrollTop = anchor.scrollTop + (el.scrollHeight - anchor.scrollHeight);
+  }, [renderLimit]);
 
   useEffect(() => {
     if (isLoading && !wasLoadingRef.current) {
@@ -448,6 +467,17 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
   const streamingBubble = isLoading && last?.role === "klanker";
   const displaySpeaker = speakerName || instance.name;
   const timelineTargetId = streamingBubble && last ? last.id : lastAssistantIdx >= 0 ? messages[lastAssistantIdx].id : "";
+  const hiddenCount = Math.max(0, messages.length - renderLimit);
+  const visibleMessages = useMemo(
+    () => messages.slice(hiddenCount),
+    [messages, hiddenCount]
+  );
+  const timelineTargetInWindow = !!timelineTargetId && visibleMessages.some((m) => m.id === timelineTargetId);
+  const expandEarlier = () => {
+    const el = listRef.current;
+    if (el) expandAnchorRef.current = { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop };
+    setRenderLimit((cur) => Math.min(messages.length, cur + windowSize));
+  };
   const messageOrdinals = new Map<string, number>();
   let ordinal = 0;
   for (const m of messages) {
@@ -486,10 +516,21 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
           const el = e.currentTarget;
           stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           setShowJump(!stickRef.current);
+          if (el.scrollTop < 48 && hiddenCount > 0) expandEarlier();
         }}
         className="flex-1 overflow-y-auto overscroll-y-contain p-4 space-y-4 select-text"
       >
         <div className={messages.length === 0 ? "mx-auto flex min-h-full w-full max-w-3xl flex-col space-y-4" : "mx-auto w-full max-w-3xl space-y-4"}>
+        {hiddenCount > 0 ? (
+          <button
+            type="button"
+            onClick={expandEarlier}
+            data-testid="show-earlier-messages"
+            className="mx-auto block rounded-full border border-subtle bg-surface px-3 py-1.5 text-[10px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
+          >
+            Show earlier messages ({hiddenCount} hidden)
+          </button>
+        ) : null}
         {steerEvents.length ? (
           <div className="flex flex-col gap-1" data-testid="steer-events">
             {steerEvents.map((s) => (
@@ -513,7 +554,8 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
             </p>
           </div>
         ) : (
-          messages.map((m, i) => {
+          visibleMessages.map((m, i) => {
+            const originalIndex = hiddenCount + i;
             const turn = m.role === "klanker" ? turnTimelines.get(m.timestamp) : undefined;
             return (
             <React.Fragment key={m.id}>
@@ -528,7 +570,7 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
                 liveThought={streamingBubble && m.id === last?.id ? liveThought : ""}
                 thinkingMark={streamingBubble && m.id === last?.id ? thinkingMark : undefined}
                 imageFor={(name) => imageCacheRef.current.get(name) || null}
-                onRegenerate={i === lastAssistantIdx && !isLoading ? regenerate : undefined}
+                onRegenerate={originalIndex === lastAssistantIdx && !isLoading ? regenerate : undefined}
                 onFork={forkFrom(m)}
                 metricsFallback={turn ? {
                   elapsed_ms: turn.elapsedMs,
@@ -545,7 +587,7 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
           })
         )}
 
-        {!timelineTargetId && messages.length > 0 ? timelineNode : null}
+        {(!timelineTargetId || !timelineTargetInWindow) && messages.length > 0 ? timelineNode : null}
         {(isLoading || (remoteActive && last?.role === "user")) && !streamingBubble && (
           <div className="flex flex-col items-start">
             <div className="flex items-center space-x-1.5 mb-1 text-[10px] text-ink-dim px-1">
@@ -643,20 +685,7 @@ export function formatMessageMetrics(m: ChatMessage, fallback?: MessageMetricsFa
   return parts.length ? parts.join(" · ") : null;
 }
 
-const MessageBubble = React.memo(function MessageBubble({
-  instance,
-  message,
-  name,
-  thinking,
-  streaming = false,
-  streamStatus = null,
-  liveThought = "",
-  thinkingMark,
-  imageFor,
-  onRegenerate,
-  onFork,
-  metricsFallback,
-}: {
+interface MessageBubbleProps {
   instance: KlankerInstance;
   message: ChatMessage;
   name: string;
@@ -678,7 +707,50 @@ const MessageBubble = React.memo(function MessageBubble({
   /** Turn usage aggregated from session trace events — fills the metrics
    *  line when the message row lost its client-side usage fields. */
   metricsFallback?: MessageMetricsFallback;
-}) {
+}
+
+/** Allocation-free render oracle for the bounded-window tests. A total-only
+ *  counter avoids retaining message ids while proving whether memoized old
+ *  bubbles actually re-entered React's render pass. */
+export const chatBubbleRenderStats = { renders: 0 };
+
+function sameMetrics(a?: MessageMetricsFallback, b?: MessageMetricsFallback): boolean {
+  if (!a || !b) return a === b;
+  return a.elapsed_ms === b.elapsed_ms
+    && a.tokens_in === b.tokens_in
+    && a.tokens_out === b.tokens_out
+    && a.cost_usd === b.cost_usd;
+}
+
+function messageBubblePropsEqual(prev: MessageBubbleProps, next: MessageBubbleProps): boolean {
+  return prev.instance === next.instance
+    && prev.message === next.message
+    && prev.name === next.name
+    && prev.thinking === next.thinking
+    && prev.streaming === next.streaming
+    && prev.streamStatus === next.streamStatus
+    && prev.liveThought === next.liveThought
+    && prev.thinkingMark === next.thinkingMark
+    && !!prev.onRegenerate === !!next.onRegenerate
+    && !!prev.onFork === !!next.onFork
+    && sameMetrics(prev.metricsFallback, next.metricsFallback);
+}
+
+const MessageBubble = React.memo(function MessageBubble({
+  instance,
+  message,
+  name,
+  thinking,
+  streaming = false,
+  streamStatus = null,
+  liveThought = "",
+  thinkingMark,
+  imageFor,
+  onRegenerate,
+  onFork,
+  metricsFallback,
+}: MessageBubbleProps) {
+  chatBubbleRenderStats.renders += 1;
   const mine = message.role === "user";
   const speakerLabel = mine
     ? (message.actor?.displayName || message.actor?.username || "USER")
@@ -716,7 +788,7 @@ const MessageBubble = React.memo(function MessageBubble({
     openMenu(e, items);
   };
   return (
-    <div onContextMenu={openMessageMenu} className={`group flex w-full ${mine ? "justify-end" : "justify-start"}`}>
+    <div data-testid="chat-message" data-message-id={message.id} onContextMenu={openMessageMenu} className={`group flex w-full ${mine ? "justify-end" : "justify-start"}`}>
       <div className={`flex min-w-0 flex-col ${mine ? "max-w-[85%] items-end" : "w-full max-w-full items-start"}`}>
         <div className="mb-1 flex select-none items-center space-x-1.5 px-1 text-[10px] text-ink-dim">
           {mine ? (
@@ -846,7 +918,7 @@ const MessageBubble = React.memo(function MessageBubble({
       </div>
     </div>
   );
-});
+}, messageBubblePropsEqual);
 
 function useCoarsePointer(): boolean {
   const [coarse, setCoarse] = useState(() =>

@@ -188,7 +188,7 @@ describe("W12D picker and composer ACP split", () => {
     { name: "acp.devin", kind: "acp-agent", command: "devin acp", models: ["adaptive", "swe-2-1-medium", "claude-opus-5-5-medium"] },
   ];
 
-  it("separates MODELS from CODING AGENTS, exposes Devin models, and renders Bot + Devin · model", async () => {
+  it("separates MODELS from CODING AGENTS, exposes Devin models, and renders the vendor badge + Devin · model", async () => {
     const chosen: unknown[] = [];
     const r = await renderInDom(React.createElement(ProviderModelPicker, {
       placement: "composer",
@@ -206,7 +206,7 @@ describe("W12D picker and composer ACP split", () => {
       assert.ok((trigger.textContent || "").includes("Medium"), "W23: effort tag missing on ACP trigger");
       assert.ok(trigger.querySelector("svg"), "trigger icon missing");
       const pickerSrc = src("src/components/ProviderModelPicker.tsx");
-      assert.ok(/\{isAcpPick \? <Bot className=.*cq-hide/.test(pickerSrc), "ACP trigger Bot icon missing (cq-hide collapses it inside narrow strips)");
+      assert.ok(pickerSrc.includes("<VendorBadge provider={pick.provider}"), "ACP trigger vendor badge missing (cq-hide collapses it inside narrow strips)");
       click(trigger);
       await flush(20);
       const text = document.body.textContent || "";

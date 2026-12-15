@@ -399,6 +399,7 @@ def _build_fast_system_prompt(
     use_escalate_sentinel: bool,
     speaker_user: str = "",
     actor: object = None,
+    turn_mode: str = "auto",
 ) -> str:
     """Build a lean, static, KV-prefix-cacheable system prompt for fast turns."""
     persona_name, persona_append = _load_persona_prompt(ws, persona_id)
@@ -423,6 +424,14 @@ def _build_fast_system_prompt(
             f"checking live state/calendar/inbox, or taking any host action, call `{ESCALATE_TOOL_NAME}` "
             f"with a brief reason instead of guessing or saying you lack tools."
         )
+    policy_mode = str(turn_mode or "auto").strip().lower() or "auto"
+    if policy_mode in ("ask", "plan", "bypass"):
+        guidance = {
+            "ask": "Ask mode is active: this fast turn has no tools; if the request would require a mutation, explain that approval is required before implementation.",
+            "plan": "Plan mode is active: produce a concrete plan only; do not claim or attempt host/workspace mutations.",
+            "bypass": "Bypass mode is active for this turn only; stay scoped to the user's explicit request.",
+        }[policy_mode]
+        lines.append(f"- {guidance}")
     parts = ["\n".join(lines)]
     if persona_append:
         parts.append(persona_append)
@@ -797,7 +806,7 @@ def try_fast_turn(
         or os.environ.get("HARNESS_TURN_MODE", "auto").strip().lower()
         or "auto"
     )
-    if turn_mode not in ("auto", "fast"):
+    if turn_mode not in ("ask", "plan", "auto", "bypass", "fast"):
         return False
 
     # Custom LOOP_CMD wrappers (e.g. external wrappers or test scripts) must stay on subprocess.
@@ -817,9 +826,13 @@ def try_fast_turn(
         return False
 
     pure_conv = is_pure_conversational(user_text)
+    # Canonical execution-policy modes are not router tiers. They are already
+    # enforced in the child environment; for the pure-conversational fast path
+    # they classify exactly like auto. Legacy ``fast`` keeps its routing pin.
+    route_mode = "fast" if turn_mode == "fast" else "auto"
     tier = classify_turn(
         user_text,
-        mode=turn_mode,
+        mode=route_mode,
         has_attachments=False,
         history_has_tools=False,
     )
@@ -874,7 +887,7 @@ def try_fast_turn(
         except ValueError:
             history_limit = _HISTORY_LIMIT_DEFAULT
 
-        check_tools = turn_mode == "auto" and not pure_conv
+        check_tools = turn_mode in ("ask", "plan", "auto", "bypass") and not pure_conv
         history_msgs, history_has_tools = _load_session_history(
             ws,
             session_id,
@@ -886,7 +899,7 @@ def try_fast_turn(
             if (
                 classify_turn(
                     user_text,
-                    mode=turn_mode,
+                    mode=route_mode,
                     has_attachments=False,
                     history_has_tools=True,
                 )
@@ -894,7 +907,7 @@ def try_fast_turn(
             ):
                 return False
 
-        use_sentinel = turn_mode == "auto" and not pure_conv
+        use_sentinel = turn_mode in ("ask", "plan", "auto", "bypass") and not pure_conv
         actor_row = getattr(params, "actor", None)
         system_prompt = _build_fast_system_prompt(
             ws=ws,
@@ -903,6 +916,7 @@ def try_fast_turn(
             use_escalate_sentinel=use_sentinel,
             speaker_user=str(getattr(params, "user", "") or ""),
             actor=actor_row if isinstance(actor_row, dict) else None,
+            turn_mode=turn_mode,
         )
     except Exception:  # noqa: BLE001 - fall back to subprocess engine on any setup edge case
         log.debug("in-process fast turn setup fell back to subprocess", exc_info=True)

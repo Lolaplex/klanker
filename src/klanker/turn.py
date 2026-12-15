@@ -208,12 +208,14 @@ def main(argv: list[str] | None = None) -> int:
     from agents_workspace import Workspace
 
     from .gating import apply_approval_env
+    from .turn_modes import apply_turn_mode_policy
 
     # Per-turn context: resolve the workspace this process was spawned for and
     # point the harness at its module overlay. Never mutates a parent process.
     ws = Workspace.from_env()
     os.environ.setdefault("AGENTS_MODULES_DIR", str(ws.modules))
     args = list(sys.argv[1:] if argv is None else argv)
+    apply_turn_mode_policy(args)
     apply_actor_plane_env(ws, args)
     os.environ["AGENTS_STORE_DB"] = str(ws.store_db)
     if not os.environ.get("AGENTS_ACTOR_DID", "").strip():

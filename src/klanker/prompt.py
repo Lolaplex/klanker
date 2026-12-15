@@ -259,17 +259,42 @@ def build_system_prompt(caps: HostCapabilities) -> str:
             "7. Deploy policy:",
             "   - A repo webhook auto-deploys pushed commits on this host (KLANKER_DEPLOY_WEBHOOK). Do NOT call the deploy API after pushing — it queues a duplicate build of the same commit. The deploy API remains for restart, rollback and force-rebuild only.",
         ])
+    lines.extend(turn_mode_policy_lines())
     lines.extend(evidence_policy_lines())
     lines.extend(coding_block(workspace_path()))
 
     return "\n".join(lines).strip()
 
 
+def turn_mode_policy_lines() -> list[str]:
+    """System guidance for the canonical per-turn execution mode."""
+    mode = os.environ.get("KLANKER_TURN_MODE", "auto").strip().lower() or "auto"
+    if mode == "ask":
+        body = [
+            "Ask mode is active for this turn. Read-only inspection may proceed immediately. Before every mutating tool call, stop for explicit user approval through the approval gate; never treat silence or the original request as approval for additional mutations.",
+        ]
+    elif mode == "plan":
+        body = [
+            "Plan mode is active for this turn. Produce a concrete stepwise plan only. Do not edit files, run mutating commands, send messages, or otherwise change host/workspace state; mutating tools are hard-denied until the user approves implementation in a later turn.",
+        ]
+    elif mode == "bypass":
+        body = [
+            "Bypass mode was explicitly selected for this turn. Approval prompts are disabled inside this turn only. Stay scoped to the user's request and prefer reversible actions; do not treat bypass as permission for destructive operations outside that scope.",
+        ]
+    else:
+        body = [
+            "Auto mode is active for this turn. Proceed autonomously with ordinary safe work. High-risk terminal operations require approval when approval transport is available; read-only inspection never waits.",
+        ]
+    return ["", "Turn execution mode:", *[f"   - {line}" for line in body]]
+
+
 PROMPT_CACHE_TTL_S = 300.0
 
 
 def _prompt_paths(ws: Workspace) -> tuple[Path, Path]:
-    name = f"klanker_prompt_{ws.id}" if ws.id else "klanker_prompt"
+    mode = os.environ.get("KLANKER_TURN_MODE", "auto").strip().lower() or "auto"
+    suffix = f"_{mode}" if mode != "auto" else ""
+    name = f"klanker_prompt_{ws.id}{suffix}" if ws.id else f"klanker_prompt{suffix}"
     return ws.host.run / f"{name}.txt", ws.host.run / f"{name}.meta.json"
 
 
@@ -374,6 +399,7 @@ def system_prompt_cache_key(workspace: Workspace) -> dict[str, object]:
         "workspace_id": workspace.id or "",
         "workspace_path": work.as_posix(),
         "workspace_has_git": (work / ".git").exists(),
+        "turn_mode": os.environ.get("KLANKER_TURN_MODE", "auto"),
         "deploy_webhook": os.environ.get("KLANKER_DEPLOY_WEBHOOK", ""),
         "user_memory_empty": memory_empty,
         "user_memory_files": memory_files,

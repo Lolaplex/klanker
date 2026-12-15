@@ -21,6 +21,8 @@ import {
   legacyExecutionOptionsForPick,
   mergeExecutionOptions,
   migrateLegacyTurnMode,
+  readTurnMode,
+  writeTurnMode,
 } from "./services/turnMode.ts";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ChatConsole } from "./components/ChatConsole.tsx";
@@ -341,10 +343,16 @@ describe("W9B turn mode and tier wire", () => {
       assert.equal(window.localStorage.getItem("klanker.turnMode"), null);
     }
 
+    // klanker#270 resurrects the same storage key as the canonical
+    // execution-policy mode after the one-time legacy cleanup has run.
+    for (const mode of ["ask", "plan", "auto", "bypass"] as const) {
+      writeTurnMode(mode);
+      assert.equal(readTurnMode(), mode);
+    }
     const tm = readFileSync("src/services/turnMode.ts", "utf-8");
-    assert.doesNotMatch(tm, /readTurnMode|writeTurnMode|export type TurnMode/, "turn-mode read/write plumbing survived");
+    assert.match(tm, /export type TurnMode = "ask" \| "plan" \| "auto" \| "bypass"/);
     const app = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(app.includes('turn_mode: "auto" as const'), "App does not hardcode auto routing");
+    assert.ok(app.includes("readTurnMode()"), "App does not send the selected plain-LLM turn mode");
   });
 
   it("uses retired option caches only as read-only legacy seeds and merges patches as complete pick options", () => {
@@ -391,7 +399,7 @@ describe("W9B turn mode and tier wire", () => {
     } as never));
     assert.ok(!html.includes('data-testid="turn-tier"'), "tier badge must stay background-only");
     const app = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(app.includes('turn_mode: "auto"'), "App does not pass turn_mode");
+    assert.ok(app.includes("turn_mode: providerIsAcp"), "App does not pass turn_mode");
     assert.ok(app.includes('ev.type === "tier"'), "App does not consume tier SSE");
     assert.ok(app.includes('ev.type === "usage"'), "App does not consume usage SSE");
   });

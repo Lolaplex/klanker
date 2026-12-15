@@ -2,6 +2,8 @@ import type { ExecutionOptions } from "../types/klanker";
 import { readModelEffort } from "../modelEffort";
 
 export type ReasoningLevel = "auto" | "off" | "low" | "medium" | "high";
+export type TurnMode = "ask" | "plan" | "auto" | "bypass";
+export const TURN_MODES: TurnMode[] = ["ask", "plan", "auto", "bypass"];
 export type AcpPref = { mode?: string; thought_level?: string; speed?: string };
 
 const LEGACY_TURN_MODE_STORAGE_KEY = "klanker.turnMode";
@@ -10,8 +12,8 @@ export const REASONING_STORAGE_KEY = "klanker.reasoning";
 export const ACP_PREFS_STORAGE_KEY = "klanker.acpPrefs";
 
 /**
- * One-time boot cleanup for the retired composer turn-mode picker. Routing is
- * permanently `auto`; the legacy value is inert after removal and is never read.
+ * One-time boot cleanup for the retired routing-picker generation of this
+ * storage key. The canonical execution-policy picker reuses the key afterwards.
  */
 export function migrateLegacyTurnMode(storage: Storage = localStorage): boolean {
   try {
@@ -22,6 +24,25 @@ export function migrateLegacyTurnMode(storage: Storage = localStorage): boolean 
   } catch {
     return false;
   }
+}
+
+/** Canonical execution-policy mode for plain LLM turns. This key was once
+ *  used by the retired routing picker; `migrateLegacyTurnMode` runs before the
+ *  composer boots and clears exactly that legacy value generation. */
+export function readTurnMode(storage?: Storage): TurnMode {
+  try {
+    const store = storage || window.localStorage;
+    const raw = (store.getItem(LEGACY_TURN_MODE_STORAGE_KEY) || "").trim().toLowerCase();
+    return raw === "ask" || raw === "plan" || raw === "auto" || raw === "bypass" ? raw : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+export function writeTurnMode(mode: TurnMode, storage?: Storage): void {
+  try {
+    (storage || window.localStorage).setItem(LEGACY_TURN_MODE_STORAGE_KEY, mode);
+  } catch {}
 }
 
 export function readReasoningLevel(): ReasoningLevel {

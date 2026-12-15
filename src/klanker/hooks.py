@@ -229,10 +229,58 @@ def register_session_gate() -> bool:
     return True
 
 
+def turn_mode_action_classifier(mod, args):
+    """Action keys for klanker's canonical execution-policy modes.
+
+    ``turn.mutating`` is metadata-driven (including per-command read-only
+    overrides) and backs plan mode's hard read-only boundary.
+    ``turn.high_risk`` marks terminal invocations the harness itself would
+    preview as high risk; auto mode attaches an ask rule to that key while
+    leaving ordinary mutating tools autonomous.
+    """
+    import os
+
+    mode = os.environ.get("KLANKER_TURN_MODE", "auto").strip().lower() or "auto"
+    if mode not in ("plan", "auto"):
+        return []
+    keys = []
+    try:
+        from runner.approval import call_is_mutator
+
+        if call_is_mutator(mod, args):
+            keys.append("turn.mutating")
+    except Exception:  # noqa: BLE001 - missing metadata must not invent keys
+        pass
+    if mode == "auto":
+        try:
+            from runner.approval import _classify_command_risk, _extract_terminal_op
+
+            name = str(mod.get("name") or "")
+            if name.startswith("mcp.terminal"):
+                op, extracted = _extract_terminal_op(name, args)
+                if op == "command":
+                    argv = extracted.get("argv") or []
+                    if _classify_command_risk(list(argv)) == "high":
+                        keys.append("turn.high_risk")
+        except Exception:  # noqa: BLE001 - no risk key without a reliable classifier
+            pass
+    return keys
+
+
+def register_turn_mode_policy() -> bool:
+    """Register canonical-mode action classification when the harness supports it."""
+    try:
+        from runner.approval_policy import register_action_classifier
+    except ImportError:
+        return False
+    register_action_classifier(turn_mode_action_classifier)
+    return True
+
+
 def register_harness_hooks() -> dict[str, bool]:
     """Install both hooks. Failures are logged and do not raise."""
     installed = {"content_backend": False, "final_check": False,
-                 "recall": False, "session_gate": False}
+                 "recall": False, "session_gate": False, "turn_mode_policy": False}
     try:
         installed["content_backend"] = register_content_backend()
     except Exception:
@@ -249,4 +297,8 @@ def register_harness_hooks() -> dict[str, bool]:
         installed["session_gate"] = register_session_gate()
     except Exception:
         log.warning("session gate was not registered", exc_info=True)
+    try:
+        installed["turn_mode_policy"] = register_turn_mode_policy()
+    except Exception:
+        log.warning("turn-mode policy was not registered", exc_info=True)
     return installed

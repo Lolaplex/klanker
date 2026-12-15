@@ -95,7 +95,7 @@ describe("syncReactivityEffect mapping (pure)", () => {
   it("workspace.changed stales all three lanes and refreshes the workspace list", () => {
     const eff = syncReactivityEffect(ev("workspace.changed", "alpha", { action: "announce", source: "sync" }));
     assert.ok(eff);
-    assert.deepEqual(eff.domains, ["workspaces", "personas", "sessions"]);
+    assert.deepEqual(eff.domains, ["workspaces", "personas", "sessions", "archive"]);
     assert.equal(eff.refreshWorkspaces, true);
     assert.equal(eff.refreshSessions, false);
   });
@@ -145,19 +145,27 @@ describe("SWR invalidation mechanics behind the effect", () => {
     assert.ok(eventsKey.includes("sessions:events"), eventsKey);
   });
 
-  it("workspace.changed domains also stale the workspaces root lane", async () => {
+  it("workspace.changed domains also stale the workspaces root and archive lanes", async () => {
     const wsKey = swrKey(inst.id, "_root", "workspaces");
+    const archiveKey = swrKey(inst.id, "alpha", "archive");
     writeSWR(wsKey, [{ id: "alpha" }], { persist: "session" });
+    writeSWR(archiveKey, { workspaces: [], personas: [] }, { persist: "session" });
     let fetches = 0;
+    let archiveFetches = 0;
     const fetcher = async () => { fetches++; return [{ id: "alpha" }]; };
+    const archiveFetcher = async () => { archiveFetches++; return { workspaces: [], personas: [] }; };
     await fetchSWR(wsKey, fetcher, { ttlMs: 30_000 });
+    await fetchSWR(archiveKey, archiveFetcher, { ttlMs: 30_000 });
     assert.equal(fetches, 0);
+    assert.equal(archiveFetches, 0);
     const tree = recordingTree();
-    applySyncReactivity(ev("workspace.changed", "alpha", { action: "revoke", source: "sync" }), tree);
+    applySyncReactivity(ev("workspace.changed", "alpha", { action: "archive", source: "sync" }), tree);
     assert.equal(tree.workspaces, 1, "sidebar workspace list never refreshed");
     await fetchSWR(wsKey, fetcher, { ttlMs: 30_000 });
+    await fetchSWR(archiveKey, archiveFetcher, { ttlMs: 30_000 });
     await new Promise((res) => setTimeout(res, 20));
-    assert.equal(fetches, 1, "workspace list never revalidated after ws:revoke");
+    assert.equal(fetches, 1, "workspace list never revalidated after ws lifecycle change");
+    assert.equal(archiveFetches, 1, "ArchivePanel lane never revalidated after ws lifecycle change");
   });
 
   it("session.changed refreshes session rows scoped to the payload persona", () => {
