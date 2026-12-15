@@ -84,6 +84,70 @@ export interface SetupAnswers {
   provider: string;
   provider_model: string;
   host_place: HostPlace;
+  /** Remote klanker base URL. Optional for local hosts; never the token. */
+  host_url?: string;
+  /** Optional remote host DID, when the user knows it. */
+  host_did?: string;
+  stt_provider?: string;
+  tts_provider?: string;
+  vectordb_provider?: string;
+  vectordb_url?: string;
+  vectordb_model?: string;
+}
+
+export const STT_PROVIDER_CHOICES = ["groq", "openai", "local-whisper"] as const;
+export const TTS_PROVIDER_CHOICES = ["groq", "openai", "azure", "local"] as const;
+export const VECTORDB_PROVIDER_CHOICES = ["off", "local-http", "fastembed"] as const;
+
+export interface RemoteHostProbe {
+  ok: boolean;
+  detail: string;
+  status?: number;
+  version?: string;
+  klanker_version?: string;
+  latency_ms?: number;
+}
+
+/** Probe a remote klanker's public /health route. The optional token is used
+ *  for this request only; it is never copied into the onboarding record. */
+export async function probeRemoteHost(rawUrl: string, token = "", fetchImpl: typeof fetch = fetch): Promise<RemoteHostProbe> {
+  const clean = rawUrl.trim().replace(/\/+$/, "");
+  if (!clean) return { ok: false, detail: "Type the remote host URL." };
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    return { ok: false, detail: "The remote host URL is not valid." };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, detail: "Use an http:// or https:// URL." };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, detail: "Do not embed credentials in the host URL." };
+  }
+  const started = Date.now();
+  try {
+    const headers: Record<string, string> = {};
+    if (token.trim()) headers.Authorization = `Bearer ${token.trim()}`;
+    const res = await fetchImpl(`${parsed.origin}${parsed.pathname === "/" ? "" : parsed.pathname}/health`, { headers });
+    const latency_ms = Date.now() - started;
+    const body = await res.json().catch(() => null) as { version?: unknown; klanker_version?: unknown } | null;
+    const version = typeof body?.version === "string" ? body.version : undefined;
+    const klanker_version = typeof body?.klanker_version === "string" ? body.klanker_version : undefined;
+    if (!res.ok) {
+      return { ok: false, status: res.status, latency_ms, version, klanker_version, detail: `HTTP ${res.status}` };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      latency_ms,
+      version,
+      klanker_version,
+      detail: version ? `reachable · klanker ${klanker_version || version}` : "reachable",
+    };
+  } catch (e) {
+    return { ok: false, latency_ms: Date.now() - started, detail: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 export interface SetupProvider {
@@ -136,7 +200,7 @@ export function emptyAnswers(): StartAnswers {
 }
 
 export function emptySetup(): SetupAnswers {
-  return { provider: "", provider_model: "", host_place: "" };
+  return { provider: "", provider_model: "", host_place: "", host_url: "", host_did: "", stt_provider: "", tts_provider: "", vectordb_provider: "", vectordb_url: "", vectordb_model: "" };
 }
 
 /** Continue stays off on the model page until a provider id has text. */
@@ -273,13 +337,20 @@ export function setupSavePlan(
 } {
   const key = secret?.key.trim() ?? "";
   const keyEnv = secret?.keyEnv.trim() ?? "";
+  const answers: SetupAnswers = {
+    provider: setup.provider,
+    provider_model: setup.provider_model,
+    host_place: action === "skip" ? "" : setup.host_place,
+  };
+  if (action !== "skip") {
+    for (const key of ["host_url", "host_did", "stt_provider", "tts_provider", "vectordb_provider", "vectordb_url", "vectordb_model"] as const) {
+      const value = setup[key];
+      if (typeof value === "string" && value) answers[key] = value;
+    }
+  }
   return {
     page,
-    answers: {
-      provider: setup.provider,
-      provider_model: setup.provider_model,
-      host_place: action === "skip" ? "" : setup.host_place,
-    },
+    answers,
     modelPick:
       page === "model" && action === "answer"
         ? { provider: setup.provider.trim(), model: setup.provider_model.trim() }
@@ -542,6 +613,13 @@ function parseSetup(value: unknown): SetupAnswers {
     provider: text("provider"),
     provider_model: text("provider_model"),
     host_place: place,
+    host_url: text("host_url"),
+    host_did: text("host_did"),
+    stt_provider: text("stt_provider"),
+    tts_provider: text("tts_provider"),
+    vectordb_provider: text("vectordb_provider"),
+    vectordb_url: text("vectordb_url"),
+    vectordb_model: text("vectordb_model"),
   };
 }
 

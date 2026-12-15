@@ -14,11 +14,15 @@ import {
   emptyAnswers,
   emptySetup,
   nameReady,
+  probeRemoteHost,
   providerReady,
   questionChipState,
   railRowState,
   setupChipState,
   toggleChoice,
+  STT_PROVIDER_CHOICES,
+  TTS_PROVIDER_CHOICES,
+  VECTORDB_PROVIDER_CHOICES,
   type CheckStatus,
   type HostPlace,
   type QuestionPage,
@@ -27,6 +31,7 @@ import {
   type SetupPage,
   type SetupProvider,
   type SetupRailGroup,
+  type RemoteHostProbe,
   type SetupTestResult,
   type StartAnswers,
   type StartRecord,
@@ -165,10 +170,11 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
   const keyEnv = providers.find((item) => item.id === setupDraft.provider.trim())?.key_env?.trim() ?? "";
   const keyBlocked = step === "setup" && setupPage === "model" && keyText.trim().length > 0 && !keyEnv;
   const setupLocked = step === "setup" && setupPage === "model" && (!providerReady(setupDraft.provider) || keyBlocked);
+  const hostLocked = step === "setup" && setupPage === "host" && setupDraft.host_place === "remote" && !(setupDraft.host_url ?? "").trim();
 
   const go = () => {
     if (leave.current || busy) return;
-    if (setupLocked) return;
+    if (setupLocked || hostLocked) return;
     if (nameLocked) return;
     leave.current = true;
     if (step === "questionnaire") {
@@ -214,7 +220,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
     return () => window.removeEventListener("keydown", skip);
     // `go` closes over the latest step and lock. Re-bind when those change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, busy, setupLocked]);
+  }, [step, busy, setupLocked, hostLocked]);
 
   const title = error
     ? "Start"
@@ -374,7 +380,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
                   type="button"
                   className={solidBtn}
                   data-continue="true"
-                  disabled={busy || setupLocked || nameLocked}
+                  disabled={busy || setupLocked || hostLocked || nameLocked}
                   onClick={() => go()}
                 >
                   Continue
@@ -426,9 +432,13 @@ function SetupPageView({
 }) {
   const [test, setTest] = useState<{ state: "idle" | "running"; } | { state: "pass" | "fail"; detail: string; models?: number }>({ state: "idle" });
   const [rowTests, setRowTests] = useState<Record<string, SetupTestResult | "running">>({});
+  const [hostToken, setHostToken] = useState("");
+  const [hostProbe, setHostProbe] = useState<"running" | RemoteHostProbe | null>(null);
   useEffect(() => {
     setTest({ state: "idle" });
     setRowTests({});
+    setHostToken("");
+    setHostProbe(null);
   }, [page]);
   const enter = (event: React.KeyboardEvent) => {
     if (event.key !== "Enter" || event.shiftKey) return;
@@ -520,6 +530,43 @@ function SetupPageView({
             />
             <span className="normal-case tracking-normal text-ink-dim">You can leave this empty.</span>
           </label>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" data-media-providers="true">
+            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-stt-provider">
+              STT
+              <select id="start-stt-provider" data-stt-provider="true" className={fieldCls} value={draft.stt_provider ?? ""} disabled={busy} onChange={(event) => onDraft({ ...draft, stt_provider: event.target.value })}>
+                <option value="">Host default</option>
+                {STT_PROVIDER_CHOICES.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-tts-provider">
+              TTS
+              <select id="start-tts-provider" data-tts-provider="true" className={fieldCls} value={draft.tts_provider ?? ""} disabled={busy} onChange={(event) => onDraft({ ...draft, tts_provider: event.target.value })}>
+                <option value="">Host default</option>
+                {TTS_PROVIDER_CHOICES.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-vectordb-provider">
+              Vector DB
+              <select id="start-vectordb-provider" data-vectordb-provider="true" className={fieldCls} value={draft.vectordb_provider ?? ""} disabled={busy} onChange={(event) => onDraft({ ...draft, vectordb_provider: event.target.value })}>
+                <option value="">Host default</option>
+                {VECTORDB_PROVIDER_CHOICES.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+              </select>
+            </label>
+          </div>
+          {(draft.vectordb_provider === "local-http" || draft.vectordb_provider === "fastembed") && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-vectordb-config="true">
+              {draft.vectordb_provider === "local-http" && (
+                <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-vectordb-url">
+                  Embedding endpoint
+                  <input id="start-vectordb-url" className={fieldCls} value={draft.vectordb_url ?? ""} maxLength={300} autoComplete="off" placeholder="http://127.0.0.1:11434/v1/embeddings" disabled={busy} onChange={(event) => onDraft({ ...draft, vectordb_url: event.target.value })} onKeyDown={enter} />
+                </label>
+              )}
+              <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-vectordb-model">
+                Embedding model
+                <input id="start-vectordb-model" className={fieldCls} value={draft.vectordb_model ?? ""} maxLength={120} autoComplete="off" disabled={busy} onChange={(event) => onDraft({ ...draft, vectordb_model: event.target.value })} onKeyDown={enter} />
+              </label>
+            </div>
+          )}
           <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-provider-key">
             Key
             <input
@@ -563,16 +610,64 @@ function SetupPageView({
         </>
       )}
       {page === "host" && (
-        <div className="flex items-center gap-3" data-host-switch="true">
-          <span className={remote ? "text-ink-dim" : "text-ink-primary"}>Local</span>
-          <Switch
-            checked={remote}
-            disabled={busy}
-            ariaLabel="Remote host"
-            onCheckedChange={(on) => onDraft({ ...draft, host_place: on ? "remote" : "local" })}
-          />
-          <span className={remote ? "text-ink-primary" : "text-ink-dim"}>Remote</span>
-        </div>
+        <>
+          <div className="flex items-center gap-3" data-host-switch="true">
+            <span className={remote ? "text-ink-dim" : "text-ink-primary"}>Local</span>
+            <Switch
+              checked={remote}
+              disabled={busy}
+              ariaLabel="Remote host"
+              onCheckedChange={(on) => onDraft({ ...draft, host_place: on ? "remote" : "local" })}
+            />
+            <span className={remote ? "text-ink-primary" : "text-ink-dim"}>Remote</span>
+          </div>
+          {remote && (
+            <div className="flex flex-col gap-3" data-remote-host-form="true">
+              <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-host-url">
+                Remote host URL
+                <input id="start-host-url" className={fieldCls} value={draft.host_url ?? ""} maxLength={300} autoComplete="off" placeholder="https://host.example:8787" aria-required="true" disabled={busy} onChange={(event) => { setHostProbe(null); onCheck("host", "wait"); onDraft({ ...draft, host_url: event.target.value }); }} onKeyDown={enter} />
+              </label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-host-token">
+                  Test token
+                  <input id="start-host-token" className={fieldCls} type="password" value={hostToken} maxLength={400} autoComplete="off" disabled={busy} onChange={(event) => setHostToken(event.target.value)} onKeyDown={enter} />
+                  <span className="normal-case tracking-normal text-ink-dim">Used only for this test. Never saved here.</span>
+                </label>
+                <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="start-host-did">
+                  Host DID
+                  <input id="start-host-did" className={fieldCls} value={draft.host_did ?? ""} maxLength={160} autoComplete="off" placeholder="did:key:z…" disabled={busy} onChange={(event) => onDraft({ ...draft, host_did: event.target.value })} onKeyDown={enter} />
+                </label>
+              </div>
+              <button
+                type="button"
+                data-test-remote-host="true"
+                className={quietBtn}
+                disabled={busy || !(draft.host_url ?? "").trim() || hostProbe === "running"}
+                onClick={() => {
+                  setHostProbe("running");
+                  void probeRemoteHost(draft.host_url ?? "", hostToken)
+                    .then((out) => {
+                      setHostProbe(out);
+                      onCheck("host", out.ok ? "pass" : "fail");
+                    })
+                    .catch((e) => {
+                      setHostProbe({ ok: false, detail: e instanceof Error ? e.message : String(e) });
+                      onCheck("host", "fail");
+                    });
+                }}
+              >
+                {hostProbe === "running" ? "Testing…" : "Test connection"}
+              </button>
+              {hostProbe && hostProbe !== "running" && (
+                <p data-remote-test-result={hostProbe.ok ? "pass" : "fail"} className={`rounded-md border px-2.5 py-2 text-[11px] ${hostProbe.ok ? "border-success/60 text-success" : "border-danger/60 text-danger"}`}>
+                  {hostProbe.ok
+                    ? `The remote host is reachable. ${hostProbe.version ? `Version ${hostProbe.klanker_version || hostProbe.version}. ` : ""}${typeof hostProbe.latency_ms === "number" ? `Latency ${hostProbe.latency_ms}ms.` : ""}`
+                    : `The remote test failed. ${hostProbe.detail}`}
+                </p>
+              )}
+            </div>
+          )}
+        </>
       )}
       {page === "agents" && (
         <>

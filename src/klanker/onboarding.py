@@ -46,6 +46,9 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +65,10 @@ NOTE_LIMIT = 240
 GOAL_LIMIT = 500
 PROVIDER_LIMIT = 80
 MODEL_LIMIT = 120
+URL_LIMIT = 300
+STT_PROVIDERS = ("groq", "openai", "local-whisper", "faster-whisper")
+TTS_PROVIDERS = ("groq", "openai", "azure", "local")
+EMBED_PROVIDERS = ("off", "local-http", "fastembed")
 _USER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
 _KEY_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 _PROVIDER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
@@ -92,6 +99,13 @@ def empty_setup() -> dict[str, Any]:
         "provider": "",
         "provider_model": "",
         "host_place": "",
+        "host_url": "",
+        "host_did": "",
+        "stt_provider": "",
+        "tts_provider": "",
+        "vectordb_provider": "",
+        "vectordb_url": "",
+        "vectordb_model": "",
     }
 
 
@@ -308,15 +322,6 @@ def _provider_rows() -> list[dict]:
         return []
 
 
-def _mcp_server_count(host) -> int:
-    try:
-        data = json.loads(host.mcp_json.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, AttributeError):
-        return 0
-    servers = data.get("servers") or data.get("mcpServers") or {}
-    return len(servers) if isinstance(servers, (dict, list)) else 0
-
-
 def _terminal_probe(_cfg, _host, _providers) -> tuple[bool, str]:
     try:
         import importlib.util
@@ -325,6 +330,246 @@ def _terminal_probe(_cfg, _host, _providers) -> tuple[bool, str]:
             return True, "Terminal installed"
     except Exception:  # noqa: BLE001
         pass
+    return False, "Not set up"
+
+
+def _importable(module: str) -> bool:
+    try:
+        import importlib.util
+
+        return importlib.util.find_spec(module) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _secret_present(*names: str) -> bool:
+    for name in names:
+        if os.environ.get(name, "").strip():
+            return True
+    try:
+        from agents_workspace import resolve_secret
+
+        for name in names:
+            if resolve_secret(name, scope="host").strip():
+                return True
+    except Exception:  # noqa: BLE001 - vault absence means not configured
+        return False
+    return False
+
+
+def _setup_values(record: dict[str, Any] | None) -> dict[str, Any]:
+    setup = (record or {}).get("setup")
+    return setup if isinstance(setup, dict) else {}
+
+
+def _choice(record: dict[str, Any] | None, key: str, env_name: str, default: str) -> str:
+    env = os.environ.get(env_name, "").strip().lower()
+    if env:
+        return env
+    value = str(_setup_values(record).get(key) or "").strip().lower()
+    return value or default
+
+
+def _canonical_stt(provider: str) -> str:
+    return "local-whisper" if provider == "faster-whisper" else provider
+
+
+def _stt_probe(cfg, record: dict[str, Any] | None = None) -> tuple[bool, str]:
+    provider = _canonical_stt(_choice(record, "stt_provider", "KLANKER_STT_PROVIDER", "groq"))
+    if provider == "groq":
+        ok = bool(cfg is not None and str(getattr(cfg, "groq_api_key", "") or "").strip()) or _secret_present("GROQ_API_KEY")
+        return ok, "Groq Whisper key saved" if ok else "Groq Whisper needs GROQ_API_KEY"
+    if provider == "openai":
+        ok = _secret_present("OPENAI_API_KEY")
+        return ok, "OpenAI transcription key saved" if ok else "OpenAI transcription needs OPENAI_API_KEY"
+    if provider == "local-whisper":
+        ok = _importable("faster_whisper")
+        model = os.environ.get("KLANKER_STT_MODEL", "").strip() or os.environ.get("KLANKER_WHISPER_MODEL", "").strip() or "small"
+        return ok, f"local faster-whisper {model}" if ok else "local-whisper needs the faster_whisper package"
+    return False, f"Unknown STT provider {provider!r}"
+
+
+def _local_tts_base_url() -> str:
+    explicit = os.environ.get("KLANKER_TTS_BASE_URL", "").strip() or os.environ.get("VOICE_BASE_URL", "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+    try:
+        from agents_voice.config import load_config
+
+        configured = str(load_config().base_url or "").strip()
+        if configured:
+            return configured.rstrip("/")
+    except Exception:  # noqa: BLE001 - config absence means the packaged default
+        pass
+    return "http://127.0.0.1:8880/v1"
+
+
+def _openai_models_probe(base_url: str, *, timeout: float = 1.5) -> tuple[bool, str]:
+    """Side-effect-free reachability probe for an OpenAI-compatible endpoint."""
+    base = (base_url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(base)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False, f"endpoint URL {base_url!r} is not valid"
+    if not base.endswith("/v1") and "/api/v1" not in base:
+        base = f"{base}/v1"
+    try:
+        req = urllib.request.Request(f"{base}/models", method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return True, f"endpoint reachable · HTTP {resp.status}"
+    except urllib.error.HTTPError as exc:
+        return True, f"endpoint reachable · HTTP {exc.code}"
+    except (OSError, urllib.error.URLError) as exc:
+        return False, f"endpoint unreachable · {exc}"
+
+
+def _tts_probe(cfg, record: dict[str, Any] | None = None) -> tuple[bool, str]:
+    provider = _choice(record, "tts_provider", "KLANKER_TTS_PROVIDER", "groq")
+    if provider == "groq":
+        ok = bool(cfg is not None and str(getattr(cfg, "groq_api_key", "") or "").strip()) or _secret_present("GROQ_API_KEY")
+        return ok, "Groq TTS key saved" if ok else "Groq TTS needs GROQ_API_KEY"
+    if not _importable("agents_voice"):
+        return False, f"{provider} TTS needs agents-voice installed"
+    if provider == "openai":
+        ok = _secret_present("OPENAI_API_KEY")
+        return ok, "OpenAI TTS key saved" if ok else "OpenAI TTS needs OPENAI_API_KEY"
+    if provider == "azure":
+        ok = _secret_present("AZURE_SPEECH_KEY", "AZURE_TTS_KEY")
+        return ok, "Azure Speech key saved" if ok else "Azure TTS needs AZURE_SPEECH_KEY"
+    if provider == "local":
+        url = _local_tts_base_url()
+        ok, detail = _openai_models_probe(url)
+        return ok, f"local OpenAI-compatible endpoint {url} · {detail}"
+    return False, f"Unknown TTS provider {provider!r}"
+
+
+def _fts5_available() -> bool:
+    try:
+        import sqlite3
+
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute("CREATE VIRTUAL TABLE probe USING fts5(x)")
+        finally:
+            conn.close()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _vectordb_probe(record: dict[str, Any] | None = None) -> tuple[bool, str]:
+    hybrid = _importable("agents_memory.index") and _importable("agents_memory.tfidf") and _fts5_available()
+    if not hybrid:
+        return False, "FTS5 + TF-IDF hybrid lane unavailable"
+    provider = "off"
+    model = ""
+    url = ""
+    try:
+        from agents_memory import embeddings
+
+        provider = (embeddings.provider() or "off").strip().lower()
+        model = embeddings.model_name()
+        url = embeddings.embed_url()
+    except Exception:  # noqa: BLE001 - optional lane absent: dense is off
+        pass
+    chosen = _choice(record, "vectordb_provider", "AGENTS_MEMORY_EMBED_PROVIDER", provider)
+    if chosen == "off":
+        return True, "FTS5 + TF-IDF hybrid ready · dense off"
+    setup = _setup_values(record)
+    model = str(setup.get("vectordb_model") or os.environ.get("AGENTS_MEMORY_EMBED_MODEL") or model or "").strip()
+    url = str(setup.get("vectordb_url") or os.environ.get("AGENTS_MEMORY_EMBED_URL") or url or "").strip()
+    if chosen == "local-http":
+        suffix = f" · dense local-http {model or 'model unset'}"
+        if url:
+            suffix += f" at {url}"
+        return True, "FTS5 + TF-IDF hybrid ready" + suffix
+    if chosen == "fastembed":
+        state = "installed" if _importable("fastembed") else "package missing"
+        return _importable("fastembed"), f"FTS5 + TF-IDF hybrid ready · dense fastembed {model or 'BAAI/bge-small-en-v1.5'} ({state})"
+    return False, f"Unknown embedding provider {chosen!r}"
+
+
+def _mcp_server_names_in_file(path: Path) -> list[str]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, AttributeError, TypeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    servers = data.get("servers") or data.get("mcpServers") or {}
+    if isinstance(servers, dict):
+        return sorted(str(name) for name in servers if str(name).strip())
+    if isinstance(servers, list):
+        out = []
+        for row in servers:
+            if isinstance(row, str) and row.strip():
+                out.append(row.strip())
+            elif isinstance(row, dict):
+                name = str(row.get("name") or row.get("id") or "").strip()
+                if name:
+                    out.append(name)
+        return sorted(set(out))
+    return []
+
+
+def _mcp_server_names(host, workspace: str = "") -> list[str]:
+    """Configured server names across the host/ws MCP layers the harness merges.
+
+    Names-only inventory: no env/vault expansion and no server process starts.
+    Workspace overlays count as configured rows even when the harness may gate
+    their stdio admission separately.
+    """
+    names = set(_mcp_server_names_in_file(host.mcp_json))
+    ws_id = str(workspace or "").strip()
+    if ws_id:
+        try:
+            names.update(_mcp_server_names_in_file(Path(host.mcp_dir) / f"ws-{ws_id}.json"))
+        except (AttributeError, TypeError):
+            pass
+        try:
+            names.update(_mcp_server_names_in_file(host.workspace(ws_id).mcp_json))
+        except Exception:  # noqa: BLE001 - workspace validity is owned by the caller
+            pass
+    return sorted(names)
+
+
+def _skill_names_in(root: Path) -> list[str]:
+    if not root.is_dir():
+        return []
+    try:
+        return sorted(child.name for child in root.iterdir() if child.is_dir() and (child / "SKILL.md").is_file())
+    except OSError:
+        return []
+
+
+def _mcp_probe(host, workspace: str = "") -> tuple[bool, str]:
+    servers = _mcp_server_names(host, workspace)
+    skills: list[str] = []
+    try:
+        if workspace:
+            skills.extend(_skill_names_in(Path(host.workspace(workspace).skills)))
+        user = host.resolve_user("", create=False)
+        skills.extend(_skill_names_in(Path(user.skills)))
+    except Exception:  # noqa: BLE001 - skill enumeration is additive, never fatal
+        pass
+    skills = sorted(set(skills))
+    if not servers and not skills:
+        return False, "No MCP servers or skills"
+    parts = []
+    if servers:
+        parts.append(f"{len(servers)} MCP server{'s' if len(servers) != 1 else ''} ({', '.join(servers)})")
+    if skills:
+        parts.append(f"{len(skills)} skill{'s' if len(skills) != 1 else ''} ({', '.join(skills)})")
+    return True, " · ".join(parts)
+
+
+def _host_probe(record: dict[str, Any] | None = None) -> tuple[bool, str]:
+    setup = _setup_values(record)
+    place = str(setup.get("host_place") or "")
+    if place == "local":
+        return True, "Local host selected"
+    if place == "remote":
+        url = str(setup.get("host_url") or "").strip()
+        return bool(url), (f"Remote host {url}" if url else "Remote host URL missing")
     return False, "Not set up"
 
 
@@ -381,11 +626,6 @@ def _llm_detail(providers: list[dict]) -> str:
     return f"{len(keyed)} of {len(providers)} providers keyed" if providers else "No providers"
 
 
-def _mcp_probe(host) -> tuple[bool, str]:
-    count = _mcp_server_count(host)
-    return count > 0, (f"{count} server{'s' if count != 1 else ''}" if count else "No servers")
-
-
 def _agents_detail(providers: list[dict]) -> tuple[bool, str]:
     acp = [p for p in providers if p.get("kind") == "acp-agent"]
     keyed = [p for p in providers if p.get("key_configured")]
@@ -411,7 +651,18 @@ def setup_items(*, workspace: str = "", record: dict[str, Any] | None = None) ->
     for title, descriptors in _setup_descriptors().items():
         rows = []
         for item_id, label, probe in descriptors:
-            configured, detail = probe(cfg, host, providers)
+            if item_id == "stt":
+                configured, detail = _stt_probe(cfg, record)
+            elif item_id == "tts":
+                configured, detail = _tts_probe(cfg, record)
+            elif item_id == "vectordb":
+                configured, detail = _vectordb_probe(record)
+            elif item_id == "mcp":
+                configured, detail = _mcp_probe(host, workspace)
+            elif item_id == "host":
+                configured, detail = _host_probe(record)
+            else:
+                configured, detail = probe(cfg, host, providers)
             extra: dict[str, Any] = {}
             if item_id == "llm":
                 extra = {"page": "model", "required": True}
@@ -572,12 +823,21 @@ def submit_setup(
             raise OnboardingError("Choose a provider.")
         stored["provider"] = _provider(answers.get("provider"))
         stored["provider_model"] = _model_name(answers.get("provider_model"))
+        stored["stt_provider"] = _provider_choice(answers.get("stt_provider"), STT_PROVIDERS, "STT")
+        stored["tts_provider"] = _provider_choice(answers.get("tts_provider"), TTS_PROVIDERS, "TTS")
+        stored["vectordb_provider"] = _provider_choice(answers.get("vectordb_provider"), EMBED_PROVIDERS, "embedding")
+        stored["vectordb_url"] = _vectordb_url(answers.get("vectordb_url"))
+        stored["vectordb_model"] = _model_name(answers.get("vectordb_model"))
     elif page == "agents":
         pass  # Review surface — nothing is stored for this page.
     elif skip:
         stored["host_place"] = ""
+        stored["host_url"] = ""
+        stored["host_did"] = ""
     else:
         stored["host_place"] = _host_place(answers.get("host_place"))
+        stored["host_url"] = _host_url(answers.get("host_url"), required=stored["host_place"] == "remote")
+        stored["host_did"] = _host_did(answers.get("host_did"))
     answered = list(current["setup_answered"])
     if page not in answered:
         answered.append(page)
@@ -672,6 +932,44 @@ def read_progress(*, workspace: str = "", user: str = "") -> dict[str, Any]:
     return public_view(fresh_record(user_id))
 
 
+_APPLIED_SETUP_ENV: dict[str, str] = {}
+
+
+def apply_setup_env(record: dict[str, Any]) -> dict[str, str]:
+    """Apply onboarding provider choices as host-process defaults.
+
+    Explicit environment variables always win. The setup record is the host
+    operator's persisted default; this bridge is what makes the vector lane
+    functional after a serve restart because agents-memory intentionally reads
+    only process/environment configuration.
+    """
+    setup = _setup_values(record)
+    mapping = {
+        "stt_provider": "KLANKER_STT_PROVIDER",
+        "tts_provider": "KLANKER_TTS_PROVIDER",
+        "vectordb_provider": "AGENTS_MEMORY_EMBED_PROVIDER",
+        "vectordb_url": "AGENTS_MEMORY_EMBED_URL",
+        "vectordb_model": "AGENTS_MEMORY_EMBED_MODEL",
+    }
+    applied: dict[str, str] = {}
+    for setup_key, env_name in mapping.items():
+        value = str(setup.get(setup_key) or "").strip()
+        current = os.environ.get(env_name, "")
+        prior_applied = _APPLIED_SETUP_ENV.get(env_name, "")
+        # Explicit host env wins, but a value this bridge itself wrote must not
+        # freeze a later onboarding change — including clearing the choice —
+        # inside the same serve process.
+        owns_current = bool(prior_applied) and current == prior_applied
+        if value and (not current.strip() or owns_current):
+            os.environ[env_name] = value
+            _APPLIED_SETUP_ENV[env_name] = value
+            applied[env_name] = value
+        elif not value and owns_current:
+            os.environ.pop(env_name, None)
+            _APPLIED_SETUP_ENV.pop(env_name, None)
+    return applied
+
+
 def apply_progress(
     action: str,
     *,
@@ -690,6 +988,7 @@ def apply_progress(
         raise OnboardingError("Name the user.")
     nxt = apply_action(current, action, page=page, answers=answers, host=host, workspace=workspace)
     _save(host, nxt)
+    apply_setup_env(nxt)
     return public_view(nxt)
 
 
@@ -829,6 +1128,63 @@ def _host_place(raw: Any) -> str:
     return raw
 
 
+def _host_url(raw: Any, *, required: bool = False) -> str:
+    if raw in (None, ""):
+        if required:
+            raise OnboardingError("Type the remote host URL.")
+        return ""
+    if not isinstance(raw, str):
+        raise OnboardingError("The remote host URL is not valid.")
+    text = raw.strip()
+    if len(text) > URL_LIMIT or any(ord(ch) < 32 for ch in text):
+        raise OnboardingError("The remote host URL is not valid.")
+    parsed = urllib.parse.urlparse(text)
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise OnboardingError("The remote host URL is not valid.")
+    return text.rstrip("/")
+
+
+def _vectordb_url(raw: Any) -> str:
+    text = _host_url(raw)
+    if not text:
+        return ""
+    try:
+        from agents_memory import embeddings
+
+        embeddings.validate_url(text)
+    except (ImportError, AttributeError) as exc:
+        raise OnboardingError("The agents-memory embedding lane is not available on this host.") from exc
+    except (PermissionError, ValueError) as exc:
+        raise OnboardingError(
+            "The embedding endpoint must be loopback unless AGENTS_MEMORY_EMBED_ALLOW_REMOTE=1 is set."
+        ) from exc
+    return text
+
+
+def _host_did(raw: Any) -> str:
+    if raw in (None, ""):
+        return ""
+    if not isinstance(raw, str) or not _DID_KEY.match(raw.strip()):
+        raise OnboardingError("The remote host DID is not valid.")
+    return raw.strip()
+
+
+def _provider_choice(raw: Any, allowed: tuple[str, ...], label: str) -> str:
+    if raw in (None, ""):
+        return ""
+    if not isinstance(raw, str) or raw.strip().lower() not in allowed:
+        raise OnboardingError(f"Choose a valid {label} provider.")
+    return raw.strip().lower()
+
+
 def _setup_answered(raw: Any) -> list[str]:
     if raw is None:
         return []
@@ -855,6 +1211,13 @@ def _setup(raw: Any) -> dict[str, Any]:
     place = raw.get("host_place", "")
     if place not in ("", None):
         base["host_place"] = _host_place(place)
+    base["host_url"] = _host_url(raw.get("host_url", ""))
+    base["host_did"] = _host_did(raw.get("host_did", ""))
+    base["stt_provider"] = _provider_choice(raw.get("stt_provider", ""), STT_PROVIDERS, "STT")
+    base["tts_provider"] = _provider_choice(raw.get("tts_provider", ""), TTS_PROVIDERS, "TTS")
+    base["vectordb_provider"] = _provider_choice(raw.get("vectordb_provider", ""), EMBED_PROVIDERS, "embedding")
+    base["vectordb_url"] = _vectordb_url(raw.get("vectordb_url", ""))
+    base["vectordb_model"] = _model_name(raw.get("vectordb_model", ""))
     return base
 
 
