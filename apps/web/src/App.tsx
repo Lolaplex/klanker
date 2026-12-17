@@ -2803,6 +2803,7 @@ export function App() {
           wsHostsOf={tree.wsHostsOf}
           personasOf={navPersonasOf}
           sessionRowsOf={navSessionRowsOf}
+          sessionsLoadingByPersona={tree.sessionsLoadingByPersona}
           onRefresh={refreshLiveLanes}
           offlineCached={offlineCacheActive}
           selWs={selWs}

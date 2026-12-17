@@ -90,6 +90,7 @@ interface KlankerListProps {
   wsHostsOf: (ws: string) => WorkspaceHosts | undefined;
   personasOf: (ws: string) => PersonaRow[] | undefined;
   sessionRowsOf: (ws: string, persona: string) => SessionRow[] | undefined;
+  sessionsLoadingByPersona?: Record<string, boolean>;
   selWs: string;
   selPersona: string;
   openChatId: string | null;
@@ -182,11 +183,19 @@ export const OriginChannelPill: React.FC<{ origin: string }> = ({ origin }) => (
   </span>
 );
 
+const SessionLoadingRows: React.FC = () => (
+  <div className="flex shrink-0 flex-col gap-1 px-2 py-1" data-testid="sessions-loading" aria-live="polite">
+    <span className="font-mono text-[10px] text-ink-dim">Loading chats…</span>
+    <span className="h-5 animate-pulse rounded-md bg-surface" />
+    <span className="h-5 animate-pulse rounded-md bg-surface/70" />
+  </div>
+);
+
 /** Sidebar: one active workspace, compact single-line Klanker rows,
  *  focused thread expansion, and a bottom workspace switcher. */
 const KlankerListBase: React.FC<KlankerListProps> = (props) => {
   const {
-    workspaces, wsHostsOf, personasOf, sessionRowsOf, selWs, selPersona, openChatId,
+    workspaces, wsHostsOf, personasOf, sessionRowsOf, sessionsLoadingByPersona, selWs, selPersona, openChatId,
     width, collapsed, onResize, onToggleCollapse, onExpandWs, onExpandPersona, onSelectChat,
     onSelectPersona, onNewChat, onDeleteChat, onRenameChat, onPrefetchSession, onForkChat, onExportChat, onCopyChat, onCopySessionId,
     onNewWorkspace, onJoinWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
@@ -393,6 +402,7 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
   const activePersonas = activeWs ? personasOf(activeWs.id) : undefined;
   const rowsFor = (personaId: string) =>
     (activeWs ? sessionRowsOf(activeWs.id, personaId) : undefined)?.filter((s) => !isInternalOrigin(sessionOrigin(s)));
+  const sessionsLoadingFor = (ws: string, personaId: string) => Boolean(sessionsLoadingByPersona?.[`${ws} ${personaId}`]);
 
   // Unified session history (Phase 2.3): the relay stamps `origin_channel`
   // on session rows. The effective origin falls back to the legacy `channel`
@@ -439,6 +449,7 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
     personaTs,
     (p) => personaVisibleLabel(p),
   );
+  const activeSessionsLoading = Boolean(activeWs && sortedPersonas.some((p) => sessionsLoadingFor(activeWs.id, p.id)));
   // Channel-major ordering: rows group by origin channel (alphabetical,
   // unknown channel last), newest first inside each group. Applied to
   // session rows only — personas have no channel axis and fall back to
@@ -763,7 +774,7 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
               >
                 {!offlineCached && <button type="button" onClick={() => onNewChat(ws, p.id)} className="shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-[11px] text-ink-muted hover:bg-hover hover:text-ink-primary">+ new chat</button>}
                 {rows.map((s) => renderSession(ws, p, s, rows.map((r) => r.chatId)))}
-                {allRows === undefined && <div className="px-2 py-1 font-mono text-[11px] text-ink-dim">…</div>}
+                {allRows === undefined && (sessionsLoadingFor(ws, p.id) ? <SessionLoadingRows /> : <div className="px-2 py-1 font-mono text-[11px] text-ink-dim">…</div>)}
               </div>
             )}
           </div>
@@ -1077,7 +1088,7 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
                 <div data-testid="all-chats-view" className="flex flex-col gap-px">
                   {flatChatRows.map(renderFlatChat)}
                   {flatChatRows.length === 0 && visiblePersonas.length > 0 && (
-                    <p className="px-3 py-2 font-mono text-[11px] text-ink-dim">no chats yet</p>
+                    activeSessionsLoading ? <SessionLoadingRows /> : <p className="px-3 py-2 font-mono text-[11px] text-ink-dim">no chats yet</p>
                   )}
                 </div>
               )}
