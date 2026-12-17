@@ -47,10 +47,12 @@ import type {
   UserSyncPatch,
   WorkspaceAdoptResult,
   WorkspaceMemberProfile,
+  WorkspaceHost,
   WorkspaceHosts,
   WorkspacePolicyPatch,
   WorkspaceRow,
   WsInbox,
+  WsInboxPersona,
   WsInvite,
 } from "../types/klanker";
 import { parseSseChunk, parseStoreListResponse } from "../relayEvents.ts";
@@ -711,6 +713,131 @@ async function readHubLinksState(inst?: KlankerInstance): Promise<HubLinksState>
   return normalizeHubLinksState(raw);
 }
 
+type PersonaListRow = {
+  id: string;
+  name?: string;
+  role?: string;
+  system_append?: string;
+  notes?: string;
+  accepts_messages?: boolean;
+  allow_peers?: string[] | null | boolean;
+  appearance?: BlockLook;
+  avatar?: PersonaPicture;
+};
+
+function mapPersonaRow(workspace: string, p: WireRow | string): PersonaListRow {
+  const o: WireRow = typeof p === "object" && p !== null ? p : {};
+  const fallback = typeof p === "string" ? p : "";
+  const id = wstr(o.id) || fallback;
+  const appearance = parseLook(o.appearance) ?? undefined;
+  const avatar = parsePicture(o.avatar) ?? undefined;
+  if (appearance) noteServerFace(workspace, id, appearance, avatar);
+  return {
+    id,
+    name: wstr(o.name) || wstr(o.id) || fallback,
+    role: wstr(o.role),
+    system_append: wstr(o.system_append),
+    notes: wstr(o.notes),
+    accepts_messages: o.accepts_messages === undefined ? undefined : wbool(o.accepts_messages),
+    allow_peers: wallowPeers(o.allow_peers),
+    appearance,
+    avatar,
+  };
+}
+
+function mapSessionListRow(s: WireRow): SessionListRow {
+  return {
+    id: wstr(s.id) || wstr(s.session) || "",
+    goal: wstr(s.goal),
+    title: wstr(s.title),
+    host: wstr(s.host),
+    branch: wstr(s.branch),
+    repo: wstr(s.repo),
+    wip_unpushed: s.wip_unpushed === true,
+    created_at: wstr(s.created_at),
+    last_active: wstr(s.last_active) || wstr(s.updated_at),
+    last_message: wstr(s.last_message),
+    last_role: s.last_role === "user" || s.last_role === "assistant" ? s.last_role : undefined,
+    origin_channel: wstr(s.origin_channel) || undefined,
+    channel: wstr(s.channel) || undefined,
+  };
+}
+
+function mapWorkspaceHostRow(row: WireRow): WorkspaceHost {
+  return {
+    ...(row as object),
+    device_id: wstr(row.device_id) || wstr(row.id) || "",
+    host_id: wstr(row.host_id),
+    label: wstr(row.label) || wstr(row.device_id) || wstr(row.id) || "",
+    role: wstr(row.role) || "",
+    self: row.self === true,
+    online: row.online === true,
+    via: wstr(row.via) || "",
+    last_seen: wnum(row.last_seen) || 0,
+    status: wstr(row.status) || "",
+    leases: Array.isArray(row.leases) ? row.leases as WorkspaceHost["leases"] : [],
+  };
+}
+
+function mapWorkspaceHosts(workspace: string, raw: unknown, workspaceRow?: WorkspaceRow): WorkspaceHosts {
+  const arr = Array.isArray(raw) ? raw : undefined;
+  const o: WireRow = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as WireRow : {};
+  const hostsWire = arr || (Array.isArray(o.hosts) ? o.hosts : []);
+  return {
+    ...(arr ? {} : (o as object)),
+    workspace: wstr(o.workspace) || workspace,
+    sync_policy: wstr(o.sync_policy) || workspaceRow?.sync_policy || "local",
+    owner: wstr(o.owner) || wstr(workspaceRow?.execution?.owner) || "",
+    default_host: wstr(o.default_host) || workspaceRow?.default_host || "",
+    hub_offline: o.hub_offline === true,
+    self_device_id: wstr(o.self_device_id),
+    hosts: hostsWire
+      .filter((h): h is WireRow => Boolean(h) && typeof h === "object" && !Array.isArray(h))
+      .map(mapWorkspaceHostRow),
+    peers_degraded: wbool(o.peers_degraded),
+    peers_synthesized: wbool(o.peers_synthesized),
+    pending_collisions: Array.isArray(o.pending_collisions) ? o.pending_collisions as WorkspaceHosts["pending_collisions"] : undefined,
+    sync_rejected: wbool(o.sync_rejected),
+    sync_error: wstr(o.sync_error),
+  };
+}
+
+function mapInboxCountMap(raw: unknown): Record<string, number | Record<string, WsInboxPersona>> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, number | Record<string, WsInboxPersona>> = {};
+  for (const [ws, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      out[ws] = value;
+      continue;
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const personas: Record<string, WsInboxPersona> = {};
+    for (const [persona, counts] of Object.entries(value as Record<string, unknown>)) {
+      if (!counts || typeof counts !== "object" || Array.isArray(counts)) continue;
+      const c = counts as WireRow;
+      personas[persona] = {
+        open: wnum(c.open),
+        running: wnum(c.running),
+        done: wnum(c.done),
+        failed: wnum(c.failed),
+        unread: wnum(c.unread),
+        total: wnum(c.total),
+      };
+    }
+    out[ws] = personas;
+  }
+  return out;
+}
+
+export type SidebarBootstrap = {
+  active_workspace: string;
+  workspaces: WorkspaceRow[];
+  personas: PersonaListRow[];
+  sessions_by_persona: Record<string, SessionListRow[]>;
+  hosts_by_workspace: Record<string, WorkspaceHosts>;
+  inbox_counts: Record<string, number | Record<string, WsInboxPersona>>;
+};
+
 export const api = {
   // --- settings (localStorage) -------------------------------------------
 
@@ -1096,6 +1223,57 @@ export const api = {
     return (r.workspaces || []).map((w) => mapWorkspaceRow(w));
   },
 
+  async sidebarBootstrap(inst: KlankerInstance, workspace?: string): Promise<SidebarBootstrap | null> {
+    const q = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    const path = `/v1/sidebar${q}`;
+    const res = await authedFetch(inst, base(inst) + path, { headers: headers(inst) });
+    if (res.status === 404) return null;
+    const text = await res.text().catch(() => "");
+    if (!res.ok) throw new Error(httpErrorMessage(res.status, text));
+    let raw: unknown = {};
+    try {
+      raw = text ? JSON.parse(text) : {};
+    } catch {
+      return null;
+    }
+    const o: WireRow = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as WireRow : {};
+    if (
+      o.ok !== true ||
+      !Array.isArray(o.workspaces) ||
+      !Array.isArray(o.personas) ||
+      !o.sessions_by_persona || typeof o.sessions_by_persona !== "object" || Array.isArray(o.sessions_by_persona) ||
+      !o.hosts_by_workspace || typeof o.hosts_by_workspace !== "object" || Array.isArray(o.hosts_by_workspace) ||
+      !o.inbox_counts || typeof o.inbox_counts !== "object" || Array.isArray(o.inbox_counts)
+    ) {
+      return null;
+    }
+    const workspaces = (o.workspaces as (WireRow | string)[]).map((w) => mapWorkspaceRow(w));
+    const workspaceRows = new Map(workspaces.map((w) => [w.id, w]));
+    const activeWorkspace = wstr(o.active_workspace) || workspace || workspaces[0]?.id || "";
+    const personas = (o.personas as (WireRow | string)[]).map((persona) => mapPersonaRow(activeWorkspace, persona));
+    const sessionsByPersona: Record<string, SessionListRow[]> = {};
+    for (const [persona, rows] of Object.entries(o.sessions_by_persona as Record<string, unknown>)) {
+      sessionsByPersona[persona] = Array.isArray(rows)
+        ? rows
+            .filter((row): row is WireRow => Boolean(row) && typeof row === "object" && !Array.isArray(row))
+            .map(mapSessionListRow)
+            .filter((row) => row.id)
+        : [];
+    }
+    const hostsByWorkspace: Record<string, WorkspaceHosts> = {};
+    for (const [ws, hosts] of Object.entries(o.hosts_by_workspace as Record<string, unknown>)) {
+      hostsByWorkspace[ws] = mapWorkspaceHosts(ws, hosts, workspaceRows.get(ws));
+    }
+    return {
+      active_workspace: activeWorkspace,
+      workspaces,
+      personas,
+      sessions_by_persona: sessionsByPersona,
+      hosts_by_workspace: hostsByWorkspace,
+      inbox_counts: mapInboxCountMap(o.inbox_counts),
+    };
+  },
+
   /** PATCH /v1/workspaces/<id> — workspace config lives on the relay; no
    *  secrets may ever appear in `patch`. General keys and policy keys
    *  (WorkspacePolicyPatch) compose into one write — the server treats
@@ -1302,25 +1480,7 @@ export const api = {
   ): Promise<{ id: string; name?: string; role?: string; system_append?: string; notes?: string; accepts_messages?: boolean; allow_peers?: string[] | null | boolean; appearance?: BlockLook; avatar?: PersonaPicture }[]> {
     const q = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     const r = await req<{ personas?: (WireRow | string)[] }>(inst, `/v1/personas${q}`, { headers: headers(inst) });
-    return (r.personas || []).map((p) => {
-      const o: WireRow = typeof p === "object" && p !== null ? p : {};
-      const fallback = typeof p === "string" ? p : "";
-      const id = wstr(o.id) || fallback;
-      const appearance = parseLook(o.appearance) ?? undefined;
-      const avatar = parsePicture(o.avatar) ?? undefined;
-      if (appearance) noteServerFace(workspace, id, appearance, avatar);
-      return {
-        id,
-        name: wstr(o.name) || wstr(o.id) || fallback,
-        role: wstr(o.role),
-        system_append: wstr(o.system_append),
-        notes: wstr(o.notes),
-        accepts_messages: o.accepts_messages === undefined ? undefined : wbool(o.accepts_messages),
-        allow_peers: wallowPeers(o.allow_peers),
-        appearance,
-        avatar,
-      };
-    });
+    return (r.personas || []).map((p) => mapPersonaRow(workspace, p));
   },
 
   /** POST /v1/workspaces/<ws>/personas — upsert the persona manifest
@@ -1489,21 +1649,7 @@ export const api = {
         `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/sessions`,
         { headers: headers(inst) }
       );
-      return (r.sessions || []).map((s) => ({
-        id: wstr(s.id) || wstr(s.session) || "",
-        goal: wstr(s.goal),
-        title: wstr(s.title),
-        host: wstr(s.host),
-        branch: wstr(s.branch),
-        repo: wstr(s.repo),
-        wip_unpushed: s.wip_unpushed === true,
-        created_at: wstr(s.created_at),
-        last_active: wstr(s.last_active) || wstr(s.updated_at),
-        last_message: wstr(s.last_message),
-        last_role: s.last_role === "user" || s.last_role === "assistant" ? s.last_role : undefined,
-        origin_channel: wstr(s.origin_channel) || undefined,
-        channel: wstr(s.channel) || undefined,
-      }));
+      return (r.sessions || []).map(mapSessionListRow);
     } catch {
       return [];
     }
@@ -3149,9 +3295,10 @@ export const api = {
   /** GET /v1/workspaces/<ws>/hosts — member devices + presence + active
    *  leases for the host picker. */
   async fetchWorkspaceHosts(ws: string): Promise<WorkspaceHosts> {
-    return localRelayJson<WorkspaceHosts>(
+    const raw = await localRelayJson<unknown>(
       `/v1/workspaces/${encodeURIComponent(ws)}/hosts`
     );
+    return mapWorkspaceHosts(ws, raw);
   },
 
   async adoptWorkspace(ws: string, hub = ""): Promise<WorkspaceAdoptResult> {

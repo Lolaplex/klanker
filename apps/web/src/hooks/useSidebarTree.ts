@@ -7,13 +7,13 @@ import type {
   WorkspaceRow,
   WsInboxPersona,
 } from "../types/klanker";
-import { api, serializePersonaRowsForStorage } from "../services/api";
+import { api, caps, isMounted, localRelayBaseUrl, serializePersonaRowsForStorage, type SidebarBootstrap } from "../services/api";
 import type { PersonaRow, SessionRow } from "../components/KlankerList";
 import type { ChatBucket } from "../chatBuckets";
 import { LS_TITLES, clipTitle } from "../chatBuckets";
 import { eventsToMessages } from "../chatSync";
 import { dedupeWorkspaces, sessionHostPill } from "../wsTree";
-import { fetchSWR, invalidateSWR, peekSWR, subscribeSWR, swrKey } from "../services/swrCache";
+import { fetchSWR, invalidateSWR, peekSWR, subscribeSWR, swrKey, writeSWR } from "../services/swrCache";
 import { sessionEventsKey, sessionListKey, type SidebarSession } from "../services/sessionCache";
 import { noteServerFace } from "../activity/appearance";
 
@@ -25,6 +25,45 @@ function hydratePersonaFaces(ws: string, rows: PersonaRow[]): void {
 
 /** Cached title key — `${ws} ${persona} ${session}` (klanker#150). */
 const titleKey = (ws: string, persona: string, session: string) => `${ws} ${persona} ${session}`;
+
+const SIDEBAR_UNSUPPORTED_STORAGE = "klanker.sidebar_bootstrap_unsupported";
+const sidebarUnsupportedFallback = new Set<string>();
+
+function sidebarInstanceUrl(inst: KlankerInstance): string {
+  const explicit = inst.endpoint?.base_url || inst.base_url || "";
+  if (explicit) return explicit.replace(/\/+$/, "");
+  const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin.replace(/\/+$/, "") : "local";
+  if (isMounted(inst)) return `${caps.spawn ? localRelayBaseUrl() : origin}/v1/remote/${encodeURIComponent(inst.id)}`;
+  if (inst.kind === "local" && caps.spawn) return localRelayBaseUrl();
+  return origin;
+}
+
+function readSidebarUnsupported(): Record<string, boolean> {
+  try {
+    const raw = window.sessionStorage.getItem(SIDEBAR_UNSUPPORTED_STORAGE);
+    const parsed = raw ? JSON.parse(raw) as Record<string, boolean> : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function sidebarEndpointSupported(inst: KlankerInstance): boolean {
+  const key = sidebarInstanceUrl(inst);
+  if (sidebarUnsupportedFallback.has(key)) return false;
+  return readSidebarUnsupported()[key] !== true;
+}
+
+function markSidebarEndpointUnsupported(inst: KlankerInstance): void {
+  const key = sidebarInstanceUrl(inst);
+  try {
+    const rows = readSidebarUnsupported();
+    rows[key] = true;
+    window.sessionStorage.setItem(SIDEBAR_UNSUPPORTED_STORAGE, JSON.stringify(rows));
+  } catch {
+    sidebarUnsupportedFallback.add(key);
+  }
+}
 
 /**
  * Sidebar workspace/persona/session tree for the primary endpoint (local
@@ -54,6 +93,7 @@ export function useSidebarTree(args: {
   workspacesLoading: boolean;
   setWorkspaces: (rows: WorkspaceRow[]) => void;
   personaCounts: Record<string, Record<string, WsInboxPersona>>;
+  workspaceInboxCounts: Record<string, number>;
   wsHosts: Record<string, WorkspaceHosts>;
   setWsHosts: React.Dispatch<React.SetStateAction<Record<string, WorkspaceHosts>>>;
   treePersonas: Record<string, PersonaRow[]>;
@@ -81,6 +121,7 @@ export function useSidebarTree(args: {
   const [wsHosts, setWsHosts] = useState<Record<string, WorkspaceHosts>>({});
   const [treePersonas, setTreePersonas] = useState<Record<string, PersonaRow[]>>({});
   const [personaCounts, setPersonaCounts] = useState<Record<string, Record<string, WsInboxPersona>>>({});
+  const [workspaceInboxCounts, setWorkspaceInboxCounts] = useState<Record<string, number>>({});
   const [serverSessions, setServerSessions] = useState<Record<string, SidebarSession[]>>({});
   const [sessionsLoadingByPersona, setSessionsLoadingByPersona] = useState<Record<string, boolean>>({});
   // Session titles keyed "ws persona session": prefetched eagerly, cached in localStorage.
@@ -107,6 +148,9 @@ export function useSidebarTree(args: {
   const serverSessionsRef = useRef(serverSessions);
   serverSessionsRef.current = serverSessions;
   const sessionLoadInflightRef = useRef(new Map<string, number>());
+  const bootstrapInflightRef = useRef(new Map<string, Promise<SidebarBootstrap | null>>());
+  const bootstrapHydratedAtRef = useRef(new Map<string, number>());
+  const bootstrapSessionLanesRef = useRef(new Map<string, Set<string>>());
   const activePriorityRunRef = useRef<{ key: string; generation: number; promise: Promise<void> } | null>(null);
   const activePriorityGenerationRef = useRef(0);
   const selWsRef = useRef(selWs);
@@ -127,6 +171,16 @@ export function useSidebarTree(args: {
   const applyPersonaRows = (ws: string, rows: PersonaRow[]) => {
     hydratePersonaFaces(ws, rows);
     setTreePersonas((prev) => ({ ...prev, [ws]: rows }));
+  };
+
+  const inboxAttentionTotal = (rows: Record<string, WsInboxPersona>): number =>
+    Object.values(rows).reduce((n, c) => n + (c.unread ?? c.open ?? 0) + (c.running ?? 0), 0);
+
+  const applyInboxCounts = (ws: string, value: number | Record<string, WsInboxPersona>) => {
+    const rows = typeof value === "number" ? {} : value;
+    const total = typeof value === "number" ? value : inboxAttentionTotal(rows);
+    setPersonaCounts((prev) => ({ ...prev, [ws]: rows }));
+    setWorkspaceInboxCounts((prev) => ({ ...prev, [ws]: total }));
   };
 
   const loadWorkspacePersonas = (inst: KlankerInstance, ws: string): Promise<PersonaRow[]> => {
@@ -162,14 +216,99 @@ export function useSidebarTree(args: {
   const loadWorkspaceInbox = (inst: KlankerInstance, ws: string): void => {
     if (personaCountsRef.current[ws]) return;
     const inboxKey = swrKey(inst.id, ws, "inbox");
-    subscribeCache<Record<string, WsInboxPersona> | null>(inboxKey, (rows) => {
-      if (rows) setPersonaCounts((prev) => ({ ...prev, [ws]: rows }));
+    subscribeCache<number | Record<string, WsInboxPersona> | null>(inboxKey, (rows) => {
+      if (rows !== null) applyInboxCounts(ws, rows);
     });
     void fetchSWR(inboxKey, async () => (await api.wsInbox(inst, ws))?.personas ?? null, { ttlMs: 15_000, persist: "session" })
       .then((rows) => {
-        if (rows) setPersonaCounts((prev) => ({ ...prev, [ws]: rows }));
+        if (rows) applyInboxCounts(ws, rows);
       })
       .catch(() => {});
+  };
+
+  const bootstrapLaneKey = (inst: KlankerInstance, ws: string): string => `${inst.id}:${ws}`;
+
+  const bootstrapLaneFresh = (inst: KlankerInstance, ws: string): boolean => {
+    const ts = bootstrapHydratedAtRef.current.get(bootstrapLaneKey(inst, ws)) || 0;
+    return ts > 0 && Date.now() - ts < 15_000;
+  };
+
+  const fetchSidebarBootstrap = (inst: KlankerInstance, ws: string): Promise<SidebarBootstrap | null> => {
+    if (!sidebarEndpointSupported(inst)) return Promise.resolve(null);
+    const lane = `${inst.id}:${ws || "_auto"}`;
+    const inflight = bootstrapInflightRef.current.get(lane);
+    if (inflight) return inflight;
+    const promise = api.sidebarBootstrap(inst, ws || undefined)
+      .then((boot) => {
+        if (boot === null) markSidebarEndpointUnsupported(inst);
+        return boot;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (bootstrapInflightRef.current.get(lane) === promise) bootstrapInflightRef.current.delete(lane);
+      });
+    bootstrapInflightRef.current.set(lane, promise);
+    return promise;
+  };
+
+  const afterSidebarBootstrap = (inst: KlankerInstance, task: (boot: SidebarBootstrap | null) => void): void => {
+    const lane = `${inst.id}:${selWsRef.current || "_auto"}`;
+    const pending = bootstrapInflightRef.current.get(lane);
+    if (!pending) {
+      task(null);
+      return;
+    }
+    void pending.then(task, () => task(null));
+  };
+
+  const ingestSidebarBootstrap = (inst: KlankerInstance, boot: SidebarBootstrap, preferredWs = ""): string | null => {
+    const rows = dedupeWorkspaces(boot.workspaces);
+    const requested = preferredWs.trim();
+    const activeWs = (boot.active_workspace || requested || selWsRef.current || rows[0]?.id || "").trim();
+    if (requested && activeWs !== requested) return null;
+    if (requested && selWsRef.current && selWsRef.current !== requested) return null;
+    if (!requested && selWsRef.current && activeWs !== selWsRef.current) return null;
+    const workspacesKey = swrKey(inst.id, "_root", "workspaces");
+    writeSWR(workspacesKey, rows, { persist: "local" });
+    setWorkspaces(rows);
+    setWorkspacesLoaded(true);
+    setSelWs((cur) => cur || activeWs || rows[0]?.id || "");
+    if (!activeWs) return null;
+
+    const personasKey = swrKey(inst.id, activeWs, "personas");
+    writeSWR(personasKey, boot.personas, { persist: "local", serialize: serializePersonaRowsForStorage });
+    applyPersonaRows(activeWs, boot.personas);
+
+    const personaIds = [...new Set([...boot.personas.map((p) => p.id), ...Object.keys(boot.sessions_by_persona)])];
+    for (const persona of personaIds) {
+      const hydrated = new Set((boot.sessions_by_persona[persona] || []).map((row) => row.id));
+      bootstrapSessionLanesRef.current.set(`${inst.id}:${activeWs} ${persona}`, hydrated);
+    }
+    for (const persona of personaIds) {
+      if (!persona) continue;
+      const laneKey = `${activeWs} ${persona}`;
+      const sessionRows = boot.sessions_by_persona[persona] || [];
+      writeSWR(sessionListKey(inst.id, activeWs, persona), sessionRows, { persist: "local" });
+      sessionLoadInflightRef.current.delete(laneKey);
+      setSessionsLoadingByPersona((prev) => {
+        if (!prev[laneKey]) return prev;
+        const out = { ...prev };
+        delete out[laneKey];
+        return out;
+      });
+      applySessionList(activeWs, persona, sessionRows);
+    }
+
+    for (const [ws, hosts] of Object.entries(boot.hosts_by_workspace)) {
+      writeSWR(swrKey(inst.id, ws, "hosts"), hosts, { persist: "session" });
+      setWsHosts((prev) => ({ ...prev, [ws]: hosts }));
+    }
+    for (const [ws, counts] of Object.entries(boot.inbox_counts)) {
+      writeSWR(swrKey(inst.id, ws, "inbox"), counts, { persist: "session" });
+      applyInboxCounts(ws, counts);
+    }
+    bootstrapHydratedAtRef.current.set(bootstrapLaneKey(inst, activeWs), Date.now());
+    return activeWs;
   };
 
   const ensureActivePriority = (ws: string, inst: KlankerInstance, forceNewGeneration = false): Promise<void> => {
@@ -179,9 +318,19 @@ export function useSidebarTree(args: {
     const generation = activePriorityGenerationRef.current + 1;
     activePriorityGenerationRef.current = generation;
     const promise = (async () => {
+      const current = () => {
+        const latest = activePriorityRunRef.current;
+        return !!latest && latest.generation === generation && latest.key === key;
+      };
+      let bootstrapped = bootstrapLaneFresh(inst, ws);
+      if (!bootstrapped) {
+        const boot = await fetchSidebarBootstrap(inst, ws);
+        if (!current()) return;
+        if (boot) bootstrapped = ingestSidebarBootstrap(inst, boot, ws) === ws;
+      }
+      if (!current() || bootstrapped) return;
       const rows = await loadWorkspacePersonas(inst, ws);
-      const latest = activePriorityRunRef.current;
-      if (!latest || latest.generation !== generation || latest.key !== key) return;
+      if (!current()) return;
       await Promise.allSettled(rows.slice(0, 20).map((persona) => expandPersona(ws, persona.id)));
     })();
     activePriorityRunRef.current = { key, generation, promise };
@@ -264,6 +413,18 @@ export function useSidebarTree(args: {
         subscribeCache<WorkspaceRow[]>(workspacesKey, applyRows);
         const cached = peekSWR<WorkspaceRow[]>(workspacesKey);
         if (cached) applyRows(cached);
+        const requestedWs = selWsRef.current;
+        const boot = await fetchSidebarBootstrap(inst, requestedWs);
+        if (stop) return;
+        if (boot) {
+          if (requestedWs && selWsRef.current !== requestedWs) return;
+          const activeWs = ingestSidebarBootstrap(inst, boot, requestedWs);
+          if (activeWs) {
+            const key = `${inst.id}:${activeWs}`;
+            void ensureActivePriority(activeWs, inst, activePriorityRunRef.current?.key !== key);
+            return;
+          }
+        }
         const rows = await fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "local" });
         applyRows(rows);
         if (!stop) setWorkspacesLoaded(true);
@@ -338,7 +499,7 @@ export function useSidebarTree(args: {
             void api
               .wsInbox(inst, ws.id)
               .then((r) => {
-                if (r) setPersonaCounts((prev) => ({ ...prev, [ws.id]: r.personas }));
+                if (r) applyInboxCounts(ws.id, r.personas);
               })
               .catch(() => {});
           }
@@ -414,13 +575,15 @@ export function useSidebarTree(args: {
         return next;
       });
     }
-    const inst = activeInstance;
-    if (!inst) return;
     // A fresh list is authoritative existence evidence: clear negative rows
     // for sessions it contains before deciding what needs detail prefetch.
     for (const s of list) missingSessionsRef.current.delete(titleKey(ws, persona, s.id));
+    const inst = activeInstance;
+    if (!inst) return;
+    const bootstrapHydrated = bootstrapSessionLanesRef.current.get(`${inst.id}:${key}`);
     for (const s of list) {
       const ck = titleKey(ws, persona, s.id);
+      if (bootstrapHydrated?.has(s.id)) continue;
       if (s.title || sessionTitles[ck] || evCache.current.has(ck) || titleFetches.current.has(ck) || missingSessionsRef.current.has(ck)) continue;
       titleFetches.current.add(ck);
       void fetchSWR(sessionEventsKey(inst.id, ws, persona, s.id), () => api.sessionEventsStrict(inst, ws, persona, s.id), { ttlMs: 15_000, persist: "session" })
@@ -576,21 +739,33 @@ export function useSidebarTree(args: {
       setWorkspaces(rows);
       setSelWs((cur) => cur || rows[0]?.id || "");
     });
-    void fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "local" })
-      .then((rows) => {
-        setWorkspaces(rows);
-        setSelWs((cur) => cur || rows[0]?.id || "");
-        const preferredWs = selWsRef.current || rows[0]?.id || "";
-        if (preferredWs) {
-          const key = `${inst.id}:${preferredWs}`;
-          void ensureActivePriority(preferredWs, inst, activePriorityRunRef.current?.key !== key);
+    void (async () => {
+      const requestedWs = selWsRef.current;
+      const boot = await fetchSidebarBootstrap(inst, requestedWs);
+      if (boot) {
+        if (requestedWs && selWsRef.current !== requestedWs) return;
+        const activeWs = ingestSidebarBootstrap(inst, boot, requestedWs);
+        if (activeWs) {
+          const key = `${inst.id}:${activeWs}`;
+          void ensureActivePriority(activeWs, inst, activePriorityRunRef.current?.key !== key);
+          return;
         }
-        // No eager expandWs for every row (klanker#169 U15): 3 requests
-        // per workspace fired even for collapsed rows. Details lazy-load
-        // via KlankerList expand/selection; the selected row is expanded
-        // by KlankerList's mount effect.
-      })
-      .catch(() => {});
+      }
+      await fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "local" })
+        .then((rows) => {
+          setWorkspaces(rows);
+          setSelWs((cur) => cur || rows[0]?.id || "");
+          const preferredWs = selWsRef.current || rows[0]?.id || "";
+          if (preferredWs) {
+            const key = `${inst.id}:${preferredWs}`;
+            void ensureActivePriority(preferredWs, inst, activePriorityRunRef.current?.key !== key);
+          }
+          // No eager expandWs for every row (klanker#169 U15): 3 requests
+          // per workspace fired even for collapsed rows. Details lazy-load
+          // via KlankerList expand/selection; the selected row is expanded
+          // by KlankerList's mount effect.
+        });
+    })().catch(() => {});
   };
 
   const refreshPersonas = (wsId?: string, opts?: { force?: boolean }) => {
@@ -599,42 +774,58 @@ export function useSidebarTree(args: {
     const targets = wsId ? [{ id: wsId }] : workspacesRef.current;
     const ordered = [...targets].sort((a, b) => (a.id === selWsRef.current ? -1 : b.id === selWsRef.current ? 1 : 0));
     for (const w of ordered) {
-      const pull = () => {
-        const personasKey = swrKey(inst.id, w.id, "personas");
-        subscribeCache<PersonaRow[]>(personasKey, (rows) => {
-          hydratePersonaFaces(w.id, rows);
-          setTreePersonas((prev) => ({ ...prev, [w.id]: rows }));
-        });
-        void fetchSWR(personasKey, () => api.listPersonas(inst, w.id), { ttlMs: 30_000, persist: "session", force: opts?.force, serialize: serializePersonaRowsForStorage })
-          .then((rows) => {
+      const pull = (boot: SidebarBootstrap | null) => {
+        const activeWs = boot?.active_workspace || "";
+        const personaCovered = !!boot && (wsId ? w.id === activeWs : true);
+        if (!personaCovered) {
+          const personasKey = swrKey(inst.id, w.id, "personas");
+          subscribeCache<PersonaRow[]>(personasKey, (rows) => {
             hydratePersonaFaces(w.id, rows);
             setTreePersonas((prev) => ({ ...prev, [w.id]: rows }));
-          })
-          .catch(() => {});
-        void api
-          .wsInbox(inst, w.id)
-          .then((r) => {
-            if (r) setPersonaCounts((prev) => ({ ...prev, [w.id]: r.personas }));
-          })
-          .catch(() => {});
+          });
+          void fetchSWR(personasKey, () => api.listPersonas(inst, w.id), { ttlMs: 30_000, persist: "session", force: opts?.force, serialize: serializePersonaRowsForStorage })
+            .then((rows) => {
+              hydratePersonaFaces(w.id, rows);
+              setTreePersonas((prev) => ({ ...prev, [w.id]: rows }));
+            })
+            .catch(() => {});
+        }
+        if (!(boot && Object.prototype.hasOwnProperty.call(boot.inbox_counts, w.id))) {
+          void api
+            .wsInbox(inst, w.id)
+            .then((r) => {
+              if (r) applyInboxCounts(w.id, r.personas);
+            })
+            .catch(() => {});
+        }
       };
-      if (w.id === selWsRef.current) pull();
-      else schedulePhase2(pull);
+      const start = (boot: SidebarBootstrap | null) => {
+        if (w.id === selWsRef.current) pull(boot);
+        else schedulePhase2(() => pull(boot));
+      };
+      afterSidebarBootstrap(inst, start);
     }
   };
 
   const refreshSessions = (wsId?: string, personaId?: string) => {
     const inst = activeInstance;
     if (!inst || status?.state !== "running") return;
+    const expandAfterBootstrap = (ws: string, persona: string) => {
+      afterSidebarBootstrap(inst, (boot) => {
+        const activeWs = boot?.active_workspace || "";
+        if (boot && ws === activeWs && Object.prototype.hasOwnProperty.call(boot.sessions_by_persona, persona)) return;
+        expandPersona(ws, persona);
+      });
+    };
     if (wsId && personaId) {
-      expandPersona(wsId, personaId);
+      expandAfterBootstrap(wsId, personaId);
       return;
     }
     for (const k of Object.keys(serverSessions)) {
       const [ws, persona] = k.split(" ");
       if (!ws || !persona) continue;
       if (wsId && ws !== wsId) continue;
-      expandPersona(ws, persona);
+      expandAfterBootstrap(ws, persona);
     }
   };
 
@@ -643,20 +834,24 @@ export function useSidebarTree(args: {
     if (!inst || status?.state !== "running") return;
     const targets = wsId ? [wsId] : [...new Set([...Object.keys(personaCountsRef.current), selWsRef.current].filter(Boolean))];
     for (const ws of targets) {
-      const pull = () => {
+      const pull = (boot: SidebarBootstrap | null) => {
+        if (boot && Object.prototype.hasOwnProperty.call(boot.inbox_counts, ws)) return;
         const inboxKey = swrKey(inst.id, ws, "inbox");
         invalidateSWR(inboxKey);
-        subscribeCache<Record<string, WsInboxPersona> | null>(inboxKey, (rows) => {
-          if (rows) setPersonaCounts((prev) => ({ ...prev, [ws]: rows }));
+        subscribeCache<number | Record<string, WsInboxPersona> | null>(inboxKey, (rows) => {
+          if (rows !== null) applyInboxCounts(ws, rows);
         });
         void fetchSWR(inboxKey, async () => (await api.wsInbox(inst, ws))?.personas ?? null, { ttlMs: 15_000, persist: "session", force: true })
           .then((rows) => {
-            if (rows) setPersonaCounts((prev) => ({ ...prev, [ws]: rows }));
+            if (rows) applyInboxCounts(ws, rows);
           })
           .catch(() => {});
       };
-      if (ws === selWsRef.current) pull();
-      else schedulePhase2(pull);
+      const start = (boot: SidebarBootstrap | null) => {
+        if (ws === selWsRef.current) pull(boot);
+        else schedulePhase2(() => pull(boot));
+      };
+      afterSidebarBootstrap(inst, start);
     }
   };
 
@@ -668,15 +863,19 @@ export function useSidebarTree(args: {
     for (const ws of targets) {
       const inst = activeInstance;
       if (!inst) continue;
-      const pull = () => {
+      const pull = (boot: SidebarBootstrap | null) => {
+        if (boot && Object.prototype.hasOwnProperty.call(boot.hosts_by_workspace, ws)) return;
         const hostsKey = swrKey(inst.id, ws, "hosts");
         subscribeCache<WorkspaceHosts>(hostsKey, (h) => setWsHosts((prev) => ({ ...prev, [ws]: h })));
         void fetchSWR(hostsKey, () => api.fetchWorkspaceHosts(ws), { ttlMs: 15_000, persist: "session" })
           .then((h) => setWsHosts((prev) => ({ ...prev, [ws]: h })))
           .catch(() => {});
       };
-      if (ws === selWsRef.current) pull();
-      else schedulePhase2(pull);
+      const start = (boot: SidebarBootstrap | null) => {
+        if (ws === selWsRef.current) pull(boot);
+        else schedulePhase2(() => pull(boot));
+      };
+      afterSidebarBootstrap(inst, start);
     }
   };
 
@@ -691,6 +890,7 @@ export function useSidebarTree(args: {
     workspacesLoading,
     setWorkspaces,
     personaCounts,
+    workspaceInboxCounts,
     wsHosts,
     setWsHosts,
     treePersonas,
