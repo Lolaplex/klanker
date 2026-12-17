@@ -2890,7 +2890,7 @@ export function App() {
           onOpenDevices={() => openSettings("devices")}
           onOpenSettings={() => openSettings()}
           onOpenWorkspace={() => selWs && setWsModal({ id: selWs })}
-          workspaceUnread={Object.values(tree.personaCounts[selWs] || {}).reduce((n, c) => n + (c.unread ?? c.open ?? 0) + (c.running ?? 0), 0)}
+          workspaceUnread={tree.workspaceInboxCounts[selWs] ?? Object.values(tree.personaCounts[selWs] || {}).reduce((n, c) => n + (c.unread ?? c.open ?? 0) + (c.running ?? 0), 0)}
           onOpenNav={() => { hapticTap(); setNavOpen(true); }}
           onOpenPalette={() => setPaletteOpen(true)}
           onToggleWorkbench={() => setWorkbenchOpen((v) => !v)}
