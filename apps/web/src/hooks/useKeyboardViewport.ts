@@ -104,12 +104,17 @@ export function useKeyboardViewport(): { kbBox: { height: number; top: number } 
     const sync = () => {
       clampScroll();
       if (vv.scale > 1.01) return;
-      // --vvh feeds modal/sheet max-height (dvh does not shrink for the iOS keyboard).
-      document.documentElement.style.setProperty("--vvh", `${vv.height}px`);
+      // --vvh feeds modal/sheet max-height. iOS dictation emits tiny
+      // geometry flickers; sub-2px noise must not dirty the shell or style.
+      const vvh = Math.round(vv.height);
+      const oldVvh = Number.parseFloat(document.documentElement.style.getPropertyValue("--vvh") || "0");
+      if (!oldVvh || Math.abs(oldVvh - vvh) >= 2) {
+        document.documentElement.style.setProperty("--vvh", `${vvh}px`);
+      }
       if (window.innerWidth !== lastWidth) {
         lastWidth = window.innerWidth;
         fullHeight = STANDALONE ? probeFullHeight() : window.innerHeight;
-        setIdleH(fullHeight);
+        setIdleH((prev) => (Math.abs(prev - fullHeight) >= 2 ? fullHeight : prev));
         lastKbH = readLastKbH(fullHeight);
       }
       const focused = editableFocused();
@@ -117,7 +122,7 @@ export function useKeyboardViewport(): { kbBox: { height: number; top: number } 
       const vvShrunk = covered > 100 || vv.offsetTop > 100;
       if (!STANDALONE && (!focused || !vvShrunk) && Math.abs(vv.height - window.innerHeight) < 20) {
         fullHeight = window.innerHeight;
-        setIdleH(fullHeight);
+        setIdleH((prev) => (Math.abs(prev - fullHeight) >= 2 ? fullHeight : prev));
       }
       if (focused && vvShrunk && vv.height >= 160) {
         lastKbH = Math.round(vv.height);
@@ -143,7 +148,12 @@ export function useKeyboardViewport(): { kbBox: { height: number; top: number } 
       setKbBox((prev) => {
         const next = keyboardOpen ? { height: targetH, top: settledTop } : null;
         if (prev === next) return prev;
-        if (prev && next && prev.height === next.height && prev.top === next.top)
+        if (
+          prev &&
+          next &&
+          Math.abs(prev.height - next.height) < 2 &&
+          Math.abs(prev.top - next.top) < 2
+        )
           return prev;
         return next;
       });
@@ -235,9 +245,19 @@ export function useKeyboardViewport(): { kbBox: { height: number; top: number } 
     document.addEventListener("touchcancel", onTouchCancel, true);
     document.addEventListener("focusin", onFocusIn, true);
     document.addEventListener("focusout", onFocusOut, true);
-    vv.addEventListener("resize", sync);
-    vv.addEventListener("scroll", sync);
-    window.addEventListener("resize", sync);
+    // visualViewport scroll/resize can fire per dictation token. Coalesce to
+    // one geometry write per frame and cancel stale frames during cleanup.
+    let syncRaf = 0;
+    const scheduleSync = () => {
+      if (syncRaf) return;
+      syncRaf = requestAnimationFrame(() => {
+        syncRaf = 0;
+        sync();
+      });
+    };
+    vv.addEventListener("resize", scheduleSync);
+    vv.addEventListener("scroll", scheduleSync);
+    window.addEventListener("resize", scheduleSync);
     window.addEventListener("scroll", clampScroll, { passive: true });
     return () => {
       window.clearTimeout(settle);
@@ -247,9 +267,10 @@ export function useKeyboardViewport(): { kbBox: { height: number; top: number } 
       document.removeEventListener("touchcancel", onTouchCancel, true);
       document.removeEventListener("focusin", onFocusIn, true);
       document.removeEventListener("focusout", onFocusOut, true);
-      vv.removeEventListener("resize", sync);
-      vv.removeEventListener("scroll", sync);
-      window.removeEventListener("resize", sync);
+      if (syncRaf) cancelAnimationFrame(syncRaf);
+      vv.removeEventListener("resize", scheduleSync);
+      vv.removeEventListener("scroll", scheduleSync);
+      window.removeEventListener("resize", scheduleSync);
       window.removeEventListener("scroll", clampScroll);
     };
   }, []);

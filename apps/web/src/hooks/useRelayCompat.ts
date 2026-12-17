@@ -29,12 +29,20 @@ export function useRelayCompat(args: {
   // render made the note appear for exactly one paint, then vanish.
   const [unknownHintId, setUnknownHintId] = useState<string | null>(null);
   const [upgrading, setUpgrading] = useState(false);
+  const [visibleTick, setVisibleTick] = useState(0);
+  useEffect(() => {
+    const onVisible = () => {
+      if (!document.hidden) setVisibleTick((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
 
   const instId = activeInstance?.id;
   const running = instId ? herd[instId]?.state === "running" : false;
   useEffect(() => {
     const inst = activeInstance;
-    if (!inst || !running || probed.current.has(inst.id)) return;
+    if (!inst || !running || document.hidden || probed.current.has(inst.id)) return;
     probed.current.add(inst.id);
     void api.relayVersion(inst).then((info) => {
       setProbes((prev) => ({ ...prev, [inst.id]: info }));
@@ -44,7 +52,7 @@ export function useRelayCompat(args: {
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instId, running]);
+  }, [instId, running, visibleTick]);
 
   let note: { compat: RelayCompat; instance: KlankerInstance } | null = null;
   if (activeInstance && running && instId && instId in probes) {

@@ -90,6 +90,10 @@ export function useSidebarTree(args: {
     }
   });
   const titleFetches = useRef(new Set<string>());
+  // Sessions proven absent by a 404 stay absent until a fresh session list
+  // names them again (or cache invalidation brings a new row). This stops the
+  // permanent 15s retry storm for deleted/foreign trace ids.
+  const missingSessionsRef = useRef(new Set<string>());
   const workspacesRef = useRef(workspaces);
   workspacesRef.current = workspaces;
   const wsHostsRef = useRef(wsHosts);
@@ -316,11 +320,14 @@ export function useSidebarTree(args: {
     }
     const inst = activeInstance;
     if (!inst) return;
+    // A fresh list is authoritative existence evidence: clear negative rows
+    // for sessions it contains before deciding what needs detail prefetch.
+    for (const s of list) missingSessionsRef.current.delete(titleKey(ws, persona, s.id));
     for (const s of list) {
       const ck = titleKey(ws, persona, s.id);
-      if (s.title || sessionTitles[ck] || evCache.current.has(ck) || titleFetches.current.has(ck)) continue;
+      if (s.title || sessionTitles[ck] || evCache.current.has(ck) || titleFetches.current.has(ck) || missingSessionsRef.current.has(ck)) continue;
       titleFetches.current.add(ck);
-      void fetchSWR(sessionEventsKey(inst.id, ws, persona, s.id), () => api.sessionEvents(inst, ws, persona, s.id), { ttlMs: 15_000, persist: "session" })
+      void fetchSWR(sessionEventsKey(inst.id, ws, persona, s.id), () => api.sessionEventsStrict(inst, ws, persona, s.id), { ttlMs: 15_000, persist: "session" })
         .then((events) => {
           if (!events) return;
           const msgs = eventsToMessages(events);
@@ -328,7 +335,9 @@ export function useSidebarTree(args: {
           const first = msgs.find((m) => m.role === "user")?.content;
           if (first) setSessionTitles((prev) => (prev[ck] ? prev : { ...prev, [ck]: clipTitle(first) }));
         })
-        .catch(() => {})
+        .catch((e) => {
+          if (/^404(?:\D|$)/.test(e instanceof Error ? e.message : String(e))) missingSessionsRef.current.add(ck);
+        })
         .finally(() => titleFetches.current.delete(ck));
     }
   };
@@ -381,11 +390,14 @@ export function useSidebarTree(args: {
     const inst = activeInstance;
     if (!inst || !session) return;
     const ck = titleKey(ws, persona, session);
-    void fetchSWR(sessionEventsKey(inst.id, ws, persona, session), () => api.sessionEvents(inst, ws, persona, session), { ttlMs: 15_000, persist: "session" })
+    if (missingSessionsRef.current.has(ck)) return;
+    void fetchSWR(sessionEventsKey(inst.id, ws, persona, session), () => api.sessionEventsStrict(inst, ws, persona, session), { ttlMs: 15_000, persist: "session" })
       .then((events) => {
         if (events) evCache.current.set(ck, eventsToMessages(events));
       })
-      .catch(() => {});
+      .catch((e) => {
+        if (/^404(?:\D|$)/.test(e instanceof Error ? e.message : String(e))) missingSessionsRef.current.add(ck);
+      });
   };
 
   const wsHostsOf = (ws: string): WorkspaceHosts | undefined => wsHosts[ws];

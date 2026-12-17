@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Mic, Paperclip, Square, X } from "lucide-react";
 import type { ExecutionOptions, KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
 import { api } from "../services/api";
@@ -42,6 +42,30 @@ function imageSrc(a: OutAttachment): string | null {
   return a.mime?.startsWith("image/") && a.data ? `data:${a.mime};base64,${a.data}` : null;
 }
 
+export const RECORDER_MIME_CANDIDATES = [
+  "audio/mp4",
+  "audio/mp4;codecs=mp4a.40.2",
+  "audio/aac",
+  "audio/webm;codecs=opus",
+  "audio/webm",
+] as const;
+
+/** iOS-first MediaRecorder MIME negotiation. */
+export function chooseRecorderMimeType(
+  isTypeSupported?: (mimeType: string) => boolean,
+  candidates: readonly string[] = RECORDER_MIME_CANDIDATES
+): string {
+  if (!isTypeSupported) return "";
+  for (const mime of candidates) {
+    try {
+      if (isTypeSupported(mime)) return mime;
+    } catch {
+      // WebKit can throw on unknown codec strings.
+    }
+  }
+  return "";
+}
+
 export function PowerComposer(props: {
   instance: KlankerInstance;
   input: string;
@@ -51,7 +75,7 @@ export function PowerComposer(props: {
   onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   onPickFiles: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onDrop: (e: React.DragEvent<HTMLFormElement>) => void;
-  onSteer: () => Promise<void>;
+  onSteer: () => Promise<boolean | void>;
   onStop?: () => void;
   steerNote?: string;
   executionOptions?: ExecutionOptions;
@@ -77,27 +101,61 @@ export function PowerComposer(props: {
   onRefreshProviders?: () => void;
   onOpenProviderSettings?: () => void;
   pickProvider?: string;
+  /** Honest relay STT capability; null/undefined means unknown on old relays. */
+  sttConfigured?: boolean | null;
+  sttReason?: string | null;
 }) {
   const {
-    instance, input, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
+    instance, input: externalInput, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
     files, setFiles, textareaRef, fileRef, isLoading, sendHold, displaySpeaker,
     session, workspace, persona, providers = [], pickProvider, onSteer, onStop, steerNote,
     executionOptions, onExecutionOptionsChange,
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
+    sttConfigured = null, sttReason = null,
   } = props;
   const [dragOver, setDragOver] = useState(false);
   const dragDepthRef = useRef(0);
-  const inputRef = useRef(input);
+  // Live draft stays local. The root only sees it on blur, unmount/chat
+  // switch, submit, or an explicit programmatic insertion — never per key.
+  const [draft, setDraft] = useState(externalInput);
+  const draftRef = useRef(externalInput);
+  const syncedInputRef = useRef(externalInput);
   const onInputRef = useRef(onInput);
-  inputRef.current = input;
   onInputRef.current = onInput;
+  const setDraftValue = useCallback((value: string, syncParent = false) => {
+    draftRef.current = value;
+    setDraft(value);
+    if (syncParent && value !== syncedInputRef.current) {
+      syncedInputRef.current = value;
+      onInputRef.current(value);
+    }
+  }, []);
+  const flushDraft = useCallback(() => {
+    const value = draftRef.current;
+    if (value === syncedInputRef.current) return;
+    syncedInputRef.current = value;
+    onInputRef.current(value);
+  }, []);
+  useEffect(() => {
+    if (externalInput === syncedInputRef.current) return;
+    syncedInputRef.current = externalInput;
+    draftRef.current = externalInput;
+    setDraft(externalInput);
+  }, [externalInput]);
+  useEffect(() => () => flushDraft(), [flushDraft]);
+  const input = draft;
   const [menuIndex, setMenuIndex] = useState(0);
   const [mentions, setMentions] = useState<Mention[]>([]);
   const [note, setNote] = useState("");
   const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const recorderStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const mentionReqRef = useRef(0);
+  const resizeRafRef = useRef(0);
+  const autosizeRef = useRef({ text: externalInput, height: 0 });
   const slashes = useMemo(() => slashMatches(input), [input]);
   const mquery = useMemo(() => mentionQuery(input), [input]);
   const activeProvider = pick?.provider || pickProvider || "";
@@ -121,6 +179,38 @@ export function PowerComposer(props: {
     setPlainMode(next);
   };
 
+  // Textarea autosize is batched into one animation frame per input burst.
+  useEffect(() => {
+    if (resizeRafRef.current) cancelAnimationFrame(resizeRafRef.current);
+    resizeRafRef.current = requestAnimationFrame(() => {
+      resizeRafRef.current = 0;
+      const el = textareaRef.current;
+      if (!el) return;
+      const last = autosizeRef.current;
+      // Mono-spaced input: same-length edits cannot change line count, and
+      // growth can be measured without resetting the box. Only shrinkage
+      // needs the zero-height probe; single-line typing then writes nothing.
+      const shrinking = input.length < last.text.length;
+      const replaced = input.length === last.text.length && input !== last.text;
+      if (shrinking || replaced) el.style.height = "0px";
+      const measured = el.scrollHeight;
+      const next = Math.min(measured, 140);
+      if (shrinking || replaced || next !== last.height) el.style.height = `${next}px`;
+      autosizeRef.current = { text: input, height: next };
+      const overflow = measured > 140;
+      // 1-line input: pans die on the touch-none composer. Overflowing draft:
+      // the textarea implements its own pan-y scroll, ancestor none doesn't block it.
+      const nextOverflow = overflow ? "auto" : "hidden";
+      const nextTouch = overflow ? "pan-y" : "manipulation";
+      if (el.style.overflowY !== nextOverflow) el.style.overflowY = nextOverflow;
+      if (el.style.touchAction !== nextTouch) el.style.touchAction = nextTouch;
+    });
+    return () => {
+      if (resizeRafRef.current) cancelAnimationFrame(resizeRafRef.current);
+      resizeRafRef.current = 0;
+    };
+  }, [input, textareaRef]);
+
   useEffect(() => {
     if (!note) return;
     const t = setTimeout(() => setNote(""), 4000);
@@ -137,64 +227,72 @@ export function PowerComposer(props: {
           : "";
       if (!raw.trim()) return;
       const mention = raw.trim().startsWith("@") ? raw.trim() : `@${raw.trim()}`;
-      const cur = inputRef.current;
-      onInputRef.current(`${cur}${cur.endsWith(" ") || !cur ? "" : " "}${mention} `);
+      const cur = draftRef.current;
+      setDraftValue(`${cur}${cur.endsWith(" ") || !cur ? "" : " "}${mention} `, true);
       window.setTimeout(() => textareaRef.current?.focus(), 0);
     };
     window.addEventListener("klanker:insert-mention", insertMention);
     return () => window.removeEventListener("klanker:insert-mention", insertMention);
-  }, [textareaRef]);
+  }, [setDraftValue, textareaRef]);
 
+  // Mention autocomplete is backend work: debounce bursts and ignore every
+  // response except the newest request id.
   useEffect(() => {
     if (mquery === null) {
+      mentionReqRef.current += 1;
       setMentions([]);
       return;
     }
-    let dead = false;
+    const reqId = ++mentionReqRef.current;
     const q = mquery.toLowerCase();
-    void Promise.allSettled([
-      listWorkspaceFiles(instance, workspace),
-      api.listMemory(instance, workspace, mquery),
-      api.listSkills(instance, workspace),
-      api.listPersonas(instance, workspace),
-    ]).then(([filesR, memR, skillR, personaR]) => {
-      if (dead) return;
-      const out: Mention[] = [];
-      if (filesR.status === "fulfilled") {
-        for (const f of filesR.value) {
-          if (!q || f.path.toLowerCase().includes(q)) out.push({ kind: "file", label: f.path, insert: `@${f.path}` });
-        }
-      }
-      if (memR.status === "fulfilled") {
-        for (const m of memR.value) out.push({ kind: "memory", label: m.path, insert: `@memory:${m.path}` });
-      }
-      if (skillR.status === "fulfilled") {
-        for (const s of skillR.value) {
-          if (!q || s.name.toLowerCase().includes(q)) out.push({ kind: "skill", label: s.name, insert: `@skill:${s.name}` });
-        }
-      }
-      if (personaR.status === "fulfilled") {
-        for (const row of personaR.value) {
-          if (row.id === persona || row.accepts_messages === false) continue;
-          const label = row.name || row.id;
-          if (!q || row.id.toLowerCase().includes(q) || label.toLowerCase().includes(q)) {
-            out.unshift({ kind: "persona", label, insert: `@${row.id}` });
+    const timer = window.setTimeout(() => {
+      void Promise.allSettled([
+        listWorkspaceFiles(instance, workspace),
+        api.listMemory(instance, workspace, mquery),
+        api.listSkills(instance, workspace),
+        api.listPersonas(instance, workspace),
+      ]).then(([filesR, memR, skillR, personaR]) => {
+        if (reqId !== mentionReqRef.current) return;
+        const out: Mention[] = [];
+        if (filesR.status === "fulfilled") {
+          for (const f of filesR.value) {
+            if (!q || f.path.toLowerCase().includes(q)) out.push({ kind: "file", label: f.path, insert: `@${f.path}` });
           }
         }
-      }
-      setMentions(out.slice(0, 8));
-    });
-    return () => { dead = true; };
+        if (memR.status === "fulfilled") {
+          for (const m of memR.value) out.push({ kind: "memory", label: m.path, insert: `@memory:${m.path}` });
+        }
+        if (skillR.status === "fulfilled") {
+          for (const s of skillR.value) {
+            if (!q || s.name.toLowerCase().includes(q)) out.push({ kind: "skill", label: s.name, insert: `@skill:${s.name}` });
+          }
+        }
+        if (personaR.status === "fulfilled") {
+          for (const row of personaR.value) {
+            if (row.id === persona || row.accepts_messages === false) continue;
+            const label = row.name || row.id;
+            if (!q || row.id.toLowerCase().includes(q) || label.toLowerCase().includes(q)) {
+              out.unshift({ kind: "persona", label, insert: `@${row.id}` });
+            }
+          }
+        }
+        setMentions(out.slice(0, 8));
+      });
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+      if (mentionReqRef.current === reqId) mentionReqRef.current += 1;
+    };
   }, [instance, workspace, persona, mquery]);
 
   const chooseSlash = (cmd: string) => {
-    onInput(cmd === "/compress" ? "/compress " : cmd);
+    setDraftValue(cmd === "/compress" ? "/compress " : cmd, true);
     setMenuIndex(0);
     textareaRef.current?.focus();
   };
 
   const chooseMention = (m: Mention) => {
-    onInput(input.replace(/(?:^|\s)@([\w./:-]*)$/, (all) => `${all.startsWith(" ") ? " " : ""}${m.insert} `));
+    setDraftValue(input.replace(/(?:^|\s)@([\w./:-]*)$/, (all) => `${all.startsWith(" ") ? " " : ""}${m.insert} `), true);
     setMentions([]);
     textareaRef.current?.focus();
   };
@@ -204,7 +302,7 @@ export function PowerComposer(props: {
     if (rows.length && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape")) {
       if (e.key === "Escape") {
         setMentions([]);
-        onInput(input.startsWith("/") && !input.includes(" ") ? "" : input);
+        setDraftValue(input.startsWith("/") && !input.includes(" ") ? "" : input, true);
         e.preventDefault();
         return;
       }
@@ -224,32 +322,93 @@ export function PowerComposer(props: {
     onKeyDown(e);
   };
 
-  const steer = async () => {
-    if (!input.trim() || !session) return;
-    await onSteer();
+  const steer = async (): Promise<boolean> => {
+    if (!input.trim() || !session) return false;
+    const result = await onSteer();
+    return result !== false;
   };
 
   const submit = (e?: React.FormEvent) => {
     if (isLoading) {
       e?.preventDefault();
-      void steer();
+      void steer().then((ok) => {
+        if (ok) setDraftValue("", true);
+      });
       return;
     }
+    const hadSendableDraft = !!input.trim() || files.length > 0;
     onSubmit(e);
+    // The root input often never changed while typing, so the local draft is
+    // the only reliable thing to clear after a synchronous send consumes it.
+    if (!sendHold && hadSendableDraft) setDraftValue("", true);
   };
 
+  const stopRecorderStream = useCallback(() => {
+    const stream = recorderStreamRef.current;
+    recorderStreamRef.current = null;
+    if (stream) {
+      for (const track of stream.getTracks()) {
+        try { track.stop(); } catch { /* already stopped */ }
+      }
+    }
+  }, []);
+
+  useEffect(() => () => {
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    if (rec && rec.state !== "inactive") {
+      try { rec.stop(); } catch { /* cleanup continues below */ }
+    }
+    stopRecorderStream();
+  }, [stopRecorderStream]);
+
   const startRecording = async () => {
+    if (sttConfigured === false) {
+      setNote("Spracheingabe ist auf diesem Host nicht konfiguriert — Tastatur-Diktat nutzen oder STT in Einstellungen aktivieren.");
+      return;
+    }
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setNote("microphone unavailable");
+      return;
+    }
+    let stream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const rec = new MediaRecorder(stream);
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chosenMime = chooseRecorderMimeType(
+        typeof MediaRecorder.isTypeSupported === "function" ? (mime) => MediaRecorder.isTypeSupported(mime) : undefined
+      );
+      const rec = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
       chunksRef.current = [];
+      recorderStreamRef.current = stream;
       rec.ondataavailable = (ev) => { if (ev.data.size) chunksRef.current.push(ev.data); };
+      rec.onerror = () => {
+        recorderRef.current = null;
+        stopRecorderStream();
+        setRecording(false);
+        setTranscribing(false);
+        setNote("Aufnahme fehlgeschlagen");
+      };
       rec.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
+        const actualType = chunksRef.current.find((chunk) => chunk.type)?.type || rec.mimeType || chosenMime || "";
+        const blob = new Blob(chunksRef.current, { type: actualType });
+        chunksRef.current = [];
+        recorderRef.current = null;
+        stopRecorderStream();
+        setRecording(false);
+        setTranscribing(true);
+        setNote("Transkribiere...");
         void transcribeVoice(instance, blob).then((r) => {
-          if (r.ok) onInput(`${input}${input.endsWith(" ") || !input ? "" : " "}${r.text}`);
-          else setNote(r.unavailable ? "voice transcription unavailable" : r.error);
+          if (r.ok) {
+            const cur = draftRef.current;
+            setDraftValue(`${cur}${cur.endsWith(" ") || !cur ? "" : " "}${r.text}`, true);
+            setNote("");
+          } else {
+            setNote(r.unavailable ? "voice transcription unavailable" : r.error);
+          }
+        }).catch((e) => {
+          setNote(e instanceof Error ? e.message : "voice transcription failed");
+        }).finally(() => {
+          setTranscribing(false);
         });
       };
       recorderRef.current = rec;
@@ -257,18 +416,42 @@ export function PowerComposer(props: {
       setRecording(true);
       setNote("recording…");
     } catch {
+      if (stream) {
+        for (const track of stream.getTracks()) {
+          try { track.stop(); } catch { /* already stopped */ }
+        }
+      }
+      recorderRef.current = null;
+      recorderStreamRef.current = null;
+      setRecording(false);
       setNote("microphone unavailable");
     }
   };
 
   const stopRecording = () => {
-    recorderRef.current?.stop();
+    const rec = recorderRef.current;
     recorderRef.current = null;
-    setRecording(false);
-    setNote("");
+    if (rec && rec.state !== "inactive") {
+      try {
+        rec.stop();
+      } catch {
+        stopRecorderStream();
+        setRecording(false);
+        setTranscribing(false);
+      }
+    } else {
+      stopRecorderStream();
+      setRecording(false);
+    }
   };
 
   const hasDraft = !!input.trim() || files.length > 0;
+  const sttBlocked = sttConfigured === false;
+  const micTitle = sttBlocked
+    ? sttReason || "Spracheingabe ist auf diesem Host nicht konfiguriert"
+    : transcribing
+      ? "Transkribiere..."
+      : "Voice input";
   const sendButton = isLoading && !input.trim() ? (
     <button
       type="button"
@@ -372,7 +555,8 @@ export function PowerComposer(props: {
             ref={textareaRef}
             rows={1}
             value={input}
-            onChange={(e) => { onInput(e.target.value); setMenuIndex(0); }}
+            onChange={(e) => { setDraftValue(e.target.value); setMenuIndex(0); }}
+            onBlur={flushDraft}
             onKeyDown={keyDown}
             onPaste={onPaste}
             placeholder={`Message ${displaySpeaker}...`}
@@ -417,10 +601,17 @@ export function PowerComposer(props: {
           />
           <div className="ml-auto flex items-center justify-end gap-1.5">
             {note || steerNote ? (
-              <span className="hidden min-w-0 max-w-40 truncate text-[10px] text-ink-muted md:inline" title={note || steerNote}>{note || steerNote}</span>
+              <span className="min-w-0 max-w-28 truncate text-[10px] text-ink-muted md:max-w-40" title={note || steerNote}>{note || steerNote}</span>
             ) : null}
-            <button type="button" onClick={recording ? stopRecording : () => void startRecording()} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8" aria-label="Voice input" title="Voice input">
-              <Mic className={`h-4 w-4 md:h-3.5 md:w-3.5 ${recording ? "animate-pulse text-ink-primary" : ""}`} />
+            <button
+              type="button"
+              onClick={recording ? stopRecording : () => void startRecording()}
+              aria-label="Voice input"
+              aria-disabled={sttBlocked}
+              title={micTitle}
+              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors md:h-8 md:w-8 ${sttBlocked ? "cursor-not-allowed text-ink-dim/50" : "text-ink-muted hover:bg-hover hover:text-ink-primary"}`}
+            >
+              <Mic className={`h-4 w-4 md:h-3.5 md:w-3.5 ${recording || transcribing ? "animate-pulse text-ink-primary" : ""}`} />
             </button>
             {sendButton}
           </div>

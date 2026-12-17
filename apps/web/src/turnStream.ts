@@ -79,6 +79,24 @@ export function httpStatusOf(e: unknown): number | null {
   return m ? Number(m[1]) : null;
 }
 
+export type LeaseConflict = { runId: string | null };
+
+function errorPayload(e: unknown): Record<string, unknown> | null {
+  const payload = (e as { payload?: unknown } | null)?.payload;
+  return payload && typeof payload === "object" ? payload as Record<string, unknown> : null;
+}
+
+/** A 409 lease/busy rejection is not a failed turn: another run already owns
+ *  the session. Extract the relay's active run id when it disclosed one. */
+export function leaseConflictOf(e: unknown): LeaseConflict | null {
+  if (httpStatusOf(e) !== 409) return null;
+  const payload = errorPayload(e);
+  const msg = `${e instanceof Error ? e.message : String(e)} ${String(payload?.error || "")}`.toLowerCase();
+  if (!msg.includes("lease_held") && !msg.includes("busy") && !msg.includes("active run")) return null;
+  const raw = payload?.active_run_id ?? payload?.run_id ?? payload?.run;
+  return { runId: typeof raw === "string" && raw ? raw : null };
+}
+
 /** Transport-level failure: the turn may well still be running. */
 export function isTransportError(e: unknown, reattaching = false): boolean {
   if (e instanceof TurnError) return false;
@@ -113,12 +131,15 @@ export class Kicker {
 
 export type ResumableOpts = {
   open: () => AsyncIterable<TurnEvent>;
-  reattach: () => AsyncIterable<TurnEvent>;
+  reattach: (runId?: string | null) => AsyncIterable<TurnEvent>;
   /** delta/status/trailer events (attach/start are swallowed). */
   onEvent: (ev: TurnEvent) => void;
   /** Called before a re-attach replay: drop the partial reply. */
   onReset: () => void;
   onStatus: (s: string | null) => void;
+  /** Initial POST lost the lease race; the client should restore its draft
+   *  and drop the optimistic bubble while we attach the owning run. */
+  onLeaseConflict?: () => void;
   idleMs: number;
   maxReattach: number;
   kicker?: Kicker;
@@ -182,6 +203,17 @@ export async function runResumableTurn(o: ResumableOpts): Promise<ResumableResul
       return "done";
     } catch (e) {
       const reattaching = attempts > 0;
+      if (!reattaching) {
+        const lease = leaseConflictOf(e);
+        if (lease) {
+          attempts += 1;
+          o.onStatus("Laufende Antwort auf dem Server — verbinde wieder...");
+          o.onLeaseConflict?.();
+          o.onReset();
+          source = o.reattach(lease.runId);
+          continue;
+        }
+      }
       if (reattaching && httpStatusOf(e) === 404) return "detached"; // run ended / reaped
       if (!isTransportError(e, reattaching)) throw e;
       if (attempts >= o.maxReattach) return "detached";

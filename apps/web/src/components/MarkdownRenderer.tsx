@@ -77,8 +77,9 @@ export default function MarkdownRenderer({ text }: { text: string }) {
     return () => { dead = true; };
   }, [needsMath]);
 
+  const hasCodeFence = useMemo(() => text.includes("```"), [text]);
   const props: Options = useMemo(() => {
-    const base = assistantMarkdownRuntimeOptions();
+    const base = assistantMarkdownRuntimeOptions(hasCodeFence);
     return {
       ...base,
       remarkPlugins: [...(base.remarkPlugins || []), ...((needsMath && math?.remarkPlugins) || [])],
@@ -88,7 +89,7 @@ export default function MarkdownRenderer({ text }: { text: string }) {
         pre: CodeFence,
       },
     };
-  }, [math, needsMath]);
+  }, [math, needsMath, hasCodeFence]);
 
   if (needsMath && !math) {
     return <div className="whitespace-pre-wrap">{text}</div>;

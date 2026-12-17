@@ -141,7 +141,7 @@ function SheetRow({
 
 /** Unified shell header (klanker#171). Mobile is a native four-target app
  *  bar; desktop keeps the dense command-row ergonomics unchanged. */
-export const Header: React.FC<HeaderProps> = ({
+const HeaderBase: React.FC<HeaderProps> = ({
   activeInstance,
   selWs,
   workspaceLabel,
@@ -519,3 +519,5 @@ export const Header: React.FC<HeaderProps> = ({
     </header>
   );
 };
+
+export const Header = React.memo(HeaderBase);
