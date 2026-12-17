@@ -2296,6 +2296,47 @@ class SyncRuntime:
 
     # -- spoke role -----------------------------------------------------
 
+    def _heal_client_worker_key(self, client, w: WsSync) -> None:
+        """Best-effort fleet-key heal for one newly attached spoke worker."""
+        hub_id = str(getattr(client, "hub_id", "") or "").strip()
+        hub_did = str(getattr(client, "hub_did", "") or "").strip()
+        if not hub_id or not hub_did.startswith("did:key:z"):
+            return
+        try:
+            from .oplog_auth import heal_hub_fleet_key
+
+            with w._db:
+                heal_hub_fleet_key(
+                    w.conn, hub_id=hub_id, hub_did=hub_did, node=w.local_node)
+        except Exception as exc:  # noqa: BLE001 - one store must not block adoption
+            log.warning("fleet_key heal on worker attach failed for hub %s ws %s: %s",
+                        hub_id, w.ws_id, exc)
+
+    def _on_client_hello(self, hub_id: str, client, payload: dict) -> None:
+        """Hub hello: heal the legacy trust gap, then reconnect catch-up."""
+        payload = payload if isinstance(payload, dict) else {}
+        with self._lock:
+            workers = list(self._client_workers.get(hub_id, ()))
+        hub_did = str(payload.get("hub_did")
+                      or getattr(client, "hub_did", "") or "").strip()
+        if payload.get("hub_did_mismatch"):
+            log.warning("hub %s hello carried hub_did_mismatch; fleet_key heal refused",
+                        hub_id)
+        elif hub_did.startswith("did:key:z"):
+            from .oplog_auth import heal_hub_fleet_key
+
+            for w in workers:
+                try:
+                    with w._db:
+                        heal_hub_fleet_key(
+                            w.conn, hub_id=hub_id, hub_did=hub_did,
+                            node=w.local_node)
+                except Exception as exc:  # noqa: BLE001 - other workspaces still heal/drain
+                    log.warning("fleet_key heal failed for hub %s ws %s: %s",
+                                hub_id, w.ws_id, exc)
+        for w in workers:
+            _try_drain(w)
+
     def attach_client(self, client, workspaces) -> None:
         """Wire op/ack frames of a hub link to one WsSync per workspace."""
         # peer key is the hub link id, not the literal "hub" — two hub
@@ -2316,8 +2357,8 @@ class SyncRuntime:
             workers.append(w)
         client.on_op = lambda p: _fanout_safe(workers, p, "on_op")
         client.on_ack = lambda p: _fanout_safe(workers, p, "on_ack")
-        client.on_hello = lambda p: [
-            _try_drain(w) for w in workers]  # reconnect catch-up
+        client.on_hello = lambda p, c=client: self._on_client_hello(
+            str(getattr(c, "hub_id", "") or ""), c, p)
         client.on_revoked = lambda: self._client_revoked(client)
         if hasattr(client, "on_ws"):
             def _on_ws(kind, p):
@@ -2332,6 +2373,7 @@ class SyncRuntime:
             self._client_workers[client.hub_id] = workers
             self._clients[client.hub_id] = client
         for w in workers:
+            self._heal_client_worker_key(client, w)
             _try_drain(w)  # catch-up on connect
 
     def detach_client(self, hub_id: str) -> bool:
@@ -2714,6 +2756,7 @@ class SyncRuntime:
                 book=self._book_for(ws.dir))
             with self._lock:
                 workers.append(w)  # workers IS _client_workers[hub_id]
+            self._heal_client_worker_key(client, w)
             _try_drain(w)
         return True
 
@@ -2803,7 +2846,29 @@ class SyncRuntime:
                 except Exception as exc:  # noqa: BLE001
                     log.warning("announce on connect %s failed: %s",
                                 dev, exc)
+                threading.Thread(
+                    target=self._drain_connected_device,
+                    args=(dev,), daemon=True).start()
             hub.set_connect_handler(_on_connect)
+
+    def _drain_connected_device(self, device_id: str) -> None:
+        """Drain every workspace tail owed to one freshly connected device."""
+        device_id = str(device_id or "")
+        if not device_id:
+            return
+        with self._lock:
+            ws_ids = [
+                ws_id for ws_id, entry in self._ws_lookup.items()
+                if device_id in (entry.get("hosts") or ())
+            ]
+        for ws_id in ws_ids:
+            try:
+                w = self._hub_worker(device_id, ws_id)
+                if w is not None:
+                    _try_drain(w)
+            except Exception as exc:  # noqa: BLE001 - one ws must not block the rest
+                log.warning("ws %s: reconnect drain for device %s failed: %s",
+                            ws_id, device_id, exc)
 
     def _ws_live(self, ws_id: str):
         """Fresh workspace.json read — never trust cached policy for
@@ -3461,6 +3526,7 @@ class SyncRuntime:
                     with self._lock:
                         self._client_workers.setdefault(
                             hub_id, []).append(w)
+                    self._heal_client_worker_key(client, w)
                     _try_drain(w)
 
         # hub role: registry edits on the hub host fan out the same way
@@ -3584,8 +3650,13 @@ class SyncRuntime:
         # periodic sweep: closes the connect-before-discovery race —
         # a device that linked up before the ws was discovered still
         # gets its announce on the next tick
+        with self._lock:
+            connected_lookup = dict(self._ws_lookup)
         for dev in hub.connected_devices():
             self._ensure_announced(hub, dev)
+            for ws_id, entry in connected_lookup.items():
+                if dev in (entry.get("hosts") or ()):
+                    self._hub_worker(dev, ws_id)
         # worker eviction on live membership: a device may have lost
         # access via a policy edit that kept the ws entry identical
         with self._lock:

@@ -292,6 +292,59 @@ def store_trusted_signers(conn) -> set[str]:
     }
 
 
+def heal_hub_fleet_key(conn, *, hub_id: str, hub_did: str, node: str = "") -> bool:
+    """Repair the legacy-upgrade gap for a hub's missing ``fleet_key`` row.
+
+    Fail-closed by construction: malformed input, revoked keys, already
+    present keys, and device/host-id substitution attempts all refuse.
+    """
+    hub_id = str(hub_id or "").strip()
+    hub_did = str(hub_did or "").strip()
+    if not hub_id or not hub_did.startswith("did:key:z"):
+        return False
+    if is_signer_revoked(conn, hub_did, ""):
+        log.warning("fleet_key heal refused: hub %s signer %s is revoked",
+                    hub_id, hub_did)
+        return False
+
+    from agents_store.ingest import ingest
+    from agents_wire.hlc import fresh_ord
+
+    from .msgsync import actor, local_node_id, next_seq
+    from .store_domains import ensure_domains
+
+    ensure_domains(conn)
+    fleet_dir = store_fleet_key_directory(conn)
+    if hub_did in fleet_dir:
+        return False
+    if any(
+            hub_id in (str(row.get("device_id") or "").strip(),
+                       str(row.get("host_id") or "").strip())
+            for row in fleet_dir.values()):
+        log.warning(
+            "fleet_key heal refused: hub %s already pinned to different did (got %s)",
+            hub_id, hub_did)
+        return False
+
+    node = node or local_node_id()
+    origin = actor("proj", node, "fleet_key_heal")
+    entity = f"fleet_key:{hub_did}"
+    datoms = [
+        (entity, "fleet_key:did", hub_did, True),
+        (entity, "fleet_key:device_id", hub_id, True),
+        (entity, "fleet_key:role", "host", True),
+        (entity, "fleet_key:host_id", hub_id, True),
+        (entity, "fleet_key:active", "true", True),
+    ]
+    res = ingest(conn, origin, next_seq(conn, origin), fresh_ord(conn, node), datoms)
+    if res.refused:
+        log.warning("fleet_key heal refused for hub %s (%s): %d datoms refused",
+                    hub_id, hub_did, res.refused)
+        return False
+    log.info("fleet_key self-healed for hub %s (%s)", hub_id, hub_did)
+    return True
+
+
 def publish_fleet_keys(conn, *, ws_members: set[str] | None = None,
                        node: str = "") -> int:
     """Idempotently publish hub + paired-device pubkeys into ``fleet_key:*``.
