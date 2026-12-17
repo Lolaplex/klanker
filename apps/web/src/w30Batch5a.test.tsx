@@ -225,7 +225,7 @@ describe("W30 #67 persona mentions and inline cards", () => {
       />
     );
     try {
-      await flush(100);
+      await flush(260);
       const popup = document.querySelector('[data-testid="composer-popup"]');
       assert.ok(popup, "mention popup missing");
       assert.ok(popup.textContent?.includes("Nova"), "persona suggestion missing");

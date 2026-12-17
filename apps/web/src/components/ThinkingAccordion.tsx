@@ -24,8 +24,16 @@ export function ThinkingAccordion({
       setElapsed((prev) => prev ?? Date.now() - startRef.current);
       return;
     }
-    const t = setInterval(() => setElapsed(Date.now() - startRef.current), 250);
-    return () => clearInterval(t);
+    const tick = () => {
+      if (document.visibilityState !== "hidden") setElapsed(Date.now() - startRef.current);
+    };
+    tick();
+    const t = setInterval(tick, 1000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [streaming]);
 
   useEffect(() => {

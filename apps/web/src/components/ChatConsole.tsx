@@ -43,7 +43,10 @@ interface ChatConsoleProps {
   speakerName?: string;
   messages: ChatMessage[];
   input: string;
-  onInput: (v: string) => void;
+  /** Optional chat id scopes draft writes so an unmount flush cannot leak a
+   *  previous chat's text into the newly selected row. */
+  chatId?: string;
+  onInput: (v: string, chatId?: string) => void;
   onSendMessage: (
     msg: string,
     attachments?: OutAttachment[],
@@ -99,14 +102,18 @@ interface ChatConsoleProps {
   /** Newest-message render window. Tests can lower it; production keeps the
    *  default bounded slice so long threads do not mount hundreds of bubbles. */
   visibleWindow?: number;
+  /** Relay-advertised speech-to-text capability for the composer mic. */
+  sttConfigured?: boolean | null;
+  sttReason?: string | null;
 }
 
-export const ChatConsole: React.FC<ChatConsoleProps> = ({
+const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   instance,
   title,
   speakerName,
   messages,
   input,
+  chatId = "",
   onInput,
   onSendMessage,
   onStop,
@@ -129,6 +136,8 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
   onRefreshProviders,
   onOpenProviderSettings,
   remoteApprovalLabel = null,
+  sttConfigured = null,
+  sttReason = null,
   pending,
   deciding,
   decideError,
@@ -326,64 +335,58 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
     return () => window.removeEventListener("klanker:focus-composer", focus);
   }, []);
 
-  const resizeComposer = () => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    const overflow = el.scrollHeight > 140;
-    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
-    // 1-line input: pans die on the touch-none composer. Overflowing draft:
-    // the textarea implements its own pan-y scroll, ancestor none doesn't block it.
-    el.style.overflowY = overflow ? "auto" : "hidden";
-    el.style.touchAction = overflow ? "pan-y" : "manipulation";
-  };
-
-  useEffect(resizeComposer, [input]);
-
   const SLASH_COMMAND = /^\/(retry|undo|compress)(\s+\d+)?$/;
 
-  const steer = async () => {
-    const text = input.trim();
-    if (!text || !activeSession) return;
+  // The composer owns the live draft locally; command handlers read the DOM
+  // value because the root prop intentionally lags until blur/submit.
+  const composerText = () => textareaRef.current?.value ?? input;
+  const composerInput = (v: string) => onInput(v, chatId || undefined);
+
+  const steer = async (): Promise<boolean> => {
+    const text = composerText().trim();
+    if (!text || !activeSession) return false;
     try {
       await injectSteer(instance, { session: activeSession, text, workspace: wsId });
-      onInput("");
+      composerInput("");
       setSteerNote("steered");
+      return true;
     } catch (e) {
       setSteerNote(e instanceof Error ? e.message : "steer failed");
+      return false;
     }
   };
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!input.trim() && files.length === 0) return;
+    const draftText = composerText();
+    if (!draftText.trim() && files.length === 0) return;
     if (isLoading) {
-      if (input.trim()) void steer();
+      if (draftText.trim()) void steer();
       return;
     }
     if (sendHold) return;
     stickRef.current = true;
     scrollToBottom();
-    const typed = input.trim();
+    const typed = draftText.trim();
     if (files.length === 0 && typed === "/fork" && sessionLabel) {
       window.dispatchEvent(new CustomEvent("klanker:fork-session", { detail: { workspace: wsId, persona: personaId, session: sessionLabel } }));
-      onInput("");
+      composerInput("");
       return;
     }
     if (files.length === 0 && typed === "/clear") {
       window.dispatchEvent(new CustomEvent("klanker:clear-chat", { detail: { session: sessionLabel || "" } }));
-      onInput("");
+      composerInput("");
       return;
     }
     // Trace commands never become user bubbles (klanker#169 U15).
     if (files.length === 0 && SLASH_COMMAND.test(typed)) {
       onSendMessage(typed, undefined, { command: true, reuseAssistant: typed === "/retry" });
-      onInput("");
+      composerInput("");
       return;
     }
     // Relay requires non-empty text; attach-only sends carry a marker.
     onSendMessage(typed || `attached ${files.length} file${files.length === 1 ? "" : "s"}`, files.length ? files : undefined);
-    onInput("");
+    composerInput("");
     setFiles([]);
   };
 
@@ -613,7 +616,7 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
       <PowerComposer
         instance={instance}
         input={input}
-        onInput={onInput}
+        onInput={composerInput}
         onSubmit={handleSubmit}
         onKeyDown={handleKeyDown}
         onPaste={onPaste}
@@ -645,10 +648,14 @@ export const ChatConsole: React.FC<ChatConsoleProps> = ({
         pickProvider={pick?.provider}
         executionOptions={executionOptions}
         onExecutionOptionsChange={onExecutionOptionsChange}
+        sttConfigured={sttConfigured}
+        sttReason={sttReason}
       />
     </div>
   );
 };
+
+export const ChatConsole = React.memo(ChatConsoleBase);
 
 export function TurnStatusInline({ status, mark }: { status?: string | null; mark?: React.ReactNode }) {
   return (
@@ -882,7 +889,7 @@ const MessageBubble = React.memo(function MessageBubble({
             <TurnStatusInline status={streamStatus} mark={thinkingMark} />
           ) : message.role === "klanker" && message.content ? (
             thinkSplit?.thinking && !thinkSplit.body && thinkSplit.thinkingOpen ? null : (
-              <MarkdownMessage text={thinkSplit ? thinkSplit.body : message.content} />
+              <MarkdownMessage text={thinkSplit ? thinkSplit.body : message.content} isStreaming={streaming} />
             )
           ) : (
             <div className="whitespace-pre-wrap break-words font-sans text-[14px] leading-[1.65]">

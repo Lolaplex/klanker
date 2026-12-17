@@ -29,7 +29,7 @@ import { PersonaAvatar } from "./PersonaAvatar";
 import { currentFace, manifestFor, subscribeLooks, type BlockLook, type PersonaPicture } from "../activity/appearance";
 import { formatRelativeTime, newestSession } from "../sidebarTime";
 import { isSessionUnread } from "../readState";
-import { originSearchText, originShortLabel, sessionOrigin } from "../sessionOrigin";
+import { isFilterableOrigin, isInternalOrigin, originSearchText, originShortLabel, sessionOrigin } from "../sessionOrigin";
 import {
   defaultSidebarPrefs,
   dropEdge,
@@ -173,7 +173,7 @@ const StaticPersonaAvatar: React.FC<{ ws: string; persona: PersonaRow; size: num
  *  never crowds the chat title. */
 export const OriginChannelPill: React.FC<{ origin: string }> = ({ origin }) => (
   <span
-    className="shrink-0 rounded-full border border-strong px-1 text-[8px] uppercase leading-3 text-ink-dim max-[340px]:hidden"
+    className="shrink-0 whitespace-nowrap rounded-full border border-strong px-1.5 text-[8px] leading-3 text-ink-dim max-[340px]:hidden"
     title={`via ${origin}`}
     aria-label={`Origin: ${origin}`}
     data-channel-pill={origin}
@@ -184,7 +184,7 @@ export const OriginChannelPill: React.FC<{ origin: string }> = ({ origin }) => (
 
 /** Sidebar: one active workspace, compact single-line Klanker rows,
  *  focused thread expansion, and a bottom workspace switcher. */
-export const KlankerList: React.FC<KlankerListProps> = (props) => {
+const KlankerListBase: React.FC<KlankerListProps> = (props) => {
   const {
     workspaces, wsHostsOf, personasOf, sessionRowsOf, selWs, selPersona, openChatId,
     width, collapsed, onResize, onToggleCollapse, onExpandWs, onExpandPersona, onSelectChat,
@@ -391,7 +391,8 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   ];
 
   const activePersonas = activeWs ? personasOf(activeWs.id) : undefined;
-  const rowsFor = (personaId: string) => (activeWs ? sessionRowsOf(activeWs.id, personaId) : undefined);
+  const rowsFor = (personaId: string) =>
+    (activeWs ? sessionRowsOf(activeWs.id, personaId) : undefined)?.filter((s) => !isInternalOrigin(sessionOrigin(s)));
 
   // Unified session history (Phase 2.3): the relay stamps `origin_channel`
   // on session rows. The effective origin falls back to the legacy `channel`
@@ -400,7 +401,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
   // pills appear once multiple distinct origins exist in the list.
   const renderOriginPill = (s: SessionRow) => {
     const origin = sessionOrigin(s);
-    if (!origin || origin === "web" || origin === "local") return null;
+    if (!origin || origin === "web" || origin === "local" || isInternalOrigin(origin)) return null;
     return <OriginChannelPill origin={origin} />;
   };
   const passesOriginFilter = (s: SessionRow) => !originFilter || sessionOrigin(s) === originFilter;
@@ -410,7 +411,7 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     for (const p of activePersonas || []) {
       for (const s of rowsFor(p.id) || []) {
         const o = sessionOrigin(s);
-        if (o) seen.add(o);
+        if (isFilterableOrigin(o)) seen.add(o);
       }
     }
     return [...seen].sort();
@@ -977,11 +978,21 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
               <Plus className="h-3.5 w-3.5" />
             </button>
           </div>
-          {/* Origin-channel filter chips: only once the session list actually
-              carries multiple distinct origins — a single-origin list never
-              grows this row. Click toggles; the active chip is aria-pressed. */}
-          {!iconMode && distinctOrigins.length >= 2 && (
+          {/* Origin-channel filter chips grow only for meaningful external
+              channels. Web/local/delegate never become noisy chips. */}
+          {!iconMode && distinctOrigins.length >= 1 && (
             <div className="mt-1 flex flex-wrap items-center gap-1" data-testid="origin-filter-pills" role="group" aria-label="Filter by origin channel">
+              <button
+                type="button"
+                aria-pressed={!originFilter}
+                aria-label="Filter by origin: All"
+                title="Filter by origin: All"
+                data-origin-filter=""
+                onClick={() => setOriginFilter("")}
+                className={`whitespace-nowrap rounded-full border px-2 py-px font-mono text-[9px] leading-4 transition-colors ${!originFilter ? "border-accent bg-accent text-accent-ink" : "border-strong text-ink-dim hover:text-ink-primary"}`}
+              >
+                All
+              </button>
               {distinctOrigins.map((origin) => {
                 const active = originFilter === origin;
                 return (
@@ -989,11 +1000,11 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
                     key={origin}
                     type="button"
                     aria-pressed={active}
-                    aria-label={`Filter by origin: ${origin}`}
-                    title={`Filter by origin: ${origin}`}
+                    aria-label={`Filter by origin: ${originShortLabel(origin)}`}
+                    title={`Filter by origin: ${originShortLabel(origin)}`}
                     data-origin-filter={origin}
                     onClick={() => setOriginFilter(active ? "" : origin)}
-                    className={`rounded-full border px-1.5 py-px font-mono text-[8px] uppercase leading-3 transition-colors ${active ? "border-accent bg-accent text-accent-ink" : "border-strong text-ink-dim hover:text-ink-primary"}`}
+                    className={`whitespace-nowrap rounded-full border px-2 py-px font-mono text-[9px] leading-4 transition-colors ${active ? "border-accent bg-accent text-accent-ink" : "border-strong text-ink-dim hover:text-ink-primary"}`}
                   >
                     {originShortLabel(origin)}
                   </button>
@@ -1106,3 +1117,5 @@ export const KlankerList: React.FC<KlankerListProps> = (props) => {
     </aside>
   );
 };
+
+export const KlankerList = React.memo(KlankerListBase);

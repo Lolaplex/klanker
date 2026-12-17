@@ -188,6 +188,7 @@ export function useInstances(args: {
       });
     })();
     const poll = () => {
+      if (document.hidden) return;
       void api
         .serveStatus()
         .then((st) => {
@@ -196,9 +197,14 @@ export function useInstances(args: {
         })
         .catch(() => {});
     };
+    const onServeVisible = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener("visibilitychange", onServeVisible);
     const timer = window.setInterval(poll, 10_000);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onServeVisible);
       for (const off of unlisteners.splice(0)) off();
       window.clearInterval(timer);
     };
@@ -226,7 +232,7 @@ export function useInstances(args: {
     let inFlight = false;
     const backoff = new Map<string, { fails: number; nextDue: number }>();
     const tick = async () => {
-      if (inFlight) return;
+      if (document.hidden || inFlight) return;
       inFlight = true;
       try {
       const hasLocal = instancesRef.current.some((i) => i.kind === "local");
@@ -290,9 +296,14 @@ export function useInstances(args: {
       }
     };
     void tick();
+    const onHealthVisible = () => {
+      if (!document.hidden) void tick();
+    };
+    document.addEventListener("visibilitychange", onHealthVisible);
     const timer = window.setInterval(() => void tick(), 8_000);
     return () => {
       stop = true;
+      document.removeEventListener("visibilitychange", onHealthVisible);
       window.clearInterval(timer);
     };
   }, [herdKey]);

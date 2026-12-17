@@ -2113,6 +2113,22 @@ export const api = {
     return detail ? detail.events : null;
   },
 
+  /** Strict session events variant: unlike sessionEvents/sessionDetail it
+   *  preserves HTTP failures so callers can negative-cache a real 404. */
+  async sessionEventsStrict(
+    inst: KlankerInstance,
+    workspace: string,
+    persona: string,
+    session: string
+  ): Promise<SessionEvent[] | null> {
+    const r = await req<{ events?: SessionEvent[] }>(
+      inst,
+      `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/sessions/${encodeURIComponent(session)}`,
+      { headers: headers(inst) }
+    );
+    return r.events || [];
+  },
+
   /** Full session detail: trace events plus the top-level artifact list the
    *  relay attaches to the session record (klanker#219). */
   async sessionDetail(
@@ -2167,7 +2183,10 @@ export const api = {
     });
     if (!res.ok || !res.body) {
       const msg = await res.text().catch(() => "");
-      throw new Error(httpErrorMessage(res.status, msg));
+      const err = new Error(httpErrorMessage(res.status, msg)) as Error & { status?: number; payload?: unknown };
+      err.status = res.status;
+      try { err.payload = JSON.parse(msg); } catch { /* non-JSON error body */ }
+      throw err;
     }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -2194,6 +2213,40 @@ export const api = {
     }
   },
 
+  /** Active server-side run for one session. null means no active run or an
+   *  older relay without the endpoint. The relay wire shape is
+   *  `{ok, active, run: {run_id, ...} | null}`; tolerate direct legacy rows,
+   *  but always return a normalized flat info object. */
+  async getActiveRun(
+    inst: KlankerInstance,
+    q: { workspace?: string; session: string; persona?: string }
+  ): Promise<{ run?: string; run_id?: string; active_run_id?: string; session?: string; workspace?: string; active?: boolean } | null> {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v) qs.set(k, v);
+    const res = await authedFetch(inst, `${base(inst)}/v1/runs/active?${qs}`, { headers: headers(inst) });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      const msg = await res.text().catch(() => "");
+      throw new Error(httpErrorMessage(res.status, msg));
+    }
+    const data = await res.json().catch(() => null) as Record<string, unknown> | null;
+    if (!data) return null;
+    const nested = data.run;
+    const info = nested && typeof nested === "object" && !Array.isArray(nested)
+      ? nested as Record<string, unknown>
+      : data;
+    const active = data.active === true || info.active === true;
+    if (!active) return null;
+    const rawRun = info.run_id ?? info.active_run_id ?? (typeof info.run === "string" ? info.run : undefined);
+    const runId = typeof rawRun === "string" && rawRun ? rawRun : undefined;
+    return {
+      ...info,
+      run: runId,
+      run_id: runId,
+      active: true,
+    } as { run?: string; run_id?: string; active_run_id?: string; session?: string; workspace?: string; active?: boolean };
+  },
+
   async stopRun(inst: KlankerInstance, run: string): Promise<void> {
     await jsonReq(inst, "/v1/chat/stop", { run });
   },
@@ -2214,7 +2267,10 @@ export const api = {
     });
     if (!res.ok || !res.body) {
       const msg = await res.text().catch(() => "");
-      throw new Error(httpErrorMessage(res.status, msg));
+      const err = new Error(httpErrorMessage(res.status, msg)) as Error & { status?: number; payload?: unknown };
+      err.status = res.status;
+      try { err.payload = JSON.parse(msg); } catch { /* non-JSON error body */ }
+      throw err;
     }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -2775,15 +2831,17 @@ export const api = {
       const res = await authedFetch(inst, `${base(inst)}/v1/capabilities`, {
         headers: headers(inst),
       });
-      if (!res.ok) return { store: false, voice: false, caldav: false };
-      const r = (await res.json()) as Partial<RelayCapabilities>;
+      if (!res.ok) return { store: false, voice: false, caldav: false, sttConfigured: null, sttReason: null };
+      const r = (await res.json()) as Partial<RelayCapabilities> & { stt_configured?: boolean; stt_reason?: string };
       return {
         store: Boolean(r.store),
         voice: Boolean(r.voice),
         caldav: Boolean(r.caldav),
+        sttConfigured: typeof r.stt_configured === "boolean" ? r.stt_configured : null,
+        sttReason: typeof r.stt_reason === "string" ? r.stt_reason : null,
       };
     } catch {
-      return { store: false, voice: false, caldav: false };
+      return { store: false, voice: false, caldav: false, sttConfigured: null, sttReason: null };
     }
   },
 

@@ -549,6 +549,9 @@ export interface RelayCapabilities {
   store: boolean;
   voice: boolean;
   caldav: boolean;
+  /** null = relay too old to report speech-to-text configuration. */
+  sttConfigured: boolean | null;
+  sttReason: string | null;
 }
 
 // --- hub links / paired devices / ws-share (agents-relay#43) -------------

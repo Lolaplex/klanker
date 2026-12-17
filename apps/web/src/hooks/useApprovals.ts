@@ -41,6 +41,7 @@ export function useApprovals(args: {
   const [decideError, setDecideError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const pollSeq = useRef(0);
+  const approvalFingerprintRef = useRef("");
   const lastNotifiedApprovalRef = useRef<string>("");
   const activeIdRef = useRef<string | null>(null);
   activeIdRef.current = activeInstance?.id ?? null;
@@ -65,6 +66,7 @@ export function useApprovals(args: {
     if (!inst || status?.state !== "running") return;
     let stop = false;
     const tick = async () => {
+      if (document.hidden) return;
       const mine = ++pollSeq.current;
       try {
         const rows = await api.pendingApprovals(inst, workspaceId);
@@ -85,13 +87,20 @@ export function useApprovals(args: {
               );
             }
           }
-          setPending(next);
-          setPendingRows(visibleRows);
-          setAllPendingRows(rows);
-          setPendingCount(visibleRows.length);
+          // Empty/stable polls are common. Structural ids decide whether
+          // React state needs a new identity at all.
+          const fp = `${rows.map((r) => r.id).join("|")}::${visibleRows.map((r) => r.id).join("|")}`;
+          if (fp !== approvalFingerprintRef.current) {
+            approvalFingerprintRef.current = fp;
+            setPending(next);
+            setPendingRows(visibleRows);
+            setAllPendingRows(rows);
+            setPendingCount(visibleRows.length);
+          }
         }
       } catch {
-        if (!stop && mine === pollSeq.current) {
+        if (!stop && mine === pollSeq.current && approvalFingerprintRef.current !== "::") {
+          approvalFingerprintRef.current = "::";
           setPending(null);
           setPendingRows([]);
           setAllPendingRows([]);
@@ -100,9 +109,14 @@ export function useApprovals(args: {
       }
     };
     void tick();
+    const onVisible = () => {
+      if (!document.hidden) void tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     const timer = window.setInterval(() => void tick(), 3_000);
     return () => {
       stop = true;
+      document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

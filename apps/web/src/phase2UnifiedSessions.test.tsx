@@ -108,19 +108,19 @@ beforeEach(() => {
 });
 
 describe("sessionOrigin pure helpers", () => {
-  it("maps every known channel to its compact short label", () => {
-    assert.equal(originShortLabel("telegram"), "TG");
-    assert.equal(originShortLabel("discord"), "DC");
-    assert.equal(originShortLabel("web"), "WEB");
+  it("maps every known channel to its readable human label", () => {
+    assert.equal(originShortLabel("telegram"), "Telegram");
+    assert.equal(originShortLabel("discord"), "Discord");
+    assert.equal(originShortLabel("web"), "Web");
     assert.equal(originShortLabel("acp"), "ACP");
-    assert.equal(originShortLabel("cron"), "CRON");
+    assert.equal(originShortLabel("cron"), "Cron");
     assert.equal(originShortLabel("cli"), "CLI");
   });
 
-  it("uppercases the first 4 chars of unknown origins", () => {
-    assert.equal(originShortLabel("slack"), "SLAC");
-    assert.equal(originShortLabel("matrix"), "MATR");
-    assert.equal(originShortLabel("irc"), "IRC");
+  it("never slices unknown origins into uppercase gibberish", () => {
+    assert.equal(originShortLabel("slack"), "slack");
+    assert.equal(originShortLabel("matrix"), "matrix");
+    assert.equal(originShortLabel("irc"), "irc");
   });
 
   it("prefers origin_channel over the legacy channel field", () => {
@@ -131,7 +131,7 @@ describe("sessionOrigin pure helpers", () => {
 
   it("normalizes case and whitespace like the relay", () => {
     assert.equal(normalizeOriginChannel("  Telegram "), "telegram");
-    assert.equal(originShortLabel(" Telegram"), "TG");
+    assert.equal(originShortLabel(" Telegram"), "Telegram");
   });
 
   it("matches short labels and raw channel names in search", () => {
@@ -160,9 +160,9 @@ describe("KlankerList origin channel pills", () => {
     const r = await renderList(props());
     try {
       const cases: [string, string, string][] = [
-        ["c-tg", "telegram", "TG"],
-        ["c-dc", "discord", "DC"],
-        ["c-cron", "cron", "CRON"],
+        ["c-tg", "telegram", "Telegram"],
+        ["c-dc", "discord", "Discord"],
+        ["c-cron", "cron", "Cron"],
         ["c-cli", "cli", "CLI"],
         ["c-acp", "acp", "ACP"],
       ];
@@ -210,7 +210,7 @@ describe("KlankerList origin channel pills", () => {
     try {
       const pill = sessionRowEl("c-legacy")?.querySelector('[data-channel-pill="telegram"]');
       assert.ok(pill, "legacy channel pill missing");
-      assert.equal(pill!.textContent, "TG", "legacy pill must render the short label, not the raw channel");
+      assert.equal(pill!.textContent, "Telegram", "legacy pill must render the human label, not the raw channel");
     } finally {
       r.unmount();
     }
@@ -263,13 +263,13 @@ describe("KlankerList origin search + filter pills", () => {
     }
   });
 
-  it("shows origin filter pills only when multiple distinct origins exist", async () => {
+  it("shows origin filter pills when a meaningful external origin exists", async () => {
     const multi = await renderList(props());
     try {
       const group = document.querySelector('[data-testid="origin-filter-pills"]');
       assert.ok(group, "filter pills missing with multiple origins");
       const filters = [...group!.querySelectorAll("[data-origin-filter]")].map((el) => el.getAttribute("data-origin-filter"));
-      assert.deepEqual(filters.sort(), ["cron", "discord", "telegram", "web"]);
+      assert.deepEqual(filters.sort(), ["", "cron", "discord", "telegram"]);
     } finally {
       multi.unmount();
     }
@@ -281,7 +281,7 @@ describe("KlankerList origin search + filter pills", () => {
       })
     );
     try {
-      assert.ok(!document.querySelector('[data-testid="origin-filter-pills"]'), "single-origin lists must never grow the filter row");
+      assert.ok(document.querySelector('[data-testid="origin-filter-pills"]'), "one meaningful external origin grows the filter row");
     } finally {
       single.unmount();
     }
@@ -301,7 +301,7 @@ describe("KlankerList origin search + filter pills", () => {
       const tgPill = document.querySelector('[data-origin-filter="telegram"]') as HTMLElement;
       assert.ok(tgPill, "telegram filter pill missing");
       assert.equal(tgPill.getAttribute("aria-pressed"), "false");
-      assert.equal(tgPill.getAttribute("aria-label"), "Filter by origin: telegram");
+      assert.equal(tgPill.getAttribute("aria-label"), "Filter by origin: Telegram");
       await click(tgPill);
       assert.equal(tgPill.getAttribute("aria-pressed"), "true", "active pill must be aria-pressed");
       assert.ok(sessionRowEl("c-tg"), "telegram row must survive its own filter");

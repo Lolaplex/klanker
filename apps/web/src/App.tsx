@@ -54,7 +54,7 @@ import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity"
 
 import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
-import { Kicker, runResumableTurn } from "./turnStream";
+import { Kicker, TurnError, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
 import { AuthGate } from "./components/AuthGate";
 const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").then((m) => ({ default: m.WorkbenchRail })));
@@ -247,6 +247,8 @@ export function App() {
   const [connectDevice, setConnectDevice] = useState<{ mode?: "connect" | "add" } | null>(null);
   const [storeSupported, setStoreSupported] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
+  const [sttConfigured, setSttConfigured] = useState<boolean | null>(null);
+  const [sttReason, setSttReason] = useState<string | null>(null);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   // Per-chat host switch (klanker#152): in-flight flag + result note.
   const [hostSwitching, setHostSwitching] = useState(false);
@@ -442,6 +444,8 @@ export function App() {
     if (!inst0 || herdStatus?.state !== "running") {
       setStoreSupported(false);
       setVoiceSupported(false);
+      setSttConfigured(null);
+      setSttReason(null);
       return;
     }
     let stop = false;
@@ -449,6 +453,8 @@ export function App() {
       if (stop) return;
       setStoreSupported(c.store);
       setVoiceSupported(c.voice);
+      setSttConfigured(c.sttConfigured);
+      setSttReason(c.sttReason);
     });
     return () => {
       stop = true;
@@ -1673,6 +1679,7 @@ export function App() {
     setTurnBusy(turnBusyRef.current);
     const started = Date.now();
     let sawTrailer = false;
+    let leaseConflict = false;
     let turnFailure = "";
     let lastStatus = "";
 
@@ -1767,7 +1774,28 @@ export function App() {
       try {
         outcome = await runResumableTurn({
           open: () => api.streamChat(inst0, sendBody),
-          reattach: () => api.attachRun(inst0, { run: busy.run, session, workspace: selWs || undefined }),
+          reattach: (runId) =>
+            api.attachRun(inst0, {
+              // Network reattach knows the client-minted run id. A lease
+              // conflict either carries the server's active id or omits run
+              // entirely so /v1/runs/stream resolves by workspace+session.
+              run: runId === undefined ? busy.run : runId || undefined,
+              session,
+              workspace: selWs || undefined,
+            }),
+          onLeaseConflict: () => {
+            leaseConflict = true;
+            // The rejected POST never became a user turn. Keep the attached
+            // assistant stream visible, but restore the attempted text to the
+            // composer and remove only its optimistic user bubble.
+            setChats((prev) =>
+              mapChat(prev, selKey, chatId, (item) => ({
+                ...item,
+                input: text,
+                messages: item.messages.filter((m) => m.id !== userMessage.id),
+              }))
+            );
+          },
           onEvent: (ev) => {
             lastEventAt = Date.now();
             if (ev.type === "approval_wait" || ev.type === "approval_resolved") approvals.refresh();
@@ -1961,6 +1989,10 @@ export function App() {
       setChats((prev) =>
         mapChat(prev, selKey, chatId, (item) => ({
           ...item,
+          // Transport/HTTP send rejection: keep the user's text available as
+          // a draft instead of losing it behind the error bubble. A server
+          // TurnError already accepted the user turn, so that transcript owns it.
+          input: e instanceof TurnError ? item.input : text,
           messages: item.messages.map((m) =>
             m.id === assistantId ? { ...m, content: `Turn failed: ${message}`, error: true, thinking: thoughtBuf || undefined } : m
           ),
@@ -1981,7 +2013,7 @@ export function App() {
       // A dead client stream (iOS "Load failed", suspend, reload) does not
       // mean the turn failed: the server may still be writing the reply into
       // the session. Reconcile so the bubbles converge to server truth.
-      if (!sawTrailer && session) {
+      if ((!sawTrailer || leaseConflict) && session) {
         void reconcileChat(inst0, selKey, chatId, selWs, selPersona, session, {
           evCache: evCache.current,
           applyToChat,
@@ -1990,17 +2022,20 @@ export function App() {
     }
   };
 
-  const setOpenChatInput = useCallback((v: string) => {
+  const setOpenChatInput = useCallback((v: string, targetChatId?: string) => {
     if (!selKey) return;
     setChats((prev) => {
       const b = normBucket(prev[selKey] ?? EMPTY_BUCKET);
-      const open = b.items.find((i) => i.id === b.openId);
+      const open = targetChatId
+        ? b.items.find((i) => i.id === targetChatId)
+        : b.items.find((i) => i.id === b.openId);
       if (open) {
         return {
           ...prev,
           [selKey]: { ...b, items: b.items.map((i) => (i.id === open.id ? { ...i, input: v } : i)) },
         };
       }
+      if (targetChatId) return prev;
       const id = crypto.randomUUID();
       return {
         ...prev,
@@ -2954,6 +2989,7 @@ export function App() {
                     speakerName={personaLabel || activeInstance.name}
                     messages={messages}
                     input={openChat?.input ?? ""}
+                    chatId={openChat?.id ?? ""}
                     onInput={setOpenChatInput}
                     onSendMessage={handleSendMessage}
                     onStop={handleStop}
@@ -2997,6 +3033,8 @@ export function App() {
                         : null
                     }
                     remoteApprovalLabel={remoteApprovalLabel}
+                    sttConfigured={sttConfigured}
+                    sttReason={sttReason}
                     onStar={(p, star) => {
                       if (activeInstance) {
                         void api

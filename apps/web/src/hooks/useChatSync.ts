@@ -118,8 +118,30 @@ export function useChatSync(args: {
       );
       if (events) processEvents(events);
     };
+    // Multi-device resume: server-side active state is authoritative. If a
+    // phone started the turn and the PC opens the same session, attach the
+    // live run immediately; otherwise pull the persisted transcript now.
+    const resumeOrReconcile = (force = false) => {
+      if (busyForChat(turnBusyRef.current, chatId)) {
+        void run(force);
+        return;
+      }
+      void api.getActiveRun(inst, { workspace: ws, persona, session })
+        .then((active) => {
+          attachUnavailable = false;
+          // Always pull the persisted transcript too: an attach stream only
+          // replays the current run, not the session history before it.
+          void run(true);
+          if (active) {
+            remoteActiveRef.current = true;
+            setRemoteActive(true);
+            maybeAttach(active.run_id || active.run || active.active_run_id || undefined);
+          }
+        })
+        .catch(() => void run(force));
+    };
     const onVisible = () => {
-      if (document.visibilityState === "visible") void run();
+      if (document.visibilityState === "visible") resumeOrReconcile(true);
     };
     // klanker#184: a sync `store.changed` (or a turn trailer) invalidates
     // the sessions domain — revalidate the open chat now instead of waiting
@@ -128,8 +150,8 @@ export function useChatSync(args: {
     // so this cannot feed back into itself; bursts collapse onto the shared
     // in-flight revalidation promise inside fetchSWR.
     const offInvalidation = onSWRInvalidation((iev) => {
-      if (iev.target === "domain:sessions" || iev.target === eventsKey) {
-        void run();
+      if ((iev.target === "domain:sessions" || iev.target === eventsKey) && !busyForChat(turnBusyRef.current, chatId)) {
+        void run(true);
       }
     });
     // klanker#92: while a foreign turn runs on this relay, attach its SSE fan-out
@@ -137,6 +159,7 @@ export function useChatSync(args: {
     // trace reconcile converges to server truth. A 404 (old relay, or the run
     // belongs to another channel's turn store) just falls back to the poll.
     let attachLive = false;
+    let attachUnavailable = false;
     const remoteBubbleId = `remote_${chatId}`;
     const dropRemoteBubble = () => {
       setChats((prev) =>
@@ -146,13 +169,13 @@ export function useChatSync(args: {
         }))
       );
     };
-    const maybeAttach = () => {
-      if (!remoteActiveRef.current || attachLive) return;
+    const maybeAttach = (runId?: string) => {
+      if (!remoteActiveRef.current || attachLive || attachUnavailable) return;
       attachLive = true;
       let ended = false;
       (async () => {
         try {
-          for await (const ev of api.attachRun(inst, { workspace: ws, persona, session })) {
+          for await (const ev of api.attachRun(inst, { run: runId || undefined, workspace: ws, persona, session })) {
             if (!remoteActiveRef.current) break;
             // The local turn already publishes. This copy is for the
             // activity machine on a turn this client is only watching.
@@ -191,14 +214,17 @@ export function useChatSync(args: {
             }
           }
         } catch {
-          // old relay without /v1/runs/stream, or run ended between poll + attach
+          // Old relay without /v1/runs/stream, or the run ended between the
+          // active probe and attach. Do not tight-loop a permanent 404.
+          attachUnavailable = true;
         }
+        attachLive = false;
         dropRemoteBubble();
         setStreamStatus(`${ws}::${session}`, null);
         if (ended || remoteActiveRef.current) void run(true);
       })();
     };
-    void run();
+    resumeOrReconcile();
     document.addEventListener("visibilitychange", onVisible);
     // Cheap sync: one raw JSONL line per tick; the heavy events pull only runs
     // when the session's newest trace ts actually moved (turns from other
@@ -212,7 +238,11 @@ export function useChatSync(args: {
       pollTimer = window.setTimeout(
         () => {
           const rearm = () => tickPoll();
-          if (document.visibilityState !== "visible" || busyForChat(turnBusyRef.current, chatId)) {
+          if (
+            document.visibilityState !== "visible" ||
+            busyForChat(turnBusyRef.current, chatId) ||
+            !remoteActiveRef.current
+          ) {
             rearm();
             return;
           }

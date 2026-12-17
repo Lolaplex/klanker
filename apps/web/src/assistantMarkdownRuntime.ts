@@ -5,11 +5,20 @@ import rehypePrismPlus from "rehype-prism-plus/common";
 import { safeUrl, visibleImageSrc } from "./chatUi.ts";
 
 let cachedOptions: Pick<Options, "remarkPlugins" | "rehypePlugins" | "urlTransform"> | null = null;
+let cachedPlainOptions: Pick<Options, "remarkPlugins" | "rehypePlugins" | "urlTransform"> | null = null;
 
 /** Runtime markdown pipeline. KaTeX deliberately stays out of this module:
  *  math plugins are dynamically imported by MarkdownRenderer only after a
  *  message exposes math delimiters. */
-export function assistantMarkdownRuntimeOptions(): Pick<Options, "remarkPlugins" | "rehypePlugins" | "urlTransform"> {
+export function assistantMarkdownRuntimeOptions(highlightCode = true): Pick<Options, "remarkPlugins" | "rehypePlugins" | "urlTransform"> {
+  if (!highlightCode) {
+    cachedPlainOptions ??= {
+      remarkPlugins: [remarkGfm],
+      rehypePlugins: [],
+      urlTransform: (url) => safeUrl(url),
+    };
+    return cachedPlainOptions;
+  }
   cachedOptions ??= {
     remarkPlugins: [remarkGfm],
     rehypePlugins: [[rehypePrismPlus, { ignoreMissing: true, showLineNumbers: false }]],
