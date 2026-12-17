@@ -603,6 +603,125 @@ def _touches_unsigned_forbidden(env: dict) -> bool:
     return False
 
 
+_A2A_PREFIXES = ("a2a_msg:", "a2a_claim:")
+
+
+def _touches_a2a(env: dict) -> bool:
+    """True when the frame writes or scrubs signed inter-persona/claim datoms."""
+    if str(env.get("note") or "").startswith(_A2A_PREFIXES):
+        return True
+    for ev in env.get("events") or []:
+        if isinstance(ev, dict) and str(ev.get("note") or "").startswith(_A2A_PREFIXES):
+            return True
+    for d in _frame_datoms(env):
+        e = str(d.get("e") or "")
+        a = str(d.get("a") or "")
+        if e.startswith(_A2A_PREFIXES) or a.startswith(_A2A_PREFIXES):
+            return True
+    return False
+
+
+def _a2a_trust_set(conn, trusted_signers) -> set[str]:
+    """Resolve embedded-A2A signer pins by precedence.
+
+    Caller-supplied pins are authoritative when present; otherwise the
+    replicated fleet_key directory is the fleet-wide pin set. The local
+    device registry is only a bootstrap fallback before either lane exists.
+    """
+    if trusted_signers is not None:
+        try:
+            pinned = {str(x) for x in (trusted_signers() or set()) if str(x or "")}
+        except Exception:  # noqa: BLE001 - broken trust source fails closed below
+            pinned = set()
+            log.warning("trusted signer callback failed while checking embedded A2A", exc_info=True)
+        if pinned:
+            return pinned
+    try:
+        fleet = {str(did) for did, rec in store_fleet_key_directory(conn).items()
+                 if did and rec.get("active")}
+    except Exception:  # noqa: BLE001 - directory absent on legacy/minimal stores
+        fleet = set()
+    if fleet:
+        return fleet
+    try:
+        from agents_relay.devices import all_device_pubkeys
+
+        return {str(did) for did in all_device_pubkeys() if str(did or "")}
+    except Exception:  # noqa: BLE001 - registry absent in bare tests
+        return set()
+
+
+def _embedded_a2a_error(conn, env: dict, trusted_signers=None) -> str:
+    """Cryptographically validate embedded A2A envelopes; '' means valid/absent.
+
+    The lane is append-only and envelope-led: a replicated frame may not
+    retract A2A facts, may not write bare projection facets without the
+    signed envelope, and the envelope must match the entity it lands on.
+    """
+    if not _touches_a2a(env):
+        return ""
+    try:
+        from agents_wire.a2a import verify_a2a_claim, verify_a2a_message
+    except Exception as exc:  # noqa: BLE001 - missing wire contract fails closed
+        return f"a2a wire verifier unavailable: {exc}"
+    if str(env.get("note") or "").startswith(_A2A_PREFIXES):
+        return "append-only A2A scrub is forbidden"
+    for ev in env.get("events") or []:
+        if isinstance(ev, dict) and str(ev.get("note") or "").startswith(_A2A_PREFIXES):
+            return "append-only A2A scrub is forbidden"
+    allowed = _a2a_trust_set(conn, trusted_signers)
+    pins = allowed or None
+    entities: dict[str, dict[str, object]] = {}
+    for row in _frame_datoms(env):
+        attr = str(row.get("a") or "")
+        entity = str(row.get("e") or "")
+        if not (entity.startswith(_A2A_PREFIXES) or attr.startswith(_A2A_PREFIXES)):
+            continue
+        if row.get("added") is not True:
+            return f"{entity or '<unknown>'}: append-only A2A datom retraction is forbidden"
+        rec = entities.setdefault(entity, {"attrs": set(), "envelope": None})
+        rec["attrs"].add(attr)
+        if attr in ("a2a_msg:envelope", "a2a_claim:envelope"):
+            try:
+                embedded = json.loads(str(row.get("v") or ""))
+            except (TypeError, json.JSONDecodeError) as exc:
+                return f"{attr}: invalid embedded envelope json: {exc}"
+            try:
+                issued = embedded.get("issued_at") if isinstance(embedded, dict) else None
+                # Replication is historical: validate time controls at issue
+                # time while still checking schema, digest/binding, trust, sig.
+                if attr == "a2a_msg:envelope":
+                    verified = verify_a2a_message(embedded, now=issued, trusted_signers=pins)
+                    if entity != f"a2a_msg:{verified.get('message_id')}":
+                        return f"{entity}: message envelope/entity id mismatch"
+                else:
+                    verified = verify_a2a_claim(embedded, now=issued, trusted_signers=pins)
+                    if entity != f"a2a_claim:{verified.get('message_id')}":
+                        return f"{entity}: claim envelope/entity id mismatch"
+                rec["envelope"] = verified
+            except Exception as exc:  # noqa: BLE001 - typed wire errors carry detail
+                return f"{attr}: {exc}"
+    for entity, rec in entities.items():
+        embedded = rec.get("envelope")
+        if embedded is None:
+            return f"{entity}: missing signed embedded A2A envelope"
+        attrs = rec.get("attrs") or set()
+        if entity.startswith("a2a_msg:"):
+            checks = {
+                "a2a_msg:conversation_id": embedded.get("conversation_id"),
+                "a2a_msg:root_task_id": embedded.get("root_task_id"),
+                "a2a_msg:kind": embedded.get("kind"),
+                "a2a_msg:to_persona": (embedded.get("to") or {}).get("persona"),
+                "a2a_msg:from_persona": (embedded.get("from") or {}).get("persona"),
+            }
+            for row in _frame_datoms(env):
+                attr = str(row.get("a") or "")
+                if str(row.get("e") or "") == entity and attr in checks:
+                    if str(row.get("v") or "") != str(checks[attr] or ""):
+                        return f"{entity}: {attr} does not match signed envelope"
+    return ""
+
+
 def _touches_privileged(env: dict) -> bool:
     """True when the frame writes revocation/trust-dir datoms or is a scrub op."""
     if str(env.get("op") or "") == "scrub":
@@ -658,6 +777,9 @@ def make_ws_verifier(conn, ws_id: str, *, peer_device_id: str = "",
                 return _refuse_auth(conn, env, reason,
                                     f"ws={ws_id} signer={signer}")
             # unsigned
+            if _touches_a2a(env):
+                return _refuse_auth(conn, env, "unsigned_privileged",
+                                    f"ws={ws_id} actor={actor} embedded-a2a")
             if _touches_unsigned_forbidden(env):
                 # Signer revocation and trust-directory updates must never
                 # travel unsigned — grace is for plain datoms only, otherwise
@@ -735,6 +857,11 @@ def make_ws_verifier(conn, ws_id: str, *, peer_device_id: str = "",
                                     f"signer={signer} trust-source-error")
             if allowed and signer not in allowed:
                 return _refuse_auth(conn, env, "untrusted_signer", f"signer={signer}")
+
+        embedded_error = _embedded_a2a_error(conn, env, trusted_signers)
+        if embedded_error:
+            return _refuse_auth(conn, env, "bad_a2a_envelope",
+                                f"ws={ws_id} signer={signer} {embedded_error}")
 
         if _touches_privileged(env):
             registry_error = False
