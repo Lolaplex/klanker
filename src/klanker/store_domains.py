@@ -189,6 +189,21 @@ SCHED_RUN_ATTRS = {
     "sched_run:minute": ("text", "one"),
 }
 
+
+# Signed inter-persona/inter-klanker lane (card #347). Envelopes are
+# immutable signed JSON facts; flat attrs are query facets only.
+A2A_ATTRS = {
+    "a2a_msg:envelope": ("json", "one"),
+    "a2a_msg:conversation_id": ("text", "one"),
+    "a2a_msg:root_task_id": ("text", "one"),
+    "a2a_msg:to_persona": ("text", "one"),
+    "a2a_msg:from_persona": ("text", "one"),
+    "a2a_msg:kind": ("text", "one"),
+    "a2a_claim:envelope": ("json", "one"),
+    "a2a_claim:state": ("text", "one"),
+    "a2a_claim:result_msg_id": ("text", "one"),
+}
+
 SIGNER_REV_ATTRS = {
     # klanker#332 (DID-D4): owner-authored signer revocation. One entity per
     # revoked did:key; ops signed by that key with hlc > after_ord refuse
@@ -217,7 +232,7 @@ USER_KEY_ATTRS = {
     "user_key:did": ("text", "one"),
 }
 
-ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS, **ARTIFACT_ATTRS, **SCHED_RUN_ATTRS, **SIGNER_REV_ATTRS, **FLEET_KEY_ATTRS, **USER_KEY_ATTRS}
+ALL_ATTRS = {**MSG_ATTRS, **MIGRATE_ATTRS, **NOTIF_ATTRS, **NOTIF_PREF_ATTRS, **MAP_ATTRS, **BOARD_ATTRS, **STATE_ATTRS, **INBOX_ATTRS, **UFILE_ATTRS, **ARTIFACT_ATTRS, **SCHED_RUN_ATTRS, **A2A_ATTRS, **SIGNER_REV_ATTRS, **FLEET_KEY_ATTRS, **USER_KEY_ATTRS}
 
 
 def ensure_domains(conn) -> None:

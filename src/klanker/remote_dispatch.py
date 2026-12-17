@@ -359,6 +359,138 @@ def _resolve_target(session_id: str, ws_id: str) -> str:
     return ""
 
 
+def _hub_lease_snapshot() -> list[dict]:
+    """Visible hub lease rows; empty when no hub lease service answers."""
+    if _is_hub():
+        try:
+            from agents_relay.leases import hub_leases
+
+            return list(hub_leases().snapshot() or [])
+        except Exception:  # noqa: BLE001 - fall through to HTTP/local state
+            pass
+    rows_out: list[dict] = []
+    for hub_id, row in _hub_rows().items():
+        try:
+            from agents_relay.channel_client import hub_token
+
+            token = hub_token(hub_id)
+            if not token:
+                continue
+            req = urllib.request.Request(
+                str(row.get("hub_url") or "").rstrip("/") + "/v1/hub/leases",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "X-Device-Id": str(row.get("device_id") or ""),
+                    **outbound_headers(),
+                },
+                method="GET")
+            data = json.loads(urllib.request.urlopen(req, timeout=5).read() or b"{}")
+            rows = data.get("leases") if isinstance(data, dict) else None
+            if isinstance(rows, list):
+                rows_out.extend(r for r in rows if isinstance(r, dict))
+        except Exception:  # noqa: BLE001 - next hub / no lease knowledge
+            continue
+    return rows_out
+
+
+def _active_lease(ws_id: str, session_id: str) -> dict:
+    """Live lease row for ``(ws, session)`` across hub/local fallbacks."""
+    ws_id = str(ws_id or "")
+    session_id = str(session_id or "")
+    with _HELD_LOCK:
+        held = dict(_HELD.get((ws_id, session_id)) or {})
+    if held:
+        ttl = float(held.get("ttl") or _lease_ttl(ws_id))
+        age = time.time() - float(held.get("touched") or 0)
+        if age < ttl:
+            return {"ws": ws_id, "session": session_id,
+                    "holder": str(held.get("holder") or ""),
+                    "run_id": str(held.get("run_id") or ""),
+                    "expires_in": round(ttl - age, 3)}
+    for row in _hub_lease_snapshot():
+        if str(row.get("ws") or "") == ws_id \
+                and str(row.get("session") or "") == session_id:
+            return dict(row)
+    ws = _ws_obj(ws_id)
+    if ws is not None:
+        try:
+            meta = json.loads(_lockfile(Path(ws.dir), session_id).read_text(encoding="utf-8"))
+            ttl = float(meta.get("ttl") or _lease_ttl(ws_id))
+            age = time.time() - float(meta.get("ts") or 0)
+            if age < ttl:
+                return {"ws": ws_id, "session": session_id,
+                        "holder": str(meta.get("holder") or ""),
+                        "run_id": str(meta.get("run_id") or ""),
+                        "expires_in": round(ttl - age, 3)}
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            pass
+    return {}
+
+
+def _resolve_query_target(session_id: str, ws_id: str) -> str:
+    """active lease holder > session:host > ws.default_host > local."""
+    lease = _active_lease(ws_id, session_id)
+    holder = str(lease.get("holder") or "").strip()
+    if holder:
+        return "" if holder in _own_device_ids() else holder
+    return _resolve_target(session_id, ws_id)
+
+
+def _query_route_ids(path: str, query: dict) -> tuple[str, str, str]:
+    """``(session, workspace, route_kind)`` for supported remote read paths."""
+    session = str((query or {}).get("session") or "").strip()
+    ws_id = str((query or {}).get("workspace") or "").strip()
+    kind = ""
+    if path in ("/v1/runs/stream", "/v1/runs/active"):
+        kind = path.rsplit("/", 1)[-1]
+    parts = [urllib.parse.unquote(part) for part in str(path or "").split("/")]
+    if (len(parts) in (8, 9) and parts[1] == "v1"
+            and parts[2] == "workspaces" and parts[4] == "personas"
+            and parts[6] == "sessions"):
+        ws_id = ws_id or parts[3]
+        session = session or parts[7]
+        kind = "session_export" if len(parts) == 9 and parts[8] == "export" else "session"
+    elif (len(parts) == 7 and parts[1] == "v1"
+            and parts[2] == "workspaces" and parts[4] == "sessions"
+            and parts[6] == "export"):
+        ws_id = ws_id or parts[3]
+        session = session or parts[5]
+        kind = "session_export"
+    return session, ws_id, kind
+
+
+def _local_session_read_hit(ws, session_id: str, persona: str = "") -> bool:
+    """True when local files/store projection can answer this session read."""
+    if ws is None or not session_id:
+        return False
+    try:
+        from agents_relay.workspaces import get_session
+
+        if get_session(ws, persona, session_id) is not None:
+            return True
+    except Exception:  # noqa: BLE001 - bare tests/no traces fall through to store probe
+        pass
+    try:
+        from agents_store.db import connect
+
+        conn = connect(Path(ws.dir) / "store.db", check_same_thread=False)
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM v_current WHERE e = ? AND a IN"
+                " ('session:title', 'session:last_active', 'msg:deleted') LIMIT 1",
+                (f"session:{session_id}",)).fetchone()
+            if row is not None:
+                return True
+            row = conn.execute(
+                "SELECT 1 FROM v_current WHERE e LIKE ? LIMIT 1",
+                (f"msg:{session_id}:%",)).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - unreadable/absent store is a miss
+        return False
+
+
 # -- public resolution seams (abi/v1 kernel routing) -------------------------
 #
 # The kernel's multi-host router consults the same binding/reachability truth
@@ -645,15 +777,26 @@ def remote_turn_dispatch(handler, path: str, body: dict) -> bool:
 
 
 def remote_query_dispatch(handler, path: str, query: dict) -> bool:
-    """GET variant (``/v1/runs/stream``): session in the query string."""
+    """GET reads whose live/authoritative session host is remote.
+
+    Covers ``/v1/runs/stream`` re-attach, ``/v1/runs/active`` discovery,
+    and the session detail/export reads. Run reads route to the active
+    lease holder first, then the durable ``session:host`` binding, then
+    ``ws.default_host``; session reads dispatch only when the local
+    files/store projection cannot answer them.
+    """
     hop = _hop(handler)
     if hop >= _MAX_HOPS:
         return _fail(handler, 508,
                      error="dispatch_loop", hops=hop)
-    session = str((query or {}).get("session") or "").strip()
+    query = dict(query or {})
+    session, ws_id, route_kind = _query_route_ids(path, query)
     if not session:
         return False
-    ws_id = str((query or {}).get("workspace") or "").strip()
+    if session and not query.get("session"):
+        query["session"] = session
+    if ws_id and not query.get("workspace"):
+        query["workspace"] = ws_id
     if hop >= 1:
         # klanker#247: same signed-dispatch gate for forwarded queries.
         ok, err = verify_incoming_dispatch(
@@ -662,11 +805,19 @@ def remote_query_dispatch(handler, path: str, query: dict) -> bool:
         if not ok:
             return _fail(handler, 403, error="dispatch_auth_failed",
                          detail=err)
-    bound = _resolve_target(session, ws_id)
+    if route_kind in ("session", "session_export"):
+        ws = _ws_obj(ws_id)
+        persona = ""
+        parts = str(path or "").split("/")
+        if len(parts) >= 6 and parts[4] == "personas":
+            persona = urllib.parse.unquote(parts[5])
+        if _local_session_read_hit(ws, session, persona):
+            return False
+    bound = (_resolve_target(session, ws_id) if route_kind == "stream"
+             else _resolve_query_target(session, ws_id))
     if not bound or bound in _own_device_ids():
         return False
-    qs = urllib.parse.urlencode(
-        {k: v for k, v in (query or {}).items() if v})
+    qs = urllib.parse.urlencode({k: v for k, v in query.items() if v})
     full = f"{path}?{qs}" if qs else path
     hop += 1
     try:
@@ -1156,7 +1307,21 @@ def _lockfile(ws_dir: Path, session_id: str) -> Path:
     return ws_dir / "run" / f"session-{safe}.lock"
 
 
-def _local_lock(ws, session_id: str, holder: str, ttl: float) -> dict | None:
+def _lease_conflict(holder: str, run_id: str, *, expires_in=None, status: int = 409) -> dict:
+    """Uniform lease-conflict payload, including re-attach coordinates."""
+    holder = str(holder or "")
+    run_id = str(run_id or "")
+    out = {"ok": False, "error": "lease_held",
+           "holder": holder, "holder_host": holder,
+           "run_id": run_id, "active_run_id": run_id,
+           "status": status}
+    if expires_in is not None:
+        out["expires_in"] = expires_in
+    return out
+
+
+def _local_lock(ws, session_id: str, holder: str, ttl: float,
+                run_id: str = "") -> dict | None:
     """Offline fallback only: hub unreachable -> file lock in the ws.
     A fresh lock held by another holder conflicts; a stale one is
     reclaimed."""
@@ -1166,16 +1331,17 @@ def _local_lock(ws, session_id: str, holder: str, ttl: float) -> dict | None:
             meta = json.loads(lf.read_text(encoding="utf-8"))
             age = time.time() - float(meta.get("ts") or 0)
             if age < ttl and str(meta.get("holder")) != holder:
-                return {"ok": False, "error": "lease_held",
-                        "holder": str(meta.get("holder") or ""),
-                        "expires_in": round(ttl - age, 1),
-                        "status": 409}
+                return _lease_conflict(
+                    str(meta.get("holder") or ""),
+                    str(meta.get("run_id") or ""),
+                    expires_in=round(ttl - age, 1))
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         pass
     try:
         lf.parent.mkdir(parents=True, exist_ok=True)
         lf.write_text(json.dumps(
-            {"holder": holder, "ts": time.time(), "ttl": ttl}))
+            {"holder": holder, "run_id": run_id,
+             "ts": time.time(), "ttl": ttl}))
     except OSError as exc:
         return {"ok": False, "error": f"lease_unavailable: {exc}",
                 "status": 503}
@@ -1299,10 +1465,7 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
         # A different run while we hold the lease: fail closed — the
         # local lockfile path would wave us through as the same holder
         # and double-run the session (klanker#155).
-        return {"ok": False, "error": "lease_held",
-                "holder": held_rec.get("holder"),
-                "run_id": held_rec.get("run_id"),
-                "status": 409}
+        return _lease_conflict(held_rec.get("holder"), held_rec.get("run_id"))
     policy = str(getattr(ws, "sync_policy", "local") or "local") \
         .strip().lower()
     sync_hosts = [str(h) for h in (getattr(ws, "sync_hosts", None) or ()) if h]
@@ -1313,11 +1476,8 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
         book = hub_leases()
         out = book.acquire(ws_id, session, holder, run_id, ttl=ttl)
         if not out.get("granted"):
-            return {"ok": False, "error": "lease_held",
-                    "holder": out.get("holder"),
-                    "run_id": out.get("run_id"),
-                    "expires_in": out.get("expires_in"),
-                    "status": 409}
+            return _lease_conflict(out.get("holder"), out.get("run_id"),
+                                   expires_in=out.get("expires_in"))
         rec = {"fence": out.get("fence"), "holder": holder,
                "hub_book": book, "ttl": ttl, "touched": time.time(),
                "run_id": run_id}
@@ -1327,7 +1487,7 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
         # Same for a synced workspace whose sync_hosts name only this
         # device: zero remote peers to coordinate with, and asking the hub
         # for a lease can hit an unrelated same-id local workspace there.
-        conflict = _local_lock(ws, session, holder, ttl)
+        conflict = _local_lock(ws, session, holder, ttl, run_id)
         if conflict is not None:
             return conflict
         rec = {"lock": str(_lockfile(Path(ws.dir), session)),
@@ -1341,7 +1501,7 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
             # yet. Both are topology, not denial: degrade to the same
             # ws-local single-runner lockfile. Genuine 401/403 credential
             # refusals on a shared workspace still surface unchanged.
-            conflict = _local_lock(ws, session, holder, ttl)
+            conflict = _local_lock(ws, session, holder, ttl, run_id)
             if conflict is not None:
                 return conflict
             rec = {"lock": str(_lockfile(Path(ws.dir), session)),
@@ -1351,12 +1511,11 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
             # upstream 401/403 keeps its status — a revoked credential is
             # not a lease conflict (klanker#155)
             status = int(out.get("status") or 409)
-            return {"ok": False,
-                    "error": str(out.get("error") or "lease_held"),
-                    "holder": out.get("holder"),
-                    "run_id": out.get("run_id"),
-                    "expires_in": out.get("expires_in"),
-                    "status": status}
+            conflict = _lease_conflict(out.get("holder"), out.get("run_id"),
+                                       expires_in=out.get("expires_in"),
+                                       status=status)
+            conflict["error"] = str(out.get("error") or "lease_held")
+            return conflict
         else:
             rec = {"fence": out.get("fence"), "holder": holder,
                    "ttl": ttl, "touched": time.time(),

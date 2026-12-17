@@ -203,7 +203,8 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     from agents_workspace import Host, Workspace
 
     from .gating import apply_approval_env, telegram_refusal, telegram_would_poll
-    from .overlay import ensure_workspace_overlay, install_overlay
+    from .overlay import (ensure_workspace_overlay, heal_stale_stub_modules,
+                         install_overlay)
     from .turn_modes import install_relay_turn_mode_compat
     from .ws_lifecycle import install_workspace_lifecycle_hooks
 
@@ -240,6 +241,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
 
     def _refresh_overlays_bg() -> None:
         try:
+            heal_stale_stub_modules(host)
             for ws in Workspace.list_all():
                 ensure_workspace_overlay(ws)
         except Exception as exc:  # never crash serve from overlay refresh
