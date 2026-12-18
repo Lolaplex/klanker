@@ -1731,6 +1731,10 @@ class WsSync:
                 _emit_local_event("inbox.changed", {"source": "sync"},
                                   workspace=self.ws_id)
             if _batch_touches(payload.get("envelopes") or [],
+                              ("a2a_msg:",)):
+                _emit_local_event("a2a.changed", {"source": "sync"},
+                                  workspace=self.ws_id)
+            if _batch_touches(payload.get("envelopes") or [],
                               ("sched_run:",)):
                 # klanker#317: a replicated one-shot result landed — UIs
                 # refresh the schedule surface without waiting for local

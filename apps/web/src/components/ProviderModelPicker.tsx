@@ -573,13 +573,13 @@ export function ProviderModelPicker({
           disabled={disabled}
           title={disabled ? `Host offline — ${rowTitle} (read-only)` : rowTitle}
           {...effortMenuProps(drillTargetFor(row))}
-          className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left ${
+          className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
               ? "bg-elevated text-ink-primary"
               : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
           } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
         >
-          <span className="w-3.5 shrink-0 pt-0.5 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
+          <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
           <VendorBadge provider={row.provider} model={row.model} />
           <span className="min-w-0 flex-1">
             <span className="block whitespace-normal break-words font-mono text-[12px] leading-snug text-ink-primary">{displayLabel}</span>
@@ -639,13 +639,13 @@ export function ProviderModelPicker({
           disabled={disabled}
           title={disabled ? `Host offline — ${familyTitle} (read-only)` : familyTitle}
           {...effortMenuProps({ kind: "family", family })}
-          className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left ${
+          className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
               ? "bg-elevated text-ink-primary"
               : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
           } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
         >
-          <span className="w-3.5 shrink-0 pt-0.5 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
+          <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
           <VendorBadge provider={family.provider} model={family.base} />
           <span className="min-w-0 flex-1 whitespace-normal break-words font-mono text-[12px] leading-snug text-ink-primary">
             {familyLabel}

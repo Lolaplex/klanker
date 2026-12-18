@@ -202,6 +202,7 @@ A2A_ATTRS = {
     "a2a_claim:envelope": ("json", "one"),
     "a2a_claim:state": ("text", "one"),
     "a2a_claim:result_msg_id": ("text", "one"),
+    "a2a_claim:error": ("text", "one"),
 }
 
 SIGNER_REV_ATTRS = {
