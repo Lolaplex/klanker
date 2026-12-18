@@ -2480,6 +2480,11 @@ def _dispatch(h: Any, method: str) -> bool:
         return True
     if method == "POST" and path == "/v1/ws/invite" and _hub_rows():
         return _ws_invite_proxy_route(h)
+    if path.startswith("/v1/workspaces/"):
+        from . import a2a_http
+
+        if a2a_http.route_match(path.rstrip("/")):
+            return a2a_http.dispatch(h, method, path.rstrip("/"), query)
     if path.startswith("/v1/workspaces/") \
             and path.rstrip("/").endswith("/repo-paths"):
         _repo_paths(h, method, path.rstrip("/"), query)

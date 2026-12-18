@@ -7,6 +7,7 @@ import { swrKey, useSWR } from "../services/swrCache";
 import { Select } from "./ui/Select";
 import { inputClass, labelClass } from "./ui/inputClass";
 import { PullToRefreshIndicator } from "./PullToRefreshIndicator";
+import { AgentThreadsPanel } from "./AgentThreadsPanel";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
 
 
@@ -165,7 +166,8 @@ export function WsInboxTab({
   return (
     <div ref={pull.ref} className="flex flex-col gap-3" {...pull.bind}>
       <PullToRefreshIndicator distance={pull.distance} armed={pull.armed} refreshing={pull.refreshing} />
-      <div className="flex items-center justify-between gap-2">
+      <AgentThreadsPanel instance={instance} workspace={workspace} personas={personas} />
+      <div className="flex items-center justify-between gap-2 border-t border-subtle pt-3">
         <span className="text-[10px] uppercase tracking-wider text-ink-dim">
           {totalOpen > 0 ? `${totalOpen} open handoff${totalOpen === 1 ? "" : "s"}` : "team inbox"}
         </span>

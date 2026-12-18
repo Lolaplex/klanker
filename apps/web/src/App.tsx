@@ -1165,6 +1165,9 @@ export function App() {
         const ws = ev.workspace || selWs;
         tree.refreshInbox(ws || undefined);
         if (activeInstance && ws) invalidateSWR(swrKey(activeInstance.id, ws, "ws-inbox-tab"));
+      } else if (ev.kind === "a2a.changed") {
+        const ws = ev.workspace || selWs;
+        if (activeInstance && ws) invalidateSWR(swrKey(activeInstance.id, ws, "a2a-threads"));
       } else if (ev.kind === "workspace.changed" || ev.kind === "session.changed" || ev.kind === "store.changed") {
         // Sync reactivity (klanker#184): a store.changed echoes synced
         // datoms (messages/sessions/personas) landing in the local store —
