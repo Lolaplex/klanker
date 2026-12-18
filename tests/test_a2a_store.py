@@ -95,7 +95,7 @@ def conn(tmp_path):
 def test_a2a_attrs_registered(conn):
     attrs = {r[0] for r in conn.execute("SELECT name FROM attr")}
     assert set(A2A_ATTRS) <= attrs
-    assert len(A2A_ATTRS) == 9
+    assert len(A2A_ATTRS) == 10
 
 
 def test_append_message_write_once_and_idempotency(conn):

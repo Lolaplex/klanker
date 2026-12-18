@@ -558,7 +558,7 @@ describe("unified model picker effort families", () => {
         const providerPill = [...row.querySelectorAll("span")].find((el) => el.textContent === "OpenRouter") as HTMLElement | undefined;
         assert.ok(providerPill, "flat search row must keep the provider pill");
         assert.match(providerPill.className, /shrink-0/, "provider pill must never be squished by a multi-line label");
-        assert.match(row.className, /items-start/, "multi-line row controls must align at the top");
+        assert.match(row.className, /items-center/, "single- and multi-line row controls must stay vertically centered");
         assert.match(row.parentElement?.className || "", /items-center/, "favorite star must stay centered beside a multi-line row");
       }
     } finally {

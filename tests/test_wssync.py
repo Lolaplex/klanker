@@ -994,6 +994,68 @@ def test_on_op_msg_batch_emits_session_and_store_changed(link, tmp_path, open_bu
     assert store_evs[0]["payload"]["applied"] > 0
 
 
+@pytest.mark.skipif(
+    not _local_origins_supported(),
+    reason="agents-store without ops_since(local_origins) "
+           "(feat/ingest-local-origins)")
+def test_on_op_a2a_batch_emits_a2a_changed(link, open_bus, monkeypatch):
+    """Inbound signed ``a2a_msg:*`` datoms wake the local dispatcher lane
+    without blocking the sync worker on persona execution (klanker#348)."""
+    import time
+
+    from agents_wire.a2a import sign_a2a_message
+    from agents_wire._keys import did_from_secret
+    from agents_relay import events as relay_events
+
+    from klanker.a2a_store import append_a2a_message
+
+    seed = bytes(range(32))
+    now = time.time()
+    env = sign_a2a_message(
+        seed,
+        message_id="msg-wake-1",
+        conversation_id="conv-wake-1",
+        root_task_id="root-wake-1",
+        parent_message_id=None,
+        kind="request",
+        sender={"did": did_from_secret(seed), "host_id": "host-a", "ws_id": "ws1", "persona": "A"},
+        to={"did": None, "host_id": "host-b", "ws_id": "ws1", "persona": "B"},
+        budget={"max_messages": 8, "max_fanout": 3},
+        idempotency_key="idem-wake-1",
+        issued_at=now,
+        expires_at=now + 300,
+        nonce="0123456789abcdef",
+        payload={"subject": "wake", "text": "hello"},
+    )
+    monkeypatch.setattr("klanker.a2a_store.local_node_id", lambda: link.a.local_node)
+    # A2A is correctly privileged on the op lane: legacy unsigned frames
+    # refuse, so this wiring probe uses a real device-signed op frame and
+    # pins the embedded persona signer through the fleet-key trust lane.
+    from agents_relay.devicekeys import ensure_device_key
+
+    frame_did = ensure_device_key()
+    monkeypatch.setattr(
+        "klanker.oplog_auth.store_fleet_key_directory",
+        lambda _conn: {
+            did_from_secret(seed): {"active": True, "role": "host"},
+            frame_did: {"active": True, "role": "host"},
+        },
+    )
+    append_a2a_message(link.a.conn, env, now=now)
+    sub = relay_events.subscribe()
+    try:
+        link.a.drain()
+        link.pump()
+        bus = _drain_bus(sub)
+    finally:
+        relay_events.unsubscribe(sub)
+    evs = [e for e in bus if e["kind"] == "a2a.changed"]
+    assert evs, "a2a datoms ingested without a2a.changed"
+    assert evs[0]["workspace"] == "ws1"
+    assert evs[0]["payload"] == {"source": "sync"}
+    assert [e for e in bus if e["kind"] == "store.changed"]
+
+
 def test_on_op_persona_batch_emits_persona_changed(link, open_bus):
     """Incoming persona:* datoms invalidate the persona lane with exactly
     the sync marker payload — UIs re-pull personas without Ctrl+R."""

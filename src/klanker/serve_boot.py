@@ -328,7 +328,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     init_error: list[BaseException] = []
     relay_init_error: list[str] = []
     init_done = threading.Event()
-    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": []}
+    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": [], "a2a_dispatcher": None}
 
     def _cleanup_init() -> None:
         try:
@@ -387,6 +387,13 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             except Exception:
                 log.exception("schedule ticker shutdown failed")
             cleanup_state["ticker_stop"] = None
+        a2a_dispatcher = cleanup_state.get("a2a_dispatcher")
+        if a2a_dispatcher is not None:
+            try:
+                a2a_dispatcher.stop()  # type: ignore[attr-defined]
+            except Exception:
+                log.exception("a2a dispatcher shutdown failed")
+            cleanup_state["a2a_dispatcher"] = None
 
     def _background_init() -> None:
         try:
@@ -533,6 +540,34 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                     )
                 )
                 sync_rt.start()
+                try:
+                    from .a2a_dispatch import (
+                        a2a_dispatch_enabled,
+                        make_loop_turn_executor,
+                        start_a2a_wake_dispatcher,
+                    )
+
+                    if a2a_dispatch_enabled():
+                        from agents_keys.store import load as load_device_key
+                        from agents_relay.devicekeys import DEVICE_KEY_SLUG, ensure_device_key
+
+                        from .wssync import _own_hub_device_ids
+
+                        ensure_device_key()
+                        key, device_did, _key_path = load_device_key(DEVICE_KEY_SLUG)
+                        secret = key.encode() if hasattr(key, "encode") else bytes(key)
+                        cleanup_state["a2a_dispatcher"] = start_a2a_wake_dispatcher(
+                            ws_map,
+                            executor_factory=lambda ws_id, _ws_dir: make_loop_turn_executor(workspace=ws_id),
+                            local_device_id=str(host.host_id()),
+                            claimer_secret=secret,
+                            claimer_did=device_did,
+                            local_host_id=str(host.host_id()),
+                            local_device_ids=sorted(_own_hub_device_ids()),
+                        )
+                        log.warning("opt-in autonomous A2A dispatcher enabled")
+                except Exception as exc:  # noqa: BLE001 - opt-in stays fail-closed, serve stays up
+                    log.error("autonomous A2A dispatcher unavailable; no a2a turns will run: %s", exc)
             else:
                 log.error("workspace sync disabled for this boot because "
                           "user-split migration did not complete cleanly")

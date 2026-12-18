@@ -169,7 +169,7 @@ def append_a2a_message(store, envelope, *, trusted_signers=None, now=None,
 
 
 def record_a2a_claim(store, claim_envelope, *, state="claimed",
-                     result_msg_id=None, trusted_signers=None, now=None,
+                     result_msg_id=None, error=None, trusted_signers=None, now=None,
                      actor="a2a") -> dict:
     """Verify and record one signed A2A lease claim/state transition."""
     conn = _conn(store)
@@ -191,7 +191,9 @@ def record_a2a_claim(store, claim_envelope, *, state="claimed",
         prev_state = str(current.get("a2a_claim:state") or "")
         created = True
         if prev is not None:
-            if _canonical_json(prev) == _canonical_json(claim) and prev_state == state and str(current.get("a2a_claim:result_msg_id") or "") == str(result_msg_id or ""):
+            if (_canonical_json(prev) == _canonical_json(claim) and prev_state == state
+                    and str(current.get("a2a_claim:result_msg_id") or "") == str(result_msg_id or "")
+                    and str(current.get("a2a_claim:error") or "") == str(error or "")):
                 if own_tx:
                     conn.execute("COMMIT")
                 return {"created": False, "message_id": message_id,
@@ -219,12 +221,14 @@ def record_a2a_claim(store, claim_envelope, *, state="claimed",
             (entity, "a2a_claim:envelope", value, True),
             (entity, "a2a_claim:state", state, True),
             (entity, "a2a_claim:result_msg_id", str(result_msg_id or ""), True),
+            (entity, "a2a_claim:error", str(error or ""), True),
         ]
         res = _atomic_ingest(store, conn, datoms, actor=actor)
         if own_tx:
             conn.execute("COMMIT")
         return {"created": created, "message_id": message_id, "entity": entity,
-                "state": state, "tx": res.tx, "applied": res.applied,
+                "state": state, "error": str(error or ""),
+                "tx": res.tx, "applied": res.applied,
                 "idempotent": False}
     except BaseException:
         if own_tx and conn.in_transaction:
@@ -248,7 +252,7 @@ def project_a2a_threads(store, *, legacy_inbox_rows=None) -> list[dict]:
     try:
         rows = conn.execute(
             "SELECT e, a, v FROM v_current WHERE a IN"
-            " ('a2a_claim:envelope', 'a2a_claim:state', 'a2a_claim:result_msg_id')"
+            " ('a2a_claim:envelope', 'a2a_claim:state', 'a2a_claim:result_msg_id', 'a2a_claim:error')"
         ).fetchall()
     except Exception:  # noqa: BLE001
         rows = []
@@ -263,6 +267,7 @@ def project_a2a_threads(store, *, legacy_inbox_rows=None) -> list[dict]:
         rec2 = dict(claim)
         rec2["state"] = rec.get("a2a_claim:state") or "claimed"
         rec2["result_msg_id"] = rec.get("a2a_claim:result_msg_id") or ""
+        rec2["error"] = rec.get("a2a_claim:error") or ""
         old = claims_by_message.get(mid)
         if old is None or claim_winner(rec2, old) is rec2:
             claims_by_message[mid] = rec2
