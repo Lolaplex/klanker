@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
 import { PowerComposer } from "./components/PowerComposer.tsx";
-import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
+import { cleanDisplayLabel, ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
 import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
 import { UpdaterSection } from "./components/UpdaterSection.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
@@ -193,7 +193,7 @@ function renderPicker(props: Record<string, unknown>) {
 /** Rows inside the picker panel — the trigger button itself carries the same
  *  `title` (fullLabel), so queries must be scoped to the scroll list. */
 function panelRow(title: string): HTMLButtonElement | null {
-  return document.querySelector(`[data-testid="model-picker-scroll"] button[title="${title}"]`);
+  return document.querySelector(`[data-testid="model-picker-scroll"] button[title$="${title}"]`);
 }
 
 /** W25e: provider sections collapse exactly like ACP sections — expand the
@@ -478,9 +478,14 @@ describe("unified model picker effort families", () => {
       await openPicker();
       await expandProviderGroup("openrouter");
       const row = panelRow("openrouter:anthropic/claude-haiku-4.5") as HTMLButtonElement;
-      assert.ok(row, "row keyed by exact wire id missing — the tooltip stays the raw id");
+      assert.ok(row, "row keyed by exact wire id missing — the tooltip stays tied to the raw id");
+      assert.ok(row.title.includes("Anthropic: Claude Haiku 4.5"), "tooltip must carry the full display name");
+      assert.ok(row.title.includes("openrouter:anthropic/claude-haiku-4.5"), "tooltip must carry the raw wire id");
       assert.ok(row.textContent?.includes("Anthropic: Claude Haiku 4.5"), "row must render the discovery name");
-      assert.ok(!row.textContent?.includes("claude-haiku-4.5"), "raw id must not print as the visible label");
+      assert.ok(
+        [...row.querySelectorAll("span")].some((el) => el.textContent === "anthropic/claude-haiku-4.5"),
+        "meaningfully different raw id must print on the subtle second line"
+      );
       // `-max` reads as an effort suffix on the wire; the explicit name is the
       // authoritative label, so the redundant suffix badge stays off.
       const maxRow = panelRow("openrouter:qwen/qwen3-max") as HTMLButtonElement;
@@ -488,6 +493,74 @@ describe("unified model picker effort families", () => {
       assert.equal(maxRow.querySelector('[data-testid="effort-tag"]'), null, "explicit name suppresses the redundant suffix badge");
       await typePickerSearch("haiku");
       assert.ok(panelRow("openrouter:anthropic/claude-haiku-4.5"), "search must match the discovery name");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("wraps cleaned long OpenRouter labels and exposes raw ids for near-identical variants", async () => {
+    assert.equal(
+      cleanDisplayLabel("DeepSeek: DeepSeek V4.1 Flash 128K"),
+      "DeepSeek V4.1 Flash 128K",
+      "repeated vendor prefix must collapse"
+    );
+    assert.equal(
+      cleanDisplayLabel("deepseek: DeepSeek V4.1 Flash 128K"),
+      "DeepSeek V4.1 Flash 128K",
+      "vendor-prefix repeat detection must be case-insensitive"
+    );
+    assert.equal(
+      cleanDisplayLabel("Anthropic: Claude Haiku 4.5"),
+      "Anthropic: Claude Haiku 4.5",
+      "non-repeated vendor prefixes must pass through verbatim"
+    );
+
+    const freeId = "deepseek/deepseek-v4.1-flash-128k:free";
+    const thinkingId = "deepseek/deepseek-v4.1-flash-128k:thinking";
+    const labels = {
+      [freeId]: "DeepSeek V4.1 Flash 128K Experimental Ultra Long Context Free",
+      [thinkingId]: "DeepSeek V4.1 Flash 128K Experimental Ultra Long Context Thinking",
+    };
+    const providers = [
+      {
+        name: "openrouter",
+        kind: "openai_compat",
+        source: "file",
+        models: [freeId, thinkingId],
+        model_names: {
+          [freeId]: `DeepSeek: ${labels[freeId]}`,
+          [thinkingId]: `DeepSeek: ${labels[thinkingId]}`,
+        },
+      },
+    ] as never;
+    const r = await renderPicker({ providers, pick: { provider: "", model: "" } });
+    try {
+      await openPicker();
+      await typePickerSearch("deepseek");
+      for (const id of [freeId, thinkingId]) {
+        const row = panelRow(`openrouter:${id}`) as HTMLButtonElement;
+        assert.ok(row, `${id} row missing`);
+        assert.equal(row.querySelector("[data-vendor]"), null, "placeholder vendor monogram must stay hidden");
+        assert.ok(row.title.includes(labels[id]), "row tooltip must carry the full cleaned display name");
+        assert.ok(row.title.includes(`openrouter:${id}`), "row tooltip must carry the raw wire id");
+        const primary = [...row.querySelectorAll("span")].find((el) => el.textContent === labels[id]) as HTMLElement | undefined;
+        assert.ok(primary, `full cleaned label missing for ${id}`);
+        assert.match(primary.className, /whitespace-normal/, "primary label must wrap instead of truncating");
+        assert.match(primary.className, /break-words/, "primary label must break long words cleanly");
+        assert.match(primary.className, /leading-snug/, "wrapped label needs compact multi-line leading");
+        assert.doesNotMatch(primary.className, /truncate/, "primary label must not use single-line truncation");
+        const raw = [...row.querySelectorAll("span")].find((el) => el.textContent === id) as HTMLElement | undefined;
+        assert.ok(raw, `raw compact model id missing under ${id}`);
+        assert.match(raw.className, /text-\[10px\]/, "raw id second line must use the subtle 10px treatment");
+        assert.match(raw.className, /font-mono/, "raw id second line must stay monospace");
+        assert.match(raw.className, /text-ink-dim/, "raw id second line must stay visually subordinate");
+        assert.match(raw.className, /break-all/, "raw id second line must break instead of overflowing");
+        const providerPill = [...row.querySelectorAll("span")].find((el) => el.textContent === "OpenRouter") as HTMLElement | undefined;
+        assert.ok(providerPill, "flat search row must keep the provider pill");
+        assert.match(providerPill.className, /shrink-0/, "provider pill must never be squished by a multi-line label");
+        assert.match(row.className, /items-start/, "multi-line row controls must align at the top");
+        assert.match(row.parentElement?.className || "", /items-center/, "favorite star must stay centered beside a multi-line row");
+      }
     } finally {
       r.unmount();
     }

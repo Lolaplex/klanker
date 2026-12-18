@@ -638,7 +638,7 @@ describe("W11 mainstream provider picker", () => {
       const group = document.querySelector('[data-testid="provider-group-openrouter.local"]');
       assert.ok(group, "browsing must render grouped provider sections by default");
       assert.ok(group.textContent?.includes("OpenRouter"), "group header missing clean provider name");
-      const groupedRow = group.querySelector('button[title="openrouter.local:anthropic/claude-sonnet-5.5"]');
+      const groupedRow = group.querySelector('button[title$="openrouter.local:anthropic/claude-sonnet-5.5"]');
       assert.ok(groupedRow, "grouped model row missing");
       assert.ok(!groupedRow.textContent?.includes("OpenRouter"), "grouped rows must not repeat the provider badge");
 
@@ -646,7 +646,7 @@ describe("W11 mainstream provider picker", () => {
       await flush(15);
       assert.equal(document.querySelector('[data-testid="provider-group-openrouter.local"]'), null, "search must leave grouped browsing mode");
       assert.equal(document.querySelector('[data-testid="model-picker-scroll"] button[title="Auto"]'), null, "the unset-pick row must not crowd search results");
-      const flatRow = document.querySelector('[role="dialog"] button[title="openrouter.local:deepseek/deepseek-v4.1-flash-1017"]');
+      const flatRow = document.querySelector('[role="dialog"] button[title$="openrouter.local:deepseek/deepseek-v4.1-flash-1017"]');
       assert.ok(flatRow, "flat search row missing");
       assert.ok(flatRow.textContent?.includes("DeepSeek V4.1 Flash 1017"), "primary model missing");
       assert.ok(flatRow.textContent?.includes("OpenRouter"), "short provider badge missing in flat search");
@@ -744,10 +744,10 @@ describe("W11 mainstream provider picker", () => {
       assert.ok(document.querySelector('[data-testid="provider-group-openrouter"]'), "configured model group missing");
       assert.ok(document.querySelector('[data-testid="provider-group-legacy-default"]'), "explicit legacy default group missing");
       // W25e: provider sections collapse like ACP sections — expand first.
-      assert.equal(document.querySelector('button[title="legacy-default:router/auto"]'), null, "collapsed group rows must stay hidden");
+      assert.equal(document.querySelector('button[title$="legacy-default:router/auto"]'), null, "collapsed group rows must stay hidden");
       click(document.querySelector('[data-testid="provider-group-legacy-default"] button[aria-expanded]'));
       await flush(15);
-      assert.ok(document.querySelector('button[title="legacy-default:router/auto"]'), "explicit legacy default row missing after expand");
+      assert.ok(document.querySelector('button[title$="legacy-default:router/auto"]'), "explicit legacy default row missing after expand");
       for (const name of ["openai", "gemini", "lmstudio", "ollama", "manual-empty", "legacy-empty"]) {
         assert.equal(document.querySelector(`[data-testid="provider-group-${name}"]`), null, `${name} rendered an empty provider section`);
         assert.equal(document.querySelector(`[data-testid="model-picker-scroll"] button[title="${name}:"]`), null, `${name} rendered a provider pseudo-model row`);

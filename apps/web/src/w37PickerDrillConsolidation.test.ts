@@ -333,7 +333,7 @@ describe("model picker drill consolidation", () => {
     const r = await renderPicker({ pick: { provider: "acp.devin", model: "adaptive", options: {} } });
     try {
       await openPicker();
-      const row = document.querySelector('[data-testid="model-picker-scroll"] button[title="acp.devin:adaptive"]') as HTMLButtonElement;
+      const row = document.querySelector('[data-testid="model-picker-scroll"] button[title$="acp.devin:adaptive"]') as HTMLButtonElement;
       assert.ok(row, "adaptive row missing");
       const event = await contextmenu(row);
       assert.ok(event.defaultPrevented, "capable ACP rows must suppress the native menu");
@@ -357,7 +357,7 @@ describe("model picker drill consolidation", () => {
     const r = await renderPicker({ providers: [bare], pick: { provider: "acp.devin", model: "adaptive", options: {} } });
     try {
       await openPicker();
-      const row = document.querySelector('[data-testid="model-picker-scroll"] button[title="acp.devin:adaptive"]') as HTMLButtonElement;
+      const row = document.querySelector('[data-testid="model-picker-scroll"] button[title$="acp.devin:adaptive"]') as HTMLButtonElement;
       assert.ok(row, "adaptive row missing");
       const event = await contextmenu(row);
       assert.equal(document.querySelector('[data-testid="context-menu"]'), null, "capability-less rows must not open a drill");
@@ -377,7 +377,7 @@ describe("model picker drill consolidation", () => {
     });
     try {
       await openPicker();
-      const row = document.querySelector('[data-testid="model-picker-scroll"] button[title="acp.devin:adaptive"]') as HTMLButtonElement;
+      const row = document.querySelector('[data-testid="model-picker-scroll"] button[title$="acp.devin:adaptive"]') as HTMLButtonElement;
       await contextmenu(row);
       const item = document.querySelector('[data-menu-item="speed-ultrafast"]') as HTMLButtonElement;
       assert.ok(item, "ultrafast drill item missing");
@@ -403,8 +403,8 @@ describe("model picker drill consolidation", () => {
         await click(agentToggle);
         await flush(20);
       }
-      const row = document.querySelector('[data-testid="model-picker-scroll"] button[title="acp.devin:swe-2-1-medium"]')
-        || [...document.querySelectorAll('[data-testid="model-picker-scroll"] button[title^="acp.devin:swe-2-1"]')][0];
+      const row = document.querySelector('[data-testid="model-picker-scroll"] button[title$="acp.devin:swe-2-1-medium"]')
+        || [...document.querySelectorAll('[data-testid="model-picker-scroll"] button[title*="acp.devin:swe-2-1"]')][0];
       assert.ok(row, "swe-2-1 row missing");
       await contextmenu(row as Element);
       const item = document.querySelector('[data-menu-item="thought-high"]') as HTMLButtonElement;
