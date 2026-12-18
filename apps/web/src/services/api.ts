@@ -2319,6 +2319,7 @@ export const api = {
       reasoning?: "off" | "low" | "medium" | "high";
       new_session?: boolean;
       attachments?: { data: string; mime?: string; name?: string }[];
+      unbounded?: boolean;
       turn_mode: "ask" | "plan" | "auto" | "bypass" | "fast" | "agent" | "deep";
     }
   ): AsyncGenerator<{ type: string; text?: string; run?: string; session?: string; user_id?: string; returncode?: number; tier?: string; mode?: string }> {

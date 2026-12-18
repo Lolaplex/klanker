@@ -202,6 +202,16 @@ def propagate_turn_context(args: list[str]) -> None:
         os.environ["KLANKER_CHAT_TARGET"] = chat_target
 
 
+def apply_unbounded_env(args: list[str]) -> list[str]:
+    """Append the harness flag when either supported env alias requests it."""
+    enabled = (os.environ.get("KLANKER_UNBOUNDED", "").strip().lower() in {"1", "true", "yes", "on"}) or (
+        os.environ.get("AGENTS_UNBOUNDED", "").strip().lower() in {"1", "true", "yes", "on"}
+    )
+    if enabled and "--unbounded" not in args:
+        args.append("--unbounded")
+    return args
+
+
 def main(argv: list[str] | None = None) -> int:
     from pathlib import Path
 
@@ -216,6 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.setdefault("AGENTS_MODULES_DIR", str(ws.modules))
     args = list(sys.argv[1:] if argv is None else argv)
     apply_turn_mode_policy(args)
+    apply_unbounded_env(args)
     apply_actor_plane_env(ws, args)
     os.environ["AGENTS_STORE_DB"] = str(ws.store_db)
     if not os.environ.get("AGENTS_ACTOR_DID", "").strip():

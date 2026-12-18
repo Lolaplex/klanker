@@ -8,9 +8,12 @@ import { injectSteer, speakText } from "../services/streamExtrasApi";
 import { fetchSWR, peekSWR, subscribeSWR } from "../services/swrCache";
 import { splitThinking } from "../thinkingParse";
 import { TURN_EVENT_NAME, asSteerEvent, type TurnEvent } from "../turnStream";
+import { writeUnbounded } from "../services/turnMode";
 import { ChatMessage, ExecutionOptions, KlankerInstance, ModelPick, PendingApproval, ProviderRow, SessionEvent } from "../types/klanker";
 import { ApprovalReview } from "./ApprovalReview";
 import { ArtifactStrip } from "./ArtifactStrip";
+import type { CheckpointAction } from "./CheckpointCard";
+const LazyCheckpointCard = React.lazy(() => import("./CheckpointCard").then((m) => ({ default: m.CheckpointCard })));
 import { CopyButton } from "./CopyButton";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
@@ -356,6 +359,18 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
     }
   };
 
+  const steerCheckpoint = async (action: CheckpointAction): Promise<void> => {
+    if (!activeSession) throw new Error("checkpoint steer unavailable: no active session");
+    if (action === "unbounded") writeUnbounded(true);
+    const { CHECKPOINT_ACTION_TEXT } = await import("./CheckpointCard");
+    await injectSteer(instance, {
+      session: activeSession,
+      text: CHECKPOINT_ACTION_TEXT[action],
+      workspace: wsId,
+    });
+    setSteerNote(action === "finish" ? "finishing" : "steered");
+  };
+
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const draftText = composerText();
@@ -563,6 +578,11 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
             return (
             <React.Fragment key={m.id}>
               {m.id === timelineTargetId ? timelineNode : null}
+              {m.role === "klanker" && streamingBubble && m.id === last?.id && m.checkpoint ? (
+                <React.Suspense fallback={null}>
+                  <LazyCheckpointCard checkpoint={m.checkpoint} compactionCount={m.compaction_count} onAction={steerCheckpoint} />
+                </React.Suspense>
+              ) : null}
               <MessageBubble
                 instance={instance}
                 message={m}

@@ -214,6 +214,15 @@ export interface ArtifactRef {
   url: string;
 }
 
+/** Latest LoopGovernor checkpoint projected onto the active assistant turn. */
+export interface CheckpointTelemetry {
+  round: number;
+  quantum: number;
+  stall_score: number;
+  progress_rounds: number;
+  status: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "klanker" | "system" | "tool";
@@ -245,6 +254,10 @@ export interface ChatMessage {
   reactions?: ChatMessageReaction[];
   /** Assistant turn artifacts (images/files), deduped by id. */
   artifacts?: ArtifactRef[];
+  /** Latest loop-governor checkpoint for this active assistant turn. */
+  checkpoint?: CheckpointTelemetry;
+  /** Count of mid-turn context compactions observed for this assistant turn. */
+  compaction_count?: number;
 }
 
 export interface TurnResponse {

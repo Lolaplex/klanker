@@ -10,6 +10,7 @@ const LEGACY_TURN_MODE_STORAGE_KEY = "klanker.turnMode";
 const TURN_MODE_MIGRATED_STORAGE_KEY = "klanker.turnMode.migrated";
 export const REASONING_STORAGE_KEY = "klanker.reasoning";
 export const ACP_PREFS_STORAGE_KEY = "klanker.acpPrefs";
+export const UNBOUNDED_STORAGE_KEY = "klanker.unbounded";
 
 /**
  * One-time boot cleanup for the retired routing-picker generation of this
@@ -43,6 +44,32 @@ export function writeTurnMode(mode: TurnMode, storage?: Storage): void {
   try {
     (storage || window.localStorage).setItem(LEGACY_TURN_MODE_STORAGE_KEY, mode);
   } catch {}
+}
+
+export function readUnbounded(storage?: Storage): boolean {
+  try {
+    return ((storage || window.localStorage).getItem(UNBOUNDED_STORAGE_KEY) || "").trim().toLowerCase() === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeUnbounded(enabled: boolean, storage?: Storage): void {
+  try {
+    const store = storage || window.localStorage;
+    if (enabled) store.setItem(UNBOUNDED_STORAGE_KEY, "1");
+    else store.removeItem(UNBOUNDED_STORAGE_KEY);
+    if (!storage && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("klanker:unbounded-changed", { detail: enabled }));
+    }
+  } catch {}
+}
+
+/** Project the persisted Durcharbeiten opt-in onto a turn POST body. The wire
+ *  key stays absent when disabled so older relays receive byte-identical
+ *  bounded requests. */
+export function applyUnboundedPayload<T extends object>(body: T, storage?: Storage): T & { unbounded?: true } {
+  return readUnbounded(storage) ? { ...body, unbounded: true } : body;
 }
 
 export function readReasoningLevel(): ReasoningLevel {

@@ -99,6 +99,7 @@ def _legacy_fields_from_params(params, *, surface: str, timeout_sec: int) -> dic
         "acp_mode": str(getattr(params, "acp_mode", "") or ""),
         "thought_level": str(getattr(params, "thought_level", "") or ""),
         "speed": str(getattr(params, "speed", "") or ""),
+        "unbounded": bool(getattr(params, "unbounded", False)),
         "attachments": [str(item) for item in (getattr(params, "attachments", ()) or ())],
         "conversation": str(getattr(params, "conversation", "") or ""),
         "chat_target": str(getattr(params, "chat_target", "") or ""),
@@ -124,6 +125,7 @@ def _legacy_fields_from_kwargs(turn_kwargs: dict[str, Any], *, surface: str = "t
         "actor": dict(turn_kwargs.get("actor") or {}),
         "room_mode": bool(turn_kwargs.get("room_mode", False)),
         "ambient": bool(turn_kwargs.get("ambient", False)),
+        "unbounded": bool(turn_kwargs.get("unbounded", False)),
         "timeout_sec": int(turn_kwargs.get("timeout_sec") or 0),
     })
     extra_env = turn_kwargs.get("extra_env")
@@ -197,6 +199,13 @@ def mediate_turn_kwargs_actor(handler, turn_kwargs: dict[str, Any]) -> dict[str,
     client body can never assert ``uid``/``member_id`` directly.
     """
     out = dict(turn_kwargs or {})
+    body = getattr(handler, "_klanker_last_body", None)
+    if isinstance(body, dict) and body.get("unbounded") is not None:
+        raw_unbounded = body.get("unbounded")
+        out["unbounded"] = (
+            raw_unbounded if isinstance(raw_unbounded, bool)
+            else str(raw_unbounded).strip().lower() in {"1", "true", "yes", "on"}
+        )
     workspace_id = _workspace_id(str(out.get("workspace") or ""))
     out["actor"] = _resolve_legacy_actor(handler, workspace_id, out.get("actor"))
     out = _strip_client_user_plane_env(out)

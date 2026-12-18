@@ -32,8 +32,15 @@ export type TurnEvent = {
   est_cost_usd?: number;
   cost_usd?: number;
   model?: string;
-  tier?: "fast" | "agent" | "deep" | string;
+  tier?: "fast" | "agent" | "deep" | string | number;
   mode?: string;
+  round?: number;
+  quantum?: number;
+  stall_score?: number;
+  progress_rounds?: number;
+  before_tokens?: number;
+  after_tokens?: number;
+  messages_compacted?: number;
   /** Artifact frames (klanker#219): single ref on "artifact", lists on
    *  "artifacts"/"tool_end"/"trailer". Untrusted wire shape — narrow
    *  through artifactsFromTurnEvent. */
@@ -45,6 +52,80 @@ export type TurnEvent = {
 };
 
 export const TURN_EVENT_NAME = "klanker:turn-event";
+
+export type CheckpointTelemetry = {
+  round: number;
+  quantum: number;
+  stall_score: number;
+  progress_rounds: number;
+  status: string;
+};
+
+export type CompactionTelemetry = {
+  tier: number;
+  before_tokens: number;
+  after_tokens: number;
+  messages_compacted: number;
+};
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Narrow one LoopGovernor checkpoint frame. Malformed frames stay invisible. */
+export function checkpointFromTurnEvent(ev: TurnEvent): CheckpointTelemetry | null {
+  if (ev.type !== "checkpoint") return null;
+  const round = finiteNumber(ev.round);
+  if (round === null) return null;
+  return {
+    round,
+    quantum: finiteNumber(ev.quantum) ?? 0,
+    stall_score: finiteNumber(ev.stall_score) ?? 0,
+    progress_rounds: finiteNumber(ev.progress_rounds) ?? 0,
+    status: typeof ev.status === "string" ? ev.status : "",
+  };
+}
+
+/** Narrow one context-compaction frame. */
+export function compactionFromTurnEvent(ev: TurnEvent): CompactionTelemetry | null {
+  if (ev.type !== "compaction") return null;
+  const before = finiteNumber(ev.before_tokens);
+  const after = finiteNumber(ev.after_tokens);
+  const compacted = finiteNumber(ev.messages_compacted);
+  if (before === null && after === null && compacted === null) return null;
+  return {
+    tier: finiteNumber(ev.tier) ?? 0,
+    before_tokens: before ?? 0,
+    after_tokens: after ?? 0,
+    messages_compacted: compacted ?? 0,
+  };
+}
+
+function sameCheckpoint(a: CheckpointTelemetry | undefined, b: CheckpointTelemetry): boolean {
+  return !!a
+    && a.round === b.round
+    && a.quantum === b.quantum
+    && a.stall_score === b.stall_score
+    && a.progress_rounds === b.progress_rounds
+    && a.status === b.status;
+}
+
+/** Apply governor telemetry to exactly one assistant-message object.
+ *  Returning the same object for a repeated checkpoint lets memoized message
+ *  rendering skip the update; unrelated messages are never cloned. */
+export function applyTurnTelemetry<T extends { checkpoint?: CheckpointTelemetry; compaction_count?: number }>(
+  message: T,
+  ev: TurnEvent,
+): T {
+  const checkpoint = checkpointFromTurnEvent(ev);
+  if (checkpoint) {
+    return sameCheckpoint(message.checkpoint, checkpoint) ? message : { ...message, checkpoint };
+  }
+  if (compactionFromTurnEvent(ev)) {
+    return { ...message, compaction_count: (message.compaction_count || 0) + 1 };
+  }
+  return message;
+}
 
 export type SteerTurnEvent = TurnEvent & { type: "steer"; text: string };
 
