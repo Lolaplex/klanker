@@ -46,6 +46,18 @@ const asReasoningLevel = (value: unknown): Exclude<ReasoningLevel, "auto"> | "" 
 
 const isAcpName = (provider: string) => provider.toLowerCase().startsWith("acp.");
 
+/** Drop only a literally repeated vendor prefix (`DeepSeek: DeepSeek V4` →
+ *  `DeepSeek V4`). Labels without that exact repetition pass through verbatim. */
+export function cleanDisplayLabel(label: string): string {
+  const colon = label.indexOf(":");
+  if (colon <= 0) return label;
+  const vendor = label.slice(0, colon).trim();
+  const rest = label.slice(colon + 1).trimStart();
+  if (!vendor || rest.length <= vendor.length + 1) return label;
+  const repeated = rest.slice(0, vendor.length).toLowerCase() === vendor.toLowerCase();
+  return repeated && /\s/.test(rest.charAt(vendor.length)) ? rest : label;
+}
+
 /**
  * The one model/agent picker. Klanker LLM models stay in MODELS; external
  * ACP coding agents get their own section with expandable agent-owned models.
@@ -181,7 +193,7 @@ export function ProviderModelPicker({
   const pickProviderRow = pick?.provider ? providers.find((p) => p.name === pick.provider) : undefined;
   const pickExplicitName = pick?.model ? pickProviderRow?.model_names?.[pick.model] : undefined;
   const pickModelLabel = pick?.model
-    ? modelDisplayLabel(pickEffort ? pickEffort.base : pick.model, pickExplicitName)
+    ? cleanDisplayLabel(modelDisplayLabel(pickEffort ? pickEffort.base : pick.model, pickExplicitName))
     : "";
   const serverReasoning = asReasoningLevel(pick?.options?.reasoning);
   const reasoning: ReasoningLevel = serverReasoning || reasoningOverride ||
@@ -252,7 +264,7 @@ export function ProviderModelPicker({
     const eff = splitEffortSuffix(raw);
     // klanker#259: discovery name verbatim when carried, else the prettified
     // effort-stripped base — the exact wire id stays on the row's tooltip.
-    return modelDisplayLabel(eff ? eff.base : raw, row.modelName);
+    return cleanDisplayLabel(modelDisplayLabel(eff ? eff.base : raw, row.modelName));
   };
 
   /** The variant a plain click on the family row would activate: the exact
@@ -547,23 +559,34 @@ export function ProviderModelPicker({
       ? serverReasoningForRow
       : serverReasoningForRow || savedReasoning;
     const reasoningBadge = effectiveRowReasoning ? effortLabel(effectiveRowReasoning) : "";
+    const displayLabel = primaryFor(row);
+    const compactRawId = row.model;
+    const showRawModelId = !!compactRawId
+      && compactRawId.toLowerCase() !== displayLabel.toLowerCase()
+      && (!!row.modelName || compactRawId.includes("/") || compactRawId.includes(":") || compactRawId.length > 28 || displayLabel.length > 28);
+    const rowTitle = `${displayLabel} — ${rawId}`;
     return (
       <div key={`${row.provider} ${row.model}`} className="group flex items-center gap-1 px-1">
         <button
           type="button"
           onClick={() => commit({ provider: row.provider, model: row.model })}
           disabled={disabled}
-          title={disabled ? "Host offline — model switching is read-only" : rawId}
+          title={disabled ? `Host offline — ${rowTitle} (read-only)` : rowTitle}
           {...effortMenuProps(drillTargetFor(row))}
-          className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
+          className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
               ? "bg-elevated text-ink-primary"
               : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
           } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
         >
-          <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
+          <span className="w-3.5 shrink-0 pt-0.5 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
           <VendorBadge provider={row.provider} model={row.model} />
-          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">{primaryFor(row)}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block whitespace-normal break-words font-mono text-[12px] leading-snug text-ink-primary">{displayLabel}</span>
+            {showRawModelId ? (
+              <span className="block break-all font-mono text-[10px] leading-snug text-ink-dim">{compactRawId}</span>
+            ) : null}
+          </span>
           {soloEffort ? (
             <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">
               {effortLabel(soloEffort.effort)}
@@ -606,24 +629,26 @@ export function ProviderModelPicker({
     const starRow = family.variants.find((v) => v.model === (effective?.model || ""))?.row || family.variants[0]?.row;
     const starred = starRow ? isStarred(starRow, favorites) : false;
     const rawId = `${family.provider}:${family.base}-<effort>`;
+    const familyLabel = cleanDisplayLabel(prettifyModelId(family.base));
+    const familyTitle = `${familyLabel} — ${rawId}`;
     return (
       <div key={`${family.provider} ${family.base}`} className="group flex items-center gap-1 px-1" data-testid={`effort-family-${family.base}`}>
         <button
           type="button"
           onClick={() => effective && commit({ provider: family.provider, model: effective.model })}
           disabled={disabled}
-          title={disabled ? "Host offline — model switching is read-only" : rawId}
+          title={disabled ? `Host offline — ${familyTitle} (read-only)` : familyTitle}
           {...effortMenuProps({ kind: "family", family })}
-          className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
+          className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
               ? "bg-elevated text-ink-primary"
               : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
           } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
         >
-          <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
+          <span className="w-3.5 shrink-0 pt-0.5 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
           <VendorBadge provider={family.provider} model={family.base} />
-          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-primary">
-            {prettifyModelId(family.base)}
+          <span className="min-w-0 flex-1 whitespace-normal break-words font-mono text-[12px] leading-snug text-ink-primary">
+            {familyLabel}
           </span>
           {effective ? (
             <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="effort-tag">
@@ -742,7 +767,7 @@ export function ProviderModelPicker({
         sheetModeRef.current = next;
         setSheetMode(next);
       }}
-      widthClass="w-[400px] max-w-[92vw]"
+      widthClass="w-[460px] max-w-[92vw]"
       side={placement === "composer" ? "top" : "bottom"}
       align="end"
       trigger={
@@ -754,7 +779,7 @@ export function ProviderModelPicker({
           {...(placement === "composer" ? pillHoverProps : {})}
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
             placement === "composer"
-              ? "h-10 min-w-0 max-w-[55vw] shrink md:h-8 md:max-w-[220px]"
+              ? "h-10 min-w-0 max-w-[55vw] shrink md:h-8 md:max-w-[260px]"
               : "h-8 max-w-[220px]"
           } ${
             disabled

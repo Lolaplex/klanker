@@ -188,7 +188,7 @@ describe("W12D picker and composer ACP split", () => {
     { name: "acp.devin", kind: "acp-agent", command: "devin acp", models: ["adaptive", "swe-2-1-medium", "claude-opus-5-5-medium"] },
   ];
 
-  it("separates MODELS from CODING AGENTS, exposes Devin models, and renders the vendor badge + Devin · model", async () => {
+  it("separates MODELS from CODING AGENTS, exposes Devin models, hides placeholder vendor monograms, and renders Devin · model", async () => {
     const chosen: unknown[] = [];
     const r = await renderInDom(React.createElement(ProviderModelPicker, {
       placement: "composer",
@@ -204,17 +204,18 @@ describe("W12D picker and composer ACP split", () => {
       const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
       assert.ok(trigger.textContent?.includes("Devin · Swe 2-1"), "ACP trigger lacks Devin · model");
       assert.ok((trigger.textContent || "").includes("Medium"), "W23: effort tag missing on ACP trigger");
-      assert.ok(trigger.querySelector("svg"), "trigger icon missing");
+      assert.equal(trigger.querySelector("[data-vendor]"), null, "placeholder vendor monogram must stay hidden on the trigger");
       const pickerSrc = src("src/components/ProviderModelPicker.tsx");
-      assert.ok(pickerSrc.includes("<VendorBadge provider={pick.provider}"), "ACP trigger vendor badge missing (cq-hide collapses it inside narrow strips)");
+      assert.ok(pickerSrc.includes("<VendorBadge provider={pick.provider}"), "ACP trigger vendor-icon seam missing — real SVG assets plug in here later");
       click(trigger);
       await flush(20);
+      assert.equal(document.querySelector("[data-vendor]"), null, "placeholder vendor monograms must stay hidden in picker rows");
       const text = document.body.textContent || "";
       assert.ok(text.includes("MODELS"), "MODELS section missing");
       assert.ok(text.includes("CODING AGENTS · ACP"), "ACP section missing");
       assert.ok(text.includes("3 models"), "agent model count badge missing");
       assert.ok(document.querySelector('[data-testid="acp-models-acp.devin"]'), "active Devin model list not expanded");
-      const row = document.querySelector('button[title="acp.devin:adaptive"]') as HTMLButtonElement;
+      const row = document.querySelector('button[title$="acp.devin:adaptive"]') as HTMLButtonElement;
       assert.ok(row, "selectable Devin probed model row missing");
       click(row);
       assert.deepEqual(chosen[0], { provider: "acp.devin", model: "adaptive" });
