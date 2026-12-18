@@ -4,7 +4,7 @@ area: relay
 needs: []
 accept: scripted room replay yields one shared ses_* containing ambient + ≥2 actors' turn msgs, each projected with msg:user_name, and a late participant's turn context includes earlier participants' msgs
 surface: relay
-status: open
+status: landed
 evidence: M
 provenance: klanker@3cd4603 + agents-traces@4298ec5 + agents-relay@f305db5 (discord group-chat ruling 2026-11-23)
 ---

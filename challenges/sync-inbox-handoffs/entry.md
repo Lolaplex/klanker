@@ -4,7 +4,7 @@ area: serve
 needs: [store-oplog-scrub-redelivery-defects]
 accept: python -m pytest -q tests/test_inbox_sync.py + two-host handoff visibility gate
 surface: any
-status: open
+status: landed
 evidence: M
 provenance: inventory audit 2026-12-11 — confirmed zero-lane gap, highest-value collaboration lane
 ---

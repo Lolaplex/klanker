@@ -4,7 +4,7 @@ area: serve
 needs: []
 accept: python -m pytest -q tests/test_cfg_lane.py + grep proves no cfg projection writer remains
 surface: any
-status: open
+status: landed
 evidence: M
 provenance: inventory audit 2026-12-11 — maintainer approved removal
 ---

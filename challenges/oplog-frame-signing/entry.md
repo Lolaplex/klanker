@@ -4,7 +4,7 @@ area: wire
 needs: [pairing-challenge-response]
 accept: a fake op injected hub-side never reaches the spoke store (measured by store content after one drain cycle) while legitimate ops converge unchanged; unsigned or wrongly-signed frames are refused loud at the apply boundary
 surface: any
-status: open
+status: landed
 evidence: M
 board: klanker#248
 provenance: klanker@5615c52 wire scan 2026-12-10 (epic board klanker#244, card #248)

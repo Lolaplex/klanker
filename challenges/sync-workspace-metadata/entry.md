@@ -4,7 +4,7 @@ area: wire
 needs: [store-oplog-scrub-redelivery-defects]
 accept: python -m pytest -q tests/test_ws_metadata_sync.py + adopting-spoke roundtrip
 surface: any
-status: open
+status: landed
 evidence: M
 provenance: inventory audit 2026-12-11 — confirmed gap in ws:announce payload
 ---

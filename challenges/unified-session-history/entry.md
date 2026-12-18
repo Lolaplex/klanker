@@ -4,7 +4,7 @@ area: serve
 needs: []
 accept: sessions from at least two agent sources (e.g. klanker sessions + relay jobs or devin ACP sessions) are listed in one surface
 surface: web
-status: open
+status: landed
 evidence: D
 provenance: discord thread 2026-11-18 (Cypoe: everyone in devin discord complains session history is scattered, nobody has one interface)
 ---

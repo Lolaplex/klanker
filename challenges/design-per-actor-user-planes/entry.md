@@ -4,7 +4,7 @@ area: docs
 needs: []
 accept: docs/design/per-actor-user-planes.md landed + maintainer review
 surface: any
-status: open
+status: landed
 evidence: D
 provenance: maintainer architecture vision 2026-12-11 — three-plane memory model
 ---

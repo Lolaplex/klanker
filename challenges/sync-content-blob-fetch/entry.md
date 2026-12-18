@@ -4,7 +4,7 @@ area: wire
 needs: [store-oplog-scrub-redelivery-defects]
 accept: python -m pytest -q tests/test_blob_fetch.py + cross-host ref resolution roundtrip
 surface: any
-status: open
+status: landed
 evidence: M
 provenance: inventory audit 2026-12-11 — three gaps one mechanism, maintainer approved as batch-2
 ---
