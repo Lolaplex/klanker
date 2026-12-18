@@ -4,7 +4,7 @@ area: serve
 needs: []
 accept: DELETE /v1/personas/<id> on a synced-only persona (no disk manifest) returns success, the persona stays absent after a hub resync and a serve restart
 surface: daemon
-status: open
+status: landed
 evidence: M
 provenance: agents-relay@c472765 (rogue shcpy persona 2026-11-23)
 ---

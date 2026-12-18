@@ -4,7 +4,7 @@ area: wire
 needs: []
 accept: TBD by ruling — either a spoke-side delete (session/persona) suppresses the entity on the hub and all peers (propagating tombstone), or the local-scoped contract is pinned with a documented per-peer delete procedure
 surface: any
-status: open
+status: landed
 evidence: M
 provenance: klanker msgsync LOCAL_ACTOR_KINDS + agents-relay@c472765 (2026-11-23)
 ---

@@ -19,6 +19,84 @@ the loop, host-local tools bind the session to this host, and state
 moves between machines only as store op-log envelopes over the relay
 hub channel. Nothing else crosses the wire.
 
+## Wire, attestation, A2A, and control-plane contracts
+
+### agents-wire — signed bytes at the boundary
+
+`agents-wire` owns the canonical cross-repo wire contracts: canonical JSON,
+hybrid-logical-clock ordering, signed op-log frames, signed workspace grants,
+Ed25519 signer ACL/trust rules, revocation envelopes, snapshots, A2A message /
+claim envelopes, keywrap, and E2E frame sealing. Klanker verifies op-log auth
+at the receiving ingest gate; the relay/hub remains frame fan-out and never
+becomes the semantic trust authority. `oplog_auth.py` is the current klanker
+integration shim for that contract, including mixed-fleet grace counting,
+strict `KLANKER_REQUIRE_SIGNED_OPS=1`, and post-cutoff signer refusal without
+rewriting pre-cutoff history.
+
+### agents-attest — identity claims, never authorization
+
+`agents-attest` is the signed identity-graph statement layer: attestation v1,
+subject assertions, and predicates such as `vouch`, `knows`, `operates`, and
+`member-of`. It deliberately contains zero authorization logic. Relay pairing
+currently mints/verifies `operates` statements for paired host devices (#378);
+board/sync/policy consumption is Wave-0 follow-up (#379). A grant that gates
+bytes or workspace membership stays in `agents-wire`/relay — it is not an
+attestation predicate.
+
+### Inter-persona A2A lane
+
+The A2A lane is split by responsibility:
+
+- `src/klanker/a2a_store.py` — append-only signed `a2a_msg:*` / `a2a_claim:*`
+  datoms; immutable envelopes are facts, flat attrs are projections, and
+  every write enters the ordinary op log in one ingest transaction.
+- `src/klanker/a2a_dispatch.py` — autonomous wake execution: pending
+  discovery, workspace/conversation pause state, fenced claim leases,
+  untrusted-input fencing, hop caps, retries, dead letters, reply minting,
+  and execution-owner routing.
+- `src/klanker/a2a_ops.py` — shared operator semantics and validation for
+  send/list/pause/resume/retry/failure operations.
+- `src/klanker/a2a_http.py` — workspace-scoped authenticated HTTP surface
+  under `/v1/workspaces/<ws>/a2a/*`.
+- `src/klanker/a2a_cli.py` — `klanker persona` operator commands.
+- `apps/web` — Agent Threads UI, workspace and per-thread Kill-Switch,
+  retry affordances, and thread inspection.
+
+The dispatcher executes replies through the owning harness/session plane but
+the signed envelope remains the durable cross-device fact. A2A input is
+untrusted data until policy and session execution accept it; signatures prove
+origin and integrity, not permission to act.
+
+### LoopGovernor — adaptive harness control
+
+`agents-harness` owns `runner/loop_governor.py` and integrates it in
+`runner/loop.py`. Productive tool rounds auto-extend in quanta; repeated
+invocations, cache hits, repeated observations, or no-progress rounds raise
+the stall score; consecutive error rounds trip a circuit breaker; explicit
+caps and the unbounded emergency cap remain hard stop rails. The governor
+emits checkpoint sideband state instead of hiding continuation inside prompt
+prose. Klanker surfaces this state but must not reimplement the control loop.
+
+### Slimming ownership boundaries
+
+Several modules currently living in klanker are extraction candidates, not
+permanent product-shell scope. Directional ownership:
+
+- `agents-workspace` — `actorplane.py`, `userplane.py`, `linkguard.py`, and
+  git identity/path-root primitives.
+- `agents-store` — `store_domains.py`, inbox/artifact/memory file→datom
+  projection logic, and A2A store-domain registration.
+- `agents-sync` — `oplog_auth.py`, `e2e_plane.py`, blob/oplog/user/workspace
+  sync runtimes and transport reconciliation.
+- `agents-relay` — `remote_dispatch.py`, notification delivery, leases, hub
+  RPC, device pairing, grants, and relay channel policy.
+- klanker — adaptive shell, CLI/prompt/serve composition, onboarding,
+  routines, plugin host, thin management glue, `apps/web`, `apps/desktop`.
+
+Move code in vertical slices with temporary re-export shims. Do not fork
+semantics during extraction: one implementation moves, callers keep working,
+and tests pin the boundary before the shim is deleted.
+
 ## agents-workspace — the host/ws boundary (repo `agents-workspace`, package `agents_workspace`)
 
 - One host root per machine: `AGENTS_HOST_DIR`, default `~/.agents`.

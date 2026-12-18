@@ -4,7 +4,7 @@ area: serve
 needs: []
 accept: python -m pytest -q tests/test_mixed_host_heal.py
 surface: cli
-status: open
+status: landed
 evidence: D
 provenance: klanker@208bea9 user-plane QA follow-up 6
 ---

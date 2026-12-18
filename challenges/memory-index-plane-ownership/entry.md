@@ -4,7 +4,7 @@ area: brain
 needs: []
 accept: python -m pytest -q (agents-memory) — plane index + projection-dedupe tests
 surface: any
-status: open
+status: landed
 evidence: M
 provenance: retrieval-branch audit 2026-12-11 — maintainer approved immediate fix
 ---

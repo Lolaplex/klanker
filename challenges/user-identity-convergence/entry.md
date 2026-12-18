@@ -4,7 +4,7 @@ area: wire
 needs: []
 accept: python -m pytest -q tests/test_user_convergence.py + two-host convergence roundtrip
 surface: any
-status: open
+status: landed
 evidence: D
 provenance: maintainer decision 2026-12-11 — auto-converge approved over manual commands
 ---

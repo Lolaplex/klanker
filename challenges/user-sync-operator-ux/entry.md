@@ -4,7 +4,7 @@ area: serve
 needs: []
 accept: python -m pytest -q tests/test_user_sync_ux.py
 surface: web
-status: open
+status: landed
 evidence: D
 provenance: klanker@208bea9 user-plane QA follow-ups
 ---

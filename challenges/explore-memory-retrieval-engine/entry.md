@@ -4,7 +4,7 @@ area: brain
 needs: [memory-index-plane-ownership]
 accept: docs/research/memory-retrieval-direction.md landed + maintainer review
 surface: any
-status: open
+status: landed
 evidence: D
 provenance: maintainer direction 2026-12-11 — evolve memory toward retrieval engine, explore what it takes
 ---

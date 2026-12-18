@@ -4,7 +4,7 @@ area: wire
 needs: []
 accept: invite/join roundtrip on two hosts where a forged grant (wrong signature, wrong ws_id, expired) is refused loud and a legitimate join converges after one sync tick — verified by member-set inspection on both ends, not self-report
 surface: any
-status: open
+status: landed
 evidence: M
 board: klanker#246
 provenance: klanker@5615c52 wire scan 2026-12-10 (epic board klanker#244, card #246)

@@ -4,7 +4,7 @@ area: docs
 needs: []
 accept: docs/research/store-integration.md landed + maintainer review
 surface: any
-status: open
+status: landed
 evidence: D
 provenance: maintainer question 2026-12-11 — does store duplicate sync, where does store embed cleanly
 ---
