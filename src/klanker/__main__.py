@@ -475,6 +475,31 @@ def build_parser() -> argparse.ArgumentParser:
     persona_ask.add_argument("--timeout", type=int, default=120, help="Turn timeout in seconds")
     persona_ask.add_argument("--json", action="store_true", help="Output JSON format")
     persona_ask.add_argument("--workspace", default="", help="Data workspace id")
+    persona_send = persona_sub.add_parser("send", help="Send a signed inter-persona A2A message")
+    persona_send.add_argument("to_persona", help="Target persona id")
+    persona_send.add_argument("body", nargs="+", help="Message body")
+    persona_send.add_argument("--from", dest="from_persona", default="", help="Sender persona id")
+    persona_send.add_argument("--conversation", default="", help="A2A conversation id")
+    persona_send.add_argument("--workspace", default="", help="Data workspace id")
+    persona_reply = persona_sub.add_parser("reply", help="Reply to a signed inter-persona A2A message")
+    persona_reply.add_argument("message_id", help="Parent A2A message id")
+    persona_reply.add_argument("body", nargs="+", help="Reply body")
+    persona_reply.add_argument("--from", dest="from_persona", default="", help="Sender persona id")
+    persona_reply.add_argument("--workspace", default="", help="Data workspace id")
+    persona_threads = persona_sub.add_parser("threads", help="List signed inter-persona A2A threads")
+    persona_threads.add_argument("--workspace", default="", help="Data workspace id")
+    persona_threads.add_argument("--json", action="store_true", help="Output JSON format")
+    persona_dlq = persona_sub.add_parser("dlq", help="List or retry failed/dead-letter A2A messages")
+    persona_dlq.add_argument("--workspace", default="", help="Data workspace id")
+    persona_dlq.add_argument("--retry", default="", help="Retry one failed/dead-letter message id")
+    persona_dlq.add_argument("--json", action="store_true", help="Output JSON format")
+    persona_pause = persona_sub.add_parser("pause", help="Read or toggle the A2A dispatch kill-switch")
+    persona_pause_mode = persona_pause.add_mutually_exclusive_group()
+    persona_pause_mode.add_argument("--on", action="store_true", help="Pause A2A dispatch")
+    persona_pause_mode.add_argument("--off", action="store_true", help="Resume A2A dispatch")
+    persona_pause_mode.add_argument("--status", action="store_true", help="Print pause status (default)")
+    persona_pause.add_argument("--conversation", default="", help="Conversation id (default: workspace-wide)")
+    persona_pause.add_argument("--workspace", default="", help="Data workspace id")
 
     # 3d2. Import agent assets from other CLIs
     import_p = sub.add_parser("import", help="Import ~/.claude, ~/.codex, ~/.cursor rules/skills/mcp into a workspace")
@@ -841,6 +866,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         cmd = getattr(args, "persona_cmd", "")
+        if cmd in ("send", "reply", "threads", "dlq", "pause"):
+            from .a2a_cli import run_persona_a2a
+
+            return run_persona_a2a(ws, args)
         if cmd in ("inbox", "task", "handoff"):
             from agents_workspace.inbox import create_task, handoff, list_inbox
             if cmd == "inbox":

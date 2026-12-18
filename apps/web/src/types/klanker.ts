@@ -778,3 +778,81 @@ export interface SessionHostSwitch {
   error?: string;
   status?: number;
 }
+
+/** Signed inter-persona A2A endpoint (`agents-wire` canonical endpoint). */
+export interface A2AEndpoint {
+  did?: string | null;
+  host_id?: string | null;
+  ws_id?: string;
+  persona?: string;
+}
+
+export type A2AClaimState = "pending" | "claimed" | "running" | "done" | "failed" | "dead_letter" | string;
+
+/** Payload/body fields projected from one immutable signed A2A envelope. */
+export interface A2AMessage {
+  message_id: string;
+  conversation_id: string;
+  root_task_id?: string;
+  parent_message_id?: string | null;
+  kind?: string;
+  from?: A2AEndpoint;
+  to?: A2AEndpoint;
+  lineage?: string[];
+  hop_count?: number;
+  max_hops?: number;
+  budget?: Record<string, unknown>;
+  payload?: {
+    subject?: string;
+    text?: string;
+    parts?: unknown[];
+    metadata?: Record<string, unknown>;
+  };
+  issued_at?: number;
+  expires_at?: number;
+  claim_state?: A2AClaimState;
+  error?: string;
+  attempts?: number;
+}
+
+/** Derived signed-A2A conversation row returned by the workspace operator API. */
+export interface A2AThread {
+  conversation_id: string;
+  root_task_id?: string;
+  messages: A2AMessage[];
+  status: A2AClaimState;
+  error?: string;
+  attempts?: number;
+  paused?: boolean;
+  workspace_paused?: boolean;
+  dead_letter_count?: number;
+  hop_count?: number;
+  max_hops?: number;
+  from_persona?: string;
+  to_persona?: string;
+  subject?: string;
+  updated_at?: number;
+  legacy?: boolean;
+}
+
+export interface A2AThreadsResult {
+  ok: boolean;
+  workspace: string;
+  paused: boolean;
+  threads: A2AThread[];
+}
+
+export interface A2AMutationResult {
+  ok: boolean;
+  message_id?: string;
+  conversation_id?: string;
+  retry_of?: string;
+  created?: boolean;
+}
+
+export interface A2APauseResult {
+  ok: boolean;
+  workspace: string;
+  paused: boolean;
+  conversation_id?: string;
+}
