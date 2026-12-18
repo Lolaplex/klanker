@@ -7,7 +7,9 @@ import {
   acpPrefFromExecutionOptions,
   readAcpPref,
   readTurnMode,
+  readUnbounded,
   writeTurnMode,
+  writeUnbounded,
   type TurnMode,
 } from "../services/turnMode";
 import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi";
@@ -173,6 +175,16 @@ export function PowerComposer(props: {
     onExecutionOptionsChange?.({ acp_mode: mode });
   };
   const [plainMode, setPlainMode] = useState<TurnMode>(() => readTurnMode());
+  const [unbounded, setUnbounded] = useState<boolean>(() => readUnbounded());
+  const setUnboundedPersisted = (enabled: boolean) => {
+    writeUnbounded(enabled);
+    setUnbounded(enabled);
+  };
+  useEffect(() => {
+    const sync = () => setUnbounded(readUnbounded());
+    window.addEventListener("klanker:unbounded-changed", sync);
+    return () => window.removeEventListener("klanker:unbounded-changed", sync);
+  }, []);
   const setPlainModePersisted = (mode: string) => {
     const next = mode === "ask" || mode === "plan" || mode === "auto" || mode === "bypass" ? mode : "auto";
     writeTurnMode(next);
@@ -577,6 +589,8 @@ export function PowerComposer(props: {
               value={effectiveMode}
               disabled={providersDisabled}
               onChange={setAgentMode}
+              unbounded={unbounded}
+              onUnboundedChange={setUnboundedPersisted}
             />
           ) : !isAcp ? (
             <AgentModePicker
@@ -584,6 +598,8 @@ export function PowerComposer(props: {
               value={plainMode}
               disabled={providersDisabled}
               onChange={setPlainModePersisted}
+              unbounded={unbounded}
+              onUnboundedChange={setUnboundedPersisted}
             />
           ) : null}
           <ProviderModelPicker

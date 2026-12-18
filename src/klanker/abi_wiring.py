@@ -197,33 +197,40 @@ class RelayLoopTurnProvider:
             attachments = ()
         actor_row = legacy.get("actor")
         session = field("session", request.session_id)
-        return TurnParams(
-            channel=field("channel", "abi"),
-            user=field("user", actor),
-            message=request.text,
-            session=session,
-            user_id=field("user_id"),
-            new_session=bool(legacy.get("new_session", False)),
-            provider=field("provider"),
-            model=field("model"),
-            persona=request.persona_id or field("persona"),
-            project=field("project"),
-            workspace=field("workspace", request.workspace_id),
-            workdir=field("workdir"),
-            turn_mode=field("turn_mode"),
-            reasoning=field("reasoning"),
-            acp_mode=field("acp_mode"),
-            thought_level=field("thought_level"),
-            speed=field("speed"),
-            attachments=tuple(str(item) for item in attachments),
-            conversation=field("conversation"),
-            chat_target=field("chat_target") or field("conversation"),
-            actor=dict(actor_row) if isinstance(actor_row, dict) else {},
-            platform_message_id=field("platform_message_id"),
-            room_mode=bool(legacy.get("room_mode", False)),
-            ambient=bool(legacy.get("ambient", False)),
-            steer_file=str(steer_path),
-        )
+        kwargs = {
+            "channel": field("channel", "abi"),
+            "user": field("user", actor),
+            "message": request.text,
+            "session": session,
+            "user_id": field("user_id"),
+            "new_session": bool(legacy.get("new_session", False)),
+            "provider": field("provider"),
+            "model": field("model"),
+            "persona": request.persona_id or field("persona"),
+            "project": field("project"),
+            "workspace": field("workspace", request.workspace_id),
+            "workdir": field("workdir"),
+            "turn_mode": field("turn_mode"),
+            "reasoning": field("reasoning"),
+            "acp_mode": field("acp_mode"),
+            "thought_level": field("thought_level"),
+            "speed": field("speed"),
+            "attachments": tuple(str(item) for item in attachments),
+            "conversation": field("conversation"),
+            "chat_target": field("chat_target") or field("conversation"),
+            "actor": dict(actor_row) if isinstance(actor_row, dict) else {},
+            "platform_message_id": field("platform_message_id"),
+            "room_mode": bool(legacy.get("room_mode", False)),
+            "ambient": bool(legacy.get("ambient", False)),
+            "steer_file": str(steer_path),
+        }
+        unbounded = bool(legacy.get("unbounded", False))
+        if "unbounded" in getattr(TurnParams, "__dataclass_fields__", {}):
+            kwargs["unbounded"] = unbounded
+        params = TurnParams(**kwargs)
+        if unbounded and not getattr(params, "unbounded", False):
+            params.unbounded = True
+        return params
 
     def start(self, request: TurnRequest, sink):
         if request.input.get("attachments") or request.input.get("context"):
@@ -325,6 +332,7 @@ class RelayLoopTurnProvider:
                 acp_mode=params.acp_mode,
                 thought_level=params.thought_level,
                 speed=params.speed,
+                unbounded=bool(getattr(params, "unbounded", False)),
                 interrupt_file=str(legacy.get("interrupt_file") or ""),
                 extra_env=dict(extra_env) if isinstance(extra_env, dict) else None,
                 conversation=params.conversation,

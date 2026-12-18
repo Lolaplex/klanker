@@ -203,6 +203,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     from agents_workspace import Host, Workspace
 
     from .gating import apply_approval_env, telegram_refusal, telegram_would_poll
+    from .loop_governor_compat import install_relay_loop_governor_compat
     from .overlay import (ensure_workspace_overlay, heal_stale_stub_modules,
                          install_overlay)
     from .turn_modes import install_relay_turn_mode_compat
@@ -223,6 +224,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
         return 1
 
     install_relay_turn_mode_compat()
+    install_relay_loop_governor_compat()
     install_workspace_lifecycle_hooks()
 
     entry_ws = host.resolve_entry_workspace()

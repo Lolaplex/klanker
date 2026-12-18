@@ -54,7 +54,7 @@ import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity"
 
 import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
-import { Kicker, TurnError, runResumableTurn } from "./turnStream";
+import { Kicker, TurnError, applyTurnTelemetry, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
 import { AuthGate } from "./components/AuthGate";
 const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").then((m) => ({ default: m.WorkbenchRail })));
@@ -133,6 +133,7 @@ import {
   legacyExecutionOptionsForPick,
   mergeExecutionOptions,
   readTurnMode,
+  applyUnboundedPayload,
 } from "./services/turnMode";
 import { markSessionRead, sessionReadKey } from "./readState";
 import { newestSession } from "./sidebarTime";
@@ -1752,7 +1753,7 @@ export function App() {
       const reasoning: "off" | "low" | "medium" | "high" | undefined = options.reasoning === "off" || options.reasoning === "low" || options.reasoning === "medium" || options.reasoning === "high"
         ? options.reasoning
         : undefined;
-      const sendBody = {
+      let sendBody = {
         text,
         run: busy.run,
         session,
@@ -1769,6 +1770,7 @@ export function App() {
         turn_mode: providerIsAcp ? "auto" : readTurnMode(),
         attachments: attachments && attachments.length ? attachments : undefined,
       };
+      sendBody = applyUnboundedPayload(sendBody);
       // A dead client stream (iOS "Load failed", suspend, network switch) is
       // not a failed turn: the relay keeps running it. Re-attach to the same
       // run via /v1/runs/stream (it replays from the start) instead of
@@ -1825,12 +1827,21 @@ export function App() {
                 }))
               );
             }
-            if (ev.type === "tier" && ev.tier) {
+            if (ev.type === "checkpoint" || ev.type === "compaction") {
               setChats((prev) =>
                 mapChat(prev, selKey, chatId, (item) => ({
                   ...item,
                   messages: item.messages.map((m) =>
-                    m.id === assistantId ? { ...m, tier: ev.tier, turn_mode: ev.mode } : m
+                    m.id === assistantId ? applyTurnTelemetry(m, ev) : m
+                  ),
+                }))
+              );
+            } else if (ev.type === "tier" && ev.tier) {
+              setChats((prev) =>
+                mapChat(prev, selKey, chatId, (item) => ({
+                  ...item,
+                  messages: item.messages.map((m) =>
+                    m.id === assistantId ? { ...m, tier: String(ev.tier), turn_mode: ev.mode } : m
                   ),
                 }))
               );
@@ -1895,7 +1906,7 @@ export function App() {
             setChats((prev) =>
               mapChat(prev, selKey, chatId, (item) => ({
                 ...item,
-                messages: item.messages.map((m) => (m.id === assistantId ? { ...m, content: "" } : m)),
+                messages: item.messages.map((m) => (m.id === assistantId ? { ...m, content: "", checkpoint: undefined, compaction_count: undefined } : m)),
               }))
             );
           },

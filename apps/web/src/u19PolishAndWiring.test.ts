@@ -294,6 +294,7 @@ describe("U19 event wiring and ACP mode persistence", () => {
       if (name === "klanker:turn-event") assert.ok(consoleSrc.includes("TURN_EVENT_NAME"), "turn stream listener missing");
       else if (name === "klanker:focus-composer") assert.ok(consoleSrc.includes('"klanker:focus-composer"'), "composer focus listener missing");
       else if (name === "klanker:insert-mention") assert.ok(composerSrc.includes('"klanker:insert-mention"'), "composer mention listener missing");
+      else if (name === "klanker:unbounded-changed") assert.ok(composerSrc.includes('"klanker:unbounded-changed"'), "composer unbounded listener missing");
       else assert.ok(app.includes(`"${name}"`), `${name} dispatched without an App listener`);
     }
     for (const required of ["klanker:open-detail", "klanker:fork-session", "klanker:clear-chat", "klanker:providers-refreshed"]) {
