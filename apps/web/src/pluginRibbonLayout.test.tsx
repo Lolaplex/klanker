@@ -54,7 +54,7 @@ async function flush(ms = 40) {
   await act(async () => new Promise((res) => setTimeout(res, ms)));
 }
 
-describe("plugin ribbon floating/mobile layout", () => {
+describe("plugin ribbon docked/mobile layout", () => {
   it("returns null when no ribbon entries exist", async () => {
     const r = await renderInDom(
       <PluginRibbon entries={[]} order={[]} plugins={[]} onAction={() => {}} onReorder={() => {}} />
@@ -67,7 +67,7 @@ describe("plugin ribbon floating/mobile layout", () => {
     }
   });
 
-  it("uses floating non-layout desktop positioning and preserves click plus drag reorder", async () => {
+  it("uses a docked desktop right rail, highlights active keys, and preserves click plus drag reorder", async () => {
     const actions: string[] = [];
     const reorders: string[][] = [];
     const r = await renderInDom(
@@ -75,6 +75,7 @@ describe("plugin ribbon floating/mobile layout", () => {
         entries={entries}
         order={[]}
         plugins={[]}
+        activeKeys={new Set(["one:alpha"])}
         onAction={(entry) => actions.push(entry.key)}
         onReorder={(order) => reorders.push(order)}
       />
@@ -83,18 +84,25 @@ describe("plugin ribbon floating/mobile layout", () => {
       const ribbon = document.querySelector('[data-testid="plugin-ribbon"]') as HTMLElement;
       assert.ok(ribbon, "ribbon missing");
       const cls = ribbon.className;
-      for (const needle of ["hidden md:flex", "fixed", "right-3", "top-16", "max-h-[60vh]", "bg-surface/90", "backdrop-blur-md"]) {
-        assert.ok(cls.includes(needle), `floating ribbon missing ${needle}`);
+      for (const needle of ["hidden md:flex", "w-11", "shrink-0", "border-l", "bg-surface-raised/60", "gap-1.5"]) {
+        assert.ok(cls.includes(needle), `docked ribbon missing ${needle}`);
       }
-      assert.equal(cls.includes("w-11"), false, "ribbon must not reserve a fixed layout width");
-      assert.equal(cls.includes("shrink-0"), false, "ribbon must not participate as a flex rail");
-      assert.equal(cls.includes("border-l"), false, "ribbon must not render as a full-height rail");
+      const tokens = cls.split(/\s+/);
+      for (const forbidden of ["fixed", "right-3", "top-16", "z-30", "rounded-xl", "shadow-lg", "backdrop-blur-md", "opacity-70"]) {
+        assert.equal(tokens.includes(forbidden), false, `docked ribbon still has floating class ${forbidden}`);
+      }
 
       const first = document.querySelector('[data-ribbon-key="one:alpha"]') as HTMLButtonElement;
       const second = document.querySelector('[data-ribbon-key="two:beta"]') as HTMLButtonElement;
       assert.ok(first?.draggable, "first entry lost drag handle");
       assert.ok(second?.draggable, "second entry lost drag handle");
       assert.equal(first.title, "Alpha app");
+      for (const needle of ["h-8", "w-8", "rounded-lg", "bg-surface-active", "text-ink-primary", "ring-1", "ring-inset", "ring-subtle"]) {
+        assert.ok(first.className.includes(needle), `active ribbon button missing ${needle}`);
+      }
+      assert.equal(second.className.includes("bg-surface-active"), false, "inactive ribbon button incorrectly highlighted");
+      assert.ok(second.className.includes("text-ink-dim"), "inactive ribbon button missing dim styling");
+      assert.ok(second.className.includes("hover:bg-surface-hover"), "inactive ribbon button missing hover styling");
 
       await act(async () => {
         first.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));

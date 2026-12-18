@@ -104,6 +104,7 @@
     --bg-surface-rgb: 10 10 10;
     --bg-elevated-rgb: 20 20 20;
     --bg-hover-rgb: 26 26 26;
+    --bg-active-rgb: 32 32 32;
     --border-subtle-rgb: 28 28 28;
     --border-strong-rgb: 46 46 46;
     --ink-primary-rgb: 255 255 255;
@@ -125,6 +126,7 @@
     --bg-surface: rgb(var(--bg-surface-rgb));
     --bg-elevated: rgb(var(--bg-elevated-rgb));
     --bg-hover: rgb(var(--bg-hover-rgb));
+    --bg-active: rgb(var(--bg-active-rgb));
     --border-subtle: rgb(var(--border-subtle-rgb));
     --border-strong: rgb(var(--border-strong-rgb));
     --ink-primary: rgb(var(--ink-primary-rgb));
@@ -156,6 +158,7 @@
     --bg-surface-rgb: 247 247 247;
     --bg-elevated-rgb: 239 239 239;
     --bg-hover-rgb: 229 229 229;
+    --bg-active-rgb: 224 224 224;
     --border-subtle-rgb: 229 229 229;
     --border-strong-rgb: 200 200 200;
     --ink-primary-rgb: 0 0 0;
@@ -174,6 +177,7 @@
     --bg-surface: rgb(var(--bg-surface-rgb));
     --bg-elevated: rgb(var(--bg-elevated-rgb));
     --bg-hover: rgb(var(--bg-hover-rgb));
+    --bg-active: rgb(var(--bg-active-rgb));
     --border-subtle: rgb(var(--border-subtle-rgb));
     --border-strong: rgb(var(--border-strong-rgb));
     --ink-primary: rgb(var(--ink-primary-rgb));

@@ -521,6 +521,18 @@ export function App() {
     () => orderedPluginRibbonEntries.map((entry) => ({ entry, assetBase: ribbonAssetBase(entry, plugins.plugins) })),
     [orderedPluginRibbonEntries, plugins.plugins]
   );
+  const activeRibbonKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const entry of orderedPluginRibbonEntries) {
+      const [kind, id] = entry.action.split(":");
+      const targetKey = `${entry.pluginId}:${id}`;
+      if (
+        (kind === "tab" && targetKey === activePluginTab) ||
+        (kind === "overlay" && openOverlays.includes(targetKey))
+      ) keys.add(entry.key);
+    }
+    return keys;
+  }, [orderedPluginRibbonEntries, activePluginTab, openOverlays]);
 
   useEffect(() => {
     if (!activeInstance || !effectiveSelWs) return;
@@ -3149,6 +3161,7 @@ export function App() {
           entries={plugins.ribbon}
           order={ribbonOrder}
           plugins={plugins.plugins}
+          activeKeys={activeRibbonKeys}
           onAction={onRibbonAction}
           onReorder={(next) => {
             setRibbonOrder(next);
