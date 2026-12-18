@@ -37,6 +37,8 @@ export function ribbonAssetBase(entry: RibbonEntry, plugins: LoadedPlugin[]): st
   return plugin?.origin === "first-party" ? `/builtin/${entry.pluginId}` : undefined;
 }
 
+const EMPTY_ACTIVE_RIBBON_KEYS: ReadonlySet<string> = new Set();
+
 /** Right-edge ribbon — Obsidian-style icon strip for every plugin surface.
  *  Click dispatches the entry's action (`tab:`/`overlay:`); drag reorders,
  *  order persists in `ui-state` (host-persisted by the caller). */
@@ -44,12 +46,14 @@ export function PluginRibbon({
   entries,
   order,
   plugins,
+  activeKeys = EMPTY_ACTIVE_RIBBON_KEYS,
   onAction,
   onReorder,
 }: {
   entries: RibbonEntry[];
   order: string[];
   plugins: LoadedPlugin[];
+  activeKeys?: ReadonlySet<string>;
   onAction: (entry: RibbonEntry) => void;
   onReorder: (order: string[]) => void;
 }) {
@@ -58,11 +62,12 @@ export function PluginRibbon({
   if (!ordered.length) return null;
   return (
     <div
-      className="hidden md:flex fixed right-3 top-16 z-30 max-h-[60vh] flex-col items-center gap-1 overflow-y-auto rounded-xl border border-subtle bg-surface/90 p-1 shadow-lg backdrop-blur-md opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100"
+      className="hidden md:flex w-11 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-l border-subtle bg-surface-raised/60 py-2"
       data-testid="plugin-ribbon"
     >
       {ordered.map((e) => {
         const assetBase = ribbonAssetBase(e, plugins);
+        const active = activeKeys.has(e.key);
         return (
           <button
             key={e.key}
@@ -81,7 +86,11 @@ export function PluginRibbon({
               next.splice(next.indexOf(e.key) + 1, 0, from);
               onReorder(next);
             }}
-            className="flex h-9 w-9 items-center justify-center rounded-md text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary"
+            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+              active
+                ? "bg-surface-active text-ink-primary ring-1 ring-inset ring-subtle"
+                : "text-ink-dim hover:bg-surface-hover hover:text-ink-primary"
+            }`}
           >
             <RibbonGlyph icon={e.icon} assetBase={assetBase} />
           </button>

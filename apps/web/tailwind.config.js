@@ -16,6 +16,9 @@ export default {
       colors: {
         main: "rgb(var(--bg-main-rgb) / <alpha-value>)",
         surface: "rgb(var(--bg-surface-rgb) / <alpha-value>)",
+        "surface-raised": "rgb(var(--bg-elevated-rgb) / <alpha-value>)",
+        "surface-hover": "rgb(var(--bg-hover-rgb) / <alpha-value>)",
+        "surface-active": "rgb(var(--bg-active-rgb) / <alpha-value>)",
         elevated: "rgb(var(--bg-elevated-rgb) / <alpha-value>)",
         hover: "rgb(var(--bg-hover-rgb) / <alpha-value>)",
         subtle: "rgb(var(--border-subtle-rgb) / <alpha-value>)",
