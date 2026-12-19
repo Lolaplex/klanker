@@ -340,6 +340,12 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
         except Exception:  # noqa: BLE001 - cleanup must never re-raise
             pass
         try:
+            from .teleport import uninstall_teleport_hooks
+
+            uninstall_teleport_hooks()
+        except Exception:  # noqa: BLE001 - cleanup must never re-raise
+            pass
+        try:
             from agents_relay import artifacts as _artifacts
             from agents_relay import channel_client as _cc
             from agents_relay import http_adapter as _ha
@@ -690,6 +696,12 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 install_federation_hooks()
             except Exception as exc:  # noqa: BLE001 - federation must never kill serve
                 log.warning("federation hooks unavailable: %s", exc)
+            try:
+                from .teleport import install_teleport_hooks
+
+                install_teleport_hooks()
+            except Exception as exc:  # noqa: BLE001 - teleport must never kill serve
+                log.warning("teleport hooks unavailable: %s", exc)
             ready_event.set()
             log.info("klanker serve ready")
         except BaseException as exc:  # noqa: BLE001 - loud warming failure
