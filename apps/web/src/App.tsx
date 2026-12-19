@@ -282,6 +282,7 @@ export function App() {
   // precedence over it in the center surface while one is active.
   const [primaryView, setPrimaryView] = useState<PrimaryView>("herder");
   const [delegationChips, setDelegationChips] = useState<DelegationChip[]>([]);
+  const [missionFocusId, setMissionFocusId] = useState<string | null>(null);
   const [sessionFocus, setSessionFocus] = useState<SessionFocusTarget | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [offlineMeta, setOfflineMeta] = useState(() => readOfflineMetadata());
@@ -294,6 +295,7 @@ export function App() {
 
   useEffect(() => {
     setDelegationChips([]);
+    setMissionFocusId(null);
   }, [activeInstance?.id]);
 
   const { kbBox, idleH } = useKeyboardViewport();
@@ -650,6 +652,7 @@ export function App() {
         setSelWs(row.workspace);
         setSelPersona(tree.personasOf(row.workspace)?.[0]?.id || "default");
       }
+      setMissionFocusId(row.missionId || null);
       openMissionsTab();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers are stable shell wiring
@@ -1342,6 +1345,13 @@ export function App() {
       } else if (ev.kind === "a2a.changed") {
         const ws = ev.workspace || selWs;
         if (activeInstance && ws) invalidateSWR(swrKey(activeInstance.id, ws, "a2a-threads"));
+      } else if (ev.kind === "mission.updated") {
+        invalidateSWRDomain("missions");
+        const ws = ev.workspace || selWs;
+        if (activeInstance && ws) {
+          invalidateSWR(swrKey(activeInstance.id, ws, "mission-count"));
+          invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
+        }
       } else if (ev.kind === "workspace.changed" || ev.kind === "session.changed" || ev.kind === "store.changed") {
         // Sync reactivity (klanker#184): a store.changed echoes synced
         // datoms (messages/sessions/personas) landing in the local store —
@@ -1368,12 +1378,6 @@ export function App() {
         tree.refreshPersonas(ev.workspace || undefined);
       } else if (ev.kind === "remote.changed") {
         void inst.refreshInstances();
-      } else if (ev.kind === "mission.updated") {
-        const ws = ev.workspace || selWs;
-        if (activeInstance && ws) {
-          invalidateSWR(swrKey(activeInstance.id, ws, "mission-count"));
-          invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
-        }
       } else if (ev.kind.startsWith("delegation.")) {
         setDelegationChips((rows) => upsertDelegationChip(rows, ev));
         const ws = ev.workspace || selWs;
@@ -2838,6 +2842,8 @@ export function App() {
       instance: activeInstance,
       workspace: effectiveSelWs,
       onOpenInbox: (ws: string) => setWsModal({ id: ws, tab: "inbox" }),
+      focusMissionId: missionFocusId,
+      onMissionFocusConsumed: () => setMissionFocusId(null),
     },
     [MEET_TAB_KEY]: {
       inst: activeInstance,

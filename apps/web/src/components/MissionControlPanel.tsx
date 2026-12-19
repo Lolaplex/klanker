@@ -170,7 +170,7 @@ export function MissionControlPanel({
             onClick={() => setTab(key)}
             className={`rounded-md px-2.5 py-1 text-[11px] capitalize transition-colors ${tab === key ? "bg-elevated text-ink-primary" : "text-ink-dim hover:text-ink-primary"}`}
           >
-            {key}
+            {key === "missions" ? "jobs" : key}
           </button>
         ))}
       </div>
