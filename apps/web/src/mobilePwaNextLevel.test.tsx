@@ -554,10 +554,10 @@ describe("mobile PWA wiring contract", () => {
       share_target?: { action?: string; method?: string; params?: Record<string, string> };
       protocol_handlers?: { protocol?: string; url?: string }[];
     };
-    assert.equal(manifest.share_target?.action, "./");
+    assert.equal(manifest.share_target?.action, "/share-target");
     assert.equal(manifest.share_target?.method, "GET");
-    assert.deepEqual(manifest.share_target?.params, { title: "share_title", text: "share_text", url: "share_url" });
-    assert.deepEqual(manifest.protocol_handlers, [{ protocol: "web+klanker", url: "./?protocol=%s" }]);
+    assert.deepEqual(manifest.share_target?.params, { title: "title", text: "text", url: "url" });
+    assert.deepEqual(manifest.protocol_handlers, [{ protocol: "web+klanker", url: "/?klanker_uri=%s" }]);
   });
 
   it("wires pull-to-refresh only into sidebar, notifications, and inbox — never chat messages", () => {

@@ -28,10 +28,9 @@
     { "src": "/klanker.svg?v=4", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "share_target": {
-    "action": "./",
+    "action": "/share-target",
     "method": "GET",
-    "enctype": "application/x-www-form-urlencoded",
-    "params": { "title": "share_title", "text": "share_text", "url": "share_url" }
+    "params": { "title": "title", "text": "text", "url": "url" }
   },
-  "protocol_handlers": [{ "protocol": "web+klanker", "url": "./?protocol=%s" }]
+  "protocol_handlers": [{ "protocol": "web+klanker", "url": "/?klanker_uri=%s" }]
 }

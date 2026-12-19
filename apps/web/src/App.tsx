@@ -21,7 +21,7 @@ import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
 import { Dialog } from "./components/ui/Dialog";
 import { createDeltaQueue } from "./chatPersist";
-import { appendComposerDraft, parseLaunchDeepLink } from "./launchDeepLink";
+import { appendComposerDraft } from "./composerDraft";
 import type { SessionFocusTarget, SessionRow, SidebarAttentionRow } from "./components/KlankerList";
 import {
   ChatBucket,
@@ -69,6 +69,7 @@ const NewWorkspaceModal = lazy(() => import("./components/NewWorkspaceModal").th
 const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
 const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })));
 const OnboardingFrame = lazy(() => import("./components/OnboardingFrame").then((m) => ({ default: m.OnboardingFrame })));
+const OnboardingEmpty = lazy(() => import("./components/OnboardingEmpty").then((m) => ({ default: m.OnboardingEmpty })));
 const FirstPersonaCard = lazy(() => import("./components/FirstPersonaCard").then((m) => ({ default: m.FirstPersonaCard })));
 import type { WorkbenchDetail, WorkbenchTabId } from "./components/workbench/types";
 import type { WorkspaceTab } from "./components/WorkspaceModal";
@@ -87,7 +88,6 @@ import { isEditableTarget } from "./lib/editableTarget";
 import { ToastStack, type ToastItem } from "./components/ToastStack";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { OfflineBanner } from "./components/OfflineBanner";
-import { OnboardingEmpty } from "./components/OnboardingEmpty";
 import { ActivityProvider, type ActivityEnv } from "./activity/context";
 import { activityKey, sharedMachine } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
@@ -1062,58 +1062,64 @@ export function App() {
   useEffect(() => {
     if (deepLinkConsumed.current || !tree.workspacesLoaded) return;
     deepLinkConsumed.current = true;
-    const link = parseLaunchDeepLink(window.location.search);
-    if (link) {
-      const targetWs = link.ws || selWsRef.current;
-      const rememberedPersona = readWsSel().persona;
-      const targetPersona = link.ws || link.personaExplicit
-        ? link.persona
-        : rememberedPersona;
-      const injectDraft = (persona = targetPersona || "default") => {
-        if (link.draft && targetWs) {
-          appendDraftToChat(`${targetWs} ${persona}`, link.draft);
-          window.setTimeout(() => window.dispatchEvent(new Event("klanker:focus-composer")), 0);
-        }
-      };
-      const deferDraftForPersona = Boolean(link.draft && targetWs && !link.personaExplicit && !targetPersona);
-      if (deferDraftForPersona && targetWs) {
-        pendingLaunchDraft.current = { ws: targetWs, draft: link.draft || "" };
-        tree.expandWs(targetWs);
-      }
-      if (link.session && link.ws) {
-        selectChat(link.ws, link.persona, link.session, true);
-        focusSessionRow(link.ws, link.persona, link.session);
-        if (!deferDraftForPersona) injectDraft();
-      } else if (link.ws) {
-        selectPersona(link.ws, link.persona, deferDraftForPersona ? undefined : injectDraft);
-      } else if (link.personaExplicit && selWsRef.current) {
-        selectPersona(selWsRef.current, link.persona, injectDraft);
-      } else if (!deferDraftForPersona) {
-        injectDraft();
-      }
-      if (link.view === "inbox") {
-        const inboxWs = link.ws || selWsRef.current;
-        if (inboxWs) setWsModal({ id: inboxWs, tab: "inbox" });
-      } else if (link.view === "workshop") {
-        openWorkshopTab();
-      }
-    }
     const params = new URLSearchParams(window.location.search);
-    let consumedParams = false;
-    for (const key of [
+    const launchKeys = [
       "workspace", "ws", "persona", "klanker", "session", "view",
-      "share_title", "share_text", "share_url", "protocol", "prompt", "text",
-    ]) {
-      if (!params.has(key)) continue;
-      params.delete(key);
-      consumedParams = true;
-    }
-    if (consumedParams) {
-      const q = params.toString();
-      try {
-        window.history.replaceState(window.history.state, "", window.location.pathname + (q ? `?${q}` : ""));
-      } catch {}
-    }
+      "share_title", "share_text", "share_url", "title", "text", "url",
+      "klanker_uri", "protocol", "prompt",
+    ];
+    if (!launchKeys.some((key) => params.has(key)) && window.location.pathname !== "/share-target") return;
+    void import("./launchDeepLink").then(({ parseLaunchDeepLink }) => {
+      const link = parseLaunchDeepLink(window.location.search);
+      if (link) {
+        const targetWs = link.ws || selWsRef.current;
+        const rememberedPersona = readWsSel().persona;
+        const targetPersona = link.ws || link.personaExplicit
+          ? link.persona
+          : rememberedPersona;
+        const injectDraft = (persona = targetPersona || "default") => {
+          if (link.draft && targetWs) {
+            appendDraftToChat(`${targetWs} ${persona}`, link.draft);
+            window.setTimeout(() => window.dispatchEvent(new Event("klanker:focus-composer")), 0);
+          }
+        };
+        const deferDraftForPersona = Boolean(link.draft && targetWs && !link.personaExplicit && !targetPersona);
+        if (deferDraftForPersona && targetWs) {
+          pendingLaunchDraft.current = { ws: targetWs, draft: link.draft || "" };
+          tree.expandWs(targetWs);
+        }
+        if (link.session && link.ws) {
+          selectChat(link.ws, link.persona, link.session, true);
+          focusSessionRow(link.ws, link.persona, link.session);
+          if (!deferDraftForPersona) injectDraft();
+        } else if (link.ws) {
+          selectPersona(link.ws, link.persona, deferDraftForPersona ? undefined : injectDraft);
+        } else if (link.personaExplicit && selWsRef.current) {
+          selectPersona(selWsRef.current, link.persona, injectDraft);
+        } else if (!deferDraftForPersona) {
+          injectDraft();
+        }
+        if (link.view === "inbox") {
+          const inboxWs = link.ws || selWsRef.current;
+          if (inboxWs) setWsModal({ id: inboxWs, tab: "inbox" });
+        } else if (link.view === "workshop") {
+          openWorkshopTab();
+        }
+      }
+      let consumedParams = false;
+      for (const key of launchKeys) {
+        if (!params.has(key)) continue;
+        params.delete(key);
+        consumedParams = true;
+      }
+      if (consumedParams || window.location.pathname === "/share-target") {
+        const q = params.toString();
+        const path = window.location.pathname === "/share-target" ? "/" : window.location.pathname;
+        try {
+          window.history.replaceState(window.history.state, "", path + (q ? `?${q}` : ""));
+        } catch {}
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot launch intent; selectChat/selectPersona are not memoized
   }, [tree.workspacesLoaded]);
 
@@ -3093,6 +3099,7 @@ export function App() {
                       const isInternalScratchWorkdir = /(?:^|[\\/])workspaces[\\/][^\\/]+[\\/]work$/i.test(rawWorkdir);
                       const explicitWorkdir = rawWorkdir && !isInternalScratchWorkdir ? rawWorkdir : "";
                       return (
+                        <Suspense fallback={null}>
                         <OnboardingEmpty
                           loading={tree.workspacesLoading}
                           workspace={shownWorkspaceLabel}
@@ -3131,6 +3138,7 @@ export function App() {
                             setWsModal({ id: selWs, tab: "inbox" });
                           }}
                         />
+                        </Suspense>
                       );
                     })()}
                     approvalQueue={{ index: 1, total: approvals.pendingCount }}

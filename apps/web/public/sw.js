@@ -33,7 +33,7 @@ const staticShellPath = (pathname) =>
 // Cache Storage. Versioned static asset query strings (?v=4) stay cacheable.
 const sensitiveQuery = (url) => {
   for (const key of url.searchParams.keys()) {
-    if (key === "token" || key === "protocol" || key.startsWith("share_")) return true;
+    if (key === "token" || key === "protocol" || key === "klanker_uri" || key === "title" || key === "text" || key === "url" || key.startsWith("share_")) return true;
   }
   return (url.pathname === "/" || url.pathname === "/index.html") && url.search !== "";
 };
