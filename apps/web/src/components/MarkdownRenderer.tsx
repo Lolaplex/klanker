@@ -5,6 +5,19 @@ import { assistantMarkdownRuntimeComponents, assistantMarkdownRuntimeOptions } f
 import { containsMarkdownMath } from "../markdownMath";
 import { codeFenceText } from "../chatUi";
 import { CopyButton } from "./CopyButton";
+import type { OpenUiAction } from "./OpenUiBlock";
+
+// openui blocks load only when an openui fence is actually rendered — zero
+// bytes in this chunk otherwise (klanker#165).
+const OpenUiBlock = React.lazy(() => import("./OpenUiBlock"));
+
+/** Action events cross the markdown boundary as a window CustomEvent; the
+ *  chat surface owns the actual session/workspace round-trip. Formatting
+ *  happens here in the lazy chunk so the entry listener stays minimal. */
+export function dispatchOpenUiAction(action: OpenUiAction) {
+  const text = `[openui ${action.action || "run"}] ${JSON.stringify(action.payload ?? {})}`;
+  window.dispatchEvent(new CustomEvent<string>("klanker:openui-action", { detail: text }));
+}
 
 function nodeText(node: React.ReactNode): string {
   if (node == null || typeof node === "boolean") return "";
@@ -33,6 +46,13 @@ function fenceLanguage(node: React.ReactNode): string {
 function CodeFence({ children }: { children?: React.ReactNode }) {
   const text = codeFenceText(nodeText(children));
   const lang = fenceLanguage(children);
+  if (lang === "openui") {
+    return (
+      <React.Suspense fallback={<div className="my-1 h-8 animate-pulse rounded-md border border-strong bg-main" />}>
+        <OpenUiBlock text={text} onAction={dispatchOpenUiAction} />
+      </React.Suspense>
+    );
+  }
   return (
     <div className="my-2 overflow-hidden rounded-md border border-strong bg-main font-mono">
       <div className="flex items-center justify-between gap-2 border-b border-strong pl-3">

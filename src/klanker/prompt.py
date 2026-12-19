@@ -262,6 +262,7 @@ def build_system_prompt(caps: HostCapabilities) -> str:
     lines.extend(turn_mode_policy_lines())
     lines.extend(evidence_policy_lines())
     lines.extend(coding_block(workspace_path()))
+    lines.extend(genui_prompt_addendum())
 
     return "\n".join(lines).strip()
 
@@ -476,3 +477,25 @@ def save_system_prompt(
         ),
     )
     return prompt_file
+
+
+def genui_prompt_addendum() -> list[str]:
+    """Generative UI system-prompt addendum (klanker#165).
+
+    Enabled via ``KLANKER_GENUI=1``.  Returns empty list when disabled so the
+    caller can unconditionally extend.  Teaches the model the ```openui fenced
+    block contract rendered by the web chat surface.
+    """
+    if os.environ.get("KLANKER_GENUI", "").strip() != "1":
+        return []
+    return [
+        "",
+        "8. Generative UI (openui):",
+        "   - When a visual/interactive summary helps (metrics, comparisons, small forms), emit a fenced ```openui block instead of a static table.",
+        "   - The block body is JSON: a list of components. Whitelisted kinds only: card, metric, table, chart, pills, form, button.",
+        "   - Example: ```openui",
+        '     [{"kind":"metric","label":"Total","value":"42"},{"kind":"button","label":"Re-run","action":"rerun"}]',
+        "     ```",
+        "   - NEVER emit raw HTML, script tags, iframes or unknown component kinds inside openui blocks — the renderer fails closed and shows raw code instead.",
+        "   - Buttons and form submissions round-trip back to you as structured actions; use meaningful `action` names and small `payload` objects.",
+    ]

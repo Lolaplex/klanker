@@ -2278,6 +2278,9 @@ export function App() {
       ["klanker:providers-refreshed", providers],
       ["klanker:refresh-providers", providers],
       ["klanker:open-session", openSession],
+      // klanker#165: openui actions round-trip as a user turn (preformatted
+      // in the lazy markdown chunk — keeps this listener near-zero bytes).
+      ["klanker:openui-action", (e: Event) => handleSendMessage((e as CustomEvent<string>).detail)],
     ];
     for (const [name, fn] of listeners) window.addEventListener(name, fn);
     return () => { for (const [name, fn] of listeners) window.removeEventListener(name, fn); };

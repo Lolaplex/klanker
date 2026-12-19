@@ -3,11 +3,17 @@ from klanker.prompt import _probe_user_memory_empty, build_system_prompt
 from klanker.sensing import HostCapabilities, probe_host
 
 
-def test_prompt_has_no_dead_openui_genui_block(monkeypatch):
+def test_prompt_openui_genui_block_live_when_enabled(monkeypatch):
+    # klanker#165 ships the openui renderer in the web shell, so the prompt
+    # contract is live (no longer a dead feature advertisement): present when
+    # KLANKER_GENUI=1, absent otherwise.
     monkeypatch.setenv("KLANKER_GENUI", "1")
     text = build_system_prompt(probe_host())
-    assert "```openui" not in text
+    assert "```openui" in text
     assert "Strictly FORBIDDEN" not in text
+    monkeypatch.delenv("KLANKER_GENUI", raising=False)
+    text_off = build_system_prompt(probe_host())
+    assert "```openui" not in text_off
 
 
 def _caps():
