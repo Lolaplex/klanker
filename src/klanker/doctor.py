@@ -258,3 +258,128 @@ def run(as_json: bool = False) -> int:
             print(line)
         print(f"{len(report.checks) - report.failed - report.warned} pass, {report.warned} warn, {report.failed} fail")
     return 1 if report.failed else 0
+
+
+# ---------------------------------------------------------------- desktop readiness (klanker#364)
+
+import platform as _platform
+
+FEELER_MODULES = {
+    "agents-ears": "agents_ears",
+    "agents-voice": "agents_voice",
+    "agents-eyes": "agents_eyes",
+    "agents-compute": "agents_compute",
+    "agents-hands": "agents_hands",
+}
+
+
+def _permission(pid: str, label: str, status: str, settings_url: str, scope: str) -> dict:
+    return {
+        "id": pid,
+        "label": label,
+        "status": status,  # granted | missing | unknown — never silently assumed
+        "settings_url": settings_url,
+        "scope": scope,  # app | terminal
+    }
+
+
+def desktop_permissions(os_name: str, display_server: str = "") -> list[dict]:
+    """Cross-OS permission inventory mirroring os_readiness.rs."""
+    if os_name == "macos":
+        return [
+            _permission("screen_recording", "Screen Recording", "unknown",
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture", "app"),
+            _permission("accessibility", "Accessibility", "unknown",
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility", "app"),
+            _permission("microphone", "Microphone", "unknown",
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone", "app"),
+        ]
+    if os_name == "windows":
+        return [
+            # UIA needs no explicit grant on Windows — it is part of the OS.
+            _permission("ui_automation", "UI Automation", "granted", "", "app"),
+            _permission("microphone", "Microphone", "unknown", "ms-settings:privacy-microphone", "app"),
+        ]
+    if os_name == "linux":
+        return [
+            _permission("portal", "XDG Desktop Portal (screen capture / input)", "unknown", "", "app"),
+            _permission("microphone", "Microphone", "unknown", "", "app"),
+        ]
+    return []
+
+
+def desktop_os_name(system: str | None = None) -> str:
+    system = (system or _platform.system()).lower()
+    return {"darwin": "macos"}.get(system, system if system in {"windows", "linux"} else "other")
+
+
+def desktop_display_server(env: Mapping[str, str] | None = None) -> str:
+    env = env if env is not None else os.environ
+    if desktop_os_name() != "linux":
+        return ""
+    if env.get("WAYLAND_DISPLAY"):
+        return "wayland"
+    if env.get("DISPLAY"):
+        return "x11"
+    return "unknown"
+
+
+def feeler_availability() -> dict:
+    """Importable feeler siblings with versions — honest inventory."""
+    out: dict = {}
+    for dist, module in FEELER_MODULES.items():
+        entry = {"installed": False, "version": ""}
+        try:
+            __import__(module)
+            entry["installed"] = True
+            try:
+                entry["version"] = metadata.version(dist)
+            except metadata.PackageNotFoundError:
+                entry["version"] = "?"
+        except ImportError:
+            pass
+        out[dist] = entry
+    return out
+
+
+def desktop_readiness(env: Mapping[str, str] | None = None) -> dict:
+    """Structured readiness rollup: OS/arch/permissions + feeler availability."""
+    os_name = desktop_os_name()
+    display = desktop_display_server(env)
+    permissions = desktop_permissions(os_name, display)
+    ready = all(p["status"] != "missing" for p in permissions)
+    machine = _platform.machine().lower()
+    arch = "aarch64" if machine in {"arm64", "aarch64"} else "x86_64" if machine in {"amd64", "x86_64"} else machine or "other"
+    return {
+        "os": os_name,
+        "arch": arch,
+        "display_server": display,
+        "permissions": permissions,
+        "ready": ready,
+        "feelers": feeler_availability(),
+    }
+
+
+def run_desktop(as_json: bool = False, output: str = "readiness.json", cwd: Path | None = None) -> int:
+    """``klanker doctor --desktop`` — write readiness.json + print report."""
+    report = desktop_readiness()
+    target = (cwd or Path.cwd()) / output
+    target.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if as_json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"  os: {report['os']} ({report['arch']})" +
+              (f" [{report['display_server']}]" if report["display_server"] else ""))
+        for p in report["permissions"]:
+            line = f"  {p['status']:<8} {p['label']}"
+            if p["settings_url"]:
+                line += f"  -> {p['settings_url']}"
+            print(line)
+        feelers = report["feelers"]
+        installed = sum(1 for f in feelers.values() if f["installed"])
+        print(f"  feelers: {installed}/{len(feelers)} installed")
+        for name, info in sorted(feelers.items()):
+            mark = info["version"] if info["installed"] else "missing"
+            print(f"    {'pass' if info['installed'] else 'warn':<5} {name:<18} {mark}")
+        print(f"  readiness.json written to {target}")
+    return 0 if report["ready"] else 1

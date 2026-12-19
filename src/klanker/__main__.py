@@ -352,6 +352,8 @@ def build_parser() -> argparse.ArgumentParser:
     # 1b2. Health check
     doctor_p = sub.add_parser("doctor", help="Check config, keys, MCP health, tokens, disk and suite versions")
     doctor_p.add_argument("--json", action="store_true", help="Output JSON format")
+    doctor_p.add_argument("--desktop", action="store_true", help="Cross-OS desktop readiness report (readiness.json)")
+    doctor_p.add_argument("--output", default="readiness.json", help="readiness.json output filename for --desktop")
 
     # 1b3. Pull suite packages to latest refs/releases
     update_p = sub.add_parser("update", help="Update all suite packages (git checkouts pull, installs upgrade)")
@@ -1164,6 +1166,11 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "doctor":
         from .doctor import run as doctor_run
 
+        if getattr(args, "desktop", False):
+            from .doctor import run_desktop
+
+            return run_desktop(as_json=bool(getattr(args, "json", False)),
+                               output=str(getattr(args, "output", "readiness.json")))
         return doctor_run(as_json=bool(getattr(args, "json", False)))
 
     elif args.command == "update":

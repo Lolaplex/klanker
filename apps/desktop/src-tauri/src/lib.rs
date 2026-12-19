@@ -4,6 +4,7 @@ pub mod deep_link;
 pub mod discovery;
 pub mod host_rpc;
 pub mod migrate;
+pub mod os_readiness;
 pub mod overlay;
 pub mod provision;
 pub mod quick_ask;
@@ -335,6 +336,7 @@ pub fn run() {
             registry::instance_save,
             registry::instance_delete,
             discovery::discover_peers,
+            os_readiness::desktop_readiness_report,
             ambient::ambient_shortcuts,
             ambient::ambient_capture_context,
             ambient::ambient_inject_text,
