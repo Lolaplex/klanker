@@ -196,7 +196,7 @@ describe("plugin ribbon placement (klanker#386)", () => {
     assert.ok(headerIdx < rowIdx, "the content row starts below the header");
     assert.ok(rowIdx < ribbonIdx, "the ribbon renders inside the content row, not beside the topbar");
     const mounts = readFileSync("src/plugins/mounts.tsx", "utf-8");
-    assert.ok(mounts.includes("bg-surface"), "ribbon uses the app-shell surface token");
+    assert.ok(mounts.includes("bg-main"), "ribbon shares the chat main background");
     assert.ok(!mounts.includes("bg-surface-raised/60"), "the old raised/60 background is gone");
   });
 });
@@ -205,33 +205,34 @@ describe("soft-monochrome theme tokens (klanker#386)", () => {
   it("dark and light blocks carry the exact palette values", () => {
     const css = readFileSync("src/index.css", "utf-8");
     for (const needle of [
-      "--bg-main-rgb: 11 11 13;",
-      "--bg-surface-rgb: 20 20 24;",
-      "--bg-elevated-rgb: 28 28 34;",
-      "--bg-hover-rgb: 28 28 34;",
-      "--bg-active-rgb: 36 36 44;",
-      "--border-subtle-rgb: 38 38 44;",
-      "--border-subtle: rgba(245, 245, 247, 0.08);",
-      "--border-strong-rgb: 58 58 68;",
-      "--border-strong: rgba(245, 245, 247, 0.14);",
-      "--ink-primary-rgb: 245 245 247;",
-      "--ink-secondary-rgb: 184 184 194;",
-      "--ink-muted-rgb: 152 152 162;",
-      "--ink-dim-rgb: 110 110 122;",
-      "--accent-rgb: 245 245 247;",
-      "--accent-ink-rgb: 11 11 13;",
-      "--accent-hover-rgb: 224 224 230;",
-      "--brand-tile: #0B0B0D;",
-      "--brand-ink: #F5F5F7;",
-      "--brand-edge: rgba(245, 245, 247, 0.12);",
+      "--bg-main-rgb: 0 0 0;",
+      "--bg-surface-rgb: 10 10 10;",
+      "--bg-elevated-rgb: 20 20 20;",
+      "--bg-hover-rgb: 26 26 26;",
+      "--bg-active-rgb: 32 32 32;",
+      "--border-subtle-rgb: 28 28 28;",
+      "--border-strong-rgb: 46 46 46;",
+      "--border-subtle: rgb(var(--border-subtle-rgb));",
+      "--border-strong: rgb(var(--border-strong-rgb));",
+      "--border-strong-rgb: 46 46 46;",
+      "--ink-primary-rgb: 255 255 255;",
+      "--ink-secondary-rgb: 163 163 163;",
+      "--ink-muted-rgb: 115 115 115;",
+      "--ink-dim-rgb: 82 82 82;",
+      "--accent-rgb: 255 255 255;",
+      "--accent-ink-rgb: 0 0 0;",
+      "--accent-hover-rgb: 229 229 229;",
+      "--brand-tile: #000000;",
+      "--brand-ink: #ffffff;",
+      "--brand-edge: #262626;",
       "--bg-main-rgb: 245 245 247;",
-      "--bg-surface-rgb: 255 255 255;",
-      "--bg-elevated-rgb: 235 235 240;",
-      "--bg-hover-rgb: 235 235 240;",
-      "--bg-active-rgb: 224 224 232;",
-      "--border-subtle-rgb: 218 218 224;",
+      "--bg-surface-rgb: 236 236 240;",
+      "--bg-elevated-rgb: 228 228 233;",
+      "--bg-hover-rgb: 220 220 226;",
+      "--bg-active-rgb: 212 212 219;",
+      "--border-subtle-rgb: 216 216 222;",
       "--border-subtle: rgba(29, 29, 31, 0.09);",
-      "--border-strong-rgb: 192 192 200;",
+      "--border-strong-rgb: 188 188 196;",
       "--border-strong: rgba(29, 29, 31, 0.16);",
       "--ink-primary-rgb: 29 29 31;",
       "--ink-secondary-rgb: 72 72 78;",

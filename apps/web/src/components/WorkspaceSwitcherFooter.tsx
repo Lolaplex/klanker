@@ -77,7 +77,6 @@ export function WorkspaceSwitcherFooter({
   );
   const fullChrome = workspaces.length > 1 || Boolean(activeWs && activeWs.id !== "default" && !soloGeneratedLocal);
   const wsLabel = activeWs?.label || activeWs?.id || "workspace";
-  const initial = (wsLabel.trim()[0] || "?").toUpperCase();
   const activeBadge = activeWs ? badgeOf(activeWs) : null;
   const orderedWorkspaces = useMemo(() => resolveWorkspaceOrder(workspaces, savedOrder), [workspaces, savedOrder]);
   const orderedIds = useMemo(() => orderedWorkspaces.map((ws) => ws.id), [orderedWorkspaces]);
@@ -198,9 +197,6 @@ export function WorkspaceSwitcherFooter({
               <span className="inline-flex w-3 shrink-0 justify-center text-ink-dim opacity-0 transition-opacity group-hover/ws:opacity-70 group-focus-within/ws:opacity-70" aria-hidden>
                 <GripVertical className="h-3 w-3" />
               </span>
-              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-subtle bg-surface text-[10px] font-semibold text-ink-secondary">
-                {(label.trim()[0] || "?").toUpperCase()}
-              </span>
               <span className="min-w-0 flex-1 truncate">{label}</span>
               {w.is_home && (
                 <span className="shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px] text-ink-secondary" title="Home workspace" aria-label="Home workspace" data-testid="workspace-home-badge">
@@ -285,7 +281,7 @@ export function WorkspaceSwitcherFooter({
               title="Switch workspace"
               className="flex h-8 w-8 items-center justify-center rounded-md border border-subtle bg-surface font-mono text-[11px] font-semibold text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary"
             >
-              {activeWs ? initial : <LayoutGrid className="h-3.5 w-3.5" />}
+              <LayoutGrid className="h-3.5 w-3.5" />
             </button>
           }
         >
@@ -344,9 +340,6 @@ export function WorkspaceSwitcherFooter({
             title={wsLabel}
             className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
           >
-            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-subtle bg-surface font-mono text-[11px] font-semibold text-ink-secondary">
-              {initial}
-            </span>
             <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-primary">{wsLabel}</span>
             {activeBadge && activeBadge.kind !== "local" && <SyncBadge badge={activeBadge} />}
             <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-ink-dim" />

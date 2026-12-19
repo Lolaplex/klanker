@@ -84,7 +84,7 @@ describe("plugin ribbon docked/mobile layout", () => {
       const ribbon = document.querySelector('[data-testid="plugin-ribbon"]') as HTMLElement;
       assert.ok(ribbon, "ribbon missing");
       const cls = ribbon.className;
-      for (const needle of ["hidden md:flex", "w-11", "shrink-0", "border-l", "bg-surface", "gap-1.5"]) {
+      for (const needle of ["hidden md:flex", "w-11", "shrink-0", "border-l", "bg-main", "gap-1.5"]) {
         assert.ok(cls.includes(needle), `docked ribbon missing ${needle}`);
       }
       const tokens = cls.split(/\s+/);

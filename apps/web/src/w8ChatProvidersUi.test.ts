@@ -27,7 +27,7 @@ describe("W8 RGB opacity tokens", () => {
     for (const name of ["--bg-main-rgb", "--bg-surface-rgb", "--success-rgb", "--danger-rgb"]) {
       assert.ok(css.includes(name), `${name} missing`);
     }
-    assert.ok(css.includes("--bg-main-rgb: 11 11 13;"), "dark main channel missing");
+    assert.ok(css.includes("--bg-main-rgb: 0 0 0;"), "dark main channel missing");
     assert.ok(css.includes("--bg-main-rgb: 245 245 247;"), "light main channel missing");
     assert.ok(css.includes("--bg-main: rgb(var(--bg-main-rgb));"), "raw variable compatibility missing");
     assert.ok(css.includes(".no-scrollbar"), "no-scrollbar utility missing");

@@ -62,7 +62,7 @@ export function PluginRibbon({
   if (!ordered.length) return null;
   return (
     <div
-      className="hidden md:flex w-11 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-l border-subtle bg-surface py-2"
+      className="hidden md:flex w-11 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-l border-subtle bg-main py-2"
       data-testid="plugin-ribbon"
     >
       {ordered.map((e) => {
