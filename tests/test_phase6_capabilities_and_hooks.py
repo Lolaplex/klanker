@@ -214,7 +214,9 @@ def test_abi_voice_pack_is_provider_aware_and_secret_wire_verbs_are_safe():
 
     packs = {pack["name"]: pack for pack in abi_packs.PACKS}
     voice = {row["verb"]: row for row in packs["voice"]["verbs"]}
-    assert voice["voice.transcribe"]["probe"] is abi_packs._probe_stt
+    # voice.transcribe chains the eureka --ear lane onto the provider probe
+    # — the eureka-aware probe supersedes the plain STT probe.
+    assert voice["voice.transcribe"]["probe"] is abi_packs._probe_voice_transcribe
     assert voice["voice.synthesize"]["probe"] is abi_packs._probe_tts
     assert "configured provider registry" in voice["voice.transcribe"]["description"]
     secret = {row["verb"]: row for row in packs["secret"]["verbs"]}
