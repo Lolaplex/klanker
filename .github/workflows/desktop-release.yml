@@ -17,26 +17,35 @@ concurrency:
 
 jobs:
   build-release:
-    name: Build & Release Klanker Desktop
-    runs-on: windows-latest
-    # Matrix-ready: macOS/Linux entries slot in as additional os rows with
-    # matching --target values once their signing/notarization secrets exist.
-    # strategy:
-    #   matrix:
-    #     include:
-    #       - os: windows-latest
-    #         target: x86_64-pc-windows-msvc
-    #       - os: macos-latest
-    #         target: aarch64-apple-darwin
-    #       - os: ubuntu-latest
-    #         target: x86_64-unknown-linux-gnu
+    name: Build & Release Klanker Desktop (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    # Cross-OS matrix (#364): Windows MSI/NSIS, macOS arm64 + x86_64 DMG,
+    # Linux AppImage/deb. x86_64-apple-darwin cross-compiles on macos-latest
+    # (arm64 runners) — macos-13 is deprecated/slower and the Rust toolchain
+    # plus Tauri handle the cross-target cleanly.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            target_args: ""
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            target_args: ""
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            target_args: "--target x86_64-apple-darwin"
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            target_args: ""
     timeout-minutes: 60
 
     permissions:
       contents: write
 
     env:
-      TARGET_TRIPLE: x86_64-pc-windows-msvc
+      TARGET_TRIPLE: ${{ matrix.target }}
 
     steps:
       - name: Checkout klanker
@@ -93,10 +102,16 @@ jobs:
           cache: pnpm
           cache-dependency-path: klanker/apps/web/pnpm-lock.yaml
 
+      - name: Install Tauri Linux system dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
       - name: Set up Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc
+          targets: ${{ matrix.target }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -141,7 +156,7 @@ jobs:
           prerelease: false
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
-          args: --config src-tauri/tauri.release.conf.json
+          args: --config src-tauri/tauri.release.conf.json ${{ matrix.target_args }}
 
   notify-success:
     name: Notify Release Published

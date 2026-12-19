@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 
 const NotificationSettings = lazy(() => import("./NotificationSettings").then((m) => ({ default: m.NotificationSettings })));
+const OnboardingWizard = lazy(() => import("./OnboardingWizard").then((m) => ({ default: m.OnboardingWizard })));
 import { DesktopSettings, KlankerInstance } from "../types/klanker";
 import { api, caps } from "../services/api";
 import { swrKey, useSWR, writeSWR } from "../services/swrCache";
@@ -92,6 +93,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [hostNote, setHostNote] = useState<string | null>(null);
   const [saveNote, setSaveNote] = useState<string | null>(null);
   const [alwaysTelemetry, setAlwaysTelemetry] = useState(readAlwaysShowTelemetry);
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [quickAsk, setQuickAsk] = useState<QuickAskConfig>({ enabled: true, shortcut: "Alt+Space" });
   const [quickAskShortcut, setQuickAskShortcut] = useState("Alt+Space");
   const [quickAskBusy, setQuickAskBusy] = useState(false);
@@ -294,6 +296,24 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <p className="text-[10px] text-ink-dim mt-1">This shows the start steps from the first page.</p>
               </div>
             )}
+
+            <div>
+              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Capability setup</div>
+              <button
+                type="button"
+                onClick={() => setWizardOpen(true)}
+                data-testid="open-capability-wizard"
+                className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary transition-colors hover:border-strong hover:bg-elevated hover:text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+              >
+                Open the capability setup wizard
+              </button>
+              <p className="text-[10px] text-ink-dim mt-1">Herder naming and the capability checklist — same flow as first contact.</p>
+              {wizardOpen && (
+                <Suspense fallback={null}>
+                  <OnboardingWizard open={wizardOpen} onClose={() => setWizardOpen(false)} onLaunch={() => setWizardOpen(false)} />
+                </Suspense>
+              )}
+            </div>
 
             {desktop && (
               <div>
