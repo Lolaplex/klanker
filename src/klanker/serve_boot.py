@@ -334,6 +334,12 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
 
     def _cleanup_init() -> None:
         try:
+            from .federation import uninstall_federation_hooks
+
+            uninstall_federation_hooks()
+        except Exception:  # noqa: BLE001 - cleanup must never re-raise
+            pass
+        try:
             from agents_relay import artifacts as _artifacts
             from agents_relay import channel_client as _cc
             from agents_relay import http_adapter as _ha
@@ -678,6 +684,12 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             from .persona_appearance import install_persona_face
 
             install_persona_face()
+            try:
+                from .federation import install_federation_hooks
+
+                install_federation_hooks()
+            except Exception as exc:  # noqa: BLE001 - federation must never kill serve
+                log.warning("federation hooks unavailable: %s", exc)
             ready_event.set()
             log.info("klanker serve ready")
         except BaseException as exc:  # noqa: BLE001 - loud warming failure
