@@ -500,13 +500,22 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             try:
                 from agents_workspace import userplane as _up
 
-                mc_migration = _up.migrate_main_client_plane(host)
-                if mc_migration.get("created") or mc_migration.get("specialists"):
-                    log.info(
-                        "main-client migration: created=%s specialists=%s",
-                        mc_migration.get("created"),
-                        {k: len(v) for k, v in (mc_migration.get("specialists") or {}).items()},
+                # Never mint the owner here: on a fresh hub host the owner
+                # plane is adopted through user convergence, and pre-creating
+                # it would sever exactly that adoption. No owner yet simply
+                # means nothing to migrate — the next boot converges first.
+                existing_owner = str(host.owner_user_id(create=False) or "") \
+                    if callable(getattr(host, "owner_user_id", None)) else ""
+                if existing_owner:
+                    mc_migration = _up.migrate_main_client_plane(host)
+                    if mc_migration.get("created") or mc_migration.get("specialists"):
+                        log.info(
+                            "main-client migration: created=%s specialists=%s",
+                            mc_migration.get("created"),
+                            {k: len(v) for k, v in (mc_migration.get("specialists") or {}).items()},
                     )
+                else:
+                    log.info("main-client migration skipped: no owner user yet")
             except Exception as exc:  # never block serve on a best-effort migration
                 log.warning("main-client migration failed: %s", exc)
 

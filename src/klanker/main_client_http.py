@@ -42,9 +42,19 @@ def _host():
 
 
 def _owner_user(host):
-    """Fail-closed owner-plane resolution; never client-identity-driven."""
+    """Fail-closed owner-plane resolution; never client-identity-driven.
+
+    Resolution never CREATES the owner: on a fresh hub host the owner plane
+    is adopted through user convergence, and minting it here (even as a
+    read side effect) would sever that adoption. No owner yet is a loud
+    503, not a silent mint.
+    """
     try:
-        return up.resolve_or_create_user(host)
+        uid = str(host.owner_user_id(create=False) or "") \
+            if callable(getattr(host, "owner_user_id", None)) else ""
+        if not uid:
+            return None
+        return host.resolve_user(uid, create=False)
     except Exception:  # noqa: BLE001 - unavailable plane is a loud 503 at the edge
         return None
 

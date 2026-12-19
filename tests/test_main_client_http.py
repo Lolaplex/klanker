@@ -13,6 +13,7 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     host = Host.from_env()
     row = host.create("w1")
+    host.ensure_owner_user()
     return row
 
 
@@ -129,6 +130,17 @@ def test_specialists_roster_excludes_unmarked(ws, authed, tmp_path):
         assert r["role"] == "specialist"
         assert r["status"] in ("idle", "paused", "running")
         assert r["workspace"] == "w1"
+
+
+def test_main_client_no_owner_is_loud_never_minted(tmp_path, monkeypatch, authed):
+    """A fresh pre-convergence host has no owner plane: the read is a loud
+    503 and must never mint one as a side effect (user-convergence guard)."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = Host.from_env()
+    host.create("w1")
+    h = call(H("/v1/main-client"), "GET")
+    assert h.error[0] == 503
+    assert not str(host.owner_user_id(create=False) or ""), "read minted an owner plane"
 
 
 def test_specialists_auth_fail_closed(ws, monkeypatch):
