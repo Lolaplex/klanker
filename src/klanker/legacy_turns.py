@@ -784,18 +784,21 @@ def web_turn_stop_hook(body: dict, handler) -> list[str]:
     ws_filter = str(body.get("workspace") or "").strip()
     explicit_turn = str(body.get("turn_id") or "").strip()
     explicit_op = str(body.get("operation_id") or "").strip()
+    explicit_session = str(body.get("session") or "").strip()
     active_entries = _kernel_active_entries()
     active_by_op = {op: row[0] for op, row in active_entries.items()}
     stopped: list[str] = []
     for record in kernel.turns.list(running_only=True):
         op = str(record.get("operation_id") or "")
         turn_id = str(record.get("turn_id") or "")
+        if explicit_session and str(record.get("session_id") or "") != explicit_session:
+            continue
         if explicit_turn or explicit_op:
             if explicit_turn and turn_id != explicit_turn:
                 continue
             if explicit_op and op != explicit_op:
                 continue
-        elif run:
+        elif run and not explicit_session:
             if run not in {op, turn_id, active_by_op.get(op, "")}:
                 continue
         elif ws_filter:

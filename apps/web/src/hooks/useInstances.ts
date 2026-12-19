@@ -14,6 +14,8 @@ export function useInstances(args: {
   onSelectInstance: (inst: KlankerInstance | null) => void;
   loadSettings: () => Promise<void>;
   setWsNote: (note: string | null) => void;
+  /** Live `/v1/events` health: push invalidations replace aggressive polling. */
+  sseHealthy?: boolean;
 }): {
   auth: AuthState;
   setAuth: (s: AuthState) => void;
@@ -27,7 +29,7 @@ export function useInstances(args: {
   herdKey: string;
   refreshInstances: () => Promise<void>;
 } {
-  const { onSelectInstance, loadSettings, setWsNote } = args;
+  const { onSelectInstance, loadSettings, setWsNote, sseHealthy = false } = args;
   const [auth, setAuth] = useState<AuthState>("checking");
   const [instances, setInstances] = useState<KlankerInstance[]>([]);
   const [managedId, setManagedId] = useState<string | null>(null);
@@ -201,14 +203,14 @@ export function useInstances(args: {
       if (!document.hidden) poll();
     };
     document.addEventListener("visibilitychange", onServeVisible);
-    const timer = window.setInterval(poll, 10_000);
+    const timer = window.setInterval(poll, sseHealthy ? 120_000 : 10_000);
     return () => {
       cancelled = true;
       document.removeEventListener("visibilitychange", onServeVisible);
       for (const off of unlisteners.splice(0)) off();
       window.clearInterval(timer);
     };
-  }, []);
+  }, [sseHealthy]);
 
   // A dead session cookie in a browser context drops the whole UI back to
   // the AuthGate — detected inside api.ts on any same-origin 401.
@@ -300,13 +302,13 @@ export function useInstances(args: {
       if (!document.hidden) void tick();
     };
     document.addEventListener("visibilitychange", onHealthVisible);
-    const timer = window.setInterval(() => void tick(), 8_000);
+    const timer = window.setInterval(() => void tick(), sseHealthy ? 120_000 : 8_000);
     return () => {
       stop = true;
       document.removeEventListener("visibilitychange", onHealthVisible);
       window.clearInterval(timer);
     };
-  }, [herdKey]);
+  }, [herdKey, sseHealthy]);
 
   const refreshInstances = async () => {
     try {

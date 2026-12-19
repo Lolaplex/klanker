@@ -541,3 +541,96 @@ def test_routine_rows_include_scope_and_run_history(host):
     assert "morning-briefing" not in {row["name"] for row in mgmt._routine_rows(scope="workspace")}
     assert job["scope"] == "workspace"
     assert personal["scope"] == "user"
+
+
+def test_workspace_omnisearch_endpoint_maps_hits_and_planes(host, monkeypatch):
+    ws = host.create("omni-alpha")
+    import agents_memory.omnisearch as omni
+
+    def fake_search(query, planes=None, limit=20, project=""):
+        assert query == "roadmap"
+        assert limit == 12
+        return {"ok": True, "hits": [
+            {"plane": "memory", "id": "m1", "title": "Roadmap memory",
+             "snippet": "mission control", "score": 0.9, "ref": "mem/roadmap"},
+            {"plane": "docs", "id": "d1", "title": "Docs",
+             "snippet": "ctrl-k", "score": 0.4, "ref": "docs/x.md"},
+        ]}
+
+    monkeypatch.setattr(omni, "omnisearch", fake_search)
+    monkeypatch.setattr("agents_relay.http_adapter._check_secret", lambda *_a, **_k: True)
+    req = _HttpDouble(f"/v1/workspaces/{ws.id}/omnisearch?q=roadmap&limit=12")
+    assert mgmt._dispatch(req, "GET") is True
+    assert req.error is None
+    assert req.status == 200
+    assert req.json_body["workspace"] == ws.id
+    assert req.json_body["results"][0] == {
+        "source": "memory", "title": "Roadmap memory", "path": "mem/roadmap",
+        "snippet": "mission control", "score": 0.9,
+    }
+    assert req.json_body["results"][1]["source"] == "docs"
+
+    empty = _HttpDouble(f"/v1/workspaces/{ws.id}/omnisearch?q=")
+    assert mgmt._dispatch(empty, "GET") is True
+    assert empty.status == 200
+    assert empty.json_body["results"] == []
+
+
+def test_workspace_omnisearch_optional_plane_failure_is_soft_503(host, monkeypatch):
+    ws = host.create("omni-beta")
+    import agents_memory.omnisearch as omni
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("plane down")
+
+    monkeypatch.setattr(omni, "omnisearch", broken)
+    monkeypatch.setattr("agents_relay.http_adapter._check_secret", lambda *_a, **_k: True)
+    req = _HttpDouble(f"/v1/workspaces/{ws.id}/omnisearch?q=roadmap")
+    assert mgmt._dispatch(req, "GET") is True
+    assert req.status == 503
+    assert req.json_body["ok"] is False
+    assert req.json_body["results"] == []
+    assert "plane down" in req.json_body["error"]
+
+
+def test_workspace_jobs_list_and_cancel_contract(host, monkeypatch):
+    ws = host.create("jobs-alpha")
+    rows = [{
+        "id": "job-1", "status": "running", "goal": "ship it",
+        "created_at": "2026-01-01T00:00:00Z", "persona": "default",
+    }]
+    import agents_relay.coding_jobs as coding_jobs
+
+    monkeypatch.setattr(coding_jobs, "list_jobs", lambda _ws: list(rows))
+    monkeypatch.setattr(coding_jobs, "get_job", lambda _ws, job_id: dict(rows[0]) if job_id == "job-1" else None)
+    monkeypatch.setattr("agents_relay.http_adapter._check_secret", lambda *_a, **_k: True)
+
+    class Store:
+        def __init__(self):
+            self.rec = type("Rec", (), {"status": "running", "result": ""})()
+
+        def get(self, *_args, **_kwargs):
+            return self.rec
+
+        def put(self, rec, persona=""):
+            self.rec = rec
+
+    store = Store()
+    monkeypatch.setattr(mgmt, "_workspace_job_store", lambda _ws: store)
+    listed = _HttpDouble(f"/v1/workspaces/{ws.id}/jobs")
+    assert mgmt._dispatch(listed, "GET") is True
+    assert listed.status == 200
+    assert listed.json_body["jobs"][0]["status"] == "running"
+    assert listed.json_body["jobs"][0]["prompt"] == "ship it"
+
+    cancel = _HttpDouble(f"/v1/workspaces/{ws.id}/jobs/job-1/cancel")
+    assert mgmt._dispatch(cancel, "POST") is True
+    assert cancel.error is None
+    assert cancel.status == 200
+    assert cancel.json_body["job"]["status"] == "cancelled"
+    assert store.rec.status == "cancelled"
+
+    conflict = _HttpDouble(f"/v1/workspaces/{ws.id}/jobs/job-1/cancel")
+    rows[0]["status"] = "done"
+    assert mgmt._dispatch(conflict, "POST") is True
+    assert conflict.error[0] == 409

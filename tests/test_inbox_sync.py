@@ -24,6 +24,12 @@ from klanker.msgsync import _fresh_ord, next_seq
 from klanker.wssync import WsSync
 
 
+@pytest.fixture(autouse=True)
+def legacy_inbox_write_lane(monkeypatch):
+    """Existing lane oracle pins the explicit one-release write-compat mode."""
+    monkeypatch.setenv("KLANKER_INBOX_LEGACY_WRITE", "1")
+
+
 class FakeLink:
     """Two WsSync workers (spoke A <-> hub/peer B) on in-memory queues."""
 
@@ -459,3 +465,30 @@ def test_inbox_changed_event_wakes_sync_runtime():
         rt._stop.set()
         rt._ev_sub.queue.put(None)
         thread.join(timeout=2)
+
+
+def test_legacy_file_lane_is_read_only_without_compat_flag(link, monkeypatch):
+    from agents_workspace.inbox import create_task
+    from klanker.inboxsync import project_inbox
+
+    monkeypatch.delenv("KLANKER_INBOX_LEGACY_WRITE", raising=False)
+    ws_a = _ws(link.a.ws_dir)
+    create_task(ws_a, "default", "canonical lane only", task_id="tsk_readonly")
+    stats = project_inbox(link.a.conn, link.a.ws_dir, node="nodeA")
+    assert stats["projected"] == 0
+    assert stats["readonly"] == 1
+    row = link.a.conn.execute(
+        "SELECT v FROM v_current WHERE e = ? AND a = 'inbox:task'",
+        (_entity("tsk_readonly"),)).fetchone()
+    assert row is None
+
+
+def test_legacy_file_lane_explicit_write_compat_flag(link):
+    from agents_workspace.inbox import create_task
+    from klanker.inboxsync import project_inbox
+
+    ws_a = _ws(link.a.ws_dir)
+    create_task(ws_a, "default", "compat lane", task_id="tsk_compat")
+    stats = project_inbox(link.a.conn, link.a.ws_dir, node="nodeA", legacy_write=True)
+    assert stats["projected"] == 1
+    assert _blob(link.a.conn, _entity("tsk_compat"))["title"] == "compat lane"

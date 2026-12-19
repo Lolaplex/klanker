@@ -12,6 +12,9 @@ export function useApprovals(args: {
   activeInstance: KlankerInstance | null;
   status: ProcessStatus | null;
   workspaceId?: string;
+  /** Live `/v1/events` health: SSE invalidations are authoritative, so the
+   *  polling fallback relaxes to 120s while connected. */
+  sseHealthy?: boolean;
   /** Owning session + deciding device of the open chat — approvals that
    *  name a different session/device are skipped (never decide a foreign
    *  session's ask under this banner). Refs: the caller's chat/binding
@@ -32,7 +35,7 @@ export function useApprovals(args: {
   refresh: () => void;
   reset: () => void;
 } {
-  const { activeInstance, status, workspaceId = "", sessionRef, deviceRef } = args;
+  const { activeInstance, status, workspaceId = "", sseHealthy = false, sessionRef, deviceRef } = args;
   const [pending, setPending] = useState<PendingApproval | null>(null);
   const [pendingRows, setPendingRows] = useState<PendingApproval[]>([]);
   const [allPendingRows, setAllPendingRows] = useState<PendingApproval[]>([]);
@@ -113,14 +116,14 @@ export function useApprovals(args: {
       if (!document.hidden) void tick();
     };
     document.addEventListener("visibilitychange", onVisible);
-    const timer = window.setInterval(() => void tick(), 3_000);
+    const timer = window.setInterval(() => void tick(), sseHealthy ? 120_000 : 3_000);
     return () => {
       stop = true;
       document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instId, workspaceId, status?.state, refreshTick]);
+  }, [instId, workspaceId, status?.state, refreshTick, sseHealthy]);
 
   const handleDecide = async (allow: boolean, remember = false) => {
     const inst = activeInstance;
