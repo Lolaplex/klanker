@@ -92,17 +92,14 @@ describe("U19 workbench clipping and resize persistence", () => {
     assert.ok(!railTabClass.includes("uppercase"), "workbench tabs must render concise mixed-case labels");
   });
 
-  it("bounds and persists sidebar plus workbench widths in the required keys", () => {
+  it("bounds and persists the workbench width in the required keys", () => {
+    // MAIN-3: the resizable sidebar retired with the wide chrome — the drawer
+    // is a fixed-width overlay, so only the workbench width contract remains.
     const app = src("src/App.tsx");
-    const list = src("src/components/KlankerList.tsx");
     const rail = src("src/components/workbench/WorkbenchRail.tsx");
-    assert.ok(app.includes('localStorage.getItem("klanker.sidebar.width")'), "sidebar width restore missing");
-    assert.ok(app.includes('localStorage.setItem("klanker.sidebar.width"'), "sidebar width persistence missing");
+    assert.equal(app.includes('localStorage.getItem("klanker.sidebar.width")'), false, "retired sidebar width persistence must stay removed");
     assert.ok(app.includes('localStorage.getItem("klanker.workbench.width")'), "workbench width restore missing");
     assert.ok(app.includes('localStorage.setItem("klanker.workbench.width"'), "workbench width persistence missing");
-    assert.ok(list.includes("Math.max(208, Math.min(420"), "sidebar 208–420 clamp missing");
-    assert.ok(list.includes('aria-label="Resize sidebar"') && list.includes("hover:bg-strong"), "sidebar drag handle missing");
-    assert.ok(list.includes("md:w-[var(--sidebar-width)]"), "sidebar width is not applied on desktop");
     assert.ok(rail.includes("Math.max(320, Math.min(640"), "workbench 320–640 clamp missing");
     assert.ok(rail.includes('aria-label="Resize workbench"') && rail.includes("hover:bg-strong"), "workbench drag handle missing");
     assert.ok(rail.includes("md:w-[var(--workbench-width)]"), "workbench width is not applied on desktop");
