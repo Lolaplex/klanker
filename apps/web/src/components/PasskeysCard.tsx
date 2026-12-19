@@ -10,13 +10,14 @@ import {
   serializeAttestation,
   toCreationOptions,
   type PasskeyRow,
+  type PasskeyTarget,
 } from "../services/passkeyApi";
 
 /** Passkey management card (klanker#335/#336): list registered passkeys,
  *  register a new one through navigator.credentials.create, remove with an
  *  inline confirm. The relay enrollment endpoints are operator-only — a
  *  401/403 surfaces as a visible error, never a silent empty list. */
-export const PasskeysCard: React.FC = () => {
+export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null }> = ({ instance = null }) => {
   const [rows, setRows] = useState<PasskeyRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -28,18 +29,18 @@ export const PasskeysCard: React.FC = () => {
 
   const refresh = useCallback(async () => {
     try {
-      const list = await listPasskeys();
+      const list = await listPasskeys(instance);
       setRows(list);
       setError(null);
     } catch (e) {
       setRows([]);
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, []);
+  }, [instance]);
 
   useEffect(() => {
     void refresh();
-    void fetchAuthStatus()
+    void fetchAuthStatus(instance)
       .then((s) => setDidAuthEnabled(s.did_auth_enabled))
       .catch(() => setDidAuthEnabled(null));
   }, [refresh]);
@@ -50,7 +51,7 @@ export const PasskeysCard: React.FC = () => {
     setError(null);
     setNote(null);
     try {
-      const options = await passkeyRegisterOptions();
+      const options = await passkeyRegisterOptions(instance);
       const credential = (await navigator.credentials.create({
         publicKey: toCreationOptions(options),
       })) as PublicKeyCredential | null;
@@ -59,7 +60,7 @@ export const PasskeysCard: React.FC = () => {
         return;
       }
       const cleanLabel = label.trim();
-      await passkeyRegisterVerify(serializeAttestation(credential, cleanLabel || undefined));
+      await passkeyRegisterVerify(serializeAttestation(credential, cleanLabel || undefined), instance);
       setLabel("");
       setNote("passkey registered");
       await refresh();
@@ -80,7 +81,7 @@ export const PasskeysCard: React.FC = () => {
     setError(null);
     setNote(null);
     try {
-      await deletePasskey(credentialId);
+      await deletePasskey(credentialId, instance);
       setConfirmId(null);
       setNote("passkey removed");
       await refresh();
