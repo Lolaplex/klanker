@@ -7,6 +7,7 @@ import { api, caps } from "../services/api";
 import { swrKey, useSWR, writeSWR } from "../services/swrCache";
 import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type QuickAskConfig } from "../services/desktopApi";
 import { ThemeSwitcher } from "./ui/ThemeSwitcher";
+import { readAlwaysShowTelemetry, writeAlwaysShowTelemetry } from "../telemetryPref";
 import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { DevicesPanel, type DevicesPanelProps } from "./DevicesPanel";
@@ -90,6 +91,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [hostLabelDraft, setHostLabelDraft] = useState(() => hostInfoSwr.data?.host_label || "");
   const [hostNote, setHostNote] = useState<string | null>(null);
   const [saveNote, setSaveNote] = useState<string | null>(null);
+  const [alwaysTelemetry, setAlwaysTelemetry] = useState(readAlwaysShowTelemetry);
   const [quickAsk, setQuickAsk] = useState<QuickAskConfig>({ enabled: true, shortcut: "Alt+Space" });
   const [quickAskShortcut, setQuickAskShortcut] = useState("Alt+Space");
   const [quickAskBusy, setQuickAskBusy] = useState(false);
@@ -244,6 +246,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <ThemeSwitcher />
               <p className="text-[10px] text-ink-dim mt-1">
                 Dark is the klanker default — White inverts the same monochrome slots, System follows the OS.
+              </p>
+              <label className="mt-2 inline-flex min-h-9 items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
+                <Switch
+                  checked={alwaysTelemetry}
+                  onCheckedChange={(v) => {
+                    writeAlwaysShowTelemetry(v);
+                    setAlwaysTelemetry(v);
+                  }}
+                  ariaLabel="Always show message telemetry"
+                />
+                Always show message telemetry
+              </label>
+              <p className="text-[10px] text-ink-dim mt-1">
+                Off: model, duration, tokens and cost hide behind the ⓘ hover action and the right-click menu.
               </p>
             </div>
             <UpdaterSection />

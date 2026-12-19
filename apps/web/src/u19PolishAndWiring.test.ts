@@ -48,10 +48,10 @@ describe("U19 border hierarchy and monochrome chrome", () => {
     const css = src("src/index.css");
     assert.ok(css.includes("*, ::before, ::after"), "universal preflight selector missing");
     assert.ok(css.includes("border-color: var(--border-subtle);"), "preflight border token missing");
-    assert.ok(css.includes("--border-subtle-rgb: 28 28 28;"), "dark subtle channel mismatch");
-    assert.ok(css.includes("--border-strong-rgb: 46 46 46;"), "dark strong channel mismatch");
-    assert.ok(css.includes("--border-subtle-rgb: 229 229 229;"), "light subtle channel mismatch");
-    assert.ok(css.includes("--border-strong-rgb: 200 200 200;"), "light strong channel mismatch");
+    assert.ok(css.includes("--border-subtle-rgb: 38 38 44;"), "dark subtle channel mismatch");
+    assert.ok(css.includes("--border-strong-rgb: 58 58 68;"), "dark strong channel mismatch");
+    assert.ok(css.includes("--border-subtle-rgb: 218 218 224;"), "light subtle channel mismatch");
+    assert.ok(css.includes("--border-strong-rgb: 192 192 200;"), "light strong channel mismatch");
   });
 
   it("moves structural shell chrome to subtle hairlines with strong reserved for interaction", () => {

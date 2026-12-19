@@ -1,4 +1,4 @@
-import { Bot, Copy, GitFork, Paperclip, RotateCcw, User, Volume2 } from "lucide-react";
+import { Bot, Copy, GitFork, Info, Paperclip, RotateCcw, User, Volume2 } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { focusWithoutScroll, shouldSubmitOnEnter } from "../chatUi";
 import type { HostBinding, HostRow } from "../hostPicker";
@@ -6,6 +6,7 @@ import { api } from "../services/api";
 import { sessionEventsKey } from "../services/sessionCache";
 import { injectSteer, speakText } from "../services/streamExtrasApi";
 import { fetchSWR, peekSWR, subscribeSWR } from "../services/swrCache";
+import { TELEMETRY_PREF_EVENT, readAlwaysShowTelemetry } from "../telemetryPref";
 import { splitThinking } from "../thinkingParse";
 import { TURN_EVENT_NAME, asSteerEvent, type TurnEvent } from "../turnStream";
 import { writeUnbounded } from "../services/turnMode";
@@ -371,38 +372,41 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
     setSteerNote(action === "finish" ? "finishing" : "steered");
   };
 
-  const handleSubmit = (e?: React.FormEvent) => {
+  // Returns false when the send was rejected before acceptance so the
+  // composer can restore the cleared draft (klanker#386).
+  const handleSubmit = (e?: React.FormEvent): boolean => {
     if (e) e.preventDefault();
     const draftText = composerText();
-    if (!draftText.trim() && files.length === 0) return;
+    if (!draftText.trim() && files.length === 0) return false;
     if (isLoading) {
       if (draftText.trim()) void steer();
-      return;
+      return true;
     }
-    if (sendHold) return;
+    if (sendHold) return false;
     stickRef.current = true;
     scrollToBottom();
     const typed = draftText.trim();
     if (files.length === 0 && typed === "/fork" && sessionLabel) {
       window.dispatchEvent(new CustomEvent("klanker:fork-session", { detail: { workspace: wsId, persona: personaId, session: sessionLabel } }));
       composerInput("");
-      return;
+      return true;
     }
     if (files.length === 0 && typed === "/clear") {
       window.dispatchEvent(new CustomEvent("klanker:clear-chat", { detail: { session: sessionLabel || "" } }));
       composerInput("");
-      return;
+      return true;
     }
     // Trace commands never become user bubbles (klanker#169 U15).
     if (files.length === 0 && SLASH_COMMAND.test(typed)) {
       onSendMessage(typed, undefined, { command: true, reuseAssistant: typed === "/retry" });
       composerInput("");
-      return;
+      return true;
     }
     // Relay requires non-empty text; attach-only sends carry a marker.
     onSendMessage(typed || `attached ${files.length} file${files.length === 1 ? "" : "s"}`, files.length ? files : undefined);
     composerInput("");
     setFiles([]);
+    return true;
   };
 
   const readFile = (f: File): Promise<OutAttachment> =>
@@ -600,6 +604,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                   tokens_in: turn.usage.tokensIn || undefined,
                   tokens_out: turn.usage.tokensOut || undefined,
                   cost_usd: turn.usage.costUsd || undefined,
+                  model: turn.usage.model || undefined,
                 } : undefined}
               />
               {turn && m.id !== timelineTargetId ? (
@@ -693,7 +698,40 @@ export type MessageMetricsFallback = {
   tokens_in?: number;
   tokens_out?: number;
   cost_usd?: number;
+  model?: string;
 };
+
+export type MessageTelemetry = {
+  elapsed_ms?: number;
+  tokens_in?: number;
+  tokens_out?: number;
+  cost_usd?: number;
+  model?: string;
+};
+
+/** Stable per-turn telemetry for the details popover: the message's own
+ *  fields win, the session-trace fallback fills anything the row lacks.
+ *  Null when the turn carries no telemetry at all (klanker#386). */
+export function messageTelemetry(m: ChatMessage, fallback?: MessageMetricsFallback): MessageTelemetry | null {
+  const out: MessageTelemetry = {
+    elapsed_ms: m.elapsed_ms ?? fallback?.elapsed_ms,
+    tokens_in: m.tokens_in ?? fallback?.tokens_in,
+    tokens_out: m.tokens_out ?? fallback?.tokens_out,
+    cost_usd: m.cost_usd ?? fallback?.cost_usd,
+    model: m.model ?? fallback?.model,
+  };
+  if (out.elapsed_ms === undefined && out.tokens_in === undefined
+    && out.tokens_out === undefined && out.cost_usd === undefined && !out.model) return null;
+  return out;
+}
+
+export function formatTelemetryDuration(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
+}
+
+export function formatTelemetryCost(cost: number): string {
+  return `$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}`;
+}
 
 /** Compact per-turn metrics for the right-click menu: latency, tokens,
  *  cost joined with dots — null when the turn carries none. The message's
@@ -763,7 +801,7 @@ function messageBubblePropsEqual(prev: MessageBubbleProps, next: MessageBubblePr
     && sameMetrics(prev.metricsFallback, next.metricsFallback);
 }
 
-const MessageBubble = React.memo(function MessageBubble({
+export const MessageBubble = React.memo(function MessageBubble({
   instance,
   message,
   name,
@@ -783,6 +821,18 @@ const MessageBubble = React.memo(function MessageBubble({
     ? (message.actor?.displayName || message.actor?.username || "USER")
     : name;
   const [speaking, setSpeaking] = useState(false);
+  const [telemetryOpen, setTelemetryOpen] = useState(false);
+  const [alwaysTelemetry, setAlwaysTelemetry] = useState(readAlwaysShowTelemetry);
+  useEffect(() => {
+    const sync = () => setAlwaysTelemetry(readAlwaysShowTelemetry());
+    window.addEventListener(TELEMETRY_PREF_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(TELEMETRY_PREF_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+  const telemetry = !mine ? messageTelemetry(message, metricsFallback) : null;
   const { openMenu } = useContextMenu();
   // <think> extraction: reasoning sits in a collapsible accordion above
   // the answer body; while streaming an unclosed trailing tag counts too.
@@ -808,9 +858,14 @@ const MessageBubble = React.memo(function MessageBubble({
       { id: "read-aloud", label: "Read aloud", icon: <Volume2 className="h-3 w-3" />, disabled: !spokenText.trim(), onSelect: () => void speak() },
     ];
     const metricsLabel = !mine ? formatMessageMetrics(message, metricsFallback) : null;
-    if (metricsLabel) {
+    if (telemetry) {
       items.push({ id: "sep-metrics", separator: true });
-      items.push({ id: "message-metrics", label: metricsLabel, disabled: true });
+      items.push({
+        id: "message-details",
+        label: `Message details${metricsLabel ? ` — ${metricsLabel}` : ""}`,
+        icon: <Info className="h-3 w-3" />,
+        onSelect: () => setTelemetryOpen(true),
+      });
     }
     openMenu(e, items);
   };
@@ -831,8 +886,8 @@ const MessageBubble = React.memo(function MessageBubble({
           )}
           <span>•</span>
           <span>{new Date(message.timestamp).toLocaleTimeString()}</span>
-          {(message.content || onRegenerate || onFork) ? (
-            <div data-testid="message-actions" className="ml-1 inline-flex shrink-0 items-center gap-0.5 rounded-md border border-subtle bg-surface px-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+          {(message.content || onRegenerate || onFork || telemetry) ? (
+            <div data-testid="message-actions" className="relative ml-1 inline-flex shrink-0 items-center gap-0.5 rounded-md border border-subtle bg-surface px-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
               {message.content ? (
                 <CopyButton
                   text={message.content}
@@ -874,6 +929,62 @@ const MessageBubble = React.memo(function MessageBubble({
                 >
                   <Volume2 className={`w-3 h-3 ${speaking ? "animate-pulse" : ""}`} />
                 </button>
+              ) : null}
+              {telemetry ? (
+                <button
+                  type="button"
+                  onClick={() => setTelemetryOpen((v) => !v)}
+                  title="Message details"
+                  aria-label="Message details"
+                  aria-expanded={telemetryOpen}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary [@media(hover:none)]:h-8 [@media(hover:none)]:w-8"
+                >
+                  <Info className="w-3 h-3" />
+                </button>
+              ) : null}
+              {telemetry && telemetryOpen ? (
+                <div
+                  data-testid="message-telemetry-popover"
+                  className="absolute left-0 top-full z-40 mt-1 w-52 rounded-md border border-strong bg-elevated p-2.5 text-left shadow-lg"
+                >
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-[9px] uppercase tracking-wider text-ink-muted">Message details</span>
+                    <button
+                      type="button"
+                      onClick={() => setTelemetryOpen(false)}
+                      aria-label="Close message details"
+                      className="inline-flex h-4 w-4 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <dl className="space-y-1 text-[10px]">
+                    {telemetry.model ? (
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="text-ink-muted">Model</dt>
+                        <dd className="truncate text-ink-primary" title={telemetry.model}>{telemetry.model}</dd>
+                      </div>
+                    ) : null}
+                    {telemetry.elapsed_ms !== undefined ? (
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="text-ink-muted">Duration</dt>
+                        <dd className="text-ink-primary">{formatTelemetryDuration(telemetry.elapsed_ms)}</dd>
+                      </div>
+                    ) : null}
+                    {(telemetry.tokens_in !== undefined || telemetry.tokens_out !== undefined) ? (
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="text-ink-muted">Tokens</dt>
+                        <dd className="text-ink-primary">{telemetry.tokens_in ?? 0} in / {telemetry.tokens_out ?? 0} out</dd>
+                      </div>
+                    ) : null}
+                    {telemetry.cost_usd !== undefined && telemetry.cost_usd > 0 ? (
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="text-ink-muted">Cost</dt>
+                        <dd className="text-ink-primary">{formatTelemetryCost(telemetry.cost_usd)}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                </div>
               ) : null}
             </div>
           ) : null}
@@ -926,6 +1037,16 @@ const MessageBubble = React.memo(function MessageBubble({
             </div>
           ) : null}
         </div>
+        {!mine && telemetry && alwaysTelemetry ? (
+          <div data-testid="message-telemetry-inline" className="mt-1 flex select-none items-center gap-2 px-1 text-[10px] text-ink-muted">
+            {telemetry.model ? <span className="truncate" title={telemetry.model}>{telemetry.model}</span> : null}
+            {telemetry.elapsed_ms !== undefined ? <span>{formatTelemetryDuration(telemetry.elapsed_ms)}</span> : null}
+            {(telemetry.tokens_in !== undefined || telemetry.tokens_out !== undefined) ? (
+              <span>{telemetry.tokens_in ?? 0} in / {telemetry.tokens_out ?? 0} out</span>
+            ) : null}
+            {telemetry.cost_usd !== undefined && telemetry.cost_usd > 0 ? <span>{formatTelemetryCost(telemetry.cost_usd)}</span> : null}
+          </div>
+        ) : null}
         {message.reactions?.length ? (
           <div className="mt-1 flex flex-wrap gap-1 px-1" data-testid="message-reactions">
             {message.reactions.map((reaction, index) => (

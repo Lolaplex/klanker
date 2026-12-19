@@ -1735,6 +1735,7 @@ export function App() {
     let turnTokensIn = 0;
     let turnTokensOut = 0;
     let turnCostUsd = 0;
+    let turnModel = "";
     try {
       // Provider = raw host manifest name (acp.devin, lmstudio.local, …);
       // "" = host default. `/v1/model` owns execution-option memory now;
@@ -1865,11 +1866,12 @@ export function App() {
               turnTokensIn += ev.tokens_in || 0;
               turnTokensOut += ev.tokens_out || 0;
               turnCostUsd += ev.est_cost_usd || ev.cost_usd || 0;
+              if (ev.model) turnModel = String(ev.model);
               setChats((prev) =>
                 mapChat(prev, selKey, chatId, (item) => ({
                   ...item,
                   messages: item.messages.map((m) =>
-                    m.id === assistantId ? { ...m, tokens_in: turnTokensIn, tokens_out: turnTokensOut, cost_usd: turnCostUsd } : m
+                    m.id === assistantId ? { ...m, tokens_in: turnTokensIn, tokens_out: turnTokensOut, cost_usd: turnCostUsd, model: turnModel || m.model } : m
                   ),
                 }))
               );
@@ -1897,6 +1899,7 @@ export function App() {
                           tokens_in: turnTokensIn || undefined,
                           tokens_out: turnTokensOut || undefined,
                           cost_usd: turnCostUsd || undefined,
+                          model: turnModel || undefined,
                         }
                       : m
                   ),
@@ -1917,6 +1920,7 @@ export function App() {
             turnTokensIn = 0;
             turnTokensOut = 0;
             turnCostUsd = 0;
+            turnModel = "";
             turnFailure = "";
             lastEventAt = Date.now();
             setChats((prev) =>
@@ -3183,6 +3187,19 @@ export function App() {
                     />
                   </Suspense>
                 )}
+                {activeInstance && (
+                  <PluginRibbon
+                    entries={plugins.ribbon}
+                    order={ribbonOrder}
+                    plugins={plugins.plugins}
+                    activeKeys={activeRibbonKeys}
+                    onAction={onRibbonAction}
+                    onReorder={(next) => {
+                      setRibbonOrder(next);
+                      saveRibbonOrder(activeInstance.id, effectiveSelWs, next);
+                    }}
+                  />
+                )}
               </div>
             </>
           ) : (
@@ -3192,20 +3209,6 @@ export function App() {
           )}
         </div>
       </div>
-
-      {activeInstance && (
-        <PluginRibbon
-          entries={plugins.ribbon}
-          order={ribbonOrder}
-          plugins={plugins.plugins}
-          activeKeys={activeRibbonKeys}
-          onAction={onRibbonAction}
-          onReorder={(next) => {
-            setRibbonOrder(next);
-            saveRibbonOrder(activeInstance.id, effectiveSelWs, next);
-          }}
-        />
-      )}
 
       {plugins.host && openOverlays.map((key) => {
         const entry = plugins.overlays.find((o) => o.key === key);

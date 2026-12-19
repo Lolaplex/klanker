@@ -47,13 +47,13 @@ describe("theme switching propagates", () => {
         setThemePreference("dark");
       });
       assert.equal(document.documentElement.dataset.theme, "dark");
-      assert.equal((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement)?.content, "#000000");
+      assert.equal((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement)?.content, "#0B0B0D");
 
       await act(async () => {
         setThemePreference("light");
       });
       assert.equal(document.documentElement.dataset.theme, "light");
-      assert.equal((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement)?.content, "#ffffff");
+      assert.equal((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement)?.content, "#F5F5F7");
       assert.ok(modes.includes("light"), `theme root never saw light mode: ${modes.join(",")}`);
       assert.ok(modes.includes("dark"), `theme root never saw dark mode: ${modes.join(",")}`);
 
@@ -134,7 +134,7 @@ describe("dynamic renderer wiring (source-checked)", () => {
     const css = readFileSync("src/index.css", "utf-8");
     assert.ok(!src.includes('fill="#ffffff"') && !src.includes('fill="#000000"'), "hardcoded fills remain");
     assert.ok(src.includes("var(--brand-tile)") && src.includes("var(--brand-ink)"), "brand vars missing");
-    assert.ok(css.includes("--brand-tile: #000000") && css.includes("--brand-ink: #ffffff"), "inverted brand tokens missing");
+    assert.ok(css.includes("--brand-tile: #0B0B0D") && css.includes("--brand-ink: #F5F5F7"), "soft-monochrome brand tokens missing");
   });
 
   it("KlankerMark frame is seamless in dark mode and a crisp tile in light mode", () => {

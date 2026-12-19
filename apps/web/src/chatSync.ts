@@ -205,7 +205,7 @@ export function mergeMessages(local: ChatMessage[], server: ChatMessage[]): Chat
   // server row. Primary match is the merge key; right after a streaming
   // turn the server row carries a fresh eventId the local bubble never saw,
   // so fall back to (role, content) in order, consuming each donor once.
-  const META_KEYS = ["elapsed_ms", "thinking", "tokens_in", "tokens_out", "cost_usd"] as const;
+  const META_KEYS = ["elapsed_ms", "thinking", "tokens_in", "tokens_out", "cost_usd", "model"] as const;
   const localByKey = new Map<string, ChatMessage>();
   const fallbackPool = new Map<string, ChatMessage[]>();
   for (const m of local) {

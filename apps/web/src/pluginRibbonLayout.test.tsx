@@ -84,10 +84,11 @@ describe("plugin ribbon docked/mobile layout", () => {
       const ribbon = document.querySelector('[data-testid="plugin-ribbon"]') as HTMLElement;
       assert.ok(ribbon, "ribbon missing");
       const cls = ribbon.className;
-      for (const needle of ["hidden md:flex", "w-11", "shrink-0", "border-l", "bg-surface-raised/60", "gap-1.5"]) {
+      for (const needle of ["hidden md:flex", "w-11", "shrink-0", "border-l", "bg-surface", "gap-1.5"]) {
         assert.ok(cls.includes(needle), `docked ribbon missing ${needle}`);
       }
       const tokens = cls.split(/\s+/);
+      assert.ok(!cls.includes("bg-surface-raised"), "ribbon must not use the raised surface");
       for (const forbidden of ["fixed", "right-3", "top-16", "z-30", "rounded-xl", "shadow-lg", "backdrop-blur-md", "opacity-70"]) {
         assert.equal(tokens.includes(forbidden), false, `docked ribbon still has floating class ${forbidden}`);
       }
