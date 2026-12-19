@@ -1118,27 +1118,3 @@ function sidebarProps(overrides: Record<string, unknown> = {}) {
   } as never;
 }
 
-describe("trimmed sidebar background menu", () => {
-  it("keeps view + sort + collapse all and drops the quick-create actions", async () => {
-    const r = await renderInDom(
-      React.createElement(ContextMenuProvider, null, React.createElement(KlankerList, sidebarProps()))
-    );
-    try {
-      const target = document.querySelector('[data-sidebar-emptyspace="true"]') as HTMLElement;
-      assert.ok(target, "fill-height empty space missing");
-      await contextmenu(target);
-      const menu = document.querySelector('[data-testid="context-menu"]');
-      assert.ok(menu, "background menu did not open");
-      const text = menu.textContent || "";
-      for (const label of ["Grouped by Klanker", "All Chats", "Channel", "Last chatted", "Custom (drag order)", "Name (A–Z)", "Collapse all"]) {
-        assert.ok(text.includes(label), `menu item '${label}' missing`);
-      }
-      assert.ok(!text.includes("+ New Klanker"), "+ New Klanker must be removed from the menu");
-      assert.ok(!text.includes("+ New Chat"), "+ New Chat must be removed from the menu");
-      const items = menu.querySelectorAll('[role="menuitem"]');
-      assert.equal(items.length, 7, `expected exactly 7 menu items, got ${items.length}`);
-    } finally {
-      r.unmount();
-    }
-  });
-});

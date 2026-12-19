@@ -195,14 +195,14 @@ describe("W19 Klanker terminology", () => {
     assert.ok(!visibleText.includes("The persona is"), "old activity-style persona copy leaked");
   });
 
-  it("KlankerList renders Klanker empty/add/menu terminology", async () => {
+  it("KlankerList renders the herder entry with Klanker terminology and no persona copy", async () => {
     const baseProps = {
       workspaces: [{ id: "alpha", label: "Alpha", kind: "local" }],
       wsHostsOf: () => undefined,
-      personasOf: () => [] as { id: string; name?: string; role?: string }[],
+      personasOf: () => [{ id: "nova", name: "Nova", role: "coder" }],
       sessionRowsOf: (): SessionRow[] => [],
       selWs: "alpha",
-      selPersona: "default",
+      selPersona: "nova",
       openChatId: null,
       width: 260,
       collapsed: false,
@@ -219,42 +219,18 @@ describe("W19 Klanker terminology", () => {
       onNewPersona: () => {},
       onDeletePersona: () => {},
     };
-    const empty = await renderInDom(
+    const r = await renderInDom(
       React.createElement(ContextMenuProvider, null, React.createElement(KlankerList, { ...baseProps } as never))
     );
     try {
-      assert.ok(empty.html().includes("no Klankers yet"), "empty state missing");
-      assert.ok(empty.html().includes("new Klanker"), "add row missing");
-      assert.ok(!empty.html().includes("persona"), "persona copy leaked in empty sidebar");
+      const herder = document.querySelector('[data-testid="herder-home-entry"]') as HTMLElement;
+      assert.ok(herder, "herder entry missing");
+      assert.ok((herder.textContent || "").includes("Nova"), "herder entry does not show the Klanker name");
+      assert.ok(!(document.body.textContent || "").toLowerCase().includes("persona"), "persona copy leaked in sidebar");
+      assert.ok(!r.html().includes("new Klanker"), "legacy add-persona row still rendered");
+      assert.equal(document.querySelector('[data-sidebar-item="persona"]'), null, "persona tree rows still rendered");
     } finally {
-      empty.unmount();
-    }
-
-    document.body.innerHTML = "";
-    const withPersona = await renderInDom(
-      React.createElement(
-        ContextMenuProvider,
-        null,
-        React.createElement(KlankerList, {
-          ...baseProps,
-          personasOf: () => [{ id: "nova", name: "Nova", role: "coder" }],
-        } as never)
-      )
-    );
-    try {
-      const row = [...document.querySelectorAll("button")].find((b) => (b.textContent || "").includes("Nova")) as HTMLButtonElement;
-      assert.ok(row, "Klanker row missing");
-      await act(async () => {
-        row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
-      });
-      const menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      assert.ok(menu, "context menu missing");
-      for (const label of ["New chat", "Edit Klanker", "Archive Klanker"]) {
-        assert.ok((menu.textContent || "").includes(label), `menu missing ${label}`);
-      }
-      assert.ok(!(menu.textContent || "").includes("persona"), "persona copy leaked in context menu");
-    } finally {
-      withPersona.unmount();
+      r.unmount();
     }
   });
 

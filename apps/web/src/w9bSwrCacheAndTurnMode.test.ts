@@ -456,16 +456,3 @@ describe("W9B turn mode and tier wire", () => {
   });
 });
 
-describe("W9B sidebar craft", () => {
-  it("uses zero-layout-shift inline rename typography and 120ms hover prefetch wiring", () => {
-    const src = readFileSync("src/components/KlankerList.tsx", "utf-8");
-    assert.ok(src.includes("font-mono text-[11px] leading-normal"), "rename input does not inherit row typography");
-    assert.ok(src.includes("border-b border-strong"), "rename input misses crisp monochrome underline");
-    assert.ok(src.includes('setRenameText(s.label); setRenaming("");'), "Escape does not restore the prior title");
-    assert.ok(src.includes("}, 120);"), "hover prefetch is not debounced to 120ms");
-    assert.ok(src.includes("onPointerEnter={() => schedulePrefetch"), "session rows lack hover prefetch");
-    assert.ok(src.includes("onPointerDown={() => schedulePrefetch"), "session rows lack pointerdown warmup");
-    const app = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(app.includes("onPrefetchSession={tree.prefetchSession}"), "App does not wire hover prefetch");
-  });
-});

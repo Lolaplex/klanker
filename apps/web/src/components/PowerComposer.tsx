@@ -587,7 +587,7 @@ export function PowerComposer(props: {
               ))}
               {mentions.map((m, i) => (
                 <button key={`${m.kind}:${m.label}`} type="button" onMouseDown={(e) => { e.preventDefault(); chooseMention(m); }} className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[11px] ${i === menuIndex ? "bg-hover text-ink-primary" : "text-ink-secondary"}`}>
-                  <span className="uppercase text-[9px] text-ink-muted">{m.kind}</span><span className="truncate">{m.label}</span>
+                  <span className={`uppercase text-[9px] ${m.kind === "persona" ? "rounded-full border border-accent px-1 text-accent" : "text-ink-muted"}`} data-mention-kind={m.kind}>{m.kind === "persona" ? "specialist" : m.kind}</span><span className="truncate">{m.label}</span>
                 </button>
               ))}
             </div>

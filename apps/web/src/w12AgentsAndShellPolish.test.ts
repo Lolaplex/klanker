@@ -421,10 +421,10 @@ describe("W12D fixed dialogs and shell cleanup", () => {
       assert.equal(aside.querySelector('[data-testid="sidebar-icon-rail"]'), null, "overlay icon rail remains");
       assert.equal(aside.querySelector('button[aria-label="Settings"]'), null, "bottom rail Settings duplicate remains");
       assert.equal([...aside.querySelectorAll('button[aria-label="Expand sidebar"]')].length, 1, "duplicate rail expander remains");
-      assert.ok(aside.querySelector('button[aria-label="Klanker Nova"]'), "persona avatar missing from collapsed rail");
+      assert.ok(aside.querySelector('button[aria-label="Herder Nova"]'), "herder avatar missing from collapsed rail");
       assert.ok(aside.querySelector('button[aria-label="Switch workspace"]'), "collapsed workspace switcher missing");
       const listSrc = src("src/components/KlankerList.tsx");
-      assert.ok(listSrc.includes("sidebar-reveal-choreo"), "continuous reveal choreography missing");
+      assert.ok(listSrc.includes('data-testid="herder-home-entry"'), "herder home entry missing from sidebar source");
       assert.ok(!listSrc.includes("sidebar-icon-rail"), "separate rail implementation remains");
       assert.ok(!listSrc.includes(">KLANKER<"), "KLANKER wordmark remains in source");
     } finally {

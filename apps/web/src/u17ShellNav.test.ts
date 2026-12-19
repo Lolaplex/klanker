@@ -130,61 +130,40 @@ describe("unified 44px shell header", () => {
 });
 
 describe("sidebar navigation", () => {
-  it("renders search, resize handle, rich git metadata, rename and fork controls", async () => {
+  it("renders the herder entry, search trigger, resize handle and missions lane", async () => {
     const r = await renderInDom(React.createElement(KlankerList, listProps));
     try {
       const html = r.html();
-      assert.ok(html.includes("Search chats…"), "sidebar search missing");
+      assert.ok(html.includes("Search (⌘K)"), "sidebar search trigger missing");
       assert.ok(html.includes("Resize sidebar"), "resize handle missing");
-      assert.ok(html.includes("feat/ui-u17"), "branch metadata missing");
-      assert.ok(html.includes("klanker"), "repo metadata missing");
-      assert.ok(html.includes("wip"), "unpushed WIP badge missing");
-      // Inline hover edit/fork/delete buttons are gone — session actions live
-      // in the right-click context menu; rename stays reachable via double-click.
-      assert.ok(!html.includes('title="Rename chat"'), "inline hover rename button still rendered");
-      assert.ok(!html.includes('title="Fork chat"'), "inline hover fork button still rendered");
-      assert.ok(!html.includes('title="Delete session"'), "inline hover delete button still rendered");
-      assert.ok(!html.includes('title="Edit Klanker'), "inline hover persona edit button still rendered");
-      assert.ok(!html.includes('title="Archive Klanker"'), "inline hover persona archive button still rendered");
+      assert.ok(html.includes('data-testid="herder-home-entry"'), "herder entry missing");
+      assert.ok(html.includes('data-testid="active-missions-section"'), "active missions section missing");
+      assert.ok(html.includes("No active missions"), "missions empty state missing");
+      assert.ok(!html.includes('data-testid="continuum-mode-toggle"'), "continuum toggle must never render");
+      assert.ok(!html.includes("+ new chat"), "legacy new-chat affordance still rendered");
     } finally {
       r.unmount();
     }
   });
 
-  it("uses thumb-height search and new-chat controls on mobile while keeping desktop density", async () => {
+  it("uses a thumb-height search trigger on mobile while keeping desktop density", async () => {
     const r = await renderInDom(React.createElement(KlankerList, listProps));
     try {
-      const html = r.html();
-      assert.ok(html.includes("flex h-11 items-center rounded-md border border-subtle bg-elevated md:h-8"), "sidebar action rows must be 44px on mobile, 32px on desktop");
-      assert.ok(html.includes("md:h-8 md:w-8"), "action icon cells must return to desktop density at md:");
-      const input = document.querySelector('input[aria-label="Filter sidebar"]') as HTMLInputElement;
-      assert.ok(input.className.includes("h-11") && input.className.includes("md:h-8"), "filter input must be thumb-height on mobile");
+      const trigger = document.querySelector('[data-testid="sidebar-search-trigger"]') as HTMLElement;
+      assert.ok(trigger, "search trigger missing");
+      assert.ok(trigger.className.includes("h-11") && trigger.className.includes("md:h-8"), "search trigger must be thumb-height on mobile, dense on desktop");
     } finally {
       r.unmount();
     }
   });
 
-  it("filters sessions by title and collapses to the 52px icon rail when requested", async () => {
-    const r = await renderInDom(React.createElement(KlankerList, listProps));
-    try {
-      const input = document.querySelector('input[aria-label="Filter sidebar"]') as HTMLInputElement;
-      assert.ok(input, "filter input missing");
-      await act(async () => {
-        setInputValue(input, "release");
-      });
-      await new Promise((res) => setTimeout(res, 20));
-      const sessionRows = Array.from(document.querySelectorAll("[data-session-row]")).map((el) => el.textContent || "");
-      assert.ok(sessionRows.some((text) => text.includes("write release notes")), "matching session filtered out");
-      assert.ok(!sessionRows.some((text) => text.includes("fix the shell navigation")), "non-matching session still visible");
-    } finally {
-      r.unmount();
-    }
+  it("collapses to the 52px icon rail when requested", async () => {
     const collapsed = await renderInDom(React.createElement(KlankerList, { ...listProps, collapsed: true }));
     try {
       assert.ok(collapsed.html().includes("sidebar-collapsed"), "collapsed marker missing");
-      assert.ok(collapsed.html().includes("sidebar-reveal-choreo"), "continuous reveal choreography missing");
       assert.ok(!collapsed.html().includes("sidebar-icon-rail"), "overlay icon rail remains");
       assert.ok(collapsed.html().includes("md:w-[52px]"), "52px rail width missing");
+      assert.ok(collapsed.html().includes('data-testid="herder-home-entry"'), "herder entry missing from collapsed rail");
     } finally {
       collapsed.unmount();
     }

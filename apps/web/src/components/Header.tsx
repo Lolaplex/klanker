@@ -297,22 +297,18 @@ const HeaderBase: React.FC<HeaderProps> = ({
         <nav aria-label="Current context" className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden font-mono text-[11px]" data-tauri-drag-region>
           {activeInstance ? (
             <>
-              <button type="button" onClick={onOpenWorkspace} className="max-w-32 truncate rounded px-1 py-1 text-left font-semibold text-ink-primary hover:bg-hover" title="Workspace settings">
-                {workspaceLabel || selWs || activeInstance.name}
+              <button type="button" onClick={onOpenWorkspace} className="max-w-48 truncate rounded px-1 py-1 text-left font-semibold text-ink-primary hover:bg-hover" title="Workspace settings" data-testid="herder-context">
+                <span className="inline-flex min-w-0 items-center gap-1">
+                  {personaMark}
+                  <span>{personaLabel || selPersona || "Klanker"}</span>
+                  <span className="text-ink-dim">·</span>
+                  <span className="text-ink-secondary">{workspaceLabel || selWs || activeInstance.name}</span>
+                </span>
               </button>
               {workspaceUnread > 0 && (
                 <span className="rounded-full bg-accent px-1 text-[9px] text-accent-ink" aria-label={`${workspaceUnread} open handoffs`}>
                   {workspaceUnread}
                 </span>
-              )}
-              {selPersona && (
-                <>
-                  <span className="text-ink-dim">/</span>
-                  <span className="inline-flex min-w-0 items-center gap-1">
-                    {personaMark}
-                    <span className="max-w-24 truncate text-ink-secondary">{personaLabel || selPersona}</span>
-                  </span>
-                </>
               )}
               {chatTitle && (
                 <>

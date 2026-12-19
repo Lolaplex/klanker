@@ -2,10 +2,6 @@ import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import React, { act } from "react";
-import { createRoot } from "react-dom/client";
-import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
-import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import {
   parseKlankerProtocolUri,
   parseLaunchDeepLink,
@@ -148,108 +144,5 @@ describe("continuum session model", () => {
     assert.equal(loadContinuumMode(storage), true);
     saveContinuumMode(false, storage);
     assert.equal(loadContinuumMode(storage), false);
-  });
-});
-
-
-async function renderLane(rows: SessionRow[]) {
-  const host = document.createElement("div");
-  document.body.appendChild(host);
-  const root = createRoot(host);
-  const props = {
-    workspaces: [{ id: "alpha", label: "Alpha" }],
-    wsHostsOf: () => undefined,
-    personasOf: () => [{ id: "nova", name: "Nova" }],
-    sessionRowsOf: () => rows,
-    selWs: "alpha",
-    selPersona: "nova",
-    openChatId: null,
-    width: 260,
-    collapsed: false,
-    onResize: () => {},
-    onToggleCollapse: () => {},
-    onExpandWs: () => {},
-    onExpandPersona: () => {},
-    onSelectChat: () => {},
-    onNewChat: () => {},
-    onDeleteChat: () => {},
-    onNewWorkspace: () => {},
-    onDeleteWorkspace: () => {},
-    onWorkspaceSettings: () => {},
-    onNewPersona: () => {},
-    onDeletePersona: () => {},
-  };
-  await act(async () => {
-    root.render(React.createElement(ContextMenuProvider, null, React.createElement(KlankerList, props as never)));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  return {
-    unmount: () => {
-      act(() => root.unmount());
-      host.remove();
-    },
-  };
-}
-
-const laneRows = (): SessionRow[] => [
-  { chatId: "c-new", session: "ses_new", label: "Newer thread", pending: false, created_at: "2024-03-01T10:00:00Z" },
-  { chatId: "c-main", session: "ses_main", label: "Main thread", pending: false, created_at: "2024-01-01T10:00:00Z" },
-  { chatId: "c-scoped", session: "ses_scoped", label: "Scoped fix", pending: false, kind: "mission", created_at: "2024-04-01T10:00:00Z" },
-];
-
-describe("continuum sidebar lane", () => {
-  it("keeps the legacy flat lane by default", async () => {
-    localStorage.removeItem(CONTINUUM_MODE_KEY);
-    const r = await renderLane(laneRows());
-    try {
-      assert.equal(document.querySelector('[data-testid="continuum-primary"]'), null);
-      assert.equal(document.querySelectorAll('[data-session-row="true"]').length, 3);
-    } finally {
-      r.unmount();
-      localStorage.removeItem(CONTINUUM_MODE_KEY);
-    }
-  });
-
-  it("renders one oldest durable primary plus a compact scoped missions group when enabled", async () => {
-    localStorage.setItem(CONTINUUM_MODE_KEY, "1");
-    await import("./components/ContinuumSessionLane.tsx");
-    const r = await renderLane(laneRows());
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
-    try {
-      const primary = document.querySelector('[data-testid="continuum-primary"]');
-      assert.ok(primary, "primary continuum row missing");
-      assert.ok(primary.textContent?.includes("Main thread"));
-      const group = document.querySelector('[data-testid="missions-group"]');
-      assert.ok(group, "missions group missing");
-      assert.ok(group.textContent?.includes("Missions (2)"));
-      assert.ok(group.textContent?.includes("Newer thread"));
-      assert.ok(group.textContent?.includes("Scoped fix"));
-      assert.equal(document.querySelectorAll('[data-session-row="true"]').length, 3, "rows duplicated across flat/grouped lanes");
-    } finally {
-      r.unmount();
-      localStorage.removeItem(CONTINUUM_MODE_KEY);
-    }
-  });
-
-  it("toggle button persists the preference and swaps into the grouped lane", async () => {
-    localStorage.removeItem(CONTINUUM_MODE_KEY);
-    const r = await renderLane(laneRows());
-    try {
-      const toggle = document.querySelector('[data-testid="continuum-mode-toggle"]') as HTMLButtonElement;
-      assert.ok(toggle, "sidebar continuum toggle missing");
-      assert.equal(toggle.getAttribute("aria-pressed"), "false");
-      await act(async () => {
-        toggle.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      assert.equal(localStorage.getItem(CONTINUUM_MODE_KEY), "1");
-      assert.equal(toggle.getAttribute("aria-pressed"), "true");
-      assert.ok(document.querySelector('[data-testid="continuum-primary"]'), "grouped lane did not mount after toggle");
-    } finally {
-      r.unmount();
-      localStorage.removeItem(CONTINUUM_MODE_KEY);
-    }
   });
 });
