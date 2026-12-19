@@ -1,0 +1,210 @@
+"""MAIN-2: specialist registry + delegation bridge contract."""
+import json
+import time
+
+import pytest
+from agents_keys.store import mint
+from agents_store.db import connect
+from agents_store import mission_store
+from agents_workspace import Host
+
+from klanker import delegation
+from klanker.specialists import get_specialist, list_specialist_rows
+from klanker.store_domains import ensure_domains
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = Host.from_env()
+    row = host.create("w1")
+    mint("device")
+    return row
+
+
+@pytest.fixture
+def conn(ws):
+    c = connect(ws.dir / "store.db", check_same_thread=False)
+    ensure_domains(c)
+    yield c
+    c.close()
+
+
+def _mk_specialist(ws, pid, *, accepts=True, role="specialist"):
+    pdir = ws.personas / pid
+    pdir.mkdir(parents=True, exist_ok=True)
+    row = {"id": pid, "name": pid.title(), "accepts_messages": accepts}
+    if role:
+        row["role"] = role
+    (pdir / "persona.json").write_text(json.dumps(row), encoding="utf-8")
+
+
+def test_registry_only_specialists(ws):
+    _mk_specialist(ws, "coder")
+    _mk_specialist(ws, "legacy", role="")
+    rows = list_specialist_rows(ws)
+    ids = {r["id"] for r in rows}
+    assert "coder" in ids
+    assert "legacy" not in ids
+    assert get_specialist(ws, "coder") is not None
+    assert get_specialist(ws, "legacy") is None
+    assert get_specialist(ws, "ghost") is None
+
+
+def test_privacy_safe_env_strips_user_plane():
+    env = delegation.privacy_safe_env({"AGENTS_USER": "u1", "AGENTS_USER_DIR": "/x", "PATH": "p"})
+    assert "AGENTS_USER" not in env
+    assert "AGENTS_USER_DIR" not in env
+    assert env["PATH"] == "p"
+
+
+def test_delegate_unknown_specialist_blocked(ws, conn):
+    from agents_relay import events as relay_events
+
+    relay_events.reset_bus()
+    with pytest.raises(delegation.DelegationError) as exc:
+        delegation.delegate_task(ws, conn, specialist="ghost", task_brief="do x")
+    assert exc.value.status == 404
+    rows = relay_events.replay_after(0, workspace="w1")
+    blocked = [r for r in rows if r["kind"] == "delegation.blocked"]
+    assert blocked
+    payload = blocked[-1]["payload"]
+    assert payload["specialist"] == "ghost"
+    assert isinstance(payload["summary"], str)
+    relay_events.reset_bus()
+
+
+def test_delegate_paused_specialist_blocked(ws, conn):
+    _mk_specialist(ws, "coder", accepts=False)
+    with pytest.raises(delegation.DelegationError) as exc:
+        delegation.delegate_task(ws, conn, specialist="coder", task_brief="do x")
+    assert exc.value.status == 409
+
+
+def test_delegate_happy_path_supervised(ws, conn):
+    from agents_relay import events as relay_events
+
+    relay_events.reset_bus()
+    _mk_specialist(ws, "coder")
+
+    class Res:
+        reply = "ledger reconciled, diff zero"
+        returncode = 0
+
+    def fake_run_turn(**kwargs):
+        assert kwargs["persona"] == "coder"
+        assert kwargs["workspace"] == "w1"
+        return Res()
+
+    receipt = delegation.delegate_task(
+        ws, conn, specialist="coder", task_brief="reconcile the ledger",
+        run_turn=fake_run_turn)
+    assert receipt["mission_id"]
+    assert receipt["task_id"]
+    assert receipt["message_id"]
+
+    # a2a brief is scoped and signed onto the canonical lane
+    mission = mission_store.get_mission(conn, receipt["mission_id"])
+    assert mission is not None
+    assert "coder" in mission["participants"]
+    assert any(l["ref"] == receipt["task_id"] for l in mission["links"])
+
+    # wait for the supervision thread to finish
+    deadline = time.time() + 5
+    done = []
+    while time.time() < deadline:
+        done = [r for r in relay_events.replay_after(0, workspace="w1")
+                if r["kind"] == "delegation.done"]
+        if done:
+            break
+        time.sleep(0.05)
+    assert done, "delegation.done never emitted"
+    payload = done[-1]["payload"]
+    assert payload["mission_id"] == receipt["mission_id"]
+    assert payload["task_id"] == receipt["task_id"]
+    assert payload["specialist"] == "coder"
+    assert "ledger reconciled" in payload["summary"]
+
+    started = [r for r in relay_events.replay_after(0, workspace="w1")
+               if r["kind"] == "delegation.started"]
+    assert started
+    # distiller folded the terminal transition into the mission
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        mission = mission_store.get_mission(conn, receipt["mission_id"])
+        if any(str(m.get("evidence_ref") or "") == receipt["task_id"]
+               for m in mission["milestones"]):
+            break
+        time.sleep(0.05)
+    assert any(str(m.get("evidence_ref") or "") == receipt["task_id"]
+               for m in mission_store.get_mission(conn, receipt["mission_id"])["milestones"])
+    relay_events.reset_bus()
+
+
+def test_delegate_failed_run_emits_failed(ws, conn):
+    from agents_relay import events as relay_events
+
+    relay_events.reset_bus()
+    _mk_specialist(ws, "coder")
+
+    def fake_run_turn(**kwargs):
+        return {"reply": "", "returncode": 2}
+
+    receipt = delegation.delegate_task(
+        ws, conn, specialist="coder", task_brief="impossible task",
+        run_turn=fake_run_turn)
+    deadline = time.time() + 5
+    failed = []
+    while time.time() < deadline:
+        failed = [r for r in relay_events.replay_after(0, workspace="w1")
+                  if r["kind"] == "delegation.failed"]
+        if failed:
+            break
+        time.sleep(0.05)
+    assert failed
+    assert failed[-1]["payload"]["task_id"] == receipt["task_id"]
+    relay_events.reset_bus()
+
+
+def test_delegate_http_route_auth_and_dispatch(ws, conn, monkeypatch):
+    import agents_relay.http_adapter as ha
+
+    from klanker import mgmt
+
+    monkeypatch.setattr(ha, "_check_secret", lambda *a, **k: False)
+
+    class H:
+        def __init__(self, path, body=None):
+            self.path = path
+            self.relay_secret = "sec"
+            self._body = body or {}
+            self.error = None
+            self.json_body = None
+
+        def _auth_ctx(self):
+            return {"kind": "admin"}
+
+        def _read_json(self):
+            return self._body
+
+        def _write_json(self, payload, status):
+            self.json_body = (status, payload)
+
+        def send_error(self, code, msg=""):
+            self.error = (code, msg)
+
+    h = H("/v1/workspaces/w1/delegations", {"specialist": "coder", "task_brief": "x"})
+    assert mgmt._dispatch(h, "POST") is True
+    assert h.error[0] == 401
+
+    monkeypatch.setattr(ha, "_check_secret", lambda *a, **k: True)
+    monkeypatch.setattr(delegation, "_default_run_turn",
+                        lambda **kw: {"reply": "ok", "returncode": 0})
+    _mk_specialist(ws, "coder")
+    h = H("/v1/workspaces/w1/delegations", {"specialist": "coder", "task_brief": "do y"})
+    assert mgmt._dispatch(h, "POST") is True
+    assert h.error is None
+    status, payload = h.json_body
+    assert status == 201
+    assert payload["specialist"] == "coder"
+    assert payload["mission_id"]

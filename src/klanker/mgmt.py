@@ -2685,6 +2685,23 @@ def _dispatch(h: Any, method: str) -> bool:
 
         if a2a_http.route_match(path.rstrip("/")):
             return a2a_http.dispatch(h, method, path.rstrip("/"), query)
+    if path.startswith("/v1/workspaces/"):
+        from . import delegation
+
+        if delegation.delegate_route(h, method, path.rstrip("/"), query):
+            return True
+    mission_parts = path.rstrip("/").split("/")
+    if len(mission_parts) >= 3 and mission_parts[1] == "v1" and mission_parts[2] in (
+            "missions", "main-client", "specialists"):
+        if not _operator_edge_allowed(h, query, "mission/main-client"):
+            return True
+        if mission_parts[2] == "missions":
+            from . import mission_http
+
+            return mission_http.dispatch(h, method, path.rstrip("/"), query)
+        from . import main_client_http
+
+        return main_client_http.dispatch(h, method, path.rstrip("/"), query)
     if path.startswith("/v1/workspaces/") \
             and path.rstrip("/").endswith("/repo-paths"):
         _repo_paths(h, method, path.rstrip("/"), query)
@@ -2780,6 +2797,14 @@ def handler_class(base: type) -> type:
         def do_PUT(self) -> None:
             if not _dispatch(self, "PUT"):
                 fn = getattr(super(), "do_PUT", None)
+                if fn is not None:
+                    fn()
+                else:
+                    self.send_error(501)
+
+        def do_PATCH(self) -> None:
+            if not _dispatch(self, "PATCH"):
+                fn = getattr(super(), "do_PATCH", None)
                 if fn is not None:
                     fn()
                 else:

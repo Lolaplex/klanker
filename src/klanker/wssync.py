@@ -707,14 +707,23 @@ def _memory_has_custom_files(root: Path) -> bool:
 
 
 def _stock_default_persona(path: Path, persona: str) -> bool:
-    """True only for the untouched manifest Host.create mints."""
+    """True only for the untouched manifest Host.create mints.
+
+    Since the MAIN-1 userplane wave the stock manifest also carries the
+    canonical ``role: specialist`` marker — a seeded stock role is not
+    user data, any other role value is.
+    """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return False
-    return isinstance(data, dict) \
-        and set(data) <= {"id", "created_at"} \
-        and str(data.get("id") or persona) == persona
+    if not isinstance(data, dict) or str(data.get("id") or persona) != persona:
+        return False
+    keys = set(data)
+    if keys <= {"id", "created_at"}:
+        return True
+    return keys <= {"id", "created_at", "role"} \
+        and str(data.get("role") or "").strip() == "specialist"
 
 
 def _personas_have_custom_files(ws) -> bool:

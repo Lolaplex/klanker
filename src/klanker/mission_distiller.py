@@ -1,0 +1,192 @@
+"""Incremental mission distillation (klanker MISSION-2).
+
+The distiller is incremental-only by contract: it runs on a task status
+transition, a produced artifact, or session settle — never as a bulk
+re-scan. Every write goes through ``automatic=True`` so user locks
+(``title_locked``/``status_locked``) gate it at the store layer; a locked
+field is a loud skip, not a forced overwrite.
+
+Lifecycle automation:
+
+- auto-close: when every task link of a mission is observed done, the
+  mission closes ``done``.
+- auto-archive: an auto-managed mission with no update for more than
+  seven days is archived by :func:`sweep_inactive`.
+
+Every state or summary change emits one best-effort ``mission.updated``
+SSE — emission never blocks or rolls back the write.
+"""
+from __future__ import annotations
+
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+from agents_store import mission_store
+
+ARCHIVE_AFTER_SEC = 7 * 24 * 3600
+TERMINAL_TASK_STATUSES = {"done", "failed", "stopped", "cancelled"}
+
+
+def emit_mission_changed(ws_id: str, mission_id: str, **extra: Any) -> None:
+    """Best-effort mission.updated SSE; absence of the bus is inert."""
+    try:
+        from agents_relay import events as relay_events
+
+        relay_events.emit_mission_updated(
+            {"mission_id": str(mission_id), **extra},
+            workspace=str(ws_id or ""),
+        )
+    except Exception:  # noqa: BLE001 - SSE is fan-out, never write-gating
+        pass
+
+
+def _parse_iso(value: Any) -> float:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _iso_now(now: float | None = None) -> str:
+    stamp = time.time() if now is None else float(now)
+    return datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+
+
+def distill_task_transition(
+    conn,
+    ws,
+    *,
+    mission_id: str,
+    task_id: str,
+    status: str,
+    summary: str = "",
+    now: float | None = None,
+    actor: str = "mission-distiller",
+) -> dict[str, Any]:
+    """Fold one task status transition into its mission, incrementally.
+
+    Adds exactly one milestone, refreshes ``next_action``, and auto-closes
+    the mission when every linked task reached a terminal state. Locked
+    fields are respected: a locked auto-close is skipped loudly in the
+    result (``locked=True``), never forced.
+    """
+    ws_id = str(getattr(ws, "id", "") or "")
+    mission = mission_store.get_mission(conn, mission_id)
+    if mission is None:
+        raise mission_store.MissionNotFound(f"mission not found: {mission_id}")
+    status = str(status or "").strip() or "note"
+    stamp = _iso_now(now)
+    text = str(summary or "").strip() or f"task {task_id} -> {status}"
+    kind = "outcome" if status == "done" else ("correction" if status in TERMINAL_TASK_STATUSES else "note")
+    out: dict[str, Any] = {"mission_id": mission["mission_id"], "locked": False, "closed": False}
+
+    mission_store.add_milestone(
+        conn, mission_id, kind=kind, text=text[:500],
+        evidence_ref=str(task_id or "") or None, ts=stamp, actor=actor)
+
+    decisions = list(mission["summary"].get("decisions") or [])
+    outcomes = list(mission["summary"].get("outcomes") or [])
+    if status == "done" and text not in outcomes:
+        outcomes.append(text[:200])
+    next_action = "" if status in TERMINAL_TASK_STATUSES else f"task {task_id} {status}"
+    mission_store.set_summary(
+        conn, mission_id, decisions=decisions, outcomes=outcomes[-20:],
+        next_action=next_action, automatic=True, now=stamp, actor=actor)
+    emit_mission_changed(ws_id, mission["mission_id"], reason="task-transition",
+                         task_id=str(task_id), status=status)
+
+    # Auto-close: every linked task's latest observed transition is terminal.
+    fresh = mission_store.get_mission(conn, mission_id)
+    if fresh is not None and str(fresh["meta"].get("status")) not in ("done", "archived"):
+        task_refs = [str(l.get("ref") or "") for l in fresh.get("links") or []
+                     if str(l.get("kind") or "") == "task"]
+        if task_refs and status in TERMINAL_TASK_STATUSES:
+            milestones = list(fresh.get("milestones") or [])
+            def _terminal(ref: str) -> bool:
+                seen = [m for m in milestones if str(m.get("evidence_ref") or "") == ref]
+                if not seen:
+                    return False
+                return str(seen[-1].get("kind") or "") in ("outcome", "correction")
+            if all(_terminal(ref) for ref in task_refs):
+                try:
+                    mission_store.update_mission(
+                        conn, mission_id, status="done", automatic=True,
+                        now=stamp, actor=actor)
+                    out["closed"] = True
+                    mission_store.add_milestone(
+                        conn, mission_id, kind="close",
+                        text="auto-closed: all linked tasks terminal", ts=stamp, actor=actor)
+                    emit_mission_changed(ws_id, mission["mission_id"], reason="auto-close",
+                                         status="done")
+                except mission_store.MissionLockedError:
+                    out["locked"] = True
+    return out
+
+
+def distill_artifact(
+    conn,
+    ws,
+    *,
+    mission_id: str,
+    artifact_ref: str,
+    summary: str = "",
+    now: float | None = None,
+    actor: str = "mission-distiller",
+) -> dict[str, Any]:
+    """Fold one produced artifact into its mission (link + outcome milestone)."""
+    ws_id = str(getattr(ws, "id", "") or "")
+    mission = mission_store.get_mission(conn, mission_id)
+    if mission is None:
+        raise mission_store.MissionNotFound(f"mission not found: {mission_id}")
+    stamp = _iso_now(now)
+    attached = False
+    if not any(str(l.get("ref") or "") == str(artifact_ref) and str(l.get("kind") or "") == "artifact"
+               for l in mission.get("links") or []):
+        mission_store.add_link(conn, mission_id, kind="artifact", ref=str(artifact_ref), actor=actor)
+        attached = True
+    mission_store.add_milestone(
+        conn, mission_id, kind="outcome",
+        text=(str(summary or "").strip() or f"artifact {artifact_ref}")[:500],
+        evidence_ref=str(artifact_ref), ts=stamp, actor=actor)
+    emit_mission_changed(ws_id, mission["mission_id"], reason="artifact",
+                         artifact=str(artifact_ref))
+    return {"mission_id": mission["mission_id"], "attached": attached}
+
+
+def sweep_inactive(conn, ws, *, now: float | None = None,
+                   inactive_sec: float = ARCHIVE_AFTER_SEC,
+                   actor: str = "mission-distiller") -> list[dict[str, Any]]:
+    """Auto-archive auto-managed missions inactive for more than 7 days.
+
+    Manual (pinned) missions are never auto-archived — the user owns their
+    lifecycle. Locked statuses are skipped loudly in the result rows.
+    """
+    ws_id = str(getattr(ws, "id", "") or "")
+    stamp = time.time() if now is None else float(now)
+    archived: list[dict[str, Any]] = []
+    try:
+        missions = mission_store.list_missions(conn)
+    except Exception:  # noqa: BLE001 - projection failure means nothing to sweep
+        return archived
+    for mission in missions:
+        meta = mission.get("meta") or {}
+        if str(meta.get("status")) in ("done", "archived") and meta.get("closed_at"):
+            continue
+        if not meta.get("auto_managed"):
+            continue
+        updated = _parse_iso(meta.get("updated_at") or meta.get("created_at"))
+        if not updated or stamp - updated <= inactive_sec:
+            continue
+        row = {"mission_id": mission["mission_id"], "locked": False, "archived": False}
+        try:
+            mission_store.update_mission(
+                conn, mission["mission_id"], status="archived",
+                automatic=True, now=stamp, actor=actor)
+            row["archived"] = True
+            emit_mission_changed(ws_id, mission["mission_id"], reason="auto-archive",
+                                 status="archived")
+        except mission_store.MissionLockedError:
+            row["locked"] = True
+        archived.append(row)
+    return archived

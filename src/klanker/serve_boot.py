@@ -492,6 +492,24 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                     "action": "exception", "error": str(exc),
                     "sync": "disabled"})
 
+            # MAIN-1 boot/migration integration: exactly one user-plane main
+            # client exists (seeded once from the default persona) and every
+            # preserved persona manifest carries role=specialist. Idempotent
+            # and best-effort — a failure here never blocks serve, because
+            # the management surface re-ensures the profile on every read.
+            try:
+                from agents_workspace import userplane as _up
+
+                mc_migration = _up.migrate_main_client_plane(host)
+                if mc_migration.get("created") or mc_migration.get("specialists"):
+                    log.info(
+                        "main-client migration: created=%s specialists=%s",
+                        mc_migration.get("created"),
+                        {k: len(v) for k, v in (mc_migration.get("specialists") or {}).items()},
+                    )
+            except Exception as exc:  # never block serve on a best-effort migration
+                log.warning("main-client migration failed: %s", exc)
+
             if has_harness:
                 from .routine import start_ticker
 
