@@ -263,7 +263,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </p>
             </div>
             <UpdaterSection />
-            <PasskeysCard />
+            <PasskeysCard instance={instance ?? null} />
             <div className="border border-subtle rounded-md p-3">
               <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">This device</div>
               <label className="flex flex-col gap-1">

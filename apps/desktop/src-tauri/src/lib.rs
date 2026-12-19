@@ -1,3 +1,4 @@
+pub mod ambient;
 pub mod autostart;
 pub mod deep_link;
 pub mod discovery;
@@ -334,6 +335,10 @@ pub fn run() {
             registry::instance_save,
             registry::instance_delete,
             discovery::discover_peers,
+            ambient::ambient_shortcuts,
+            ambient::ambient_capture_context,
+            ambient::ambient_inject_text,
+            ambient::ambient_stop_speech,
             quick_ask::get_quick_ask_config,
             quick_ask::set_quick_ask_config,
             quick_ask::hide_quick_ask,

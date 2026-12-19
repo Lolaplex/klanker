@@ -227,7 +227,8 @@ describe("U20 QuickAskApp live relay flow", () => {
       assert.ok(stream, "no /v1/chat/stream call captured");
       assert.equal(stream?.init?.method, "POST");
       const body = JSON.parse(String(stream?.init?.body || "{}")) as Record<string, unknown>;
-      assert.equal(body.text, "hello quick ask");
+      assert.ok(String(body.text).startsWith("hello quick ask"), "user input must lead the prompt");
+      assert.ok(String(body.text).includes("concisely"), "Enter submits in short mode with the concise hint");
       assert.equal(body.workspace, "alpha");
       assert.equal(body.persona, "nova");
       assert.equal(body.turn_mode, "auto");

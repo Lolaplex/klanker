@@ -338,7 +338,7 @@ export function WorkspaceSwitcherFooter({
             type="button"
             aria-label="Switch workspace"
             title={wsLabel}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
           >
             <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-primary">{wsLabel}</span>
             {activeBadge && activeBadge.kind !== "local" && <SyncBadge badge={activeBadge} />}

@@ -53,7 +53,7 @@ describe("theme switching propagates", () => {
         setThemePreference("light");
       });
       assert.equal(document.documentElement.dataset.theme, "light");
-      assert.equal((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement)?.content, "#F5F5F7");
+      assert.equal((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement)?.content, "#F2F2F5");
       assert.ok(modes.includes("light"), `theme root never saw light mode: ${modes.join(",")}`);
       assert.ok(modes.includes("dark"), `theme root never saw dark mode: ${modes.join(",")}`);
 
