@@ -23,7 +23,8 @@ import { DialogHost } from "./components/DialogHost";
 import { Dialog } from "./components/ui/Dialog";
 import { createDeltaQueue } from "./chatPersist";
 import { appendComposerDraft } from "./composerDraft";
-import type { SessionFocusTarget, SessionRow, SidebarAttentionRow } from "./components/KlankerList";
+import type { ActiveMissionRow, SessionFocusTarget, SessionRow, SidebarAttentionRow } from "./components/KlankerList";
+import { listMissionJobs } from "./services/missionControl";
 import {
   ChatBucket,
   TurnBusy,
@@ -127,7 +128,7 @@ import {
 } from "./firstPersona";
 import { chatToJson, chatToMarkdown, copyText, downloadText, exportStem } from "./chatExport";
 import { forkSession } from "./services/workbenchApi";
-import { fetchSWR, invalidateSWR, invalidateSWRDomain, mutateSWR, peekSWR, removeSWR, swrKey, wireSwrInvalidations, writeSWR } from "./services/swrCache";
+import { fetchSWR, invalidateSWR, invalidateSWRDomain, mutateSWR, peekSWR, removeSWR, swrKey, useSWR, wireSwrInvalidations, writeSWR } from "./services/swrCache";
 import { providerRowsKey, sessionEventsKey, sessionListKey, type SidebarSession } from "./services/sessionCache";
 import {
   cleanExecutionOptions,
@@ -562,6 +563,84 @@ export function App() {
     setActivePluginTab(WORKSHOP_TAB_KEY);
   };
   const toggleWorkshop = () => (workshopOpen ? setActivePluginTab(null) : openWorkshopTab());
+
+  // --- HERDER-UI-FINAL: Active Missions sidebar lane --------------------
+  // Derived from durable background jobs of the active workspace. Done jobs
+  // stay visible until the operator archives them with one click; archived
+  // ids persist per instance+workspace in localStorage.
+  const missionArchiveStoreKey = `klanker.mission-archive.${activeInstance?.id ?? "none"}.${effectiveSelWs}`;
+  const [archivedMissionIds, setArchivedMissionIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(missionArchiveStoreKey);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(missionArchiveStoreKey);
+      setArchivedMissionIds(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      setArchivedMissionIds([]);
+    }
+  }, [missionArchiveStoreKey]);
+  const missionJobsSwr = useSWR(
+    activeInstance && effectiveSelWs ? swrKey(activeInstance.id, effectiveSelWs, "mission-jobs") : "",
+    () => (activeInstance ? listMissionJobs(activeInstance, effectiveSelWs) : Promise.resolve([])),
+    { ttlMs: 15_000, persist: "session" }
+  );
+  const activeMissions = useMemo<ActiveMissionRow[]>(() => {
+    const archived = new Set(archivedMissionIds);
+    const rows: ActiveMissionRow[] = [];
+    for (const job of missionJobsSwr.data || []) {
+      if (archived.has(job.id)) continue;
+      const st = (job.status || "").toLowerCase();
+      if (st === "running" || st === "queued") {
+        rows.push({
+          id: job.id,
+          title: (job.prompt || job.goal || job.id).slice(0, 80),
+          status: st === "running" ? "running" : "waiting",
+          ws: effectiveSelWs,
+        });
+      } else if (st === "done") {
+        rows.push({
+          id: job.id,
+          title: (job.prompt || job.goal || job.id).slice(0, 80),
+          status: "done",
+          ws: effectiveSelWs,
+        });
+      }
+    }
+    return rows;
+  }, [missionJobsSwr.data, archivedMissionIds, effectiveSelWs]);
+  const archiveMission = useCallback(
+    (id: string) => {
+      setArchivedMissionIds((cur) => {
+        const next = cur.includes(id) ? cur : [...cur, id];
+        try {
+          window.localStorage.setItem(missionArchiveStoreKey, JSON.stringify(next));
+        } catch { /* storage full/blocked — in-memory still correct */ }
+        return next;
+      });
+    },
+    [missionArchiveStoreKey]
+  );
+  const openMissionsTab = useCallback(() => {
+    setOpenPluginTabs((prev) => (prev.includes(MISSIONS_TAB_KEY) ? prev : [...prev, MISSIONS_TAB_KEY]));
+    setActivePluginTab(MISSIONS_TAB_KEY);
+  }, []);
+  const openMissionEscapeHatch = useCallback(() => {
+    openMissionsTab();
+  }, [openMissionsTab]);
+  const selectHerderMainStream = useCallback(() => {
+    setActivePluginTab(null);
+    const ws = effectiveSelWs;
+    if (!ws) return;
+    const primary = tree.personasOf(ws)?.[0]?.id;
+    if (primary && primary !== selPersona) selectPersona(ws, primary);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers/selectPersona are stable shell wiring
+  }, [effectiveSelWs, selPersona]);
 
   const onRibbonAction = (e: RibbonEntry) => {
     const [kind, id] = e.action.split(":");
@@ -2896,11 +2975,19 @@ export function App() {
           onWorkspaceSettings={(ws) => { setWsModal({ id: ws }); setNavOpen(false); }}
           onWorkspaceShare={(ws) => { setWsModal({ id: ws, tab: "sharing" }); setNavOpen(false); }}
           onSelectWorkspace={(ws) => {
+            // Context switch only: files/plugins/terminals/missions follow the
+            // workspace, the Herder main stream stays exactly where it was.
             tree.expandWs(ws);
             setSelWs(ws);
             setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
             setNavOpen(false);
           }}
+          herderName={personaLabel || undefined}
+          activeMissions={activeMissions}
+          onArchiveMission={archiveMission}
+          onOpenMission={openMissionEscapeHatch}
+          onSelectHerder={() => { selectHerderMainStream(); setNavOpen(false); }}
+          userKlankers={(tree.personasOf(selWs) || []).map((p) => ({ id: p.id, name: personaVisibleLabel(p) }))}
           onOpenPalette={() => setPaletteOpen(true)}
           focusSession={sessionFocus}
           onDeleteWorkspace={handleArchiveWorkspace}

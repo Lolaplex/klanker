@@ -1,9 +1,11 @@
-import { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { ArrowRight, CircleSlash, Pause, RefreshCw } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
 import { listA2AThreads } from "../services/a2aApi";
 import { cancelMissionJob, listMissionJobs, type MissionJob } from "../services/missionControl";
 import { swrKey, useSWR } from "../services/swrCache";
+
+const SpecialistsTab = React.lazy(() => import("./SpecialistsTab"));
 
 const STATUS_STYLE: Record<string, string> = {
   running: "border-accent text-accent",
@@ -45,13 +47,18 @@ export function MissionControlPanel({
   instance,
   workspace,
   onOpenInbox,
+  onEditSpecialist,
+  onNewSpecialist,
 }: {
   instance: KlankerInstance;
   workspace: string;
   onOpenInbox?: (workspace: string) => void;
+  onEditSpecialist?: (id: string) => void;
+  onNewSpecialist?: () => void;
 }) {
   const [note, setNote] = useState("");
   const [busyJob, setBusyJob] = useState("");
+  const [tab, setTab] = useState<"missions" | "specialists">("missions");
   const jobsKey = swrKey(instance.id, workspace, "mission-jobs");
   const a2aKey = swrKey(instance.id, workspace, "a2a-threads");
   const jobsSwr = useSWR(jobsKey, () => listMissionJobs(instance, workspace), {
@@ -152,6 +159,28 @@ export function MissionControlPanel({
         </button>
       </div>
 
+      <div className="flex items-center gap-1 border-b border-subtle pb-1" role="tablist" aria-label="Mission control sections" data-testid="mission-control-tabs">
+        {(["missions", "specialists"] as const).map((key) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            data-mc-tab={key}
+            onClick={() => setTab(key)}
+            className={`rounded-md px-2.5 py-1 text-[11px] capitalize transition-colors ${tab === key ? "bg-elevated text-ink-primary" : "text-ink-dim hover:text-ink-primary"}`}
+          >
+            {key}
+          </button>
+        ))}
+      </div>
+
+      {tab === "specialists" ? (
+        <React.Suspense fallback={<div className="text-[11px] text-ink-dim">loading specialists…</div>}>
+          <SpecialistsTab instance={instance} workspace={workspace} onEditSpecialist={onEditSpecialist} onNewSpecialist={onNewSpecialist} />
+        </React.Suspense>
+      ) : (
+      <>
       {error && <div className="rounded-md border border-red-500 bg-surface-raised px-2 py-1.5 text-[11px] text-red-500">{error}</div>}
       {loading && <div className="text-[11px] text-ink-dim">loading mission state…</div>}
 
@@ -210,6 +239,8 @@ export function MissionControlPanel({
           <div className="flex flex-col gap-1.5">{recentJobs.map(renderJob)}</div>
         )}
       </section>
+      </>
+      )}
     </section>
   );
 }

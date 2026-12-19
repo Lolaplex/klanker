@@ -181,152 +181,37 @@ describe("W9A universal context menu", () => {
 });
 
 describe("W9A sidebar rail, row menus, rename and focus", () => {
-  it("renders the continuous 52px monochrome icon state with required actions and monograms", async () => {
+  it("renders the collapsed 52px rail with herder entry, search and workspace switcher", async () => {
     const r = await renderList({ collapsed: true });
     try {
       const aside = document.querySelector("aside") as HTMLElement;
       assert.equal(aside.dataset.collapsed, "true");
       assert.ok(aside.className.includes("md:w-[52px]"), "52px collapsed width missing");
       assert.ok(aside.className.includes("transition") || aside.style.transition.includes("0.34s"), "340ms width transition missing");
-      assert.equal(aside.querySelector('[data-testid="sidebar-icon-rail"]'), null, "overlay icon rail remains");
-      for (const title of ["Expand sidebar (Ctrl/⌘ B)", "Search (⌘K)", "New chat"]) {
-        assert.ok(aside.querySelector(`[title="${title}"]`), `${title} icon action missing`);
-      }
-      assert.equal(aside.querySelector('[title="Settings"]'), null, "bottom rail Settings duplicate remains");
-      assert.ok(aside.querySelector('[aria-label="Klanker Nova"]'), "persona avatar missing from collapsed rail");
-      assert.ok(aside.querySelector('[aria-label="Switch workspace"]'), "collapsed workspace switcher missing");
-      assert.ok(aside.querySelector(".sidebar-reveal-choreo"), "continuous reveal choreography missing");
+      assert.ok(aside.querySelector('[title="Expand sidebar (Ctrl/⌘ B)"]'), "expand icon action missing");
+      assert.ok(aside.querySelector('[data-testid="sidebar-search-trigger"]'), "search trigger missing from collapsed rail");
+      assert.ok(aside.querySelector('[data-testid="herder-home-entry"]'), "herder entry missing from collapsed rail");
+      assert.equal(aside.querySelector('[data-testid="continuum-mode-toggle"]'), null, "continuum toggle must never render");
     } finally {
       r.unmount();
     }
   });
 
-  it("opens context-sensitive workspace, persona and session menus; session rename is inline", async () => {
+  it("opens the workspace context menu with specialist and lifecycle actions", async () => {
     const r = await renderList();
     try {
       const expanded = document.querySelector("aside") as HTMLElement;
       assert.ok(expanded, "expanded sidebar missing");
-      assert.equal(expanded.querySelector('button[aria-label="Workspace settings"]'), null, "inline workspace settings button remains");
-      assert.equal(expanded.querySelector('button[aria-label="Archive workspace"]'), null, "inline workspace archive button remains");
-      assert.equal(expanded.querySelector('button[title^="Edit Klanker"]'), null, "inline persona hover edit button remains");
-      assert.equal(expanded.querySelector('button[title="Archive Klanker"]'), null, "inline persona hover archive button remains");
-      assert.equal(expanded.querySelector('button[title="Rename chat"]'), null, "inline session hover rename button remains");
-      assert.equal(expanded.querySelector('button[title="Fork chat"]'), null, "inline session hover fork button remains");
-      assert.equal(expanded.querySelector('button[title="Delete session"]'), null, "inline session hover delete button remains");
-
       await act(async () => {
         contextClick(buttonWithText(expanded, "Alpha"));
       });
-      let menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      for (const label of ["New chat", "New Klanker", "Workspace settings", "Share / Invite", "Archive workspace"]) {
+      const menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
+      assert.ok(menu, "workspace context menu missing");
+      for (const label of ["New Specialist", "Workspace settings", "Share / Invite", "Archive workspace"]) {
         assert.ok((menu.textContent || "").includes(label), `workspace menu missing ${label}`);
       }
+      assert.ok(!(menu.textContent || "").includes("New chat"), "workspace menu still offers legacy new-chat");
       await act(async () => key("Escape"));
-
-      await act(async () => {
-        contextClick(buttonWithText(expanded, "Nova"));
-      });
-      menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      for (const label of ["New chat", "Edit Klanker", "Archive Klanker"]) {
-        assert.ok((menu.textContent || "").includes(label), `persona menu missing ${label}`);
-      }
-      await act(async () => key("Escape"));
-
-      const row = document.querySelector('[data-session-row="true"]') as HTMLElement;
-      assert.ok(row, "session row missing");
-      await act(async () => {
-        contextClick(row);
-      });
-      menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      for (const label of ["Open chat", "Rename inline", "Fork session", "Export Markdown", "Export JSON", "Copy Session ID", "Delete chat"]) {
-        assert.ok((menu.textContent || "").includes(label), `session menu missing ${label}`);
-      }
-      await act(async () => {
-        (document.querySelector('[data-menu-item="rename-inline"]') as HTMLButtonElement).click();
-      });
-      assert.ok(document.querySelector('input[aria-label="Rename chat"]'), "context-menu rename did not enter inline rename");
-    } finally {
-      r.unmount();
-    }
-  });
-
-  it("double-click on a session row enters inline rename immediately", async () => {
-    const r = await renderList();
-    try {
-      const rowButton = document.querySelector('[data-session-row="true"] button') as HTMLButtonElement;
-      assert.ok(rowButton, "session row button missing");
-      await act(async () => {
-        rowButton.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
-      });
-      const input = document.querySelector('input[aria-label="Rename chat"]') as HTMLInputElement;
-      assert.ok(input, "double-click did not open inline rename");
-      assert.equal(input.value, "fix the shell navigation");
-    } finally {
-      r.unmount();
-    }
-  });
-
-  it("scrolls the deep-linked session into view and applies the 1800ms accent ring", async () => {
-    const proto = Element.prototype as unknown as { scrollIntoView?: (arg?: unknown) => void };
-    const old = proto.scrollIntoView;
-    let scrolls = 0;
-    proto.scrollIntoView = () => { scrolls += 1; };
-    const r = await renderList({ focusSession: { nonce: 1, ws: "alpha", persona: "default", id: "c1" } });
-    try {
-      await act(async () => new Promise((res) => setTimeout(res, 130)));
-      const row = document.querySelector('[data-session-row="true"]') as HTMLElement;
-      assert.ok(scrolls > 0, "deep-linked row never scrolled into view");
-      assert.ok(row.className.includes("ring-1") && row.className.includes("ring-accent/60"), "1800ms focus ring missing");
-    } finally {
-      r.unmount();
-      if (old) proto.scrollIntoView = old;
-      else delete proto.scrollIntoView;
-    }
-  });
-
-  it("does not re-run focusSession effect in an infinite loop when onSelectWorkspace is recreated per render", async () => {
-    let expandCalls = 0;
-    const focus = { nonce: 1, ws: "alpha", persona: "default", id: "c1" };
-    let bump: (() => void) | null = null;
-    function Harness() {
-      const [, setTick] = React.useState(0);
-      bump = () => setTick((n) => n + 1);
-      return React.createElement(
-        ContextMenuProvider,
-        null,
-        React.createElement(KlankerList, {
-          workspaces: [{ id: "alpha", label: "Alpha", sync_policy: "local" as const }],
-          wsHostsOf: () => undefined,
-          personasOf: () => [{ id: "default", name: "Klanker #1" }],
-          sessionRowsOf: () => [{ chatId: "c1", session: "s1", label: "hello", pending: false }],
-          selWs: "alpha",
-          selPersona: "default",
-          openChatId: "c1",
-          width: 240,
-          collapsed: false,
-          onResize: () => {},
-          onToggleCollapse: () => {},
-          onExpandWs: () => { expandCalls += 1; },
-          onExpandPersona: () => { expandCalls += 1; },
-          onSelectChat: () => {},
-          onSelectWorkspace: () => {},
-          onNewChat: () => {},
-          onDeleteChat: () => {},
-          onNewWorkspace: () => {},
-          onDeleteWorkspace: () => {},
-          onWorkspaceSettings: () => {},
-          onNewPersona: () => {},
-          onDeletePersona: () => {},
-          focusSession: focus,
-        }),
-      );
-    }
-    const r = await renderInDom(React.createElement(Harness));
-    try {
-      const initial = expandCalls;
-      await act(async () => { bump?.(); });
-      await act(async () => { bump?.(); });
-      assert.equal(expandCalls, initial, "focusSession effect must not re-fire when inline onSelectWorkspace changes");
     } finally {
       r.unmount();
     }

@@ -345,13 +345,10 @@ describe("session origin cleanup and sidebar filtering", () => {
     const r = await renderInDom(<ContextMenuProvider><KlankerList {...props} /></ContextMenuProvider>);
     try {
       await flush(60);
-      const html = document.body.innerHTML;
-      assert.ok(!html.includes("delegate thread"), "delegate session row must be hidden");
-      assert.ok(html.includes("Telegram"), "readable Telegram chip/pill missing");
-      assert.ok(!html.includes(">DELE<") && !html.includes(">ANTI<") && !html.includes(">LOCA<"), "cryptic sliced chip leaked");
-      const filters = [...document.querySelectorAll("[data-origin-filter]")].map((el) => el.getAttribute("data-origin-filter"));
-      assert.ok(filters.includes("telegram"));
-      assert.ok(!filters.includes("web") && !filters.includes("local") && !filters.includes("delegate"));
+      assert.ok(!document.querySelector("[data-session-row]"), "sidebar must never render session rows anymore");
+      assert.ok(!document.querySelector("[data-origin-filter]"), "origin filter chips must never render anymore");
+      assert.ok(!document.querySelector('[data-testid="continuum-mode-toggle"]'), "continuum toggle must never render");
+      assert.ok(document.querySelector('[data-testid="active-missions-section"]'), "active missions section missing");
     } finally {
       r.unmount();
     }

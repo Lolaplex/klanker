@@ -4,8 +4,6 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useSidebarTree } from "./hooks/useSidebarTree.ts";
-import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
-import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { clearSWRCache, invalidateSWR } from "./services/swrCache.ts";
 import { sessionListKey } from "./services/sessionCache.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
@@ -256,60 +254,4 @@ describe("sidebar active-workspace priority", () => {
     }
   });
 
-  it("renders Loading chats for first fetches and replaces it with real rows without an empty flicker", async () => {
-    const base = {
-      workspaces: [{ id: "alpha", label: "Alpha" }],
-      wsHostsOf: () => undefined,
-      personasOf: () => [{ id: "nova", name: "Nova" }],
-      selWs: "alpha",
-      selPersona: "nova",
-      openChatId: null,
-      width: 260,
-      collapsed: false,
-      onResize: () => {},
-      onToggleCollapse: () => {},
-      onExpandWs: () => {},
-      onExpandPersona: () => {},
-      onSelectChat: () => {},
-      onNewChat: () => {},
-      onDeleteChat: () => {},
-      onNewWorkspace: () => {},
-      onDeleteWorkspace: () => {},
-      onWorkspaceSettings: () => {},
-      onNewPersona: () => {},
-      onDeletePersona: () => {},
-    };
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-    const root = createRoot(host);
-    try {
-      await act(async () => root.render(
-        <ContextMenuProvider>
-          <KlankerList
-            {...base}
-            sessionRowsOf={() => undefined}
-            sessionsLoadingByPersona={{ "alpha nova": true }}
-          />
-        </ContextMenuProvider> as never,
-      ));
-      assert.ok(document.body.textContent?.includes("Loading chats…"), "initial loading copy missing");
-      assert.ok(document.querySelector('[data-testid="sessions-loading"]'), "session loading skeleton missing");
-
-      const rows: SessionRow[] = [{ chatId: "c1", session: "ses1", label: "real chat", pending: false }];
-      await act(async () => root.render(
-        <ContextMenuProvider>
-          <KlankerList
-            {...base}
-            sessionRowsOf={() => rows}
-            sessionsLoadingByPersona={{}}
-          />
-        </ContextMenuProvider> as never,
-      ));
-      assert.ok(!document.querySelector('[data-testid="sessions-loading"]'), "loading skeleton remained after rows landed");
-      assert.ok(document.body.textContent?.includes("real chat"), "real session row missing after loading completed");
-    } finally {
-      act(() => root.unmount());
-      host.remove();
-    }
-  });
 });

@@ -107,39 +107,6 @@ function sidebarProps(overrides: Record<string, unknown> = {}) {
   } as never;
 }
 
-describe("sidebar logo-bar context menu", () => {
-  it("right-clicking the logo header opens the sidebar background menu", async () => {
-    const r = await renderInDom(
-      React.createElement(ContextMenuProvider, null, React.createElement(KlankerList, sidebarProps()))
-    );
-    try {
-      const bar = document.querySelector('[data-testid="sidebar-logo-bar"]') as HTMLElement;
-      assert.ok(bar, "logo bar missing");
-      await contextmenu(bar);
-      const html = r.html();
-      for (const label of ["Grouped by Klanker", "All Chats", "Last chatted", "Custom (drag order)", "Name (A–Z)", "Collapse all"]) {
-        assert.ok(html.includes(label), `menu item ${label} missing`);
-      }
-    } finally {
-      r.unmount();
-    }
-  });
-
-  it("right-clicking the logo button itself still opens the menu (bubbles)", async () => {
-    const r = await renderInDom(
-      React.createElement(ContextMenuProvider, null, React.createElement(KlankerList, sidebarProps()))
-    );
-    try {
-      const btn = document.querySelector('[data-testid="sidebar-logo-bar"] button') as HTMLElement;
-      assert.ok(btn, "logo button missing");
-      await contextmenu(btn);
-      assert.ok(r.html().includes("Grouped by Klanker"), "menu did not open from logo button");
-    } finally {
-      r.unmount();
-    }
-  });
-});
-
 // --- 2. DevicesPanel herd/guest split -----------------------------------------
 
 describe("DevicesPanel herd vs guests", () => {
