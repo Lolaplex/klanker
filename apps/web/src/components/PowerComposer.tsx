@@ -15,6 +15,7 @@ import {
 import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi";
 import type { OutAttachment } from "./ChatConsole";
 import type { UsageStats } from "./ToolTimeline";
+import { shouldSubmitOnEnter } from "../chatUi";
 import { AgentModePicker } from "./AgentModePicker";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
@@ -72,7 +73,7 @@ export function PowerComposer(props: {
   instance: KlankerInstance;
   input: string;
   onInput: (v: string) => void;
-  onSubmit: (e?: React.FormEvent) => void;
+  onSubmit: (e?: React.FormEvent) => boolean | Promise<boolean> | void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   onPickFiles: (e: React.ChangeEvent<HTMLInputElement>) => void;
@@ -331,6 +332,22 @@ export function PowerComposer(props: {
         return;
       }
     }
+    // Enter must run through the exact same submit() path as clicking Send:
+    // delegating to the parent's onKeyDown used to bypass the local draft
+    // clear, leaving the sent text sitting in the composer (klanker#386).
+    const coarseAtKeydown = typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(pointer: coarse)").matches
+      : false;
+    if (shouldSubmitOnEnter({
+      key: e.key,
+      shiftKey: e.shiftKey,
+      composing: e.nativeEvent.isComposing,
+      coarsePointer: coarseAtKeydown,
+    })) {
+      e.preventDefault();
+      submit(e);
+      return;
+    }
     onKeyDown(e);
   };
 
@@ -349,10 +366,23 @@ export function PowerComposer(props: {
       return;
     }
     const hadSendableDraft = !!input.trim() || files.length > 0;
-    onSubmit(e);
+    const prevDraft = draftRef.current;
+    const result = onSubmit(e) as unknown;
     // The root input often never changed while typing, so the local draft is
     // the only reliable thing to clear after a synchronous send consumes it.
     if (!sendHold && hadSendableDraft) setDraftValue("", true);
+    // A send rejected before acceptance (or a promise failing the same way)
+    // restores the cleared draft — unless the user already typed new text.
+    const restore = () => {
+      if (hadSendableDraft && draftRef.current === "") setDraftValue(prevDraft, true);
+    };
+    if (result && typeof (result as Promise<boolean>).then === "function") {
+      void (result as Promise<boolean>).then((accepted) => {
+        if (accepted === false) restore();
+      }).catch(restore);
+    } else if (result === false) {
+      restore();
+    }
   };
 
   const stopRecorderStream = useCallback(() => {

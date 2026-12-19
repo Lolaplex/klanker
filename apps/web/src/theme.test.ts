@@ -83,7 +83,7 @@ describe("theme view-transition crossfade", () => {
   it("falls back to one immediate synchronized application without startViewTransition", () => {
     setThemePreference("light");
     assert.equal(document.documentElement.dataset.theme, "light");
-    assert.equal((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement)?.content, "#ffffff");
+    assert.equal((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement)?.content, "#F5F5F7");
     assert.ok(!document.documentElement.classList.contains("theme-view-transition"));
   });
 

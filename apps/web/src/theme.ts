@@ -43,7 +43,7 @@ export function applyResolvedMode(mode: ResolvedThemeMode): void {
     meta.name = "theme-color";
     document.head.appendChild(meta);
   }
-  meta.content = mode === "light" ? "#ffffff" : "#000000";
+  meta.content = mode === "light" ? "#F5F5F7" : "#0B0B0D";
 }
 
 const listeners = new Set<() => void>();

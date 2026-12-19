@@ -238,6 +238,8 @@ export interface ChatMessage {
   tokens_out?: number;
   /** Estimated USD cost of this assistant turn. */
   cost_usd?: number;
+  /** Model id that produced this assistant turn (usage wire frames). */
+  model?: string;
   /** Client-side turn failure annotation — never a model answer. */
   error?: boolean;
   /** Relay-emitted execution tier for this assistant turn. */
