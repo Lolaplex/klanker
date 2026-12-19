@@ -24,53 +24,20 @@ projection.
 
 | column | deferred | fail | forbidden | missing | pass | unmeasured |
 |---|---|---|---|---|---|---|
-<<<<<<< HEAD
-<<<<<<< HEAD
-| inproc-fake | 12 | 0 | 2 | 9 | 78 | 0 |
-| http-fake | 12 | 0 | 2 | 9 | 78 | 0 |
-| inproc-real | 12 | 0 | 2 | 11 | 73 | 3 |
-| http-serve | 12 | 0 | 2 | 4 | 11 | 72 |
-| cli | 12 | 0 | 2 | 84 | 0 | 3 |
-| desktop-rpc | 7 | 0 | 2 | 4 | 0 | 88 |
-| mcp | 0 | 0 | 0 | 101 | 0 | 0 |
-| TOTAL | 67 | 0 | 12 | 222 | 240 | 166 |
+| inproc-fake | 12 | 0 | 2 | 14 | 78 | 6 |
+| http-fake | 12 | 0 | 2 | 14 | 78 | 6 |
+| inproc-real | 12 | 0 | 2 | 16 | 79 | 3 |
+| http-serve | 12 | 0 | 2 | 9 | 11 | 78 |
+| cli | 12 | 0 | 2 | 95 | 0 | 3 |
+| desktop-rpc | 7 | 0 | 2 | 9 | 0 | 94 |
+| mcp | 0 | 0 | 0 | 112 | 0 | 0 |
+| TOTAL | 67 | 0 | 12 | 269 | 246 | 190 |
 
-Declared verbs: **101**.  Real-kernel probe:
-32 kernel verbs,
-15 verb packs,
-53 capability ids across
-53 providers.
-=======
-| inproc-fake | 12 | 0 | 1 | 8 | 78 | 5 |
-| http-fake | 12 | 0 | 1 | 8 | 78 | 5 |
-| inproc-real | 12 | 0 | 1 | 12 | 76 | 3 |
-| http-serve | 12 | 0 | 1 | 5 | 11 | 75 |
-| cli | 12 | 0 | 1 | 88 | 0 | 3 |
-| desktop-rpc | 7 | 0 | 1 | 5 | 0 | 91 |
-| mcp | 0 | 0 | 0 | 104 | 0 | 0 |
-| TOTAL | 67 | 0 | 6 | 230 | 243 | 182 |
-=======
-| inproc-fake | 12 | 0 | 1 | 12 | 78 | 6 |
-| http-fake | 12 | 0 | 1 | 12 | 78 | 6 |
-| inproc-real | 12 | 0 | 1 | 16 | 77 | 3 |
-| http-serve | 12 | 0 | 1 | 9 | 11 | 76 |
-| cli | 12 | 0 | 1 | 93 | 0 | 3 |
-| desktop-rpc | 7 | 0 | 1 | 9 | 0 | 92 |
-| mcp | 0 | 0 | 0 | 109 | 0 | 0 |
-| TOTAL | 67 | 0 | 6 | 260 | 244 | 186 |
->>>>>>> 5d2f173 (voice.speak: pack=tts-llbspeak routes to the native worker lane)
-
-Declared verbs: **109**.  Real-kernel probe:
+Declared verbs: **112**.  Real-kernel probe:
 32 kernel verbs,
 16 verb packs,
-<<<<<<< HEAD
-56 capability ids across
-56 providers.
->>>>>>> 9d21af6 (feat(ears): agents-ears kernel pack + builtin.meet — detection, capture, transcript)
-=======
-57 capability ids across
-57 providers.
->>>>>>> 5d2f173 (voice.speak: pack=tts-llbspeak routes to the native worker lane)
+59 capability ids across
+59 providers.
 
 ## Backend matrix (provider × verb)
 
