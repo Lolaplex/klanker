@@ -21,8 +21,40 @@ export interface KlankerProtocolLink {
   personaExplicit: boolean;
 }
 
+export interface ShareTargetLink {
+  draft: string;
+  title?: string;
+  url?: string;
+}
+
+export interface KlankerProtocolUri {
+  action: "chat" | "open" | "mission";
+  workspace?: string;
+  persona?: string;
+  prompt?: string;
+}
+
 const cleanPart = (value: string | null | undefined): string =>
-  (value || "").replace(/\r\n/g, "\n").trim();
+  (value || "").replace(/\r\n?/g, "\n").trim();
+
+const firstParam = (params: URLSearchParams, ...names: string[]): string | null => {
+  for (const name of names) {
+    const value = params.get(name);
+    if (value) return value;
+  }
+  return null;
+};
+
+/** Protocol/share input is external. React already escapes rendered text, but
+ *  control characters, bidi/zero-width markers and angle brackets are never
+ *  meaningful in launch metadata and are stripped before values touch state. */
+const cleanExternal = (value: string | null | undefined, max = 4000): string =>
+  cleanPart(value)
+    .replace(/[<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\ufeff]/gu, "")
+    .slice(0, max);
+
+const cleanId = (value: string | null | undefined): string =>
+  cleanExternal(value, 160).replace(/[\s/?#@:;+]+/gu, "");
 
 /** Format the stateless GET share-target payload as one composer draft. The
  *  shared URL is appended only when it is not already present in the title or
@@ -42,17 +74,64 @@ export function formatShareDraft(
   return parts.join("\n\n");
 }
 
-/** Append an incoming draft without overwriting text the user already typed. */
-export function appendComposerDraft(existing: string, draft: string): string {
-  const incoming = cleanPart(draft);
-  if (!incoming) return existing;
-  if (!existing.trim()) return incoming;
-  return `${existing.replace(/\s+$/u, "")}\n\n${incoming}`;
+/** Parse the canonical `/share-target` GET payload (`title`, `text`, `url`).
+ *  The legacy `share_*` names remain readable for already-installed PWAs. */
+export function parseShareTarget(search: string): ShareTargetLink | null {
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(search);
+  } catch {
+    return null;
+  }
+  const title = cleanPart(firstParam(params, "title", "share_title"));
+  const text = cleanPart(firstParam(params, "text", "share_text"));
+  const url = cleanPart(firstParam(params, "url", "share_url"));
+  const draft = formatShareDraft(title, text, url);
+  if (!draft) return null;
+  return {
+    draft,
+    ...(title ? { title } : {}),
+    ...(url ? { url } : {}),
+  };
 }
 
-/** Parse `web+klanker://chat?workspace=…&klanker=…&prompt=…` and the inbox /
- *  workshop forms. Unknown actions and malformed URLs return null — protocol
- *  input is external and must degrade inertly. */
+export { appendComposerDraft } from "./composerDraft";
+
+/** Strict canonical protocol parser for
+ *  `web+klanker://chat?ws=…&persona=…&prompt=…` plus the `open` and `mission`
+ *  actions. Only the exact web+klanker scheme and those three actions are
+ *  meaningful; foreign schemes, malformed URLs, credentials, extra paths and
+ *  unknown actions degrade inertly to null. */
+export function parseKlankerProtocolUri(raw: string | null | undefined): KlankerProtocolUri | null {
+  const input = (raw || "").trim();
+  if (!input) return null;
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return null;
+  }
+  if (url.protocol.toLowerCase() !== "web+klanker:" || url.username || url.password) return null;
+  const host = url.hostname.trim().toLowerCase();
+  const path = url.pathname.replace(/^\/+|\/+$/gu, "").trim().toLowerCase();
+  if (host && path) return null;
+  const action = host || path;
+  if (action !== "chat" && action !== "open" && action !== "mission") return null;
+  const q = url.searchParams;
+  const workspace = cleanId(firstParam(q, "workspace", "ws"));
+  const persona = cleanId(firstParam(q, "persona", "klanker"));
+  const prompt = cleanExternal(firstParam(q, "prompt", "text"));
+  return {
+    action,
+    ...(workspace ? { workspace } : {}),
+    ...(persona ? { persona } : {}),
+    ...(prompt ? { prompt } : {}),
+  };
+}
+
+/** Parse the legacy `web+klanker://chat?workspace=…&klanker=…&prompt=…` and
+ *  inbox / workshop forms. Unknown actions and malformed URLs return null —
+ *  protocol input is external and must degrade inertly. */
 export function parseKlankerProtocol(raw: string | null | undefined): KlankerProtocolLink | null {
   const input = (raw || "").trim();
   if (!input) return null;
@@ -68,10 +147,10 @@ export function parseKlankerProtocol(raw: string | null | undefined): KlankerPro
   const action = host || path || "chat";
   if (action !== "chat" && action !== "inbox" && action !== "workshop") return null;
   const q = url.searchParams;
-  const ws = cleanPart(q.get("workspace") || q.get("ws"));
-  const personaValue = cleanPart(q.get("klanker") || q.get("persona"));
+  const ws = cleanId(firstParam(q, "workspace", "ws"));
+  const personaValue = cleanId(firstParam(q, "klanker", "persona"));
   const session = cleanPart(q.get("session"));
-  const prompt = cleanPart(q.get("prompt") || q.get("text"));
+  const prompt = cleanExternal(firstParam(q, "prompt", "text"));
   const view = action === "inbox" || action === "workshop" ? action : "";
   if (!ws && !session && !prompt && !view) return null;
   return {
@@ -107,7 +186,17 @@ export function parseLaunchDeepLink(search: string): LaunchDeepLink | null {
   let personaExplicit = Boolean(outerPersona);
   const v = cleanPart(params.get("view"));
   let view: "" | "inbox" | "workshop" = v === "inbox" || v === "workshop" ? v : "";
-  let draft = formatShareDraft(params.get("share_title"), params.get("share_text"), params.get("share_url"));
+  let draft = parseShareTarget(search)?.draft || "";
+
+  const canonical = parseKlankerProtocolUri(params.get("klanker_uri"));
+  if (canonical) {
+    ws = canonical.workspace || ws;
+    if (canonical.persona) {
+      persona = canonical.persona;
+      personaExplicit = true;
+    }
+    draft = mergeDrafts(draft, canonical.prompt || "");
+  }
 
   const protocol = parseKlankerProtocol(params.get("protocol"));
   if (protocol) {
@@ -119,7 +208,7 @@ export function parseLaunchDeepLink(search: string): LaunchDeepLink | null {
     draft = mergeDrafts(draft, protocol.prompt);
   }
 
-  if (!ws && !view && !draft) return null;
+  if (!ws && !view && !draft && !canonical) return null;
   return {
     ws,
     persona,

@@ -40,6 +40,9 @@ import {
   timeMs,
   type SidebarPrefs,
 } from "../sidebarPrefs";
+import { loadContinuumMode, saveContinuumMode } from "../services/continuumMode";
+
+const ContinuumSessionLane = React.lazy(() => import("./ContinuumSessionLane"));
 
 export interface SessionRow {
   chatId: string;
@@ -53,6 +56,11 @@ export interface SessionRow {
   last_active?: string;
   last_message?: string;
   last_role?: "user" | "assistant";
+  created_at?: string;
+  kind?: string;
+  ephemeral?: boolean;
+  mission?: boolean;
+  parent_session?: string;
   channel?: string;
   /** Relay-stamped unified-history origin channel (agents-relay). Wins over
    *  the legacy `channel` field when both are present. */
@@ -215,6 +223,7 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
   const [isDragging, setIsDragging] = useState(false);
   const [highlightRow, setHighlightRow] = useState("");
   const [prefs, setPrefs] = useState<SidebarPrefs>(defaultSidebarPrefs);
+  const [continuumEnabled, setContinuumEnabled] = useState(loadContinuumMode);
   const dragRef = useRef<{ kind: "persona" | "chat"; id: string } | null>(null);
   const [draggingKey, setDraggingKey] = useState("");
   const [dropIndicator, setDropIndicator] = useState<{ kind: "persona" | "chat"; id: string; edge: "top" | "bottom" } | null>(null);
@@ -277,6 +286,12 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
       if (activeWsId) saveSidebarPrefs(activeWsId, next);
       return next;
     });
+  };
+
+  const toggleContinuum = () => {
+    const next = !continuumEnabled;
+    saveContinuumMode(next);
+    setContinuumEnabled(next);
   };
 
   useEffect(() => {
@@ -709,13 +724,16 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
     const selected = selWs === ws && selPersona === p.id;
     const expanded = q ? true : expandedPersonaId === p.id;
     const allRows = rowsFor(p.id);
-    const rows = sortSessionRows((allRows || []).filter((s) => passesOriginFilter(s) && (!q || match(q, activeWs.label, activeWs.id, p.name, p.id, s.label, s.session, s.branch, s.repo, s.host, s.last_message, originSearchText(sessionOrigin(s))))));
+    const filteredRows = (allRows || []).filter((s) => passesOriginFilter(s) && (!q || match(q, activeWs.label, activeWs.id, p.name, p.id, s.label, s.session, s.branch, s.repo, s.host, s.last_message, originSearchText(sessionOrigin(s)))));
+    const continuumLane = continuumEnabled && !q;
+    const rows = sortSessionRows(filteredRows);
+    const visibleRowCount = rows.length;
     const newest = newestSession(allRows);
     const unreadChat = Boolean(newest && unreadRow(ws, p.id, newest));
     const handoffCount = p.unread ?? 0;
     const personaEdge = indicatorLine("persona", p.id);
     const pinnedActive = pinExpandedPersona && expanded && p.id === expandedPersonaId;
-    const hasScrollableFloor = pinnedActive && rows.length >= 3;
+    const hasScrollableFloor = pinnedActive && visibleRowCount >= 3;
     return (
       <div
         key={p.id}
@@ -773,7 +791,17 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
                 className={`ml-6 mr-1.5 mb-1.5 mt-0.5 flex max-h-72 flex-col gap-0.5 overflow-y-auto overscroll-y-contain border-l border-subtle pl-2.5 ${pinnedActive ? `${hasScrollableFloor ? "min-h-[120px]" : "min-h-0"} flex-initial pr-1` : ""}`}
               >
                 {!offlineCached && <button type="button" onClick={() => onNewChat(ws, p.id)} className="shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-[11px] text-ink-muted hover:bg-hover hover:text-ink-primary">+ new chat</button>}
-                {rows.map((s) => renderSession(ws, p, s, rows.map((r) => r.chatId)))}
+                {continuumLane ? (
+                  <React.Suspense fallback={null}>
+                    <ContinuumSessionLane
+                      ws={ws}
+                      persona={p}
+                      rows={filteredRows}
+                      sortRows={sortSessionRows}
+                      renderSession={renderSession}
+                    />
+                  </React.Suspense>
+                ) : rows.map((s) => renderSession(ws, p, s, rows.map((r) => r.chatId)))}
                 {allRows === undefined && (sessionsLoadingFor(ws, p.id) ? <SessionLoadingRows /> : <div className="px-2 py-1 font-mono text-[11px] text-ink-dim">…</div>)}
               </div>
             )}
@@ -987,6 +1015,17 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
               className="sidebar-action-surface flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-subtle bg-elevated text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50 md:h-8 md:w-8"
             >
               <Plus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleContinuum}
+              title={continuumEnabled ? "Continuum Mode on — group side threads as missions" : "Continuum Mode off — show every thread"}
+              aria-label="Toggle Continuum Mode"
+              aria-pressed={continuumEnabled}
+              data-testid="continuum-mode-toggle"
+              className={`sidebar-action-surface flex h-11 w-11 shrink-0 items-center justify-center rounded-md border font-mono text-[15px] transition-colors md:h-8 md:w-8 ${continuumEnabled ? "border-accent bg-accent text-accent-ink" : "border-subtle bg-elevated text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary"}`}
+            >
+              ∞
             </button>
           </div>
           {/* Origin-channel filter chips grow only for meaningful external

@@ -378,6 +378,10 @@ export interface WsRepoPatch {
   checkout_mode?: "worktree" | "shared" | string;
 }
 
+/** Conversation lane kind for the Continuum sidebar model. Older relays omit
+ *  it; the client then treats the oldest durable thread as the continuum. */
+export type SessionKind = "continuum" | "mission";
+
 /** Session summary row (`GET .../personas/<id>/sessions` → sessions[]).
  *  `origin_channel` is the relay-stamped unified-history origin
  *  ("web" | "telegram" | "discord" | "acp" | "cron" | "cli" | any string);
@@ -396,6 +400,10 @@ export interface SessionListRow {
   last_role?: "user" | "assistant";
   origin_channel?: string;
   channel?: string;
+  kind?: SessionKind | string;
+  ephemeral?: boolean;
+  mission?: boolean;
+  parent_session?: string;
 }
 
 /** Relay session/trace event (`GET .../sessions/<id>` → events[]).
