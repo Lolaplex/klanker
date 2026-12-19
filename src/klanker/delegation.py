@@ -40,9 +40,42 @@ class DelegationError(Exception):
         self.message = message
 
 
+# Process-local lifecycle dedupe. The serve-local store watcher and the
+# direct HTTP/in-process emission path can observe the same transition; this
+# registry is their shared memory inside the relay process. Detached helper
+# processes intentionally do not try to share it across the OS boundary.
+_EMITTED_EVENTS: set[tuple[str, str, str, str, str, str]] = set()
+_EMITTED_EVENTS_LOCK = threading.Lock()
+
+
+def _event_key(kind: str, ws_id: str, mission_id: str, task_id: str,
+               specialist: str, message_id: str = "") -> tuple[str, str, str, str, str, str]:
+    return (str(kind), str(ws_id or ""), str(mission_id or ""),
+            str(task_id or ""), str(specialist or ""), str(message_id or ""))
+
+
+def delegation_event_emitted(kind: str, ws_id: str, *, mission_id: str,
+                             task_id: str, specialist: str, message_id: str = "") -> bool:
+    """True when this process already emitted the same lifecycle event."""
+    with _EMITTED_EVENTS_LOCK:
+        return _event_key(kind, ws_id, mission_id, task_id, specialist, message_id) in _EMITTED_EVENTS
+
+
+def reset_delegation_event_dedupe() -> None:
+    """Test hook: clear process-local delegation lifecycle dedupe state."""
+    with _EMITTED_EVENTS_LOCK:
+        _EMITTED_EVENTS.clear()
+
+
 def _emit(kind: str, ws_id: str, *, mission_id: str, task_id: str,
           specialist: str, summary: str, **extra: Any) -> None:
     """Best-effort canonical delegation event; never blocks the write path."""
+    key = _event_key(kind, ws_id, mission_id, task_id, specialist,
+                     str(extra.get("message_id") or ""))
+    with _EMITTED_EVENTS_LOCK:
+        if key in _EMITTED_EVENTS:
+            return
+        _EMITTED_EVENTS.add(key)
     try:
         from agents_relay import events as relay_events
 
@@ -114,6 +147,131 @@ def _coerce_result(res: Any) -> tuple[str, int]:
     return reply, rc
 
 
+def finalize_delegation(conn, ws, *, mission_id: str, task_id: str,
+                        specialist: str, state: str, reply: str = "",
+                        message_id: str = "") -> dict:
+    """Emit and distill one terminal delegation outcome exactly here.
+
+    HTTP/in-process supervision and the detached supervisor share this final
+    step so their observable lifecycle cannot diverge. Both operations are
+    deliberately best-effort: the signed claim row remains the authority.
+    """
+    ws_id = str(getattr(ws, "id", "") or "")
+    status = "done" if str(state or "") == "done" else "failed"
+    summary = (str(reply or "") or status)[:200]
+    kind = "delegation.done" if status == "done" else "delegation.failed"
+    _emit(kind, ws_id, mission_id=mission_id, task_id=task_id,
+          specialist=specialist, summary=summary, message_id=message_id)
+    try:
+        from . import mission_distiller
+
+        mission_distiller.distill_task_transition(
+            conn, ws, mission_id=mission_id, task_id=task_id,
+            status=status, summary=summary, actor="delegation")
+    except Exception:  # noqa: BLE001 - distillation never fails the run
+        pass
+    return {"status": status, "summary": summary,
+            "mission_id": str(mission_id), "task_id": str(task_id)}
+
+
+def supervise_delegation(
+    ws,
+    *,
+    message_id: str,
+    mission_id: str,
+    task_id: str,
+    specialist: str,
+    task_brief: str = "",
+    envelope: dict | None = None,
+    executor: Callable | None = None,
+    run_turn: Callable | None = None,
+    workdir: str = "",
+    timeout_sec: int = 3600,
+    claimer_identity: tuple[str, bytes, str] | None = None,
+) -> dict:
+    """Synchronously claim-dispatch once, watch the fence, and finalize.
+
+    The executor is invoked only by ``dispatch_one`` after the signed claim
+    fence is visibly running. A lost race therefore never executes the brief
+    here; this function watches whichever claimer lawfully owns the row.
+    """
+    from agents_store.db import connect as _connect
+
+    from . import a2a_dispatch as _disp
+    from .a2a_ops import _msg_envelope
+    from .store_domains import ensure_domains as _ensure
+
+    ws_id = str(getattr(ws, "id", "") or "")
+    conn = _connect(ws.dir / "store.db", check_same_thread=False)
+    captured: dict[str, str] = {}
+    try:
+        _ensure(conn)
+        env = envelope if envelope is not None else _msg_envelope(conn, message_id)
+        if env is None:
+            raise DelegationError(404, f"a2a message not found: {message_id}")
+
+        def _execute(msg_env, prompt_text, claim_env):
+            if executor is not None:
+                outcome = executor(msg_env, prompt_text, claim_env)
+                if isinstance(outcome, dict) and outcome.get("reply_text"):
+                    captured["reply"] = str(outcome.get("reply_text") or "")
+                elif isinstance(outcome, str):
+                    captured["reply"] = outcome
+                return outcome
+            if run_turn is not None:
+                res = run_turn(message=task_brief, user="delegation", channel="delegation",
+                               session=task_id, workspace=ws_id, persona=specialist,
+                               workdir=workdir, timeout_sec=timeout_sec)
+            else:
+                res = _default_run_turn(
+                    message=prompt_text, workspace=ws_id, persona=specialist,
+                    workdir=workdir, timeout_sec=timeout_sec)
+            reply, rc = _coerce_result(res)
+            if rc != 0:
+                raise RuntimeError(f"specialist turn exit {rc}: {reply[:200]}")
+            captured["reply"] = reply
+            return {"reply_text": reply}
+
+        if claimer_identity is None:
+            claimer_identity = _claimer_identity()
+        claimer_identity = _instance_claimer_identity(claimer_identity)
+        claimer_device_id, secret, device_did = claimer_identity
+        result: dict = {"status": "watch"}
+        if claimer_device_id and secret:
+            try:
+                result = _disp.dispatch_one(
+                    conn, env,
+                    executor=_execute,
+                    claimer_device_id=claimer_device_id,
+                    claimer_secret=secret,
+                    claimer_did=device_did,
+                    # The execution fence must outlive the bounded child turn.
+                    # With the 120s default lease but a 3600s turn timeout, an
+                    # expired-running retry could execute the same brief while
+                    # the first child is still alive.
+                    lease_ttl=max(int(_disp.LEASE_TTL_SEC), int(timeout_sec) + 120),
+                )
+            except Exception as exc:  # noqa: BLE001 - a dispatch error never kills supervision
+                result = {"status": "error", "error": str(exc)[:300]}
+
+        state, result_msg_id = _resolve_claim(
+            conn, message_id, result, timeout_sec=timeout_sec)
+        reply = captured.get("reply") or _reply_text(conn, result_msg_id)
+        outcome = finalize_delegation(
+            conn, ws, mission_id=mission_id, task_id=task_id,
+            specialist=specialist, state=state, reply=reply,
+            message_id=message_id)
+        outcome["message_id"] = str(message_id)
+        outcome["claim_state"] = str(state or "")
+        outcome["result_msg_id"] = str(result_msg_id or "")
+        return outcome
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def delegate_task(
     ws,
     conn,
@@ -130,14 +288,16 @@ def delegate_task(
 ) -> dict:
     """Dispatch one scoped delegation; returns the dispatch receipt.
 
-    ``run_turn`` is the execution seam — serve wires the relay/kernel turn
-    hook, tests inject a fake, and the subprocess fallback keeps CLI use
-    working. With ``supervise=False`` the caller owns execution and only
-    the brief+a2a lane is written (``delegation.started`` still emits).
+    ``run_turn`` is an explicit test/custom execution seam. Without it the
+    production path is the same relay loop-turn executor used by the detached
+    harness supervisor; the subprocess fallback remains only for direct
+    low-level supervision helpers. With ``supervise=False`` the caller owns
+    execution and only the brief+a2a lane is written (``delegation.started``
+    still emits).
     """
     from agents_store import mission_store
 
-    from . import mission_distiller, mission_router
+    from . import mission_router
 
     ws_id = str(getattr(ws, "id", "") or "")
     specialist = str(specialist or "").strip()
@@ -214,50 +374,154 @@ def delegate_task(
     if not supervise:
         return receipt
 
+    envelope = msg.get("envelope") if isinstance(msg, dict) else None
+    message_id = receipt["message_id"]
+    production_executor = None
+    if run_turn is None:
+        # HTTP/operator supervision uses the same production loop-turn executor
+        # as the detached harness supervisor. The signed claim lane must never
+        # fork into two differently-prompted execution engines.
+        from .a2a_dispatch import make_loop_turn_executor
+
+        production_executor = make_loop_turn_executor(workspace=ws_id, timeout_sec=timeout_sec)
+
     def _run() -> None:
-        runner = run_turn
+        # The signed A2A claim lifecycle is the single execution authority:
+        # this thread never runs the brief itself — it invokes dispatch_one
+        # exactly once (fenced: a lost race means the wake dispatcher owns
+        # execution) and then watches the claim row until terminal.
         try:
-            if runner is not None:
-                res = runner(message=brief, user="delegation", channel="delegation",
-                             session=task_id, workspace=ws_id, persona=specialist,
-                             workdir=workdir, timeout_sec=timeout_sec)
-            else:
-                res = _default_run_turn(message=scoped_brief_text(
-                    brief, mission_id=mission_id, task_id=task_id),
-                    workspace=ws_id, persona=specialist, workdir=workdir,
-                    timeout_sec=timeout_sec)
-            reply, rc = _coerce_result(res)
-            status = "done" if rc == 0 else "failed"
+            supervise_delegation(
+                ws,
+                message_id=message_id,
+                mission_id=mission_id,
+                task_id=task_id,
+                specialist=specialist,
+                task_brief=brief,
+                envelope=envelope,
+                executor=production_executor,
+                run_turn=run_turn,
+                workdir=workdir,
+                timeout_sec=timeout_sec,
+            )
         except Exception as exc:  # noqa: BLE001 - supervision must not kill the relay
-            reply, status = str(exc)[:500], "failed"
-        summary = (reply or status)[:200]
-        kind = "delegation.done" if status == "done" else "delegation.failed"
-        _emit(kind, ws_id, mission_id=mission_id, task_id=task_id,
-              specialist=specialist, summary=summary)
-        # Distillation is incremental best-effort and runs on its own
-        # connection — sqlite handles must never be shared across threads.
-        thread_conn = None
-        try:
-            from agents_store.db import connect as _connect
+            # Store/setup failures still produce the terminal lifecycle event;
+            # distillation is best-effort because the store itself may be the
+            # failure. The signed claim lane remains the authority.
+            summary = str(exc)[:200] or "failed"
+            _emit("delegation.failed", ws_id, mission_id=mission_id,
+                  task_id=task_id, specialist=specialist, summary=summary,
+                  message_id=message_id)
+            try:
+                from agents_store.db import connect as _connect
 
-            from .store_domains import ensure_domains as _ensure
+                from .store_domains import ensure_domains as _ensure
 
-            thread_conn = _connect(ws.dir / "store.db", check_same_thread=False)
-            _ensure(thread_conn)
-            mission_distiller.distill_task_transition(
-                thread_conn, ws, mission_id=mission_id, task_id=task_id,
-                status=status, summary=summary, actor="delegation")
-        except Exception:  # noqa: BLE001 - distillation never fails the run
-            pass
-        finally:
-            if thread_conn is not None:
+                fallback_conn = _connect(ws.dir / "store.db", check_same_thread=False)
                 try:
-                    thread_conn.close()
-                except Exception:  # noqa: BLE001
-                    pass
+                    _ensure(fallback_conn)
+                    finalize_delegation(
+                        fallback_conn, ws, mission_id=mission_id, task_id=task_id,
+                        specialist=specialist, state="failed", reply=summary,
+                        message_id=message_id)
+                finally:
+                    fallback_conn.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     threading.Thread(target=_run, daemon=True, name=f"delegation-{task_id}").start()
     return receipt
+
+
+def _instance_claimer_identity(identity: tuple[str, bytes, str]) -> tuple[str, bytes, str]:
+    """Scope one device key to this exact supervisor instance.
+
+    The key/DID remains the host device identity, but the claim's device-id
+    field must distinguish concurrent supervisor processes. Otherwise two
+    executors sharing the host key are both "the same claimer" at the store
+    fence and can split a claim during the claim/running transition.
+    """
+    device_id, secret, did = identity
+    clean = str(device_id or "").strip()
+    if not clean or not secret:
+        return "", secret, str(did or "")
+    instance = f"{clean}:delegation-supervisor:{os.getpid()}:{uuid.uuid4().hex[:12]}"
+    return instance, secret, str(did or "")
+
+
+def _claimer_identity() -> tuple[str, bytes, str]:
+    """Device key + host id for claim signing, same helpers as serve boot.
+
+    Unavailable key material is not fatal: the wake dispatcher may still
+    own execution, so supervision degrades to claim-watching.
+    """
+    try:
+        from agents_keys.store import load as _load_key
+        from agents_relay.devicekeys import DEVICE_KEY_SLUG, ensure_device_key
+        from agents_workspace import Host
+
+        ensure_device_key()
+        key, device_did, _path = _load_key(DEVICE_KEY_SLUG)
+        secret = key.encode() if hasattr(key, "encode") else bytes(key)
+        return str(Host.from_env().host_id()), secret, str(device_did or "")
+    except Exception:  # noqa: BLE001 - unsigned self-dispatch impossible; watch-only
+        return "", b"", ""
+
+
+_CLAIM_TERMINAL = {"done", "dead_letter", "invalid"}
+_CLAIM_WATCH_POLL_SEC = 0.2
+# Watch budget floor/margin — tests may shrink these; production keeps the
+# lease-aware default so a slow specialist run is never given up early.
+CLAIM_WATCH_MIN_SEC = 30
+CLAIM_WATCH_MARGIN_SEC = 150  # lease ttl + slack
+
+
+def _resolve_claim(conn, message_id: str, dispatch_result: dict, *,
+                   timeout_sec: int = 3600) -> tuple[str, str]:
+    """Map the dispatch/claim lifecycle onto one delegation outcome.
+
+    ``done``/``failed``/``dead_letter`` from our own dispatch are terminal
+    answers. ``lost_race``, ``paused``, ``watch`` or an error mean another
+    claimer (the wake dispatcher) may own execution — watch the fenced
+    claim row until it turns terminal or the watch deadline passes.
+    """
+    from . import a2a_dispatch as _disp
+
+    status = str((dispatch_result or {}).get("status") or "")
+    if status == "done":
+        return "done", str(dispatch_result.get("result_msg_id") or "")
+    if status in ("failed", "dead_letter"):
+        return "failed", str(dispatch_result.get("result_msg_id") or "")
+    if status in ("loop_guard", "invalid_claim"):
+        return "failed", ""
+
+    deadline = time.time() + max(CLAIM_WATCH_MIN_SEC, int(timeout_sec)) + CLAIM_WATCH_MARGIN_SEC
+    while time.time() < deadline:
+        try:
+            claim = _disp.get_a2a_claim(conn, message_id)
+        except Exception:  # noqa: BLE001 - a transient read failure keeps watching
+            claim = None
+        state = str((claim or {}).get("state") or "")
+        if state == "done":
+            return "done", str((claim or {}).get("result_msg_id") or "")
+        if state in ("failed", "dead_letter", "invalid"):
+            return "failed", str((claim or {}).get("result_msg_id") or "")
+        time.sleep(_CLAIM_WATCH_POLL_SEC)
+    return "timeout", ""
+
+
+def _reply_text(conn, result_msg_id: str) -> str:
+    """Best-effort reply text of the specialist's signed reply message."""
+    result_msg_id = str(result_msg_id or "").strip()
+    if not result_msg_id:
+        return ""
+    try:
+        from .a2a_ops import _msg_envelope
+
+        env = _msg_envelope(conn, result_msg_id)
+        return str(((env or {}).get("payload") or {}).get("text") or "")[:500]
+    except Exception:  # noqa: BLE001 - summary is cosmetic, never gating
+        return ""
 
 
 def delegate_route(h: Any, method: str, path: str, query: dict[str, str]) -> bool:

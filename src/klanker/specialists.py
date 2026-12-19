@@ -35,6 +35,7 @@ def list_specialist_rows(ws) -> list[dict]:
         rows = list_personas(ws)
     except Exception:  # noqa: BLE001 - registry read failure is an empty roster
         rows = _manifest_rows(ws)
+    main_id = main_client_persona_id(ws)
     out: list[dict] = []
     for row in rows:
         if not isinstance(row, dict):
@@ -43,6 +44,10 @@ def list_specialist_rows(ws) -> list[dict]:
             continue
         pid = str(row.get("id") or "").strip()
         if not pid:
+            continue
+        # Belt-and-braces: the singular main client is never a delegation
+        # target, even if a manifest wrongly carries the specialist role.
+        if pid == "main_client" or pid == main_id:
             continue
         item = dict(row)
         item["id"] = pid
@@ -90,6 +95,24 @@ def specialist_status(ws, persona_id: str, row: dict | None = None) -> str:
                 return "running"
     except Exception:  # noqa: BLE001 - status is best-effort, roster still reads
         pass
+    # Non-terminal signed A2A claims targeted at this persona mean a run
+    # is leased/running/retrying for it right now.
+    try:
+        from agents_store.db import connect as _connect
+
+        from .a2a_dispatch import _claims_by_message
+
+        conn = _connect(Path(ws.dir) / "store.db", check_same_thread=False)
+        try:
+            for claim in _claims_by_message(conn).values():
+                if str(claim.get("persona") or "") != str(persona_id):
+                    continue
+                if str(claim.get("state") or "") not in ("done", "dead_letter", "invalid"):
+                    return "running"
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - status is best-effort, roster still reads
+        pass
     return "idle"
 
 
@@ -122,10 +145,8 @@ def list_all_specialists(host, *, workspace: str = "") -> list[dict]:
 def main_client_persona_id(ws) -> str:
     """The sender persona used for scoped briefs: the singular main client.
 
-    Workspace default personas predate the main-client plane; the fixed
-    ``main_client`` id is the canonical sender. When the workspace still
-    carries a default persona with that name we use it verbatim so legacy
-    sessions keep their continuity.
+    Workspace default personas predate the main-client plane and are
+    specialists after migration. They must never impersonate the user-plane
+    client, so the sender id is fixed regardless of workspace defaults.
     """
-    default = str(getattr(ws, "default_persona", "") or "").strip()
-    return default or "main_client"
+    return "main_client"

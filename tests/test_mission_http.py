@@ -153,6 +153,27 @@ def test_missions_merge_split_dismiss(ws, authed, conn):
     assert h.error[0] == 404
 
 
+def test_missions_move_link(ws, authed, conn):
+    m1 = _make_mission(conn, "alpha")
+    m2 = _make_mission(conn, "beta")
+    mission_store.add_link(conn, m1, kind="task", ref="task-move")
+    link_id = mission_store.get_mission(conn, m1)["links"][0]["id"]
+
+    h = call(H(f"/v1/missions/{m1}/move-link", body={"link_id": link_id, "target_id": m2}), "POST")
+    assert h.error is None, h.error
+    result = h.json_body[1]["result"]
+    assert result["updated"] is True
+    assert result["from"] == m1
+    assert result["to"] == m2
+    assert mission_store.get_mission(conn, m1)["links"] == []
+    assert [l["id"] for l in mission_store.get_mission(conn, m2)["links"]] == [link_id]
+
+    h = call(H(f"/v1/missions/{m1}/move-link", body={"link_id": link_id, "target_id": m2}), "POST")
+    assert h.error[0] == 400
+    h = call(H(f"/v1/missions/{m1}/move-link", body={"target_id": m2}), "POST")
+    assert h.error[0] == 400
+
+
 def test_mission_updated_sse_on_mutation(ws, authed, conn):
     from agents_relay import events as relay_events
 

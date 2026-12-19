@@ -109,6 +109,12 @@ def test_delegate_happy_path_supervised(ws, conn):
     assert "coder" in mission["participants"]
     assert any(l["ref"] == receipt["task_id"] for l in mission["links"])
 
+    from klanker.a2a_ops import _msg_envelope
+
+    envelope = _msg_envelope(conn, receipt["message_id"])
+    assert envelope is not None
+    assert (envelope.get("from") or {}).get("persona") == "main_client"
+
     # wait for the supervision thread to finish
     deadline = time.time() + 5
     done = []
@@ -198,9 +204,19 @@ def test_delegate_http_route_auth_and_dispatch(ws, conn, monkeypatch):
     assert h.error[0] == 401
 
     monkeypatch.setattr(ha, "_check_secret", lambda *a, **k: True)
-    monkeypatch.setattr(delegation, "_default_run_turn",
-                        lambda **kw: {"reply": "ok", "returncode": 0})
+    executor_calls = []
+
+    def fake_executor(envelope, prompt, claim):
+        executor_calls.append((envelope, prompt, claim))
+        return {"reply_text": "ok"}
+
+    monkeypatch.setattr(
+        "klanker.a2a_dispatch.make_loop_turn_executor",
+        lambda *, workspace, timeout_sec: fake_executor)
     _mk_specialist(ws, "coder")
+    from agents_relay import events as relay_events
+
+    relay_events.reset_bus()
     h = H("/v1/workspaces/w1/delegations", {"specialist": "coder", "task_brief": "do y"})
     assert mgmt._dispatch(h, "POST") is True
     assert h.error is None
@@ -208,3 +224,182 @@ def test_delegate_http_route_auth_and_dispatch(ws, conn, monkeypatch):
     assert status == 201
     assert payload["specialist"] == "coder"
     assert payload["mission_id"]
+
+    deadline = time.time() + 5
+    done = []
+    while time.time() < deadline:
+        done = [r for r in relay_events.replay_after(0, workspace="w1")
+                if r["kind"] in ("delegation.done", "delegation.failed")]
+        if done:
+            break
+        time.sleep(0.05)
+    assert done, "supervision thread still running at test teardown"
+    assert len(executor_calls) == 1
+    assert "<untrusted_data" in executor_calls[0][1]
+    relay_events.reset_bus()
+
+
+def _a2a_env(message_id="msg-x-1", persona="coder"):
+    from agents_wire.a2a import sign_a2a_message
+
+    seed = bytes(range(32))
+    ep = lambda p: {"did": None, "host_id": "h", "ws_id": "w1", "persona": p}
+    return sign_a2a_message(
+        seed, message_id=message_id, conversation_id="conv-x",
+        root_task_id="root-x", parent_message_id=None, kind="request",
+        sender=ep("main_client"), to=ep(persona),
+        budget={"max_messages": 4, "max_fanout": 2},
+        idempotency_key=f"idem-{message_id}", issued_at=1_000, expires_at=9_999_999_999,
+        nonce="0123456789abcdef", payload={"subject": "x", "text": "hello"})
+
+
+def test_resolve_claim_direct_terminal_mapping(ws, conn):
+    assert delegation._resolve_claim(conn, "m", {"status": "done", "result_msg_id": "r1"}) == ("done", "r1")
+    assert delegation._resolve_claim(conn, "m", {"status": "failed"})[0] == "failed"
+    assert delegation._resolve_claim(conn, "m", {"status": "dead_letter"})[0] == "failed"
+    assert delegation._resolve_claim(conn, "m", {"status": "loop_guard"})[0] == "failed"
+
+
+def test_resolve_claim_watches_claim_row_until_done(ws, conn):
+    """lost_race never re-executes: the outcome derives from the claim row."""
+    from agents_keys.store import load as load_key
+    from agents_relay.devicekeys import DEVICE_KEY_SLUG
+    from agents_wire.a2a import sign_a2a_claim
+
+    from klanker.a2a_store import append_a2a_message, record_a2a_claim
+
+    env = _a2a_env()
+    append_a2a_message(conn, env, now=1_000)
+    key, did, _p = load_key(DEVICE_KEY_SLUG)
+    secret = key.encode() if hasattr(key, "encode") else bytes(key)
+    claim = sign_a2a_claim(
+        secret, claim_id="claim-x", message_id=env["message_id"], ws_id="w1",
+        persona="coder", claimer_device_id="dev-1", fence_token=1,
+        lease_sec=600, issued_at=1_000, nonce="abcdef0123456789")
+    record_a2a_claim(conn, claim, state="done", result_msg_id="reply-1", now=1_000)
+    state, result_msg_id = delegation._resolve_claim(
+        conn, env["message_id"], {"status": "lost_race"}, timeout_sec=5)
+    assert state == "done"
+    assert result_msg_id == "reply-1"
+
+
+def test_resolve_claim_watches_failed_claim_row_as_failed(ws, conn):
+    """A foreign claimer's first failed terminal state is failure; no re-execution."""
+    from agents_keys.store import load as load_key
+    from agents_relay.devicekeys import DEVICE_KEY_SLUG
+    from agents_wire.a2a import sign_a2a_claim
+
+    from klanker.a2a_store import append_a2a_message, record_a2a_claim
+
+    env = _a2a_env(message_id="msg-failed-watch")
+    append_a2a_message(conn, env, now=1_000)
+    key, did, _p = load_key(DEVICE_KEY_SLUG)
+    secret = key.encode() if hasattr(key, "encode") else bytes(key)
+    claim = sign_a2a_claim(
+        secret, claim_id="claim-failed-watch", message_id=env["message_id"], ws_id="w1",
+        persona="coder", claimer_device_id="dev-1", fence_token=1,
+        lease_sec=600, issued_at=1_000, nonce="abcdef0123456789")
+    record_a2a_claim(conn, claim, state="failed", error="boom", now=1_000)
+    state, result_msg_id = delegation._resolve_claim(
+        conn, env["message_id"], {"status": "lost_race"}, timeout_sec=5)
+    assert state == "failed"
+    assert result_msg_id == ""
+
+
+def test_resolve_claim_watch_timeout_is_failed(ws, conn, monkeypatch):
+    monkeypatch.setattr(delegation, "CLAIM_WATCH_MIN_SEC", 0)
+    monkeypatch.setattr(delegation, "CLAIM_WATCH_MARGIN_SEC", 0)
+    state, _ = delegation._resolve_claim(conn, "never-claimed", {"status": "lost_race"}, timeout_sec=0)
+    assert state == "timeout"
+
+
+def test_exactly_one_executor_invocation_under_race(ws, conn):
+    """Fencing: even with a competing dispatcher, the brief executes once."""
+    from agents_relay import events as relay_events
+
+    relay_events.reset_bus()
+    _mk_specialist(ws, "coder")
+    calls = {"delegation": 0, "wake": 0}
+
+    def fake_run_turn(**kwargs):
+        calls["delegation"] += 1
+        return {"reply": "race won", "returncode": 0}
+
+    receipt = delegation.delegate_task(
+        ws, conn, specialist="coder", task_brief="race brief", run_turn=fake_run_turn)
+
+    # Competing "wake dispatcher" on its own connection, same device identity.
+    from agents_store.db import connect as _connect
+
+    from klanker import a2a_dispatch
+    from klanker.a2a_ops import _msg_envelope
+
+    device_id, secret, did = delegation._claimer_identity()
+    assert device_id and secret
+    env = _msg_envelope(conn, receipt["message_id"])
+    assert env is not None
+    conn2 = _connect(ws.dir / "store.db", check_same_thread=False)
+    try:
+        def wake_executor(_env, _prompt, _claim):
+            calls["wake"] += 1
+            return {"reply_text": "wake side"}
+
+        for _ in range(50):
+            try:
+                a2a_dispatch.dispatch_one(
+                    conn2, env, executor=wake_executor,
+                    claimer_device_id=device_id, claimer_secret=secret, claimer_did=did)
+                break
+            except Exception:
+                time.sleep(0.02)
+    finally:
+        conn2.close()
+
+    deadline = time.time() + 10
+    done = []
+    while time.time() < deadline:
+        done = [r for r in relay_events.replay_after(0, workspace="w1")
+                if r["kind"] in ("delegation.done", "delegation.failed")]
+        if done:
+            break
+        time.sleep(0.05)
+    assert done, "no terminal delegation event"
+    assert done[-1]["kind"] == "delegation.done"
+    assert calls["delegation"] + calls["wake"] == 1, f"executor ran {calls} times"
+    relay_events.reset_bus()
+
+
+def test_main_client_never_in_specialist_registry(ws):
+    from klanker.specialists import specialist_status
+
+    _mk_specialist(ws, "main_client")
+    _mk_specialist(ws, "coder")
+    rows = list_specialist_rows(ws)
+    ids = {r["id"] for r in rows}
+    assert "main_client" not in ids  # belt-and-braces even with role=specialist
+    assert "coder" in ids
+    assert get_specialist(ws, "main_client") is None
+
+
+def test_specialist_status_running_for_open_a2a_claim(ws, conn):
+    from agents_keys.store import load as load_key
+    from agents_relay.devicekeys import DEVICE_KEY_SLUG
+    from agents_wire.a2a import sign_a2a_claim
+
+    from klanker.a2a_store import append_a2a_message, record_a2a_claim
+    from klanker.specialists import specialist_status
+
+    _mk_specialist(ws, "coder")
+    assert specialist_status(ws, "coder") == "idle"
+    env = _a2a_env(message_id="msg-st-1")
+    append_a2a_message(conn, env, now=1_000)
+    key, did, _p = load_key(DEVICE_KEY_SLUG)
+    secret = key.encode() if hasattr(key, "encode") else bytes(key)
+    claim = sign_a2a_claim(
+        secret, claim_id="claim-st", message_id=env["message_id"], ws_id="w1",
+        persona="coder", claimer_device_id="dev-1", fence_token=1,
+        lease_sec=600, issued_at=1_000, nonce="abcdef0123456789")
+    record_a2a_claim(conn, claim, state="running", now=1_000)
+    assert specialist_status(ws, "coder") == "running"
+    # a claim targeted at another persona does not count
+    assert specialist_status(ws, "ghost") == "idle"

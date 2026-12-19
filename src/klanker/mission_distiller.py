@@ -1,8 +1,8 @@
 """Incremental mission distillation (klanker MISSION-2).
 
 The distiller is incremental-only by contract: it runs on a task status
-transition, a produced artifact, or session settle — never as a bulk
-re-scan. Every write goes through ``automatic=True`` so user locks
+transition, a produced artifact, session settle, or a compaction summary —
+never as a bulk re-scan. Every write goes through ``automatic=True`` so user locks
 (``title_locked``/``status_locked``) gate it at the store layer; a locked
 field is a loud skip, not a forced overwrite.
 
@@ -96,31 +96,47 @@ def distill_task_transition(
     emit_mission_changed(ws_id, mission["mission_id"], reason="task-transition",
                          task_id=str(task_id), status=status)
 
-    # Auto-close: every linked task's latest observed transition is terminal.
+    # Auto-close: conservative goal-reached rule — every linked task's
+    # latest observed terminal milestone is a successful outcome (never a
+    # failed/stopped/cancelled correction) AND zero open questions remain.
     fresh = mission_store.get_mission(conn, mission_id)
     if fresh is not None and str(fresh["meta"].get("status")) not in ("done", "archived"):
         task_refs = [str(l.get("ref") or "") for l in fresh.get("links") or []
                      if str(l.get("kind") or "") == "task"]
         if task_refs and status in TERMINAL_TASK_STATUSES:
             milestones = list(fresh.get("milestones") or [])
-            def _terminal(ref: str) -> bool:
-                seen = [m for m in milestones if str(m.get("evidence_ref") or "") == ref]
-                if not seen:
-                    return False
-                return str(seen[-1].get("kind") or "") in ("outcome", "correction")
-            if all(_terminal(ref) for ref in task_refs):
-                try:
-                    mission_store.update_mission(
-                        conn, mission_id, status="done", automatic=True,
-                        now=stamp, actor=actor)
-                    out["closed"] = True
-                    mission_store.add_milestone(
-                        conn, mission_id, kind="close",
-                        text="auto-closed: all linked tasks terminal", ts=stamp, actor=actor)
-                    emit_mission_changed(ws_id, mission["mission_id"], reason="auto-close",
-                                         status="done")
-                except mission_store.MissionLockedError:
-                    out["locked"] = True
+
+            def _latest_terminal(ref: str) -> str:
+                seen = [m for m in milestones
+                        if str(m.get("evidence_ref") or "") == ref
+                        and str(m.get("kind") or "") in ("outcome", "correction")]
+                return str(seen[-1].get("kind") or "") if seen else ""
+
+            latest = {ref: _latest_terminal(ref) for ref in task_refs}
+            all_terminal = all(latest[ref] for ref in task_refs)
+            if all_terminal:
+                open_questions = list((fresh.get("summary") or {}).get("open_questions") or [])
+                failures = [ref for ref in task_refs if latest[ref] != "outcome"]
+                if failures:
+                    # Terminal but not successful: the goal is not reached,
+                    # the mission stays open for an operator decision.
+                    out["close_skipped"] = "failed-tasks"
+                elif open_questions:
+                    out["close_skipped"] = "open-questions"
+                else:
+                    try:
+                        mission_store.update_mission(
+                            conn, mission_id, status="done", automatic=True,
+                            now=stamp, actor=actor)
+                        out["closed"] = True
+                        mission_store.add_milestone(
+                            conn, mission_id, kind="close",
+                            text="auto-closed: all linked tasks done, goal reached",
+                            ts=stamp, actor=actor)
+                        emit_mission_changed(ws_id, mission["mission_id"], reason="auto-close",
+                                             status="done")
+                    except mission_store.MissionLockedError:
+                        out["locked"] = True
     return out
 
 
@@ -152,6 +168,38 @@ def distill_artifact(
     emit_mission_changed(ws_id, mission["mission_id"], reason="artifact",
                          artifact=str(artifact_ref))
     return {"mission_id": mission["mission_id"], "attached": attached}
+
+
+def distill_compaction(
+    conn,
+    ws,
+    *,
+    mission_id: str,
+    session_id: str,
+    summary: str,
+    now: float | None = None,
+    actor: str = "mission-distiller",
+) -> dict[str, Any]:
+    """Fold one session compaction summary into its mission timeline.
+
+    A compaction is compressed context, not a successful outcome: it is a
+    curated ``note`` milestone with the thread as evidence, and it never
+    mutates title/status or invents brief fields the summary did not type.
+    """
+    ws_id = str(getattr(ws, "id", "") or "")
+    mission = mission_store.get_mission(conn, mission_id)
+    if mission is None:
+        raise mission_store.MissionNotFound(f"mission not found: {mission_id}")
+    text = " ".join(str(summary or "").split())
+    if not text:
+        return {"mission_id": mission["mission_id"], "distilled": False}
+    stamp = _iso_now(now)
+    mission_store.add_milestone(
+        conn, mission_id, kind="note", text=f"compaction: {text[:460]}",
+        evidence_ref=str(session_id or "") or None, ts=stamp, actor=actor)
+    emit_mission_changed(ws_id, mission["mission_id"], reason="compaction",
+                         session_id=str(session_id or ""))
+    return {"mission_id": mission["mission_id"], "distilled": True}
 
 
 def sweep_inactive(conn, ws, *, now: float | None = None,

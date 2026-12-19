@@ -259,6 +259,37 @@ def test_partial_workspace_excluded_while_others_sync(
     assert not serve_boot_double["user_instances"]
 
 
+def test_delegation_watcher_started_and_stopped_with_serve(
+        monkeypatch, tmp_path, serve_boot_double):
+    _host(monkeypatch, tmp_path)
+    import klanker.usermigrate as usermigrate
+
+    monkeypatch.setattr(
+        usermigrate, "run_auto_user_split",
+        lambda *a, **kw: {"default": {"status": "skipped-shared"}})
+    calls = []
+    stopped = []
+
+    class Handle:
+        def stop(self):
+            stopped.append(True)
+
+    def fake_start(workspaces, **kwargs):
+        calls.append({str(key): dict(value) for key, value in dict(workspaces).items()})
+        return Handle()
+
+    monkeypatch.setattr(
+        "klanker.delegation_watch.start_delegation_event_watcher", fake_start)
+
+    from klanker.serve_boot import serve_command
+
+    assert serve_command(no_telegram=True, no_auth=True) == 0
+    assert calls and "default" in calls[0]
+    assert stopped == [True]
+    assert os.environ["AGENTS_SPECIALIST_DISPATCH_CMD"] == (
+        f'"{sys.executable}" -m klanker.delegate_tool')
+
+
 def test_classify_user_split_result_malformed_rows_fail_closed():
     """Only explicit migration statuses are trustworthy. A missing/unknown
     status is not a weird kind of clean; it is a contract failure and stops

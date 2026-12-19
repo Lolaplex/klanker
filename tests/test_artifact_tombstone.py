@@ -199,3 +199,40 @@ def test_artifact_resurrects_after_recreate(link):
             "SELECT a, v FROM v_current WHERE e = ?", (f"artifact:{ART_ID}",))}
     assert current.get("artifact:deleted") == "false"
     assert "artifact:row" in current
+
+
+def test_new_artifact_ws_id_wires_mission(tmp_path):
+    """With explicit ws_id, a first-projected artifact routes+distills."""
+    from agents_store.db import connect
+    from agents_store import mission_store
+
+    from klanker.artifactsync import project_artifacts
+    from klanker.store_domains import ensure_domains
+
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    conn = connect(ws_dir / "store.db", check_same_thread=False)
+    ensure_domains(conn)
+    row = _artifact_row(ws_dir)
+    row["session"] = "ses-x"
+    _write_index(ws_dir, {ART_ID: row})
+    stats = project_artifacts(conn, ws_dir, node="nodeA", ws_id="w1")
+    assert stats["projected"] == 1
+    missions = mission_store.list_missions(conn)
+    assert len(missions) == 1
+    links = {(l["kind"], l["ref"]) for l in missions[0]["links"]}
+    assert ("artifact", ART_ID) in links
+    assert any(m["evidence_ref"] == ART_ID for m in missions[0]["milestones"])
+    # re-run: no duplicate missions
+    project_artifacts(conn, ws_dir, node="nodeA", ws_id="w1")
+    assert len(mission_store.list_missions(conn)) == 1
+    # without ws_id nothing is wired (direct-use contract)
+    ws_dir2 = tmp_path / "ws2"
+    ws_dir2.mkdir()
+    conn2 = connect(ws_dir2 / "store.db", check_same_thread=False)
+    ensure_domains(conn2)
+    _write_index(ws_dir2, {ART_ID: _artifact_row(ws_dir2)})
+    project_artifacts(conn2, ws_dir2, node="nodeA")
+    assert mission_store.list_missions(conn2) == []
+    conn.close()
+    conn2.close()

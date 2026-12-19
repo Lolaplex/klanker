@@ -276,6 +276,11 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     has_harness = module_available("runner.loop")
     if "LOOP_CMD" not in os.environ and has_harness:
         os.environ["LOOP_CMD"] = f"{sys.executable} -m klanker.turn"
+    # Parent-level fallback for custom LOOP_CMD wrappers too; klanker.turn
+    # keeps the same setdefault for the canonical runner path.
+    os.environ.setdefault(
+        "AGENTS_SPECIALIST_DISPATCH_CMD",
+        f'"{sys.executable}" -m klanker.delegate_tool')
 
     if "AGENTS_RELAY_WEB_DIR" not in os.environ and "RELAY_STATIC_DIR" not in os.environ:
         from .web_assets import default_web_dir
@@ -330,7 +335,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     init_error: list[BaseException] = []
     relay_init_error: list[str] = []
     init_done = threading.Event()
-    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": [], "a2a_dispatcher": None}
+    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": [], "a2a_dispatcher": None, "delegation_watcher": None}
 
     def _cleanup_init() -> None:
         try:
@@ -408,6 +413,13 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             except Exception:
                 log.exception("a2a dispatcher shutdown failed")
             cleanup_state["a2a_dispatcher"] = None
+        delegation_watcher = cleanup_state.get("delegation_watcher")
+        if delegation_watcher is not None:
+            try:
+                delegation_watcher.stop()  # type: ignore[attr-defined]
+            except Exception:
+                log.exception("delegation watcher shutdown failed")
+            cleanup_state["delegation_watcher"] = None
 
     def _background_init() -> None:
         try:
@@ -612,6 +624,20 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             else:
                 log.error("workspace sync disabled for this boot because "
                           "user-split migration did not complete cleanly")
+
+            # Delegation visibility is independent of workspace sync: local
+            # workspaces can delegate too, and a detached supervisor cannot
+            # reach this process' in-memory SSE bus. Scan every host workspace
+            # store; sync_workspaces() alone would omit local rooms.
+            try:
+                from .delegation_watch import start_delegation_event_watcher
+
+                watch_map = dict(ws_map)
+                for workspace in Workspace.list_all():
+                    watch_map.setdefault(str(workspace.id), {"dir": workspace.dir})
+                cleanup_state["delegation_watcher"] = start_delegation_event_watcher(watch_map)
+            except Exception as exc:  # noqa: BLE001 - SSE visibility never blocks serve
+                log.warning("delegation event watcher unavailable: %s", exc)
 
             # Backfill owner-fleet user sync for devices paired before the
             # relay-side first-pairing activation existed. This is metadata

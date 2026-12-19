@@ -98,3 +98,59 @@ def test_distill_emits_mission_updated(conn, ws):
     rows = relay_events.replay_after(0, workspace="w1")
     assert any(r["kind"] == "mission.updated" and r["payload"]["mission_id"] == mid for r in rows)
     relay_events.reset_bus()
+
+
+def test_no_close_when_task_failed(conn, ws):
+    mid = _mission(conn)
+    mission_store.add_link(conn, mid, kind="task", ref="task-1")
+    mission_store.add_link(conn, mid, kind="task", ref="task-2")
+    mission_distiller.distill_task_transition(
+        conn, ws, mission_id=mid, task_id="task-1", status="done", summary="first ok")
+    out = mission_distiller.distill_task_transition(
+        conn, ws, mission_id=mid, task_id="task-2", status="failed", summary="boom")
+    assert out["closed"] is False
+    assert out.get("close_skipped") == "failed-tasks"
+    assert mission_store.get_mission(conn, mid)["meta"]["status"] == "active"
+
+
+def test_no_close_when_task_cancelled_correction(conn, ws):
+    mid = _mission(conn)
+    mission_store.add_link(conn, mid, kind="task", ref="task-1")
+    out = mission_distiller.distill_task_transition(
+        conn, ws, mission_id=mid, task_id="task-1", status="cancelled", summary="aborted")
+    assert out["closed"] is False
+    assert out.get("close_skipped") == "failed-tasks"
+
+
+def test_no_close_with_open_questions(conn, ws):
+    mid = _mission(conn)
+    mission_store.add_link(conn, mid, kind="task", ref="task-1")
+    mission_store.set_summary(conn, mid, open_questions=["what about the edge case?"])
+    out = mission_distiller.distill_task_transition(
+        conn, ws, mission_id=mid, task_id="task-1", status="done", summary="done")
+    assert out["closed"] is False
+    assert out.get("close_skipped") == "open-questions"
+    assert mission_store.get_mission(conn, mid)["meta"]["status"] == "active"
+
+
+def test_close_after_failed_then_successful_retry(conn, ws):
+    mid = _mission(conn)
+    mission_store.add_link(conn, mid, kind="task", ref="task-1")
+    out = mission_distiller.distill_task_transition(
+        conn, ws, mission_id=mid, task_id="task-1", status="failed", summary="first attempt failed")
+    assert out.get("close_skipped") == "failed-tasks"
+    # latest terminal milestone for the task is now a successful outcome
+    out = mission_distiller.distill_task_transition(
+        conn, ws, mission_id=mid, task_id="task-1", status="done", summary="retry succeeded")
+    assert out["closed"] is True
+    assert mission_store.get_mission(conn, mid)["meta"]["status"] == "done"
+
+
+def test_in_progress_tasks_skip_close_silently(conn, ws):
+    mid = _mission(conn)
+    mission_store.add_link(conn, mid, kind="task", ref="task-1")
+    mission_store.add_link(conn, mid, kind="task", ref="task-2")
+    out = mission_distiller.distill_task_transition(
+        conn, ws, mission_id=mid, task_id="task-1", status="done", summary="one done")
+    assert out["closed"] is False
+    assert "close_skipped" not in out  # task-2 never observed terminal: still in progress

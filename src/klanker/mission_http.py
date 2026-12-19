@@ -7,6 +7,7 @@ Routes:
 - ``PATCH /v1/missions/<id>`` — manual meta edit (+ optional lock flips)
 - ``POST /v1/missions/<id>/merge`` — ``{"target_id": "..."}``
 - ``POST /v1/missions/<id>/split`` — ``{"link_ids": [...], "title": "..."}``
+- ``POST /v1/missions/<id>/move-link`` — ``{"link_id": "...", "target_id": "..."}``
 - ``POST /v1/missions/<id>/dismiss``
 
 Missions live in the per-workspace store; the id lookup scans host
@@ -207,6 +208,16 @@ def _post_action(h: Any, mission_id: str, action: str) -> None:
                     h.send_error(400, "title is required")
                     return
                 result = mission_store.split_mission(conn, mission_id, link_ids, title, actor="mission-http")
+            elif action == "move-link":
+                link_id = str(body.get("link_id") or "").strip()
+                target = str(body.get("target_id") or body.get("target") or "").strip()
+                if not link_id:
+                    h.send_error(400, "link_id is required")
+                    return
+                if not target:
+                    h.send_error(400, "target_id is required")
+                    return
+                result = mission_store.move_link(conn, link_id, mission_id, target, actor="mission-http")
             elif action == "dismiss":
                 result = mission_store.dismiss_mission(conn, mission_id, actor="mission-http")
             else:
@@ -216,6 +227,8 @@ def _post_action(h: Any, mission_id: str, action: str) -> None:
             _error(h, exc)
             return
         emit_mission_changed(str(ws.id), mission["mission_id"], reason=action)
+        if action == "move-link":
+            emit_mission_changed(str(ws.id), str(result.get("to") or ""), reason=action)
         h._write_json({"ok": True, "result": result}, 200)
     finally:
         conn.close()
@@ -242,7 +255,7 @@ def dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
         else:
             h.send_error(405, "method not allowed")
         return True
-    if len(parts) == 5 and method == "POST" and parts[4] in ("merge", "split", "dismiss"):
+    if len(parts) == 5 and method == "POST" and parts[4] in ("merge", "split", "move-link", "dismiss"):
         _post_action(h, mission_id, parts[4])
         return True
     h.send_error(404, "unknown mission route")

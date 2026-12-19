@@ -597,13 +597,17 @@ def project_session(conn, ws_dir, session_id: str, events, *,
 
 
 def project_traces(conn, ws_dir, traces_dir=None, *,
-                   node: str | None = None) -> dict:
+                   node: str | None = None, ws_id: str = "") -> dict:
     """Incrementally project every new message line of ``<ws>/traces``.
 
     Keeps ``{"files": {"<day>.jsonl": byte_offset}}`` in
     ``<ws>/msg_cursors.json``; only complete lines appended since the
     last call are parsed. A file that shrank (rewrite/prune) restarts at
     0 -- content-addressed entities make the replay a no-op.
+
+    With an explicit ``ws_id`` (production wiring), newly projected user
+    turns are best-effort routed into the mission layer; failures there
+    never affect message projection.
     """
     from agents_traces.models import TraceEvent
 
@@ -620,6 +624,8 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
         offsets = {}
     changed = False
     touched: set[str] = set()
+    user_turns: list[tuple[str, str]] = []
+    compactions: list[tuple[str, str]] = []
     for path in sorted(tdir.glob("*.jsonl")):
         try:
             size = path.stat().st_size
@@ -644,10 +650,19 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
             ev = TraceEvent.from_json(raw.decode("utf-8", errors="replace"))
             if ev is None or getattr(ev, "transport", None) == "replicated":
                 continue
-            stats[project_event(conn, node, ev, traces_dir=tdir)] += 1
+            projected = project_event(conn, node, ev, traces_dir=tdir)
+            stats[projected] += 1
             sid = str(getattr(ev, "session", "") or "")
             if sid:
                 touched.add(sid)
+            if ws_id and projected == "projected" and getattr(ev, "type", "") == "message":
+                meta = getattr(ev, "metadata", None) or {}
+                if str(meta.get("role") or "").lower() == "user":
+                    user_turns.append((sid, str(meta.get("content") or "")))
+            if ws_id and projected == "projected" and getattr(ev, "type", "") == "frame":
+                meta = getattr(ev, "metadata", None) or {}
+                if str(meta.get("kind") or "") == "compaction":
+                    compactions.append((sid, str(_body(ev, tdir) or "")))
         offsets[path.name] = off + end + 1
         changed = True
     for sid in touched:
@@ -655,7 +670,55 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
     if changed:
         cursors["files"] = offsets
         _save_cursors(ws_dir, cursors)
+    if ws_id and user_turns:
+        _mission_wire_user_turns(conn, ws_id, user_turns)
+    if ws_id and compactions:
+        _mission_wire_compactions(conn, ws_id, compactions)
     return stats
+
+
+def _mission_wire_user_turns(conn, ws_id: str, user_turns: list[tuple[str, str]]) -> None:
+    """Best-effort mission grouping for user turns; never raises."""
+    try:
+        from types import SimpleNamespace
+
+        from . import mission_router
+
+        ws = SimpleNamespace(id=str(ws_id))
+        for session_id, text in user_turns:
+            if not text.strip():
+                continue
+            try:
+                mission_router.route_event(conn, ws, text=text, session_id=session_id)
+            except Exception:  # noqa: BLE001 - one turn never blocks the rest
+                pass
+    except Exception:  # noqa: BLE001 - mission layer absent means unwired
+        pass
+
+
+def _mission_wire_compactions(conn, ws_id: str, compactions: list[tuple[str, str]]) -> None:
+    """Best-effort mission grouping + distillation for compactions."""
+    try:
+        from types import SimpleNamespace
+
+        from . import mission_distiller, mission_router
+
+        ws = SimpleNamespace(id=str(ws_id))
+        for session_id, text in compactions:
+            if not text.strip():
+                continue
+            try:
+                routed = mission_router.route_event(
+                    conn, ws, text=text, session_id=session_id, compaction=True)
+                mission_id = str(routed.get("mission_id") or "")
+                if mission_id:
+                    mission_distiller.distill_compaction(
+                        conn, ws, mission_id=mission_id,
+                        session_id=session_id, summary=text)
+            except Exception:  # noqa: BLE001 - one compaction never blocks the rest
+                pass
+    except Exception:  # noqa: BLE001 - mission layer absent means unwired
+        pass
 
 
 def list_sessions(conn) -> list[str]:

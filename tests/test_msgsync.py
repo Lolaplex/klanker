@@ -360,3 +360,56 @@ def test_memory_context_projects_portable_session_and_message_rows(ws):
     }
     assert list(out["messages"].values()) == [out["session"]]
     assert "C:/host" not in json.dumps(out)
+
+
+def test_project_traces_ws_id_wires_mission_grouping(ws):
+    ws_dir, conn = ws
+    tdir = ws_dir / "traces"
+    tdir.mkdir()
+    day = tdir / "2026-11-22.jsonl"
+    _append(day, _line("2026-11-22T10:00:00Z", "user", "alpha mission turn one"))
+    _append(day, _line("2026-11-22T10:00:01Z", "user", "alpha mission turn two"))
+    project_traces(conn, ws_dir, node="h", ws_id="w1")
+    from agents_store import mission_store
+
+    assert mission_store.list_missions(conn) == []  # two turns: still throwaway
+    _append(day, _line("2026-11-22T10:00:02Z", "user", "alpha mission turn three"))
+    project_traces(conn, ws_dir, node="h", ws_id="w1")
+    missions = mission_store.list_missions(conn)
+    assert len(missions) == 1
+    assert any(l["kind"] == "thread" and l["ref"] == "s1" for l in missions[0]["links"])
+    # without ws_id the projection stays ungrouped (direct-use contract)
+    assert project_traces(conn, ws_dir, node="h")["projected"] == 0
+
+
+def test_project_traces_ws_id_distills_compaction(ws):
+    ws_dir, conn = ws
+    tdir = ws_dir / "traces"
+    tdir.mkdir()
+    day = tdir / "2026-11-22.jsonl"
+    row = {
+        "ts": "2026-11-22T10:02:00Z",
+        "session": "s-compact",
+        "type": "frame",
+        "metadata": {
+            "kind": "compaction",
+            "content": "compressed ledger mission context",
+            "summarized_from": {
+                "first_ts": "2026-11-22T10:00:00Z",
+                "last_ts": "2026-11-22T10:01:00Z",
+            },
+        },
+    }
+    _append(day, row)
+    stats = project_traces(conn, ws_dir, node="h", ws_id="w1")
+    assert stats["projected"] == 1
+
+    from agents_store import mission_store
+
+    missions = mission_store.list_missions(conn)
+    assert len(missions) == 1
+    mission = missions[0]
+    assert any(l["kind"] == "thread" and l["ref"] == "s-compact" for l in mission["links"])
+    assert any(m["kind"] == "note" and m["evidence_ref"] == "s-compact"
+               and "compressed ledger mission context" in m["text"]
+               for m in mission["milestones"])

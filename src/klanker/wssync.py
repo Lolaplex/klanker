@@ -3750,12 +3750,12 @@ class SyncRuntime:
                     members = set(entry.get("hosts") or ())
                 publish_fleet_keys(
                     w.conn, ws_members=members, node=w.local_node)
-            project_traces(w.conn, w.ws_dir, node=w.local_node)
+            project_traces(w.conn, w.ws_dir, node=w.local_node, ws_id=w.ws_id)
             project_memory(w.conn, w.ws_dir, node=w.local_node)
             project_personas(w.conn, w.ws_dir, node=w.local_node)
             project_inbox(w.conn, w.ws_dir, node=w.local_node)
             project_workspace_ufiles(w.conn, w.ws_dir, node=w.local_node)
-            project_artifacts(w.conn, w.ws_dir, node=w.local_node)
+            project_artifacts(w.conn, w.ws_dir, node=w.local_node, ws_id=w.ws_id)
             # store -> files leg: materialize synced mem:* datoms (incl.
             # retractions from peers' deleted files) under
             # memory/projection/ every tick (klanker#155).  ufile:* gets the
