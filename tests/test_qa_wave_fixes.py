@@ -20,6 +20,12 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def legacy_inbox_write_lane(monkeypatch):
+    """Inbox-cap oracle exercises the explicit legacy write-compat mode."""
+    monkeypatch.setenv("KLANKER_INBOX_LEGACY_WRITE", "1")
+
+
 def _make_dir_link(link: Path, target: Path):
     """Junction on Windows (unprivileged), symlink elsewhere."""
     if sys.platform == "win32":

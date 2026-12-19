@@ -16,6 +16,7 @@ import { api, caps, isMounted, notifyWhenUnfocused, serializePersonaRowsForStora
 import { usePlugins, loadRibbonOrder, saveRibbonOrder, loadOverlayPos, saveOverlayPos } from "./plugins/usePlugins";
 import { PluginRibbon, PluginTabStrip, PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries, ribbonAssetBase } from "./plugins/mounts";
 import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
+import { MISSIONS_TAB_KEY } from "./plugins/builtinMissions";
 import type { RibbonEntry } from "./plugins/host";
 import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
@@ -420,6 +421,7 @@ export function App() {
     onSelectInstance: selectInstance,
     loadSettings,
     setWsNote,
+    sseHealthy,
   });
 
   const herdStatus = activeInstance ? inst.herd[activeInstance.id] ?? null : null;
@@ -434,6 +436,7 @@ export function App() {
     activeInstance,
     status: herdStatus,
     workspaceId: selWs,
+    sseHealthy,
     sessionRef: approvalsSessionRef,
     deviceRef: approvalsDeviceRef,
   });
@@ -1203,6 +1206,13 @@ export function App() {
         void inst.refreshInstances();
       } else if (ev.kind === "approval.changed") {
         approvals.refresh();
+      } else if (ev.kind === "peer.status") {
+        void inst.refreshInstances();
+        tree.refreshHosts(ev.workspace || undefined);
+      } else if (ev.kind === "run.started" || ev.kind === "run.done") {
+        const ws = ev.workspace || selWs;
+        tree.refreshSessions(ws || undefined);
+        if (activeInstance && ws) invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
       } else {
         // Host/presence surface: device.* badges, member joins, lease locks,
         // session:host rebinds (klanker#152).
@@ -2640,6 +2650,11 @@ export function App() {
       onAssignHost: workshopAssignHost,
       onClose: () => setActivePluginTab(null),
     },
+    [MISSIONS_TAB_KEY]: {
+      instance: activeInstance,
+      workspace: effectiveSelWs,
+      onOpenInbox: (ws: string) => setWsModal({ id: ws, tab: "inbox" }),
+    },
   };
 
   const navSwipe = useRef<{ x: number; y: number } | null>(null);
@@ -3368,7 +3383,13 @@ export function App() {
       )}
       {paletteOpen && (
         <Suspense fallback={null}>
-          <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
+          <CommandPalette
+            open={paletteOpen}
+            onClose={() => setPaletteOpen(false)}
+            items={paletteItems}
+            instance={activeInstance}
+            workspace={effectiveSelWs}
+          />
         </Suspense>
       )}
       {shortcutsOpen && (

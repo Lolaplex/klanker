@@ -2431,6 +2431,197 @@ def _notification_create_route(h: Any, path: str, query: dict[str, str]) -> None
     h._write_json({"ok": True, "notification": record, "id": record.get("id")}, 201)
 
 
+def _operator_edge_allowed(h: Any, query: dict[str, str], surface: str) -> bool:
+    """Shared auth edge for workspace operator convenience routes."""
+    from agents_relay.http_adapter import _check_secret
+
+    if not _check_secret(h, h.relay_secret, query):
+        h.send_error(401, "unauthorized")
+        return False
+    ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
+    if ctx.get("kind") == "device":
+        h.send_error(403, f"{surface} is operator-only")
+        return False
+    return True
+
+
+def _workspace_route_parts(path: str, tail: str) -> str:
+    """Return the workspace id for ``/v1/workspaces/<ws>/<tail>`` else ``""``."""
+    parts = path.rstrip("/").split("/")
+    if len(parts) == 5 and parts[1] == "v1" and parts[2] == "workspaces" and parts[4] == tail:
+        return urllib.parse.unquote(parts[3])
+    return ""
+
+
+def _omnisearch_route(h: Any, path: str, query: dict[str, str]) -> None:
+    """``GET /v1/workspaces/<ws>/omnisearch`` — unified memory/tree/traces/docs search.
+
+    Omnisearch is an additive convenience projection. A missing optional
+    agents-memory lane is a 503 with an empty result set, never a handler
+    crash that would take the surrounding relay route down with it.
+    """
+    ws_id = _workspace_route_parts(path, "omnisearch")
+    if not ws_id:
+        h.send_error(404)
+        return
+    if not _operator_edge_allowed(h, query, "omnisearch"):
+        return
+    try:
+        ws = _resolve_ws(ws_id)
+    except Exception:  # noqa: BLE001 - workspace lookup is the route boundary
+        h.send_error(404, "unknown workspace")
+        return
+    q = str(query.get("q") or "").strip()
+    try:
+        limit = max(1, min(50, int(query.get("limit") or 12)))
+    except (TypeError, ValueError):
+        h.send_error(400, "invalid limit")
+        return
+    if not q:
+        h._write_json({"ok": True, "workspace": ws.id, "query": "", "results": []}, 200)
+        return
+    try:
+        from agents_memory.omnisearch import omnisearch
+
+        payload = omnisearch(q, limit=limit)
+    except Exception as exc:  # noqa: BLE001 - optional search planes fail soft
+        h._write_json(
+            {"ok": False, "workspace": ws.id, "query": q, "results": [],
+             "error": f"omnisearch unavailable: {type(exc).__name__}: {exc}"},
+            503,
+        )
+        return
+    rows = payload.get("hits") if isinstance(payload, dict) else []
+    results = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        plane = str(row.get("plane") or row.get("source") or "")
+        ref = str(row.get("ref") or row.get("path") or row.get("id") or "")
+        results.append({
+            "source": plane,
+            "title": str(row.get("title") or ref or "untitled"),
+            "path": ref,
+            "snippet": str(row.get("snippet") or ""),
+            "score": row.get("score") if isinstance(row.get("score"), (int, float)) else 0,
+        })
+    h._write_json({"ok": True, "workspace": ws.id, "query": q, "results": results[:limit]}, 200)
+
+
+def _public_workspace_job(row: dict[str, Any]) -> dict[str, Any]:
+    out = dict(row or {})
+    status = str(out.get("status") or "queued").lower()
+    if status == "stopped":
+        status = "cancelled"
+    out["status"] = status
+    out.setdefault("id", str(out.get("session") or out.get("session_id") or ""))
+    out.setdefault("prompt", str(out.get("goal") or ""))
+    out.setdefault("summary", str(out.get("result") or out.get("reply_summary") or ""))
+    return out
+
+
+def _workspace_job_store(ws):
+    from agents_relay.workspaces import _session_store
+
+    return _session_store(ws)
+
+
+def _cancel_workspace_job(h: Any, ws, job_id: str) -> None:
+    """Cancel one legacy goal-session job through the unified turn-control seam."""
+    from agents_relay.coding_jobs import get_job
+
+    job = get_job(ws, job_id)
+    if job is None:
+        h.send_error(404, "unknown job")
+        return
+    status = str(job.get("status") or "").lower()
+    if status not in ("queued", "running"):
+        h.send_error(409, f"job is already {status or 'terminal'}")
+        return
+
+    stopped: list[str] = []
+    body = {"workspace": ws.id, "session": job_id, "run": job_id}
+    stop_hook = getattr(h, "web_turn_stop_hook", None)
+    if callable(stop_hook):
+        stopped.extend(str(item) for item in (stop_hook(body, h) or []) if str(item))
+    try:
+        from agents_relay.web import _ACTIVE, _ACTIVE_LOCK
+
+        with _ACTIVE_LOCK:
+            for key, entry in list(_ACTIVE.items()):
+                meta = entry.get("meta") or {}
+                if str(meta.get("workspace") or "") != str(ws.id):
+                    continue
+                if str(meta.get("session") or "") != job_id:
+                    continue
+                entry["cancel"].set()
+                if key not in stopped:
+                    stopped.append(key)
+    except Exception:  # noqa: BLE001 - the kernel control seam above remains authoritative
+        pass
+
+    try:
+        store = _workspace_job_store(ws)
+        rec = store.get(job_id, persona=str(job.get("persona") or ""))
+        if rec is None:
+            rec = store.get(job_id)
+        if rec is not None:
+            rec.status = "cancelled"
+            if not getattr(rec, "result", ""):
+                rec.result = "cancelled"
+            store.put(rec, persona=str(job.get("persona") or ""))
+    except Exception as exc:  # noqa: BLE001 - loud HTTP failure, never a false cancel ack
+        h.send_error(500, f"cancel state write failed: {exc}")
+        return
+    try:
+        from agents_relay.events import emit_event
+
+        emit_event("run.done", {"id": job_id, "status": "cancelled"}, workspace=ws.id)
+    except Exception:  # noqa: BLE001 - cancellation itself is already durable
+        pass
+    out = _public_workspace_job({**job, "status": "cancelled"})
+    h._write_json({"ok": True, "job": out, "stopped": stopped}, 200)
+
+
+def _workspace_jobs_route(h: Any, method: str, path: str, query: dict[str, str]) -> None:
+    """Workspace-scoped compatibility lane over goal-session jobs.
+
+    ``GET /v1/workspaces/<ws>/jobs`` lists active+recent rows;
+    ``POST /v1/workspaces/<ws>/jobs/<id>/cancel`` cancels one row.
+    """
+    parts = path.rstrip("/").split("/")
+    if len(parts) not in (5, 7) or parts[1] != "v1" or parts[2] != "workspaces" or parts[4] != "jobs":
+        h.send_error(404)
+        return
+    ws_id = urllib.parse.unquote(parts[3])
+    if not _operator_edge_allowed(h, query, "job control"):
+        return
+    try:
+        ws = _resolve_ws(ws_id)
+    except Exception:  # noqa: BLE001
+        h.send_error(404, "unknown workspace")
+        return
+    if method == "GET" and len(parts) == 5:
+        try:
+            from agents_relay.coding_jobs import list_jobs
+
+            rows = [_public_workspace_job(row) for row in list_jobs(ws)]
+        except Exception as exc:  # noqa: BLE001
+            h._write_json({"ok": False, "workspace": ws.id, "jobs": [], "error": str(exc)}, 503)
+            return
+        rows.sort(key=lambda row: str(row.get("created_at") or row.get("updated_at") or ""), reverse=True)
+        h._write_json({"ok": True, "workspace": ws.id, "jobs": rows}, 200)
+        return
+    if method == "POST" and len(parts) == 7 and parts[6] == "cancel":
+        job_id = urllib.parse.unquote(parts[5])
+        if not job_id:
+            h.send_error(400, "job id is required")
+            return
+        _cancel_workspace_job(h, ws, job_id)
+        return
+    h.send_error(405)
+
+
 def _dispatch(h: Any, method: str) -> bool:
     """Handle ``/v1/klanker/*``, ``/v1/workspaces/<ws>/repo-paths`` and the
     jailed plugin-static mount; returns True when the request was consumed.
@@ -2480,6 +2671,15 @@ def _dispatch(h: Any, method: str) -> bool:
         return True
     if method == "POST" and path == "/v1/ws/invite" and _hub_rows():
         return _ws_invite_proxy_route(h)
+    clean_path = path.rstrip("/")
+    if method == "GET" and _workspace_route_parts(clean_path, "omnisearch"):
+        _omnisearch_route(h, clean_path, query)
+        return True
+    ws_parts = clean_path.split("/")
+    if len(ws_parts) in (5, 7) and len(ws_parts) > 4 and ws_parts[1] == "v1" \
+            and ws_parts[2] == "workspaces" and ws_parts[4] == "jobs":
+        _workspace_jobs_route(h, method, clean_path, query)
+        return True
     if path.startswith("/v1/workspaces/"):
         from . import a2a_http
 

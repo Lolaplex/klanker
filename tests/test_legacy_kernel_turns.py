@@ -805,3 +805,33 @@ def test_escape_hatch_restores_legacy_chat_driver(kernel_server, monkeypatch):
     frames = _sse_frames(response.read().decode("utf-8"))
     assert [frame["type"] for frame in frames] == ["start", "delta", "trailer"]
     assert frames[1]["text"] == "legacy"
+
+
+def test_stop_hook_session_filter_scopes_workspace_sweep(monkeypatch):
+    from klanker import legacy_turns
+
+    records = [
+        {"turn_id": "t-job", "operation_id": "op-job", "workspace_id": "ws-test", "session_id": "job-1"},
+        {"turn_id": "t-other", "operation_id": "op-other", "workspace_id": "ws-test", "session_id": "chat-1"},
+    ]
+    cancelled = []
+
+    class Turns:
+        def list(self, running_only=True):
+            assert running_only is True
+            return records
+
+    class Kernel:
+        turns = Turns()
+
+        def invoke(self, envelope, **_kwargs):
+            assert envelope["verb"] == "turn.cancel"
+            cancelled.append(envelope["params"]["turn_id"])
+            return {"ok": True, "result": {"cancelled": True}}
+
+    monkeypatch.setattr(legacy_turns, "_kernel_for", lambda _handler: Kernel())
+    monkeypatch.setattr(legacy_turns, "_kernel_active_entries", lambda: {})
+    stopped = legacy_turns.web_turn_stop_hook(
+        {"workspace": "ws-test", "session": "job-1", "run": "job-1"}, object())
+    assert cancelled == ["t-job"]
+    assert stopped == ["op-job"]

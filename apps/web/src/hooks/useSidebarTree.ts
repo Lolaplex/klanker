@@ -82,7 +82,7 @@ export function useSidebarTree(args: {
   onResetApprovals: () => void;
   /** Live SSE stream health (klanker#169 U15): while healthy, focus /
    *  visibility regains skip the personas re-pull entirely — events
-   *  already drive updates, the 30s interval stays as the backstop. */
+   *  already drive updates; the relaxed interval stays as the backstop. */
   sseHealthy?: boolean;
   /** Currently selected workspace — always refresh-scoped even when its
    *  details were never expanded. */
@@ -518,14 +518,14 @@ export function useSidebarTree(args: {
     window.addEventListener("focus", onFocus);
     const timer = window.setInterval(() => {
       if (!document.hidden) refresh();
-    }, 30_000);
+    }, sseHealthy ? 120_000 : 30_000);
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onFocus);
       window.clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instId, status?.state]);
+  }, [instId, status?.state, sseHealthy]);
 
   const sessionSubscriptions = useRef(new Map<string, () => void>());
   useEffect(() => {

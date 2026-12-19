@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,19 @@ MAX_TASK_BYTES = 256 * 1024
 
 _FILE_ACTOR = "inbox-file"
 _WRITE_ACTOR = "inbox-write"  # relay-side direct writes; documented wire shape
+_LEGACY_WRITE_ENV = "KLANKER_INBOX_LEGACY_WRITE"
+
+
+def legacy_file_writes_enabled(override: bool | None = None) -> bool:
+    """Whether legacy inbox files may still mutate ``inbox:task`` datoms.
+
+    ``a2a_msg:*`` is the canonical inter-persona write lane. The file lane is
+    therefore read-only by default; the explicit env/argument override exists
+    only for one-release compatibility and for the lane's regression oracle.
+    """
+    if override is not None:
+        return bool(override)
+    return os.environ.get(_LEGACY_WRITE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def entity_for_task(task_id: str, origin_persona: str) -> str:
@@ -262,13 +276,17 @@ def _local_file_projection_ids(conn, node: str) -> set[str]:
     return ids
 
 
-def project_inbox(conn, ws_dir: Path, node: str = "") -> dict:
+def project_inbox(conn, ws_dir: Path, node: str = "", *, legacy_write: bool | None = None) -> dict:
     """Incrementally project ``personas/*/inbox/*.json`` into store.db.
 
     Re-running is idempotent.  A file whose content hash is unchanged from
     the cursor never overwrites divergent current datom state: that divergence
     is either a peer's newer write or a tombstone, and the no-write-back lane
     rule means the stale file is overlay state, not truth to reassert.
+
+    Legacy file writes are read-only by default now that ``a2a_msg:*`` is the
+    canonical write lane. Pass ``legacy_write=True`` (or set
+    ``KLANKER_INBOX_LEGACY_WRITE=1``) only for the compatibility lane.
     """
     ensure_domains(conn)
     node = node or local_node_id()
@@ -280,7 +298,13 @@ def project_inbox(conn, ws_dir: Path, node: str = "") -> dict:
         "skipped": 0,
         "files": 0,
         "suppressed": 0,
+        "readonly": 0,
     }
+    if not legacy_file_writes_enabled(legacy_write):
+        for _path, _owner, _task_id in _scan_inbox_files(ws_dir):
+            stats["files"] += 1
+            stats["readonly"] += 1
+        return stats
     cursors = _load_cursors(ws_dir)
     old_states = cursors.get("inbox")
     states = dict(old_states) if isinstance(old_states, dict) else {}
