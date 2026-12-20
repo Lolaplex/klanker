@@ -1,11 +1,9 @@
-import { Bot, Mic, Puzzle, Rocket } from "lucide-react";
+import { Bot, Puzzle, Rocket, Users } from "lucide-react";
 import type { PrimaryView } from "./PrimaryRail";
 
 interface MobileTabBarProps {
   active: PrimaryView;
   onSelect: (view: PrimaryView) => void;
-  /** Open the on-demand navigation drawer. */
-  onOpenDrawer: () => void;
   /** Live background work shown as the Chat status dot. */
   herderActive?: boolean;
   /** Active/blocked mission count badge. */
@@ -14,15 +12,14 @@ interface MobileTabBarProps {
 
 const TABS: { id: PrimaryView; label: string; icon: typeof Bot }[] = [
   { id: "herder", label: "Chat", icon: Bot },
-  { id: "voice", label: "Voice", icon: Mic },
   { id: "missions", label: "Missions", icon: Rocket },
+  { id: "specialists", label: "Specialists", icon: Users },
   { id: "plugins", label: "More", icon: Puzzle },
 ];
 
-/** MAIN-3 mobile bottom tab bar — the small-viewport counterpart of the
- *  slim primary rail. Voice and Computer Use stay reachable through the
- *  drawer/omnisearch on phones; the bar carries the daily-driver surfaces
- *  with 44px touch targets. */
+/** Mobile bottom navigation — the only primary navigation on small screens.
+ *  Voice is deliberately absent: live voice opens as an overlay from the
+ *  composer/topbar, never as a tab. */
 export function MobileTabBar({ active, onSelect, herderActive = false, activeMissionCount = 0 }: MobileTabBarProps) {
   return (
     <nav

@@ -560,15 +560,18 @@ describe("mobile PWA wiring contract", () => {
     assert.deepEqual(manifest.protocol_handlers, [{ protocol: "web+klanker", url: "/?klanker_uri=%s" }]);
   });
 
-  it("wires pull-to-refresh only into sidebar, notifications, and inbox — never chat messages", () => {
-    assert.ok(src("src/components/KlankerList.tsx").includes("usePullToRefresh"), "sidebar pull wiring missing");
+  it("wires pull-to-refresh only into live utility surfaces — never chat or retired legacy navigation", () => {
     assert.ok(src("src/components/NotificationCenter.tsx").includes("usePullToRefresh"), "notification pull wiring missing");
     assert.ok(src("src/components/WsInboxTab.tsx").includes("usePullToRefresh"), "inbox pull wiring missing");
     assert.equal(src("src/components/ChatConsole.tsx").includes("usePullToRefresh"), false, "chat message scroller must never pull-refresh");
+    assert.equal(src("src/App.tsx").includes("<KlankerList"), false, "legacy sidebar must not be part of the mobile shell");
   });
 
-  it("wires Back dismissal into drawer, bottom sheets, and dialogs", () => {
-    assert.ok(src("src/App.tsx").includes("useBackDismiss(navOpen"), "mobile drawer Back wiring missing");
+  it("wires Back dismissal into bottom sheets and dialogs while the legacy drawer stays absent", () => {
+    const app = src("src/App.tsx");
+    assert.equal(app.includes("useBackDismiss(navOpen"), false, "retired mobile drawer Back wiring resurrected");
+    assert.equal(app.includes("navOpen"), false, "retired mobile drawer state still present");
+    assert.ok(app.includes("<MobileTabBar"), "mobile bottom navigation missing");
     assert.ok(src("src/components/ui/BottomSheet.tsx").includes("useBackDismiss(open"), "BottomSheet Back wiring missing");
     assert.ok(src("src/components/ui/Dialog.tsx").includes("useBackDismiss(open"), "Dialog Back wiring missing");
   });

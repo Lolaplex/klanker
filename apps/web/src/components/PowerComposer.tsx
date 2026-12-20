@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Mic, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, AudioLines, Mic, Paperclip, Square, X } from "lucide-react";
 import type { ExecutionOptions, KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
 import { api } from "../services/api";
 import {
@@ -102,6 +102,7 @@ export function PowerComposer(props: {
   onDrop: (e: React.DragEvent<HTMLFormElement>) => void;
   onSteer: () => Promise<boolean | void>;
   onStop?: () => void;
+  onOpenLiveVoice?: () => void;
   steerNote?: string;
   executionOptions?: ExecutionOptions;
   onExecutionOptionsChange?: (patch: Partial<ExecutionOptions>) => void;
@@ -133,7 +134,7 @@ export function PowerComposer(props: {
   const {
     instance, input: externalInput, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
     files, setFiles, textareaRef, fileRef, isLoading, sendHold, displaySpeaker,
-    session, workspace, persona, providers = [], pickProvider, onSteer, onStop, steerNote,
+    session, workspace, persona, providers = [], pickProvider, onSteer, onStop, onOpenLiveVoice, steerNote,
     executionOptions, onExecutionOptionsChange,
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
@@ -792,6 +793,18 @@ export function PowerComposer(props: {
               </span>
             ) : note || steerNote ? (
               <span className="min-w-0 max-w-28 truncate text-[10px] text-ink-muted md:max-w-40" title={note || steerNote}>{note || steerNote}</span>
+            ) : null}
+            {onOpenLiveVoice ? (
+              <button
+                type="button"
+                onClick={onOpenLiveVoice}
+                aria-label="Open live voice"
+                title="Live voice"
+                data-testid="composer-live-voice"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8"
+              >
+                <AudioLines className="h-4 w-4 md:h-3.5 md:w-3.5" />
+              </button>
             ) : null}
             <button
               type="button"

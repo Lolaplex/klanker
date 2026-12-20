@@ -1,8 +1,11 @@
 import { useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Mic, MessageSquare, Rocket, Server, Volume2, Brain, Database } from "lucide-react";
 import { Dialog } from "./ui/Dialog";
+import { api } from "../services/api";
+import { DEFAULT_MAIN_CLIENT } from "../mainClient";
+import type { KlankerInstance } from "../types/klanker";
 
-/* Herder-aligned (#385) First-Contact & Capability Setup Wizard (#88/#210).
+/* Main-Klanker-aligned (#385) First-Contact & Capability Setup Wizard (#88/#210).
    Strictly lazy-loaded: this module must never be statically imported from
    App.tsx — it renders inside lazy chunks only. */
 
@@ -23,9 +26,9 @@ export interface WizardState {
   personaGoal: string;
 }
 
-export const DEFAULT_HERDER_NAME = "Herder";
+export const DEFAULT_HERDER_NAME = DEFAULT_MAIN_CLIENT.name;
 
-/** Step 1 is ready when the primary Herder has a non-empty name — the
+/** Step 1 is ready when the Main Klanker has a non-empty name — the
     default is pre-filled so first contact never starts blank. */
 export function herderStepReady(name: string): boolean {
   return name.trim().length > 0;
@@ -75,7 +78,7 @@ export function defaultCapabilities(): CapabilityStatus[] {
     {
       id: "mcp",
       label: "MCP servers",
-      detail: "Tool servers extending what your Herder can do",
+      detail: "Tool servers extending what your Main Klanker can do",
       status: "unknown",
       hint: "Register MCP servers in the host config",
     },
@@ -112,8 +115,11 @@ export interface OnboardingWizardProps {
   open?: boolean;
   /** Live capability inventory; absent → the five contract defaults. */
   capabilities?: CapabilityStatus[];
-  /** Initial Herder name (default "Herder" — 1 User-Klanker, renameable). */
+  /** Initial Main-Klanker name (default "Klanker" — user-wide, renameable). */
   initialHerderName?: string;
+  /** Connected relay instance. When present, launch persists the chosen name
+   *  into the singular user-wide Main-Klanker profile. */
+  instance?: KlankerInstance | null;
   onLaunch?: (state: WizardState) => void;
   onClose?: () => void;
 }
@@ -122,22 +128,43 @@ export function OnboardingWizard({
   open = true,
   capabilities,
   initialHerderName = DEFAULT_HERDER_NAME,
+  instance = null,
   onLaunch,
   onClose,
 }: OnboardingWizardProps) {
   const [step, setStep] = useState<WizardStep>("herder");
   const [herderName, setHerderName] = useState(initialHerderName);
   const [personaGoal, setPersonaGoal] = useState("");
+  const [launchBusy, setLaunchBusy] = useState(false);
+  const [launchError, setLaunchError] = useState("");
   const items = useMemo(() => capabilities ?? defaultCapabilities(), [capabilities]);
   const summary = capabilitySummary(items);
 
   const state: WizardState = { step, herderName, personaGoal };
   const canAdvance = step !== "herder" || herderStepReady(herderName);
 
+  const finishLaunch = async () => {
+    const name = herderName.trim() || DEFAULT_HERDER_NAME;
+    if (!instance) {
+      onLaunch?.({ ...state, herderName: name });
+      return;
+    }
+    setLaunchBusy(true);
+    setLaunchError("");
+    try {
+      await api.patchMainClient(instance, { name });
+      onLaunch?.({ ...state, herderName: name });
+    } catch (err) {
+      setLaunchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLaunchBusy(false);
+    }
+  };
+
   const goNext = () => {
     const next = nextStep(step);
     if (next) setStep(next);
-    else onLaunch?.(state);
+    else void finishLaunch();
   };
   const goPrev = () => {
     const prev = prevStep(step);
@@ -166,20 +193,20 @@ export function OnboardingWizard({
           <div className="flex flex-col gap-3" data-testid="wizard-step-herder">
             <div className="flex items-center gap-2">
               <MessageSquare className="h-4 w-4 text-ink-secondary" />
-              <h2 className="text-sm font-medium text-ink-primary">Meet your Herder</h2>
+              <h2 className="text-sm font-medium text-ink-primary">Meet your Main Klanker</h2>
             </div>
             <p className="text-[11px] text-ink-secondary">
-              One primary User-Klanker orchestrates everything. Name it — you can always rename it later.
+              One user-wide Main Klanker orchestrates everything. Name it — you can always rename it later.
             </p>
             <label className="flex flex-col gap-1">
-              <span className="text-[10px] text-ink-muted uppercase tracking-wider">Herder name</span>
+              <span className="text-[10px] text-ink-muted uppercase tracking-wider">Main Klanker name</span>
               <input
                 className={fieldCls}
                 value={herderName}
                 onChange={(e) => setHerderName(e.target.value)}
                 placeholder={DEFAULT_HERDER_NAME}
                 data-testid="wizard-herder-name"
-                aria-label="Herder name"
+                aria-label="Main Klanker name"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -188,7 +215,7 @@ export function OnboardingWizard({
                 className={`${fieldCls} min-h-16 resize-y`}
                 value={personaGoal}
                 onChange={(e) => setPersonaGoal(e.target.value)}
-                placeholder="What should your Herder focus on first?"
+                placeholder="What should your Main Klanker focus on first?"
                 data-testid="wizard-persona-goal"
                 aria-label="Persona goal"
               />
@@ -235,7 +262,7 @@ export function OnboardingWizard({
             </div>
             <div className="rounded-md border border-subtle bg-surface px-3 py-2.5 flex flex-col gap-1" data-testid="wizard-summary">
               <div className="text-[11px] text-ink-primary">
-                Herder: <strong data-testid="wizard-summary-name">{herderName.trim() || DEFAULT_HERDER_NAME}</strong>
+                Main Klanker: <strong data-testid="wizard-summary-name">{herderName.trim() || DEFAULT_HERDER_NAME}</strong>
               </div>
               {personaGoal.trim() && (
                 <div className="text-[10px] text-ink-secondary" data-testid="wizard-summary-goal">{personaGoal.trim()}</div>
@@ -245,8 +272,11 @@ export function OnboardingWizard({
               </div>
             </div>
             <p className="text-[11px] text-ink-secondary">
-              Launch straight into your Continuum — one ongoing thread with your Herder.
+              Launch straight into your Continuum — one ongoing thread with your Main Klanker.
             </p>
+            {launchError && (
+              <p className="text-[11px] text-red-400" role="alert" data-testid="wizard-main-client-error">{launchError}</p>
+            )}
           </div>
         )}
 
@@ -263,12 +293,12 @@ export function OnboardingWizard({
             type="button"
             className={solidBtn}
             onClick={goNext}
-            disabled={!canAdvance}
+            disabled={!canAdvance || launchBusy}
             data-testid="wizard-next"
           >
             {step === "launch" ? (
               <>
-                <Check className="h-3 w-3" /> Launch Continuum
+                <Check className="h-3 w-3" /> {launchBusy ? "Saving…" : "Launch Continuum"}
               </>
             ) : (
               <>

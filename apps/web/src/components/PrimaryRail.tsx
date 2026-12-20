@@ -1,19 +1,23 @@
 import React from "react";
-import { Bot, Menu, Mic, Monitor, Puzzle, Rocket, Users } from "lucide-react";
+import { Bot, Monitor, Puzzle, Rocket, Users } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge } from "../wsTree";
 import { WorkspaceSwitcherFooter } from "./WorkspaceSwitcherFooter";
+import { MainClientAvatar } from "./MainClientAvatar";
 
-/** MAIN-3 primary navigation surfaces. `herder` is the default main-client
- *  stream; the remaining ids are the slim rail's icon entries. */
-export type PrimaryView = "herder" | "voice" | "computer-use" | "missions" | "plugins" | "specialists";
+/** MAIN-3B primary navigation surfaces. `herder` is the single user-plane
+ *  Main-Klanker stream; voice is deliberately absent because live voice is
+ *  an overlay, never a competing surface. */
+export type PrimaryView = "herder" | "computer-use" | "missions" | "plugins" | "specialists";
 
 interface PrimaryRailProps {
   active: PrimaryView;
   onSelect: (view: PrimaryView) => void;
-  /** Open the on-demand secondary navigation drawer (sessions/workspaces). */
-  onOpenDrawer: () => void;
-  /** Live background work shown as the Herder status dot. */
+  /** Singular Main-Klanker identity shown above every specialist surface. */
+  mainClientName: string;
+  mainClientAvatar?: string;
+  onCustomizeMainClient: () => void;
+  /** Live background work shown as the Main-Klanker status dot. */
   herderActive?: boolean;
   /** Active/blocked mission count badge on the rail entry. */
   activeMissionCount?: number;
@@ -30,22 +34,21 @@ interface PrimaryRailProps {
 }
 
 const ENTRIES: { id: PrimaryView; label: string; icon: typeof Bot }[] = [
-  { id: "herder", label: "Main client / Herder", icon: Bot },
-  { id: "voice", label: "Voice", icon: Mic },
-  { id: "computer-use", label: "Computer Use", icon: Monitor },
+  { id: "herder", label: "Chat", icon: Bot },
   { id: "missions", label: "Missions", icon: Rocket },
-  { id: "plugins", label: "Plugins", icon: Puzzle },
   { id: "specialists", label: "Specialists", icon: Users },
+  { id: "plugins", label: "Plugins", icon: Puzzle },
+  { id: "computer-use", label: "Computer Use", icon: Monitor },
 ];
 
-/** MAIN-3 slim primary rail — the only always-on left chrome. 56px of icon
- *  entries plus a footer workspace-context control; everything else (session
- *  tree, plugin list) lives behind the on-demand drawer or the rail surfaces.
- *  Hidden on mobile, where the bottom tab bar takes over. */
+/** Unified desktop primary rail. It is the only left navigation chrome:
+ *  no legacy tree, no drawer, no equal-rank persona switcher. */
 export function PrimaryRail({
   active,
   onSelect,
-  onOpenDrawer,
+  mainClientName,
+  mainClientAvatar,
+  onCustomizeMainClient,
   herderActive = false,
   activeMissionCount = 0,
   workspaces,
@@ -62,19 +65,27 @@ export function PrimaryRail({
     <nav
       aria-label="Primary"
       data-testid="primary-rail"
-      className="hidden md:flex w-14 shrink-0 flex-col items-center border-r border-subtle bg-main py-2"
+      className="hidden md:flex w-40 shrink-0 flex-col border-r border-subtle bg-main py-2"
     >
       <button
         type="button"
-        aria-label="Open navigation drawer"
-        title="Navigation — sessions, workspaces, missions"
-        data-testid="primary-rail-nav"
-        onClick={onOpenDrawer}
-        className="mb-2 flex h-9 w-9 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary"
+        data-testid="main-client-rail-identity"
+        onClick={onCustomizeMainClient}
+        className="mx-2 mb-2 flex min-w-0 items-center gap-2 rounded-lg border border-subtle bg-surface px-2 py-2 text-left transition-colors hover:border-strong hover:bg-hover"
+        title="Customize Main Klanker"
       >
-        <Menu className="h-4 w-4" />
+        <span className="relative shrink-0">
+          <MainClientAvatar avatar={mainClientAvatar} size={32} />
+          {herderActive ? (
+            <span aria-label="background work active" data-testid="herder-active-dot" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent" />
+          ) : null}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[12px] font-semibold text-ink-primary" data-testid="main-client-rail-name">{mainClientName}</span>
+          <span className="block truncate text-[9px] uppercase tracking-wider text-ink-dim">Main Klanker</span>
+        </span>
       </button>
-      <div className="flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto" role="list">
+      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2" role="list">
         {ENTRIES.map((entry) => {
           const Icon = entry.icon;
           const isActive = active === entry.id;
@@ -88,25 +99,19 @@ export function PrimaryRail({
               title={entry.label}
               data-testid={`primary-rail-${entry.id}`}
               onClick={() => onSelect(entry.id)}
-              className={`relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+              className={`relative flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left transition-colors ${
                 isActive
                   ? "bg-surface-active text-ink-primary ring-1 ring-inset ring-subtle"
                   : "text-ink-dim hover:bg-surface-hover hover:text-ink-primary"
               }`}
             >
-              <Icon className="h-4 w-4" />
-              {entry.id === "herder" && herderActive ? (
-                <span
-                  aria-label="background work active"
-                  data-testid="herder-active-dot"
-                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent"
-                />
-              ) : null}
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{entry.label}</span>
               {entry.id === "missions" && activeMissionCount > 0 ? (
                 <span
                   aria-label={`${activeMissionCount} active missions`}
                   data-testid="missions-active-count"
-                  className="absolute -right-1 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-[9px] font-semibold leading-4 text-accent-ink"
+                  className="min-w-4 rounded-full bg-accent px-1 text-center text-[9px] font-semibold leading-4 text-accent-ink"
                 >
                   {activeMissionCount}
                 </span>

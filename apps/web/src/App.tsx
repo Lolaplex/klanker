@@ -12,11 +12,12 @@ import {
   NotificationItem,
   ProviderRow,
   HubLink,
+  WorkspaceRow,
 } from "./types/klanker";
 import { api, apiRequest, caps, isMounted, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
 import { usePlugins, loadRibbonOrder, loadOverlayPos, saveOverlayPos } from "./plugins/usePlugins";
 import { wsSyncBadge } from "./wsTree";
-import { PluginTabStrip, PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries, ribbonAssetBase } from "./plugins/mounts";
+import { PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries, ribbonAssetBase } from "./plugins/mounts";
 import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
 import { MISSIONS_TAB_KEY } from "./plugins/builtinMissions";
 import { MEET_TAB_KEY } from "./plugins/builtinMeet";
@@ -26,7 +27,7 @@ import { DialogHost } from "./components/DialogHost";
 import { Dialog } from "./components/ui/Dialog";
 import { createDeltaQueue } from "./chatPersist";
 import { appendComposerDraft } from "./composerDraft";
-import type { ActiveMissionRow, SessionFocusTarget, SessionRow, SidebarAttentionRow } from "./components/KlankerList";
+import type { ActiveMissionRow, SessionRow } from "./components/KlankerList";
 import { listMissionJobs } from "./services/missionControl";
 import { upsertDelegationChip, type DelegationChip } from "./services/delegationChips";
 import {
@@ -57,6 +58,9 @@ import {
   runHostSwitch,
 } from "./hostPicker";
 import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
+import { DEFAULT_MAIN_CLIENT, normalizeMainClientProfile, type MainClientProfile } from "./mainClient";
+import { MainClientAvatar } from "./components/MainClientAvatar";
+import type { WorkspaceContextMenuProps } from "./components/WorkspaceContextPopover";
 
 import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
@@ -78,10 +82,11 @@ const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then((m)
 const OnboardingFrame = lazy(() => import("./components/OnboardingFrame").then((m) => ({ default: m.OnboardingFrame })));
 const OnboardingEmpty = lazy(() => import("./components/OnboardingEmpty").then((m) => ({ default: m.OnboardingEmpty })));
 const FirstPersonaCard = lazy(() => import("./components/FirstPersonaCard").then((m) => ({ default: m.FirstPersonaCard })));
-// MAIN-3: the drawer and every non-Herder primary surface are lazy — the
-// entry bundle carries only the rail, the tab bar and the chat stream.
-const NavDrawer = lazy(() => import("./components/NavDrawer").then((m) => ({ default: m.NavDrawer })));
-const VoicePanel = lazy(() => import("./components/VoicePanel"));
+// MAIN-3B: non-Herder primary surfaces, the voice overlay and the
+// personalization modal are lazy — the entry bundle carries only the rail,
+// the tab bar and the chat stream.
+const LiveVoiceOverlay = lazy(() => import("./components/LiveVoiceOverlay"));
+const MainClientCustomizeModal = lazy(() => import("./components/MainClientCustomizeModal").then((m) => ({ default: m.MainClientCustomizeModal })));
 const ComputerUsePanel = lazy(() => import("./components/ComputerUsePanel"));
 const PluginGalleryPanel = lazy(() => import("./components/PluginGalleryPanel"));
 const SpecialistsTab = lazy(() => import("./components/SpecialistsTab").then((m) => ({ default: m.SpecialistsTab })));
@@ -105,7 +110,7 @@ import { OfflineBanner } from "./components/OfflineBanner";
 import { ActivityProvider, type ActivityEnv } from "./activity/context";
 import { activityKey, sharedMachine } from "./activity/registry";
 import { linkFromStatus } from "./activity/link";
-import { PersonaActivityAvatar, SessionActivityDot } from "./components/PersonaActivityAvatar";
+import { PersonaActivityAvatar } from "./components/PersonaActivityAvatar";
 import {
   parseSetupGroups,
   parseStartRecord,
@@ -140,8 +145,8 @@ import {
 } from "./firstPersona";
 import { chatToJson, chatToMarkdown, copyText, downloadText, exportStem } from "./chatExport";
 import { forkSession } from "./services/workbenchApi";
-import { fetchSWR, invalidateSWR, invalidateSWRDomain, mutateSWR, peekSWR, removeSWR, swrKey, useSWR, wireSwrInvalidations, writeSWR } from "./services/swrCache";
-import { providerRowsKey, sessionEventsKey, sessionListKey, type SidebarSession } from "./services/sessionCache";
+import { fetchSWR, invalidateSWR, invalidateSWRDomain, peekSWR, swrKey, useSWR, wireSwrInvalidations, writeSWR } from "./services/swrCache";
+import { providerRowsKey, sessionListKey } from "./services/sessionCache";
 import {
   cleanExecutionOptions,
   legacyExecutionOptionsForPick,
@@ -149,11 +154,9 @@ import {
   readTurnMode,
   applyUnboundedPayload,
 } from "./services/turnMode";
-import { markSessionRead, sessionReadKey } from "./readState";
+import { markSessionRead } from "./readState";
 import { newestSession } from "./sidebarTime";
 import { readThemePreference, resolveMode, setThemePreference } from "./theme";
-import { useBackDismiss } from "./hooks/useBackDismiss";
-import { hapticTap } from "./lib/haptics";
 import {
   readOfflineMetadata,
   resolveConnectionState,
@@ -221,7 +224,9 @@ export function App() {
   const [chatFavorites, setChatFavorites] = useState<ModelPick[]>([]);
   const [selPersona, setSelPersona] = useState(() => readWsSel().persona || "default");
   const [wsNote, setWsNote] = useState<string | null>(null);
-  const [navOpen, setNavOpen] = useState(false);
+  const [mainClient, setMainClient] = useState<MainClientProfile>(DEFAULT_MAIN_CLIENT);
+  const [mainClientEditorOpen, setMainClientEditorOpen] = useState(false);
+  const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
   // Live harness status line per ws::session — parallel turns must not
   // overwrite each other's progress (klanker#152 R12).
   const [streamStatus, setStreamStatus] = useState<Record<string, string>>({});
@@ -283,15 +288,8 @@ export function App() {
   const [primaryView, setPrimaryView] = useState<PrimaryView>("herder");
   const [delegationChips, setDelegationChips] = useState<DelegationChip[]>([]);
   const [missionFocusId, setMissionFocusId] = useState<string | null>(null);
-  const [sessionFocus, setSessionFocus] = useState<SessionFocusTarget | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [offlineMeta, setOfflineMeta] = useState(() => readOfflineMetadata());
-  const focusSessionRow = useCallback((ws: string, persona: string, id: string) => {
-    setSessionFocus({ nonce: Date.now() + Math.random(), ws, persona, id });
-  }, []);
-  const toggleNavDrawer = useCallback(() => {
-    setNavOpen((v) => !v);
-  }, []);
 
   useEffect(() => {
     setDelegationChips([]);
@@ -299,7 +297,6 @@ export function App() {
   }, [activeInstance?.id]);
 
   const { kbBox, idleH } = useKeyboardViewport();
-  useBackDismiss(navOpen, () => setNavOpen(false));
 
   const activeIdRef = useRef<string | null>(null);
   const chatsRef = useRef(chats);
@@ -500,11 +497,25 @@ export function App() {
   const firstWorkspaceId = tree.workspaces[0]?.id || "";
   const effectiveSelWs = selWs || firstWorkspaceId;
 
+  // Singular user-plane Main-Klanker profile. Older relays without the
+  // endpoint fall back to the generic identity, but specialists never gain
+  // equal-rank shell chrome because of that fallback.
+  useEffect(() => {
+    if (!activeInstance) {
+      setMainClient(DEFAULT_MAIN_CLIENT);
+      return;
+    }
+    let cancelled = false;
+    void api.getMainClient(activeInstance)
+      .then((row) => { if (!cancelled) setMainClient(normalizeMainClientProfile(row)); })
+      .catch(() => { if (!cancelled) setMainClient(DEFAULT_MAIN_CLIENT); });
+    return () => { cancelled = true; };
+  }, [activeInstance]);
+
   // --- plugin host: builtins + ws-installed plugins, contributions →
   // ribbon (far-right strip), center tab strip, floating overlays -------
   const plugins = usePlugins(activeInstance, effectiveSelWs);
   const [ribbonOrder, setRibbonOrder] = useState<string[]>([]);
-  const [openPluginTabs, setOpenPluginTabs] = useState<string[]>([]);
   const [activePluginTab, setActivePluginTab] = useState<string | null>(null);
   const [openOverlays, setOpenOverlays] = useState<string[]>([]);
   const [overlayPos, setOverlayPos] = useState<Record<string, { x: number; y: number }>>({});
@@ -533,7 +544,6 @@ export function App() {
     if (!activeInstance || !effectiveSelWs) return;
     setRibbonOrder(loadRibbonOrder(activeInstance.id, effectiveSelWs));
     setOverlayPos(loadOverlayPos(activeInstance.id, effectiveSelWs));
-    setOpenPluginTabs([]);
     setActivePluginTab(null);
     setOpenOverlays([]);
   }, [activeInstance?.id, effectiveSelWs]);
@@ -549,7 +559,6 @@ export function App() {
   // activate; "back to chat" = deactivate (the strip's X closes it).
   const workshopOpen = activePluginTab === WORKSHOP_TAB_KEY;
   const openWorkshopTab = () => {
-    setOpenPluginTabs((prev) => (prev.includes(WORKSHOP_TAB_KEY) ? prev : [...prev, WORKSHOP_TAB_KEY]));
     setActivePluginTab(WORKSHOP_TAB_KEY);
   };
   const toggleWorkshop = () => (workshopOpen ? setActivePluginTab(null) : openWorkshopTab());
@@ -626,25 +635,9 @@ export function App() {
   // New relays expose the curated mission projection. Older relays do not:
   // the badge falls back to the same durable job rows the drawer renders.
   const activeMissionCount = missionCountSwr.data ?? jobBackedMissionCount;
-  const archiveMission = useCallback(
-    (id: string) => {
-      setArchivedMissionIds((cur) => {
-        const next = cur.includes(id) ? cur : [...cur, id];
-        try {
-          window.localStorage.setItem(missionArchiveStoreKey, JSON.stringify(next));
-        } catch { /* storage full/blocked — in-memory still correct */ }
-        return next;
-      });
-    },
-    [missionArchiveStoreKey]
-  );
   const openMissionsTab = useCallback(() => {
-    setOpenPluginTabs((prev) => (prev.includes(MISSIONS_TAB_KEY) ? prev : [...prev, MISSIONS_TAB_KEY]));
     setActivePluginTab(MISSIONS_TAB_KEY);
   }, []);
-  const openMissionEscapeHatch = useCallback(() => {
-    openMissionsTab();
-  }, [openMissionsTab]);
   const openDelegationTarget = useCallback(
     (row: DelegationChip) => {
       if (row.workspace && row.workspace !== effectiveSelWs) {
@@ -667,7 +660,6 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers/selectPersona are stable shell wiring
   }, [effectiveSelWs, selPersona]);
   const openMeetTab = () => {
-    setOpenPluginTabs((prev) => (prev.includes(MEET_TAB_KEY) ? prev : [...prev, MEET_TAB_KEY]));
     setActivePluginTab(MEET_TAB_KEY);
   };
 
@@ -677,7 +669,6 @@ export function App() {
   // center panel directly. Selecting any rail entry leaves the plugin-tab
   // surface so the panel is actually visible.
   const selectPrimaryView = useCallback((view: PrimaryView) => {
-    setNavOpen(false);
     if (view === "missions") {
       openMissionsTab();
       return;
@@ -704,7 +695,6 @@ export function App() {
     const [kind, id] = e.action.split(":");
     const key = `${e.pluginId}:${id}`;
     if (kind === "tab") {
-      setOpenPluginTabs((prev) => (prev.includes(key) ? prev : [...prev, key]));
       setActivePluginTab(key);
     } else if (kind === "overlay") {
       setOpenOverlays((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
@@ -714,25 +704,6 @@ export function App() {
         if (activeInstance) saveOverlayPos(activeInstance.id, effectiveSelWs, next);
       }
     }
-  };
-
-  const onSelectTab = (view: string) => {
-    if (view === "chat") {
-      // The fixed Chat tab always means the Herder stream — not whichever
-      // rail surface happened to be underneath the plugin tab.
-      setPrimaryView("herder");
-      setActivePluginTab(null);
-      return;
-    }
-    setActivePluginTab(view);
-  };
-
-  const onClosePluginTab = (key: string) => {
-    setOpenPluginTabs((prev) => {
-      const next = prev.filter((k) => k !== key);
-      if (activePluginTab === key) setActivePluginTab(next[next.length - 1] ?? null);
-      return next;
-    });
   };
 
   useEffect(() => {
@@ -1176,17 +1147,6 @@ export function App() {
       : tree.workspaces,
     [offlineCacheActive, offlineMeta, tree.workspaces]
   );
-  const navPersonasOf = useCallback((ws: string) => {
-    const live = tree.personasOf(ws);
-    if (live !== undefined) return live;
-    if (!offlineCacheActive || !offlineMeta) return live;
-    return offlineMeta.klankers[ws] ?? [];
-  }, [offlineCacheActive, offlineMeta, tree]);
-  const navSessionRowsOf = useCallback((ws: string, persona: string) => {
-    if (offlineCacheActive) return [];
-    return tree.sessionRowsOf(ws, persona);
-  }, [offlineCacheActive, tree]);
-
   const openNotificationTarget = (item: NotificationItem) => {
     if (item.type === "meeting.detected") {
       openMeetTab();
@@ -1212,14 +1172,12 @@ export function App() {
     if (!persona) persona = ws === selWsRef.current ? selPersonaRef.current || "default" : "default";
     if (session) {
       selectChat(ws, persona, session, true);
-      focusSessionRow(ws, persona, session);
     } else if (persona) {
       selectPersona(ws, persona);
     } else {
       tree.expandWs(ws);
       setSelWs(ws);
     }
-    setNavOpen(false);
   };
 
   // Launch deep links: consume ?workspace|?ws, ?persona, ?session and
@@ -1260,7 +1218,6 @@ export function App() {
         }
         if (link.session && link.ws) {
           selectChat(link.ws, link.persona, link.session, true);
-          focusSessionRow(link.ws, link.persona, link.session);
           if (!deferDraftForPersona) injectDraft();
         } else if (link.ws) {
           selectPersona(link.ws, link.persona, deferDraftForPersona ? undefined : injectDraft);
@@ -1451,9 +1408,8 @@ export function App() {
     },
   });
 
-  const selectChat = (ws: string, persona: string, chatId: string, focus = false) => {
+  const selectChat = (ws: string, persona: string, chatId: string, _focus = false) => {
     flushDeltas();
-    setNavOpen(false);
     const key = `${ws} ${persona}`;
     const preBucket = normBucket(chatsRef.current[key] ?? loadBucket(key) ?? EMPTY_BUCKET);
     const preHit = preBucket.items.find((i) => i.id === chatId || (i.session && i.session === chatId));
@@ -1475,52 +1431,10 @@ export function App() {
       ];
       return { ...prev, [key]: { openId: items[items.length - 1].id, items } };
     });
-    if (focus) focusSessionRow(ws, persona, chatId);
-  };
-
-  const deleteChat = async (ws: string, persona: string, row: SessionRow) => {
-    const inst0 = activeInstance;
-    if (!inst0) return;
-    if (!(await dialogs.confirm(`Delete chat "${row.label || row.session}"? This cannot be undone.`, { danger: true }))) return;
-    const key = `${ws} ${persona}`;
-    const cacheKey = sessionListKey(inst0.id, ws, persona);
-    const rowsBefore = tree.serverSessions[key] ? [...tree.serverSessions[key]] : undefined;
-    const bucketBefore = chats[key];
-    const mutation = mutateSWR<SidebarSession[]>(
-      cacheKey,
-      (current) => (current ?? rowsBefore ?? []).filter((s) => s.id !== row.session),
-      async () => {
-        if (!row.pending) await api.deleteSession(inst0, ws, persona, row.session);
-      },
-      () => {}
-    );
-    // Optimistic: drop the row from both stores before the server answers.
-    tree.setServerSessions((prev) => ({
-      ...prev,
-      [key]: (prev[key] || []).filter((s) => s.id !== row.session),
-    }));
-    setChats((prev) => {
-      const current = prev[key];
-      if (!current) return prev;
-      const items = current.items.filter((i) => i.id !== row.chatId && i.session !== row.session);
-      if (items.length === 0) return { ...prev, [key]: { openId: "", items: [] } };
-      const openId = items.some((i) => i.id === current.openId) ? current.openId : items[items.length - 1].id;
-      return { ...prev, [key]: { openId, items } };
-    });
-    try {
-      await mutation;
-      removeSWR(sessionEventsKey(inst0.id, ws, persona, row.session));
-    } catch (e) {
-      tree.setServerSessions((prev) => (rowsBefore ? { ...prev, [key]: rowsBefore } : prev));
-      setChats((prev) => (bucketBefore ? { ...prev, [key]: bucketBefore } : prev));
-      setWsNote(`delete failed — restored: ${e instanceof Error ? e.message : e}`);
-      pushToast("delete failed — chat restored", "error");
-    }
   };
 
   const newChat = (ws: string, persona: string) => {
     flushDeltas();
-    setNavOpen(false);
     const key = `${ws} ${persona}`;
     setSelWs(ws);
     setSelPersona(persona);
@@ -1620,7 +1534,6 @@ export function App() {
   };
 
   const openSettings = (tab?: SettingsTab | unknown) => {
-    setNavOpen(false);
     // Wired both as a deep-link opener and a bare click handler — a raw
     // MouseEvent arriving as `tab` must degrade to the default, never
     // poison settingsInitialTab into an empty panel.
@@ -2323,44 +2236,6 @@ export function App() {
     });
   }, [activeInstance, deliverChatExport, messages, openChat?.session, pushToast, selPersona, selWs, tree]);
 
-  const exportSessionChat = useCallback((ws: string, persona: string, row: SessionRow, fmt: "md" | "json", action: "download" | "copy" = "download") => {
-    const inst0 = activeInstance;
-    if (!inst0 || !row.session) {
-      pushToast("nothing to export yet", "info");
-      return;
-    }
-    const speaker = personaVisibleLabel(tree.personasOf(ws)?.find((p) => p.id === persona), persona) || inst0.name;
-    const session = `${ws || "default"} · ${persona || "default"} · ${row.session}`;
-    const stem = exportStem(session || "chat");
-    const fallbackText = async () => {
-      const events = await api.sessionEvents(inst0, ws, persona, row.session);
-      if (!events) throw new Error("session unavailable");
-      const restored = eventsToMessages(events);
-      if (!restored.length) return "";
-      const doc = { agent: inst0.name || "klanker", speaker, session, messages: restored };
-      return fmt === "md" ? chatToMarkdown(doc) : chatToJson(doc);
-    };
-    void api.exportSession(inst0, ws, row.session, fmt)
-      .then(async (relayText) => relayText ?? await fallbackText())
-      .then((text) => {
-        if (!text) {
-          pushToast("nothing to export yet", "info");
-          return;
-        }
-        deliverChatExport(fmt, stem, text, action);
-      })
-      .catch((e) => pushToast(`export failed: ${e instanceof Error ? e.message : e}`, "error"));
-  }, [activeInstance, deliverChatExport, pushToast, tree]);
-
-  const copySessionId = useCallback((_ws: string, _persona: string, row: SessionRow) => {
-    const id = row.session || row.chatId;
-    if (!id) return;
-    void navigator.clipboard?.writeText(id).then(
-      () => pushToast("session id copied", "success"),
-      () => pushToast("copy failed", "error")
-    );
-  }, [pushToast]);
-
   const forkChat = useCallback((ws: string, persona: string, row: SessionRow, throughMessage = 0) => {
     const inst0 = activeInstance;
     if (!inst0 || !row.session) return;
@@ -2374,37 +2249,6 @@ export function App() {
       .catch((e) => pushToast(`fork: ${e instanceof Error ? e.message : e}`, "error"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeInstance, pushToast, tree]);
-
-  const renameChat = useCallback((ws: string, persona: string, row: SessionRow, title: string) => {
-    const inst0 = activeInstance;
-    const clipped = title.trim();
-    if (!inst0 || !clipped) return;
-    const ck = `${ws} ${persona} ${row.session}`;
-    const cacheKey = sessionListKey(inst0.id, ws, persona);
-    const previousTitle = tree.sessionTitles[ck];
-    let serverBacked = false;
-    const mutation = mutateSWR<SidebarSession[]>(
-      cacheKey,
-      (current) => (current ?? tree.serverSessions[`${ws} ${persona}`] ?? []).map((s) => (s.id === row.session ? { ...s, title: clipped } : s)),
-      async () => {
-        const result = await api.renameSession(inst0, ws, persona, row.session, clipped);
-        serverBacked = result.server;
-      }
-    );
-    tree.setSessionTitles((prev) => ({ ...prev, [ck]: clipped }));
-    void mutation
-      .then(() => pushToast(serverBacked ? "chat title updated" : "chat title updated locally", "success"))
-      .catch((e) => {
-        tree.setSessionTitles((prev) => {
-          const next = { ...prev };
-          if (previousTitle) next[ck] = previousTitle;
-          else delete next[ck];
-          return next;
-        });
-        pushToast(`rename failed — restored: ${e instanceof Error ? e.message : e}`, "error");
-      });
-  }, [activeInstance, pushToast, tree]);
-
 
   // U18 CustomEvent surface: slash commands and composer controls stay
   // decoupled, but every intent has exactly one owner here in the shell.
@@ -2488,9 +2332,6 @@ export function App() {
       if (key === "k") {
         e.preventDefault();
         setPaletteOpen((v) => !v);
-      } else if (key === "b") {
-        e.preventDefault();
-        toggleNavDrawer();
       } else if (key === "j") {
         e.preventDefault();
         setWorkbenchOpen((v) => !v);
@@ -2510,7 +2351,7 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoadingTurn, pushToast, toggleNavDrawer]);
+  }, [isLoadingTurn, pushToast]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const rows: PaletteItem[] = [
@@ -2521,7 +2362,6 @@ export function App() {
       { id: "copy-md", section: "chat", label: "Copy chat as Markdown", keywords: "clipboard transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md", "copy") },
       { id: "copy-json", section: "chat", label: "Copy chat as JSON", keywords: "clipboard transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json", "copy") },
       { id: "stop-turn", section: "chat", label: "Stop current turn", shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
-      { id: "toggle-sidebar", section: "shell", label: navOpen ? "Close navigation drawer" : "Open navigation drawer", shortcut: "⌘B", keywords: "sidebar sessions tree", run: () => toggleNavDrawer() },
       { id: "toggle-workshop", section: "shell", label: workshopOpen ? "Back to chat" : "Open workshop", shortcut: "⌘M", keywords: "map room floor", run: toggleWorkshop },
       { id: "toggle-workbench", section: "shell", label: workbenchOpen ? "Hide workbench" : "Show workbench", shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
       { id: "toggle-theme", section: "shell", label: "Toggle dark / white theme", keywords: "light inverted mode", run: toggleTheme },
@@ -2546,7 +2386,7 @@ export function App() {
     }
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tree.workspaces, tree.personasOf, tree.sessionRowsOf, openChat?.id, openChat?.session, messages.length, isLoadingTurn, navOpen, workbenchOpen, selWs, selPersona, headerChatTitle, exportOpenChat, forkChat, toggleTheme, pushToast, toggleNavDrawer]);
+  }, [tree.workspaces, tree.personasOf, tree.sessionRowsOf, openChat?.id, openChat?.session, messages.length, isLoadingTurn, workbenchOpen, selWs, selPersona, headerChatTitle, exportOpenChat, forkChat, toggleTheme, pushToast]);
 
   const activeFace = useSyncExternalStore(
     subscribeLooks,
@@ -2695,7 +2535,6 @@ export function App() {
     };
     setSelWs(ws);
     setNamingPersona(target);
-    setNavOpen(false);
     setWsModal(null);
   };
 
@@ -2858,46 +2697,8 @@ export function App() {
   }
 
   const liveOpen = isLoadingTurn || remoteActive;
-  const attentionRows: SidebarAttentionRow[] = (() => {
-    if (!selWs) return [];
-    const personas = tree.personasOf(selWs) || [];
-    const locate = (session: string) => {
-      for (const persona of personas) {
-        const row = tree.sessionRowsOf(selWs, persona.id)?.find((s) => s.session === session);
-        if (row) return { persona, row };
-      }
-      return null;
-    };
-    const out: SidebarAttentionRow[] = [];
-    const seen = new Set<string>();
-    const push = (session: string, state: SidebarAttentionRow["state"], label: string, personaHint = "") => {
-      if (!session || seen.has(`${state}:${session}`)) return;
-      const hit = locate(session);
-      const persona = hit?.persona || personas.find((p) => p.id === personaHint);
-      if (!persona) return;
-      seen.add(`${state}:${session}`);
-      out.push({
-        ws: selWs,
-        personaId: persona.id,
-        personaName: personaVisibleLabel(persona),
-        chatId: hit?.row.chatId || session,
-        session,
-        label,
-        state,
-      });
-    };
-    for (const approval of approvals.allPendingRows) {
-      if (approval.workspace && approval.workspace !== selWs) continue;
-      push(approval.session || "", "waiting-for-user", approval.summary || approval.tool || "approval needed");
-    }
-    for (const busy of Object.values(turnBusy)) {
-      if (busy.wsId !== selWs) continue;
-      push(busy.session, "running", "turn running", busy.persona);
-    }
-    return out.sort((a, b) => (a.state === b.state ? 0 : a.state === "waiting-for-user" ? -1 : 1));
-  })();
-  const headerMark = selPersona ? openAvatar("header", selPersona, personaLabel || selPersona, openSession, 16, liveOpen) : null;
-  const thinkingMark = selPersona ? openAvatar("thinking", selPersona, personaLabel || selPersona, openSession, 14, liveOpen) : null;
+  const headerMark = activeInstance ? <MainClientAvatar avatar={mainClient.avatar} size={16} testId="main-client-header-avatar" /> : null;
+  const thinkingMark = activeInstance ? <MainClientAvatar avatar={mainClient.avatar} size={14} testId="main-client-thinking-avatar" /> : null;
   const firstMark = firstPersonaRow
     ? openAvatar(
         "orb",
@@ -2947,6 +2748,23 @@ export function App() {
       : null;
 
   const shownWorkspaceLabel = tree.workspaces.find((w) => w.id === selWs)?.label || selWs;
+  const workspaceContextMenu: WorkspaceContextMenuProps = {
+    workspaces: navWorkspaces as WorkspaceRow[],
+    activeWs: tree.workspaces.find((w) => w.id === selWs) ?? null,
+    badgeOf: (w) => wsSyncBadge(w, tree.wsHostsOf(w.id)),
+    onSwitchWorkspace: (ws: string) => {
+      // Context switch only: files/plugins/terminals/missions follow the
+      // workspace, the Main-Klanker stream stays exactly where it was.
+      tree.expandWs(ws);
+      setSelWs(ws);
+      setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
+    },
+    onNewWorkspace: () => setNewWsOpen(true),
+    onJoinWorkspace: () => setJoinWsOpen(true),
+    onWorkspaceSettings: (ws: string) => setWsModal({ id: ws }),
+    onWorkspaceShare: (ws: string) => setWsModal({ id: ws, tab: "sharing" }),
+  };
+
 
   return (
     <ActivityProvider value={activityEnv}>
@@ -3011,7 +2829,7 @@ export function App() {
     >
       {/* MAIN-3: full-width topbar across the shell; the wide KlankerList
        *  sidebar and the right plugin rail are retired as primary chrome.
-       *  Secondary navigation lives in the on-demand NavDrawer below. */}
+       *  MAIN-3B has no drawer or second tree navigation. */}
       <Header
           activeInstance={activeInstance}
           selWs={selWs}
@@ -3025,7 +2843,10 @@ export function App() {
           onOpenSettings={() => openSettings("profile")}
           onOpenWorkspace={() => selWs && setWsModal({ id: selWs })}
           workspaceUnread={tree.workspaceInboxCounts[selWs] ?? Object.values(tree.personaCounts[selWs] || {}).reduce((n, c) => n + (c.unread ?? c.open ?? 0) + (c.running ?? 0), 0)}
-          onOpenNav={() => { hapticTap(); setNavOpen(true); }}
+          mainClientName={mainClient.name}
+          onCustomizeMainClient={() => setMainClientEditorOpen(true)}
+          onOpenLiveVoice={() => setLiveVoiceOpen(true)}
+          workspaceSwitcher={workspaceContextMenu}
           onOpenPalette={() => setPaletteOpen(true)}
           onToggleWorkbench={() => setWorkbenchOpen((v) => !v)}
           workbenchOpen={workbenchOpen}
@@ -3079,23 +2900,12 @@ export function App() {
         <PrimaryRail
           active={railActiveView}
           onSelect={selectPrimaryView}
-          onOpenDrawer={() => { hapticTap(); setNavOpen(true); }}
+          mainClientName={mainClient.name}
+          mainClientAvatar={mainClient.avatar}
+          onCustomizeMainClient={() => setMainClientEditorOpen(true)}
           herderActive={activeMissionCount > 0}
           activeMissionCount={activeMissionCount}
-          workspaces={navWorkspaces}
-          activeWs={tree.workspaces.find((w) => w.id === selWs) ?? null}
-          badgeOf={(w) => wsSyncBadge(w, tree.wsHostsOf(w.id))}
-          onSwitchWorkspace={(ws) => {
-            // Context switch only: files/plugins/terminals/missions follow the
-            // workspace, the Herder main stream stays exactly where it was.
-            tree.expandWs(ws);
-            setSelWs(ws);
-            setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
-          }}
-          onNewWorkspace={() => setNewWsOpen(true)}
-          onJoinWorkspace={() => setJoinWsOpen(true)}
-          onWorkspaceSettings={(ws) => setWsModal({ id: ws })}
-          onWorkspaceShare={(ws) => setWsModal({ id: ws, tab: "sharing" })}
+          {...workspaceContextMenu}
         />
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -3109,12 +2919,6 @@ export function App() {
             />
             <UpdateBanner hidden={settingsOpen} />
           </div>
-          <PluginTabStrip
-            openTabs={plugins.tabs.filter((t) => openPluginTabs.includes(t.key))}
-            activePluginKey={activePluginTab}
-            onSelect={onSelectTab}
-            onClose={onClosePluginTab}
-          />
           {activeInstance ? (
             <>
               {relayCompat.note && (
@@ -3144,17 +2948,6 @@ export function App() {
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
                   {plugins.host && activePlugin && pluginTabMeta ? (
                     <PluginTabSurface host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} nativeProps={pluginNativeProps[pluginTabMeta.key]} />
-                  ) : primaryView === "voice" ? (
-                    <Suspense fallback={null}>
-                      <VoicePanel
-                        voiceSupported={voiceSupported}
-                        voiceEnabled={voiceEnabled}
-                        onToggleVoice={voiceSupported ? toggleVoice : undefined}
-                        sttConfigured={sttConfigured}
-                        sttReason={sttReason}
-                        onOpenSettings={() => openSettings()}
-                      />
-                    </Suspense>
                   ) : primaryView === "computer-use" ? (
                     <Suspense fallback={null}>
                       <ComputerUsePanel
@@ -3187,13 +2980,14 @@ export function App() {
                   <ChatConsole
                     key={`${activeInstance.id}:${openChat?.id ?? ""}`}
                     instance={activeInstance}
-                    speakerName={personaLabel || activeInstance.name}
+                    speakerName={mainClient.name || personaLabel || activeInstance.name}
                     messages={messages}
                     input={openChat?.input ?? ""}
                     chatId={openChat?.id ?? ""}
                     onInput={setOpenChatInput}
                     onSendMessage={handleSendMessage}
                     onStop={handleStop}
+                    onOpenLiveVoice={() => setLiveVoiceOpen(true)}
                     isLoading={isLoadingTurn}
                     remoteActive={remoteActive}
                     title={`${effectiveSelWs} · ${selPersona || "default"}`}
@@ -3273,22 +3067,9 @@ export function App() {
                         <OnboardingEmpty
                           loading={tree.workspacesLoading}
                           workspace={shownWorkspaceLabel}
-                          persona={personaLabel || selPersona}
+                          persona={mainClient.name || personaLabel || selPersona}
                           personaRole={selectedPersonaRow?.role || ""}
-                          avatar={
-                            selWs && selPersona ? (
-                              <PersonaActivityAvatar
-                                workspace={selWs}
-                                personaId={selPersona}
-                                personaName={personaLabel || selPersona}
-                                session={openSession}
-                                size={56}
-                                slot="header"
-                                fallbackLook={selectedPersonaRow?.appearance}
-                                fallbackAvatar={selectedPersonaRow?.avatar ?? null}
-                              />
-                            ) : undefined
-                          }
+                          avatar={<MainClientAvatar avatar={mainClient.avatar} size={56} testId="main-client-empty-avatar" />}
                           hasWorkspace={Boolean(selWs)}
                           hasPersona={Boolean(selPersona)}
                           hasRepo={Boolean(
@@ -3355,104 +3136,30 @@ export function App() {
       <MobileTabBar
         active={railActiveView}
         onSelect={selectPrimaryView}
-        onOpenDrawer={() => { hapticTap(); setNavOpen(true); }}
         herderActive={activeMissionCount > 0}
         activeMissionCount={activeMissionCount}
       />
 
-      {navOpen && (
+      {liveVoiceOpen && (
         <Suspense fallback={null}>
-          <NavDrawer
-            key={activeInstance?.id ?? "none"}
-            open={navOpen}
-            onClose={() => setNavOpen(false)}
-            listProps={{
-              loading: tree.workspacesLoading,
-              emptyNote: herdStatus?.state === "incompatible" ? herdStatus.detail || "incompatible relay" : undefined,
-              workspaces: navWorkspaces,
-              wsHostsOf: tree.wsHostsOf,
-              personasOf: navPersonasOf,
-              sessionRowsOf: navSessionRowsOf,
-              sessionsLoadingByPersona: tree.sessionsLoadingByPersona,
-              onRefresh: refreshLiveLanes,
-              offlineCached: offlineCacheActive,
-              selWs,
-              selPersona,
-              openChatId: openChat?.id ?? null,
-              openSessionKey: selWs && openSession ? sessionReadKey(selWs, openSession) : "",
-              attentionRows,
-              personaAvatar: (row) => (
-                <PersonaActivityAvatar
-                  workspace={row.workspace}
-                  personaId={row.personaId}
-                  personaName={row.personaName}
-                  session={row.session}
-                  size={row.size}
-                  slot="sidebar"
-                  fallbackLook={row.appearance}
-                  fallbackAvatar={row.avatar ?? null}
-                />
-              ),
-              width: 288,
-              collapsed: false,
-              onResize: () => {},
-              onToggleCollapse: () => setNavOpen(false),
-              onExpandWs: tree.expandWs,
-              onExpandPersona: tree.expandPersona,
-              onSelectChat: (ws, p, id) => { selectChat(ws, p, id); setNavOpen(false); },
-              onSelectPersona: (ws, p) => { selectPersona(ws, p); setNavOpen(false); },
-              onNewChat: (ws, p) => { newChat(ws, p); setNavOpen(false); },
-              onDeleteChat: deleteChat,
-              onRenameChat: renameChat,
-              onPrefetchSession: tree.prefetchSession,
-              onForkChat: forkChat,
-              onExportChat: exportSessionChat,
-              onCopyChat: (ws, persona, row, fmt) => exportSessionChat(ws, persona, row, fmt, "copy"),
-              onCopySessionId: copySessionId,
-              onWorkspaceSettings: (ws) => { setWsModal({ id: ws }); setNavOpen(false); },
-              onWorkspaceShare: (ws) => { setWsModal({ id: ws, tab: "sharing" }); setNavOpen(false); },
-              onSelectWorkspace: (ws) => {
-                // Context switch only: files/plugins/terminals/missions follow
-                // the workspace, the Herder main stream stays where it was.
-                tree.expandWs(ws);
-                setSelWs(ws);
-                setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
-                setNavOpen(false);
-              },
-              herderName: personaLabel || undefined,
-              activeMissions,
-              onArchiveMission: archiveMission,
-              onOpenMission: openMissionEscapeHatch,
-              onSelectHerder: () => { selectPrimaryView("herder"); },
-              userKlankers: (tree.personasOf(selWs) || []).map((p) => ({ id: p.id, name: personaVisibleLabel(p) })),
-              onOpenPalette: () => setPaletteOpen(true),
-              focusSession: sessionFocus,
-              onDeleteWorkspace: handleArchiveWorkspace,
-              onNewPersona: (ws) => openPersonaNameStep(ws),
-              onEditPersona: (ws, persona) => setPersonaEditor({ ws, persona }),
-              onDeletePersona: async (ws, persona) => {
-                const inst0 = activeInstance;
-                const personaRow = tree.personasOf(ws)?.find((row) => row.id === persona);
-                const label = personaVisibleLabel(personaRow, persona);
-                if (!inst0 || !(await dialogs.confirm(`Archive Klanker "${label}"? You can restore or permanently delete it in Settings → Archive.`, { danger: true }))) return;
-                void api
-                  .deletePersona(inst0, ws, persona)
-                  .then(() => api.listPersonas(inst0, ws))
-                  .then((rows) => tree.setTreePersonas((prev) => ({ ...prev, [ws]: rows })))
-                  .catch((e) => setWsNote(`Klanker: ${e instanceof Error ? e.message : e}`));
-              },
-              sessionActivity: (row) => (
-                <SessionActivityDot
-                  workspace={row.workspace}
-                  personaId={row.personaId}
-                  personaName={row.personaName}
-                  session={row.session}
-                  forceLive={liveOpen && row.workspace === selWs && row.personaId === selPersona && row.session === openSession}
-                />
-              ),
-              onNewWorkspace: () => setNewWsOpen(true),
-              onJoinWorkspace: () => setJoinWsOpen(true),
-            }}
+          <LiveVoiceOverlay
+            voiceSupported={voiceSupported}
+            voiceEnabled={voiceEnabled}
+            onToggleVoice={voiceSupported ? toggleVoice : undefined}
+            sttConfigured={sttConfigured}
+            sttReason={sttReason}
+            onOpenSettings={() => openSettings()}
+            onClose={() => setLiveVoiceOpen(false)}
+          />
+        </Suspense>
+      )}
+      {mainClientEditorOpen && activeInstance && (
+        <Suspense fallback={null}>
+          <MainClientCustomizeModal
+            instance={activeInstance}
+            profile={mainClient}
+            onSaved={(profile) => setMainClient(normalizeMainClientProfile(profile))}
+            onClose={() => setMainClientEditorOpen(false)}
           />
         </Suspense>
       )}
@@ -3573,6 +3280,7 @@ export function App() {
           onSave={handleSaveSettings}
           onRestartStart={restartStartFlow}
           onProvidersChanged={refreshProviders}
+          onMainClientNamed={(name) => setMainClient((cur) => ({ ...cur, name }))}
         />
         </Suspense>
       )}

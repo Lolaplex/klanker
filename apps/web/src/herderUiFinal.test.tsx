@@ -4,14 +4,17 @@ import { describe, it } from "node:test";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
-import { KlankerList, type ActiveMissionRow, type SessionRow } from "./components/KlankerList.tsx";
+import { readFileSync } from "node:fs";
+import { PrimaryRail, type PrimaryView } from "./components/PrimaryRail.tsx";
+import { MobileTabBar } from "./components/MobileTabBar.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { SpecialistsTab } from "./components/SpecialistsTab.tsx";
+import type { WorkspaceRow } from "./types/klanker.ts";
 
-// HERDER-UI-FINAL oracle: the sidebar is exactly three sections — the one
-// fixed Herder entry, the Active Missions lane, and the workspace switcher.
-// The legacy persona tree, continuum toggle, new-chat buttons and chat dump
-// are gone for good; old sessions live behind Ctrl/⌘K Omnisearch.
+// MAIN-3B oracle: primary chrome is one labeled rail on desktop and the
+// Chat/Missions/Specialists/More bottom bar on mobile. The Main Klanker is
+// singular and customizable; legacy drawer, persona tree, plugin tab strip
+// and voice-as-tab navigation are gone for good.
 
 async function renderInDom(el: React.ReactElement): Promise<{ html: () => string; unmount: () => void }> {
   const host = document.createElement("div");
@@ -36,206 +39,152 @@ async function click(el: Element) {
   });
 }
 
-function baseProps(overrides: Record<string, unknown> = {}) {
-  return {
-    workspaces: [{ id: "mainpc", label: "mainpc" }],
-    wsHostsOf: () => undefined,
-    personasOf: () => [{ id: "klanker", name: "Klanker", role: "herder" }],
-    sessionRowsOf: (): SessionRow[] => [],
-    selWs: "mainpc",
-    selPersona: "klanker",
-    openChatId: null,
-    width: 260,
-    collapsed: false,
-    onResize: () => {},
-    onToggleCollapse: () => {},
-    onExpandWs: () => {},
-    onExpandPersona: () => {},
-    onSelectChat: () => {},
-    onNewChat: () => {},
-    onDeleteChat: () => {},
-    onNewWorkspace: () => {},
-    onDeleteWorkspace: () => {},
-    onWorkspaceSettings: () => {},
-    onNewPersona: () => {},
-    onDeletePersona: () => {},
-    ...overrides,
-  } as never;
-}
-
-function renderList(props: Record<string, unknown>) {
-  return renderInDom(React.createElement(ContextMenuProvider, null, React.createElement(KlankerList, props as never)));
-}
-
-const MISSIONS: ActiveMissionRow[] = [
-  { id: "job-1", title: "Refactor auth module", status: "running", ws: "mainpc" },
-  { id: "job-2", title: "Nightly inbox triage", status: "waiting", ws: "mainpc" },
-  { id: "job-3", title: "Finished report compile", status: "done", ws: "mainpc" },
+const WS: WorkspaceRow[] = [
+  { id: "mainpc", label: "mainpc" } as WorkspaceRow,
+  { id: "veadio", label: "veadio" } as WorkspaceRow,
 ];
 
-describe("HERDER-UI-FINAL oracle (a): legacy chrome is gone", () => {
-  it("renders no continuum toggle, no new-chat button, no persona tree, no chat dump", async () => {
-    const r = await renderList(baseProps({
-      personasOf: () => [
-        { id: "klanker", name: "Klanker", role: "herder" },
-        { id: "buchhaltung", name: "Buchhaltung", role: "finance" },
-      ],
-      sessionRowsOf: (): SessionRow[] => [
-        { chatId: "c1", session: "s1", label: "old chat", pending: false },
-      ],
-    }));
+function railProps(overrides: Record<string, unknown> = {}) {
+  return {
+    active: "herder" as PrimaryView,
+    onSelect: () => {},
+    mainClientName: "Klanker",
+    mainClientAvatar: "",
+    onCustomizeMainClient: () => {},
+    workspaces: WS,
+    activeWs: WS[0],
+    badgeOf: () => ({ kind: "local" as const, count: 0, tooltip: "" }),
+    onSwitchWorkspace: () => {},
+    onNewWorkspace: () => {},
+    onWorkspaceSettings: () => {},
+    ...overrides,
+  };
+}
+
+function renderRail(props: Record<string, unknown>) {
+  return renderInDom(React.createElement(ContextMenuProvider, null, React.createElement(PrimaryRail, props as never)));
+}
+
+describe("HERDER-UI-FINAL oracle (a): MAIN-3B legacy chrome is gone", () => {
+  it("renders no drawer trigger, persona tree, chat dump, plugin tab strip or voice navigation", async () => {
+    const r = await renderRail(railProps());
     try {
       const html = r.html();
       assert.equal(document.querySelector('[data-testid="continuum-mode-toggle"]'), null, "continuum toggle still rendered");
       assert.equal(document.querySelector('[data-testid="all-chats-view"]'), null, "all-chats dump still rendered");
       assert.equal(document.querySelector('[data-sidebar-item="persona"]'), null, "persona tree rows still rendered");
-      assert.equal(document.querySelector('[data-session-row]'), null, "session rows still rendered in sidebar");
+      assert.equal(document.querySelector('[data-session-row]'), null, "session rows still rendered in primary navigation");
+      assert.equal(document.querySelector('[data-testid="plugin-tab-strip"]'), null, "VSCode-style plugin tab strip rendered");
+      assert.equal(document.querySelector('[data-testid="primary-rail-voice"]'), null, "voice surfaced as primary navigation");
       assert.ok(!html.includes("+ new chat"), "'+ new chat' affordance still rendered");
       assert.ok(!html.includes("new Klanker"), "'new Klanker' affordance still rendered");
-      assert.equal(document.querySelector('[data-testid="origin-filter-pills"]'), null, "origin filter clutter still rendered");
+      assert.equal(document.querySelector('[data-testid="herder-switcher"]'), null, "multi-herder switcher contradicts the singular Main Klanker");
+
+      const app = readFileSync("src/App.tsx", "utf-8");
+      assert.ok(!app.includes("<NavDrawer"), "App still renders the legacy drawer");
+      assert.ok(!app.includes("<KlankerList"), "App still renders the legacy sidebar tree");
+      assert.ok(!app.includes("<PluginTabStrip"), "App still renders the legacy plugin tab strip");
     } finally {
       r.unmount();
     }
   });
 });
 
-describe("HERDER-UI-FINAL oracle (b): exactly three sections", () => {
-  it("renders herder entry, active missions section and workspace switcher", async () => {
-    const r = await renderList(baseProps({ activeMissions: MISSIONS }));
+describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary navigation", () => {
+  it("renders the Main-Klanker identity, direct surfaces, mission count and workspace footer", async () => {
+    const r = await renderRail(railProps({ herderActive: true, activeMissionCount: 2 }));
     try {
-      const herder = document.querySelector('[data-testid="herder-home-entry"]') as HTMLElement;
-      assert.ok(herder, "herder-home-entry missing");
-      assert.ok(herder.textContent?.includes("Klanker"), "herder entry does not show the herder name");
-      const section = document.querySelector('[data-testid="active-missions-section"]') as HTMLElement;
-      assert.ok(section, "active-missions-section missing");
-      assert.ok(section.textContent?.includes("Active Missions"), "Active Missions heading missing");
-      assert.ok(document.querySelector('[data-testid="workspace-switcher-footer"]'), "workspace switcher footer missing");
-      // live rows
-      assert.ok(document.querySelector('[data-mission-row="job-1"]'), "running mission row missing");
-      assert.ok(section.textContent?.includes("Refactor auth module"), "mission title missing");
-      assert.ok(section.textContent?.includes("running"), "running status badge missing");
-      // active-worker count on the herder entry (running + waiting = 2)
-      const badge = document.querySelector('[data-active-count-badge="true"]') as HTMLElement;
-      assert.ok(badge, "active worker count badge missing");
-      assert.ok(badge.textContent?.includes("2"), `badge should count 2 active, got ${badge.textContent}`);
+      const rail = document.querySelector('[data-testid="primary-rail"]') as HTMLElement;
+      assert.ok(rail, "primary rail missing");
+      assert.equal((rail.querySelector('[data-testid="main-client-rail-name"]')?.textContent || "").trim(), "Klanker");
+      assert.ok(rail.querySelector('[data-testid="main-client-rail-identity"]'), "Main-Klanker identity missing");
+      assert.ok(rail.querySelector('[data-testid="herder-active-dot"]'), "background-work status dot missing");
+      for (const id of ["herder", "missions", "specialists", "plugins", "computer-use"]) {
+        assert.ok(rail.querySelector(`[data-testid="primary-rail-${id}"]`), `rail entry ${id} missing`);
+      }
+      assert.equal((rail.querySelector('[data-testid="missions-active-count"]')?.textContent || "").trim(), "2");
+      assert.ok(rail.querySelector('[data-testid="workspace-switcher-footer"]'), "workspace switcher footer missing");
     } finally {
       r.unmount();
     }
   });
 
-  it("shows the quiet empty state when no missions are active", async () => {
-    const r = await renderList(baseProps({ activeMissions: [] }));
+  it("clicking rail entries routes directly to primary surfaces", async () => {
+    const selected: string[] = [];
+    const r = await renderRail(railProps({ onSelect: (view: string) => selected.push(view) }));
     try {
-      const empty = document.querySelector('[data-testid="missions-empty"]') as HTMLElement;
-      assert.ok(empty, "empty state missing");
-      assert.equal(empty.textContent, "No active missions");
+      for (const id of ["herder", "missions", "specialists", "plugins", "computer-use"]) {
+        await click(document.querySelector(`[data-testid="primary-rail-${id}"]`) as HTMLElement);
+      }
+      assert.deepEqual(selected, ["herder", "missions", "specialists", "plugins", "computer-use"]);
     } finally {
       r.unmount();
     }
   });
 
-  it("1-click archives a done mission and the row click is the escape hatch", async () => {
-    const archived: string[] = [];
-    const opened: string[] = [];
-    const r = await renderList(baseProps({
-      activeMissions: MISSIONS,
-      onArchiveMission: (id: string) => archived.push(id),
-      onOpenMission: (m: ActiveMissionRow) => opened.push(m.id),
-    }));
+  it("mobile bottom navigation exposes exactly Chat, Missions, Specialists and More", async () => {
+    const selected: string[] = [];
+    const r = await renderInDom(React.createElement(MobileTabBar, { active: "herder" as PrimaryView, onSelect: (view: string) => selected.push(view), activeMissionCount: 2 }));
     try {
-      const archiveBtn = document.querySelector('button[aria-label="Archive mission Finished report compile"]') as HTMLElement;
-      assert.ok(archiveBtn, "archive button missing on done mission");
-      await click(archiveBtn);
-      assert.deepEqual(archived, ["job-3"]);
-      const row = document.querySelector('[data-mission-row="job-1"] button') as HTMLElement;
-      await click(row);
-      assert.deepEqual(opened, ["job-1"]);
+      const bar = document.querySelector('[data-testid="mobile-tabbar"]') as HTMLElement;
+      assert.ok(bar, "mobile bottom bar missing");
+      const text = bar.textContent || "";
+      for (const label of ["Chat", "Missions", "Specialists", "More"]) assert.ok(text.includes(label), `${label} tab missing`);
+      for (const id of ["herder", "missions", "specialists", "plugins"]) assert.ok(bar.querySelector(`[data-testid="mobile-tab-${id}"]`), `${id} tab hook missing`);
+      assert.equal(bar.querySelector('[data-testid="mobile-tab-voice"]'), null, "voice must stay an overlay, never a tab");
+      assert.equal((bar.querySelector('[data-testid="mobile-missions-active-count"]')?.textContent || "").trim(), "2");
+      await click(bar.querySelector('[data-testid="mobile-tab-missions"]') as HTMLElement);
+      assert.deepEqual(selected, ["missions"]);
     } finally {
       r.unmount();
-    }
-  });
-
-  it("clicking the herder entry returns to the herder main stream", async () => {
-    let herderSelected = 0;
-    const r = await renderList(baseProps({ onSelectHerder: () => { herderSelected += 1; } }));
-    try {
-      await click(document.querySelector('[data-testid="herder-home-entry"]') as HTMLElement);
-      assert.equal(herderSelected, 1);
-    } finally {
-      r.unmount();
-    }
-  });
-
-  it("hides the multi-klanker switcher with a single user klanker, shows it with several", async () => {
-    const solo = await renderList(baseProps({ userKlankers: [{ id: "klanker", name: "Klanker" }] }));
-    try {
-      assert.equal(document.querySelector('[data-testid="herder-switcher"]'), null, "switcher must stay hidden with <= 1 user klanker");
-    } finally {
-      solo.unmount();
-    }
-    const multi = await renderList(baseProps({
-      userKlankers: [
-        { id: "klanker", name: "Klanker" },
-        { id: "", name: "Second" },
-      ],
-    }));
-    try {
-      assert.ok(document.querySelector('[data-testid="herder-switcher"]'), "switcher missing with multiple user klankers");
-    } finally {
-      multi.unmount();
     }
   });
 });
 
 describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar context", () => {
-  it("workspace switcher click routes through onSelectWorkspace (context only, no stream reset prop involved)", async () => {
+  it("workspace switcher click routes through onSwitchWorkspace without touching primary-view state", async () => {
     const switches: string[] = [];
-    const r = await renderList(baseProps({
-      workspaces: [
-        { id: "mainpc", label: "mainpc" },
-        { id: "veadio", label: "veadio" },
-      ],
-      onSelectWorkspace: (ws: string) => switches.push(ws),
-    }));
+    const r = await renderRail(railProps({ onSwitchWorkspace: (ws: string) => switches.push(ws) }));
     try {
-      const footer = document.querySelector('[data-testid="workspace-switcher-footer"]') as HTMLElement;
-      assert.ok(footer, "workspace footer missing");
-      const switchBtn = footer.querySelector('button[aria-label="Switch workspace"], button[aria-label*="veadio"], button') as HTMLElement;
-      assert.ok(switchBtn, "no workspace switch control in footer");
-      await click(switchBtn);
-      // The footer either switches directly or opens a menu; a switch to
-      // veadio must be reachable from the footer surface.
-      const menuItem = document.querySelector('[data-workspace-id="veadio"] button, button[aria-label*="veadio"]') as HTMLElement;
-      if (menuItem) await click(menuItem);
-      assert.ok(switches.includes("veadio") || document.body.innerHTML.includes("veadio"), "workspace switch to veadio not reachable");
+      await click(document.querySelector('button[aria-label="Switch workspace"]') as HTMLElement);
+      const item = document.querySelector('button[aria-label="Switch to workspace veadio"]') as HTMLElement;
+      assert.ok(item, "veadio workspace row missing");
+      await click(item);
+      assert.deepEqual(switches, ["veadio"]);
+
+      const app = readFileSync("src/App.tsx", "utf-8");
+      const body = /onSwitchWorkspace: \(ws: string\) => \{([\s\S]*?)\n    \},/.exec(app)?.[1] || "";
+      assert.ok(body.includes("setSelWs(ws)"), "workspace switch does not alter workspace context");
+      assert.ok(!body.includes("setPrimaryView"), "workspace switch resets the primary surface");
+      assert.ok(!body.includes("selectChat") && !body.includes("newChat"), "workspace switch force-opens a chat");
     } finally {
       r.unmount();
     }
   });
 
-  it("Header renders the `Klanker · <workspace>` context breadcrumb", async () => {
+  it("Header renders the `<Main Klanker> · <workspace>` context pill", async () => {
     const { Header } = await import("./components/Header.tsx");
     const r = await renderInDom(
       React.createElement(Header, {
         activeInstance: { id: "local", name: "local", kind: "local" } as never,
         selWs: "mainpc",
         workspaceLabel: "mainpc",
-        selPersona: "klanker",
-        personaLabel: "Klanker",
+        mainClientName: "Klanker",
         status: null as never,
         onOpenDevices: () => {},
         onOpenSettings: () => {},
         onOpenWorkspace: () => {},
-        onOpenNav: () => {},
         onOpenPalette: () => {},
+        onToggleWorkbench: () => {},
       } as never)
     );
     try {
-      const ctx = document.querySelector('[data-testid="herder-context"]') as HTMLElement;
-      assert.ok(ctx, "herder context breadcrumb missing");
-      assert.ok(ctx.textContent?.includes("Klanker"), "herder name missing in topbar context");
+      const ctx = document.querySelector('[data-testid="topbar-context-pill"]') as HTMLElement;
+      assert.ok(ctx, "topbar context pill missing");
+      assert.ok(ctx.textContent?.includes("Klanker"), "Main-Klanker name missing in topbar context");
       assert.ok(ctx.textContent?.includes("·"), "`·` separator missing in topbar context");
       assert.ok(ctx.textContent?.includes("mainpc"), "workspace missing in topbar context");
+      assert.ok(document.querySelector('[data-testid="main-client-topbar-identity"]'), "mobile Main-Klanker identity entry missing");
     } finally {
       r.unmount();
     }

@@ -1,11 +1,12 @@
 import React from "react";
-import { Check, ChevronDown, Copy, Download, Map, Menu, Minus, Monitor, MoreHorizontal, PanelRight, Search, Settings, Square, WifiOff, X } from "lucide-react";
+import { AudioLines, Check, ChevronDown, Copy, Download, Map, Minus, Monitor, MoreHorizontal, PanelRight, Search, Settings, Square, WifiOff, X } from "lucide-react";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { BottomSheet } from "./ui/BottomSheet";
 import { bindingText, type HostBinding, type HostRow } from "../hostPicker";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 import type { RibbonEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
+import { WorkspaceContextPopover, WorkspaceChevron, type WorkspaceContextMenuProps } from "./WorkspaceContextPopover";
 
 export interface HeaderPluginEntry {
   entry: RibbonEntry;
@@ -28,7 +29,8 @@ interface HeaderProps {
   onOpenDevices?: () => void;
   onOpenSettings: () => void;
   onOpenWorkspace: () => void;
-  onOpenNav: () => void;
+  /** Legacy compatibility prop retained for older shell tests; no navigation chrome consumes it. */
+  onOpenNav?: () => void;
   onOpenPalette: () => void;
   onToggleWorkbench: () => void;
   workbenchOpen?: boolean;
@@ -49,6 +51,12 @@ interface HeaderProps {
     switching: boolean;
     onSwitch: (deviceId: string) => void;
   } | null;
+  /** Main-Klanker identity and customization entry. */
+  mainClientName?: string;
+  onCustomizeMainClient?: () => void;
+  onOpenLiveVoice?: () => void;
+  /** Compact workspace switching popover for the topbar context pill. */
+  workspaceSwitcher?: WorkspaceContextMenuProps;
   /** Persona cube for the open chat. The shell owns the state. */
   personaMark?: React.ReactNode;
   /** Unified notification center trigger/popover. Kept distinct from the
@@ -153,7 +161,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
   onOpenDevices,
   onOpenSettings,
   onOpenWorkspace,
-  onOpenNav,
   onOpenPalette,
   onToggleWorkbench,
   workbenchOpen = false,
@@ -161,6 +168,10 @@ const HeaderBase: React.FC<HeaderProps> = ({
   workshopOpen = false,
   workspaceUnread = 0,
   pendingApprovals = 0,
+  mainClientName,
+  onCustomizeMainClient,
+  onOpenLiveVoice,
+  workspaceSwitcher,
   controls,
   mobileHost = null,
   personaMark,
@@ -188,7 +199,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
   const [mobileExportOpen, setMobileExportOpen] = React.useState(false);
 
   const workspaceText = workspaceLabel || selWs || activeInstance?.name || "workspace";
-  const klankerText = personaLabel || selPersona || "Klanker";
+  const klankerText = mainClientName || personaLabel || selPersona || "Klanker";
   const hostText = mobileHost?.binding.label || "";
   const mobileMeta = hostText ? `${workspaceText} · ${hostText}` : workspaceText;
   const mobileAction = (fn: () => void) => () => {
@@ -199,37 +210,72 @@ const HeaderBase: React.FC<HeaderProps> = ({
   // A one-row list (self only) carries no choice — the button stays hidden
   // instead of offering a switch to the host the session already rides.
   const showMobileHost = Boolean(mobileHost && mobileHost.rows.length > 1);
+  const renderWorkspaceContext = (compact = false) => {
+    const trigger = (
+      <button
+        type="button"
+        aria-label="Switch workspace context"
+        data-testid="workspace-context-pill"
+        className={compact
+          ? "flex min-h-[44px] min-w-0 items-center gap-1 rounded-lg px-1 py-1 text-left transition-colors hover:bg-hover"
+          : "flex h-8 min-w-0 items-center gap-1 rounded-r-md px-1.5 py-1 text-left transition-colors hover:bg-hover"}
+      >
+        <span className="min-w-0 truncate text-ink-secondary">{compact ? mobileMeta : workspaceText}</span>
+        <WorkspaceChevron />
+      </button>
+    );
+    if (workspaceSwitcher) {
+      return <WorkspaceContextPopover {...workspaceSwitcher} trigger={trigger} />;
+    }
+    return (
+      <button
+        type="button"
+        onClick={onOpenWorkspace}
+        aria-label="Open workspace settings"
+        data-testid="workspace-context-pill"
+        className={compact
+          ? "flex min-h-[44px] min-w-0 items-center gap-1 rounded-lg px-1 py-1 text-left transition-colors hover:bg-hover"
+          : "flex h-8 min-w-0 items-center gap-1 rounded-r-md px-1.5 py-1 text-left transition-colors hover:bg-hover"}
+      >
+        <span className="min-w-0 truncate text-ink-secondary">{compact ? mobileMeta : workspaceText}</span>
+      </button>
+    );
+  };
 
   return (
     <header data-tauri-drag-region className="app-header-shell shrink-0 select-none border-b border-subtle bg-main z-30">
       {/* Mobile native app bar: menu, context title, notifications, host
        *  switch (when a choice exists), overflow. */}
       <div
-        className={`grid h-14 ${showMobileHost ? "grid-cols-[44px_minmax(0,1fr)_44px_44px_44px]" : "grid-cols-[44px_minmax(0,1fr)_44px_44px]"} items-center gap-1 px-2 md:hidden`}
+        className={`grid h-14 ${showMobileHost ? "grid-cols-[minmax(0,1fr)_44px_44px_44px_44px]" : "grid-cols-[minmax(0,1fr)_44px_44px_44px]"} items-center gap-1 px-2 md:hidden`}
         data-tauri-drag-region
       >
+        <div className="flex min-w-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={onCustomizeMainClient}
+            aria-label="Customize Main Klanker"
+            data-testid="main-client-topbar-identity"
+            className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
+          >
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center">{personaMark}</span>
+            <span className="min-w-0">
+              <span className="block truncate text-[13px] font-semibold leading-5 text-ink-primary">{klankerText}</span>
+              <span className="block truncate text-[9px] leading-3 text-ink-muted">Main Klanker</span>
+            </span>
+          </button>
+          {renderWorkspaceContext(true)}
+        </div>
+
         <button
           type="button"
-          onClick={onOpenNav}
+          onClick={onOpenLiveVoice}
           className={mobileIconBtn}
-          aria-label="Open navigation"
+          aria-label="Open live voice"
+          data-testid="topbar-live-voice"
         >
-          <Menu className="h-5 w-5" />
+          <AudioLines className="h-5 w-5" />
         </button>
-
-        <button
-          type="button"
-          onClick={onOpenWorkspace}
-          aria-label="Open workspace settings"
-          className="flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
-        >
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center">{personaMark}</span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] font-semibold leading-5 text-ink-primary">{klankerText}</span>
-            <span className="block truncate text-[10px] leading-4 text-ink-muted">{mobileMeta}</span>
-          </span>
-        </button>
-
         <div className="flex h-11 w-11 items-center justify-center">{notificationCenter}</div>
         {showMobileHost && mobileHost ? (
           <AdaptivePopover
@@ -297,14 +343,20 @@ const HeaderBase: React.FC<HeaderProps> = ({
         <nav aria-label="Current context" className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden font-mono text-[11px]" data-tauri-drag-region>
           {activeInstance ? (
             <>
-              <button type="button" onClick={onOpenWorkspace} className="max-w-48 truncate rounded px-1 py-1 text-left font-semibold text-ink-primary hover:bg-hover" title="Workspace settings" data-testid="herder-context">
-                <span className="inline-flex min-w-0 items-center gap-1">
+              <div className="flex min-w-0 max-w-72 items-center rounded-md border border-subtle bg-surface px-1 py-0.5" data-testid="topbar-context-pill">
+                <button
+                  type="button"
+                  onClick={onCustomizeMainClient}
+                  className="flex min-w-0 items-center gap-1.5 rounded-l-md px-1 py-1 text-left font-semibold text-ink-primary hover:bg-hover"
+                  title="Customize Main Klanker"
+                  data-testid="herder-context"
+                >
                   {personaMark}
-                  <span>{personaLabel || selPersona || "Klanker"}</span>
-                  <span className="text-ink-dim">·</span>
-                  <span className="text-ink-secondary">{workspaceLabel || selWs || activeInstance.name}</span>
-                </span>
-              </button>
+                  <span className="max-w-32 truncate">{klankerText}</span>
+                </button>
+                <span className="px-0.5 text-ink-dim">·</span>
+                {renderWorkspaceContext(false)}
+              </div>
               {workspaceUnread > 0 && (
                 <span className="rounded-full bg-accent px-1 text-[9px] text-accent-ink" aria-label={`${workspaceUnread} open handoffs`}>
                   {workspaceUnread}
@@ -368,6 +420,16 @@ const HeaderBase: React.FC<HeaderProps> = ({
               )}
             </AdaptivePopover>
           ) : null}
+          <button
+            type="button"
+            onClick={onOpenLiveVoice}
+            aria-label="Open live voice"
+            title="Live voice"
+            data-testid="topbar-live-voice-desktop"
+            className={iconBtn}
+          >
+            <AudioLines className="h-3.5 w-3.5" />
+          </button>
           <button type="button" onClick={onOpenPalette} aria-label="Open command palette" title="Command palette (Ctrl/⌘ K)" className={iconBtn}>
             <Search className="h-3.5 w-3.5" />
             <kbd className="hidden lg:inline whitespace-nowrap font-mono text-[10px] text-ink-dim">{isMac ? "⌘K" : "Ctrl K"}</kbd>
@@ -435,6 +497,13 @@ const HeaderBase: React.FC<HeaderProps> = ({
               testId="mobile-action-devices"
             />
           ) : null}
+          <SheetRow
+            icon={<AudioLines className="h-4 w-4" />}
+            label="Live voice"
+            detail="voice overlay for the Main Klanker"
+            onClick={mobileAction(() => onOpenLiveVoice?.())}
+            testId="mobile-action-live-voice"
+          />
           <SheetRow
             icon={<Search className="h-4 w-4" />}
             label="Command palette / Search"

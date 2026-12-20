@@ -214,7 +214,7 @@ describe("PersonaEditorModal legacy unnamed persona", () => {
       const input = document.querySelector('input[aria-label="Klanker name"]') as HTMLInputElement | null;
       assert.ok(input, "name input missing");
       assert.equal(input.value, "");
-      assert.equal(input.placeholder, "no name — shown as Klanker #1");
+      assert.equal(input.placeholder, "no name — shown as Klanker");
     } finally {
       stub.restore();
       r.unmount();

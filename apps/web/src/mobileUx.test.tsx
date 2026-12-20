@@ -37,7 +37,7 @@ async function renderInDom(el: React.ReactElement) {
 }
 
 describe("mobile native shell regression", () => {
-  it("renders a four-target mobile app bar with truncated context and an overflow action", async () => {
+  it("renders the MAIN-3B mobile app bar with Main-Klanker context, voice, notifications and overflow", async () => {
     const r = await renderInDom(
       React.createElement(Header, {
         activeInstance: inst,
@@ -56,8 +56,10 @@ describe("mobile native shell regression", () => {
     );
     try {
       const html = r.html();
-      assert.ok(html.includes("grid-cols-[44px_minmax(0,1fr)_44px_44px]"), "four-column mobile grid missing");
-      assert.ok(html.includes('aria-label="Open navigation"'), "hamburger missing");
+      assert.ok(html.includes("grid-cols-[minmax(0,1fr)_44px_44px_44px]"), "MAIN-3B mobile grid missing");
+      assert.ok(html.includes('aria-label="Customize Main Klanker"'), "Main-Klanker identity missing");
+      assert.ok(html.includes('aria-label="Open live voice"'), "live-voice action missing");
+      assert.equal(html.includes('aria-label="Open navigation"'), false, "legacy hamburger navigation resurrected");
       assert.ok(html.includes('aria-label="More actions"'), "overflow trigger missing");
       assert.ok(html.includes("Nova Klanker"), "Klanker title missing");
       assert.ok(html.includes("Alpha Workspace"), "workspace meta missing");
@@ -92,7 +94,7 @@ describe("mobile native shell regression", () => {
     );
     try {
       const html = r.html();
-      assert.ok(html.includes("grid-cols-[44px_minmax(0,1fr)_44px_44px_44px]"), "five-column mobile grid missing");
+      assert.ok(html.includes("grid-cols-[minmax(0,1fr)_44px_44px_44px_44px]"), "host-choice mobile grid missing");
       const trigger = document.querySelector('button[aria-label="Switch host"]') as HTMLButtonElement;
       assert.ok(trigger, "app-bar host switch trigger missing");
       await act(async () => {
@@ -122,7 +124,7 @@ describe("mobile native shell regression", () => {
       })
     );
     try {
-      assert.equal(solo.html().includes("grid-cols-[44px_minmax(0,1fr)_44px_44px_44px]"), false, "self-only host list must not grow the grid");
+      assert.equal(solo.html().includes("grid-cols-[minmax(0,1fr)_44px_44px_44px_44px]"), false, "self-only host list must not grow the grid");
       assert.equal(document.querySelector('button[aria-label="Switch host"]'), null, "self-only host list must hide the switch button");
     } finally {
       solo.unmount();
@@ -164,21 +166,21 @@ describe("mobile native shell regression", () => {
     assert.ok(src("src/components/WorkspaceModal.tsx").includes("mobileFullScreen"), "WorkspaceModal does not opt into mobile fullscreen");
   });
 
-  it("keeps drawer close one tap away, settings in the overflow menu, and auto-close wired centrally", () => {
-    const list = src("src/components/KlankerList.tsx");
-    assert.ok(list.includes('aria-label="Close navigation"'), "mobile drawer close target missing");
-    assert.equal(list.includes("onOpenSettings"), false, "redundant drawer settings gear must stay removed — settings lives in the overflow menu");
+  it("keeps primary navigation in the mobile bottom bar and settings in the overflow menu", () => {
     const app = src("src/App.tsx");
-    for (const fn of ["selectChat", "newChat", "openSettings"]) {
-      const start = app.indexOf(`const ${fn} =`);
-      assert.ok(start >= 0, `${fn} missing`);
-      assert.ok(app.slice(start, start + 180).includes("setNavOpen(false)"), `${fn} does not auto-close mobile drawer`);
+    assert.ok(app.includes("<MobileTabBar"), "mobile bottom bar missing");
+    assert.equal(app.includes("<NavDrawer"), false, "legacy drawer resurrected");
+    assert.equal(app.includes("navOpen"), false, "legacy drawer state still present");
+    assert.equal(app.includes("<KlankerList"), false, "legacy sidebar tree resurrected");
+    const tabs = src("src/components/MobileTabBar.tsx");
+    for (const label of ["Chat", "Missions", "Specialists", "More"]) {
+      assert.ok(tabs.includes(`label: "${label}"`), `mobile bottom-bar label ${label} missing`);
     }
-    // MAIN-3: the drawer is its own lazy component — the swipe-close guard
-    // and the scrim live there, no longer inline in the shell.
-    const drawer = src("src/components/NavDrawer.tsx");
-    assert.ok(drawer.includes("dx > 60 && dx > dy * 2"), "swipe-left drawer close guard missing");
-    assert.ok(drawer.includes("bg-black/70"), "drawer scrim too weak");
+    assert.equal(tabs.includes('id: "voice"'), false, "voice must stay an overlay, never a bottom-bar tab");
+    assert.equal(tabs.includes("mobile-tab-voice"), false, "voice bottom-bar test hook resurrected");
+    const header = src("src/components/Header.tsx");
+    assert.ok(header.includes("Settings"), "settings missing from the overflow menu");
+    assert.equal(header.includes('aria-label="Open navigation"'), false, "legacy hamburger trigger resurrected");
   });
 
   it("keeps settings cards, empty state, markdown, and composer mobile-safe", () => {
