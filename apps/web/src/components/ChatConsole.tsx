@@ -59,6 +59,7 @@ interface ChatConsoleProps {
     opts?: { command?: boolean; reuseAssistant?: boolean }
   ) => void;
   onStop: () => void;
+  onOpenLiveVoice?: () => void;
   isLoading: boolean;
   /** A turn on another device/channel is still running for this session. */
   remoteActive?: boolean;
@@ -126,6 +127,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   onInput,
   onSendMessage,
   onStop,
+  onOpenLiveVoice,
   isLoading,
   remoteActive,
   sendHold,
@@ -657,6 +659,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
         onDrop={onDrop}
         onSteer={steer}
         onStop={onStop}
+        onOpenLiveVoice={onOpenLiveVoice}
         steerNote={steerNote}
         files={files}
         setFiles={setFiles}

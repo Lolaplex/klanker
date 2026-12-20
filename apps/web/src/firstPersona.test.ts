@@ -127,7 +127,7 @@ describe("needsFirstPersonaName", () => {
   });
 
   it("does not show the reserved label for an unnamed first persona", () => {
-    assert.equal(UNNAMED_PERSONA_LABEL, "Klanker #1");
+    assert.equal(UNNAMED_PERSONA_LABEL, "Klanker");
     assert.equal(personaVisibleLabel({ id: "default", name: "default" }), UNNAMED_PERSONA_LABEL);
     assert.equal(personaVisibleLabel(undefined, "default"), UNNAMED_PERSONA_LABEL);
     assert.equal(personaVisibleLabel({ id: "scout", name: "scout" }), "scout");

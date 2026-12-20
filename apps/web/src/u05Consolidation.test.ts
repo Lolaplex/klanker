@@ -36,19 +36,20 @@ describe("Header topbar trim", () => {
     } as never)
   );
 
-  it("renders Workspace and Settings but no permanent devices pill (klanker#188 W15-06)", () => {
+  it("renders the workspace context pill and Settings but no permanent devices pill (klanker#188 W15-06)", () => {
     assert.ok(!html.includes('aria-label="Devices"'), "permanent devices pill must be retired — devices live in settings now");
     assert.ok(!html.includes('aria-label="Connection degraded"'), "degraded indicator must not render in the healthy state");
-    assert.ok(html.includes("Workspace"), "workspace button missing");
-    assert.ok(html.includes("Settings"), "settings button missing");
+    assert.ok(html.includes('data-testid="workspace-context-pill"'), "workspace context pill missing");
+    assert.ok(html.includes("alpha"), "workspace context missing");
+    assert.ok(html.includes('aria-label="Settings"'), "settings button missing");
   });
 
-  it("has no Store, Voice or Pair topbar buttons", () => {
+  it("retires Store, Pair and read-aloud topbar buttons while live voice stays an overlay entry", () => {
     assert.ok(!html.includes(">Store<"), "store button must be retired");
-    assert.ok(!html.includes(">Voice<"), "voice button must be retired");
     assert.ok(!html.includes(">Pair<"), "pair button must stay retired");
     assert.ok(!html.includes("Workspace store"), "store aria label must be gone");
-    assert.ok(!html.includes("Voice read-aloud"), "voice aria label must be gone");
+    assert.ok(!html.includes("Voice read-aloud"), "legacy read-aloud aria label must be gone");
+    assert.ok(html.includes('aria-label="Open live voice"'), "live-voice overlay entry missing");
   });
 });
 

@@ -61,6 +61,7 @@ import { incompatibleRelayDetail } from "../relayCompat.ts";
 import { remoteMountId } from "../hostPicker.ts";
 import { mergeHiddenProviders, readHiddenProviders, setLocalProviderEnvActive, writeHiddenProviders } from "./providerCatalog.ts";
 import { normalizeNotificationItem, normalizeNotificationPrefs } from "../notifications.ts";
+import type { MainClientProfile } from "../mainClient.ts";
 import { cleanExecutionOptions } from "./turnMode.ts";
 
 const DEFAULT_SETTINGS: DesktopSettings = { workspace: "", autostart: false, hub_mode: false };
@@ -1481,6 +1482,24 @@ export const api = {
     const q = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     const r = await req<{ personas?: (WireRow | string)[] }>(inst, `/v1/personas${q}`, { headers: headers(inst) });
     return (r.personas || []).map((p) => mapPersonaRow(workspace, p));
+  },
+
+  /** GET /v1/main-client — singular user-plane Main-Klanker profile. */
+  async getMainClient(inst: KlankerInstance): Promise<MainClientProfile> {
+    const r = await req<{ main_client?: MainClientProfile }>(inst, "/v1/main-client", { headers: headers(inst) });
+    if (!r.main_client) throw new Error("relay returned no main_client profile");
+    return r.main_client;
+  },
+
+  /** PATCH /v1/main-client — mutate only the user-plane profile fields. */
+  async patchMainClient(inst: KlankerInstance, patch: Partial<Pick<MainClientProfile, "name" | "avatar" | "default_model" | "system_prompt" | "voice_profile">>): Promise<MainClientProfile> {
+    const r = await req<{ main_client?: MainClientProfile }>(inst, "/v1/main-client", {
+      method: "PATCH",
+      headers: headers(inst, true),
+      body: JSON.stringify(patch),
+    });
+    if (!r.main_client) throw new Error("relay returned no main_client profile");
+    return r.main_client;
   },
 
   /** POST /v1/workspaces/<ws>/personas — upsert the persona manifest

@@ -6,7 +6,8 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { readFileSync } from "node:fs";
 import { Header } from "./components/Header.tsx";
-import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
+import { PrimaryRail, type PrimaryView } from "./components/PrimaryRail.tsx";
+import { MobileTabBar } from "./components/MobileTabBar.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { ChatConsole } from "./components/ChatConsole.tsx";
 import { clipTitle } from "./chatBuckets.ts";
@@ -44,35 +45,6 @@ function setInputValue(input: HTMLInputElement, value: string) {
   setter?.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
-
-const listProps = {
-  workspaces: [{ id: "alpha", label: "Alpha", kind: "local" }],
-  wsHostsOf: () => undefined,
-  personasOf: () => [{ id: "default", name: "Nova", role: "coder" }],
-  sessionRowsOf: (): SessionRow[] => [
-    { chatId: "c1", session: "ses_one", label: "fix the shell navigation", pending: false, host: "storm", branch: "feat/ui-u17", repo: "Lolaplex/klanker", wip_unpushed: true },
-    { chatId: "c2", session: "ses_two", label: "write release notes", pending: false },
-  ],
-  selWs: "alpha",
-  selPersona: "default",
-  openChatId: "c1",
-  width: 260,
-  collapsed: false,
-  onResize: () => {},
-  onToggleCollapse: () => {},
-  onExpandWs: () => {},
-  onExpandPersona: () => {},
-  onSelectChat: () => {},
-  onNewChat: () => {},
-  onDeleteChat: () => {},
-  onRenameChat: () => {},
-  onForkChat: () => {},
-  onNewWorkspace: () => {},
-  onDeleteWorkspace: () => {},
-  onWorkspaceSettings: () => {},
-  onNewPersona: () => {},
-  onDeletePersona: () => {},
-} as const;
 
 describe("unified 44px shell header", () => {
   it("renders exactly one h-11 header row with breadcrumb, palette and workbench commands", async () => {
@@ -120,8 +92,9 @@ describe("unified 44px shell header", () => {
   it("grows the opaque header shell by the iOS safe-area inset while the inner row stays 44px", () => {
     const src = readFileSync("src/components/Header.tsx", "utf-8");
     assert.ok(src.includes("bg-main"), "header must stay opaque — no transparent overlay over chat text");
-    assert.ok(src.includes('grid-cols-[44px_minmax(0,1fr)_44px_44px]'), "mobile header must reserve exactly four 44px target columns");
-    assert.ok(src.includes('aria-label="Open navigation"'), "mobile navigation trigger missing");
+    assert.ok(src.includes('grid-cols-[minmax(0,1fr)_44px_44px_44px]'), "MAIN-3B mobile header grid missing");
+    assert.ok(src.includes('aria-label="Customize Main Klanker"'), "mobile Main-Klanker identity missing");
+    assert.equal(src.includes('aria-label="Open navigation"'), false, "legacy mobile navigation trigger resurrected");
     assert.ok(src.includes('aria-label="More actions"'), "mobile overflow trigger missing");
     assert.ok(src.includes("min-h-[44px]"), "mobile tap targets must be 44px");
     const css = readFileSync("src/index.css", "utf-8");
@@ -129,16 +102,34 @@ describe("unified 44px shell header", () => {
   });
 });
 
-describe("sidebar navigation", () => {
-  it("renders the herder entry, search trigger, resize handle and missions lane", async () => {
-    const r = await renderInDom(React.createElement(KlankerList, listProps));
+describe("MAIN-3B primary navigation", () => {
+  const workspaces = [{ id: "alpha", label: "Alpha" }] as never[];
+  const railProps = {
+    active: "herder" as PrimaryView,
+    onSelect: () => {},
+    mainClientName: "Nova",
+    mainClientAvatar: "",
+    onCustomizeMainClient: () => {},
+    workspaces,
+    activeWs: workspaces[0],
+    badgeOf: () => ({ kind: "local" as const, count: 0, tooltip: "" }),
+    onSwitchWorkspace: () => {},
+    onNewWorkspace: () => {},
+    onWorkspaceSettings: () => {},
+  };
+
+  it("renders the labeled primary rail with Main-Klanker identity and direct surfaces", async () => {
+    const r = await renderInDom(React.createElement(PrimaryRail, { ...railProps, herderActive: true, activeMissionCount: 2 } as never));
     try {
       const html = r.html();
-      assert.ok(html.includes("Search (⌘K)"), "sidebar search trigger missing");
-      assert.ok(html.includes("Resize sidebar"), "resize handle missing");
-      assert.ok(html.includes('data-testid="herder-home-entry"'), "herder entry missing");
-      assert.ok(html.includes('data-testid="active-missions-section"'), "active missions section missing");
-      assert.ok(html.includes("No active missions"), "missions empty state missing");
+      assert.ok(html.includes('data-testid="primary-rail"'), "primary rail missing");
+      assert.ok(html.includes('data-testid="main-client-rail-identity"'), "Main-Klanker identity missing");
+      assert.ok(html.includes("Nova"), "Main-Klanker name missing");
+      for (const id of ["herder", "missions", "specialists", "plugins", "computer-use"]) {
+        assert.ok(html.includes(`data-testid="primary-rail-${id}"`), `primary surface ${id} missing`);
+      }
+      assert.ok(html.includes('data-testid="missions-active-count"'), "active mission count missing");
+      assert.ok(html.includes('data-testid="workspace-switcher-footer"'), "workspace footer missing");
       assert.ok(!html.includes('data-testid="continuum-mode-toggle"'), "continuum toggle must never render");
       assert.ok(!html.includes("+ new chat"), "legacy new-chat affordance still rendered");
     } finally {
@@ -146,27 +137,33 @@ describe("sidebar navigation", () => {
     }
   });
 
-  it("uses a thumb-height search trigger on mobile while keeping desktop density", async () => {
-    const r = await renderInDom(React.createElement(KlankerList, listProps));
+  it("renders the mobile bottom bar with thumb-height Chat/Missions/Specialists/More targets", async () => {
+    const r = await renderInDom(React.createElement(MobileTabBar, { active: "herder" as PrimaryView, onSelect: () => {} }));
     try {
-      const trigger = document.querySelector('[data-testid="sidebar-search-trigger"]') as HTMLElement;
-      assert.ok(trigger, "search trigger missing");
-      assert.ok(trigger.className.includes("h-11") && trigger.className.includes("md:h-8"), "search trigger must be thumb-height on mobile, dense on desktop");
+      const html = r.html();
+      assert.ok(html.includes('data-testid="mobile-tabbar"'), "mobile bottom bar missing");
+      for (const id of ["herder", "missions", "specialists", "plugins"]) {
+        assert.ok(html.includes(`data-testid="mobile-tab-${id}"`), `mobile tab ${id} missing`);
+      }
+      for (const label of ["Chat", "Missions", "Specialists", "More"]) {
+        assert.ok(html.includes(label), `mobile label ${label} missing`);
+      }
+      assert.ok(html.includes("min-h-[44px]"), "mobile bottom-bar targets below 44px");
+      assert.ok(!html.includes('data-testid="mobile-tab-voice"'), "voice must stay outside primary navigation");
     } finally {
       r.unmount();
     }
   });
 
-  it("collapses to the 52px icon rail when requested", async () => {
-    const collapsed = await renderInDom(React.createElement(KlankerList, { ...listProps, collapsed: true }));
-    try {
-      assert.ok(collapsed.html().includes("sidebar-collapsed"), "collapsed marker missing");
-      assert.ok(!collapsed.html().includes("sidebar-icon-rail"), "overlay icon rail remains");
-      assert.ok(collapsed.html().includes("md:w-[52px]"), "52px rail width missing");
-      assert.ok(collapsed.html().includes('data-testid="herder-home-entry"'), "herder entry missing from collapsed rail");
-    } finally {
-      collapsed.unmount();
-    }
+  it("keeps the legacy sidebar tree, drawer and equal-rank persona navigation out of the shell", () => {
+    const app = readFileSync("src/App.tsx", "utf-8");
+    assert.ok(!app.includes("<KlankerList"), "legacy sidebar tree rendered by the shell");
+    assert.ok(!app.includes("<NavDrawer"), "legacy drawer rendered by the shell");
+    assert.ok(!app.includes("onSelectPersona:"), "equal-rank persona navigation still wired");
+    assert.ok(!app.includes("collapsed"), "legacy sidebar collapse state still wired");
+    const rail = readFileSync("src/components/PrimaryRail.tsx", "utf-8");
+    assert.ok(rail.includes("hidden") && rail.includes("md:flex"), "desktop rail must yield to mobile bottom navigation");
+    assert.ok(rail.includes("w-40"), "labeled rail width missing");
   });
 });
 
@@ -197,7 +194,7 @@ describe("command palette and shortcuts", () => {
 
   it("App binds the required global shortcut keys", () => {
     const src = readFileSync("src/App.tsx", "utf-8");
-    for (const key of ['key === "k"', 'key === "b"', 'key === "j"', 'key === "n"', 'key === "."', 'key === "/"']) {
+    for (const key of ['key === "k"', 'key === "j"', 'key === "n"', 'key === "."', 'key === "/"']) {
       assert.ok(src.includes(key), `missing shortcut ${key}`);
     }
     assert.ok(src.includes("CommandPalette"), "palette not mounted");

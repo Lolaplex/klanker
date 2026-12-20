@@ -386,6 +386,6 @@ describe("W19 App archive/create copy", () => {
     assert.ok(!src.includes('dialogs.prompt("New workspace name")'), "bare mini prompt for workspace creation remains");
     assert.ok(!src.includes('dialogs.prompt("new workspace id")'), "old id prompt remains");
     assert.ok(src.includes('You can restore or permanently delete it in Settings → Archive.'), "archive destination copy missing");
-    assert.ok(src.includes('Delete chat "${row.label || row.session}"? This cannot be undone.'), "direct delete-chat confirmation changed");
+    assert.equal(src.includes('Delete chat "${row.label || row.session}"? This cannot be undone.'), false, "legacy direct delete-chat confirmation remains after the MAIN-3B navigation cleanup");
   });
 });

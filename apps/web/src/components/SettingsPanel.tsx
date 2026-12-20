@@ -43,6 +43,8 @@ interface SettingsPanelProps {
   /** Open the first-launch steps again. The host record is the source. */
   onRestartStart?: () => void;
   onProvidersChanged?: () => void;
+  /** Reflect a successful Main-Klanker rename in the surrounding shell. */
+  onMainClientNamed?: (name: string) => void;
 }
 
 export type SettingsTab = "providers" | "profile" | "host" | "devices" | "archive" | "notifications";
@@ -78,6 +80,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onSave,
   onRestartStart,
   onProvidersChanged,
+  onMainClientNamed,
 }) => {
   const [tab, setTab] = useState<Tab>(initialTab ?? "providers");
   // A deep-link landing while the dialog is already open (palette → "Open
@@ -307,10 +310,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               >
                 Open the capability setup wizard
               </button>
-              <p className="text-[10px] text-ink-dim mt-1">Herder naming and the capability checklist — same flow as first contact.</p>
+              <p className="text-[10px] text-ink-dim mt-1">Main-Klanker naming and the capability checklist — same flow as first contact.</p>
               {wizardOpen && (
                 <Suspense fallback={null}>
-                  <OnboardingWizard open={wizardOpen} onClose={() => setWizardOpen(false)} onLaunch={() => setWizardOpen(false)} />
+                  <OnboardingWizard open={wizardOpen} instance={instance} onClose={() => setWizardOpen(false)} onLaunch={(state) => { onMainClientNamed?.(state.herderName); setWizardOpen(false); }} />
                 </Suspense>
               )}
             </div>

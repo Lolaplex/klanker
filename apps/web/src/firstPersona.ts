@@ -28,7 +28,7 @@ export const FIRST_PERSONA_ID = "default";
 export const RESERVED_PERSONA_LABEL = "default";
 
 /** Stand-in while the first persona has no user-given name. */
-export const UNNAMED_PERSONA_LABEL = "Klanker #1";
+export const UNNAMED_PERSONA_LABEL = "Klanker";
 
 export const PERSONA_NAME_MAX = 40;
 export const PERSONA_GOAL_MAX = 200;
