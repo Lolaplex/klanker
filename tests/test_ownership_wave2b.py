@@ -694,6 +694,14 @@ def test_real_memory_rows_count_as_owner_content(host_env):
     assert user_store_only_derivable_control_plane(owner) is False
 
 
+def test_direct_host_role_hub_link_is_owner_evidence(host_env):
+    from klanker.usersync import owner_link_state
+
+    assert owner_link_state({"role": "host", "device_id": "dev-direct"}) == "owner"
+    assert owner_link_state({"role": "ws_member", "device_id": "dev-guest"}) == "ws_member"
+    assert owner_link_state({"device_id": "dev-legacy"}) == "legacy"
+
+
 def test_control_plane_only_owner_still_adopts_first_fleet_identity(host_env):
     from agents_relay.channel_client import _adopt_owner_identity
 

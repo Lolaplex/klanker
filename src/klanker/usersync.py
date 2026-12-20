@@ -832,10 +832,12 @@ def converge_owner_hello(
 def owner_link_state(row: dict) -> str:
     """Credential-kind evidence state of one ``hubs.json`` row.
 
-    ``owner`` and ``ws_member`` are the only trustworthy states because the
-    boolean marker was written from the redeem response. A missing or
-    malformed marker is ``legacy``/ambiguous and must never be inferred into
-    owner evidence by a consumer.
+    ``owner`` and ``ws_member`` are the only trustworthy states. The boolean
+    marker is one redeem-time proof; an explicit ``role`` written by
+    ``agents_relay.channel_client.connect_hub`` is the same class of proof
+    for direct API pairings that never passed through klanker's management
+    wrapper. Rows with neither proof are ``legacy``/ambiguous and must never
+    be inferred into owner evidence by a consumer.
     """
     if not isinstance(row, dict):
         return "legacy"
@@ -843,6 +845,11 @@ def owner_link_state(row: dict) -> str:
     if marker is True:
         return "owner"
     if marker is False:
+        return "ws_member"
+    role = str(row.get("role") or "").strip()
+    if role == "host":
+        return "owner"
+    if role == "ws_member":
         return "ws_member"
     return "legacy"
 

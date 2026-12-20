@@ -2744,7 +2744,14 @@ class SyncRuntime:
                     **base_kwargs,
                     execution=execution)
         except TypeError:
-            pass  # older agents-workspace: ws exists, policy fields absent
+            # Older agents-workspace releases reject the metadata/execution
+            # kwargs. Membership and policy are the transport-critical part
+            # of the announce; retry them without the extended metadata
+            # instead of starting a worker for state that never persisted.
+            try:
+                ws = host.update_workspace(ws_id, **base_kwargs)
+            except TypeError:
+                pass  # oldest agents-workspace: ws exists, policy fields absent
         self._policy_mark_seen(sender, ws_id, payload)
         meta_fp = _metadata_fp(_workspace_metadata(ws))
         key = (sender, ws_id)
