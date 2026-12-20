@@ -98,7 +98,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
       const tabs = [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
-      assert.ok(tabs.includes("Devices"), `devices tab missing: ${tabs.join(",")}`);
+      assert.ok(tabs.includes("Devices & Sync"), `devices tab missing: ${tabs.join(",")}`);
       assert.ok(tabs.includes("Providers & Agents"), "providers tab missing");
       assert.ok(tabs.includes("Host & Desktop"), "host tab missing");
       assert.ok(tabs.includes("Notifications"), "notifications tab missing");
@@ -111,7 +111,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const fx = stubFetch(hubPayloads);
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices & Sync") as HTMLElement;
       assert.ok(devicesTab, "devices tab missing");
       await act(async () => devicesTab.click());
       await flush(60);
@@ -156,7 +156,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     });
     const r = await renderInDom(React.createElement(SettingsPanel, props as never));
     try {
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices & Sync") as HTMLElement;
       await act(async () => devicesTab.click());
       await flush(60);
       const connectBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "+ Connect device") as HTMLButtonElement;
@@ -178,7 +178,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
       const html = r.html();
       assert.ok(html.includes("+ Connect device"), "devices surface not mounted on open");
       assert.ok(!html.includes("Join a hub"), "split join control mounted on open");
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices & Sync") as HTMLElement;
       assert.equal(devicesTab.getAttribute("aria-selected"), "true", "devices tab not selected");
     } finally {
       r.unmount();

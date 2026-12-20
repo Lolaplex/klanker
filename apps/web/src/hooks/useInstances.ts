@@ -4,6 +4,29 @@ import { api, caps, ensureLocalServePort, localInstance, rememberSecret, secretA
 import { DESKTOP_EVENTS } from "../services/desktopApi";
 import type { AuthState } from "../components/AuthGate";
 
+/** Order connected channel instances as one authenticated-user replica
+ *  fleet. Rows with a relay-supplied `user_id` cluster under that uid; rows
+ *  without user-plane metadata keep their device identity and never merge
+ *  into a foreign user accidentally. The managed local endpoint always
+ *  stays first. */
+export function groupInstancesByAuthenticatedUser(list: KlankerInstance[]): KlankerInstance[] {
+  const weight = (inst: KlankerInstance): number => {
+    if (inst.id === "local" || inst.kind === "local") return 0;
+    if (inst.via === "channel" && inst.user_id) return 1;
+    return 2;
+  };
+  return [...list].sort((a, b) => {
+    const wa = weight(a);
+    const wb = weight(b);
+    if (wa !== wb) return wa - wb;
+    if (wa === 1) {
+      const byUser = String(a.user_id || "").localeCompare(String(b.user_id || ""));
+      if (byUser) return byUser;
+    }
+    return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+  });
+}
+
 /**
  * Instance registry + auth + health. Boot: desktop spawns/attaches its
  * local relay in the background (token never asked); web does the
@@ -78,7 +101,7 @@ export function useInstances(args: {
             // now that bootstrap resolved, reload instances so relay
             // remotes merged in by endpoint host are accurate.
             const list = await api.listKlankers();
-            setInstances(list);
+            setInstances(groupInstancesByAuthenticatedUser(list));
             if (!didSelectRef.current) {
               didSelectRef.current = true;
               selectRef.current(
@@ -105,7 +128,7 @@ export function useInstances(args: {
       }
       try {
         const list = await api.listKlankers();
-        setInstances(list);
+        setInstances(groupInstancesByAuthenticatedUser(list));
         // Workspace-first (klanker#150): the endpoint is always the local
         // `klanker serve` / browser origin — it fronts every local, synced
         // and shared workspace. Remotes stay manageable through the devices
@@ -143,7 +166,7 @@ export function useInstances(args: {
         // If initial bootstrap raced the relay's 503 warming window, refresh
         // mounted remotes quietly once the local relay reaches ready/running.
         void api.listKlankers().then((list) => {
-          if (!cancelled) setInstances(list);
+          if (!cancelled) setInstances(groupInstancesByAuthenticatedUser(list));
         }).catch(() => {});
       }
     };
@@ -313,7 +336,7 @@ export function useInstances(args: {
   const refreshInstances = async () => {
     try {
       const list = await api.listKlankers();
-      setInstances(list);
+      setInstances(groupInstancesByAuthenticatedUser(list));
     } catch {}
   };
 

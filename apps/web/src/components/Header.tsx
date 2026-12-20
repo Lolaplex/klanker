@@ -51,6 +51,7 @@ interface HeaderProps {
     rows: HostRow[];
     binding: HostBinding;
     switching: boolean;
+    repoPinned?: boolean;
     onSwitch: (deviceId: string) => void;
   } | null;
   /** Klanker identity and customization entry. */
@@ -208,9 +209,9 @@ const HeaderBase: React.FC<HeaderProps> = ({
     fn();
   };
   const hostSwitchLocked = mobileHost?.binding.kind === "locked" || mobileHost?.switching;
-  // A one-row list (self only) carries no choice — the button stays hidden
-  // instead of offering a switch to the host the session already rides.
-  const showMobileHost = Boolean(mobileHost && mobileHost.rows.length > 1);
+  // A one-row list (self only) carries no choice unless a repo pin makes
+  // execution placement material — otherwise the button stays hidden.
+  const showMobileHost = Boolean(mobileHost && (mobileHost.rows.length > 1 || mobileHost.repoPinned));
   // Workspace switching has exactly one home: the picker pinned to the
   // bottom of the sidebar. The topbar keeps the current workspace as passive
   // context so the control can never duplicate that picker.

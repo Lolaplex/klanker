@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Check, Monitor } from "lucide-react";
 import type { HostBinding, HostRow } from "../hostPicker";
-import { bindingText } from "../hostPicker";
+import { bindingText, hostReplicaGroups } from "../hostPicker";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 
 /**
@@ -72,41 +72,50 @@ export function HostPicker({
           chat host · {text}
         </div>
         <div className="max-h-64 overflow-y-auto pb-1">
-          {rows.map((r) => {
-            const selected = binding.kind !== "unbound" && r.deviceId === binding.host;
-            return (
-              <button
-                key={r.deviceId}
-                type="button"
-                disabled={r.deviceId === binding.host && binding.kind !== "unbound"}
-                onClick={() => {
-                  setOpen(false);
-                  onSwitch(r.deviceId);
-                }}
-                aria-label={`Switch host to ${r.label}`}
-                className={`w-full flex items-center gap-2 min-h-9 px-2 py-1.5 text-left ${
-                  selected
-                    ? "bg-elevated text-ink-primary"
-                    : "text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-60"
-                }`}
-              >
-                <span className="w-4 shrink-0 text-center">
-                  {selected && <Check className="w-3.5 h-3.5" />}
-                </span>
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    r.online ? "bg-accent" : "bg-hover"
-                  }`}
-                  aria-hidden="true"
-                />
-                <span className="truncate flex-1">{r.label}</span>
-                <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
-                  {r.self ? "self" : r.online ? r.role : "offline"}
-                  {r.leased ? " · run" : ""}
-                </span>
-              </button>
-            );
-          })}
+          {hostReplicaGroups(rows).map((group) => (
+            <Fragment key={group.key}>
+              {group.uid && group.rows.length > 1 ? (
+                <div className="px-2 pb-0.5 pt-1 text-[9px] uppercase tracking-wider text-ink-dim" data-testid={`host-replica-group-${group.uid}`}>
+                  replicas · {group.uid}
+                </div>
+              ) : null}
+              {group.rows.map((r) => {
+                const selected = binding.kind !== "unbound" && r.deviceId === binding.host;
+                return (
+                  <button
+                    key={r.deviceId}
+                    type="button"
+                    disabled={r.deviceId === binding.host && binding.kind !== "unbound"}
+                    onClick={() => {
+                      setOpen(false);
+                      onSwitch(r.deviceId);
+                    }}
+                    aria-label={`Switch host to ${r.label}`}
+                    className={`w-full flex items-center gap-2 min-h-9 px-2 py-1.5 text-left ${
+                      selected
+                        ? "bg-elevated text-ink-primary"
+                        : "text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-60"
+                    }`}
+                  >
+                    <span className="w-4 shrink-0 text-center">
+                      {selected && <Check className="w-3.5 h-3.5" />}
+                    </span>
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        r.online ? "bg-accent" : "bg-hover"
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate flex-1">{r.label}</span>
+                    <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
+                      {r.self ? "self" : r.online ? r.role : "offline"}
+                      {r.leased ? " · run" : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </Fragment>
+          ))}
           {rows.length === 0 && (
             <div className="px-2 py-3 text-ink-dim">no member hosts</div>
           )}

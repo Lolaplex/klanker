@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import type { KlankerInstance } from "../types/klanker";
-import { api } from "../services/api";
+import { api, type SpecialistScope } from "../services/api";
 import { currentFace, manifestFor, noteServerFace, rememberFace, subscribeLooks, type BlockLook } from "../activity/appearance";
 import { PersonaFaceControls } from "./PersonaFaceControls";
 import { inputClass, labelClass } from "./ui/inputClass";
@@ -27,6 +27,10 @@ interface Props {
    *  reused, but persistence goes through PATCH /v1/main-client. */
   mainClient?: MainClientProfile;
   onMainClientSaved?: (profile: MainClientProfile) => void;
+  /** Scoped specialist adapter. Workspace scope remains compatible with the
+   *  legacy persona manifest; personal scope persists through the user-plane
+   *  specialist endpoint instead of silently writing a workspace persona. */
+  specialistScope?: SpecialistScope;
 }
 
 const VOICES = ["default", "warm", "calm", "bright", "neutral"];
@@ -48,6 +52,7 @@ export const PersonaEditorModal: React.FC<Props> = ({
   onClose,
   mainClient,
   onMainClientSaved,
+  specialistScope,
 }) => {
   const userPlane = Boolean(mainClient);
   const [name, setName] = useState("");
@@ -91,14 +96,16 @@ export const PersonaEditorModal: React.FC<Props> = ({
       return;
     }
 
-    void api
-      .listPersonas(instance, workspace)
+    const loadRows = specialistScope
+      ? api.listSpecialistsScoped(instance, workspace).then((roster) => roster.all.filter((row) => row.scope === specialistScope))
+      : api.listPersonas(instance, workspace);
+    void loadRows
       .then((rows) => {
         const row = rows.find((r) => r.id === persona);
         if (row) {
           setName(row.name && row.name !== row.id ? row.name : "");
           setRole(row.role || "");
-          setSystemAppend(row.system_append || "");
+          setSystemAppend(row.system_append || row.system_prompt || "");
           setNotes(row.notes || "");
           if (row.accepts_messages !== undefined) setAcceptsMessages(row.accepts_messages);
           if (Array.isArray(row.allow_peers)) {
@@ -138,7 +145,7 @@ export const PersonaEditorModal: React.FC<Props> = ({
         return;
       }
 
-      await api.savePersona(instance, workspace, persona, {
+      const fields = {
         name: name.trim(),
         role: role.trim(),
         system_append: systemAppend.trim(),
@@ -146,7 +153,9 @@ export const PersonaEditorModal: React.FC<Props> = ({
         accepts_messages: acceptsMessages,
         allow_peers: allowPeers ? (savedAllowList?.length ? savedAllowList : null) : [],
         ...(face ? { appearance: face.appearance, avatar: face.avatar } : {}),
-      });
+      };
+      if (specialistScope) await api.patchSpecialist(instance, workspace, specialistScope, persona, fields);
+      else await api.savePersona(instance, workspace, persona, fields);
       onSaved();
       onClose();
     } catch (e) {

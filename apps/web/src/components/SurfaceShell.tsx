@@ -44,12 +44,16 @@ export function SurfaceShell({
   ariaLabel?: string;
   children: ReactNode;
 }) {
+  const shownKicker = (kicker || "").trim();
+  const duplicateKicker = shownKicker.localeCompare(title.trim(), undefined, { sensitivity: "accent" }) === 0;
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-main font-mono" aria-label={ariaLabel || title}>
       <header className="shrink-0 border-b border-subtle">
         <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3 px-5 py-3 md:px-8">
           <div className="min-w-0">
-            <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{kicker || title}</div>
+            {shownKicker && !duplicateKicker ? (
+              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{shownKicker}</div>
+            ) : null}
             <h1 className="truncate text-[13px] font-semibold text-ink-primary">{title}</h1>
             {subtitle ? <p className="mt-0.5 truncate text-[11px] text-ink-muted">{subtitle}</p> : null}
           </div>

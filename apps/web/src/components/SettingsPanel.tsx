@@ -3,7 +3,9 @@ import { Check } from "lucide-react";
 
 const NotificationSettings = lazy(() => import("./NotificationSettings").then((m) => ({ default: m.NotificationSettings })));
 const OnboardingWizard = lazy(() => import("./OnboardingWizard").then((m) => ({ default: m.OnboardingWizard })));
-import { DesktopSettings, KlankerInstance } from "../types/klanker";
+const DevicesPanelLazy = lazy(() => import("./DevicesPanel").then((m) => ({ default: m.DevicesPanel })));
+const DevicesSyncTab = lazy(() => import("./DevicesSyncTab").then((m) => ({ default: m.DevicesSyncTab })));
+import { DesktopSettings, KlankerInstance, WorkspaceRow } from "../types/klanker";
 import { api, caps } from "../services/api";
 import { swrKey, useSWR, writeSWR } from "../services/swrCache";
 import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type QuickAskConfig } from "../services/desktopApi";
@@ -11,7 +13,7 @@ import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 import { readAlwaysShowTelemetry, writeAlwaysShowTelemetry } from "../telemetryPref";
 import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
-import { DevicesPanel, type DevicesPanelProps } from "./DevicesPanel";
+import type { DevicesPanelProps } from "./DevicesPanel";
 import { PasskeysCard } from "./PasskeysCard";
 import { ArchivePanel } from "./ArchivePanel";
 import { UserProfileSettings } from "./UserProfileSettings";
@@ -35,6 +37,8 @@ interface SettingsPanelProps {
    *  header devices sheet embedded as a tab. Absent only when no instance
    *  exists at all. */
   devices?: DevicesPanelProps;
+  /** Workspace rows used for per-device exclusion controls. */
+  workspaces?: WorkspaceRow[];
   /** Open directly on a tab (the degraded header indicator deep-links to
    *  the devices tab). */
   initialTab?: SettingsTab;
@@ -55,7 +59,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "providers", label: "Providers & Agents" },
   { id: "profile", label: "Profile" },
   { id: "host", label: "Host & Desktop" },
-  { id: "devices", label: "Devices" },
+  { id: "devices", label: "Devices & Sync" },
   { id: "archive", label: "Archive" },
   { id: "notifications", label: "Notifications" },
 ];
@@ -75,6 +79,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   voiceEnabled,
   onToggleVoice,
   devices,
+  workspaces,
   initialTab,
   onClose,
   onSave,
@@ -469,8 +474,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         )}
 
         {tab === "devices" && (
-          devices ? (
-            <DevicesPanel {...devices} />
+          instance ? (
+            <Suspense fallback={<p className="p-4 text-[10px] text-ink-dim">loading devices…</p>}>
+              <DevicesSyncTab instance={instance} workspaces={workspaces} />
+              {devices ? (
+                <details className="mx-4 mb-4 rounded-md border border-subtle bg-surface/50">
+                  <summary className="cursor-pointer px-3 py-2 text-[10px] uppercase tracking-wider text-ink-dim hover:text-ink-primary">Advanced / Ops remotes</summary>
+                  <DevicesPanelLazy {...devices} />
+                </details>
+              ) : null}
+            </Suspense>
           ) : (
             <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
           )

@@ -1,14 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Lock, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { CircleSlash, Lock, RefreshCw, ArrowRight } from "lucide-react";
 import type { KlankerInstance } from "../../types/klanker";
 import { listMissions, type Mission } from "../../services/missions";
-import { listMissionJobs } from "../../services/missionControl";
+import { cancelMissionJob, listMissionJobs, type MissionJob } from "../../services/missionControl";
+import { listA2AThreads } from "../../services/a2aApi";
 import { swrKey, useSWR } from "../../services/swrCache";
-import { clipText, groupMissions, missionStatusClass, missionTimeText } from "./missionFormat";
+import { clipText, groupMissions, missionStatusClass } from "./missionFormat";
 import { MissionDetail } from "./MissionDetail";
 import { SurfaceShell, SurfaceSection, surfaceBtnClass, surfaceInputClass } from "../SurfaceShell";
-
-const MissionControlPanel = React.lazy(() => import("../MissionControlPanel"));
 
 type Props = {
   instance: KlankerInstance;
@@ -24,6 +23,10 @@ type Props = {
 
 const STATUS_FILTERS = ["all", "active", "waiting", "blocked", "done", "archived"] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
+
+function activeJob(job: MissionJob): boolean {
+  return ["queued", "running"].includes((job.status || "").toLowerCase());
+}
 
 function MissionRow({ mission, onOpen }: { mission: Mission; onOpen: (id: string) => void }) {
   const meta = mission.meta;
@@ -86,58 +89,50 @@ function MissionSection({
   );
 }
 
-/** Curated missions overview (klanker MISSION-3): Active/Blocked plus
- *  Recent/Done lanes over the host-wide mission projection, with unlinked
- *  workspace jobs surfaced as task-like rows. Lazy-mounted behind the
- *  builtin missions tab so the entry bundle never pays for it. */
+/** Curated missions overview: active workspace first, one explicit
+ *  cross-workspace toggle, and live work inline instead of nested tabs. */
 export function MissionsOverview({
   instance,
   workspace,
   onOpenInbox,
-  onEditSpecialist,
-  onNewSpecialist,
   focusMissionId = null,
   onMissionFocusConsumed,
 }: Props) {
-  const [tab, setTab] = useState<"missions" | "jobs">("missions");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [workspaceFilter, setWorkspaceFilter] = useState("all");
+  const [allWorkspaces, setAllWorkspaces] = useState(false);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  const [busyJob, setBusyJob] = useState("");
 
   useEffect(() => {
     if (!focusMissionId) return;
-    setTab("missions");
     setSelected(focusMissionId);
     onMissionFocusConsumed?.();
   }, [focusMissionId, onMissionFocusConsumed]);
 
   const missionsKey = swrKey(instance.id, workspace, "missions");
   const jobsKey = swrKey(instance.id, workspace, "mission-jobs");
+  const a2aKey = swrKey(instance.id, workspace, "a2a-threads");
   const missionsSwr = useSWR(missionsKey, () => listMissions(instance), { ttlMs: 15_000, persist: "session" });
   const jobsSwr = useSWR(jobsKey, () => listMissionJobs(instance, workspace), {
     ttlMs: 15_000,
     persist: "session",
     enabled: !!workspace,
   });
+  const a2aSwr = useSWR(a2aKey, () => listA2AThreads(instance, workspace), {
+    ttlMs: 15_000,
+    persist: "session",
+    enabled: !!workspace,
+  });
 
   const missions = useMemo(() => missionsSwr.data || [], [missionsSwr.data]);
-  const workspaceChoices = useMemo(() => {
-    const out = new Set<string>();
-    if (workspace) out.add(workspace);
-    for (const mission of missions) {
-      const ws = mission.workspace || mission.meta.workspace_id || "";
-      if (ws) out.add(ws);
-    }
-    return [...out].sort((a, b) => a.localeCompare(b));
-  }, [missions, workspace]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return missions.filter((mission) => {
       if (statusFilter !== "all" && (mission.meta.status || "").toLowerCase() !== statusFilter) return false;
       const ws = mission.workspace || mission.meta.workspace_id || "";
-      if (workspaceFilter !== "all" && ws !== workspaceFilter) return false;
+      if (!allWorkspaces && workspace && ws !== workspace) return false;
       if (!q) return true;
       const haystack = [
         mission.meta.title,
@@ -151,48 +146,41 @@ export function MissionsOverview({
       ].join(" ").toLowerCase();
       return haystack.includes(q);
     });
-  }, [missions, statusFilter, workspaceFilter, query]);
+  }, [missions, statusFilter, allWorkspaces, workspace, query]);
   const groups = useMemo(() => groupMissions(filtered), [filtered]);
 
-  // Jobs not referenced by any mission task link surface as unlinked
-  // task-like rows — they are operator-visible work without a curated home.
-  const unlinkedJobs = useMemo(() => {
-    const linked = new Set<string>();
-    for (const mission of missions) {
-      for (const link of mission.links) {
-        if ((link.kind || "").toLowerCase() === "task") linked.add(link.ref);
-      }
-    }
-    return (jobsSwr.data || []).filter((job) => !linked.has(job.id) && ["queued", "running"].includes((job.status || "").toLowerCase()));
-  }, [missions, jobsSwr.data]);
+  const jobs = useMemo(() => jobsSwr.data || [], [jobsSwr.data]);
+  const liveJobs = useMemo(() => jobs.filter(activeJob), [jobs]);
+  const threads = useMemo(() => a2aSwr.data?.threads || [], [a2aSwr.data]);
+  const pendingThreads = useMemo(
+    () => threads.filter((thread) => !["done", "failed", "dead_letter", "cancelled"].includes((thread.status || "").toLowerCase())),
+    [threads]
+  );
 
   const refresh = useCallback(async () => {
     setNote("");
     try {
-      await Promise.all([missionsSwr.refresh(), jobsSwr.refresh()]);
+      await Promise.all([missionsSwr.refresh(), jobsSwr.refresh(), a2aSwr.refresh()]);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     }
-  }, [missionsSwr.refresh, jobsSwr.refresh]);
+  }, [missionsSwr.refresh, jobsSwr.refresh, a2aSwr.refresh]);
 
-  const error = note || missionsSwr.error || (jobsSwr.error && workspace ? jobsSwr.error : "");
+  const cancelJob = useCallback(async (job: MissionJob) => {
+    if (busyJob) return;
+    setBusyJob(job.id);
+    setNote("");
+    try {
+      await cancelMissionJob(instance, workspace, job.id);
+      await jobsSwr.refresh();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyJob("");
+    }
+  }, [busyJob, instance, workspace, jobsSwr.refresh]);
 
-  const tabsNode = <TabBar tab={tab} setTab={setTab} />;
-
-  if (tab === "jobs") {
-    return (
-      <React.Suspense fallback={<div className="flex min-h-0 flex-1 items-center justify-center bg-main p-3 font-mono text-[11px] text-ink-dim">loading jobs & swarm…</div>}>
-        <MissionControlPanel
-          instance={instance}
-          workspace={workspace}
-          onOpenInbox={onOpenInbox}
-          onEditSpecialist={onEditSpecialist}
-          onNewSpecialist={onNewSpecialist}
-          toolbar={tabsNode}
-        />
-      </React.Suspense>
-    );
-  }
+  const error = note || missionsSwr.error || (jobsSwr.error && workspace ? jobsSwr.error : "") || (a2aSwr.error && workspace ? a2aSwr.error : "");
 
   if (selected) {
     return (
@@ -202,8 +190,6 @@ export function MissionsOverview({
         missionId={selected}
         onBack={() => setSelected(null)}
         onChanged={() => void missionsSwr.refresh().catch(() => {})}
-        onOpenJobs={() => setTab("jobs")}
-        toolbar={tabsNode}
       />
     );
   }
@@ -211,7 +197,7 @@ export function MissionsOverview({
   return (
     <SurfaceShell
       title="Missions"
-      subtitle={workspaceFilter === "all" ? "all workspaces" : workspaceFilter}
+      subtitle={allWorkspaces ? "all workspaces" : workspace}
       ariaLabel="Missions overview"
       actions={
         <button type="button" onClick={() => void refresh()} aria-label="Refresh missions" className={surfaceBtnClass}>
@@ -220,7 +206,6 @@ export function MissionsOverview({
       }
       toolbar={
         <>
-          {tabsNode}
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -229,18 +214,19 @@ export function MissionsOverview({
             data-testid="mission-search"
             className={surfaceInputClass}
           />
-          <select
-            value={workspaceFilter}
-            onChange={(e) => setWorkspaceFilter(e.target.value)}
-            aria-label="Workspace filter"
-            data-testid="mission-workspace-filter"
-            className="shrink-0 rounded-md border border-subtle bg-transparent px-1.5 py-1.5 font-mono text-[11px] text-ink-primary focus:border-strong focus:outline-none"
+          <button
+            type="button"
+            aria-pressed={allWorkspaces}
+            data-testid="mission-all-workspaces"
+            onClick={() => setAllWorkspaces((v) => !v)}
+            className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors ${
+              allWorkspaces
+                ? "border-strong bg-hover text-ink-primary"
+                : "border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
+            }`}
           >
-            <option value="all">all workspaces</option>
-            {workspaceChoices.map((ws) => (
-              <option key={ws} value={ws}>{ws}</option>
-            ))}
-          </select>
+            All workspaces
+          </button>
           <span className="flex items-center gap-1" role="group" aria-label="Status filter">
             {STATUS_FILTERS.map((key) => (
               <button
@@ -265,50 +251,49 @@ export function MissionsOverview({
       {error && <div className="rounded-lg border border-red-500 bg-surface/60 px-2.5 py-1.5 text-[11px] text-red-500" role="alert">{error}</div>}
       {missionsSwr.isLoading && <div className="text-[11px] text-ink-dim">loading missions…</div>}
 
+      {(liveJobs.length > 0 || pendingThreads.length > 0) && (
+        <SurfaceSection label="Live Activity" count={liveJobs.length + pendingThreads.length} ariaLabel="Live activity">
+          <div className="flex flex-col gap-1.5" data-testid="missions-live-activity">
+            {liveJobs.slice(0, 4).map((job) => (
+              <div key={`live-job-${job.id}`} data-live-job={job.id} className="flex min-w-0 items-center gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2">
+                <span className="min-w-0 flex-1 truncate text-[11px] text-ink-secondary">{clipText(job.prompt || job.goal || job.id, 80)}</span>
+                <span className="shrink-0 text-[10px] uppercase text-ink-dim">{job.status}</span>
+                <button
+                  type="button"
+                  onClick={() => void cancelJob(job)}
+                  disabled={!!busyJob}
+                  aria-label={`Cancel job ${job.id}`}
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-red-500 px-1.5 text-[10px] text-red-500 hover:bg-elevated disabled:opacity-50"
+                >
+                  <CircleSlash className="h-3 w-3" /> cancel
+                </button>
+              </div>
+            ))}
+            {pendingThreads.slice(0, 3).map((thread) => (
+              <div key={`live-thread-${thread.conversation_id}`} data-live-thread={thread.conversation_id} className="flex min-w-0 items-center gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2">
+                <span className="min-w-0 flex-1 truncate text-[11px] text-ink-secondary">{thread.subject || thread.conversation_id}</span>
+                <span className="shrink-0 text-[10px] uppercase text-ink-dim">{thread.status}</span>
+                <button
+                  type="button"
+                  onClick={() => onOpenInbox?.(workspace)}
+                  aria-label={`Open inbox for thread ${thread.conversation_id}`}
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-subtle px-1.5 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary"
+                >
+                  open inbox <ArrowRight className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </SurfaceSection>
+      )}
+
       <MissionSection label="active missions" missions={groups.active} empty="no active missions." onOpen={setSelected} />
       {groups.blocked.length > 0 && (
         <MissionSection label="blocked / waiting" missions={groups.blocked} empty="" onOpen={setSelected} />
       )}
       <MissionSection label="recent / done" missions={groups.done} empty="no completed missions yet." onOpen={setSelected} />
 
-      {unlinkedJobs.length > 0 && (workspaceFilter === "all" || workspaceFilter === workspace) && (
-        <SurfaceSection label="unlinked active jobs" count={unlinkedJobs.length} ariaLabel="Unlinked active jobs">
-          <div className="flex flex-col gap-1.5">
-            {unlinkedJobs.map((job) => (
-              <div key={job.id} data-unlinked-job={job.id} className="flex min-w-0 items-center gap-2 rounded-lg border border-dashed border-subtle bg-surface/60 px-3 py-2">
-                <span className="min-w-0 flex-1 truncate text-[11px] text-ink-secondary">{clipText(job.prompt || job.goal || job.id, 80)}</span>
-                <span className="shrink-0 text-[10px] uppercase text-ink-dim">{job.status}</span>
-                <span className="shrink-0 text-[10px] text-ink-dim">{missionTimeText(job.updated_at || job.created_at)}</span>
-              </div>
-            ))}
-          </div>
-        </SurfaceSection>
-      )}
     </SurfaceShell>
-  );
-}
-
-function TabBar({ tab, setTab }: { tab: "missions" | "jobs"; setTab: (t: "missions" | "jobs") => void }) {
-  return (
-    <span className="flex items-center gap-1" role="tablist" aria-label="Mission surface sections" data-testid="missions-surface-tabs">
-      {(["missions", "jobs"] as const).map((key) => (
-        <button
-          key={key}
-          type="button"
-          role="tab"
-          aria-selected={tab === key}
-          data-missions-tab={key}
-          onClick={() => setTab(key)}
-          className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors ${
-            tab === key
-              ? "border-strong bg-hover text-ink-primary"
-              : "border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
-          }`}
-        >
-          {key === "jobs" ? "jobs & swarm" : key}
-        </button>
-      ))}
-    </span>
   );
 }
 
