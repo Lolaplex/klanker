@@ -37,68 +37,9 @@ export function ribbonAssetBase(entry: RibbonEntry, plugins: LoadedPlugin[]): st
   return plugin?.origin === "first-party" ? `/builtin/${entry.pluginId}` : undefined;
 }
 
-const EMPTY_ACTIVE_RIBBON_KEYS: ReadonlySet<string> = new Set();
-
-/** Right-edge ribbon — Obsidian-style icon strip for every plugin surface.
- *  Click dispatches the entry's action (`tab:`/`overlay:`); drag reorders,
- *  order persists in `ui-state` (host-persisted by the caller). */
-export function PluginRibbon({
-  entries,
-  order,
-  plugins,
-  activeKeys = EMPTY_ACTIVE_RIBBON_KEYS,
-  onAction,
-  onReorder,
-}: {
-  entries: RibbonEntry[];
-  order: string[];
-  plugins: LoadedPlugin[];
-  activeKeys?: ReadonlySet<string>;
-  onAction: (entry: RibbonEntry) => void;
-  onReorder: (order: string[]) => void;
-}) {
-  const ordered = orderedRibbonEntries(entries, order);
-  const dragKey = useRef<string | null>(null);
-  if (!ordered.length) return null;
-  return (
-    <div
-      className="hidden md:flex w-11 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-l border-subtle bg-main py-2"
-      data-testid="plugin-ribbon"
-    >
-      {ordered.map((e) => {
-        const assetBase = ribbonAssetBase(e, plugins);
-        const active = activeKeys.has(e.key);
-        return (
-          <button
-            key={e.key}
-            type="button"
-            draggable
-            title={e.label}
-            data-ribbon-key={e.key}
-            onClick={() => onAction(e)}
-            onDragStart={() => { dragKey.current = e.key; }}
-            onDragOver={(ev) => ev.preventDefault()}
-            onDrop={() => {
-              const from = dragKey.current;
-              dragKey.current = null;
-              if (!from || from === e.key) return;
-              const next = ordered.map((x) => x.key).filter((k) => k !== from);
-              next.splice(next.indexOf(e.key) + 1, 0, from);
-              onReorder(next);
-            }}
-            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-              active
-                ? "bg-surface-active text-ink-primary ring-1 ring-inset ring-subtle"
-                : "text-ink-dim hover:bg-surface-hover hover:text-ink-primary"
-            }`}
-          >
-            <RibbonGlyph icon={e.icon} assetBase={assetBase} />
-          </button>
-        );
-      })}
-    </div>
-  );
-}
+/** MAIN-3: the right-edge PluginRibbon is retired as shell chrome. Plugin
+ *  entries surface in the rail's Plugins panel (PluginGalleryPanel) and the
+ *  mobile overflow sheet instead — same actions, same ordering helpers. */
 
 /** VSCode-style center tab strip: the fixed Chat tab plus open plugin
  *  tabs (workshop included — it is a plugin tab like any other). Only

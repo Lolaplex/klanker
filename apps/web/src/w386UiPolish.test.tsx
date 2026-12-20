@@ -187,17 +187,17 @@ describe("composer Enter submit (klanker#386)", () => {
 });
 
 describe("plugin ribbon placement (klanker#386)", () => {
-  it("sits inside the content row below the header and uses the shell surface", () => {
+  it("MAIN-3: the right rail is retired — the slim primary rail sits inside the shell row below the full-width header", () => {
     const app = readFileSync("src/App.tsx", "utf-8");
     const headerIdx = app.indexOf("<Header");
-    const rowIdx = app.indexOf('flex-1 flex min-h-0 overflow-hidden');
-    const ribbonIdx = app.indexOf("<PluginRibbon");
-    assert.ok(headerIdx > -1 && rowIdx > -1 && ribbonIdx > -1, "header, content row and ribbon must all exist");
-    assert.ok(headerIdx < rowIdx, "the content row starts below the header");
-    assert.ok(rowIdx < ribbonIdx, "the ribbon renders inside the content row, not beside the topbar");
-    const mounts = readFileSync("src/plugins/mounts.tsx", "utf-8");
-    assert.ok(mounts.includes("bg-main"), "ribbon shares the chat main background");
-    assert.ok(!mounts.includes("bg-surface-raised/60"), "the old raised/60 background is gone");
+    const rowIdx = app.indexOf('flex min-h-0 flex-1');
+    const railIdx = app.indexOf("<PrimaryRail");
+    assert.ok(headerIdx > -1 && rowIdx > -1 && railIdx > -1, "header, shell row and primary rail must all exist");
+    assert.ok(headerIdx < rowIdx, "the shell row starts below the header — the topbar spans 100% width");
+    assert.ok(rowIdx < railIdx, "the primary rail renders inside the shell row, not beside the topbar");
+    assert.equal(app.includes("<PluginRibbon"), false, "the retired right-edge plugin rail must not render as primary chrome");
+    const rail = readFileSync("src/components/PrimaryRail.tsx", "utf-8");
+    assert.ok(rail.includes("bg-main"), "primary rail shares the chat main background");
   });
 });
 

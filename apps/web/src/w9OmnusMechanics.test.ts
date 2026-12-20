@@ -217,14 +217,14 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
     }
   });
 
-  it("App implements narrow-width auto-collapse with manual narrow expansion override", () => {
+  it("MAIN-3: narrow-width sidebar auto-collapse is retired with the wide sidebar chrome", () => {
+    // The static sidebar no longer exists — secondary navigation is an
+    // on-demand drawer at every width, so there is nothing to auto-collapse.
     const app = src("src/App.tsx");
-    assert.ok(app.includes("SIDEBAR_AUTO_COLLAPSE_WIDTH = 1160"), "1160px auto-collapse threshold missing");
-    assert.ok(app.includes("window.innerWidth >= DESKTOP_SIDEBAR_WIDTH"), "mobile widths must not enter desktop auto-collapse");
-    assert.ok(app.includes("allowExpandedOnNarrow"), "manual expanded-on-narrow override missing");
-    assert.ok(app.includes("setAllowExpandedOnNarrow(false)"), "override reset on narrow re-entry missing");
-    assert.ok(app.includes("effectiveSidebarCollapsed"), "auto-collapse is not separated from persisted user collapse");
-    assert.ok(app.includes('localStorage.getItem("klanker.sidebar.width")'), "sidebar width persistence missing");
+    assert.equal(app.includes("SIDEBAR_AUTO_COLLAPSE_WIDTH"), false, "auto-collapse threshold must stay retired");
+    assert.equal(app.includes("allowExpandedOnNarrow"), false, "narrow-expansion override must stay retired");
+    assert.equal(app.includes("effectiveSidebarCollapsed"), false, "persisted collapse state must stay retired");
+    assert.equal(app.includes('localStorage.getItem("klanker.sidebar.width")'), false, "sidebar width persistence must stay retired");
     assert.ok(src("src/components/KlankerList.tsx").includes('transition: isDragging ? "none" :'), "drag-resize does not disable width transition");
   });
 });

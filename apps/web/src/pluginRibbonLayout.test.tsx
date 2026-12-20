@@ -4,7 +4,8 @@ import { describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Header } from "./components/Header.tsx";
-import { PluginRibbon } from "./plugins/mounts.tsx";
+import { PluginGalleryPanel } from "./components/PluginGalleryPanel.tsx";
+import { readFileSync } from "node:fs";
 import type { RibbonEntry } from "./plugins/host.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
 
@@ -54,67 +55,53 @@ async function flush(ms = 40) {
   await act(async () => new Promise((res) => setTimeout(res, ms)));
 }
 
-describe("plugin ribbon docked/mobile layout", () => {
-  it("returns null when no ribbon entries exist", async () => {
+// MAIN-3: the docked right-edge PluginRibbon is retired — the plugin list
+// now lives in the rail's Plugins surface (PluginGalleryPanel). These tests
+// pin the replacement contract plus the unchanged mobile overflow sheet.
+describe("plugin gallery/mobile layout", () => {
+  it("the retired right-edge ribbon component is gone from the plugin mounts", () => {
+    const mounts = readFileSync("src/plugins/mounts.tsx", "utf-8");
+    assert.equal(/export function PluginRibbon/.test(mounts), false, "PluginRibbon component still exists — the right rail must stay retired");
+    assert.ok(!mounts.includes('data-testid="plugin-ribbon"'), "plugin-ribbon chrome still rendered");
+  });
+
+  it("shows an empty state when no plugin entries exist", async () => {
     const r = await renderInDom(
-      <PluginRibbon entries={[]} order={[]} plugins={[]} onAction={() => {}} onReorder={() => {}} />
+      <PluginGalleryPanel entries={[]} order={[]} plugins={[]} onAction={() => {}} />
     );
     try {
-      assert.equal(document.querySelector('[data-testid="plugin-ribbon"]'), null);
-      assert.equal(r.host.innerHTML, "");
+      assert.ok(document.querySelector('[data-testid="plugin-gallery-empty"]'), "empty state missing");
+      assert.equal(document.querySelector('[data-testid="plugin-gallery-list"]'), null, "list rendered without entries");
     } finally {
       r.unmount();
     }
   });
 
-  it("uses a docked desktop right rail, highlights active keys, and preserves click plus drag reorder", async () => {
+  it("lists entries with labels, highlights active keys, and dispatches the entry action", async () => {
     const actions: string[] = [];
-    const reorders: string[][] = [];
     const r = await renderInDom(
-      <PluginRibbon
+      <PluginGalleryPanel
         entries={entries}
         order={[]}
         plugins={[]}
         activeKeys={new Set(["one:alpha"])}
         onAction={(entry) => actions.push(entry.key)}
-        onReorder={(order) => reorders.push(order)}
       />
     );
     try {
-      const ribbon = document.querySelector('[data-testid="plugin-ribbon"]') as HTMLElement;
-      assert.ok(ribbon, "ribbon missing");
-      const cls = ribbon.className;
-      for (const needle of ["hidden md:flex", "w-11", "shrink-0", "border-l", "bg-main", "gap-1.5"]) {
-        assert.ok(cls.includes(needle), `docked ribbon missing ${needle}`);
-      }
-      const tokens = cls.split(/\s+/);
-      assert.ok(!cls.includes("bg-surface-raised"), "ribbon must not use the raised surface");
-      for (const forbidden of ["fixed", "right-3", "top-16", "z-30", "rounded-xl", "shadow-lg", "backdrop-blur-md", "opacity-70"]) {
-        assert.equal(tokens.includes(forbidden), false, `docked ribbon still has floating class ${forbidden}`);
-      }
-
-      const first = document.querySelector('[data-ribbon-key="one:alpha"]') as HTMLButtonElement;
-      const second = document.querySelector('[data-ribbon-key="two:beta"]') as HTMLButtonElement;
-      assert.ok(first?.draggable, "first entry lost drag handle");
-      assert.ok(second?.draggable, "second entry lost drag handle");
-      assert.equal(first.title, "Alpha app");
-      for (const needle of ["h-8", "w-8", "rounded-lg", "bg-surface-active", "text-ink-primary", "ring-1", "ring-inset", "ring-subtle"]) {
-        assert.ok(first.className.includes(needle), `active ribbon button missing ${needle}`);
-      }
-      assert.equal(second.className.includes("bg-surface-active"), false, "inactive ribbon button incorrectly highlighted");
-      assert.ok(second.className.includes("text-ink-dim"), "inactive ribbon button missing dim styling");
-      assert.ok(second.className.includes("hover:bg-surface-hover"), "inactive ribbon button missing hover styling");
-
+      const list = document.querySelector('[data-testid="plugin-gallery-list"]') as HTMLElement;
+      assert.ok(list, "gallery list missing");
+      const first = document.querySelector('[data-testid="plugin-gallery-one:alpha"]') as HTMLButtonElement;
+      const second = document.querySelector('[data-testid="plugin-gallery-two:beta"]') as HTMLButtonElement;
+      assert.ok(first.textContent?.includes("Alpha app"), "first entry label missing");
+      assert.ok(second.textContent?.includes("Beta app"), "second entry label missing");
+      assert.equal(first.getAttribute("aria-pressed"), "true", "active entry not highlighted");
+      assert.notEqual(second.getAttribute("aria-pressed"), "true", "inactive entry incorrectly highlighted");
+      assert.ok(second.textContent?.includes("overlay"), "overlay kind not surfaced");
       await act(async () => {
         first.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
       });
       assert.deepEqual(actions, ["one:alpha"]);
-
-      await act(async () => {
-        first.dispatchEvent(new Event("dragstart", { bubbles: true, cancelable: true }));
-        second.dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
-      });
-      assert.deepEqual(reorders, [["two:beta", "one:alpha"]]);
     } finally {
       r.unmount();
     }

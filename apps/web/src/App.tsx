@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo, useSyncExternalStore, lazy, Suspense } from "react";
 import { Header } from "./components/Header";
-import { KlankerList } from "./components/KlankerList";
+import { PrimaryRail, type PrimaryView } from "./components/PrimaryRail";
+import { MobileTabBar } from "./components/MobileTabBar";
 import { ChatConsole, type ChatPick } from "./components/ChatConsole";
 import type { SettingsTab } from "./components/SettingsPanel";
 import {
@@ -12,9 +13,10 @@ import {
   ProviderRow,
   HubLink,
 } from "./types/klanker";
-import { api, caps, isMounted, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
-import { usePlugins, loadRibbonOrder, saveRibbonOrder, loadOverlayPos, saveOverlayPos } from "./plugins/usePlugins";
-import { PluginRibbon, PluginTabStrip, PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries, ribbonAssetBase } from "./plugins/mounts";
+import { api, apiRequest, caps, isMounted, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
+import { usePlugins, loadRibbonOrder, loadOverlayPos, saveOverlayPos } from "./plugins/usePlugins";
+import { wsSyncBadge } from "./wsTree";
+import { PluginTabStrip, PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries, ribbonAssetBase } from "./plugins/mounts";
 import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
 import { MISSIONS_TAB_KEY } from "./plugins/builtinMissions";
 import type { RibbonEntry } from "./plugins/host";
@@ -25,6 +27,7 @@ import { createDeltaQueue } from "./chatPersist";
 import { appendComposerDraft } from "./composerDraft";
 import type { ActiveMissionRow, SessionFocusTarget, SessionRow, SidebarAttentionRow } from "./components/KlankerList";
 import { listMissionJobs } from "./services/missionControl";
+import { upsertDelegationChip, type DelegationChip } from "./services/delegationChips";
 import {
   ChatBucket,
   TurnBusy,
@@ -74,6 +77,13 @@ const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then((m)
 const OnboardingFrame = lazy(() => import("./components/OnboardingFrame").then((m) => ({ default: m.OnboardingFrame })));
 const OnboardingEmpty = lazy(() => import("./components/OnboardingEmpty").then((m) => ({ default: m.OnboardingEmpty })));
 const FirstPersonaCard = lazy(() => import("./components/FirstPersonaCard").then((m) => ({ default: m.FirstPersonaCard })));
+// MAIN-3: the drawer and every non-Herder primary surface are lazy — the
+// entry bundle carries only the rail, the tab bar and the chat stream.
+const NavDrawer = lazy(() => import("./components/NavDrawer").then((m) => ({ default: m.NavDrawer })));
+const VoicePanel = lazy(() => import("./components/VoicePanel"));
+const ComputerUsePanel = lazy(() => import("./components/ComputerUsePanel"));
+const PluginGalleryPanel = lazy(() => import("./components/PluginGalleryPanel"));
+const SpecialistsTab = lazy(() => import("./components/SpecialistsTab").then((m) => ({ default: m.SpecialistsTab })));
 import type { WorkbenchDetail, WorkbenchTabId } from "./components/workbench/types";
 import type { WorkspaceTab } from "./components/WorkspaceModal";
 import { useKeyboardViewport } from "./hooks/useKeyboardViewport";
@@ -151,9 +161,7 @@ import {
 } from "./lib/connectionState";
 
 const DEFAULT_SETTINGS: DesktopSettings = { workspace: "", autostart: false, hub_mode: false };
-const SIDEBAR_AUTO_COLLAPSE_WIDTH = 1160;
-const DESKTOP_SIDEBAR_WIDTH = 768;
-const narrowDesktopSidebarWidth = () => window.innerWidth >= DESKTOP_SIDEBAR_WIDTH && window.innerWidth < SIDEBAR_AUTO_COLLAPSE_WIDTH;
+const MOBILE_BREAKPOINT_WIDTH = 768;
 
 function loadedSettings(loaded: DesktopSettings): DesktopSettings {
   return { ...DEFAULT_SETTINGS, ...loaded };
@@ -267,29 +275,25 @@ export function App() {
     const n = Number(localStorage.getItem("klanker.workbench.width") || 420);
     return Number.isFinite(n) ? Math.max(320, Math.min(640, n)) : 420;
   });
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("klanker.sidebar.collapsed") === "1");
-  const [sidebarWidth, setSidebarWidth] = useState(() => {
-    const n = Number(localStorage.getItem("klanker.sidebar.width") || 240);
-    return Number.isFinite(n) ? Math.max(208, Math.min(420, n)) : 240;
-  });
-  const [narrowViewport, setNarrowViewport] = useState(() => narrowDesktopSidebarWidth());
-  const [allowExpandedOnNarrow, setAllowExpandedOnNarrow] = useState(false);
+  // MAIN-3: the wide sidebar is gone as primary chrome — navigation lives in
+  // the on-demand drawer, so collapse/width/narrow-viewport machinery retired.
+  // `primaryView` is the slim rail's active surface; plugin tabs take
+  // precedence over it in the center surface while one is active.
+  const [primaryView, setPrimaryView] = useState<PrimaryView>("herder");
+  const [delegationChips, setDelegationChips] = useState<DelegationChip[]>([]);
   const [sessionFocus, setSessionFocus] = useState<SessionFocusTarget | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [offlineMeta, setOfflineMeta] = useState(() => readOfflineMetadata());
-  const effectiveSidebarCollapsed = narrowViewport ? sidebarCollapsed || !allowExpandedOnNarrow : sidebarCollapsed;
   const focusSessionRow = useCallback((ws: string, persona: string, id: string) => {
     setSessionFocus({ nonce: Date.now() + Math.random(), ws, persona, id });
   }, []);
-  const toggleSidebar = useCallback(() => {
-    if (effectiveSidebarCollapsed) {
-      setSidebarCollapsed(false);
-      if (narrowViewport) setAllowExpandedOnNarrow(true);
-    } else {
-      setSidebarCollapsed(true);
-      if (narrowViewport) setAllowExpandedOnNarrow(false);
-    }
-  }, [effectiveSidebarCollapsed, narrowViewport]);
+  const toggleNavDrawer = useCallback(() => {
+    setNavOpen((v) => !v);
+  }, []);
+
+  useEffect(() => {
+    setDelegationChips([]);
+  }, [activeInstance?.id]);
 
   const { kbBox, idleH } = useKeyboardViewport();
   useBackDismiss(navOpen, () => setNavOpen(false));
@@ -357,12 +361,6 @@ export function App() {
     setHostNote(null);
   }, [hostNote, pushToast]);
   useEffect(() => {
-    try { localStorage.setItem("klanker.sidebar.collapsed", sidebarCollapsed ? "1" : "0"); } catch {}
-  }, [sidebarCollapsed]);
-  useEffect(() => {
-    try { localStorage.setItem("klanker.sidebar.width", String(sidebarWidth)); } catch {}
-  }, [sidebarWidth]);
-  useEffect(() => {
     try { localStorage.setItem("klanker.workbench.width", String(workbenchWidth)); } catch {}
   }, [workbenchWidth]);
 
@@ -375,21 +373,9 @@ export function App() {
       setRailMounted(true);
       return;
     }
-    const t = setTimeout(() => setRailMounted(false), window.innerWidth < DESKTOP_SIDEBAR_WIDTH ? 0 : 400);
+    const t = setTimeout(() => setRailMounted(false), window.innerWidth < MOBILE_BREAKPOINT_WIDTH ? 0 : 400);
     return () => clearTimeout(t);
   }, [workbenchOpen]);
-  useEffect(() => {
-    let narrow = narrowDesktopSidebarWidth();
-    const onResize = () => {
-      const next = narrowDesktopSidebarWidth();
-      if (next && !narrow) setAllowExpandedOnNarrow(false);
-      narrow = next;
-      setNarrowViewport(next);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
   // Bucket key: `${ws} ${persona}` — the primary endpoint fronts every
   // workspace, so chat state is never partitioned per instance (klanker#150).
   const selKey = selWs ? `${selWs} ${selPersona || "default"}` : "";
@@ -615,6 +601,28 @@ export function App() {
     }
     return rows;
   }, [missionJobsSwr.data, archivedMissionIds, effectiveSelWs]);
+  const missionCountSwr = useSWR(
+    activeInstance && effectiveSelWs ? swrKey(activeInstance.id, effectiveSelWs, "mission-count") : "",
+    async () => {
+      if (!activeInstance) return 0;
+      const r = await apiRequest<{ missions?: Record<string, unknown>[] }>(
+        activeInstance,
+        `/v1/missions?workspace=${encodeURIComponent(effectiveSelWs)}`
+      );
+      return (Array.isArray(r.missions) ? r.missions : []).filter((row) => {
+        const meta = row.meta && typeof row.meta === "object" ? row.meta as Record<string, unknown> : {};
+        return ["active", "waiting", "blocked"].includes(String(meta.status || "").toLowerCase());
+      }).length;
+    },
+    { ttlMs: 15_000, persist: "session" }
+  );
+  const jobBackedMissionCount = useMemo(
+    () => activeMissions.filter((row) => row.status === "running" || row.status === "waiting").length,
+    [activeMissions]
+  );
+  // New relays expose the curated mission projection. Older relays do not:
+  // the badge falls back to the same durable job rows the drawer renders.
+  const activeMissionCount = missionCountSwr.data ?? jobBackedMissionCount;
   const archiveMission = useCallback(
     (id: string) => {
       setArchivedMissionIds((cur) => {
@@ -634,6 +642,18 @@ export function App() {
   const openMissionEscapeHatch = useCallback(() => {
     openMissionsTab();
   }, [openMissionsTab]);
+  const openDelegationTarget = useCallback(
+    (row: DelegationChip) => {
+      if (row.workspace && row.workspace !== effectiveSelWs) {
+        tree.expandWs(row.workspace);
+        setSelWs(row.workspace);
+        setSelPersona(tree.personasOf(row.workspace)?.[0]?.id || "default");
+      }
+      openMissionsTab();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers are stable shell wiring
+    [effectiveSelWs, openMissionsTab]
+  );
   const selectHerderMainStream = useCallback(() => {
     setActivePluginTab(null);
     const ws = effectiveSelWs;
@@ -642,6 +662,35 @@ export function App() {
     if (primary && primary !== selPersona) selectPersona(ws, primary);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers/selectPersona are stable shell wiring
   }, [effectiveSelWs, selPersona]);
+
+  // MAIN-3 primary rail selection. Missions is a native plugin tab (lazy
+  // Mission Control), so the rail entry routes through the same tab-opening
+  // path the drawer/omnisearch use; the shell-native surfaces swap the
+  // center panel directly. Selecting any rail entry leaves the plugin-tab
+  // surface so the panel is actually visible.
+  const selectPrimaryView = useCallback((view: PrimaryView) => {
+    setNavOpen(false);
+    if (view === "missions") {
+      openMissionsTab();
+      return;
+    }
+    setActivePluginTab(null);
+    if (view === "herder") {
+      setPrimaryView("herder");
+      selectHerderMainStream();
+      return;
+    }
+    setPrimaryView(view);
+  }, [openMissionsTab, selectHerderMainStream]);
+
+  // Rail highlight: an active plugin tab means the operator is inside a
+  // plugin surface — missions gets its own highlight, every other tab
+  // counts as the Plugins surface.
+  const railActiveView: PrimaryView = activePluginTab
+    ? activePluginTab === MISSIONS_TAB_KEY
+      ? "missions"
+      : "plugins"
+    : primaryView;
 
   const onRibbonAction = (e: RibbonEntry) => {
     const [kind, id] = e.action.split(":");
@@ -660,7 +709,14 @@ export function App() {
   };
 
   const onSelectTab = (view: string) => {
-    setActivePluginTab(view === "chat" ? null : view);
+    if (view === "chat") {
+      // The fixed Chat tab always means the Herder stream — not whichever
+      // rail surface happened to be underneath the plugin tab.
+      setPrimaryView("herder");
+      setActivePluginTab(null);
+      return;
+    }
+    setActivePluginTab(view);
   };
 
   const onClosePluginTab = (key: string) => {
@@ -1284,6 +1340,19 @@ export function App() {
         tree.refreshPersonas(ev.workspace || undefined);
       } else if (ev.kind === "remote.changed") {
         void inst.refreshInstances();
+      } else if (ev.kind === "mission.updated") {
+        const ws = ev.workspace || selWs;
+        if (activeInstance && ws) {
+          invalidateSWR(swrKey(activeInstance.id, ws, "mission-count"));
+          invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
+        }
+      } else if (ev.kind.startsWith("delegation.")) {
+        setDelegationChips((rows) => upsertDelegationChip(rows, ev));
+        const ws = ev.workspace || selWs;
+        if (activeInstance && ws) {
+          invalidateSWR(swrKey(activeInstance.id, ws, "mission-count"));
+          invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
+        }
       } else if (ev.kind === "approval.changed") {
         approvals.refresh();
       } else if (ev.kind === "peer.status") {
@@ -2389,7 +2458,7 @@ export function App() {
         setPaletteOpen((v) => !v);
       } else if (key === "b") {
         e.preventDefault();
-        toggleSidebar();
+        toggleNavDrawer();
       } else if (key === "j") {
         e.preventDefault();
         setWorkbenchOpen((v) => !v);
@@ -2409,7 +2478,7 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoadingTurn, pushToast, toggleSidebar]);
+  }, [isLoadingTurn, pushToast, toggleNavDrawer]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const rows: PaletteItem[] = [
@@ -2420,7 +2489,7 @@ export function App() {
       { id: "copy-md", section: "chat", label: "Copy chat as Markdown", keywords: "clipboard transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md", "copy") },
       { id: "copy-json", section: "chat", label: "Copy chat as JSON", keywords: "clipboard transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json", "copy") },
       { id: "stop-turn", section: "chat", label: "Stop current turn", shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
-      { id: "toggle-sidebar", section: "shell", label: effectiveSidebarCollapsed ? "Show sidebar" : "Hide sidebar", shortcut: "⌘B", run: () => toggleSidebar() },
+      { id: "toggle-sidebar", section: "shell", label: navOpen ? "Close navigation drawer" : "Open navigation drawer", shortcut: "⌘B", keywords: "sidebar sessions tree", run: () => toggleNavDrawer() },
       { id: "toggle-workshop", section: "shell", label: workshopOpen ? "Back to chat" : "Open workshop", shortcut: "⌘M", keywords: "map room floor", run: toggleWorkshop },
       { id: "toggle-workbench", section: "shell", label: workbenchOpen ? "Hide workbench" : "Show workbench", shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
       { id: "toggle-theme", section: "shell", label: "Toggle dark / white theme", keywords: "light inverted mode", run: toggleTheme },
@@ -2445,7 +2514,7 @@ export function App() {
     }
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tree.workspaces, tree.personasOf, tree.sessionRowsOf, openChat?.id, openChat?.session, messages.length, isLoadingTurn, effectiveSidebarCollapsed, workbenchOpen, selWs, selPersona, headerChatTitle, exportOpenChat, forkChat, toggleTheme, pushToast]);
+  }, [tree.workspaces, tree.personasOf, tree.sessionRowsOf, openChat?.id, openChat?.session, messages.length, isLoadingTurn, navOpen, workbenchOpen, selWs, selPersona, headerChatTitle, exportOpenChat, forkChat, toggleTheme, pushToast, toggleNavDrawer]);
 
   const activeFace = useSyncExternalStore(
     subscribeLooks,
@@ -2744,8 +2813,6 @@ export function App() {
     },
   };
 
-  const navSwipe = useRef<{ x: number; y: number } | null>(null);
-
   if (inst.auth !== "ok") {
     return <AuthGate auth={inst.auth} />;
   }
@@ -2817,20 +2884,6 @@ export function App() {
     markFirstPersonaSkipped(selWs, browserSessionStore());
     setPersonaSkipNonce((n) => n + 1);
   };
-  const navTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    const t = e.touches[0];
-    navSwipe.current = t ? { x: t.clientX, y: t.clientY } : null;
-  };
-  const navTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    const start = navSwipe.current;
-    navSwipe.current = null;
-    const t = e.changedTouches[0];
-    if (!start || !t) return;
-    const dx = start.x - t.clientX;
-    const dy = Math.abs(start.y - t.clientY);
-    if (dx > 60 && dx > dy * 2) setNavOpen(false);
-  };
-
   const personaNameCard = showCreateNameCard && pendingName
     ? {
         mode: "create" as const,
@@ -2914,113 +2967,12 @@ export function App() {
               bottom: "auto",
             }
       }
-      className="app-shell fixed left-0 right-0 flex bg-main text-ink-primary overflow-hidden font-sans"
+      className="app-shell fixed left-0 right-0 flex flex-col bg-main text-ink-primary overflow-hidden font-sans"
     >
-      {navOpen && (
-        <div
-          className="md:hidden fixed inset-0 z-40 bg-black/70"
-          onClick={() => setNavOpen(false)}
-        />
-      )}
-      <div
-        onTouchStart={navTouchStart}
-        onTouchEnd={navTouchEnd}
-        className={`fixed inset-y-0 left-0 z-50 transform transition-transform duration-300 ease-out md:static md:z-auto md:transform-none ${
-          navOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
-        }`}
-      >
-        <KlankerList
-          key={activeInstance?.id ?? "none"}
-          loading={tree.workspacesLoading}
-          emptyNote={herdStatus?.state === "incompatible" ? herdStatus.detail || "incompatible relay" : undefined}
-          workspaces={navWorkspaces}
-          wsHostsOf={tree.wsHostsOf}
-          personasOf={navPersonasOf}
-          sessionRowsOf={navSessionRowsOf}
-          sessionsLoadingByPersona={tree.sessionsLoadingByPersona}
-          onRefresh={refreshLiveLanes}
-          offlineCached={offlineCacheActive}
-          selWs={selWs}
-          selPersona={selPersona}
-          openChatId={openChat?.id ?? null}
-          openSessionKey={selWs && openSession ? sessionReadKey(selWs, openSession) : ""}
-          attentionRows={attentionRows}
-          personaAvatar={(row) => (
-            <PersonaActivityAvatar
-              workspace={row.workspace}
-              personaId={row.personaId}
-              personaName={row.personaName}
-              session={row.session}
-              size={row.size}
-              slot="sidebar"
-              fallbackLook={row.appearance}
-              fallbackAvatar={row.avatar ?? null}
-            />
-          )}
-          width={sidebarWidth}
-          collapsed={effectiveSidebarCollapsed}
-          onResize={setSidebarWidth}
-          onToggleCollapse={() => { if (window.innerWidth < 768) setNavOpen(false); else toggleSidebar(); }}
-          onExpandWs={tree.expandWs}
-          onExpandPersona={tree.expandPersona}
-          onSelectChat={(ws, p, id) => { selectChat(ws, p, id); setNavOpen(false); }}
-          onSelectPersona={(ws, p) => { selectPersona(ws, p); setNavOpen(false); }}
-          onNewChat={(ws, p) => { newChat(ws, p); setNavOpen(false); }}
-          onDeleteChat={deleteChat}
-          onRenameChat={renameChat}
-          onPrefetchSession={tree.prefetchSession}
-          onForkChat={forkChat}
-          onExportChat={exportSessionChat}
-          onCopyChat={(ws, persona, row, fmt) => exportSessionChat(ws, persona, row, fmt, "copy")}
-          onCopySessionId={copySessionId}
-          onWorkspaceSettings={(ws) => { setWsModal({ id: ws }); setNavOpen(false); }}
-          onWorkspaceShare={(ws) => { setWsModal({ id: ws, tab: "sharing" }); setNavOpen(false); }}
-          onSelectWorkspace={(ws) => {
-            // Context switch only: files/plugins/terminals/missions follow the
-            // workspace, the Herder main stream stays exactly where it was.
-            tree.expandWs(ws);
-            setSelWs(ws);
-            setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
-            setNavOpen(false);
-          }}
-          herderName={personaLabel || undefined}
-          activeMissions={activeMissions}
-          onArchiveMission={archiveMission}
-          onOpenMission={openMissionEscapeHatch}
-          onSelectHerder={() => { selectHerderMainStream(); setNavOpen(false); }}
-          userKlankers={(tree.personasOf(selWs) || []).map((p) => ({ id: p.id, name: personaVisibleLabel(p) }))}
-          onOpenPalette={() => setPaletteOpen(true)}
-          focusSession={sessionFocus}
-          onDeleteWorkspace={handleArchiveWorkspace}
-          onNewPersona={(ws) => openPersonaNameStep(ws)}
-          onEditPersona={(ws, persona) => setPersonaEditor({ ws, persona })}
-          onDeletePersona={async (ws, persona) => {
-            const inst0 = activeInstance;
-            const personaRow = tree.personasOf(ws)?.find((row) => row.id === persona);
-            const personaLabel = personaVisibleLabel(personaRow, persona);
-            if (!inst0 || !(await dialogs.confirm(`Archive Klanker "${personaLabel}"? You can restore or permanently delete it in Settings → Archive.`, { danger: true }))) return;
-            void api
-              .deletePersona(inst0, ws, persona)
-              .then(() => api.listPersonas(inst0, ws))
-              .then((rows) => tree.setTreePersonas((prev) => ({ ...prev, [ws]: rows })))
-              .catch((e) => setWsNote(`Klanker: ${e instanceof Error ? e.message : e}`));
-          }}
-          sessionActivity={(row) => (
-            <SessionActivityDot
-              workspace={row.workspace}
-              personaId={row.personaId}
-              personaName={row.personaName}
-              session={row.session}
-              forceLive={liveOpen && row.workspace === selWs && row.personaId === selPersona && row.session === openSession}
-            />
-          )}
-          onNewWorkspace={() => setNewWsOpen(true)}
-          onJoinWorkspace={() => setJoinWsOpen(true)}
-        />
-      </div>
-
-      <div className="flex-1 flex flex-col min-w-0 min-h-0">
-        <Header
+      {/* MAIN-3: full-width topbar across the shell; the wide KlankerList
+       *  sidebar and the right plugin rail are retired as primary chrome.
+       *  Secondary navigation lives in the on-demand NavDrawer below. */}
+      <Header
           activeInstance={activeInstance}
           selWs={selWs}
           workspaceLabel={shownWorkspaceLabel || undefined}
@@ -3030,7 +2982,7 @@ export function App() {
           status={herdStatus}
           hubOffline={Boolean(wsHosts?.hub_offline)}
           onOpenDevices={() => openSettings("devices")}
-          onOpenSettings={() => openSettings()}
+          onOpenSettings={() => openSettings("profile")}
           onOpenWorkspace={() => selWs && setWsModal({ id: selWs })}
           workspaceUnread={tree.workspaceInboxCounts[selWs] ?? Object.values(tree.personaCounts[selWs] || {}).reduce((n, c) => n + (c.unread ?? c.open ?? 0) + (c.running ?? 0), 0)}
           onOpenNav={() => { hapticTap(); setNavOpen(true); }}
@@ -3039,8 +2991,6 @@ export function App() {
           workbenchOpen={workbenchOpen}
           onToggleWorkshop={toggleWorkshop}
           workshopOpen={workshopOpen}
-          sidebarCollapsed={effectiveSidebarCollapsed}
-          onToggleSidebar={() => toggleSidebar()}
           pendingApprovals={approvals.pendingCount}
           personaMark={headerMark}
           notificationCenter={activeInstance ? (
@@ -3082,6 +3032,32 @@ export function App() {
           ) : undefined}
         />
 
+      {/* MAIN-3 shell row: exactly one slim primary rail + the center
+       *  surface column. The rail is desktop chrome; mobile navigates
+       *  through the bottom tab bar rendered below. */}
+      <div className="flex min-h-0 flex-1">
+        <PrimaryRail
+          active={railActiveView}
+          onSelect={selectPrimaryView}
+          onOpenDrawer={() => { hapticTap(); setNavOpen(true); }}
+          herderActive={activeMissionCount > 0}
+          activeMissionCount={activeMissionCount}
+          workspaces={navWorkspaces}
+          activeWs={tree.workspaces.find((w) => w.id === selWs) ?? null}
+          badgeOf={(w) => wsSyncBadge(w, tree.wsHostsOf(w.id))}
+          onSwitchWorkspace={(ws) => {
+            // Context switch only: files/plugins/terminals/missions follow the
+            // workspace, the Herder main stream stays exactly where it was.
+            tree.expandWs(ws);
+            setSelWs(ws);
+            setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
+          }}
+          onNewWorkspace={() => setNewWsOpen(true)}
+          onJoinWorkspace={() => setJoinWsOpen(true)}
+          onWorkspaceSettings={(ws) => setWsModal({ id: ws })}
+          onWorkspaceShare={(ws) => setWsModal({ id: ws, tab: "sharing" })}
+        />
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           <div className="shrink-0 px-3 pt-2 empty:hidden">
             <OfflineBanner
@@ -3128,6 +3104,45 @@ export function App() {
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
                   {plugins.host && activePlugin && pluginTabMeta ? (
                     <PluginTabSurface host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} nativeProps={pluginNativeProps[pluginTabMeta.key]} />
+                  ) : primaryView === "voice" ? (
+                    <Suspense fallback={null}>
+                      <VoicePanel
+                        voiceSupported={voiceSupported}
+                        voiceEnabled={voiceEnabled}
+                        onToggleVoice={voiceSupported ? toggleVoice : undefined}
+                        sttConfigured={sttConfigured}
+                        sttReason={sttReason}
+                        onOpenSettings={() => openSettings()}
+                      />
+                    </Suspense>
+                  ) : primaryView === "computer-use" ? (
+                    <Suspense fallback={null}>
+                      <ComputerUsePanel
+                        hosts={wsHosts ? hostPickerRows(wsHosts) : []}
+                        activeHostLabel={chatHostBinding?.label}
+                        onOpenDevices={() => openSettings("devices")}
+                      />
+                    </Suspense>
+                  ) : primaryView === "plugins" ? (
+                    <Suspense fallback={null}>
+                      <PluginGalleryPanel
+                        entries={plugins.ribbon}
+                        order={ribbonOrder}
+                        plugins={plugins.plugins}
+                        activeKeys={activeRibbonKeys}
+                        onAction={onRibbonAction}
+                        onOpenSurface={selectPrimaryView}
+                      />
+                    </Suspense>
+                  ) : primaryView === "specialists" ? (
+                    <Suspense fallback={null}>
+                      <SpecialistsTab
+                        instance={activeInstance}
+                        workspace={effectiveSelWs}
+                        onEditSpecialist={(id) => setPersonaEditor({ ws: effectiveSelWs, persona: id })}
+                        onNewSpecialist={() => openPersonaNameStep(effectiveSelWs)}
+                      />
+                    </Suspense>
                   ) : (
                   <ChatConsole
                     key={`${activeInstance.id}:${openChat?.id ?? ""}`}
@@ -3207,6 +3222,8 @@ export function App() {
                       // before the first turn leaves.
                       persistChatModelPick(pickKey, nextPick, openChat?.session || "");
                     }}
+                    delegationRows={delegationChips}
+                    onOpenDelegation={openDelegationTarget}
                     emptyState={(() => {
                       const rawWorkdir = (selectedWsRow?.workdir || "").trim().replace(/[\\/]+$/, "");
                       const isInternalScratchWorkdir = /(?:^|[\\/])workspaces[\\/][^\\/]+[\\/]work$/i.test(rawWorkdir);
@@ -3281,19 +3298,9 @@ export function App() {
                     />
                   </Suspense>
                 )}
-                {activeInstance && (
-                  <PluginRibbon
-                    entries={plugins.ribbon}
-                    order={ribbonOrder}
-                    plugins={plugins.plugins}
-                    activeKeys={activeRibbonKeys}
-                    onAction={onRibbonAction}
-                    onReorder={(next) => {
-                      setRibbonOrder(next);
-                      saveRibbonOrder(activeInstance.id, effectiveSelWs, next);
-                    }}
-                  />
-                )}
+                {/* MAIN-3: the right-edge PluginRibbon is retired — plugin
+                 *  entries live in the rail's Plugins surface (and the mobile
+                 *  overflow sheet), never in always-on shell chrome. */}
               </div>
             </>
           ) : (
@@ -3302,7 +3309,113 @@ export function App() {
             </div>
           )}
         </div>
+        </div>
       </div>
+
+      <MobileTabBar
+        active={railActiveView}
+        onSelect={selectPrimaryView}
+        onOpenDrawer={() => { hapticTap(); setNavOpen(true); }}
+        herderActive={activeMissionCount > 0}
+        activeMissionCount={activeMissionCount}
+      />
+
+      {navOpen && (
+        <Suspense fallback={null}>
+          <NavDrawer
+            key={activeInstance?.id ?? "none"}
+            open={navOpen}
+            onClose={() => setNavOpen(false)}
+            listProps={{
+              loading: tree.workspacesLoading,
+              emptyNote: herdStatus?.state === "incompatible" ? herdStatus.detail || "incompatible relay" : undefined,
+              workspaces: navWorkspaces,
+              wsHostsOf: tree.wsHostsOf,
+              personasOf: navPersonasOf,
+              sessionRowsOf: navSessionRowsOf,
+              sessionsLoadingByPersona: tree.sessionsLoadingByPersona,
+              onRefresh: refreshLiveLanes,
+              offlineCached: offlineCacheActive,
+              selWs,
+              selPersona,
+              openChatId: openChat?.id ?? null,
+              openSessionKey: selWs && openSession ? sessionReadKey(selWs, openSession) : "",
+              attentionRows,
+              personaAvatar: (row) => (
+                <PersonaActivityAvatar
+                  workspace={row.workspace}
+                  personaId={row.personaId}
+                  personaName={row.personaName}
+                  session={row.session}
+                  size={row.size}
+                  slot="sidebar"
+                  fallbackLook={row.appearance}
+                  fallbackAvatar={row.avatar ?? null}
+                />
+              ),
+              width: 288,
+              collapsed: false,
+              onResize: () => {},
+              onToggleCollapse: () => setNavOpen(false),
+              onExpandWs: tree.expandWs,
+              onExpandPersona: tree.expandPersona,
+              onSelectChat: (ws, p, id) => { selectChat(ws, p, id); setNavOpen(false); },
+              onSelectPersona: (ws, p) => { selectPersona(ws, p); setNavOpen(false); },
+              onNewChat: (ws, p) => { newChat(ws, p); setNavOpen(false); },
+              onDeleteChat: deleteChat,
+              onRenameChat: renameChat,
+              onPrefetchSession: tree.prefetchSession,
+              onForkChat: forkChat,
+              onExportChat: exportSessionChat,
+              onCopyChat: (ws, persona, row, fmt) => exportSessionChat(ws, persona, row, fmt, "copy"),
+              onCopySessionId: copySessionId,
+              onWorkspaceSettings: (ws) => { setWsModal({ id: ws }); setNavOpen(false); },
+              onWorkspaceShare: (ws) => { setWsModal({ id: ws, tab: "sharing" }); setNavOpen(false); },
+              onSelectWorkspace: (ws) => {
+                // Context switch only: files/plugins/terminals/missions follow
+                // the workspace, the Herder main stream stays where it was.
+                tree.expandWs(ws);
+                setSelWs(ws);
+                setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
+                setNavOpen(false);
+              },
+              herderName: personaLabel || undefined,
+              activeMissions,
+              onArchiveMission: archiveMission,
+              onOpenMission: openMissionEscapeHatch,
+              onSelectHerder: () => { selectPrimaryView("herder"); },
+              userKlankers: (tree.personasOf(selWs) || []).map((p) => ({ id: p.id, name: personaVisibleLabel(p) })),
+              onOpenPalette: () => setPaletteOpen(true),
+              focusSession: sessionFocus,
+              onDeleteWorkspace: handleArchiveWorkspace,
+              onNewPersona: (ws) => openPersonaNameStep(ws),
+              onEditPersona: (ws, persona) => setPersonaEditor({ ws, persona }),
+              onDeletePersona: async (ws, persona) => {
+                const inst0 = activeInstance;
+                const personaRow = tree.personasOf(ws)?.find((row) => row.id === persona);
+                const label = personaVisibleLabel(personaRow, persona);
+                if (!inst0 || !(await dialogs.confirm(`Archive Klanker "${label}"? You can restore or permanently delete it in Settings → Archive.`, { danger: true }))) return;
+                void api
+                  .deletePersona(inst0, ws, persona)
+                  .then(() => api.listPersonas(inst0, ws))
+                  .then((rows) => tree.setTreePersonas((prev) => ({ ...prev, [ws]: rows })))
+                  .catch((e) => setWsNote(`Klanker: ${e instanceof Error ? e.message : e}`));
+              },
+              sessionActivity: (row) => (
+                <SessionActivityDot
+                  workspace={row.workspace}
+                  personaId={row.personaId}
+                  personaName={row.personaName}
+                  session={row.session}
+                  forceLive={liveOpen && row.workspace === selWs && row.personaId === selPersona && row.session === openSession}
+                />
+              ),
+              onNewWorkspace: () => setNewWsOpen(true),
+              onJoinWorkspace: () => setJoinWsOpen(true),
+            }}
+          />
+        </Suspense>
+      )}
 
       {plugins.host && openOverlays.map((key) => {
         const entry = plugins.overlays.find((o) => o.key === key);

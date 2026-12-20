@@ -174,8 +174,11 @@ describe("mobile native shell regression", () => {
       assert.ok(start >= 0, `${fn} missing`);
       assert.ok(app.slice(start, start + 180).includes("setNavOpen(false)"), `${fn} does not auto-close mobile drawer`);
     }
-    assert.ok(app.includes("dx > 60 && dx > dy * 2"), "swipe-left drawer close guard missing");
-    assert.ok(app.includes("bg-black/70"), "drawer scrim too weak");
+    // MAIN-3: the drawer is its own lazy component — the swipe-close guard
+    // and the scrim live there, no longer inline in the shell.
+    const drawer = src("src/components/NavDrawer.tsx");
+    assert.ok(drawer.includes("dx > 60 && dx > dy * 2"), "swipe-left drawer close guard missing");
+    assert.ok(drawer.includes("bg-black/70"), "drawer scrim too weak");
   });
 
   it("keeps settings cards, empty state, markdown, and composer mobile-safe", () => {

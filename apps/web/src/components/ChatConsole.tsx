@@ -5,6 +5,7 @@ import type { HostBinding, HostRow } from "../hostPicker";
 import { api } from "../services/api";
 import { sessionEventsKey } from "../services/sessionCache";
 import { injectSteer, speakText } from "../services/streamExtrasApi";
+import type { DelegationChip } from "../services/delegationChips";
 import { fetchSWR, peekSWR, subscribeSWR } from "../services/swrCache";
 import { TELEMETRY_PREF_EVENT, readAlwaysShowTelemetry } from "../telemetryPref";
 import { splitThinking } from "../thinkingParse";
@@ -16,6 +17,7 @@ import { ArtifactStrip } from "./ArtifactStrip";
 import type { CheckpointAction } from "./CheckpointCard";
 const LazyCheckpointCard = React.lazy(() => import("./CheckpointCard").then((m) => ({ default: m.CheckpointCard })));
 import { CopyButton } from "./CopyButton";
+import { DelegationChips } from "./DelegationChips";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
 import { ThinkingAccordion } from "./ThinkingAccordion";
@@ -99,6 +101,9 @@ interface ChatConsoleProps {
   onDecide: (allow: boolean, remember?: boolean) => void;
   /** Rich workspace-aware empty state rendered instead of the fallback. */
   emptyState?: React.ReactNode;
+  /** Inline delegation lifecycle rows for the Main-Client stream. */
+  delegationRows?: DelegationChip[];
+  onOpenDelegation?: (row: DelegationChip) => void;
   /** FIFO approval queue position (`1/N`) for the visible row. */
   approvalQueue?: { index: number; total: number };
   /** Small persona mark for the thinking line. The shell owns the state. */
@@ -147,6 +152,8 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   decideError,
   onDecide,
   emptyState,
+  delegationRows = [],
+  onOpenDelegation,
   approvalQueue,
   thinkingMark,
   visibleWindow = 80,
@@ -615,6 +622,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
           })
         )}
 
+        <DelegationChips rows={delegationRows} onOpen={onOpenDelegation} />
         {(!timelineTargetId || !timelineTargetInWindow) && messages.length > 0 ? timelineNode : null}
         {(isLoading || (remoteActive && last?.role === "user")) && !streamingBubble && (
           <div className="flex flex-col items-start">
