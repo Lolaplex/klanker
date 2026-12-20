@@ -314,6 +314,8 @@ describe("MAIN-3 shell contract (App.tsx source)", () => {
     assert.ok(app.includes("upsertDelegationChip(rows, ev)"), "delegation events are not folded into stream chips");
     assert.ok(app.includes("delegationRows={delegationChips}"), "ChatConsole does not receive delegation rows");
     assert.ok(app.includes("onOpenDelegation={openDelegationTarget}"), "delegation escape hatch is not wired");
+    assert.ok(app.includes("setMissionFocusId(row.missionId || null)"), "delegation escape hatch does not target the mission detail");
+    assert.ok(app.includes("focusMissionId: missionFocusId"), "mission focus is not passed into the missions surface");
     assert.ok(app.includes("herderActive={activeMissionCount > 0}"), "Herder live status dot not wired");
     assert.ok(app.includes("activeMissionCount={activeMissionCount}"), "mission counter badge not wired");
     assert.ok(app.includes('ev.kind === "mission.updated"'), "mission.updated invalidation missing");
