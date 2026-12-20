@@ -24,7 +24,7 @@ from typing import Any
 from agents_store import mission_store
 from agents_store.db import connect
 
-from .mission_distiller import emit_mission_changed
+from .mission_distiller import emit_current_mission_changed
 from .store_domains import ensure_domains
 
 
@@ -174,7 +174,7 @@ def _patch(h: Any, mission_id: str) -> None:
         except (mission_store.MissionError, ValueError) as exc:
             _error(h, exc)
             return
-        emit_mission_changed(str(ws.id), mission["mission_id"], reason="manual-patch")
+        emit_current_mission_changed(conn, str(ws.id), mission["mission_id"], reason="manual-patch")
         fresh = mission_store.get_mission(conn, mission_id)
         h._write_json({"ok": True, "mission": _with_workspace(ws, fresh),
                        "updated": bool(result.get("updated"))}, 200)
@@ -226,9 +226,15 @@ def _post_action(h: Any, mission_id: str, action: str) -> None:
         except (mission_store.MissionError, ValueError) as exc:
             _error(h, exc)
             return
-        emit_mission_changed(str(ws.id), mission["mission_id"], reason=action)
-        if action == "move-link":
-            emit_mission_changed(str(ws.id), str(result.get("to") or ""), reason=action)
+        emit_current_mission_changed(conn, str(ws.id), mission["mission_id"], reason=action)
+        affected = {
+            "merge": str(result.get("target") or ""),
+            "split": str(result.get("mission_id") or ""),
+            "move-link": str(result.get("to") or ""),
+        }
+        other = affected.get(action) or ""
+        if other:
+            emit_current_mission_changed(conn, str(ws.id), other, reason=action)
         h._write_json({"ok": True, "result": result}, 200)
     finally:
         conn.close()

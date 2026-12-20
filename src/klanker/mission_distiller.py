@@ -18,9 +18,12 @@ SSE — emission never blocks or rolls back the write.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any
 
@@ -30,6 +33,58 @@ log = logging.getLogger(__name__)
 
 ARCHIVE_AFTER_SEC = 7 * 24 * 3600
 TERMINAL_TASK_STATUSES = {"done", "failed", "stopped", "cancelled"}
+_EMITTED_PROJECTION_LIMIT = 4096
+_emitted_projection_lock = threading.Lock()
+_emitted_projections: OrderedDict[tuple[str, str, str], None] = OrderedDict()
+
+
+def _canonical_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def mission_projection_signature(mission: dict) -> str:
+    """Stable content signature for one mission projection.
+
+    Milestone/link lanes are cardinality-many rows without a meaningful
+    projection order, so the signature canonicalizes their order; otherwise
+    SQLite row order could look like a mission change when nothing changed.
+    """
+    milestones = sorted((mission.get("milestones") or []), key=_canonical_json)
+    links = sorted((mission.get("links") or []), key=_canonical_json)
+    shape = {
+        "mission_id": str(mission.get("mission_id") or ""),
+        "meta": mission.get("meta") or {},
+        "summary": mission.get("summary") or {},
+        "participants": sorted(str(p) for p in (mission.get("participants") or [])),
+        "milestones": milestones,
+        "links": links,
+    }
+    return hashlib.sha256(_canonical_json(shape).encode("utf-8")).hexdigest()
+
+
+def remember_emitted_mission_projection(ws_id: str, mission: dict) -> str:
+    """Remember that this serve process already emitted this exact projection."""
+    signature = mission_projection_signature(mission)
+    key = (str(ws_id or ""), str(mission.get("mission_id") or ""), signature)
+    with _emitted_projection_lock:
+        _emitted_projections[key] = None
+        _emitted_projections.move_to_end(key)
+        while len(_emitted_projections) > _EMITTED_PROJECTION_LIMIT:
+            _emitted_projections.popitem(last=False)
+    return signature
+
+
+def emitted_mission_projection(ws_id: str, mission: dict) -> bool:
+    """True when this process already emitted exactly this projection."""
+    key = (str(ws_id or ""), str(mission.get("mission_id") or ""), mission_projection_signature(mission))
+    with _emitted_projection_lock:
+        return key in _emitted_projections
+
+
+def reset_emitted_mission_projections() -> None:
+    """Test hook: drop process-local direct-emission dedupe memory."""
+    with _emitted_projection_lock:
+        _emitted_projections.clear()
 
 
 def emit_mission_changed(ws_id: str, mission_id: str, **extra: Any) -> None:
@@ -43,6 +98,22 @@ def emit_mission_changed(ws_id: str, mission_id: str, **extra: Any) -> None:
         )
     except Exception:  # noqa: BLE001 - SSE is fan-out, never write-gating
         pass
+
+
+def emit_current_mission_changed(conn, ws_id: str, mission_id: str, **extra: Any) -> None:
+    """Emit after a durable write and remember the exact emitted projection.
+
+    The serve-local watcher uses the same process-local memory. Direct HTTP /
+    distiller writes therefore stay single-emission, while writes made by a
+    detached supervisor process are still bridged by the watcher.
+    """
+    try:
+        mission = mission_store.get_mission(conn, mission_id)
+        if mission is not None:
+            remember_emitted_mission_projection(ws_id, mission)
+    except Exception:  # noqa: BLE001 - projection memory must never gate SSE
+        pass
+    emit_mission_changed(ws_id, mission_id, **extra)
 
 
 def _parse_iso(value: Any) -> float:
@@ -110,8 +181,8 @@ def distill_task_transition(
     mission_store.set_summary(
         conn, mission_id, decisions=decisions, outcomes=outcomes[-20:],
         next_action=next_action, automatic=True, now=stamp, actor=actor)
-    emit_mission_changed(ws_id, mission["mission_id"], reason="task-transition",
-                         task_id=str(task_id), status=status)
+    emit_current_mission_changed(conn, ws_id, mission["mission_id"], reason="task-transition",
+                                 task_id=str(task_id), status=status)
 
     # Auto-close: conservative goal-reached rule — every linked task's
     # latest observed terminal milestone is a successful outcome (never a
@@ -150,8 +221,8 @@ def distill_task_transition(
                             conn, mission_id, kind="close",
                             text="auto-closed: all linked tasks done, goal reached",
                             ts=stamp, actor=actor)
-                        emit_mission_changed(ws_id, mission["mission_id"], reason="auto-close",
-                                             status="done")
+                        emit_current_mission_changed(conn, ws_id, mission["mission_id"], reason="auto-close",
+                                                     status="done")
                     except mission_store.MissionLockedError:
                         out["locked"] = True
     return out
@@ -182,8 +253,8 @@ def distill_artifact(
         conn, mission_id, kind="outcome",
         text=(str(summary or "").strip() or f"artifact {artifact_ref}")[:500],
         evidence_ref=str(artifact_ref), ts=stamp, actor=actor)
-    emit_mission_changed(ws_id, mission["mission_id"], reason="artifact",
-                         artifact=str(artifact_ref))
+    emit_current_mission_changed(conn, ws_id, mission["mission_id"], reason="artifact",
+                                 artifact=str(artifact_ref))
     return {"mission_id": mission["mission_id"], "attached": attached}
 
 
@@ -214,8 +285,8 @@ def distill_compaction(
     mission_store.add_milestone(
         conn, mission_id, kind="note", text=f"compaction: {text[:460]}",
         evidence_ref=str(session_id or "") or None, ts=stamp, actor=actor)
-    emit_mission_changed(ws_id, mission["mission_id"], reason="compaction",
-                         session_id=str(session_id or ""))
+    emit_current_mission_changed(conn, ws_id, mission["mission_id"], reason="compaction",
+                                 session_id=str(session_id or ""))
     return {"mission_id": mission["mission_id"], "distilled": True}
 
 
@@ -249,8 +320,8 @@ def sweep_inactive(conn, ws, *, now: float | None = None,
                 conn, mission["mission_id"], status="archived",
                 automatic=True, now=stamp, actor=actor)
             row["archived"] = True
-            emit_mission_changed(ws_id, mission["mission_id"], reason="auto-archive",
-                                 status="archived")
+            emit_current_mission_changed(conn, ws_id, mission["mission_id"], reason="auto-archive",
+                                         status="archived")
         except mission_store.MissionLockedError:
             row["locked"] = True
         archived.append(row)

@@ -45,6 +45,8 @@ def _workspace_entries(workspaces) -> dict[str, Path]:
     for row in workspaces or ():
         if isinstance(row, (tuple, list)) and len(row) >= 2:
             out[str(row[0])] = Path(row[1])
+        elif getattr(row, "id", None) and getattr(row, "dir", None):
+            out[str(row.id)] = Path(row.dir)
     return out
 
 

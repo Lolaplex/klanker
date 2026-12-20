@@ -292,6 +292,19 @@ def test_delegation_watcher_started_and_stopped_with_serve(
 
     monkeypatch.setattr(
         "klanker.mission_distiller.start_mission_sweeper", fake_mission_start)
+    mission_watch_calls = []
+
+    class MissionWatchHandle:
+        def stop(self):
+            mission_watch_calls.append("stopped")
+
+    def fake_mission_watch(provider, **kwargs):
+        assert callable(provider)
+        mission_watch_calls.append("started")
+        return MissionWatchHandle()
+
+    monkeypatch.setattr(
+        "klanker.mission_watch.start_mission_event_watcher", fake_mission_watch)
 
     from klanker.serve_boot import serve_command
 
@@ -299,6 +312,7 @@ def test_delegation_watcher_started_and_stopped_with_serve(
     assert calls and "default" in calls[0]
     assert stopped == [True]
     assert mission_calls == ["started", "stopped"]
+    assert mission_watch_calls == ["started", "stopped"]
     assert os.environ["AGENTS_SPECIALIST_DISPATCH_CMD"] == (
         f'"{sys.executable}" -m klanker.delegate_tool')
 
