@@ -4,7 +4,7 @@ area: cli
 needs: []
 accept: agents-ears MCP server answers voice.state; ConsentStore watcher emits meeting.detected for a mic-holding process; sherpa KWS fires HEY KLANKER on a wav fixture; a recorded wav transcribes through the streaming ASR lane — all on Windows, stdlib-first, zero cloud
 surface: daemon
-status: claimed
+status: landed
 evidence: M
 board: klanker#301
 provenance: .agents/memory/research/local-media-voice-stack.md + agents-sandbox/voice-spike bench.py/kws.py (measured 2026-12-12)
@@ -41,3 +41,19 @@ voice packs fail on the Windows wheel (`no frontend available`) — MeloTTS
 packs are the working baked-voice path. Whole-mix loopback only on Win10
 (per-app needs Win 20348+). Custom work (voice.state topics, ConsentStore
 watcher, keyword authoring UX) is the first-session focus per Fabian.
+
+## Landed 2026-12-12 (agents-ears@1da78f7)
+
+- ConsentStore hive corrected: `CapabilityAccessManager`, Win32 apps
+  under `NonPackaged` keyed by full exe path; stale `Stop==0` phantoms
+  (crashed holders) get a psapi liveness check — detection is real, see
+  `evidence/live-lane-and-detection-e2e.txt` (mic-hold → detected ~1.6s
+  → ended; fake-venv-exe registers as the base image, allowlist-safe).
+- `listen` lane: capture → streaming ASR → `transcript.delta` rows,
+  SPEAKER placeholder (diarize unbound). e2e: 10 deltas + final over
+  SAPI loopback playback.
+- KWS fires `HEY KLANKER` on the SAPI fixture through `kws-test`;
+  `serve` FastMCP stdio answers ears_status/meeting_* tools.
+- `tests/` bootstrapped: `python tests/run_all_tests.py` 9/9.
+- Honest gaps: VAD gating in the listen lane, diarization, RapidOCR,
+  sqlite-vec — follow-up slots, not this one's accept.

@@ -1,0 +1,35 @@
+plugin-meet first cut — builtin.meet native-mount tab + detection popup
+(2026-12-12, apps/web)
+
+== what landed ==
+- BUILTIN_PLUGINS gains builtin.meet (plugin/v1 manifest: tab `meet`,
+  mic icon, approved_capabilities = ears.* + meeting.* + stt.transcribe).
+- plugins/builtinMeet.tsx registers native tab factory ->
+  components/meet/MeetPanel.tsx: detection card (watch toggle,
+  allowlist, live mic-holders, recent meeting.detected events), capture
+  card (loopback/mic source, record/stop, recording HUD with live
+  seconds, saved wav path + transcribe button), transcript card, engine
+  probe card. Every action is capability.invoke — the kernel owns the
+  verbs, the plugin is pure UI.
+- Notification lane: meeting.detected emits via emit_notification ->
+  notif.created SSE -> toast WITH a `record` action (ToastItem gained an
+  optional action button) -> click invokes ears.capture start + opens
+  the Meet tab. Clicking the bell row opens the Meet tab.
+- TYPE_LABEL/NotificationType extended for meeting.detected ("meet").
+
+== measured ==
+pnpm typecheck: clean. plugins.test.ts updated (meet ribbon/tab entries)
+9/9 pass. Full web suite: 939 pass / 2 fail — plugins.test (fixed) +
+w31Notifications flake (passes standalone; cross-file push-mock state,
+unrelated to this change — verified).
+
+== NOT yet proven (status stays claimed, not landed) ==
+- Real detection e2e: needs an allowlisted binary actually holding the
+  mic (Teams/Zoom/Discord call). ConsentStore read verified; live
+  detection event unproven.
+- streaming transcript.delta onto the tab: panel transcribes saved wavs
+  (offline lane); live delta streaming not wired.
+- meeting.summarize + artifact cards: no verb yet.
+- speaker.diarize: absent (honest SPEAKER placeholder path not built).
+- meet-hud overlay (recording HUD as draggable overlay): deferred —
+  native-overlay mounts don't exist yet (native mounts are tab-only).

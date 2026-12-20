@@ -16,6 +16,7 @@ const TYPE_LABEL: Record<string, string> = {
   handoff: "handoff",
   system: "system",
   turn: "turn",
+  "meeting.detected": "meet",
 };
 
 export function relativeNotificationTime(item: NotificationItem, now = Date.now()): string {

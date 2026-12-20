@@ -15,7 +15,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | a2a-persona-room | relay | room-conversation-context | relay | open | D |
 | agent-identity-github-app | wire | — | any | open | D |
 | agent-teams | brain | — | any | open | D |
-| agents-ears | cli | — | daemon | claimed | M |
+| agents-ears | cli | — | daemon | landed | M |
 | apps-reorg | serve | — | web | open | D |
 | cfg-dead-lane-removal | serve | — | any | landed | M |
 | cold-start-auth | serve | — | web | open | M |
@@ -42,7 +42,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | plugin-dwa | serve | plugin-web-shell-host | web | open | D |
 | plugin-home | serve | plugin-web-shell-host | web | open | D |
 | plugin-issues-board | serve | plugin-web-shell-host | web | open | D |
-| plugin-meet | serve | plugin-web-shell-host | any | claimed | D |
+| plugin-meet | serve | plugin-web-shell-host | any | claimed | M |
 | plugin-node-flow | serve | plugin-web-shell-host | web | open | D |
 | plugin-notes | serve | plugin-web-shell-host | web | open | D |
 | plugin-sheet | serve | plugin-web-shell-host | web | open | D |

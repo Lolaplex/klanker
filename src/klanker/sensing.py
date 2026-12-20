@@ -27,6 +27,7 @@ SUITE_MODULES = {
     "vand": "vand",
     "store": "agents_store",
     "voice": "agents_voice",
+    "ears": "agents_ears",
 }
 
 
@@ -132,4 +133,3 @@ def probe_host() -> HostCapabilities:
         suite_modules=modules,
         has_workspace=ws_root.exists(),
     )
-

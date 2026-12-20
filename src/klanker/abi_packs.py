@@ -1290,12 +1290,34 @@ def _transcribe_local_whisper(target: Path) -> str:
     return " ".join(str(getattr(seg, "text", "") or "").strip() for seg in segments).strip()
 
 
+def _ears_eureka_url() -> str:
+    """Configured eureka --ear base URL for STT, or '' when unset/uninstalled."""
+    try:
+        from agents_ears.config import load_config
+
+        cfg = load_config()
+        if cfg.stt_backend.lower() == "eureka" and cfg.eureka_url.strip():
+            return cfg.eureka_url.strip()
+    except Exception:  # noqa: BLE001 — agents-ears absent or config unreadable
+        pass
+    return ""
+
+
 def _b_voice_transcribe(kernel, params, _caller, scope):
     ws = _scope_workspace(kernel, scope)
     rel = _require_str(params, "path", "voice.transcribe")
     target = _confined(Path(ws.dir), rel, surface="voice.transcribe")
     if not target.is_file():
         raise VerbError("not_found", "audio file not found in workspace", {"path": rel})
+    eureka_url = _ears_eureka_url()
+    if eureka_url:
+        from agents_ears.engine import EurekaAsr
+
+        try:
+            text = EurekaAsr(eureka_url).transcribe_file(target)
+        except Exception as e:  # noqa: BLE001 — surface the real lane failure
+            raise VerbError("unavailable", f"eureka ASR lane failed: {e}", {"surface": "voice.transcribe"})
+        return {"text": text, "path": rel, "engine": "eureka-ear"}
     provider = _stt_provider(ws)
     if provider not in STT_PROVIDERS:
         raise VerbError(
@@ -1402,6 +1424,449 @@ def _b_voice_synthesize(kernel, params, _caller, scope):
     return {"audio_base64": base64.b64encode(blob).decode("ascii"), "format": fmt, "bytes": len(blob), "provider": provider}
 
 
+def _probe_voice_local(kernel) -> str | None:
+    """Available when ANY local lane is usable: sherpa pack, or the
+    qwentts sidecar lane (exes + GGUF pack, or an already-running server)."""
+    missing = _importable("agents_voice.local", "agents_voice.models", "agents_voice.config")
+    if missing:
+        return missing
+    from agents_voice.config import load_config, resolve_models_dir
+    from agents_voice.models import list_packs
+
+    models_dir = resolve_models_dir(load_config())
+    packs = list_packs(models_dir)
+    reasons = []
+    try:
+        import sherpa_onnx  # noqa: F401
+    except ImportError:
+        reasons.append("sherpa-onnx is not installed on this host (agents-voice local lane)")
+    else:
+        if any(p["present"] for k, p in packs.items() if k != "tts-qwentts"):
+            return None
+        reasons.append("no local tts pack present (agents-voice models fetch tts-melo)")
+    # qwentts lane: a live server answers, or exes + GGUFs can spawn one
+    try:
+        from agents_voice.qwentts import _bin_dir, _ggufs
+
+        _ggufs(models_dir)
+        if _bin_dir() is not None:
+            return None
+        reasons.append("tts-qwentts GGUFs present but no exes (AGENTS_QWENTTS_BIN unset)")
+    except Exception as e:  # noqa: BLE001
+        reasons.append(f"qwentts lane unavailable: {e}")
+    return "; ".join(reasons)
+
+
+def _b_voice_speak(kernel, params, _caller, _scope):
+    """Local TTS — sherpa-onnx OfflineTts over a fetched pack; pack
+    'tts-qwentts' routes to the qwentts.cpp HTTP sidecar lane,
+    'tts-llbspeak' to the native eureka-protocol worker. Wav bytes out."""
+    text = _require_str(params, "text", "voice.speak")
+    from agents_voice.config import load_config, resolve_models_dir
+    from agents_voice.local import synthesize_local
+
+    pack = str(params.get("pack") or "tts-melo")
+    raw_voice = params.get("voice")
+    sid, voicepack = 0, ""
+    if raw_voice not in (None, ""):
+        s = str(raw_voice)
+        if s.lstrip("-").isdigit():
+            sid = int(s)
+        else:
+            voicepack = s  # a cached clone name (agents-voice voicepack add) — needs pack=tts-zipvoice
+    speed = float(params.get("speed") or 1.0)
+    steps = int(params.get("steps") or 4)  # zipvoice decoder steps; ~linear cost, 2 = fast/low quality
+    try:
+        if pack == "tts-llbspeak":
+            from agents_voice.llbspeak import synthesize_llbspeak
+
+            wav = synthesize_llbspeak(
+                text, resolve_models_dir(load_config()), voice=voicepack,
+            )
+        elif pack == "tts-qwentts":
+            from agents_voice.qwentts import synthesize_qwentts
+
+            wav = synthesize_qwentts(
+                text, resolve_models_dir(load_config()), voice=voicepack,
+            )
+        else:
+            wav = synthesize_local(
+                text, resolve_models_dir(load_config()), pack=pack,
+                sid=sid, speed=speed, voicepack=voicepack, num_steps=steps,
+            )
+    except VerbError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise VerbError("provider_unavailable", f"{type(e).__name__}: {e}", {"surface": "voice.speak"})
+    return {
+        "audio_base64": base64.b64encode(wav).decode("ascii"),
+        "format": "wav",
+        "bytes": len(wav),
+        "provider": {"tts-qwentts": "qwentts-sidecar", "tts-llbspeak": "llbspeak-worker"}.get(pack, "sherpa-local"),
+        "pack": pack,
+        "voicepack": voicepack or None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# ears.* / meeting.* / stt.* — agents-ears local media/voice input pack
+#
+# Detection never captures: meeting.watch only reports ConsentStore
+# mic-holders and emits meeting.detected notifications. Audio capture is a
+# separate, explicit verb — the popup flow the UI shows is the user's
+# decision point, not a hidden pre-roll.
+
+
+def _probe_ears(_kernel) -> str | None:
+    return _importable("agents_ears")
+
+
+def _probe_ears_engine(kernel) -> str | None:
+    missing = _importable("agents_ears.engine")
+    if missing:
+        return missing
+    from agents_ears.config import load_config
+    from agents_ears.engine import engine_available
+
+    if not engine_available():
+        return "sherpa-onnx is not installed on this host (agents-ears[engine])"
+    cfg = load_config()
+    if cfg.models_path() is None:
+        return "ears models_dir is not configured (agents-ears config --models-dir)"
+    return None
+
+
+def _b_ears_status(kernel, _params, _caller, _scope):
+    from agents_ears.capture import SESSION as CAPTURE
+    from agents_ears.config import load_config
+    from agents_ears.engine import engine_available, probe
+    from agents_ears.watch import STATE as WATCH
+
+    cfg = load_config()
+    out = probe(cfg.models_path())
+    out.update(
+        engine_installed=engine_available(),
+        keyword=cfg.keyword,
+        watch_enabled=cfg.watch_enabled,
+        watch_running=WATCH.running(),
+        capture=CAPTURE.status(),
+    )
+    return out
+
+
+def _b_stt_transcribe(kernel, params, _caller, scope):
+    ws = _scope_workspace(kernel, scope)
+    rel = _require_str(params, "path", "stt.transcribe")
+    target = _confined(Path(ws.dir), rel, surface="stt.transcribe")
+    if not target.is_file():
+        raise VerbError("not_found", "audio file not found in workspace", {"path": rel})
+    from agents_ears.config import load_config
+    from agents_ears.engine import EurekaAsr, OfflineAsr, StreamingAsr, read_wav_16k
+    from agents_ears.topics import emit
+
+    cfg = load_config()
+    lane = str(params.get("lane") or "offline")
+    eureka_lane = lane != "streaming" and cfg.stt_backend.lower() == "eureka"
+    models = cfg.models_path()
+    if models is None and not eureka_lane:
+        raise VerbError("missing_capability", "ears models_dir is not configured", {"surface": "stt.transcribe"})
+    samples = read_wav_16k(target)
+    if lane == "streaming":
+        text = StreamingAsr(models, num_threads=cfg.num_threads).transcribe(samples)
+        engine = "sherpa-onnx"
+    elif eureka_lane:
+        text = EurekaAsr(cfg.eureka_url).transcribe(samples)
+        engine = "eureka-ear"
+    else:
+        text = OfflineAsr(models, num_threads=cfg.num_threads).transcribe(samples)
+        engine = "sherpa-onnx"
+    emit("transcript.delta", source="stt.transcribe", workspace=ws.id, path=rel, text=text, final=True)
+    return {"text": text, "path": rel, "lane": lane, "engine": engine}
+
+
+def _probe_ears_listen(kernel) -> str | None:
+    missing = _probe_ears_engine(kernel)
+    if missing:
+        return missing
+    from agents_ears.capture import capture_available
+
+    if not capture_available():
+        return "pyaudiowpatch is not installed on this host (agents-ears[capture])"
+    return None
+
+
+def _b_stt_listen(kernel, params, _caller, _scope):
+    """Attach/detach the live transcript lane on the capture session.
+
+    ``stt.listen`` is a second explicit verb beside ``ears.capture``:
+    starting it attaches a streaming-ASR consumer to the running capture
+    (or opens one when idle) and emits ``transcript.delta`` topic rows —
+    speaker labels are the honest ``SPEAKER`` placeholder while
+    ``speaker.diarize`` stays declared-missing.
+    """
+    action = str(params.get("action") or "status")
+    from agents_ears.listen import LISTEN
+
+    if action == "start":
+        res = LISTEN.start(str(params.get("source") or "loopback"), vad=bool(params.get("vad")))
+        if not res.get("ok"):
+            raise VerbError("provider_unavailable", str(res.get("error") or "listen start failed"), {"surface": "stt.listen"})
+        return res
+    if action == "stop":
+        res = LISTEN.stop()
+        if not res.get("ok"):
+            raise VerbError("invalid_request", str(res.get("error") or "no live transcript running"), {"surface": "stt.listen"})
+        return res
+    if action == "status":
+        return LISTEN.status()
+    raise VerbError("invalid_request", f"unknown stt.listen action {action!r}", {"surface": "stt.listen"})
+
+
+def _probe_ears_wake(kernel) -> str | None:
+    missing = _probe_ears_listen(kernel)
+    if missing:
+        return missing
+    from agents_ears.config import load_config
+
+    if load_config().keywords_path() is None:
+        return "ears keywords file is not configured (agents-ears config --keywords-file)"
+    return None
+
+
+def _probe_ears_diarize(kernel) -> str | None:
+    missing = _probe_ears_engine(kernel)
+    if missing:
+        return missing
+    from agents_ears.config import load_config
+    from agents_ears.models import list_packs
+
+    packs = list_packs(load_config().models_path())
+    needed = [n for n in ("vad", "speaker") if not packs[n]["present"]]
+    if needed:
+        return f"speaker.diarize needs model packs {needed} (agents-ears models fetch {' '.join(needed)})"
+    return None
+
+
+def _b_speaker_diarize(kernel, params, _caller, scope):
+    """Diarize a captured meeting wav: VAD segments -> embeddings -> clusters."""
+    ws = _scope_workspace(kernel, scope)
+    rel = _require_str(params, "wav", "speaker.diarize")
+    target = _confined(Path(ws.dir), rel, surface="speaker.diarize")
+    if not target.is_file():
+        raise VerbError("not_found", "audio file not found in workspace", {"path": rel})
+    from agents_ears.diarize import diarize_wav
+
+    try:
+        res = diarize_wav(target, threshold=float(params.get("threshold") or 0.55))
+    except VerbError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise VerbError("provider_unavailable", f"{type(e).__name__}: {e}", {"surface": "speaker.diarize"})
+    if not res.get("ok"):
+        raise VerbError("provider_unavailable", str(res.get("error") or "diarize failed"), {"surface": "speaker.diarize"})
+    return res
+
+
+def _b_ears_wake(kernel, params, _caller, _scope):
+    """Wake-word lane: attach a sherpa KeywordSpotter to the capture
+    session — ``wake.detected`` topic rows on keyword hits."""
+    action = str(params.get("action") or "status")
+    from agents_ears.wake import WAKE
+
+    if action == "start":
+        res = WAKE.start(str(params.get("source") or "mic"))
+        if not res.get("ok"):
+            raise VerbError("provider_unavailable", str(res.get("error") or "wake start failed"), {"surface": "ears.wake"})
+        return res
+    if action == "stop":
+        res = WAKE.stop()
+        if not res.get("ok"):
+            raise VerbError("invalid_request", str(res.get("error") or "no wake listener running"), {"surface": "ears.wake"})
+        return res
+    if action == "status":
+        return WAKE.status()
+    raise VerbError("invalid_request", f"unknown ears.wake action {action!r}", {"surface": "ears.wake"})
+
+
+def _b_meeting_status(kernel, _params, _caller, _scope):
+    from agents_ears.config import load_config
+    from agents_ears.watch import STATE as WATCH, meeting_holders
+
+    cfg = load_config()
+    out = {
+        "watch_running": WATCH.running(),
+        "watch_enabled_config": cfg.watch_enabled,
+        "allowlist": cfg.meeting_allowlist,
+        "active": [],
+        "recent_events": [e.to_dict() for e in WATCH.events[-20:]],
+    }
+    try:
+        out["active"] = meeting_holders(cfg.meeting_allowlist)
+    except Exception:  # noqa: BLE001 — registry read failing is not a fault
+        pass
+    return out
+
+
+def _b_meeting_watch(kernel, params, _caller, scope):
+    action = str(params.get("action") or "status")
+    from agents_ears.config import load_config
+    from agents_ears.topics import emit
+    from agents_ears.watch import STATE as WATCH
+
+    cfg = load_config()
+    if action == "stop":
+        WATCH.stop()
+        emit("voice.state", watch=False)
+        return {"watch_running": False}
+    if action != "start":
+        return _b_meeting_status(kernel, params, _caller, scope)
+
+    ws = _scope_workspace(kernel, scope)
+
+    def on_event(ev):
+        emit(ev.kind, process=ev.process, since_s=ev.since_s)
+        if ev.kind == "meeting.detected":
+            from agents_relay.notifications import emit_notification
+
+            emit_notification(
+                kernel.relay_config,
+                type="meeting.detected",
+                title=f"Meeting detected: {ev.process}",
+                body="A call process is holding the microphone. Record + transcribe?",
+                severity="info",
+                workspace=ws.id,
+                source="agents-ears",
+                dedupe_key=f"meeting.detected:{ev.process}:{int(ev.ts // 900)}",
+            )
+
+    WATCH.start(
+        cfg.meeting_allowlist,
+        float(params.get("interval_s") or cfg.watch_interval_s),
+        on_event=on_event,
+    )
+    emit("voice.state", watch=True)
+    return {"watch_running": True, "interval_s": float(params.get("interval_s") or cfg.watch_interval_s)}
+
+
+def _b_meeting_events(kernel, params, _caller, _scope):
+    from agents_ears.topics import tail
+
+    n = int(params.get("n") or 50)
+    topic = str(params.get("topic") or "meeting.detected")
+    return {"topic": topic, "events": tail(topic, n=n)}
+
+
+def _b_ears_capture(kernel, params, _caller, scope):
+    action = str(params.get("action") or "status")
+    from agents_ears.capture import SESSION as CAPTURE, capture_available
+    from agents_ears.topics import emit
+
+    if action == "status":
+        return CAPTURE.status()
+    if action == "start":
+        if not capture_available():
+            raise VerbError("missing_capability", "pyaudiowpatch is not installed on this host (agents-ears[capture])", {"surface": "ears.capture"})
+        source = str(params.get("source") or "loopback")
+        CAPTURE.start(source)
+        emit("capture.state", running=True, source=source)
+        return {"running": True, "source": source}
+    if action == "stop":
+        ws = _scope_workspace(kernel, scope)
+        import time as _time
+
+        target = Path(ws.dir) / "captures" / f"capture-{int(_time.time())}.wav"
+        res = CAPTURE.stop_to_wav(target)
+        emit("capture.state", running=False, **{k: v for k, v in res.items() if k != "ok"})
+        if res.get("ok"):
+            res["workspace_path"] = str(target.relative_to(Path(ws.dir)))
+        return res
+    raise VerbError("invalid_request", f"unknown ears.capture action {action!r}", {"surface": "ears.capture"})
+
+
+def _b_meeting_archive(kernel, params, _caller, scope):
+    """Land a finished meeting in the workspace: note + artifact cards.
+
+    Writes ``meetings/<ts>-<process>.md`` (metadata + transcript, speaker
+    labels stay the honest SPEAKER placeholder) and registers the wav and
+    the note through ``runner.artifacts`` — the index rows are what sync
+    projects into ``artifact:*`` datoms. No LLM summary here: the note is
+    the honest record; richer summarization is the attachable flow path.
+    """
+    ws = _scope_workspace(kernel, scope)
+    rel = _require_str(params, "wav", "meeting.archive")
+    wav = _confined(Path(ws.dir), rel, surface="meeting.archive")
+    if not wav.is_file():
+        raise VerbError("not_found", "audio file not found in workspace", {"path": rel})
+    transcript = str(params.get("transcript") or "").strip()
+    process = str(params.get("process") or "meeting").strip() or "meeting"
+    proc_slug = "".join(c if c.isalnum() else "-" for c in process.lower()).strip("-") or "meeting"
+    title = str(params.get("title") or "").strip()
+    duration_s = params.get("duration_s")
+    if duration_s is not None and not isinstance(duration_s, (int, float)):
+        raise VerbError("invalid_request", "meeting.archive duration_s must be a number")
+
+    import time as _time
+
+    stamp = _time.strftime("%Y%m%d-%H%M%S", _time.localtime())
+    note_rel = f"meetings/{stamp}-{proc_slug}.md"
+    note = _confined(Path(ws.dir), note_rel, surface="meeting.archive")
+    lines = [
+        f"# {title or f'Meeting — {process}'}",
+        "",
+        f"- captured: {stamp}",
+        f"- process: {process}",
+        f"- audio: {rel}",
+    ]
+    if duration_s is not None:
+        lines.append(f"- duration: {float(duration_s):.1f}s")
+
+    speakers, diarize_err = None, None
+    try:
+        from agents_ears.diarize import diarize_wav
+        from agents_ears.models import list_packs
+        from agents_ears.config import load_config
+
+        packs = list_packs(load_config().models_path())
+        if packs["speaker"]["present"] and packs["vad"]["present"]:
+            res = diarize_wav(wav)
+            if res.get("ok"):
+                speakers = res["rows"]
+            else:
+                diarize_err = res.get("error")
+        else:
+            diarize_err = "speaker/vad model packs absent (agents-ears models fetch)"
+    except Exception as e:  # noqa: BLE001 — degrade honestly: note records why
+        diarize_err = f"{type(e).__name__}: {e}"
+    if speakers:
+        lines.append(f"- speakers: {len({r['speaker'] for r in speakers})} (diarized)")
+        lines += ["", "## Speaker turns", ""]
+        for r in speakers:
+            lines.append(f"- {r['t0']:.1f}s–{r['t1']:.1f}s {r['speaker']}")
+    else:
+        lines.append(f"- speakers: SPEAKER (placeholder — {diarize_err})")
+    lines += ["", "## Transcript", "", transcript or "(no transcript)"]
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # register_artifact_bytes (not _file): captures/ and meetings/ are the
+    # caller-confined spool dirs, not one of the harness's artifact source
+    # roots — the bytes path is the same one tools use for generated output.
+    from runner.artifacts import register_artifact_bytes
+
+    refs = [
+        register_artifact_bytes(wav.read_bytes(), ws=ws, name=wav.name, mime="audio/wav", module="builtin.meet", tool="meeting.archive"),
+        register_artifact_bytes(note.read_bytes(), ws=ws, name=note.name, mime="text/markdown", module="builtin.meet", tool="meeting.archive"),
+    ]
+    from agents_ears.topics import emit
+
+    emit("meeting.ended", process=process, note=note_rel, artifacts=[r.get("id") for r in refs])
+    return {
+        "note": note_rel,
+        "wav": rel,
+        "artifacts": [{"id": r.get("id"), "name": r.get("name"), "size": r.get("size")} for r in refs],
+    }
+
+
 # ---------------------------------------------------------------------------
 # pack catalog
 #
@@ -1419,6 +1884,14 @@ def _probe_modules(*modules: str) -> Callable[[Any], str | None]:
 
 def _probe_groq(kernel) -> str | None:
     return _groq_probe(kernel)
+
+
+def _probe_voice_transcribe(kernel) -> str | None:
+    # Local-first: a configured eureka --ear lane satisfies STT; otherwise
+    # the STT provider registry probe decides (groq, openai, local-whisper).
+    if _ears_eureka_url():
+        return None
+    return _probe_stt(kernel)
 
 
 def _probe_always(_kernel) -> str | None:
@@ -1892,9 +2365,9 @@ PACKS: list[dict[str, Any]] = [
             {
                 "verb": "voice.transcribe",
                 "binding": _b_voice_transcribe,
-                "probe": _probe_stt,
+                "probe": _probe_voice_transcribe,
                 "affordances": ["sync", "batch"],
-                "description": "Batch STT over a workspace-confined audio file through the configured provider registry (groq, openai, or local-whisper). Loudly refuses missing providers instead of falling back.",
+                "description": "Batch STT over a workspace-confined audio file — eureka --ear lane when configured, else the configured provider registry (groq, openai, or local-whisper). Loudly refuses missing providers instead of falling back.",
                 "signature": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}},
             },
             {
@@ -1910,12 +2383,117 @@ PACKS: list[dict[str, Any]] = [
                 },
             },
             {
+                "verb": "voice.speak",
+                "binding": _b_voice_speak,
+                "probe": _probe_voice_local,
+                "affordances": ["sync", "batch"],
+                "description": "Local TTS — sherpa-onnx OfflineTts over a fetched pack (agents-voice models fetch), returns wav bytes as base64. voice=<name> selects a cached clone (agents-voice voicepack add) with pack=tts-zipvoice — zero-shot, no training. The offline counterpart to voice.synthesize (Groq cloud).",
+                "signature": {
+                    "type": "object",
+                    "required": ["text"],
+                    "properties": {"text": {"type": "string"}, "pack": {"type": "string"}, "voice": {"type": "string"}, "speed": {"type": "number"}, "steps": {"type": "integer"}},
+                },
+            },
+            {
                 "verb": "voice.duplex",
                 "binding": None,
                 "declared": "missing",
                 "reason": "no duplex transport exists over abi/v1 SSE — it cannot carry live browser microphone upstream",
                 "description": "Live duplex voice session. Stays missing until a real bidirectional transport exists.",
                 "signature": _OBJECT_SCHEMA,
+            },
+        ],
+    },
+    {
+        # agents-ears (local ears/voice-input pack): KWS wake, streaming +
+        # offline sherpa STT, ConsentStore meeting detection, WASAPI loopback
+        # capture, JSONL topic spool. Detection never captures — the popup a
+        # plugin renders on meeting.detected is the user's decision point;
+        # ears.capture is the explicit second verb.
+        "name": "ears",
+        "version": "v1",
+        "verbs": [
+            {
+                "verb": "ears.status",
+                "binding": _b_ears_status,
+                "probe": _probe_ears,
+                "description": "Ears engine/model/watcher/capture readiness — booleans and paths, never secrets.",
+                "signature": _OBJECT_SCHEMA,
+            },
+            {
+                "verb": "stt.transcribe",
+                "binding": _b_stt_transcribe,
+                "probe": _probe_ears_engine,
+                "affordances": ["sync", "batch", "local"],
+                "description": "Local STT over a workspace-confined audio file via sherpa-onnx (offline whisper lane default, 'streaming' for the zipformer online recognizer). Emits transcript.delta.",
+                "signature": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}, "lane": {"type": "string"}}},
+            },
+            {
+                "verb": "meeting.status",
+                "binding": _b_meeting_status,
+                "probe": _probe_ears,
+                "description": "Meeting detection state: watcher on/off, allowlisted mic-holders right now, recent detected/ended events.",
+                "signature": _OBJECT_SCHEMA,
+            },
+            {
+                "verb": "meeting.watch",
+                "binding": _b_meeting_watch,
+                "probe": _probe_ears,
+                "description": "Start/stop the ConsentStore mic watcher. meeting.detected emits a notification (the popup path) + topic row — detection only, never captures audio.",
+                "signature": {"type": "object", "properties": {"action": {"type": "string"}, "interval_s": {"type": "number"}}},
+            },
+            {
+                "verb": "meeting.events",
+                "binding": _b_meeting_events,
+                "probe": _probe_ears,
+                "description": "Tail an ears topic spool (meeting.detected/ended, transcript.delta, voice.state, capture.state).",
+                "signature": {"type": "object", "properties": {"topic": {"type": "string"}, "n": {"type": "integer"}}},
+            },
+            {
+                "verb": "ears.capture",
+                "binding": _b_ears_capture,
+                "probe": _probe_ears,
+                "description": "Explicit host audio capture: start mic/loopback recording, stop and write a 16kHz wav into the workspace captures/ dir. Never fires from detection alone.",
+                "signature": {"type": "object", "properties": {"action": {"type": "string"}, "source": {"type": "string"}}},
+            },
+            {
+                "verb": "stt.listen",
+                "binding": _b_stt_listen,
+                "probe": _probe_ears_listen,
+                "affordances": ["sync", "local"],
+                "description": "Live transcript lane: attach an ASR consumer to the capture session (or open one) and emit transcript.delta topic rows while it runs. vad=true gates on silero utterance segments decoded by the offline whisper lane (bounded final rows, no partial deltas). Speaker labels are the SPEAKER placeholder until speaker.diarize exists.",
+                "signature": {"type": "object", "properties": {"action": {"type": "string"}, "source": {"type": "string"}, "vad": {"type": "boolean"}}},
+            },
+            {
+                "verb": "meeting.archive",
+                "binding": _b_meeting_archive,
+                "probe": _probe_modules("agents_ears", "runner.artifacts"),
+                "description": "Land a finished meeting in the workspace: writes meetings/<ts>-<process>.md (metadata + transcript) and registers wav + note as workspace artifacts — the rows sync projects into artifact:* datoms.",
+                "signature": {
+                    "type": "object",
+                    "required": ["wav"],
+                    "properties": {
+                        "wav": {"type": "string"},
+                        "transcript": {"type": "string"},
+                        "process": {"type": "string"},
+                        "title": {"type": "string"},
+                        "duration_s": {"type": "number"},
+                    },
+                },
+            },
+            {
+                "verb": "ears.wake",
+                "binding": _b_ears_wake,
+                "probe": _probe_ears_wake,
+                "description": "Wake-word lane: attach the sherpa KeywordSpotter to the capture session (mic default) — wake.detected topic rows on keyword hits. Detection only; routing the hit is the caller's decision.",
+                "signature": {"type": "object", "properties": {"action": {"type": "string"}, "source": {"type": "string"}}},
+            },
+            {
+                "verb": "speaker.diarize",
+                "binding": _b_speaker_diarize,
+                "probe": _probe_ears_diarize,
+                "description": "Speaker diarization over a captured meeting wav: silero segments -> speaker-embedding clusters -> SPEAKER_N rows (generic vectors, no enrollment).",
+                "signature": {"type": "object", "properties": {"wav": {"type": "string"}, "threshold": {"type": "number"}}, "required": ["wav"]},
             },
         ],
     },

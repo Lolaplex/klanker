@@ -23,6 +23,7 @@ dependencies = [
     "agents-calendar>=0.3.0,<1",
     "agents-keys>=0.0.5",
     "agents-voice>=0.2.0",
+    "agents-ears>=0.1.0",
     "agents-store>=0.0.1",
     "agents-wire>=0.2.0,<1",
     "agents-browser>=0.48.0",

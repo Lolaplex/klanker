@@ -1,0 +1,104 @@
+agents-ears live lane + real detection e2e (2026-12-12, this box,
+spike venv py3.11 sherpa 2.0.4 + pyaudiowpatch 0.2.12.9, agents-ears@1da78f7)
+
+== ConsentStore hive correction (was silently blind) ==
+watch.py pointed at DeviceAccess\Global\{2EEF81BE-...}\ConsentStore —
+empty legacy stub on this build, mic_holders() always [].
+Real hive: HKCU\Software\Microsoft\Windows\CurrentVersion\
+CapabilityAccessManager\ConsentStore\microphone. Win32 apps nest under
+NonPackaged keyed by full path (C:#dir#bin#app.exe).
+Live truth while probing: real Discord.exe holds visible in NonPackaged,
+plus 3 STALE entries (LastUsedTimeStop==0 from crashed/killed processes,
+oldest since_s Nov 2024) — dead processes can't hold a mic, so
+meeting_holders now psapi-liveness-checks NonPackaged image paths and
+drops phantoms (packaged keys keep registry truth).
+
+== ConsentStore timing ==
+Entries materialize only when audio actually flows (frame reads), not
+at stream open. A renamed venv exe registers under the REAL base image
+(Python311#python.exe), not the shim name — allowlist leaf matching
+means binary-name spoofing via renamed shims doesn't work.
+
+== e2e: detection (spike venv, agents-ears editable) ==
+MicWatcher(allowlist=['python.exe'], 1s) + python.exe holding mic dev 1
+via pyaudiowpatch reads:
+  EVENT meeting.detected  process=python.exe  (~1.6s after hold start)
+  holder released ->      EVENT meeting.ended (~4s)
+  E2E PASS — decline path trivially true: detection never captures.
+
+== e2e: live transcript lane (loopback + SAPI playback) ==
+LISTEN.start('loopback') -> ok, owns_capture=true
+SAPI speech "this is a live meeting transcript test from the ears lane"
+through the whole-mix -> 10 transcript.delta rows, all
+speaker='SPEAKER' (placeholder, speaker.diarize unbound), final=True
+row on stop. E2E PASS. Sample:
+  SPEAKER |  THIS | final: False
+  SPEAKER |  MEETING | final: False
+  ...final: ON THIS MEETING TRANSCURPED TEST FROM ZEALSLANNA
+(zipformer-en word accuracy on SAPI-over-loopback is rough — model
+tier issue, the delta pipeline contract is what this proves.)
+
+== kws + streaming through the package ==
+agents-ears kws-test out/hey_klanker.wav -> {"hits":["HEY KLANKER"]}
+agents-ears transcribe --lane streaming -> text (garbles coined words,
+documented model-tier issue).
+
+== 2026-12-12 pass 2: notify fast path + wake lane ==
+
+Detection latency — RegNotifyChangeKeyValue on the mic hive is now the
+trigger; the poll interval is a backstop (each async registration fires
+once -> re-arm after signal, never while pending). Measured with
+interval_s=30 so only the notify path can fire fast:
+  spawn->detect: 0.669s   (process start + Windows' own consent write)
+  consent-write->event lag: 0.034s   <- our path, down from ~1.6s poll-bound
+
+Wake lane landed: agents_ears/wake.py — WakeListener attaches a KWS
+consumer to the capture session (mic default), chunks queue into a
+worker running spot_chunks; hit -> wake.detected topic row + hits list.
+ears_wake MCP tool, `agents-ears wake` CLI, ears.wake kernel verb
+(engine+keywords-gated -> declared-missing on bare hosts).
+Live e2e (e2e_wake.py): SAPI 'hey klanker' x4 through speakers ->
+loopback -> wake.detected row {'keyword':'HEY KLANKER'} + hits. PASS.
+Caveat: the 22050Hz wav fixture through speaker->loopback resampling
+does NOT hit KWS offline either — fixture-quality issue, not a lane
+bug (spot_chunks hits on the file directly and on SAPI-voice capture).
+
+== 2026-12-12 pass 3: VAD-gated utterance lane ==
+listen --vad: silero segments buffer speech; each finished utterance
+decodes once through offline whisper -> transcript.delta lane=vad+offline,
+final=True, t0/t1 bounded. Silence never decoded. Wired through
+LISTEN.start(source, vad), ears_listen vad param, stt.listen vad param.
+Fix caught live: sherpa-onnx Vad.front is a PROPERTY (calling it invokes
+the SpeechSegment -> TypeError). e2e_listen_vad.py: SAPI utterance ->
+2 bounded deltas. whisper-tiny garbles SAPI cadence — model tier,
+contract proven. speaker.diarize still unbound (no speaker-embedding
+models in models_dir).
+
+== 2026-12-12 pass 4: speaker.diarize + models registry ==
+`agents-ears models list|fetch` — pinned pack registry (kws/asr-streaming/
+asr-offline/vad/speaker -> sherpa-onnx release assets); fetched
+wespeaker_en_voxceleb_resnet34_LM.onnx (25MB) into models_dir/speaker.
+NOT a custom voice — generic embedding extractor, clusters SPEAKER_N,
+no enrollment.
+
+diarize.py: VAD -> ~4s windows -> wespeaker embeddings -> greedy cosine
+clustering (threshold 0.65) -> SPEAKER_N rows, adjacent same-cluster
+windows merged. Window-size lesson measured: at 2s same-voice cosine
+dips to 0.14 below cross-voice 0.64 (content confounds); at 4s same is
+0.76-0.82 vs cross 0.36-0.56 — clean cut.
+e2e two_speakers.wav (SAPI Hedda vs Zira, 4 alternating turns):
+speakers=2, rows alternate SPEAKER_1/SPEAKER_2 exactly per truth.
+speaker.diarize flipped declared-missing -> probed (vad+speaker packs);
+meeting.archive writes real '## Speaker turns' when packs exist, else
+placeholder + reason.
+
+== regression ==
+python tests/run_all_tests.py: 15/15 (listen plumbing, delta shape,
+speaker placeholder, honest missing-models/missing-stream errors,
+discard-without-wav; wake lane hit emission, queue sentinel, status
+shape, honest errors).
+python tests/run_all_tests.py: 22/22 (+ vad lane, windows/cluster seams).
+klanker tests/test_kernel_wave_a4.py: 22/22 (incl. stt.listen,
+meeting.archive note+artifact roundtrip, ears.wake declared-missing,
+speaker.diarize declared-missing).
+web: tsc --noEmit clean; plugins.test 9/9.
