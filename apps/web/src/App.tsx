@@ -28,8 +28,9 @@ import { Dialog } from "./components/ui/Dialog";
 import { createDeltaQueue } from "./chatPersist";
 import { appendComposerDraft } from "./composerDraft";
 import type { ActiveMissionRow, SessionRow } from "./components/KlankerList";
-import { listMissionJobs } from "./services/missionControl";
-import { upsertDelegationChip, type DelegationChip } from "./services/delegationChips";
+import { cancelMissionJob, listMissionJobs } from "./services/missionControl";
+import { upsertDelegationChip, upsertJobChip, type DelegationChip } from "./services/delegationChips";
+import { actOnNeedsYou } from "./services/needsYouApi";
 import {
   ChatBucket,
   TurnBusy,
@@ -644,6 +645,52 @@ export function App() {
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers are stable shell wiring
     [effectiveSelWs, openMissionsTab]
+  );
+  const cancelDelegationTarget = useCallback(
+    (row: DelegationChip) => {
+      if (!activeInstance) return;
+      const ws = row.workspace || effectiveSelWs;
+      const jobId = row.jobId || row.runId || row.taskId;
+      if (!ws || !jobId) return;
+      void cancelMissionJob(activeInstance, ws, jobId)
+        .then(() => {
+          invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
+          pushToast(`cancelled job ${jobId}`, "info");
+        })
+        .catch((e) => pushToast(e instanceof Error ? e.message : String(e), "error"));
+    },
+    [activeInstance, effectiveSelWs, pushToast]
+  );
+  const approveDelegationTarget = useCallback(
+    (row: DelegationChip) => {
+      if (!activeInstance || !row.needsYouId) {
+        openDelegationTarget(row);
+        return;
+      }
+      void actOnNeedsYou(activeInstance, row.needsYouId, "approve")
+        .then(() => pushToast("blocked work approved", "info"))
+        .catch((e) => pushToast(e instanceof Error ? e.message : String(e), "error"));
+    },
+    [activeInstance, openDelegationTarget, pushToast]
+  );
+  const replyDelegationTarget = useCallback(
+    (row: DelegationChip) => {
+      if (!activeInstance || !row.needsYouId) {
+        openDelegationTarget(row);
+        return;
+      }
+      void (async () => {
+        const note = await dialogs.prompt("Reply to the blocked job", { placeholder: "guidance, answer, or approval note" });
+        if (!note?.trim()) return;
+        try {
+          await actOnNeedsYou(activeInstance, row.needsYouId || "", "reply", { note: note.trim() });
+          pushToast("reply sent", "info");
+        } catch (e) {
+          pushToast(e instanceof Error ? e.message : String(e), "error");
+        }
+      })();
+    },
+    [activeInstance, openDelegationTarget, pushToast]
   );
   const selectHerderMainStream = useCallback(() => {
     setActivePluginTab(null);
@@ -1329,8 +1376,8 @@ export function App() {
         tree.refreshPersonas(ev.workspace || undefined);
       } else if (ev.kind === "remote.changed") {
         void inst.refreshInstances();
-      } else if (ev.kind.startsWith("delegation.")) {
-        setDelegationChips((rows) => upsertDelegationChip(rows, ev));
+      } else if (ev.kind.startsWith("delegation.") || ev.kind.startsWith("job.")) {
+        setDelegationChips((rows) => ev.kind.startsWith("job.") ? upsertJobChip(rows, ev) : upsertDelegationChip(rows, ev));
         const ws = ev.workspace || selWs;
         if (activeInstance && ws) {
           invalidateSWR(swrKey(activeInstance.id, ws, "mission-count"));
@@ -1874,6 +1921,10 @@ export function App() {
         reasoning: !providerIsAcp ? reasoning : undefined,
         turn_mode: providerIsAcp ? "auto" : readTurnMode(),
         attachments: attachments && attachments.length ? attachments : undefined,
+        // ORCH-2/4 race safety: if the server-side lease is still held for a
+        // beat after the client became editable, enqueue instead of surfacing
+        // a steer/409 conflict. Deliberate mid-turn input still uses steer.
+        queue_if_busy: true,
       };
       sendBody = applyUnboundedPayload(sendBody);
       // A dead client stream (iOS "Load failed", suspend, network switch) is
@@ -1960,6 +2011,19 @@ export function App() {
                   ...item,
                   messages: item.messages.map((m) =>
                     m.id === assistantId ? { ...m, tokens_in: turnTokensIn, tokens_out: turnTokensOut, cost_usd: turnCostUsd, model: turnModel || m.model } : m
+                  ),
+                }))
+              );
+            } else if (ev.type === "queued") {
+              const queueText = ev.position && ev.position > 1
+                ? `Queued behind ${ev.position - 1} message${ev.position === 2 ? "" : "s"} — Klanker will answer when the active turn finishes.`
+                : "Queued — Klanker will answer when the active turn finishes.";
+              setStreamStatusFor(bk, queueText);
+              setChats((prev) =>
+                mapChat(prev, selKey, chatId, (item) => ({
+                  ...item,
+                  messages: item.messages.map((m) =>
+                    m.id === assistantId ? { ...m, content: queueText, elapsed_ms: Date.now() - started } : m
                   ),
                 }))
               );
@@ -3070,6 +3134,9 @@ export function App() {
                     }}
                     delegationRows={delegationChips}
                     onOpenDelegation={openDelegationTarget}
+                    onCancelDelegation={cancelDelegationTarget}
+                    onApproveDelegation={approveDelegationTarget}
+                    onReplyDelegation={replyDelegationTarget}
                     emptyState={(() => {
                       const rawWorkdir = (selectedWsRow?.workdir || "").trim().replace(/[\\/]+$/, "");
                       const isInternalScratchWorkdir = /(?:^|[\\/])workspaces[\\/][^\\/]+[\\/]work$/i.test(rawWorkdir);

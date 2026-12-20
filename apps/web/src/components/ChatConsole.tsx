@@ -17,7 +17,7 @@ import { ArtifactStrip } from "./ArtifactStrip";
 import type { CheckpointAction } from "./CheckpointCard";
 const LazyCheckpointCard = React.lazy(() => import("./CheckpointCard").then((m) => ({ default: m.CheckpointCard })));
 import { CopyButton } from "./CopyButton";
-import { DelegationChips } from "./DelegationChips";
+const LazyDelegationChips = React.lazy(() => import("./DelegationChips").then((m) => ({ default: m.DelegationChips })));
 import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
 import { ThinkingAccordion } from "./ThinkingAccordion";
@@ -105,6 +105,9 @@ interface ChatConsoleProps {
   /** Inline delegation lifecycle rows for the Main-Client stream. */
   delegationRows?: DelegationChip[];
   onOpenDelegation?: (row: DelegationChip) => void;
+  onCancelDelegation?: (row: DelegationChip) => void;
+  onApproveDelegation?: (row: DelegationChip) => void;
+  onReplyDelegation?: (row: DelegationChip) => void;
   /** FIFO approval queue position (`1/N`) for the visible row. */
   approvalQueue?: { index: number; total: number };
   /** Small persona mark for the thinking line. The shell owns the state. */
@@ -156,6 +159,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   emptyState,
   delegationRows = [],
   onOpenDelegation,
+  onCancelDelegation,
+  onApproveDelegation,
+  onReplyDelegation,
   approvalQueue,
   thinkingMark,
   visibleWindow = 80,
@@ -624,7 +630,17 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
           })
         )}
 
-        <DelegationChips rows={delegationRows} onOpen={onOpenDelegation} />
+        {delegationRows.length > 0 && (
+          <React.Suspense fallback={null}>
+            <LazyDelegationChips
+              rows={delegationRows}
+              onOpen={onOpenDelegation}
+              onCancel={onCancelDelegation}
+              onApprove={onApproveDelegation}
+              onReply={onReplyDelegation}
+            />
+          </React.Suspense>
+        )}
         {(!timelineTargetId || !timelineTargetInWindow) && messages.length > 0 ? timelineNode : null}
         {(isLoading || (remoteActive && last?.role === "user")) && !streamingBubble && (
           <div className="flex flex-col items-start">

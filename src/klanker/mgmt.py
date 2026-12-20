@@ -2522,6 +2522,43 @@ def _public_workspace_job(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _public_supervised_job(row: dict[str, Any]) -> dict[str, Any]:
+    """ORCH job wire shape for one RunSupervisor manifest."""
+    run_id = str(row.get("run_id") or "")
+    return {
+        "run_id": run_id,
+        "job_id": str(row.get("job_id") or run_id),
+        "id": str(row.get("job_id") or run_id),
+        "persona": str(row.get("persona") or ""),
+        "session_id": str(row.get("session_id") or ""),
+        "mode": str(row.get("mode") or "interactive"),
+        "status": str(row.get("status") or ""),
+        "started_at": row.get("started_at"),
+        "updated_at": row.get("updated_at"),
+        "last_seq": int(row.get("last_seq") or 0),
+        "mission_id": str(row.get("mission_id") or ""),
+        "specialist_id": str(row.get("specialist_id") or ""),
+        "title": str(row.get("title") or ""),
+        "prompt": str(row.get("title") or ""),
+        "step_summary": str(row.get("step_summary") or ""),
+        "summary": str(row.get("step_summary") or ""),
+        "trigger_id": str(row.get("trigger_id") or ""),
+        "turns": list(row.get("turns") or []),
+        "artifacts": list(row.get("artifacts") or []),
+        "error": str(row.get("error") or ""),
+    }
+
+
+def _supervised_workspace_jobs(ws) -> list[dict[str, Any]]:
+    try:
+        from agents_relay.run_supervisor import RunSupervisor
+
+        supervisor = RunSupervisor(ws.relay_state / "runs")
+        return [_public_supervised_job(row) for row in supervisor.list_runs(ws_id=ws.id)]
+    except Exception:  # noqa: BLE001 - legacy compatibility rows still surface below
+        return []
+
+
 def _workspace_job_store(ws):
     from agents_relay.workspaces import _session_store
 
@@ -2604,13 +2641,28 @@ def _workspace_jobs_route(h: Any, method: str, path: str, query: dict[str, str])
         h.send_error(404, "unknown workspace")
         return
     if method == "GET" and len(parts) == 5:
+        rows = _supervised_workspace_jobs(ws)
+        seen = {str(row.get("job_id") or row.get("run_id") or row.get("id") or "") for row in rows}
         try:
             from agents_relay.coding_jobs import list_jobs
 
-            rows = [_public_workspace_job(row) for row in list_jobs(ws)]
+            for row in [_public_workspace_job(row) for row in list_jobs(ws)]:
+                key = str(row.get("job_id") or row.get("run_id") or row.get("id") or "")
+                if key and key in seen:
+                    continue
+                rows.append(row)
+                if key:
+                    seen.add(key)
         except Exception as exc:  # noqa: BLE001
-            h._write_json({"ok": False, "workspace": ws.id, "jobs": [], "error": str(exc)}, 503)
-            return
+            if not rows:
+                h._write_json({"ok": False, "workspace": ws.id, "jobs": [], "error": str(exc)}, 503)
+                return
+        mission_filter = str(query.get("mission_id") or "").strip()
+        specialist_filter = str(query.get("specialist_id") or "").strip()
+        if mission_filter:
+            rows = [row for row in rows if str(row.get("mission_id") or "") == mission_filter]
+        if specialist_filter:
+            rows = [row for row in rows if str(row.get("specialist_id") or row.get("persona") or "") == specialist_filter]
         rows.sort(key=lambda row: str(row.get("created_at") or row.get("updated_at") or ""), reverse=True)
         h._write_json({"ok": True, "workspace": ws.id, "jobs": rows}, 200)
         return
@@ -2618,6 +2670,35 @@ def _workspace_jobs_route(h: Any, method: str, path: str, query: dict[str, str])
         job_id = urllib.parse.unquote(parts[5])
         if not job_id:
             h.send_error(400, "job id is required")
+            return
+        try:
+            from agents_relay.run_supervisor import RunSupervisor
+
+            supervisor = RunSupervisor(ws.relay_state / "runs")
+            supervised = supervisor.get_run(job_id)
+        except Exception:  # noqa: BLE001 - fall through to the legacy lane
+            supervisor = None
+            supervised = None
+        if supervised is not None:
+            from agents_relay.web import cancel_run
+
+            outcome = cancel_run(job_id, workspace=ws.id)
+            if outcome is None:
+                h.send_error(404, "unknown job")
+                return
+            if outcome.get("already_terminal"):
+                h.send_error(409, f"job is already {outcome.get('status') or 'terminal'}")
+                return
+            latest = supervisor.get_run(job_id) if supervisor is not None else None
+            job = _public_supervised_job(latest or {**supervised, "status": "canceled"})
+            job["status"] = str(job.get("status") or "canceled")
+            h._write_json({
+                "ok": True,
+                "job": job,
+                "run_id": job_id,
+                "status": job["status"],
+                "worker_terminated": bool(outcome.get("worker_terminated")),
+            }, 200)
             return
         _cancel_workspace_job(h, ws, job_id)
         return

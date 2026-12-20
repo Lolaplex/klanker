@@ -203,8 +203,11 @@ describe("HERDER-UI-FINAL oracle (d): specialists surface", () => {
       React.createElement(SpecialistsTab, {
         workspace: "mainpc",
         specialists: [
-          { id: "buchhaltung", name: "Buchhaltung", role: "finance", accepts_messages: true },
+          { id: "buchhaltung", name: "Buchhaltung", role: "finance", accepts_messages: true, capabilities: ["ledger", "invoice"] },
           { id: "qa", name: "QA", role: "testing", accepts_messages: false },
+        ],
+        jobs: [
+          { id: "job-1", status: "running", prompt: "reconcile ledger", specialist_id: "buchhaltung", step_summary: "reconciling ledger" },
         ],
       } as never)
     );
@@ -216,6 +219,9 @@ describe("HERDER-UI-FINAL oracle (d): specialists surface", () => {
       assert.ok(tab.textContent?.includes("finance"), "role chip missing");
       const liveRow = document.querySelector('[data-specialist-row="buchhaltung"]') as HTMLElement;
       assert.equal(liveRow.dataset.specialistActive, "true");
+      assert.ok(document.querySelector('[data-specialist-avatar="buchhaltung"] [data-state]'), "animated specialist activity avatar missing");
+      assert.ok(document.querySelector('[data-specialist-job="buchhaltung"]'), "active specialist job pill missing");
+      assert.ok((document.querySelector('[data-specialist-capabilities="buchhaltung"]')?.textContent || "").includes("ledger"), "capability pill missing");
       const offRow = document.querySelector('[data-specialist-row="qa"]') as HTMLElement;
       assert.equal(offRow.dataset.specialistActive, "false");
       assert.ok(document.querySelector('[data-testid="new-specialist-btn"]'), "new specialist creation button missing");

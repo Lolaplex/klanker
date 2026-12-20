@@ -1434,7 +1434,7 @@ def _routine_mission_link(ws: "Workspace | None", job: dict[str, Any], job_run_i
         from . import mission_router
         from .store_domains import ensure_domains
 
-        conn = connect(Path(getattr(ws, "store_db", Path(ws.dir) / "store.db")), check_same_thread=False)
+        conn = connect(Path(getattr(ws, "store_db", None) or Path(getattr(ws, "dir", ".")) / "store.db"), check_same_thread=False)
         ensure_domains(conn)
         explicit = str(job.get("mission_id") or "").strip()
         if explicit:
@@ -1523,7 +1523,7 @@ def _routine_close_job(
         from . import mission_distiller
         from .store_domains import ensure_domains
 
-        conn = connect(Path(getattr(ws, "store_db", Path(ws.dir) / "store.db")), check_same_thread=False)
+        conn = connect(Path(getattr(ws, "store_db", None) or Path(getattr(ws, "dir", ".")) / "store.db"), check_same_thread=False)
         ensure_domains(conn)
         mission_distiller.distill_task_transition(
             conn, ws, mission_id=mission_id, task_id=job_run_id,

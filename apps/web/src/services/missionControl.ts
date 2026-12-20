@@ -1,6 +1,18 @@
 import type { KlankerInstance } from "../types/klanker";
 import { apiJson, apiRequest } from "./api";
 
+export interface MissionJobTurn {
+  id?: string;
+  ts?: string | number;
+  kind?: string;
+  title?: string;
+  text?: string;
+  status?: string;
+  error?: string;
+  steps?: Record<string, unknown>[];
+  [key: string]: unknown;
+}
+
 export interface MissionJob {
   id: string;
   status: string;
@@ -9,8 +21,16 @@ export interface MissionJob {
   result?: string;
   goal?: string;
   persona?: string;
+  title?: string;
+  mission_id?: string;
+  specialist_id?: string;
+  trigger_id?: string;
+  step_summary?: string;
+  error?: string;
+  turns?: MissionJobTurn[];
+  artifacts?: Record<string, unknown>[];
   created_at?: string;
-  updated_at?: string;
+  updated_at?: string | number;
   started_at?: string | number;
   finished_at?: string | number;
   [key: string]: unknown;
@@ -29,18 +49,32 @@ const wsPath = (workspace: string, suffix: string): string =>
 
 const text = (value: unknown): string => String(value ?? "");
 
+function objectList(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter((row): row is Record<string, unknown> => !!row && typeof row === "object" && !Array.isArray(row)).map((row) => ({ ...row }))
+    : [];
+}
+
 function normalizeJob(row: Record<string, unknown>): MissionJob {
-  const id = text(row.id || row.session || row.session_id);
+  const id = text(row.job_id || row.run_id || row.id || row.session || row.session_id);
   return {
     ...row,
     id,
     status: text(row.status || "queued").toLowerCase(),
-    prompt: text(row.prompt || row.goal || row.message || ""),
-    summary: text(row.summary || row.result || row.reply_summary || ""),
+    prompt: text(row.prompt || row.goal || row.message || row.title || ""),
+    summary: text(row.summary || row.result || row.reply_summary || row.step_summary || ""),
     goal: text(row.goal),
     persona: text(row.persona),
+    title: text(row.title),
+    mission_id: text(row.mission_id),
+    specialist_id: text(row.specialist_id || row.specialist),
+    trigger_id: text(row.trigger_id),
+    step_summary: text(row.step_summary),
+    error: text(row.error),
+    turns: objectList(row.turns) as MissionJobTurn[],
+    artifacts: objectList(row.artifacts),
     created_at: text(row.created_at),
-    updated_at: text(row.updated_at),
+    updated_at: typeof row.updated_at === "number" ? row.updated_at : text(row.updated_at),
   };
 }
 

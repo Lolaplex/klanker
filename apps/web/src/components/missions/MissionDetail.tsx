@@ -17,6 +17,7 @@ import { dialogs } from "../../services/dialogs";
 import { api, fetchArtifact } from "../../services/api";
 import { cancelMissionJob, listMissionJobs, type MissionJob } from "../../services/missionControl";
 import { clipText, groupLinks, missionStatusClass, missionTimeText, transcriptEvidenceSnippet } from "./missionFormat";
+import { JobTimeline } from "./JobTimeline";
 import { SurfaceShell, surfaceBtnClass, surfaceIconBtnClass } from "../SurfaceShell";
 
 const MISSION_STATUSES = ["active", "waiting", "blocked", "done", "archived"] as const;
@@ -329,6 +330,10 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
     () => new Set((mission?.links || []).filter((l) => (l.kind || "").toLowerCase() === "artifact").map((l) => l.ref)),
     [mission]
   );
+  const missionJobs = useMemo(() => {
+    const rows = jobsSwr.data || [];
+    return rows.filter((job) => job.mission_id === missionId || taskRefs.has(job.id));
+  }, [jobsSwr.data, missionId, taskRefs]);
   const otherMissions = useMemo(
     () => (listSwr.data || []).filter((m) => m.mission_id !== missionId && (m.meta.status || "").toLowerCase() !== "archived"),
     [listSwr.data, missionId]
@@ -741,6 +746,20 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
           </div>
         </div>
       )}
+
+      {/* ORCH-4 mission cockpit: durable jobs, expandable down to turns/steps. */}
+      <section className="flex flex-col gap-1.5" aria-label="Mission jobs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[10px] uppercase tracking-wider text-ink-dim">jobs</div>
+          {jobsSwr.isLoading && <div className="text-[10px] text-ink-dim">syncing jobs…</div>}
+        </div>
+        <JobTimeline
+          jobs={missionJobs}
+          onInspect={onOpenJobs ? inspectJob : undefined}
+          onCancel={cancelJob}
+          busyJob={busyJob}
+        />
+      </section>
 
       {/* Curated timeline */}
       <section className="flex flex-col gap-1.5" aria-label="Curated timeline">

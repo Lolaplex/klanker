@@ -287,11 +287,9 @@ export function MissionsOverview({
         </SurfaceSection>
       )}
 
-      <MissionSection label="active missions" missions={groups.active} empty="no active missions." onOpen={setSelected} />
-      {groups.blocked.length > 0 && (
-        <MissionSection label="blocked / waiting" missions={groups.blocked} empty="" onOpen={setSelected} />
-      )}
-      <MissionSection label="recent / done" missions={groups.done} empty="no completed missions yet." onOpen={setSelected} />
+      <MissionSection label="Active & Needs You" missions={[...groups.active, ...groups.blocked]} empty="no active missions or blocked work." onOpen={setSelected} />
+      <MissionSection label="Standing & Recurring" missions={groups.standing} empty="no standing or recurring missions." onOpen={setSelected} />
+      <MissionSection label="Completed / Archived" missions={groups.done} empty="no completed missions yet." onOpen={setSelected} />
 
     </SurfaceShell>
   );

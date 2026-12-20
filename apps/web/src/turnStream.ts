@@ -35,6 +35,7 @@ export type TurnEvent = {
   tier?: "fast" | "agent" | "deep" | string | number;
   mode?: string;
   round?: number;
+  position?: number;
   quantum?: number;
   stall_score?: number;
   progress_rounds?: number;
@@ -259,7 +260,7 @@ async function consume(source: AsyncIterable<TurnEvent>, o: ResumableOpts): Prom
       }
       publishTurnEvent(ev);
       o.onEvent(ev);
-      if (ev.type === "trailer") return;
+      if (ev.type === "trailer" || ev.type === "queued") return;
     }
   } finally {
     clearTimeout(idleTimer);
