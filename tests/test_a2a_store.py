@@ -170,6 +170,17 @@ def test_claim_update_expiry_and_split_brain_winner(conn):
     with pytest.raises(A2AWireError, match="claim_fenced"):
         record_a2a_claim(conn, loser, now=1_001, trusted_signers={DID_B})
 
+    # Once execution has visibly started, the deterministic split winner can
+    # no longer retroactively seize the same fence: that would authorize a
+    # second executor after the first one already entered its turn.
+    running_loser = claim(seed=SEED_B, claim_id="claim-b", message_id="msg-running",
+                          claimer_device_id="device-b")
+    record_a2a_claim(conn, running_loser, state="running", now=1_001, trusted_signers={DID_B})
+    running_winner = claim(claim_id="claim-a", message_id="msg-running",
+                           claimer_device_id="device-a")
+    with pytest.raises(A2AWireError, match="claim_fenced"):
+        record_a2a_claim(conn, running_winner, now=1_001, trusted_signers={DID_A})
+
     expired = claim(claim_id="claim-old", message_id="msg-expire", lease_sec=5)
     record_a2a_claim(conn, expired, now=1_001, trusted_signers={DID_A})
     higher = claim(seed=SEED_B, claim_id="claim-new", message_id="msg-expire",

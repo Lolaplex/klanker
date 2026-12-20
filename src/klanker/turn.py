@@ -258,6 +258,12 @@ def main(argv: list[str] | None = None) -> int:
         "AGENTS_SESSION_BIND_CMD",
         f'"{sys.executable}" -m klanker _session-gate '
         "{session} {tool}")
+    # The harness specialist tool runs in a fresh subprocess and cannot
+    # import klanker's canonical delegation lane. This argv-template seam
+    # hands every serve/web/Telegram/CLI turn the durable signed dispatcher.
+    os.environ.setdefault(
+        "AGENTS_SPECIALIST_DISPATCH_CMD",
+        f'"{sys.executable}" -m klanker.delegate_tool')
     _sess = session_from_argv(args)
     if _sess:
         os.environ.setdefault("AGENTS_PARENT_SESSION", _sess)

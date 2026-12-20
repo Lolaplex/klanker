@@ -19,7 +19,7 @@ from typing import Any, Callable
 from xml.sax.saxutils import escape, quoteattr
 
 from agents_store.db import connect
-from agents_wire.a2a import A2AWireError, sign_a2a_claim, sign_a2a_message
+from agents_wire.a2a import A2A_MAX_LEASE_SEC, A2AWireError, sign_a2a_claim, sign_a2a_message
 from agents_wire.canon import canonical_json_bytes
 
 from .a2a_store import (
@@ -224,7 +224,8 @@ def list_pending_a2a(store, *, now=None, target_personas=None) -> list[dict]:
 
     Terminal claims never re-fire. Active claimed/running leases and failed
     backoff leases are excluded until expiry; expired leases are eligible for
-    fenced takeover. Hop-exhausted envelopes are not dispatchable work.
+    fenced takeover except visibly running non-idempotent delegations.
+    Hop-exhausted envelopes are not dispatchable work.
     """
     conn = _conn(store)
     effective_now = _effective_now(now)
@@ -241,7 +242,15 @@ def list_pending_a2a(store, *, now=None, target_personas=None) -> list[dict]:
             continue
         if a2a_hops_exhausted(env):
             continue
-        if not _claim_pending(claims.get(message_id), effective_now):
+        claim = claims.get(message_id)
+        payload = env.get("payload") if isinstance(env.get("payload"), dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        if (metadata.get("delegation") is True
+                and str((claim or {}).get("state") or "") == "running"):
+            # Non-idempotent delegated work never gets an expired-running
+            # retry; dispatch_one would refuse it, so don't hot-loop it here.
+            continue
+        if not _claim_pending(claim, effective_now):
             continue
         out.append(env)
     out.sort(key=lambda env: (
@@ -431,6 +440,14 @@ def dispatch_one(
     if not callable(executor):
         raise TypeError("executor must be callable")
     max_attempts = _validate_max_attempts(max_attempts)
+    payload = msg_envelope.get("payload") if isinstance(msg_envelope.get("payload"), dict) else {}
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    delegated = metadata.get("delegation") is True
+    if delegated:
+        # A delegated task brief is not idempotent by contract. Retrying it
+        # through the generic A2A machinery would execute the same brief
+        # twice, so one failed specialist turn dead-letters immediately.
+        max_attempts = 1
     conn = _conn(store)
     effective_now = _effective_now(now)
     message_id = str((msg_envelope or {}).get("message_id") or "")
@@ -458,6 +475,11 @@ def dispatch_one(
         }
     if previous_state == "invalid":
         return {"status": "invalid_claim", "message_id": message_id}
+    if delegated and previous_state == "running":
+        # Lease expiry may recover a crashed generic A2A claim, but a delegated
+        # brief is non-idempotent. Once execution was visibly authorized there
+        # is no safe second execution, even after the lease clock expires.
+        return _lost_race(message_id, _int((previous or {}).get("fence_token"), 0))
 
     previous_attempt = _int((previous or {}).get("fence_token"), 0)
     if previous_state == "failed" and previous_attempt >= max_attempts:
@@ -687,6 +709,9 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900) -> Callab
         sender = str((msg_envelope.get("from") or {}).get("persona") or "a2a")
         conversation = str(msg_envelope.get("conversation_id") or "")
         room = f"a2a:{conversation}"
+        payload = msg_envelope.get("payload") if isinstance(msg_envelope.get("payload"), dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        delegated = metadata.get("delegation") is True
         res = run_loop_turn(
             channel="a2a",
             user=sender,
@@ -696,10 +721,18 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900) -> Callab
             session=room,
             conversation=room,
             timeout_sec=timeout_sec,
+            # Delegated specialists receive the explicit fenced brief plus
+            # workspace context only. Room mode keeps host-private recall and
+            # profile surfaces out even before klanker.turn strips the plane.
+            room_mode=delegated,
             extra_env={
                 "AGENTS_PERSONA": target,
                 "AGENTS_A2A_MESSAGE_ID": str(msg_envelope.get("message_id") or ""),
                 "AGENTS_A2A_CLAIM_ID": str(claim_env.get("claim_id") or ""),
+                # Blanket the resolver's solo-owner fallback before the child
+                # is even spawned; klanker.turn then removes the empty keys at
+                # its actorless-turn choke point.
+                **({"AGENTS_USER": "", "AGENTS_USER_DIR": ""} if delegated else {}),
             },
         )
         rc = int(getattr(res, "returncode", 1) or 0)

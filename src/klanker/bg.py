@@ -214,7 +214,75 @@ def spawn(
     log_fh.close()
     meta["pid"] = proc.pid
     _write_meta(meta)
+    if ws_obj is not None:
+        meta["mission_id"] = _mission_route_start(ws_obj, bid, task)
+        if meta.get("mission_id"):
+            _write_meta(meta)
     return meta
+
+
+def _mission_conn(ws_obj):
+    """Store connection for mission wiring, or None when unavailable."""
+    try:
+        from agents_store.db import connect
+
+        from .store_domains import ensure_domains
+
+        conn = connect(Path(ws_obj.dir) / "store.db", check_same_thread=False)
+        ensure_domains(conn)
+        return conn
+    except Exception:  # noqa: BLE001 - mission wiring is best-effort
+        return None
+
+
+def _mission_route_start(ws_obj, bid: str, task: str) -> str:
+    """Best-effort mission grouping for one spawned background task."""
+    conn = None
+    try:
+        from . import mission_router
+
+        conn = _mission_conn(ws_obj)
+        if conn is None:
+            return ""
+        routed = mission_router.route_event(conn, ws_obj, text=task, task_ref=bid)
+        return str(routed.get("mission_id") or "")
+    except Exception:  # noqa: BLE001 - routing never breaks bg spawn
+        return ""
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _mission_distill_finish(ws_obj, bid: str, task: str, rc: int) -> None:
+    """Best-effort terminal distillation of one background task."""
+    conn = None
+    try:
+        from . import mission_distiller, mission_router
+
+        conn = _mission_conn(ws_obj)
+        if conn is None:
+            return
+        mission = mission_router.mission_for_ref(
+            conn, bid, kind="task",
+            workspace_id=str(getattr(ws_obj, "id", "") or ""))
+        if mission is None:
+            return
+        mission_distiller.distill_task_transition(
+            conn, ws_obj, mission_id=str(mission["mission_id"]), task_id=bid,
+            status="done" if rc == 0 else "failed",
+            summary=f"bg {bid} {'finished' if rc == 0 else f'exit {rc}'}: {task[:120]}",
+            actor="bg")
+    except Exception:  # noqa: BLE001 - distillation never breaks bg finish
+        pass
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def list_sessions(*, workspace: str = "") -> list[dict[str, Any]]:
@@ -351,6 +419,8 @@ def run_child(bid: str, *, user: str, provider: str) -> int:
         meta["rc"] = rc
         meta["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _write_meta(meta)
+        if ws_obj is not None:
+            _mission_distill_finish(ws_obj, bid, str(meta.get("task") or ""), rc)
         try:
             from .notifsync import emit_klanker_notification
 

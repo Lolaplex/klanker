@@ -1,0 +1,315 @@
+"""Deterministic-first mission grouping (klanker MISSION-2).
+
+Missions are the durable curated project layer. The router decides —
+deterministically, never model-guessed — whether one conversation event
+belongs to a mission at all, and if so which one:
+
+- Throwaway Q&A (one-shot questions, no artifact, no task, no follow-up
+  chain) never mints a mission.
+- A background delegation/task always attaches to a mission (auto-create
+  when none exists yet).
+- More than two connected turns in one session, or a produced artifact,
+  promotes the session into a mission.
+- An explicit pin always wins over every heuristic.
+
+Grouping is store-first and exact-first: thread/task/repo/pr/issue refs
+match only through their own link kinds (a task id never collides with a
+thread id), across live non-dismissed active/waiting missions of the same
+workspace. When no exact ref matches, a lightweight stdlib semantic
+matcher may attach the event to the best-scoring mission — but only
+above a high threshold; below it a fresh mission is minted. Delegation
+and pinned routing never use the semantic path.
+
+Grouping is store-first: once a thread/task is linked to a mission,
+later events attach there through the link projection, so the in-memory
+turn counter is only ever needed for the pre-mission tail.
+"""
+from __future__ import annotations
+
+import re
+import time
+import uuid
+from typing import Any
+
+from agents_store import mission_store
+
+# Connected-turn promotion threshold: strictly more than two turns in one
+# session inside the window means the conversation stopped being Q&A.
+PROMOTE_TURN_COUNT = 2
+TURN_WINDOW_SEC = 6 * 3600
+
+# Semantic attach threshold: best mission must reach this score before an
+# event without an exact ref match attaches to it instead of minting a
+# fresh mission. Deliberately high — a weak guess is worse than a new row.
+SEMANTIC_ATTACH_THRESHOLD = 0.6
+
+# Mission statuses eligible for grouping: done/archived missions are
+# closed books, blocked ones are not grouping targets either.
+_GROUPABLE_STATUSES = {"active", "waiting"}
+
+# (ws_id, session_id) -> [timestamps]; process-local, pre-mission only.
+_TURN_CHAIN: dict[tuple[str, str], list[float]] = {}
+
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_STOPWORDS = {
+    "the", "and", "for", "with", "this", "that", "from", "have", "about",
+    "can", "you", "your", "bitte", "und", "der", "die", "das", "mit",
+    "ist", "ich", "nicht", "eine", "einen", "auch",
+}
+
+
+def _now(now: float | None) -> float:
+    return time.time() if now is None else float(now)
+
+
+def reset_turn_chains() -> None:
+    """Test hook: drop every in-memory pre-mission turn counter."""
+    _TURN_CHAIN.clear()
+
+
+def record_turn(ws_id: str, session_id: str, *, now: float | None = None) -> int:
+    """Count one connected turn; returns the live chain length."""
+    key = (str(ws_id), str(session_id))
+    stamp = _now(now)
+    chain = [t for t in _TURN_CHAIN.get(key, []) if stamp - t <= TURN_WINDOW_SEC]
+    chain.append(stamp)
+    _TURN_CHAIN[key] = chain
+    return len(chain)
+
+
+def chain_length(ws_id: str, session_id: str, *, now: float | None = None) -> int:
+    stamp = _now(now)
+    chain = [t for t in _TURN_CHAIN.get((str(ws_id), str(session_id)), []) if stamp - t <= TURN_WINDOW_SEC]
+    return len(chain)
+
+
+def _title_from(text: str, fallback: str = "mission") -> str:
+    first = " ".join(str(text or "").strip().splitlines()[0].split()) if str(text or "").strip() else ""
+    if not first:
+        return fallback
+    return (first[:72] + "…") if len(first) > 73 else first
+
+
+def _tokens(text: str) -> set[str]:
+    return {t for t in _TOKEN_RE.findall(str(text or "").lower())
+            if len(t) >= 3 and t not in _STOPWORDS}
+
+
+def _groupable(mission: dict, workspace_id: str = "") -> bool:
+    meta = mission.get("meta") or {}
+    if meta.get("dismissed"):
+        return False
+    if str(meta.get("status") or "") not in _GROUPABLE_STATUSES:
+        return False
+    if workspace_id and str(meta.get("workspace_id") or "") not in ("", str(workspace_id)):
+        return False
+    return True
+
+
+def mission_for_ref(conn, ref: str, *, kind: str = "task",
+                    workspace_id: str = "") -> dict | None:
+    """First live groupable mission already linking ``ref`` under ``kind``.
+
+    Kinds never cross: a task ref only matches ``task`` links, a thread
+    only ``thread`` links — session/task namespace conflation is impossible
+    because matching is always (kind, ref) exact.
+    """
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        for mission in mission_store.list_missions(conn):
+            if not _groupable(mission, workspace_id):
+                continue
+            for link in mission.get("links") or []:
+                if str(link.get("kind") or "") == kind and str(link.get("ref") or "") == ref:
+                    return mission
+    except Exception:  # noqa: BLE001 - projection failure means ungrouped
+        return None
+    return None
+
+
+def mission_for_session(conn, session_id: str, *, workspace_id: str = "") -> dict | None:
+    return mission_for_ref(conn, session_id, kind="thread", workspace_id=workspace_id)
+
+
+def _mission_text(mission: dict) -> str:
+    meta = mission.get("meta") or {}
+    summary = mission.get("summary") or {}
+    parts = [str(meta.get("title") or ""), str(meta.get("goal") or "")]
+    for key in ("decisions", "outcomes", "open_questions"):
+        parts.extend(str(x) for x in (summary.get(key) or []))
+    parts.append(str(summary.get("next_action") or ""))
+    return " ".join(parts)
+
+
+def _score(text_tokens: set[str], mission: dict) -> float:
+    """Query-token containment over one mission's title/goal/summary.
+
+    Score is the fraction of query tokens present anywhere in the mission
+    text: a full paraphrase hits 1.0, disjoint text floors at 0. Fewer
+    than two shared tokens floor at 0 too — one keyword is noise.
+    """
+    if not text_tokens:
+        return 0.0
+    overlap = len(text_tokens & _tokens(_mission_text(mission)))
+    if overlap < 2:
+        # One shared keyword is noise, not evidence: otherwise a one-token
+        # query reaches containment 1.0 and bypasses the high threshold.
+        return 0.0
+    return overlap / len(text_tokens)
+
+
+def suggest_missions(conn, text: str, *, limit: int = 5,
+                     workspace_id: str = "") -> list[dict]:
+    """Top-N semantic mission suggestions for ``text`` (stdlib only).
+
+    Scores title/goal/summary token containment over live non-dismissed
+    active/waiting missions. Ordering is deterministic: score desc, then
+    mission_id asc — same input, same ranking, no model anywhere.
+    """
+    tokens = _tokens(text)
+    if not tokens:
+        return []
+    rows: list[tuple[float, str, dict]] = []
+    try:
+        missions = mission_store.list_missions(conn)
+    except Exception:  # noqa: BLE001 - projection failure means no suggestions
+        return []
+    for mission in missions:
+        if not _groupable(mission, workspace_id):
+            continue
+        score = _score(tokens, mission)
+        if score <= 0.0:
+            continue
+        rows.append((score, str(mission.get("mission_id") or ""), mission))
+    rows.sort(key=lambda row: (-row[0], row[1]))
+    out = []
+    for score, _mid, mission in rows[: max(1, int(limit))]:
+        item = {"mission_id": mission["mission_id"], "score": round(score, 6),
+                "title": str((mission.get("meta") or {}).get("title") or "")}
+        out.append(item)
+    return out
+
+
+def _exact_refs(thread_id: str, task_ref: str, repo_ref: str,
+                pr_ref: str, issue_ref: str) -> list[tuple[str, str]]:
+    """All (kind, ref) exact grouping keys present on one event."""
+    out: list[tuple[str, str]] = []
+    for kind, ref in (("thread", thread_id), ("task", task_ref),
+                      ("repo", repo_ref), ("pr", pr_ref), ("issue", issue_ref)):
+        ref = str(ref or "").strip()
+        if ref:
+            out.append((kind, ref))
+    return out
+
+
+def route_event(
+    conn,
+    ws,
+    *,
+    text: str = "",
+    session_id: str = "",
+    thread_id: str = "",
+    task_ref: str = "",
+    repo_ref: str = "",
+    pr_ref: str = "",
+    issue_ref: str = "",
+    artifact: bool = False,
+    delegation: bool = False,
+    compaction: bool = False,
+    pinned: bool = False,
+    now: float | None = None,
+    record: bool = True,
+    actor: str = "mission-router",
+) -> dict[str, Any]:
+    """Group one conversation event; returns the routing decision.
+
+    Decision shape: ``{"mission_id": str|None, "created": bool,
+    "attached": bool, "reason": str}``. ``mission_id=None`` means throwaway
+    Q&A — no mission row is ever minted for it. ``session_id`` is the
+    legacy alias of ``thread_id``; both group under ``thread`` links.
+    """
+    ws_id = str(getattr(ws, "id", "") or "")
+    stamp = _now(now)
+    thread_id = str(thread_id or "").strip() or str(session_id or "").strip()
+    task_ref = str(task_ref or "").strip()
+    refs = _exact_refs(thread_id, task_ref, repo_ref, pr_ref, issue_ref)
+
+    # 1. Store-first exact grouping: any linked ref keeps its mission, and
+    # every other exact ref of this event is folded into the same mission.
+    for kind, ref in refs:
+        existing = mission_for_ref(conn, ref, kind=kind, workspace_id=ws_id)
+        if existing is not None:
+            mission_id = str(existing["mission_id"])
+            for k2, r2 in refs:
+                if (k2, r2) != (kind, ref):
+                    attach_ref(conn, mission_id, r2, kind=k2, actor=actor)
+            return {
+                "mission_id": mission_id,
+                "created": False,
+                "attached": True,
+                "reason": "existing-link",
+            }
+
+    chain_key = thread_id or task_ref or uuid.uuid4().hex
+    turns = record_turn(ws_id, chain_key, now=stamp) if record else 0
+
+    promote = False
+    reason = "throwaway"
+    if pinned:
+        promote, reason = True, "pinned"
+    elif delegation or task_ref:
+        promote, reason = True, "delegation" if delegation else "background-task"
+    elif artifact:
+        promote, reason = True, "artifact"
+    elif compaction:
+        promote, reason = True, "compaction"
+    elif thread_id and turns > PROMOTE_TURN_COUNT:
+        promote, reason = True, "connected-turns"
+
+    if not promote:
+        return {"mission_id": None, "created": False, "attached": False, "reason": reason}
+
+    # 2. Semantic attach: no exact ref matched, so the best-scoring live
+    # mission may adopt the event — but only above the high threshold.
+    # Delegation/pinned stay deterministic: exact-or-create, never semantic.
+    if text and not delegation and not pinned:
+        best = suggest_missions(conn, text, limit=1, workspace_id=ws_id)
+        if best and float(best[0]["score"]) >= SEMANTIC_ATTACH_THRESHOLD:
+            mission_id = str(best[0]["mission_id"])
+            for k2, r2 in refs:
+                attach_ref(conn, mission_id, r2, kind=k2, actor=actor)
+            return {
+                "mission_id": mission_id,
+                "created": False,
+                "attached": bool(refs),
+                "reason": "semantic-match",
+                "score": float(best[0]["score"]),
+            }
+
+    mission = mission_store.create_mission(
+        conn,
+        title=_title_from(text, fallback=f"mission {task_ref or thread_id or 'session'}"),
+        goal=str(text or "")[:500],
+        workspace_id=ws_id,
+        auto_managed=not pinned,
+        now=stamp,
+        actor=actor,
+    )
+    mission_id = str(mission["mission_id"])
+    for kind, ref in refs:
+        mission_store.add_link(conn, mission_id, kind=kind, ref=ref, actor=actor)
+    return {"mission_id": mission_id, "created": True, "attached": bool(refs), "reason": reason}
+
+
+def attach_ref(conn, mission_id: str, ref: str, *, kind: str = "task",
+               actor: str = "mission-router") -> dict:
+    """Attach one task/artifact/evidence ref to a mission, dedupe-safe."""
+    mission = mission_store.get_mission(conn, mission_id)
+    if mission is None:
+        raise mission_store.MissionNotFound(f"mission not found: {mission_id}")
+    for link in mission.get("links") or []:
+        if str(link.get("kind") or "") == str(kind) and str(link.get("ref") or "") == str(ref):
+            return {"updated": False, "mission_id": mission["mission_id"], "link": link}
+    return mission_store.add_link(conn, mission_id, kind=kind, ref=ref, actor=actor)

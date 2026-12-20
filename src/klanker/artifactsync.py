@@ -153,18 +153,24 @@ def _ingest_projection(conn, entity: str, node: str, datoms) -> int:
     return int(res.applied)
 
 
-def project_artifacts(conn, ws_dir: Path | str, node: str = "") -> dict[str, int]:
+def project_artifacts(conn, ws_dir: Path | str, node: str = "", *,
+                      ws_id: str = "") -> dict[str, int]:
     """Project the local artifact index into the syncable store.
 
     Re-running is idempotent.  A peer that only received the datom index has
     no local ``index.json``, so it emits nothing — there is no write-back
     path and no background byte transfer.
+
+    With an explicit ``ws_id`` (production wiring), each artifact projected
+    for the first time is best-effort routed into the mission layer and
+    distilled; failures there never affect the projection.
     """
     ensure_domains(conn)
     node = node or local_node_id()
     ws_dir = Path(ws_dir)
     stats = {"rows": 0, "projected": 0, "dupes": 0, "skipped": 0, "deleted": 0}
     indexed: set[str] = set()
+    new_rows: list[tuple[str, dict[str, Any]]] = []
     for artifact_id, raw_row in sorted(_read_index(ws_dir).items()):
         row = canonical_row(str(artifact_id), raw_row, ws_dir)
         if row is None:
@@ -201,6 +207,8 @@ def project_artifacts(conn, ws_dir: Path | str, node: str = "") -> dict[str, int
         applied = _ingest_projection(conn, entity, node, datoms)
         if applied:
             stats["projected"] += 1
+            if not current.get(ARTIFACT_ID_ATTR):
+                new_rows.append((str(artifact_id), row))
         else:
             stats["dupes"] += 1
 
@@ -226,4 +234,36 @@ def project_artifacts(conn, ws_dir: Path | str, node: str = "") -> dict[str, int
             stats["deleted"] += 1
             log.info("artifact %s vanished from index; tombstone projected",
                      artifact_id)
+    if ws_id and new_rows:
+        _mission_wire_new_artifacts(conn, ws_id, new_rows)
     return stats
+
+
+def _mission_wire_new_artifacts(conn, ws_id: str,
+                                new_rows: list[tuple[str, dict[str, Any]]]) -> None:
+    """Best-effort mission routing + distillation for new artifacts.
+
+    Never raises: mission wiring is additive curation and must not break
+    artifact projection.
+    """
+    try:
+        from types import SimpleNamespace
+
+        from . import mission_distiller, mission_router
+
+        ws = SimpleNamespace(id=str(ws_id))
+        for artifact_id, row in new_rows:
+            try:
+                session = str(row.get("session") or "").strip()
+                label = str(row.get("name") or row.get("rel_path") or artifact_id)
+                routed = mission_router.route_event(
+                    conn, ws, text=label, session_id=session, artifact=True)
+                mission_id = str(routed.get("mission_id") or "")
+                if mission_id:
+                    mission_distiller.distill_artifact(
+                        conn, ws, mission_id=mission_id,
+                        artifact_ref=artifact_id, summary=label)
+            except Exception:  # noqa: BLE001 - one artifact never blocks the rest
+                log.debug("mission wiring skipped for artifact %s", artifact_id, exc_info=True)
+    except Exception:  # noqa: BLE001 - mission layer absent means unwired
+        pass

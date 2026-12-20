@@ -707,14 +707,23 @@ def _memory_has_custom_files(root: Path) -> bool:
 
 
 def _stock_default_persona(path: Path, persona: str) -> bool:
-    """True only for the untouched manifest Host.create mints."""
+    """True only for the untouched manifest Host.create mints.
+
+    Since the MAIN-1 userplane wave the stock manifest also carries the
+    canonical ``role: specialist`` marker — a seeded stock role is not
+    user data, any other role value is.
+    """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return False
-    return isinstance(data, dict) \
-        and set(data) <= {"id", "created_at"} \
-        and str(data.get("id") or persona) == persona
+    if not isinstance(data, dict) or str(data.get("id") or persona) != persona:
+        return False
+    keys = set(data)
+    if keys <= {"id", "created_at"}:
+        return True
+    return keys <= {"id", "created_at", "role"} \
+        and str(data.get("role") or "").strip() == "specialist"
 
 
 def _personas_have_custom_files(ws) -> bool:
@@ -3741,12 +3750,12 @@ class SyncRuntime:
                     members = set(entry.get("hosts") or ())
                 publish_fleet_keys(
                     w.conn, ws_members=members, node=w.local_node)
-            project_traces(w.conn, w.ws_dir, node=w.local_node)
+            project_traces(w.conn, w.ws_dir, node=w.local_node, ws_id=w.ws_id)
             project_memory(w.conn, w.ws_dir, node=w.local_node)
             project_personas(w.conn, w.ws_dir, node=w.local_node)
             project_inbox(w.conn, w.ws_dir, node=w.local_node)
             project_workspace_ufiles(w.conn, w.ws_dir, node=w.local_node)
-            project_artifacts(w.conn, w.ws_dir, node=w.local_node)
+            project_artifacts(w.conn, w.ws_dir, node=w.local_node, ws_id=w.ws_id)
             # store -> files leg: materialize synced mem:* datoms (incl.
             # retractions from peers' deleted files) under
             # memory/projection/ every tick (klanker#155).  ufile:* gets the
