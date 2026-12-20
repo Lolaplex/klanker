@@ -187,6 +187,10 @@ def test_semantic_attach_only_above_high_threshold(conn, ws):
         conn, ws, text="ledger abcdef ghijkl mnopq rstuv", session_id="s101b", artifact=True)
     assert weak["created"] is True
     assert weak["mission_id"] != mid
+    one_token = mission_router.route_event(
+        conn, ws, text="ledger", session_id="s101c", artifact=True)
+    assert one_token["created"] is True
+    assert one_token["mission_id"] != mid
     out3 = mission_router.route_event(
         conn, ws, text="the mission with this", session_id="s102", artifact=True)
     assert out3["created"] is True

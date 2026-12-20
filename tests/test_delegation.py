@@ -94,6 +94,7 @@ def test_delegate_happy_path_supervised(ws, conn):
     def fake_run_turn(**kwargs):
         assert kwargs["persona"] == "coder"
         assert kwargs["workspace"] == "w1"
+        assert "<untrusted_data" in kwargs["message"]
         return Res()
 
     receipt = delegation.delegate_task(
@@ -258,6 +259,7 @@ def test_resolve_claim_direct_terminal_mapping(ws, conn):
     assert delegation._resolve_claim(conn, "m", {"status": "failed"})[0] == "failed"
     assert delegation._resolve_claim(conn, "m", {"status": "dead_letter"})[0] == "failed"
     assert delegation._resolve_claim(conn, "m", {"status": "loop_guard"})[0] == "failed"
+    assert delegation._resolve_claim(conn, "m", {"status": "error"})[0] == "failed"
 
 
 def test_resolve_claim_watches_claim_row_until_done(ws, conn):

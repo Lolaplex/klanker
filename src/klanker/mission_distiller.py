@@ -18,11 +18,15 @@ SSE — emission never blocks or rolls back the write.
 """
 from __future__ import annotations
 
+import logging
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
 
 from agents_store import mission_store
+
+log = logging.getLogger(__name__)
 
 ARCHIVE_AFTER_SEC = 7 * 24 * 3600
 TERMINAL_TASK_STATUSES = {"done", "failed", "stopped", "cancelled"}
@@ -238,3 +242,79 @@ def sweep_inactive(conn, ws, *, now: float | None = None,
             row["locked"] = True
         archived.append(row)
     return archived
+
+
+def sweep_workspace_lifecycle(ws) -> list[dict[str, Any]]:
+    """Sweep one workspace when this host owns its automatic execution.
+
+    Ownerless local workspaces sweep locally; owner-stamped shared workspaces
+    sweep only on the stamped execution owner so archival is not multi-fired
+    across a fleet. Store/setup failures propagate to the caller's per-
+    workspace error isolation.
+    """
+    from agents_store.db import connect
+
+    from .routine import execution_owner_allows
+    from .store_domains import ensure_domains
+
+    if not execution_owner_allows(ws):
+        return []
+    conn = connect(ws.dir / "store.db", check_same_thread=False)
+    try:
+        ensure_domains(conn)
+        return sweep_inactive(conn, ws)
+    finally:
+        conn.close()
+
+
+def sweep_mission_lifecycle(workspaces) -> dict[str, list[dict[str, Any]]]:
+    """Best-effort one-shot lifecycle sweep over every supplied workspace."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for ws in workspaces or ():
+        ws_id = str(getattr(ws, "id", "") or "")
+        if not ws_id:
+            continue
+        try:
+            rows = sweep_workspace_lifecycle(ws)
+        except Exception:  # noqa: BLE001 - one workspace never stops the rest
+            log.exception("mission lifecycle sweep failed for ws %s", ws_id)
+            continue
+        if rows:
+            out[ws_id] = rows
+    return out
+
+
+class MissionSweeperHandle:
+    def __init__(self, stop_event: threading.Event, thread: threading.Thread) -> None:
+        self.stop_event = stop_event
+        self.thread = thread
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self.stop_event.set()
+        self.thread.join(timeout=timeout)
+
+
+def start_mission_sweeper(workspace_provider, *, interval_sec: float = 3600.0) -> MissionSweeperHandle:
+    """Start the periodic auto-archive lifecycle worker.
+
+    ``workspace_provider`` is re-called every pass so workspaces created after
+    serve boot join the sweep without a restart. The first pass is immediate:
+    an already-overdue mission must not wait another hour after boot.
+    """
+    stop_event = threading.Event()
+
+    def _run() -> None:
+        while not stop_event.is_set():
+            try:
+                workspaces = list(workspace_provider())
+            except Exception:  # noqa: BLE001 - next pass retries discovery
+                log.exception("mission workspace discovery failed")
+                workspaces = []
+            if workspaces:
+                sweep_mission_lifecycle(workspaces)
+            if stop_event.wait(max(0.1, float(interval_sec))):
+                return
+
+    thread = threading.Thread(target=_run, name="klanker-mission-sweep", daemon=True)
+    thread.start()
+    return MissionSweeperHandle(stop_event, thread)

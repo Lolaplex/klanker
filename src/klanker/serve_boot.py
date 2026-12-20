@@ -335,7 +335,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     init_error: list[BaseException] = []
     relay_init_error: list[str] = []
     init_done = threading.Event()
-    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": [], "a2a_dispatcher": None, "delegation_watcher": None}
+    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": [], "a2a_dispatcher": None, "delegation_watcher": None, "mission_sweeper": None}
 
     def _cleanup_init() -> None:
         try:
@@ -420,6 +420,13 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             except Exception:
                 log.exception("delegation watcher shutdown failed")
             cleanup_state["delegation_watcher"] = None
+        mission_sweeper = cleanup_state.get("mission_sweeper")
+        if mission_sweeper is not None:
+            try:
+                mission_sweeper.stop()  # type: ignore[attr-defined]
+            except Exception:
+                log.exception("mission sweeper shutdown failed")
+            cleanup_state["mission_sweeper"] = None
 
     def _background_init() -> None:
         try:
@@ -638,6 +645,16 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 cleanup_state["delegation_watcher"] = start_delegation_event_watcher(watch_map)
             except Exception as exc:  # noqa: BLE001 - SSE visibility never blocks serve
                 log.warning("delegation event watcher unavailable: %s", exc)
+
+            # Mission lifecycle automation is periodic but independent of the
+            # harness schedule ticker: auto-archive must also run when routines
+            # are disabled. The provider is dynamic so post-boot workspaces join.
+            try:
+                from .mission_distiller import start_mission_sweeper
+
+                cleanup_state["mission_sweeper"] = start_mission_sweeper(Workspace.list_all)
+            except Exception as exc:  # noqa: BLE001 - lifecycle sweeping never blocks serve
+                log.warning("mission sweeper unavailable: %s", exc)
 
             # Backfill owner-fleet user sync for devices paired before the
             # relay-side first-pairing activation existed. This is metadata

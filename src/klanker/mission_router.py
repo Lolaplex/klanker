@@ -147,11 +147,17 @@ def _score(text_tokens: set[str], mission: dict) -> float:
     """Query-token containment over one mission's title/goal/summary.
 
     Score is the fraction of query tokens present anywhere in the mission
-    text: a full paraphrase hits 1.0, disjoint text floors at 0.
+    text: a full paraphrase hits 1.0, disjoint text floors at 0. Fewer
+    than two shared tokens floor at 0 too — one keyword is noise.
     """
     if not text_tokens:
         return 0.0
-    return len(text_tokens & _tokens(_mission_text(mission))) / len(text_tokens)
+    overlap = len(text_tokens & _tokens(_mission_text(mission)))
+    if overlap < 2:
+        # One shared keyword is noise, not evidence: otherwise a one-token
+        # query reaches containment 1.0 and bypasses the high threshold.
+        return 0.0
+    return overlap / len(text_tokens)
 
 
 def suggest_missions(conn, text: str, *, limit: int = 5,

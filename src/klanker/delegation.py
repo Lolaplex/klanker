@@ -219,7 +219,7 @@ def supervise_delegation(
                     captured["reply"] = outcome
                 return outcome
             if run_turn is not None:
-                res = run_turn(message=task_brief, user="delegation", channel="delegation",
+                res = run_turn(message=prompt_text, user="delegation", channel="delegation",
                                session=task_id, workspace=ws_id, persona=specialist,
                                workdir=workdir, timeout_sec=timeout_sec)
             else:
@@ -245,11 +245,13 @@ def supervise_delegation(
                     claimer_device_id=claimer_device_id,
                     claimer_secret=secret,
                     claimer_did=device_did,
-                    # The execution fence must outlive the bounded child turn.
-                    # With the 120s default lease but a 3600s turn timeout, an
-                    # expired-running retry could execute the same brief while
-                    # the first child is still alive.
-                    lease_ttl=max(int(_disp.LEASE_TTL_SEC), int(timeout_sec) + 120),
+                    # Use the longest wire-valid lease for crash recovery.
+                    # Double execution after expiry is blocked separately in
+                    # dispatch_one once a delegated claim is visibly running.
+                    lease_ttl=max(
+                        int(_disp.LEASE_TTL_SEC),
+                        min(int(_disp.A2A_MAX_LEASE_SEC), int(timeout_sec) + 120),
+                    ),
                 )
             except Exception as exc:  # noqa: BLE001 - a dispatch error never kills supervision
                 result = {"status": "error", "error": str(exc)[:300]}
@@ -492,7 +494,7 @@ def _resolve_claim(conn, message_id: str, dispatch_result: dict, *,
         return "done", str(dispatch_result.get("result_msg_id") or "")
     if status in ("failed", "dead_letter"):
         return "failed", str(dispatch_result.get("result_msg_id") or "")
-    if status in ("loop_guard", "invalid_claim"):
+    if status in ("loop_guard", "invalid_claim", "error"):
         return "failed", ""
 
     deadline = time.time() + max(CLAIM_WATCH_MIN_SEC, int(timeout_sec)) + CLAIM_WATCH_MARGIN_SEC

@@ -87,6 +87,36 @@ def test_sweep_archives_inactive_auto_managed(conn, ws):
     assert mission_store.get_mission(conn, old)["meta"]["status"] == "archived"
 
 
+def test_lifecycle_sweep_skips_ownerless_shared_workspace(conn, ws):
+    now = time.time()
+    stale = mission_store.create_mission(
+        conn, title="shared stale", workspace_id="w1", auto_managed=True,
+        now=now - 8 * 24 * 3600)["mission_id"]
+    ws.host.update_workspace("w1", sync_policy="shared", sync_hosts=["dev-other"])
+    shared = ws.host.workspace("w1")
+    assert mission_distiller.sweep_workspace_lifecycle(shared) == []
+    assert mission_store.get_mission(conn, stale)["meta"]["status"] == "active"
+
+
+def test_periodic_sweeper_archives_overdue_workspace_mission(conn, ws):
+    now = time.time()
+    stale = mission_store.create_mission(
+        conn, title="stale", workspace_id="w1", auto_managed=True,
+        now=now - 8 * 24 * 3600)["mission_id"]
+    handle = mission_distiller.start_mission_sweeper(lambda: [ws], interval_sec=0.1)
+    try:
+        deadline = time.time() + 3
+        status = ""
+        while time.time() < deadline:
+            status = str(mission_store.get_mission(conn, stale)["meta"]["status"] or "")
+            if status == "archived":
+                break
+            time.sleep(0.03)
+        assert status == "archived"
+    finally:
+        handle.stop()
+
+
 def test_distill_emits_mission_updated(conn, ws):
     from agents_relay import events as relay_events
 

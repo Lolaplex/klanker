@@ -267,10 +267,11 @@ def test_expired_running_delegation_never_executes_twice(ws, conn):
         now=now + 5)
     assert out["status"] == "lost_race"
     assert calls == []
+    assert a2a_dispatch.list_pending_a2a(conn, now=now + 5) == []
 
 
-def test_supervisor_claim_lease_outlives_bounded_turn(ws, conn, monkeypatch):
-    """An expired-running retry must never overlap a live specialist child."""
+def test_supervisor_claim_lease_stays_wire_valid(ws, conn, monkeypatch):
+    """Long turn budgets clamp to the signed-claim wire's maximum lease."""
     from klanker import a2a_dispatch
     from klanker.a2a_ops import _msg_envelope
 
@@ -290,9 +291,9 @@ def test_supervisor_claim_lease_outlives_bounded_turn(ws, conn, monkeypatch):
         ws, message_id=receipt["message_id"], mission_id=receipt["mission_id"],
         task_id=receipt["task_id"], specialist="coder", task_brief="bounded work",
         envelope=envelope, executor=lambda *_a: {"reply_text": "ok"},
-        timeout_sec=30, claimer_identity=("device", b"secret", "did"))
+        timeout_sec=3600, claimer_identity=("device", b"secret", "did"))
     assert out["status"] == "done"
-    assert captured["lease_ttl"] == 150
+    assert captured["lease_ttl"] == a2a_dispatch.A2A_MAX_LEASE_SEC
 
 
 def test_delegate_supervisor_lost_race_watches_without_reexecuting(ws, conn, monkeypatch):
