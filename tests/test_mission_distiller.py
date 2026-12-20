@@ -87,6 +87,17 @@ def test_sweep_archives_inactive_auto_managed(conn, ws):
     assert mission_store.get_mission(conn, old)["meta"]["status"] == "archived"
 
 
+def test_sweep_counts_recent_milestone_as_activity(conn, ws):
+    now = time.time()
+    stale = mission_store.create_mission(
+        conn, title="stale meta", workspace_id="w1", auto_managed=True,
+        now=now - 8 * 24 * 3600)["mission_id"]
+    mission_store.add_milestone(
+        conn, stale, kind="outcome", text="recent work", ts=now - 3600)
+    assert mission_distiller.sweep_inactive(conn, ws, now=now) == []
+    assert mission_store.get_mission(conn, stale)["meta"]["status"] == "active"
+
+
 def test_lifecycle_sweep_skips_ownerless_shared_workspace(conn, ws):
     now = time.time()
     stale = mission_store.create_mission(
