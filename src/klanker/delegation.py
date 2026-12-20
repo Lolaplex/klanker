@@ -135,9 +135,13 @@ def _default_run_turn(*, message: str, workspace: str, persona: str,
         cmd += ["--persona", persona]
     if workdir:
         cmd += ["--workdir", workdir]
+    env = privacy_safe_env()
+    env["KLANKER_RUN_MODE"] = "background"
+    if persona:
+        env["KLANKER_SPECIALIST_ID"] = str(persona)
     proc = subprocess.run(
         cmd, capture_output=True, text=True, timeout=max(30, int(timeout_sec)),
-        env=privacy_safe_env())
+        env=env)
     return {"reply": (proc.stdout or "")[-4000:], "returncode": proc.returncode,
             "error": (proc.stderr or "")[-1000:]}
 
@@ -167,6 +171,19 @@ def finalize_delegation(conn, ws, *, mission_id: str, task_id: str,
     status = "done" if str(state or "") == "done" else "failed"
     summary = (str(reply or "") or status)[:200]
     kind = "delegation.done" if status == "done" else "delegation.failed"
+    try:
+        from .jobs import finish_job
+
+        finish_job(
+            ws, task_id, status=status, step_summary=summary,
+            error="" if status == "done" else summary,
+            exit_code=0 if status == "done" else 1,
+            turn_entry={
+                "task_id": str(task_id), "specialist": str(specialist),
+                "status": status, "summary": summary,
+            })
+    except Exception:  # noqa: BLE001 - job visibility never masks the outcome
+        pass
     _emit(kind, ws_id, mission_id=mission_id, task_id=task_id,
           specialist=specialist, summary=summary, message_id=message_id)
     try:
@@ -216,6 +233,14 @@ def supervise_delegation(
         env = envelope if envelope is not None else _msg_envelope(conn, message_id)
         if env is None:
             raise DelegationError(404, f"a2a message not found: {message_id}")
+        try:
+            from .jobs import progress_job
+
+            progress_job(
+                ws, task_id, status="running",
+                step_summary="claiming delegated specialist run")
+        except Exception:  # noqa: BLE001 - job visibility never blocks execution
+            pass
 
         def _execute(msg_env, prompt_text, claim_env):
             if executor is not None:
@@ -332,16 +357,32 @@ def delegate_task(
         if not mission_id:
             raise DelegationError(500, "mission routing failed for delegation")
 
+    from .jobs import job_title, progress_job, register_job
+
+    register_job(
+        ws, task_id, mission_id=mission_id, specialist_id=specialist,
+        title=job_title(brief, fallback=f"delegation {task_id}"),
+        persona=specialist, session_id=task_id, mode="background",
+        status="queued", pid=0)
+
+    def _job_blocked(summary: str) -> None:
+        progress_job(ws, task_id, status="blocked", step_summary=summary,
+                     error=summary)
+
     row = get_specialist(ws, specialist)
     if row is None:
+        summary = f"unknown specialist: {specialist}"
+        _job_blocked(summary)
         _emit("delegation.blocked", ws_id, mission_id=mission_id,
               task_id=task_id, specialist=specialist,
-              summary=f"unknown specialist: {specialist}")
+              summary=summary)
         raise DelegationError(404, f"unknown specialist: {specialist}")
     if row.get("accepts_messages") is False or str(row.get("status") or "") == "paused":
+        summary = f"specialist {specialist} is paused"
+        _job_blocked(summary)
         _emit("delegation.blocked", ws_id, mission_id=mission_id,
               task_id=task_id, specialist=specialist,
-              summary=f"specialist {specialist} is paused")
+              summary=summary)
         raise DelegationError(409, f"specialist {specialist} is paused")
     mission_router.attach_ref(conn, mission_id, task_id, kind="task")
     mission_store.add_participant(conn, mission_id, specialist, actor="delegation")
@@ -365,8 +406,10 @@ def delegate_task(
             now=now,
         )
     except A2AOperationError as exc:
+        summary = f"a2a dispatch refused: {exc.message}"
+        _job_blocked(summary)
         _emit("delegation.blocked", ws_id, mission_id=mission_id, task_id=task_id,
-              specialist=specialist, summary=f"a2a dispatch refused: {exc.message}")
+              specialist=specialist, summary=summary)
         raise DelegationError(exc.status, exc.message) from exc
 
     receipt = {
@@ -376,6 +419,7 @@ def delegate_task(
         "specialist": specialist,
         "message_id": str(msg.get("message_id") or ""),
         "workspace": ws_id,
+        "job_id": task_id,
     }
     _emit("delegation.started", ws_id, mission_id=mission_id, task_id=task_id,
           specialist=specialist, summary=brief[:200], message_id=receipt["message_id"])

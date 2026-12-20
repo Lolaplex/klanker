@@ -216,8 +216,18 @@ def spawn(
     _write_meta(meta)
     if ws_obj is not None:
         meta["mission_id"] = _mission_route_start(ws_obj, bid, task)
-        if meta.get("mission_id"):
-            _write_meta(meta)
+        meta["job_id"] = bid
+        try:
+            from .jobs import job_title, register_job
+
+            register_job(
+                ws_obj, bid, mission_id=str(meta.get("mission_id") or ""),
+                title=job_title(task, fallback=f"background {bid}"),
+                session_id=str(meta.get("session") or ""),
+                mode="background", status="queued", pid=int(proc.pid or 0))
+        except Exception:  # noqa: BLE001 - visibility never changes spawn semantics
+            pass
+        _write_meta(meta)
     return meta
 
 
@@ -335,6 +345,22 @@ def kill(bid: str) -> dict[str, Any]:
         meta["status"] = "killed"
         meta["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _write_meta(meta)
+        ws_ref = str(meta.get("workspace") or "").strip()
+        if ws_ref:
+            try:
+                from agents_workspace import Host
+
+                from .jobs import finish_job
+
+                host = Host.from_env()
+                ws_obj = host.workspace(ws_ref) if host.workspace_exists(ws_ref) else None
+                if ws_obj is not None:
+                    finish_job(
+                        ws_obj, bid, status="canceled", exit_code=None,
+                        step_summary=f"background task killed: {str(meta.get('task') or '')[:120]}",
+                        error="killed")
+            except Exception:  # noqa: BLE001 - kill already happened; visibility is best-effort
+                pass
     return meta
 
 
@@ -381,6 +407,7 @@ def _fmt_rows(rows: list[dict[str, Any]]) -> str:
 
 def run_child(bid: str, *, user: str, provider: str) -> int:
     """Entry point of the detached child: run the task, then record the rc."""
+    os.environ["KLANKER_RUN_MODE"] = "background"
     meta = _read_meta(bid)
     if not meta:
         print(f"unknown bg session: {bid}", file=sys.stderr)
@@ -388,6 +415,20 @@ def run_child(bid: str, *, user: str, provider: str) -> int:
     meta["status"] = "running"
     _write_meta(meta)
     ws_ref = str(meta.get("workspace") or "").strip()
+    try:
+        if ws_ref:
+            from agents_workspace import Host
+
+            from .jobs import progress_job
+
+            host = Host.from_env()
+            ws_job = host.workspace(ws_ref) if host.workspace_exists(ws_ref) else None
+            if ws_job is not None:
+                progress_job(
+                    ws_job, bid, status="running",
+                    step_summary=f"background turn running: {str(meta.get('task') or '')[:120]}")
+    except Exception:  # noqa: BLE001 - visibility never changes execution
+        pass
     try:
         from agents_workspace import Host
         from .nucleus import Nucleus
@@ -420,6 +461,21 @@ def run_child(bid: str, *, user: str, provider: str) -> int:
         meta["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _write_meta(meta)
         if ws_obj is not None:
+            try:
+                from .jobs import finish_job
+
+                finish_job(
+                    ws_obj, bid, status="done" if rc == 0 else "failed",
+                    exit_code=rc,
+                    step_summary=f"background task {'finished' if rc == 0 else 'failed'}: {str(meta.get('task') or '')[:120]}",
+                    error="" if rc == 0 else f"exit {rc}",
+                    turn_entry={
+                        "session": str(meta.get("session") or ""),
+                        "status": "done" if rc == 0 else "failed",
+                        "exit_code": rc,
+                    })
+            except Exception:  # noqa: BLE001 - visibility never changes rc
+                pass
             _mission_distill_finish(ws_obj, bid, str(meta.get("task") or ""), rc)
         try:
             from .notifsync import emit_klanker_notification
