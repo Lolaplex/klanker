@@ -230,7 +230,7 @@ export function WorkspaceSwitcherFooter({
           }}
           className="flex min-h-9 w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50"
         >
-          <Settings2 className="h-3 w-3" /> Workspace settings
+          <Settings2 className="h-3.5 w-3.5" /> Workspace settings
         </button>
         {onWorkspaceShare && (
           <button
@@ -242,7 +242,7 @@ export function WorkspaceSwitcherFooter({
             }}
             className="flex min-h-9 w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50"
           >
-            <Share2 className="h-3 w-3" /> Share / Invite
+            <Share2 className="h-3.5 w-3.5" /> Share / Invite
           </button>
         )}
         <button
@@ -253,7 +253,7 @@ export function WorkspaceSwitcherFooter({
           }}
           className="flex min-h-9 w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary"
         >
-          <Plus className="h-3 w-3" /> New workspace
+          <Plus className="h-3.5 w-3.5" /> New workspace
         </button>
         {onJoinWorkspace && (
           <button
@@ -264,7 +264,7 @@ export function WorkspaceSwitcherFooter({
             }}
             className="flex min-h-9 w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary"
           >
-            <Users className="h-3 w-3" /> Join shared workspace
+            <Users className="h-3.5 w-3.5" /> Join shared workspace
           </button>
         )}
       </div>

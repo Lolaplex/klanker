@@ -26,6 +26,15 @@ async function click(el: Element) {
   });
 }
 
+async function rightClick(el: Element): Promise<MouseEvent> {
+  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 });
+  await act(async () => {
+    el.dispatchEvent(event);
+    await new Promise((res) => setTimeout(res, 20));
+  });
+  return event;
+}
+
 const WS: WorkspaceRow[] = [
   { id: "alpha", label: "Alpha" } as WorkspaceRow,
   { id: "beta", label: "Beta" } as WorkspaceRow,
@@ -85,6 +94,19 @@ describe("MAIN-3B unified primary rail", () => {
       await click(document.querySelector('[data-testid="primary-rail-specialists"]') as HTMLElement);
       assert.deepEqual(seen, ["specialists"]);
       assert.equal(document.querySelector('[data-testid="plugin-tab-strip"]'), null, "VSCode-style tab strip rendered");
+    } finally { r.unmount(); }
+  });
+
+  it("opens no one-action context menu on Chat, Missions, Specialists or Plugins rail entries", async () => {
+    const r = await renderRail(railProps());
+    try {
+      for (const id of ["herder", "missions", "specialists", "plugins"]) {
+        const entry = document.querySelector(`[data-testid="primary-rail-${id}"]`) as HTMLElement;
+        assert.ok(entry, `rail entry ${id} missing`);
+        const event = await rightClick(entry);
+        assert.equal(event.defaultPrevented, true, `native menu was not suppressed on ${id}`);
+        assert.equal(document.querySelector('[data-testid="context-menu"]'), null, `one-action context menu opened on ${id}`);
+      }
     } finally { r.unmount(); }
   });
 });

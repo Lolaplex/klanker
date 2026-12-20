@@ -350,7 +350,7 @@ describe("unified model picker effort families", () => {
     }
   });
 
-  it("leaves single non-family ACP rows menu-free without suppressing the native menu", async () => {
+  it("leaves single non-family ACP rows menu-free while app chrome suppresses the native menu", async () => {
     const r = await renderPicker({ pick: { provider: "acp.devin", model: "adaptive" } });
     try {
       await openPicker();
@@ -358,7 +358,7 @@ describe("unified model picker effort families", () => {
       assert.ok(row, "adaptive row missing");
       const event = await contextmenu(row);
       assert.equal(document.querySelector('[data-testid="context-menu"]'), null, "adaptive has no effort variants — no effort menu must open");
-      assert.equal(event.defaultPrevented, false, "rows without a menu must leave the native browser menu alone");
+      assert.equal(event.defaultPrevented, true, "rows without a menu still use app-wide native menu suppression");
     } finally {
       r.unmount();
     }

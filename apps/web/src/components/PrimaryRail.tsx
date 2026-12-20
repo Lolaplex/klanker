@@ -1,5 +1,5 @@
 import React from "react";
-import { Archive, MessageSquare, Puzzle, Rocket, Settings2, Share2, Users } from "lucide-react";
+import { Archive, MessageSquare, Pencil, Puzzle, Rocket, Settings2, Share2, Users } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge } from "../wsTree";
 import { WorkspaceSwitcherFooter } from "./WorkspaceSwitcherFooter";
@@ -48,8 +48,6 @@ const ENTRIES: { id: PrimaryView; label: string; icon: typeof MessageSquare }[] 
   { id: "plugins", label: "Plugins", icon: Puzzle },
 ];
 
-type PrimaryEntry = (typeof ENTRIES)[number];
-
 /** Classic collapsible Klanker sidebar with the MAIN-3 navigation content.
  *  Identity and collapse live in the topbar shell slot above this rail; the
  *  rail starts directly with Chat so no duplicate header row consumes space. */
@@ -77,18 +75,19 @@ export function PrimaryRail({
     {
       id: "rename-workspace",
       label: "Rename",
+      icon: <Pencil className="h-3.5 w-3.5" />,
       onSelect: () => (onWorkspaceRename ? onWorkspaceRename(w.id) : onWorkspaceSettings(w.id)),
     },
     {
       id: "workspace-settings",
       label: "Workspace settings",
-      icon: <Settings2 className="h-3 w-3" />,
+      icon: <Settings2 className="h-3.5 w-3.5" />,
       onSelect: () => onWorkspaceSettings(w.id),
     },
     {
       id: "share-invite",
       label: "Share / Invite",
-      icon: <Share2 className="h-3 w-3" />,
+      icon: <Share2 className="h-3.5 w-3.5" />,
       disabled: !onWorkspaceShare,
       onSelect: () => onWorkspaceShare?.(w.id),
     },
@@ -96,7 +95,7 @@ export function PrimaryRail({
     {
       id: "delete-leave-workspace",
       label: w.is_home ? "Delete / Leave (move Home first)" : "Delete / Leave",
-      icon: <Archive className="h-3 w-3" />,
+      icon: <Archive className="h-3.5 w-3.5" />,
       danger: true,
       disabled: !!w.is_home || !onWorkspaceDelete,
       onSelect: () => onWorkspaceDelete?.(w.id),
@@ -122,30 +121,11 @@ export function PrimaryRail({
     openMenu(event, items);
   };
 
-  const openEntryMenu = (event: React.MouseEvent, entry: PrimaryEntry) => {
-    openMenu(event, [
-      {
-        id: `open-${entry.id}`,
-        label: `Open ${entry.label}`,
-        icon: <entry.icon className="h-3 w-3" />,
-        onSelect: () => onSelect(entry.id),
-      },
-    ]);
-  };
-
-  const suppressEmptySpaceMenu = (event: React.MouseEvent) => {
-    const target = event.target as HTMLElement;
-    if (target.closest("button") || target.closest("[data-testid='workspace-switcher-footer']")) return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
-
   return (
     <nav
       aria-label="Primary"
       data-testid="primary-rail"
       data-collapsed={collapsed ? "true" : "false"}
-      onContextMenu={suppressEmptySpaceMenu}
       style={{
         width,
         minWidth: width,
@@ -168,7 +148,6 @@ export function PrimaryRail({
               title={entry.label}
               data-testid={`primary-rail-${entry.id}`}
               onClick={() => onSelect(entry.id)}
-              onContextMenu={(event) => openEntryMenu(event, entry)}
               className={`relative flex min-h-9 items-center rounded-lg transition-colors ${collapsed ? "h-10 w-10 justify-center" : "w-full gap-2 px-2 text-left"} ${
                 isActive
                   ? "bg-surface-active text-ink-primary ring-1 ring-inset ring-subtle"

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pencil, Plus, RefreshCw, X } from "lucide-react";
+import { Pencil, Plus, Power, PowerOff, RefreshCw, X } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
 import { api, type SpecialistScope } from "../services/api";
 import { personaVisibleLabel } from "../firstPersona";
@@ -218,7 +218,7 @@ export function SpecialistsTab({
       {
         id: "edit-specialist",
         label: "Edit specialist",
-        icon: <Pencil className="h-3 w-3" />,
+        icon: <Pencil className="h-3.5 w-3.5" />,
         disabled: !onEditSpecialist,
         onSelect: () => onEditSpecialist?.(row.id, row.scope),
       },
@@ -226,6 +226,7 @@ export function SpecialistsTab({
       {
         id: "toggle-specialist",
         label: active ? "Disable specialist" : "Enable specialist",
+        icon: active ? <PowerOff className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />,
         onSelect: () => void toggle(row),
       },
     ];
