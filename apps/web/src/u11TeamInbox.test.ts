@@ -233,9 +233,9 @@ describe("Header workspace unread badge", () => {
       } as never)
     );
 
-  it("renders the count badge when open handoffs exist", () => {
+  it("keeps the legacy workspace count badge out of MAIN-3C topbar chrome", () => {
     const html = renderHeader(3);
-    assert.ok(html.includes("3 open handoffs"), "badge aria label missing");
+    assert.ok(!html.includes("3 open handoffs"), "legacy workspace count badge resurrected");
   });
 
   it("renders no badge at zero", () => {

@@ -53,31 +53,34 @@ function renderRail(props: Record<string, unknown>) {
 }
 
 describe("MAIN-3B unified primary rail", () => {
-  it("renders exactly one labeled rail with Main-Klanker identity and no voice/drawer/persona navigation", async () => {
+  it("renders exactly one labeled rail with direct surfaces and no voice/drawer/persona navigation", async () => {
     const r = await renderRail(railProps());
     try {
       const rail = document.querySelector('[data-testid="primary-rail"]') as HTMLElement;
       assert.ok(rail, "primary rail missing");
-      for (const id of ["herder", "missions", "specialists", "plugins", "computer-use"]) {
+      for (const id of ["herder", "missions", "specialists", "plugins"]) {
         assert.ok(rail.querySelector(`[data-testid="primary-rail-${id}"]`), `rail entry ${id} missing`);
       }
+      assert.ok((rail.querySelector('[data-testid="primary-rail-herder"]')?.textContent || "").includes("Chat"), "Chat nav label missing");
+      assert.equal(rail.querySelector('[data-testid="primary-rail-computer-use"]'), null, "Computer Use must not consume primary rail chrome");
       assert.equal(rail.querySelector('[data-testid="primary-rail-voice"]'), null, "voice must not be a rail surface");
       assert.equal(rail.querySelector('[data-testid="primary-rail-nav"]'), null, "drawer trigger present");
       assert.equal(rail.querySelector('[data-testid="klanker-sidebar"]'), null, "legacy KlankerList mounted in rail");
-      assert.equal((rail.querySelector('[data-testid="main-client-rail-name"]')?.textContent || "").trim(), "Jarvis");
-      assert.ok(rail.querySelector('[data-testid="main-client-rail-identity"]'), "Main-Klanker identity missing");
+      assert.equal(rail.querySelector('[data-testid="main-client-rail-name"]'), null, "Klanker identity must stay in the topbar, not duplicate in the rail");
+      assert.equal(rail.querySelector('[data-testid="main-client-rail-identity"]'), null, "Klanker identity must stay in the topbar, not duplicate in the rail");
       assert.ok(rail.querySelector('[data-testid="workspace-switcher-footer"]'), "workspace-context footer control missing");
-      assert.ok(rail.className.includes("w-40"), "labeled rail width missing");
+      assert.equal(rail.style.width, "224px", "expanded rail width missing");
+      assert.equal(rail.style.minWidth, "224px", "expanded rail min width missing");
       assert.ok(rail.className.includes("hidden") && rail.className.includes("md:flex"), "rail must yield to bottom navigation on mobile");
     } finally { r.unmount(); }
   });
 
-  it("routes direct view selection without a tab strip and keeps status badges", async () => {
+  it("routes direct view selection without a tab strip and keeps the mission count badge", async () => {
     const seen: string[] = [];
     const r = await renderRail(railProps({ active: "missions", onSelect: (v: string) => seen.push(v), herderActive: true, activeMissionCount: 3 }));
     try {
       assert.equal((document.querySelector('[data-testid="primary-rail-missions"]') as HTMLElement).getAttribute("aria-current"), "page");
-      assert.ok(document.querySelector('[data-testid="herder-active-dot"]'), "Main-Klanker live status dot missing");
+      assert.equal(document.querySelector('[data-testid="herder-active-dot"]'), null, "Klanker live status dot must stay in the topbar identity");
       assert.equal((document.querySelector('[data-testid="missions-active-count"]')?.textContent || "").trim(), "3");
       await click(document.querySelector('[data-testid="primary-rail-specialists"]') as HTMLElement);
       assert.deepEqual(seen, ["specialists"]);
@@ -147,7 +150,7 @@ describe("MAIN-3 inline delegation chips", () => {
   });
 });
 
-describe("MAIN-3B shell contract (App.tsx source)", () => {
+describe("MAIN-3C shell contract (App.tsx source)", () => {
   const app = readFileSync("src/App.tsx", "utf-8");
 
   it("has no legacy double navigation or equal-rank persona tree in primary chrome", () => {
@@ -173,12 +176,29 @@ describe("MAIN-3B shell contract (App.tsx source)", () => {
     assert.ok(app.includes("onOpenLiveVoice={() => setLiveVoiceOpen(true)}"), "live-voice entry point missing");
   });
 
-  it("loads, displays and lazily personalizes the singular Main-Klanker", () => {
+  it("loads, displays and lazily personalizes the singular Klanker", () => {
     assert.ok(app.includes("api.getMainClient(activeInstance)"), "main-client profile is not loaded");
-    assert.ok(app.includes('const MainClientCustomizeModal = lazy(() => import("./components/MainClientCustomizeModal")'), "customize modal is not lazy");
-    assert.ok(app.includes("mainClientName={mainClient.name}"), "Main-Klanker name not wired");
-    assert.ok(app.includes("mainClientAvatar={mainClient.avatar}"), "Main-Klanker avatar not wired");
-    assert.ok(app.includes("speakerName={mainClient.name"), "composer/chat speaker does not use Main-Klanker name");
+    assert.ok(app.includes('const PersonaEditorModal = lazy(() => import("./components/PersonaEditorModal")'), "authentic Klanker customizer is not lazy");
+    assert.ok(app.includes('workspace="__user__"'), "Klanker customizer does not use the user plane");
+    assert.ok(app.includes('persona="main_client"'), "Klanker customizer does not edit the singular main client");
+    assert.ok(app.includes("mainClient={mainClient}"), "Klanker customizer profile not wired");
+    assert.ok(app.includes("mainClientName={mainClient.name}"), "Klanker name not wired");
+    assert.ok(app.includes("mainClientAvatar={mainClient.avatar}"), "Klanker avatar not wired");
+    assert.ok(app.includes("speakerName={mainClient.name"), "composer/chat speaker does not use Klanker name");
+  });
+
+  it("uses the shared SurfaceShell across Missions, Specialists and Plugins", () => {
+    for (const path of [
+      "src/components/missions/MissionsOverview.tsx",
+      "src/components/missions/MissionDetail.tsx",
+      "src/components/MissionControlPanel.tsx",
+      "src/components/SpecialistsTab.tsx",
+      "src/components/PluginGalleryPanel.tsx",
+    ]) {
+      const src = readFileSync(path, "utf-8");
+      assert.ok(src.includes("SurfaceShell"), `${path} does not use the shared SurfaceShell`);
+      assert.ok(src.includes("<SurfaceShell"), `${path} does not render the shared SurfaceShell frame`);
+    }
   });
 
   it("workspace switching changes context only and never replaces the stream view", () => {

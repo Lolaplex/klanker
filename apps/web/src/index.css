@@ -229,6 +229,12 @@
     padding-right: max(0.75rem, env(safe-area-inset-right));
     padding-top: env(safe-area-inset-top);
   }
+  @media (min-width: 768px) {
+    header.app-header-shell {
+      padding-left: 0;
+      padding-right: 0;
+    }
+  }
 
   aside {
     padding-left: env(safe-area-inset-left);

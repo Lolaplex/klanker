@@ -677,7 +677,7 @@ export function PowerComposer(props: {
   );
 
   return (
-    <div className="composer touch-none px-3 pt-3 bg-main border-t border-subtle md:min-h-[73px] md:p-3 md:flex md:items-center">
+    <div className="composer touch-none px-3 pt-3 bg-main md:min-h-[73px] md:p-3 md:flex md:items-center">
       <form
         onSubmit={submit}
         onDragEnter={(e) => {

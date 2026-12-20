@@ -1,6 +1,9 @@
+import { useMemo, useState } from "react";
+import { Puzzle } from "lucide-react";
 import type { RibbonEntry } from "../plugins/host";
 import type { LoadedPlugin } from "../plugins/types";
 import { RibbonGlyph, orderedRibbonEntries, ribbonAssetBase } from "../plugins/mounts";
+import { SurfaceShell, SurfaceSection, SurfaceEmpty, surfaceInputClass } from "./SurfaceShell";
 
 interface PluginGalleryPanelProps {
   entries: RibbonEntry[];
@@ -17,24 +20,38 @@ interface PluginGalleryPanelProps {
  *  right-edge ribbon, now an on-demand panel behind the primary rail.
  *  Same entries, same actions (`tab:`/`overlay:`), same ordering. */
 export function PluginGalleryPanel({ entries, order, plugins, activeKeys, onAction, onOpenSurface }: PluginGalleryPanelProps) {
-  const ordered = orderedRibbonEntries(entries, order);
+  const [query, setQuery] = useState("");
+  const ordered = useMemo(() => orderedRibbonEntries(entries, order), [entries, order]);
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return ordered;
+    return ordered.filter((entry) => `${entry.label} ${entry.pluginId}`.toLowerCase().includes(q));
+  }, [ordered, query]);
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="plugin-gallery">
-      <div className="mx-auto flex w-full max-w-xl flex-col gap-4 px-4 py-6">
-        <header>
-          <h1 className="text-sm font-semibold text-ink-primary">Plugins</h1>
-          <p className="mt-1 text-[12px] leading-relaxed text-ink-dim">
-            Workspace apps and plugin surfaces. Tabs open next to the chat stream;
-            overlays float above it.
-          </p>
-        </header>
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="plugin-gallery">
+      <SurfaceShell
+        title="Plugins"
+        subtitle="workspace apps and plugin surfaces — tabs open next to the chat stream, overlays float above it"
+        ariaLabel="Plugins"
+        toolbar={
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="search plugins…"
+            aria-label="Search plugins"
+            data-testid="plugin-gallery-search"
+            className={surfaceInputClass}
+          />
+        }
+      >
         {onOpenSurface ? (
           <div className="grid grid-cols-2 gap-1.5 md:hidden" data-testid="plugin-gallery-more-surfaces">
             <button
               type="button"
               data-testid="plugin-gallery-open-computer-use"
               onClick={() => onOpenSurface("computer-use")}
-              className="min-h-11 rounded-lg border border-subtle bg-surface px-3 py-2 text-left text-[12px] font-medium text-ink-primary hover:border-strong hover:bg-hover"
+              className="min-h-11 rounded-lg border border-subtle bg-surface/60 px-3 py-2 text-left text-[12px] font-medium text-ink-primary transition-colors hover:border-strong hover:bg-hover/60"
             >
               Computer Use
               <span className="block text-[10px] font-normal text-ink-dim">screen · eyes · hands</span>
@@ -43,50 +60,57 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, onActi
               type="button"
               data-testid="plugin-gallery-open-specialists"
               onClick={() => onOpenSurface("specialists")}
-              className="min-h-11 rounded-lg border border-subtle bg-surface px-3 py-2 text-left text-[12px] font-medium text-ink-primary hover:border-strong hover:bg-hover"
+              className="min-h-11 rounded-lg border border-subtle bg-surface/60 px-3 py-2 text-left text-[12px] font-medium text-ink-primary transition-colors hover:border-strong hover:bg-hover/60"
             >
               Specialists
               <span className="block text-[10px] font-normal text-ink-dim">background swarm</span>
             </button>
           </div>
         ) : null}
-        {ordered.length === 0 ? (
-          <div className="rounded-lg border border-subtle bg-surface px-3 py-3 text-[12px] text-ink-dim" data-testid="plugin-gallery-empty">
-            No plugins installed for this workspace yet.
-          </div>
-        ) : (
-          <ul className="flex flex-col gap-1.5" data-testid="plugin-gallery-list">
-            {ordered.map((entry) => {
-              const active = activeKeys?.has(entry.key);
-              const isOverlay = entry.action.startsWith("overlay:");
-              return (
-                <li key={entry.key}>
-                  <button
-                    type="button"
-                    data-testid={`plugin-gallery-${entry.key}`}
-                    aria-pressed={active}
-                    onClick={() => onAction(entry)}
-                    className={`flex min-h-11 w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors ${
-                      active
-                        ? "border-strong bg-surface-active"
-                        : "border-subtle bg-surface hover:border-strong hover:bg-hover"
-                    }`}
-                  >
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-main text-ink-secondary">
-                      <RibbonGlyph icon={entry.icon} assetBase={ribbonAssetBase(entry, plugins)} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[12px] font-medium text-ink-primary">{entry.label}</span>
-                      <span className="block truncate text-[10px] text-ink-dim">{entry.pluginId} · {isOverlay ? "overlay" : "tab"}</span>
-                    </span>
-                    {active ? <span className="shrink-0 text-[9px] uppercase tracking-wider text-accent">open</span> : null}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+        <SurfaceSection label="installed plugins" count={visible.length}>
+          {visible.length === 0 ? (
+            <SurfaceEmpty
+              icon={<Puzzle className="h-5 w-5" />}
+              title={ordered.length === 0 ? "No plugins installed" : "No matching plugins"}
+              description={ordered.length === 0 ? "No plugins installed for this workspace yet." : "Try a different search term."}
+              testId="plugin-gallery-empty"
+            />
+          ) : (
+            <ul className="flex flex-col gap-1.5" data-testid="plugin-gallery-list">
+              {visible.map((entry) => {
+                const active = activeKeys?.has(entry.key);
+                const isOverlay = entry.action.startsWith("overlay:");
+                return (
+                  <li key={entry.key}>
+                    <button
+                      type="button"
+                      data-testid={`plugin-gallery-${entry.key}`}
+                      aria-pressed={active}
+                      onClick={() => onAction(entry)}
+                      className={`flex min-h-11 w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors ${
+                        active
+                          ? "border-strong bg-hover/60"
+                          : "border-subtle bg-surface/60 hover:border-strong hover:bg-hover/60"
+                      }`}
+                    >
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-main text-ink-secondary">
+                        <RibbonGlyph icon={entry.icon} assetBase={ribbonAssetBase(entry, plugins)} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12px] font-medium text-ink-primary">{entry.label}</span>
+                        <span className="block truncate font-mono text-[10px] text-ink-dim">{entry.pluginId} · {isOverlay ? "overlay" : "tab"}</span>
+                      </span>
+                      {active ? (
+                        <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">open</span>
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </SurfaceSection>
+      </SurfaceShell>
     </div>
   );
 }

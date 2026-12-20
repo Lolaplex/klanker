@@ -31,16 +31,21 @@ export const SyncBadge: React.FC<{ badge: WsBadge }> = ({ badge }) => {
   );
 };
 
-interface WorkspaceSwitcherFooterProps {
+export interface WorkspaceContextMenuProps {
   workspaces: WorkspaceRow[];
   activeWs: WorkspaceRow | null;
   badgeOf: (ws: WorkspaceRow) => WsBadge;
-  iconMode: boolean;
   onSwitchWorkspace: (ws: string) => void;
   onNewWorkspace: () => void;
   onJoinWorkspace?: () => void;
   onWorkspaceSettings: (ws: string) => void;
   onWorkspaceShare?: (ws: string) => void;
+  onWorkspaceRename?: (ws: string) => void;
+  onWorkspaceDelete?: (ws: string) => void;
+}
+
+interface WorkspaceSwitcherFooterProps extends WorkspaceContextMenuProps {
+  iconMode: boolean;
   onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow) => void;
 }
 
@@ -142,6 +147,12 @@ export function WorkspaceSwitcherFooter({
               type="button"
               data-workspace-row="true"
               data-workspace-id={w.id}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setOpen(false);
+                onWorkspaceMenu?.(e, w);
+              }}
               draggable={!coarse}
               onDragStart={(e) => {
                 e.stopPropagation();
@@ -262,12 +273,22 @@ export function WorkspaceSwitcherFooter({
   );
 
   const contextMenu = (e: React.MouseEvent) => {
-    if (activeWs) onWorkspaceMenu?.(e, activeWs);
+    if (!activeWs) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (!onWorkspaceMenu) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    onWorkspaceMenu(e, activeWs);
   };
 
   if (iconMode) {
     return (
-      <div className="flex shrink-0 justify-center border-t border-subtle p-2" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
+      <div className="flex w-full shrink-0 justify-center border-t border-subtle p-2" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
         <AdaptivePopover
           open={open}
           onOpenChange={setOpen}
@@ -293,7 +314,7 @@ export function WorkspaceSwitcherFooter({
 
   if (!fullChrome) {
     return (
-      <div ref={footerRef} className="flex h-10 shrink-0 items-center gap-1 border-t border-subtle px-2" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
+      <div ref={footerRef} className="flex h-10 w-full shrink-0 items-center gap-1 border-t border-subtle px-2" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
         <button
           type="button"
           disabled={!activeWs}
@@ -326,7 +347,7 @@ export function WorkspaceSwitcherFooter({
   }
 
   return (
-    <div ref={footerRef} className="flex h-12 shrink-0 items-stretch border-t border-subtle py-1.5" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
+    <div ref={footerRef} className="flex h-12 w-full shrink-0 items-stretch border-t border-subtle py-1.5" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
       <AdaptivePopover
         open={open}
         onOpenChange={setOpen}
