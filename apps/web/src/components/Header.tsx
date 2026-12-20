@@ -1,5 +1,5 @@
 import React from "react";
-import { AudioLines, Check, ChevronDown, Copy, Download, Map, Minus, Monitor, MoreHorizontal, PanelRight, Search, Settings, Square, WifiOff, X } from "lucide-react";
+import { AudioLines, Check, ChevronDown, Copy, Download, Map, Minus, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, Search, Settings, SlidersHorizontal, Square, WifiOff, X } from "lucide-react";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { BottomSheet } from "./ui/BottomSheet";
 import { bindingText, type HostBinding, type HostRow } from "../hostPicker";
@@ -219,12 +219,14 @@ const HeaderBase: React.FC<HeaderProps> = ({
     {
       id: "customize-klanker",
       label: "Customize Klanker",
+      icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
       disabled: !onCustomizeMainClient,
       onSelect: () => onCustomizeMainClient?.(),
     },
     {
       id: "toggle-sidebar",
       label: sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar",
+      icon: sidebarCollapsed ? <PanelLeftOpen className="h-3.5 w-3.5" /> : <PanelLeftClose className="h-3.5 w-3.5" />,
       disabled: !onToggleSidebar,
       onSelect: () => onToggleSidebar?.(),
     },

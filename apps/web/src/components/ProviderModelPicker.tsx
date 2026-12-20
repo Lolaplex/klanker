@@ -365,7 +365,7 @@ export function ProviderModelPicker({
         items: canonicalVariants(target.family).map((v) => ({
           id: `effort-${v.effort}`,
           label: effortLabel(v.effort),
-          icon: v.model === effective?.model ? <Check className="h-3 w-3" /> : undefined,
+          icon: v.model === effective?.model ? <Check className="h-3.5 w-3.5" /> : <Brain className="h-3.5 w-3.5 text-ink-dim" />,
           onSelect: () => {
             commit({ provider: target.family.provider, model: v.model });
           },
@@ -386,7 +386,7 @@ export function ProviderModelPicker({
         items: REASONING_MENU_LEVELS.map((level) => ({
           id: `reasoning-${level}`,
           label: effortLabel(level),
-          icon: effectiveReasoning === level ? <Check className="h-3 w-3" /> : undefined,
+          icon: effectiveReasoning === level ? <Check className="h-3.5 w-3.5" /> : <Brain className="h-3.5 w-3.5 text-ink-dim" />,
           onSelect: () => {
             commit({ provider: row.provider, model: row.model }, level);
           },
@@ -402,7 +402,7 @@ export function ProviderModelPicker({
         const items = thoughtLevels.map((level) => ({
           id: `thought-${level}`,
           label: effortLabel(level),
-          icon: effectiveThought === level ? <Check className="h-3 w-3" /> : <Brain className="h-3 w-3 text-ink-dim" />,
+          icon: effectiveThought === level ? <Check className="h-3.5 w-3.5" /> : <Brain className="h-3.5 w-3.5 text-ink-dim" />,
           onSelect: () => selectCapability(target, { thought_level: level }),
         }));
         const thinking = sections.find((s) => s.id === "thinking");
@@ -417,7 +417,7 @@ export function ProviderModelPicker({
           items: speeds.map((speed) => ({
             id: `speed-${speed}`,
             label: effortLabel(speed),
-            icon: effectiveSpeed === speed ? <Check className="h-3 w-3" /> : <Zap className="h-3 w-3 text-ink-dim" />,
+            icon: effectiveSpeed === speed ? <Check className="h-3.5 w-3.5" /> : <Zap className="h-3.5 w-3.5 text-ink-dim" />,
             onSelect: () => selectCapability(target, { speed }),
           })),
         });
@@ -455,8 +455,8 @@ export function ProviderModelPicker({
 
   /** Drill target for one picker row: plain LLM rows always carry the
    *  reasoning drill; ACP rows drill only when the agent actually exposes
-   *  thought levels or speeds — capability-less rows stay menu-free and never
-   *  suppress the native context menu (klanker#257). */
+   *  thought levels or speeds — capability-less rows stay menu-free while the
+   *  app-wide chrome handler owns native-menu suppression (klanker#257). */
   const drillTargetFor = (row: PickRow): EffortMenuTarget | null => {
     if (!isAcpName(row.provider)) return { kind: "row", row };
     const caps = providers.find((p) => p.name === row.provider);

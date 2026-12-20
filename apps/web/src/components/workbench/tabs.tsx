@@ -43,11 +43,11 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function workbenchRowItems(path: string, open: () => void, notify: (message: string, kind?: "info" | "success" | "error") => void): ContextMenuItem[] {
   return [
-    { id: "open-detail", label: "Open in Detail", icon: <ExternalLink className="h-3 w-3" />, onSelect: open },
-    { id: "copy-path", label: "Copy path", icon: <Copy className="h-3 w-3" />, onSelect: () => {
+    { id: "open-detail", label: "Open in Detail", icon: <ExternalLink className="h-3.5 w-3.5" />, onSelect: open },
+    { id: "copy-path", label: "Copy path", icon: <Copy className="h-3.5 w-3.5" />, onSelect: () => {
       void navigator.clipboard?.writeText(path).then(() => notify("path copied", "success"), () => notify("copy failed", "error"));
     } },
-    { id: "mention-path", label: "Mention @path in Composer", icon: <AtSign className="h-3 w-3" />, onSelect: () => {
+    { id: "mention-path", label: "Mention @path in Composer", icon: <AtSign className="h-3.5 w-3.5" />, onSelect: () => {
       window.dispatchEvent(new CustomEvent("klanker:insert-mention", { detail: { mention: `@${path}`, path } }));
     } },
   ];

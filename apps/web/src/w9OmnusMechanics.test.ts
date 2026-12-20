@@ -59,6 +59,16 @@ function buttonWithText(root: ParentNode, text: string): HTMLButtonElement {
   return hit as HTMLButtonElement;
 }
 
+function assertUniformMenuIcon(menu: ParentNode, itemId: string) {
+  const row = menu.querySelector(`[data-menu-item="${itemId}"]`) as HTMLButtonElement;
+  assert.ok(row, `menu row ${itemId} missing`);
+  const gutter = row.querySelector("span:first-child") as HTMLElement;
+  const icon = row.querySelector("svg");
+  assert.ok(gutter?.className.includes("h-3.5") && gutter.className.includes("w-3.5"), `menu row ${itemId} icon gutter missing`);
+  assert.ok(icon, `menu row ${itemId} icon missing`);
+  assert.ok(icon.classList.contains("h-3.5") && icon.classList.contains("w-3.5"), `menu row ${itemId} icon is not uniform 3.5px sizing`);
+}
+
 const listProps = {
   workspaces: [{ id: "alpha", label: "Alpha", kind: "local" }],
   wsHostsOf: () => undefined,
@@ -150,8 +160,16 @@ describe("W9A universal context menu", () => {
       assert.ok(menu, "context menu did not open");
       assert.ok(menu.className.includes("z-[90]") || (menu.parentElement?.className || "").includes("z-[90]"), "portal z layer missing");
       assert.ok(menu.className.includes("klanker-menu-enter"), "menu enter animation missing");
-      assert.ok(menu.className.includes("bg-surface") && menu.className.includes("border-subtle"), "monochrome surface tokens missing");
-      assert.ok(parseFloat(menu.style.left) <= 400 - 180 - 8 + 0.5, `right edge not clamped: ${menu.style.left}`);
+      assert.ok(menu.className.includes("bg-panel") && menu.className.includes("border-subtle"), "monochrome panel tokens missing");
+      assert.ok(menu.className.includes("min-w-[184px]") && menu.className.includes("rounded-lg") && menu.className.includes("p-1") && menu.className.includes("shadow-lg"), "compact polished menu container missing");
+      const firstRow = menu.querySelector('[data-menu-item="first"]') as HTMLElement;
+      assert.ok(firstRow, "first menu row missing");
+      for (const token of ["rounded-md", "px-2.5", "py-1.5", "text-[11px]", "leading-4", "hover:bg-hover", "focus-visible:bg-hover"]) {
+        assert.ok(firstRow.className.includes(token), `menu row missing ${token}`);
+      }
+      const dangerRow = menu.querySelector('[data-menu-item="danger"]') as HTMLElement;
+      assert.ok(dangerRow?.className.includes("text-danger") && dangerRow.className.includes("hover:bg-danger/10"), "danger row treatment missing");
+      assert.ok(parseFloat(menu.style.left) <= 400 - 184 - 8 + 0.5, `right edge not clamped: ${menu.style.left}`);
       assert.ok(parseFloat(menu.style.top) < 395, `bottom edge not clamped/flipped: ${menu.style.top}`);
 
       await act(async () => key("ArrowDown"));
@@ -176,6 +194,42 @@ describe("W9A universal context menu", () => {
       r.unmount();
       if (oldW) Object.defineProperty(window, "innerWidth", oldW);
       if (oldH) Object.defineProperty(window, "innerHeight", oldH);
+    }
+  });
+
+  it("suppresses the native menu on app chrome but preserves it for editable controls and text selection", async () => {
+    const r = await renderInDom(React.createElement(ContextMenuProvider, null,
+      React.createElement("div", null,
+        React.createElement("div", { "data-testid": "chrome-surface" }, "chrome"),
+        React.createElement("input", { "data-testid": "native-input", value: "editable", readOnly: true }),
+        React.createElement("textarea", { "data-testid": "native-textarea", value: "editable", readOnly: true }),
+        React.createElement("div", { "data-testid": "native-contenteditable", contentEditable: true, suppressContentEditableWarning: true }, "editable"),
+        React.createElement("span", { "data-testid": "selected-copy-text" }, "copy me")
+      )
+    ));
+    const selection = window.getSelection();
+    try {
+      const chrome = document.querySelector('[data-testid="chrome-surface"]') as HTMLElement;
+      const chromeEvent = contextClick(chrome);
+      assert.equal(chromeEvent.defaultPrevented, true, "app chrome did not suppress the native context menu");
+
+      for (const testId of ["native-input", "native-textarea", "native-contenteditable"]) {
+        const editable = document.querySelector(`[data-testid="${testId}"]`) as HTMLElement;
+        assert.ok(editable, `${testId} missing`);
+        const editableEvent = contextClick(editable);
+        assert.equal(editableEvent.defaultPrevented, false, `${testId} lost the native editable context menu`);
+      }
+
+      const copyTextEl = document.querySelector('[data-testid="selected-copy-text"]') as HTMLElement;
+      const range = document.createRange();
+      range.selectNodeContents(copyTextEl);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const selectedEvent = contextClick(chrome);
+      assert.equal(selectedEvent.defaultPrevented, false, "selected text lost the native copy context menu");
+    } finally {
+      selection?.removeAllRanges();
+      r.unmount();
     }
   });
 });
@@ -209,6 +263,9 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
       assert.ok(menu, "workspace context menu missing");
       for (const label of ["New Specialist", "Workspace settings", "Share / Invite", "Archive workspace"]) {
         assert.ok((menu.textContent || "").includes(label), `workspace menu missing ${label}`);
+      }
+      for (const itemId of ["new-persona", "workspace-settings", "share-invite", "archive-workspace"]) {
+        assertUniformMenuIcon(menu, itemId);
       }
       assert.ok(!(menu.textContent || "").includes("New chat"), "workspace menu still offers legacy new-chat");
       await act(async () => key("Escape"));
@@ -253,6 +310,37 @@ describe("W9A header declutter", () => {
     assert.ok(!headerSrc.includes("useThemeMode"), "Header still owns theme state");
     assert.ok(settingsSrc.includes("<ThemeSwitcher />"), "Settings three-way ThemeSwitcher missing");
     assert.ok(src("src/App.tsx").includes('label: "Toggle dark / white theme"'), "palette theme command missing");
+  });
+
+  it("renders uniform icons on every Klanker identity menu action", async () => {
+    const r = await renderInDom(React.createElement(ContextMenuProvider, null,
+      React.createElement(Header, {
+        activeInstance: inst,
+        selWs: "alpha",
+        onOpenSettings: () => {},
+        onOpenPalette: () => {},
+        onToggleWorkbench: () => {},
+        onCustomizeMainClient: () => {},
+        onToggleSidebar: () => {},
+      })
+    ));
+    try {
+      const identity = document.querySelector('[data-testid="main-client-topbar-identity"]') as HTMLElement;
+      assert.ok(identity, "Klanker identity missing");
+      await act(async () => {
+        contextClick(identity);
+      });
+      const menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
+      assert.ok(menu, "identity context menu missing");
+      for (const label of ["Customize Klanker", "Collapse sidebar"]) {
+        assert.ok((menu.textContent || "").includes(label), `identity menu missing ${label}`);
+      }
+      assertUniformMenuIcon(menu, "customize-klanker");
+      assertUniformMenuIcon(menu, "toggle-sidebar");
+      await act(async () => key("Escape"));
+    } finally {
+      r.unmount();
+    }
   });
 });
 

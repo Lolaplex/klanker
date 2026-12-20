@@ -361,7 +361,7 @@ describe("model picker drill consolidation", () => {
       assert.ok(row, "adaptive row missing");
       const event = await contextmenu(row);
       assert.equal(document.querySelector('[data-testid="context-menu"]'), null, "capability-less rows must not open a drill");
-      assert.equal(event.defaultPrevented, false, "menu-free rows must leave the native browser menu alone");
+      assert.equal(event.defaultPrevented, true, "menu-free rows still use app-wide native menu suppression");
     } finally {
       r.unmount();
     }

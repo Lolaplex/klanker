@@ -170,7 +170,7 @@ describe("MAIN-3B primary navigation", () => {
     const rail = readFileSync("src/components/PrimaryRail.tsx", "utf-8");
     assert.ok(rail.includes("hidden") && rail.includes("md:flex"), "desktop rail must yield to mobile bottom navigation");
     assert.ok(rail.includes("collapsed ? 52 : 224"), "dynamic 52/224 rail width missing");
-    assert.ok(rail.includes("onContextMenu={(event) => openEntryMenu(event, entry)}"), "rail entry custom context menu missing");
+    assert.equal(rail.includes("openEntryMenu"), false, "one-action rail entry context menu resurrected");
     const header = readFileSync("src/components/Header.tsx", "utf-8");
     assert.ok(header.includes("sidebarCollapsed ? 52 : 224"), "topbar identity width does not mirror the rail width — divider offset regression");
     assert.ok(header.includes("useLongPress"), "topbar identity long-press menu missing");

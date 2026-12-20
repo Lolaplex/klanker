@@ -60,6 +60,11 @@ const clampInside = (value: number, size: number, viewport: number, margin: numb
   return Math.max(margin, Math.min(value, max));
 };
 
+const isEditableTarget = (target: EventTarget | null): boolean => {
+  if (typeof Element === "undefined" || !(target instanceof Element)) return false;
+  return Boolean(target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]'));
+};
+
 /** Universal monochrome right-click menu (Wave 9A): portal-rendered,
  *  viewport-clamped, keyboard navigable and dismissible without owning the
  *  caller's row semantics. */
@@ -80,6 +85,18 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
     setMenu(next);
   }, []);
 
+  useEffect(() => {
+    const onNativeContextMenu = (event: MouseEvent) => {
+      if (event.defaultPrevented) return;
+      closeMenu();
+      const selectedText = window.getSelection()?.toString().trim() || "";
+      if (isEditableTarget(event.target) || selectedText.length > 0) return;
+      event.preventDefault();
+    };
+    window.addEventListener("contextmenu", onNativeContextMenu);
+    return () => window.removeEventListener("contextmenu", onNativeContextMenu);
+  }, [closeMenu]);
+
   const selectable = useMemo(
     () => (menu?.items || [])
       .map((item, index) => ({ item, index }))
@@ -97,7 +114,7 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
     const el = menuRef.current;
     const rect = el.getBoundingClientRect();
     const margin = 8;
-    const width = rect.width || el.offsetWidth || 180;
+    const width = rect.width || el.offsetWidth || 184;
     const height = rect.height || el.offsetHeight || Math.max(36, menu.items.length * 32 + 10);
     let x = menu.x;
     let y = menu.y;
@@ -176,12 +193,21 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
   }, [menu, activeIndex, selectable, closeMenu]);
 
   const value = useMemo(() => ({ openMenu, closeMenu }), [openMenu, closeMenu]);
+  const hasAnyIcon = useMemo(
+    () => Boolean(menu?.items.some((item) => !item.separator && Boolean(item.icon))),
+    [menu]
+  );
 
   const renderItems = (sheetRows: boolean) => (menu?.items || []).map((item, index) => {
     if (item.separator) {
-      return <div key={item.id} role="separator" className="mx-1 my-1 h-px bg-subtle" />;
+      return <div key={item.id} role="separator" className="my-1 mx-1 h-px bg-subtle" />;
     }
     const active = index === activeIndex;
+    const itemTone = item.disabled
+      ? `${item.danger ? "text-danger" : "text-ink-primary"} opacity-45 cursor-not-allowed hover:bg-transparent`
+      : item.danger
+        ? "text-danger hover:bg-danger/10 focus-visible:bg-danger/10"
+        : `${active ? "bg-hover " : ""}text-ink-primary hover:bg-hover focus-visible:bg-hover`;
     return (
       <button
         key={item.id}
@@ -197,15 +223,13 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
           closeMenu();
           item.onSelect?.();
         }}
-        className={`flex ${sheetRows ? "min-h-11 px-4 py-2.5 text-[12px]" : "min-h-8 px-3 py-1.5 text-[11px]"} w-full items-center gap-2 text-left font-mono outline-none transition-colors ${
-          item.danger
-            ? "text-danger hover:bg-hover focus:bg-hover"
-            : active
-              ? "bg-hover text-ink-primary"
-              : "text-ink-secondary hover:bg-hover hover:text-ink-primary focus:bg-hover focus:text-ink-primary"
-        } disabled:cursor-not-allowed disabled:opacity-40`}
+        className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-mono text-[11px] leading-4 outline-none transition-colors ${sheetRows ? "min-h-11 " : ""}${itemTone}`}
       >
-        {item.icon ? <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">{item.icon}</span> : null}
+        {hasAnyIcon ? (
+          <span className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center ${item.danger ? "text-danger" : "text-ink-muted"}`}>
+            {item.icon ?? null}
+          </span>
+        ) : null}
         <span className="min-w-0 flex-1 truncate">{item.label}</span>
         {item.shortcut ? <kbd className="shrink-0 text-[9px] text-ink-dim">{item.shortcut}</kbd> : null}
       </button>
@@ -237,7 +261,7 @@ export function ContextMenuProvider({ children }: { children: React.ReactNode })
               aria-label="Context menu"
               data-testid="context-menu"
               onContextMenu={(e) => e.preventDefault()}
-              className="pointer-events-auto absolute bg-surface border border-subtle shadow-2xl rounded-md py-1 min-w-[180px] klanker-menu-enter"
+              className="pointer-events-auto absolute min-w-[184px] rounded-lg border border-subtle bg-panel p-1 shadow-lg klanker-menu-enter"
               style={{ left: pos.x, top: pos.y }}
             >
               {renderItems(false)}

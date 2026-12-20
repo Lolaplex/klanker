@@ -863,10 +863,10 @@ export const MessageBubble = React.memo(function MessageBubble({
   };
   const openMessageMenu = (e: React.MouseEvent) => {
     const items: ContextMenuItem[] = [
-      { id: "copy-markdown", label: "Copy Markdown", icon: <Copy className="h-3 w-3" />, disabled: !message.content, onSelect: copyMarkdown },
-      { id: "fork-from-here", label: "Fork from here", icon: <GitFork className="h-3 w-3" />, disabled: !onFork, onSelect: () => onFork?.() },
-      { id: "regenerate", label: "Regenerate", icon: <RotateCcw className="h-3 w-3" />, disabled: !onRegenerate, onSelect: () => onRegenerate?.() },
-      { id: "read-aloud", label: "Read aloud", icon: <Volume2 className="h-3 w-3" />, disabled: !spokenText.trim(), onSelect: () => void speak() },
+      { id: "copy-markdown", label: "Copy Markdown", icon: <Copy className="h-3.5 w-3.5" />, disabled: !message.content, onSelect: copyMarkdown },
+      { id: "fork-from-here", label: "Fork from here", icon: <GitFork className="h-3.5 w-3.5" />, disabled: !onFork, onSelect: () => onFork?.() },
+      { id: "regenerate", label: "Regenerate", icon: <RotateCcw className="h-3.5 w-3.5" />, disabled: !onRegenerate, onSelect: () => onRegenerate?.() },
+      { id: "read-aloud", label: "Read aloud", icon: <Volume2 className="h-3.5 w-3.5" />, disabled: !spokenText.trim(), onSelect: () => void speak() },
     ];
     const metricsLabel = !mine ? formatMessageMetrics(message, metricsFallback) : null;
     if (telemetry) {
@@ -874,7 +874,7 @@ export const MessageBubble = React.memo(function MessageBubble({
       items.push({
         id: "message-details",
         label: `Message details${metricsLabel ? ` — ${metricsLabel}` : ""}`,
-        icon: <Info className="h-3 w-3" />,
+        icon: <Info className="h-3.5 w-3.5" />,
         onSelect: () => setTelemetryOpen(true),
       });
     }

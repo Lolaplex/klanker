@@ -45,6 +45,16 @@ async function pointerDown(el: Element) {
   });
 }
 
+function assertUniformMenuIcon(menu: ParentNode, itemId: string) {
+  const row = menu.querySelector(`[data-menu-item="${itemId}"]`) as HTMLButtonElement;
+  assert.ok(row, `menu row ${itemId} missing`);
+  const gutter = row.querySelector("span:first-child") as HTMLElement;
+  const icon = row.querySelector("svg");
+  assert.ok(gutter?.className.includes("h-3.5") && gutter.className.includes("w-3.5"), `menu row ${itemId} icon gutter missing`);
+  assert.ok(icon, `menu row ${itemId} icon missing`);
+  assert.ok(icon.classList.contains("h-3.5") && icon.classList.contains("w-3.5"), `menu row ${itemId} icon is not uniform sizing`);
+}
+
 const WS: WorkspaceRow[] = [
   { id: "alpha", label: "Alpha" } as WorkspaceRow,
   { id: "web-engine", label: "web-engine" } as WorkspaceRow,
@@ -107,8 +117,16 @@ describe("OWN-0 workspace selector context-menu regression", () => {
 
       await rightClick(row);
 
-      assert.ok(document.querySelector('[data-testid="context-menu"]'), "workspace context menu missing");
+      const menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
+      assert.ok(menu, "workspace context menu missing");
       assert.ok(document.querySelector('[data-workspace-id="web-engine"]'), "workspace selector popup closed on right-click");
+      for (const itemId of ["rename-workspace", "workspace-settings", "share-invite", "delete-leave-workspace"]) {
+        assertUniformMenuIcon(menu, itemId);
+      }
+      const menuNodes = [...menu.children];
+      const separatorIndex = menuNodes.findIndex((node) => node.getAttribute("role") === "separator");
+      const destructiveIndex = menuNodes.findIndex((node) => node.getAttribute("data-menu-item") === "delete-leave-workspace");
+      assert.ok(separatorIndex >= 0 && destructiveIndex > separatorIndex, "workspace destructive-action separator missing");
 
       const settingsItem = document.querySelector('[data-menu-item="workspace-settings"]') as HTMLElement;
       await pointerDown(settingsItem);
@@ -200,6 +218,31 @@ describe("OWN-0 specialists canonical endpoint", () => {
       r.unmount();
       (api as unknown as { listSpecialistsScoped: typeof originalListSpecialists }).listSpecialistsScoped = originalListSpecialists;
       (api as unknown as { listPersonas: typeof originalListPersonas }).listPersonas = originalListPersonas;
+    }
+  });
+
+  it("renders uniform icons and a clean state separator in the specialist row menu", async () => {
+    const r = await renderInDom(React.createElement(ContextMenuProvider, null,
+      React.createElement(SpecialistsTab, {
+        workspace: "web-engine",
+        specialists: [{ id: "qa", name: "QA", role: "specialist", accepts_messages: true, scope: "workspace" }],
+        onEditSpecialist: () => {},
+      } as never)
+    ));
+    try {
+      const row = document.querySelector('[data-specialist-row="qa"]') as HTMLElement;
+      assert.ok(row, "specialist row missing");
+      await rightClick(row);
+      const menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
+      assert.ok(menu, "specialist context menu missing");
+      assertUniformMenuIcon(menu, "edit-specialist");
+      assertUniformMenuIcon(menu, "toggle-specialist");
+      const menuNodes = [...menu.children];
+      const separatorIndex = menuNodes.findIndex((node) => node.getAttribute("role") === "separator");
+      const toggleIndex = menuNodes.findIndex((node) => node.getAttribute("data-menu-item") === "toggle-specialist");
+      assert.ok(separatorIndex >= 0 && toggleIndex > separatorIndex, "specialist state separator missing");
+    } finally {
+      r.unmount();
     }
   });
 });

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Archive, Search, X } from "lucide-react";
+import { Archive, Search, Settings2, Share2, UserPlus, X } from "lucide-react";
 import { WorkspaceHosts, WorkspaceRow } from "../types/klanker";
 import { KlankerMark } from "./KlankerMark";
 import { wsSyncBadge } from "../wsTree";
@@ -204,13 +204,14 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
   const iconMode = collapsed && desktopViewport;
 
   const workspaceMenuItems = (w: WorkspaceRow): ContextMenuItem[] => [
-    { id: "new-persona", label: "New Specialist", onSelect: () => onNewPersona(w.id) },
-    { id: "workspace-settings", label: "Workspace settings", onSelect: () => onWorkspaceSettings(w.id) },
-    { id: "share-invite", label: "Share / Invite", disabled: !onWorkspaceShare, onSelect: () => onWorkspaceShare?.(w.id) },
+    { id: "new-persona", label: "New Specialist", icon: <UserPlus className="h-3.5 w-3.5" />, onSelect: () => onNewPersona(w.id) },
+    { id: "workspace-settings", label: "Workspace settings", icon: <Settings2 className="h-3.5 w-3.5" />, onSelect: () => onWorkspaceSettings(w.id) },
+    { id: "share-invite", label: "Share / Invite", icon: <Share2 className="h-3.5 w-3.5" />, disabled: !onWorkspaceShare, onSelect: () => onWorkspaceShare?.(w.id) },
     { id: "workspace-separator", separator: true },
     {
       id: "archive-workspace",
       label: w.is_home ? "Archive workspace (move Home first)" : "Archive workspace",
+      icon: <Archive className="h-3.5 w-3.5" />,
       danger: true,
       disabled: !!w.is_home,
       onSelect: () => onDeleteWorkspace(w.id),

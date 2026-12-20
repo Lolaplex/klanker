@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
+  ExternalLink,
   Globe2,
   HardDrive,
+  Inbox,
   LayoutGrid,
+  MessageSquarePlus,
   Monitor,
   Plus,
+  Settings2,
   Share2,
   WifiOff,
   X,
@@ -245,15 +250,15 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
 
   const plateMenu = (e: { clientX: number; clientY: number; preventDefault: () => void; stopPropagation: () => void }, ws: WorkspaceRow) => {
     openMenu(e, [
-      { id: "open", label: "Open", onSelect: () => onOpen(ws.id) },
-      { id: "new-chat", label: "New chat", onSelect: () => onNewChat(ws.id) },
-      { id: "inbox", label: "Inbox", onSelect: () => onInbox(ws.id) },
+      { id: "open", label: "Open", icon: <ExternalLink className="h-3.5 w-3.5" />, onSelect: () => onOpen(ws.id) },
+      { id: "new-chat", label: "New chat", icon: <MessageSquarePlus className="h-3.5 w-3.5" />, onSelect: () => onNewChat(ws.id) },
+      { id: "inbox", label: "Inbox", icon: <Inbox className="h-3.5 w-3.5" />, onSelect: () => onInbox(ws.id) },
       { id: "sep1", separator: true },
-      { id: "share", label: "Share…", onSelect: () => onShare(ws.id) },
-      { id: "host", label: `Runs on: ${hostLabel(ws)}`, disabled: true },
+      { id: "share", label: "Share…", icon: <Share2 className="h-3.5 w-3.5" />, onSelect: () => onShare(ws.id) },
+      { id: "host", label: `Runs on: ${hostLabel(ws)}`, icon: <Monitor className="h-3.5 w-3.5" />, disabled: true },
       { id: "sep2", separator: true },
-      { id: "settings", label: "Settings", onSelect: () => onSettings(ws.id) },
-      { id: "archive", label: "Archive", danger: true, onSelect: () => onArchive(ws.id) },
+      { id: "settings", label: "Settings", icon: <Settings2 className="h-3.5 w-3.5" />, onSelect: () => onSettings(ws.id) },
+      { id: "archive", label: "Archive", icon: <Archive className="h-3.5 w-3.5" />, danger: true, onSelect: () => onArchive(ws.id) },
     ]);
   };
 
