@@ -804,6 +804,8 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900) -> Callab
             room_mode=delegated,
             extra_env={
                 "AGENTS_PERSONA": target,
+                "KLANKER_RUN_MODE": "background" if delegated else "",
+                "KLANKER_SPECIALIST_ID": target if delegated else "",
                 "AGENTS_A2A_MESSAGE_ID": str(msg_envelope.get("message_id") or ""),
                 "AGENTS_A2A_CLAIM_ID": str(claim_env.get("claim_id") or ""),
                 # Blanket the resolver's solo-owner fallback before the child

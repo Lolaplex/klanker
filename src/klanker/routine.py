@@ -409,6 +409,8 @@ def add_routine(
     chat_target: str = "",
     ws: "Workspace | None" = None,
     scope: str = "workspace",
+    mission_id: str = "",
+    specialist_id: str = "",
 ) -> dict[str, Any]:
     if not (prompt or "").strip():
         raise ValueError("prompt is required")
@@ -447,6 +449,10 @@ def add_routine(
         manifest["workspace"] = ws.id
     elif (workspace or "").strip():
         manifest["workspace"] = workspace.strip()
+    if (mission_id or "").strip():
+        manifest["mission_id"] = str(mission_id).strip()
+    if (specialist_id or "").strip():
+        manifest["specialist_id"] = str(specialist_id).strip()
     target = default_routine_target(chat_target)
     if target:
         manifest["chat_target"] = target
@@ -718,6 +724,9 @@ def default_turn(
     ]
     if loop_supports_detached_session():
         cmd.append("--detached-session")
+    specialist_id = str(job.get("specialist_id") or job.get("specialist") or "").strip()
+    if specialist_id:
+        cmd.extend(["--persona", specialist_id])
     target = explicit_routine_target(str(job.get("chat_target") or ""))
     if target:
         cmd.extend(["--chat-target", target])
@@ -745,6 +754,9 @@ def default_turn(
             except Exception:  # noqa: BLE001 - unproven actor stays planeless
                 actor = None
         env = hardened_workspace_env(ws, role=role, provider_key_env=key_env, actor=actor)
+        env["KLANKER_RUN_MODE"] = "background"
+        if specialist_id:
+            env["KLANKER_SPECIALIST_ID"] = specialist_id
         if isolation == "container":
             cmd = to_container_argv(ws, cmd)
             env = to_container_env(ws, env)
@@ -753,13 +765,17 @@ def default_turn(
         hidden: dict[str, Any] = {"stdin": subprocess.DEVNULL}
         if sys.platform == "win32":
             hidden["creationflags"] = subprocess.CREATE_NO_WINDOW
+        env = dict(os.environ)
+        env["KLANKER_RUN_MODE"] = "background"
+        if specialist_id:
+            env["KLANKER_SPECIALIST_ID"] = specialist_id
         proc = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
             timeout=timeout,
             check=False,
-            env=None,
+            env=env,
             **hidden,
         )
     return int(proc.returncode), extract_reply(proc.stdout or "")
@@ -1396,6 +1412,133 @@ def _routine_actor_offline(ws: "Workspace | None", job: dict[str, Any]) -> str:
         return uid
 
 
+def _routine_specialist_id(job: dict[str, Any]) -> str:
+    return str(job.get("specialist_id") or job.get("specialist") or "").strip()
+
+
+def _routine_job_ids(job: dict[str, Any], minute: str) -> tuple[str, str]:
+    slug = slugify(str(job.get("name") or "routine"))
+    trigger_id = f"routine:{slug}"
+    return f"routine-{slug}-{_safe_minute(minute)}", trigger_id
+
+
+def _routine_mission_link(ws: "Workspace | None", job: dict[str, Any], job_run_id: str) -> str:
+    """Attach one concrete routine-fire job to its mission and return the id."""
+    if ws is None:
+        return ""
+    conn = None
+    try:
+        from agents_store import mission_store
+        from agents_store.db import connect
+
+        from . import mission_router
+        from .store_domains import ensure_domains
+
+        conn = connect(Path(getattr(ws, "store_db", Path(ws.dir) / "store.db")), check_same_thread=False)
+        ensure_domains(conn)
+        explicit = str(job.get("mission_id") or "").strip()
+        if explicit:
+            mission = mission_store.get_mission(conn, explicit)
+            if mission is None:
+                raise ValueError(f"mission not found: {explicit}")
+            mission_router.attach_ref(conn, explicit, job_run_id, kind="task", actor="routine")
+            mission_id = explicit
+        else:
+            routed = mission_router.route_event(
+                conn, ws, text=str(job.get("prompt") or job.get("name") or "routine"),
+                task_ref=job_run_id, record=False, actor="routine")
+            mission_id = str(routed.get("mission_id") or "")
+        specialist_id = _routine_specialist_id(job)
+        if mission_id and specialist_id:
+            mission_store.add_participant(conn, mission_id, specialist_id, actor="routine")
+        return mission_id
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _routine_open_job(
+    ws: "Workspace | None",
+    job: dict[str, Any],
+    minute: str,
+) -> tuple[str, str, str]:
+    """Register one concrete visible job for this trigger fire."""
+    if ws is None:
+        return "", "", ""
+    job_run_id, trigger_id = _routine_job_ids(job, minute)
+    mission_id = _routine_mission_link(ws, job, job_run_id)
+    try:
+        from .jobs import current_pid, job_title, register_job
+
+        specialist_id = _routine_specialist_id(job)
+        register_job(
+            ws, job_run_id, mission_id=mission_id, specialist_id=specialist_id,
+            title=job_title(str(job.get("prompt") or job.get("name") or "routine"),
+                            fallback=f"routine {job.get('name') or job_run_id}"),
+            trigger_id=trigger_id, persona=specialist_id,
+            session_id=str(job.get("session") or job_run_id),
+            mode="background", status="running", pid=current_pid())
+    except Exception as exc:  # noqa: BLE001 - mission link exists; visibility failure is logged inside jobs.py
+        log.warning("routine job registration failed for %s: %s", job_run_id, exc)
+    return job_run_id, mission_id, trigger_id
+
+
+def _routine_close_job(
+    ws: "Workspace | None",
+    *,
+    job_run_id: str,
+    mission_id: str,
+    trigger_id: str,
+    minute: str,
+    status: str,
+    summary: str,
+    error: str = "",
+    exit_code: int | None = 0,
+) -> None:
+    """Terminal job projection plus best-effort mission distillation."""
+    if not job_run_id or ws is None:
+        return
+    terminal = "done" if status == "done" else "failed"
+    try:
+        from .jobs import finish_job
+
+        finish_job(
+            ws, job_run_id, status=terminal, step_summary=summary[:200],
+            error=error, exit_code=exit_code,
+            turn_entry={
+                "trigger_id": trigger_id, "minute": minute,
+                "status": terminal, "summary": summary[:200],
+            })
+    except Exception:  # noqa: BLE001 - visibility never masks the routine result
+        pass
+    if not mission_id:
+        return
+    conn = None
+    try:
+        from agents_store.db import connect
+
+        from . import mission_distiller
+        from .store_domains import ensure_domains
+
+        conn = connect(Path(getattr(ws, "store_db", Path(ws.dir) / "store.db")), check_same_thread=False)
+        ensure_domains(conn)
+        mission_distiller.distill_task_transition(
+            conn, ws, mission_id=mission_id, task_id=job_run_id,
+            status=terminal, summary=summary[:200], actor="routine",
+            auto_close=False)
+    except Exception:  # noqa: BLE001 - distillation never masks the routine result
+        log.debug("routine mission distillation failed for %s", job_run_id, exc_info=True)
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def perform_routine(
     job: dict[str, Any],
     *,
@@ -1553,8 +1696,27 @@ def perform_routine(
         release_minute(path, minute)
 
     try:
-        code, reply = runner(job)
+        job_run_id, job_mission_id, job_trigger_id = _routine_open_job(ws, job, minute)
     except Exception:
+        _release()
+        raise
+    job_context = {
+        "job_id": job_run_id,
+        "mission_id": job_mission_id,
+        "trigger_id": job_trigger_id,
+    }
+
+    def _close_visible_job(status: str, summary: str, *, error: str = "",
+                           exit_code: int | None = 0) -> None:
+        _routine_close_job(
+            ws, job_run_id=job_run_id, mission_id=job_mission_id,
+            trigger_id=job_trigger_id, minute=minute, status=status,
+            summary=summary, error=error, exit_code=exit_code)
+
+    try:
+        code, reply = runner(job)
+    except Exception as exc:
+        _close_visible_job("failed", f"routine {job.get('name')} raised", error=str(exc)[:300], exit_code=1)
         if under_harness:
             # Harness terminal semantics remove a failed one-shot rather than
             # retrying it. The replicated form of that removal is the same
@@ -1565,15 +1727,17 @@ def perform_routine(
     if code != 0:
         artifact = _record_run(job, minute, "failed", reply, workspace=ws, memory_context=memory_context)
         _emit_routine_failure(job, reply, code, minute, ws)
+        _close_visible_job("failed", reply or f"exit {code}", error=f"exit {code}", exit_code=code)
         if under_harness:
             _consume_one_shot(job, path, read_path=read_path, workspace=schedule_owner)
         _release()
-        return {"status": "failed", "reply": reply, "name": job.get("name"), "artifact": artifact, "memory_context": memory_context}
+        return {"status": "failed", "reply": reply, "name": job.get("name"), "artifact": artifact, "memory_context": memory_context, **job_context}
     if is_no_update(reply) or not reply.strip():
         quiet = "no_update" if reply.strip() else "empty"
         artifact = _record_run(job, minute, quiet, reply, workspace=ws, memory_context=memory_context)
+        _close_visible_job("done", reply or quiet, exit_code=0)
         _consume_one_shot(job, path, read_path=read_path, workspace=schedule_owner)
-        return {"status": quiet, "reply": reply, "name": job.get("name"), "artifact": artifact, "memory_context": memory_context}
+        return {"status": quiet, "reply": reply, "name": job.get("name"), "artifact": artifact, "memory_context": memory_context, **job_context}
     user = str(job.get("user") or "").strip()
     channel = resolve_channel(str(job.get("channel") or ""))
     target = explicit_routine_target(str(job.get("chat_target") or ""))
@@ -1612,13 +1776,15 @@ def perform_routine(
         else:
             print(reply)
             status = "local"
-    except Exception:
+    except Exception as exc:
         _record_run(job, minute, "undelivered", reply, workspace=ws, memory_context=memory_context)
+        _close_visible_job("failed", "reply undelivered", error=str(exc)[:300], exit_code=1)
         if under_harness:
             _consume_one_shot(job, path, read_path=read_path, workspace=schedule_owner)
         _release()
         raise
     artifact = _record_run(job, minute, status, reply, workspace=ws, memory_context=memory_context)
+    _close_visible_job("done", reply or status, exit_code=0)
     _consume_one_shot(job, path, read_path=read_path, workspace=schedule_owner)
     return {
         "status": status,
@@ -1626,6 +1792,7 @@ def perform_routine(
         "name": job.get("name"),
         "artifact": artifact,
         "memory_context": memory_context,
+        **job_context,
     }
 
 
@@ -1895,6 +2062,8 @@ def dispatch(args: argparse.Namespace) -> int:
                 workspace=getattr(args, "workspace", "") or "",
                 chat_target=getattr(args, "chat_target", "") or "",
                 scope=getattr(args, "scope", "workspace") or "workspace",
+                mission_id=getattr(args, "mission_id", "") or "",
+                specialist_id=getattr(args, "specialist_id", "") or "",
             )
             print(json.dumps(row, indent=2, ensure_ascii=False))
             return 0

@@ -120,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
             "mission_id": receipt["mission_id"],
             "task_id": receipt["task_id"],
             "message_id": receipt["message_id"],
+            "job_id": receipt.get("job_id") or receipt["task_id"],
             "supervisor_pid": int(proc.pid or 0),
         }
         print(json.dumps(out, ensure_ascii=False, separators=(",", ":")))

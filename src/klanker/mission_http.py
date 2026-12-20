@@ -3,6 +3,7 @@
 Routes:
 
 - ``GET  /v1/missions?status=&workspace=`` — list across host workspaces
+- ``POST /v1/missions`` — explicit mission creation ``{"workspace", "title", ...}``
 - ``GET  /v1/missions/<id>`` — one mission projection
 - ``PATCH /v1/missions/<id>`` — manual meta edit (+ optional lock flips)
 - ``POST /v1/missions/<id>/merge`` — ``{"target_id": "..."}``
@@ -102,6 +103,65 @@ def _read_required_json(h: Any) -> dict | None:
         h.send_error(400, "JSON object body is required")
         return None
     return body
+
+
+def _create(h: Any) -> None:
+    """Create one mission explicitly in exactly one workspace."""
+    body = _read_required_json(h)
+    if body is None:
+        return
+    allowed = {
+        "workspace", "title", "goal", "status", "auto_managed",
+        "mission_id", "title_locked", "status_locked",
+    }
+    unknown = sorted(str(k) for k in body if k not in allowed)
+    if unknown:
+        h.send_error(400, f"unknown mission fields: {', '.join(unknown)}")
+        return
+    workspace_id = str(body.get("workspace") or "").strip()
+    if not workspace_id:
+        h.send_error(400, "workspace is required")
+        return
+    title = str(body.get("title") or "").strip()
+    if not title:
+        h.send_error(400, "title is required")
+        return
+    host = _host()
+    matches = _workspaces(host, workspace_id)
+    if not matches:
+        h.send_error(404, f"workspace not found: {workspace_id}")
+        return
+    ws = matches[0]
+    conn = None
+    try:
+        conn = _open_store(ws)
+        try:
+            result = mission_store.create_mission(
+                conn,
+                title=title,
+                goal=str(body.get("goal") or ""),
+                status=str(body.get("status") or "active"),
+                workspace_id=str(ws.id),
+                auto_managed=bool(body.get("auto_managed")),
+                mission_id=str(body.get("mission_id") or "").strip() or None,
+                actor="mission-http",
+            )
+            if "title_locked" in body or "status_locked" in body:
+                mission_store.lock_mission(
+                    conn, result["mission_id"],
+                    title_locked=body.get("title_locked") if "title_locked" in body else None,
+                    status_locked=body.get("status_locked") if "status_locked" in body else None,
+                    actor="mission-http")
+        except (mission_store.MissionError, ValueError) as exc:
+            _error(h, exc)
+            return
+        mission_id = str(result["mission_id"])
+        emit_current_mission_changed(conn, str(ws.id), mission_id, reason="manual-create")
+        mission = mission_store.get_mission(conn, mission_id)
+        h._write_json({"ok": True, "mission": _with_workspace(ws, mission)}, 201)
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def _list(h: Any, query: dict[str, str]) -> None:
@@ -244,10 +304,12 @@ def dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
     """Handle ``/v1/missions*``; caller pre-filters by :func:`route_match`."""
     parts = _parts(path)
     if len(parts) == 3:
-        if method != "GET":
+        if method == "GET":
+            _list(h, query)
+        elif method == "POST":
+            _create(h)
+        else:
             h.send_error(405, "method not allowed")
-            return True
-        _list(h, query)
         return True
     mission_id = urllib.parse.unquote(parts[3]) if len(parts) >= 4 else ""
     if not mission_id:

@@ -1770,6 +1770,8 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
                 if str(body.get("workspace") or "").strip()
                 else None,
                 scope=str(body.get("scope") or "workspace"),
+                mission_id=str(body.get("mission_id") or ""),
+                specialist_id=str(body.get("specialist_id") or ""),
             )
         except ValueError as exc:
             h.send_error(400, str(exc))

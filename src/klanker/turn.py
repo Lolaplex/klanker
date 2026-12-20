@@ -202,6 +202,112 @@ def propagate_turn_context(args: list[str]) -> None:
         os.environ["KLANKER_CHAT_TARGET"] = chat_target
 
 
+def message_from_argv(argv: list[str]) -> str:
+    """Return the ``--message`` value from a ``runner.loop`` argv, if present."""
+    for index, arg in enumerate(argv):
+        if arg == "--message" and index + 1 < len(argv):
+            return argv[index + 1]
+        if arg.startswith("--message="):
+            return arg.split("=", 1)[1]
+    return ""
+
+
+def _flag_enabled(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def turn_job_manifest(ws: object, args: list[str]) -> dict:
+    """Durable RunSupervisor manifest for a session-keyed job turn, if any."""
+    try:
+        from .jobs import manifest_for_session
+
+        row = manifest_for_session(ws, session_from_argv(args))
+        return dict(row) if isinstance(row, dict) else {}
+    except Exception:  # noqa: BLE001 - no manifest means no trusted job metadata
+        return {}
+
+
+def is_dispatched_specialist_turn(ws: object, args: list[str]) -> bool:
+    """True when this child is a specialist/background job, not Main-Klanker.
+
+    The relay records ``mode``/``specialist_id`` in the durable job manifest
+    keyed by the background session id.  Direct delegation and routine paths
+    may predate that metadata on a wire, so a registry-proven specialist
+    persona is the second trusted signal. Client-supplied text never is.
+    """
+    manifest = turn_job_manifest(ws, args)
+    if str(manifest.get("specialist_id") or "").strip():
+        return True
+    if str(manifest.get("mode") or "").strip().lower() == "background":
+        return True
+    if os.environ.get("KLANKER_RUN_MODE", "").strip().lower() == "background":
+        return True
+    if os.environ.get("KLANKER_SPECIALIST_ID", "").strip():
+        return True
+    persona = persona_from_argv(args)
+    if not persona:
+        return False
+    try:
+        from .specialists import get_specialist, main_client_persona_id
+
+        if persona == main_client_persona_id(ws):
+            return False
+        return get_specialist(ws, persona) is not None
+    except Exception:  # noqa: BLE001 - unproven specialist identity stays orchestrator-side
+        return False
+
+
+def apply_orchestrator_mode(ws: object, args: list[str]) -> str:
+    """Arm the capability boundary for this exact turn process.
+
+    Interactive Main-Klanker turns default to orchestrator mode. Specialist
+    jobs and background execution always receive full execution tools. The
+    explicit inline escape hatch is for emergency/CLI debugging only.
+    """
+    specialist = is_dispatched_specialist_turn(ws, args)
+    enabled = not specialist and not _flag_enabled("KLANKER_ORCHESTRATOR_INLINE")
+    mode = "1" if enabled else "0"
+    os.environ["AGENTS_ORCHESTRATOR_MODE"] = mode
+    return mode
+
+
+def route_completed_turn(ws: object, args: list[str], returncode: int) -> dict:
+    """Best-effort mission routing hook for one completed ordinary chat turn.
+
+    Throwaway Q&A remains filtered inside ``mission_router.route_event``;
+    this hook only supplies the immediate session/text event. Specialist,
+    routine, delegation, and background job turns are already routed by
+    their owning execution surface and are skipped here.
+    """
+    if int(returncode or 0) != 0 or is_dispatched_specialist_turn(ws, args):
+        return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
+    channel = channel_from_argv(args).strip().lower()
+    session = session_from_argv(args).strip()
+    message = message_from_argv(args).strip()
+    if not session or not message or session.startswith("routine:") or channel in {"bg", "routine", "delegation"}:
+        return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
+    conn = None
+    try:
+        from agents_store.db import connect
+
+        from . import mission_router
+        from .store_domains import ensure_domains
+
+        conn = connect(ws.store_db, check_same_thread=False)
+        ensure_domains(conn)
+        return mission_router.route_event(
+            conn, ws, text=message, session_id=session, actor="turn-completion")
+    except Exception as exc:  # noqa: BLE001 - mission curation never changes the turn result
+        log.debug("turn completion mission routing skipped: %s", exc, exc_info=True)
+        return {"mission_id": None, "created": False, "attached": False, "reason": "unavailable"}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def apply_unbounded_env(args: list[str]) -> list[str]:
     """Append the harness flag when either supported env alias requests it."""
     enabled = (os.environ.get("KLANKER_UNBOUNDED", "").strip().lower() in {"1", "true", "yes", "on"}) or (
@@ -228,6 +334,7 @@ def main(argv: list[str] | None = None) -> int:
     apply_turn_mode_policy(args)
     apply_unbounded_env(args)
     apply_actor_plane_env(ws, args)
+    apply_orchestrator_mode(ws, args)
     os.environ["AGENTS_STORE_DB"] = str(ws.store_db)
     if not os.environ.get("AGENTS_ACTOR_DID", "").strip():
         os.environ["AGENTS_ACTOR_DID"] = resolve_actor_did(
@@ -286,7 +393,9 @@ def main(argv: list[str] | None = None) -> int:
         install_persona_sync_shim()
     except Exception:
         pass
-    return loop_main(args)
+    rc = loop_main(args)
+    route_completed_turn(ws, args, int(rc or 0))
+    return rc
 
 
 if __name__ == "__main__":

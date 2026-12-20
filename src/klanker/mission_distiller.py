@@ -151,6 +151,7 @@ def distill_task_transition(
     summary: str = "",
     now: float | None = None,
     actor: str = "mission-distiller",
+    auto_close: bool = True,
 ) -> dict[str, Any]:
     """Fold one task status transition into its mission, incrementally.
 
@@ -188,7 +189,7 @@ def distill_task_transition(
     # latest observed terminal milestone is a successful outcome (never a
     # failed/stopped/cancelled correction) AND zero open questions remain.
     fresh = mission_store.get_mission(conn, mission_id)
-    if fresh is not None and str(fresh["meta"].get("status")) not in ("done", "archived"):
+    if auto_close and fresh is not None and str(fresh["meta"].get("status")) not in ("done", "archived"):
         task_refs = [str(l.get("ref") or "") for l in fresh.get("links") or []
                      if str(l.get("kind") or "") == "task"]
         if task_refs and status in TERMINAL_TASK_STATUSES:
