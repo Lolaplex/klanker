@@ -335,7 +335,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     init_error: list[BaseException] = []
     relay_init_error: list[str] = []
     init_done = threading.Event()
-    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": [], "a2a_dispatcher": None, "delegation_watcher": None, "mission_sweeper": None}
+    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": [], "a2a_dispatcher": None, "delegation_watcher": None, "mission_watcher": None, "mission_sweeper": None}
 
     def _cleanup_init() -> None:
         try:
@@ -420,6 +420,13 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             except Exception:
                 log.exception("delegation watcher shutdown failed")
             cleanup_state["delegation_watcher"] = None
+        mission_watcher = cleanup_state.get("mission_watcher")
+        if mission_watcher is not None:
+            try:
+                mission_watcher.stop()  # type: ignore[attr-defined]
+            except Exception:
+                log.exception("mission watcher shutdown failed")
+            cleanup_state["mission_watcher"] = None
         mission_sweeper = cleanup_state.get("mission_sweeper")
         if mission_sweeper is not None:
             try:
@@ -645,6 +652,17 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 cleanup_state["delegation_watcher"] = start_delegation_event_watcher(watch_map)
             except Exception as exc:  # noqa: BLE001 - SSE visibility never blocks serve
                 log.warning("delegation event watcher unavailable: %s", exc)
+
+            # Mission projection visibility has the same cross-process gap:
+            # detached supervisors distill into SQLite, but only this serve
+            # process owns the in-memory SSE bus. Scan all host workspaces
+            # dynamically so post-boot workspaces join without a restart.
+            try:
+                from .mission_watch import start_mission_event_watcher
+
+                cleanup_state["mission_watcher"] = start_mission_event_watcher(Workspace.list_all)
+            except Exception as exc:  # noqa: BLE001 - SSE visibility never blocks serve
+                log.warning("mission event watcher unavailable: %s", exc)
 
             # Mission lifecycle automation is periodic but independent of the
             # harness schedule ticker: auto-archive must also run when routines

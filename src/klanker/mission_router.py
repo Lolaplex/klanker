@@ -33,6 +33,8 @@ from typing import Any
 
 from agents_store import mission_store
 
+from .mission_distiller import emit_current_mission_changed
+
 # Connected-turn promotion threshold: strictly more than two turns in one
 # session inside the window means the conversation stopped being Q&A.
 PROMOTE_TURN_COUNT = 2
@@ -242,9 +244,12 @@ def route_event(
         existing = mission_for_ref(conn, ref, kind=kind, workspace_id=ws_id)
         if existing is not None:
             mission_id = str(existing["mission_id"])
+            changed = False
             for k2, r2 in refs:
                 if (k2, r2) != (kind, ref):
-                    attach_ref(conn, mission_id, r2, kind=k2, actor=actor)
+                    changed |= bool(attach_ref(conn, mission_id, r2, kind=k2, actor=actor).get("updated"))
+            if changed:
+                emit_current_mission_changed(conn, ws_id, mission_id, reason="existing-link")
             return {
                 "mission_id": mission_id,
                 "created": False,
@@ -278,8 +283,11 @@ def route_event(
         best = suggest_missions(conn, text, limit=1, workspace_id=ws_id)
         if best and float(best[0]["score"]) >= SEMANTIC_ATTACH_THRESHOLD:
             mission_id = str(best[0]["mission_id"])
+            changed = False
             for k2, r2 in refs:
-                attach_ref(conn, mission_id, r2, kind=k2, actor=actor)
+                changed |= bool(attach_ref(conn, mission_id, r2, kind=k2, actor=actor).get("updated"))
+            if changed:
+                emit_current_mission_changed(conn, ws_id, mission_id, reason="semantic-match")
             return {
                 "mission_id": mission_id,
                 "created": False,
@@ -300,6 +308,7 @@ def route_event(
     mission_id = str(mission["mission_id"])
     for kind, ref in refs:
         mission_store.add_link(conn, mission_id, kind=kind, ref=ref, actor=actor)
+    emit_current_mission_changed(conn, ws_id, mission_id, reason=reason)
     return {"mission_id": mission_id, "created": True, "attached": bool(refs), "reason": reason}
 
 
