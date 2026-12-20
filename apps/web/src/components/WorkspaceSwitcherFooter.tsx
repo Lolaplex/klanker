@@ -46,7 +46,7 @@ export interface WorkspaceContextMenuProps {
 
 interface WorkspaceSwitcherFooterProps extends WorkspaceContextMenuProps {
   iconMode: boolean;
-  onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow) => void;
+  onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow, closeSwitcher?: () => void) => void;
 }
 
 const WIDTH_VAR = "--klanker-workspace-switcher-width";
@@ -150,8 +150,7 @@ export function WorkspaceSwitcherFooter({
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                setOpen(false);
-                onWorkspaceMenu?.(e, w);
+                onWorkspaceMenu?.(e, w, () => setOpen(false));
               }}
               draggable={!coarse}
               onDragStart={(e) => {
@@ -283,7 +282,7 @@ export function WorkspaceSwitcherFooter({
       e.stopPropagation();
       return;
     }
-    onWorkspaceMenu(e, activeWs);
+    onWorkspaceMenu(e, activeWs, () => setOpen(false));
   };
 
   if (iconMode) {

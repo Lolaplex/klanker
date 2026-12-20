@@ -207,7 +207,7 @@ describe("modal primitive consolidation", () => {
     const src = readFileSync("src/App.tsx", "utf-8");
     assert.equal((src.match(/<FirstPersonaCard/g) || []).length, 1, "inline duplicate FirstPersonaCard mounts remain");
     assert.ok(src.includes("inDialog"), "FirstPersonaCard is not marked as dialog content");
-    assert.ok(src.includes('title={personaNameCard.mode === "create" ? "Name this Klanker" : "Name your first Klanker"}'), "klanker dialog title wiring missing");
+    assert.ok(src.includes('title="Name this Klanker"'), "klanker dialog title wiring missing");
     assert.ok(!src.includes("emptyState={(showCreateNameCard"), "FirstPersonaCard still lives in ChatConsole emptyState");
   });
 

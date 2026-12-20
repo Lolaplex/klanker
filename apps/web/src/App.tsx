@@ -133,11 +133,7 @@ import {
   clearPersonaNameSkipped,
   contactFollowOn,
   firstPersona,
-  isFirstPersonaSkipped,
-  markFirstPersonaSkipped,
   markPersonaNameSkipped,
-  needsFirstPersonaName,
-  UNNAMED_PERSONA_LABEL,
   personaVisibleLabel,
   type PersonaNameTarget,
 } from "./firstPersona";
@@ -242,7 +238,6 @@ export function App() {
   const [joinWsOpen, setJoinWsOpen] = useState(false);
   const [sseHealthy, setSseHealthy] = useState(false);
   const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string } | null>(null);
-  const [personaSkipNonce, setPersonaSkipNonce] = useState(0);
   const [startRecord, setStartRecord] = useState<StartRecord | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [startErrorClosed, setStartErrorClosed] = useState(false);
@@ -2399,18 +2394,8 @@ export function App() {
   const selectedWsRow = tree.workspaces.find((w) => w.id === selWs);
   const selectedPersonaRow = tree.personasOf(selWs)?.find((p) => p.id === selPersona);
   const personaLabel = personaVisibleLabel(selectedPersonaRow, selPersona);
-  const firstPersonaRow = firstPersona(tree.personasOf(selWs));
   const pendingName = namingPersona && namingPersona.workspaceId === selWs ? namingPersona : null;
-  // personaSkipNonce forces a re-read of the session skip flag.
   const showCreateNameCard = Boolean(activeInstance && pendingName);
-  const showFirstPersonaCard = Boolean(
-    activeInstance &&
-    selWs &&
-    !showCreateNameCard &&
-    firstPersonaRow &&
-    needsFirstPersonaName(tree.personasOf(selWs)) &&
-    !(isFirstPersonaSkipped(selWs, browserSessionStore()) || personaSkipNonce < 0)
-  );
   // Every selected Klanker has a deterministic face (saved look or quiet
   // default), matching Header & KlankerList so the tray icon switches smoothly
   // instead of bouncing back to the default app logo on legacy Klankers.
@@ -2426,10 +2411,7 @@ export function App() {
     const creating = showCreateNameCard && pendingName
       ? { ws: pendingName.workspaceId, id: pendingName.personaId || DRAFT_PERSONA_ID, post: false }
       : null;
-    const first = !creating && showFirstPersonaCard && selWs && firstPersonaRow && !firstPersonaRow.appearance
-      ? { ws: selWs, id: firstPersonaRow.id, post: true }
-      : null;
-    const target = creating || first;
+    const target = creating;
     if (!target) return;
     const key = `${target.ws}\u0000${target.id}`;
     // Create mode re-rolls every card open — the draft key is session
@@ -2440,7 +2422,7 @@ export function App() {
     rememberFace(target.ws, target.id, { appearance, avatar: null });
     if (!target.post) return;
     void api.saveFace(activeInstance, target.ws, target.id, { appearance }).catch(() => {});
-  }, [showCreateNameCard, pendingName, showFirstPersonaCard, activeInstance, selWs, firstPersonaRow]);
+  }, [showCreateNameCard, pendingName, activeInstance]);
   const activityLink = linkFromStatus(herdStatus);
   const openBusy = openChat ? busyForChat(turnBusy, openChat.id) : null;
   const openSession = openBusy?.session || openChat?.session || "";
@@ -2740,16 +2722,6 @@ export function App() {
   );
   const headerMark = activeInstance ? mainClientMark(26, "header") : null;
   const thinkingMark = activeInstance ? mainClientMark(14, "thinking") : null;
-  const firstMark = firstPersonaRow
-    ? openAvatar(
-        "orb",
-        firstPersonaRow.id,
-        personaVisibleLabel(firstPersonaRow),
-        selPersona === firstPersonaRow.id ? openSession : "",
-        64,
-        selPersona === firstPersonaRow.id && liveOpen,
-      )
-    : null;
   const createMark = pendingName
     ? openAvatar("orb", pendingName.personaId || DRAFT_PERSONA_ID, pendingName.personaId, "", 64, false)
     : null;
@@ -2759,12 +2731,6 @@ export function App() {
     markPersonaNameSkipped(pendingName.workspaceId, pendingName.personaId, browserSessionStore());
     clearPendingPersonaName(pendingName.workspaceId, browserSessionStore());
     setNamingPersona(null);
-    setPersonaSkipNonce((n) => n + 1);
-  };
-  const skipFirstPersonaCard = () => {
-    if (!selWs) return;
-    markFirstPersonaSkipped(selWs, browserSessionStore());
-    setPersonaSkipNonce((n) => n + 1);
   };
   const personaNameCard = showCreateNameCard && pendingName
     ? {
@@ -2776,17 +2742,7 @@ export function App() {
         mark: createMark,
         onSkip: skipPendingPersonaCard,
       }
-    : showFirstPersonaCard && firstPersonaRow
-      ? {
-          mode: "first" as const,
-          workspaceId: selWs,
-          personaId: firstPersonaRow.id,
-          initialName: UNNAMED_PERSONA_LABEL,
-          initialInstruction: startRecord?.answers.goal || "",
-          mark: firstMark,
-          onSkip: skipFirstPersonaCard,
-        }
-      : null;
+    : null;
 
   const shownWorkspaceLabel = tree.workspaces.find((w) => w.id === selWs)?.label || selWs;
   const workspaceContextMenu: WorkspaceContextMenuProps = {
@@ -3267,7 +3223,7 @@ export function App() {
           <Dialog
             open
             onClose={personaNameCard.onSkip}
-            title={personaNameCard.mode === "create" ? "Name this Klanker" : "Name your first Klanker"}
+            title="Name this Klanker"
           >
             <FirstPersonaCard
               key={`${personaNameCard.mode}:${personaNameCard.workspaceId}:${personaNameCard.personaId}`}

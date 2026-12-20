@@ -49,7 +49,7 @@ export function SpecialistsTab({
   onEditSpecialist?: (id: string) => void;
   onNewSpecialist?: () => void;
   /** Pre-loaded rows. When absent and `instance` is set, the tab fetches
-   *  the persona roster itself; tests pass rows directly. */
+   *  the specialist roster itself; tests pass rows directly. */
   specialists?: SpecialistRow[];
   /** Singular user-plane Klanker used to filter accidental roster duplicates. */
   mainClient?: MainClientProfile;
@@ -69,7 +69,7 @@ export function SpecialistsTab({
     setLoading(true);
     setNote("");
     try {
-      const fetched = await api.listPersonas(instance, workspace);
+      const fetched = await api.listSpecialists(instance, workspace);
       setRows(fetched.map((r) => ({ id: r.id, name: r.name, role: r.role, accepts_messages: r.accepts_messages })).filter((row) => !isMainKlankerRow(row, mainClient)));
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
