@@ -1,6 +1,7 @@
 """Live hub-link + session host switch management (agents-relay#43)."""
 import hashlib
 import json
+import threading
 import time
 
 import pytest
@@ -634,3 +635,71 @@ def test_workspace_jobs_list_and_cancel_contract(host, monkeypatch):
     rows[0]["status"] = "done"
     assert mgmt._dispatch(conflict, "POST") is True
     assert conflict.error[0] == 409
+
+
+def test_workspace_jobs_include_supervised_orchestrator_rows(host, monkeypatch):
+    ws = host.create("jobs-orch")
+    from agents_relay.run_supervisor import RunSupervisor
+
+    supervisor = RunSupervisor(ws.relay_state / "runs")
+    supervisor.register(
+        "orch-job-1",
+        pid=0,
+        ws_id=ws.id,
+        persona="nova",
+        session_id="sess-1",
+        mode="background",
+        mission_id="m1",
+        specialist_id="nova",
+        title="inspect ledger",
+        trigger_id="cron-1",
+    )
+    supervisor.update_progress(
+        "orch-job-1",
+        step_summary="collecting rows",
+        turn_entry={"id": "turn-1", "title": "collect", "steps": [{"title": "read", "status": "done"}]},
+        artifact={"name": "ledger.md"},
+    )
+    monkeypatch.setattr("agents_relay.http_adapter._check_secret", lambda *_a, **_k: True)
+    import agents_relay.coding_jobs as coding_jobs
+
+    monkeypatch.setattr(coding_jobs, "list_jobs", lambda _ws: [])
+    listed = _HttpDouble(f"/v1/workspaces/{ws.id}/jobs")
+    assert mgmt._dispatch(listed, "GET") is True
+    assert listed.status == 200
+    row = listed.json_body["jobs"][0]
+    assert row["id"] == "orch-job-1"
+    assert row["mission_id"] == "m1"
+    assert row["specialist_id"] == "nova"
+    assert row["trigger_id"] == "cron-1"
+    assert row["step_summary"] == "collecting rows"
+    assert row["turns"][0]["steps"][0]["title"] == "read"
+    assert row["artifacts"][0]["name"] == "ledger.md"
+
+    import agents_relay.web as relay_web
+    from agents_relay.run_journal import RunJournal
+
+    journal = RunJournal(ws.relay_state / "runs")
+    entry = {
+        "cancel": threading.Event(),
+        "done": False,
+        "cond": threading.Condition(),
+        "journal": journal,
+        "supervisor": supervisor,
+        "meta": {"workspace": ws.id, "session": "sess-1", "persona": "nova"},
+    }
+    with relay_web._ACTIVE_LOCK:
+        relay_web._ACTIVE["orch-job-1"] = entry
+    try:
+        cancel = _HttpDouble(f"/v1/workspaces/{ws.id}/jobs/orch-job-1/cancel")
+        assert mgmt._dispatch(cancel, "POST") is True
+    finally:
+        with relay_web._ACTIVE_LOCK:
+            relay_web._ACTIVE.pop("orch-job-1", None)
+        journal.close_run("orch-job-1")
+    assert cancel.error is None
+    assert cancel.status == 200
+    assert cancel.json_body["job"]["status"] == "canceled"
+    terminal = supervisor.get_run("orch-job-1")
+    assert terminal is not None
+    assert terminal["status"] == "canceled"

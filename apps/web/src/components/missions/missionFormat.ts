@@ -35,23 +35,34 @@ export function isDoneMission(mission: Mission): boolean {
   return status === "done" || status === "archived";
 }
 
+export function isStandingMission(mission: Mission): boolean {
+  const meta = mission.meta as Record<string, unknown>;
+  const status = String(meta.status || "").toLowerCase();
+  if (["standing", "recurring", "scheduled"].includes(status)) return true;
+  return meta.recurring === true || meta.standing === true || !!String(meta.trigger_id || meta.schedule || meta.cron || "").trim();
+}
+
 export type MissionGroups = {
   active: Mission[];
   blocked: Mission[];
+  standing: Mission[];
   done: Mission[];
 };
 
-/** Active/Blocked + Recent/Done grouping. Done rows sort by updated_at desc
- *  so the recent lane is actually recent. */
+/** ORCH-4 portfolio grouping. Done rows sort by updated_at desc so the
+ *  completed lane is actually recent; `active`/`blocked` stay separate for
+ *  callers that need the distinction while the cockpit renders them together
+ *  as Active & Needs You. */
 export function groupMissions(missions: Mission[], doneLimit = 10): MissionGroups {
   const active: Mission[] = [];
   const blocked: Mission[] = [];
+  const standing: Mission[] = [];
   const done: Mission[] = [];
   for (const mission of missions) {
-    if ((mission.meta.status || "").toLowerCase() === "archived" && !mission.meta.merged_into && !mission.meta.dismissed) {
+    if (isDoneMission(mission)) {
       done.push(mission);
-    } else if (isDoneMission(mission)) {
-      done.push(mission);
+    } else if (isStandingMission(mission)) {
+      standing.push(mission);
     } else if (isBlockedMission(mission)) {
       blocked.push(mission);
     } else {
@@ -62,8 +73,9 @@ export function groupMissions(missions: Mission[], doneLimit = 10): MissionGroup
     String(b.meta.updated_at || "").localeCompare(String(a.meta.updated_at || ""));
   active.sort(byRecency);
   blocked.sort(byRecency);
+  standing.sort(byRecency);
   done.sort(byRecency);
-  return { active, blocked, done: done.slice(0, doneLimit) };
+  return { active, blocked, standing, done: done.slice(0, doneLimit) };
 }
 
 export const MISSION_STATUS_STYLE: Record<string, string> = {

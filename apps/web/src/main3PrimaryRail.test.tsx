@@ -8,7 +8,7 @@ import { PrimaryRail, type PrimaryView } from "./components/PrimaryRail.tsx";
 import { MobileTabBar } from "./components/MobileTabBar.tsx";
 import { DelegationChips } from "./components/DelegationChips.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
-import { upsertDelegationChip, type DelegationChip } from "./services/delegationChips.ts";
+import { upsertDelegationChip, upsertJobChip, type DelegationChip } from "./services/delegationChips.ts";
 import type { RelayEvent, WorkspaceRow } from "./types/klanker.ts";
 
 async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => void }> {
@@ -158,7 +158,7 @@ describe("MAIN-3 inline delegation chips", () => {
     assert.equal(rows[0].specialist, "Buchhaltung");
   });
 
-  it("renders compact inline rows with a one-click mission escape hatch", async () => {
+  it("renders inline dispatch cards with a one-click inspect escape hatch", async () => {
     const opened: string[] = [];
     const row = upsertDelegationChip([], ev("delegation.blocked", "awaiting approval"))[0];
     const r = await renderInDom(React.createElement(DelegationChips, { rows: [row], onOpen: (chip: DelegationChip) => opened.push(chip.missionId) }));
@@ -166,8 +166,32 @@ describe("MAIN-3 inline delegation chips", () => {
       const chip = document.querySelector('[data-delegation-chip="t1"]') as HTMLElement;
       assert.ok(chip, "delegation chip missing");
       assert.equal(chip.getAttribute("data-delegation-kind"), "delegation.blocked");
-      await click(chip);
+      assert.ok(document.querySelector('[data-approve-dispatch="t1"]'), "blocked approve action missing");
+      assert.ok(document.querySelector('[data-reply-dispatch="t1"]'), "blocked reply action missing");
+      await click(document.querySelector('[data-inspect-dispatch="t1"]') as HTMLElement);
       assert.deepEqual(opened, ["m1"]);
+    } finally { r.unmount(); }
+  });
+
+  it("folds canonical job events into live dispatch rows", async () => {
+    const jobEvent: RelayEvent = {
+      id: 2,
+      kind: "job.progress",
+      workspace: "alpha",
+      ts: 11,
+      payload: { job_id: "job-1", run_id: "run-1", mission_id: "m1", specialist_id: "nova", title: "build report", step_summary: "collecting evidence", status: "running" },
+    };
+    const rows = upsertJobChip([], jobEvent);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].jobId, "job-1");
+    assert.equal(rows[0].stepSummary, "collecting evidence");
+    const r = await renderInDom(React.createElement(DelegationChips, { rows }));
+    try {
+      const chip = document.querySelector('[data-delegation-chip="job-1"]') as HTMLElement;
+      assert.ok(chip, "job dispatch card missing");
+      assert.equal(chip.getAttribute("data-dispatch-status"), "running");
+      assert.ok((chip.textContent || "").includes("build report"), "job title missing");
+      assert.ok(document.querySelector('[data-inspect-dispatch="job-1"]'), "inspect action missing");
     } finally { r.unmount(); }
   });
 });
@@ -229,5 +253,13 @@ describe("MAIN-3C shell contract (App.tsx source)", () => {
     assert.ok(!body.includes("setActivePluginTab"), "workspace switch resets the stream view");
     assert.ok(!body.includes("setPrimaryView"), "workspace switch leaves the current primary surface");
     assert.ok(!body.includes("selectChat") && !body.includes("newChat"), "workspace switch force-opens a chat");
+  });
+
+  it("enqueues rapid follow-ups and lazy-loads inline dispatch cards", () => {
+    assert.ok(app.includes("queue_if_busy: true"), "turn posts do not opt into the soft busy queue");
+    assert.ok(app.includes("upsertJobChip"), "canonical job SSE events are not folded into dispatch cards");
+    assert.ok(app.includes("onCancelDelegation={cancelDelegationTarget}"), "dispatch cancel action is not wired");
+    const chat = readFileSync("src/components/ChatConsole.tsx", "utf-8");
+    assert.ok(chat.includes('React.lazy(() => import("./DelegationChips")'), "dispatch cards are not lazy-loaded");
   });
 });

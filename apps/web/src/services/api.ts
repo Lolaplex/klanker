@@ -2581,9 +2581,10 @@ export const api = {
       new_session?: boolean;
       attachments?: { data: string; mime?: string; name?: string }[];
       unbounded?: boolean;
+      queue_if_busy?: boolean;
       turn_mode: "ask" | "plan" | "auto" | "bypass" | "fast" | "agent" | "deep";
     }
-  ): AsyncGenerator<{ type: string; text?: string; run?: string; session?: string; user_id?: string; returncode?: number; tier?: string; mode?: string }> {
+  ): AsyncGenerator<{ type: string; text?: string; run?: string; session?: string; user_id?: string; returncode?: number; tier?: string; mode?: string; position?: number }> {
     const res = await authedFetch(inst, base(inst) + "/v1/chat/stream", {
       method: "POST",
       headers: { ...headers(inst, true), Accept: "text/event-stream" },
@@ -2595,6 +2596,16 @@ export const api = {
       err.status = res.status;
       try { err.payload = JSON.parse(msg); } catch { /* non-JSON error body */ }
       throw err;
+    }
+    if (res.status === 202) {
+      const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+      yield {
+        type: "queued",
+        run: typeof data.run_id === "string" ? data.run_id : body.run,
+        session: typeof data.session === "string" ? data.session : body.session,
+        position: typeof data.position === "number" ? data.position : undefined,
+      };
+      return;
     }
     const reader = res.body.getReader();
     const dec = new TextDecoder();

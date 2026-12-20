@@ -17,6 +17,7 @@ import {
 import { groupMissions, groupLinks, transcriptEvidenceSnippet } from "./components/missions/missionFormat.ts";
 import { MissionsOverview } from "./components/missions/MissionsOverview.tsx";
 import { MissionDetail } from "./components/missions/MissionDetail.tsx";
+import { JobTimeline, jobLanes } from "./components/missions/JobTimeline.tsx";
 
 const inst = {
   id: "local",
@@ -148,6 +149,15 @@ describe("MISSION-3 grouping helpers", () => {
     assert.deepEqual(groups.done.map((m) => m.mission_id).sort(), ["c", "e"]);
   });
 
+  it("separates standing/recurring missions for the ORCH-4 portfolio lane", () => {
+    const base = wireMission().meta as Record<string, unknown>;
+    const standing = normalizeMission(wireMission({ mission_id: "standing", meta: { ...base, status: "active", trigger_id: "cron-1" } }));
+    const active = normalizeMission(wireMission({ mission_id: "active", meta: { ...base, status: "active" } }));
+    const groups = groupMissions([standing, active]);
+    assert.deepEqual(groups.standing.map((m) => m.mission_id), ["standing"]);
+    assert.deepEqual(groups.active.map((m) => m.mission_id), ["active"]);
+  });
+
   it("groups links by kind and keeps chat threads in the evidence lane", () => {
     const grouped = groupLinks([
       ...normalizeMission(wireMission()).links,
@@ -163,6 +173,51 @@ describe("MISSION-3 grouping helpers", () => {
     const snippet = transcriptEvidenceSnippet(`prefix${"x".repeat(1200)}tail`, 100);
     assert.ok(snippet.length <= 101, "snippet is not bounded");
     assert.ok(snippet.endsWith("tail"), "snippet lost the evidence tail");
+  });
+
+  it("groups cockpit jobs into live, recurring and history lanes", () => {
+    const lanes = jobLanes([
+      { id: "live", status: "running", prompt: "live job", title: "live job" },
+      { id: "blocked", status: "blocked", prompt: "blocked job", title: "blocked job" },
+      { id: "cron", status: "done", prompt: "digest", title: "digest", trigger_id: "trig-1" },
+      { id: "old", status: "done", prompt: "old job", title: "old job" },
+    ] as never);
+    assert.deepEqual(lanes.live.map((job) => job.id).sort(), ["blocked", "live"]);
+    assert.deepEqual(lanes.recurring.map((job) => job.id), ["cron"]);
+    assert.deepEqual(lanes.history.map((job) => job.id).sort(), ["cron", "old"]);
+  });
+
+  it("expands a job into turn and step detail without leaving the cockpit", async () => {
+    const jobs = [{
+      id: "job-1",
+      status: "running",
+      title: "inspect ledger",
+      mission_id: "m1",
+      specialist_id: "nova",
+      step_summary: "collecting rows",
+      turns: [{
+        id: "turn-1",
+        kind: "turn",
+        title: "collect evidence",
+        text: "reading ledger rows",
+        steps: [{ title: "read store", status: "done", result_preview: "12 rows" }],
+      }],
+      artifacts: [{ name: "ledger.md" }],
+    }] as never;
+    const r = await renderInDom(<JobTimeline jobs={jobs} />);
+    try {
+      assert.ok(document.querySelector('[data-testid="mission-job-timeline"]'), "job timeline missing");
+      assert.ok(document.querySelector('[data-job-detail="job-1"]'), "live job did not default open");
+      assert.ok((document.body.textContent || "").includes("collect evidence"), "turn detail missing");
+      assert.ok((document.body.textContent || "").includes("read store"), "step detail missing");
+      assert.ok((document.body.textContent || "").includes("ledger.md"), "artifact detail missing");
+      await act(async () => {
+        (document.querySelector('[data-job-toggle="job-1"]') as HTMLButtonElement).click();
+      });
+      assert.equal(document.querySelector('[data-job-detail="job-1"]'), null, "job did not collapse in place");
+    } finally {
+      r.unmount();
+    }
   });
 });
 
@@ -186,7 +241,9 @@ describe("MISSION-3 overview", () => {
       const text = document.body.textContent || "";
       assert.ok(text.includes("alpha mission"), "active mission row missing");
       assert.ok(text.includes("done mission"), "done mission row missing");
-      assert.ok(text.includes("active missions".toUpperCase()) || text.includes("active missions"), "active lane missing");
+      assert.ok(text.includes("Active & Needs You"), "ORCH-4 active/needs-you lane missing");
+      assert.ok(text.includes("Standing & Recurring"), "ORCH-4 standing lane missing");
+      assert.ok(text.includes("Completed / Archived"), "ORCH-4 completed lane missing");
       assert.ok(document.querySelector("[data-live-job='job-9']"), "live job row missing");
 
       // status filter keeps only matching rows
@@ -337,6 +394,9 @@ describe("MISSION-3 detail", () => {
       assert.ok(text.includes("why?"), "open question missing");
       assert.ok(text.includes("wire ui"), "next action missing");
       assert.ok(text.includes("nova"), "participant missing");
+      assert.ok(document.querySelector('[data-testid="mission-job-timeline"]'), "ORCH-4 mission job timeline missing");
+      assert.ok(document.querySelector('[data-job-row="job-1"]'), "linked job did not render in the cockpit");
+      assert.ok(document.querySelector('[data-job-detail="job-1"]'), "live cockpit job is not expanded");
 
       // evidence collapsed by default — no raw transcript in the detail render
       assert.ok(!document.querySelector("[data-evidence-panel='ms1']"), "evidence should be collapsed");

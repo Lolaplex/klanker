@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pencil, Plus, Power, PowerOff, RefreshCw, X } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
 import { api, type SpecialistScope } from "../services/api";
+import { listMissionJobs, type MissionJob } from "../services/missionControl";
+import { swrKey, useSWR } from "../services/swrCache";
 import { personaVisibleLabel } from "../firstPersona";
+import { PersonaActivityAvatar } from "./PersonaActivityAvatar";
 import type { MainClientProfile } from "../mainClient";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
@@ -14,6 +17,11 @@ export interface SpecialistRow {
   role?: string;
   accepts_messages?: boolean;
   scope?: SpecialistScope;
+  capabilities?: unknown;
+  skills?: unknown;
+  tools?: unknown;
+  model?: string;
+  [key: string]: unknown;
 }
 
 type UiRow = SpecialistRow & { scope: SpecialistScope };
@@ -43,8 +51,26 @@ function normalizeRows(rows: SpecialistRow[] | undefined, mainClient?: MainClien
     .filter((row) => !isMainKlankerRow(row, mainClient));
 }
 
+function stringList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((row) => String(row || "").trim()).filter(Boolean);
+  if (typeof value === "string") return value.split(/[,\n]/).map((row) => row.trim()).filter(Boolean);
+  return [];
+}
+
+function capabilityLabels(row: UiRow): string[] {
+  const out = [...stringList(row.capabilities), ...stringList(row.skills), ...stringList(row.tools)];
+  if (row.role && !out.some((item) => item.toLowerCase() === String(row.role).toLowerCase())) out.unshift(String(row.role));
+  return Array.from(new Set(out)).slice(0, 4);
+}
+
+function liveJob(job: MissionJob | undefined): boolean {
+  return !!job && ["queued", "running", "waiting", "waiting_input", "blocked"].includes((job.status || "").toLowerCase());
+}
+
 function SpecialistListRowView({
   row,
+  workspace,
+  activeJob,
   busy,
   onToggle,
   onEdit,
@@ -53,6 +79,8 @@ function SpecialistListRowView({
   onContextMenu,
 }: {
   row: UiRow;
+  workspace: string;
+  activeJob?: MissionJob;
   busy: boolean;
   onToggle: (row: UiRow) => void;
   onEdit?: (id: string, scope: SpecialistScope) => void;
@@ -61,6 +89,9 @@ function SpecialistListRowView({
   onContextMenu: (e: React.MouseEvent) => void;
 }) {
   const active = row.accepts_messages !== false;
+  const jobLive = liveJob(activeJob);
+  const capabilities = capabilityLabels(row);
+  const label = personaVisibleLabel(row);
   return (
     <article
       className="flex min-w-0 items-center gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2 transition-colors hover:bg-hover/60"
@@ -70,11 +101,37 @@ function SpecialistListRowView({
       onContextMenu={onContextMenu}
       {...bindLongPress(row)}
     >
-      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-accent" : "bg-ink-dim"}`} title={active ? "A2A reachable" : "disabled"} />
-      <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary">@{personaVisibleLabel(row)}</span>
-      {row.role && <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">{row.role}</span>}
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-subtle bg-main" data-specialist-avatar={row.id}>
+        <PersonaActivityAvatar
+          workspace={workspace}
+          personaId={row.id}
+          personaName={label}
+          session={String(activeJob?.session_id || activeJob?.run_id || activeJob?.id || `specialist:${row.id}`)}
+          forceLive={jobLive}
+          size={28}
+          slot="sidebar"
+          allowSleep={false}
+        />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate text-[12px] text-ink-primary">@{label}</span>
+          {jobLive && activeJob ? (
+            <span className="min-w-0 max-w-40 truncate rounded-full border border-accent px-1.5 py-0.5 font-mono text-[9px] text-accent" title={activeJob.step_summary || activeJob.title || activeJob.prompt || activeJob.id} data-specialist-job={row.id}>
+              {activeJob.step_summary || activeJob.title || activeJob.prompt || activeJob.id}
+            </span>
+          ) : null}
+        </span>
+        {capabilities.length > 0 && (
+          <span className="flex min-w-0 flex-wrap items-center gap-1" data-specialist-capabilities={row.id}>
+            {capabilities.map((capability) => (
+              <span key={capability} className="rounded-full border border-subtle px-1.5 py-0.5 font-mono text-[9px] text-ink-dim">{capability}</span>
+            ))}
+          </span>
+        )}
+      </span>
       <span className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${active ? "border-accent text-accent" : "border-strong text-ink-dim"}`} data-specialist-status={row.id}>
-        {active ? "a2a live" : "disabled"}
+        {active ? (jobLive ? "working" : "a2a live") : "disabled"}
       </span>
       <button
         type="button"
@@ -133,6 +190,7 @@ export function SpecialistsTab({
   onEditSpecialist,
   onNewSpecialist,
   specialists,
+  jobs,
   mainClient,
   onToggleSpecialist,
   embedded = false,
@@ -144,6 +202,8 @@ export function SpecialistsTab({
   /** Pre-loaded rows. When absent and `instance` is set, the tab fetches
    *  the scoped specialist roster itself; tests may pass rows directly. */
   specialists?: SpecialistRow[];
+  /** Optional pre-loaded orchestrator jobs used for live work pills. */
+  jobs?: MissionJob[];
   /** Singular user-plane Klanker used to filter accidental roster duplicates. */
   mainClient?: MainClientProfile;
   onToggleSpecialist?: (id: string, active: boolean, scope?: SpecialistScope) => void | Promise<void>;
@@ -161,6 +221,25 @@ export function SpecialistsTab({
   const [createSlug, setCreateSlug] = useState("");
   const [creating, setCreating] = useState(false);
   const { openMenu } = useContextMenu();
+  const jobsKey = instance ? swrKey(instance.id, workspace, "mission-jobs") : `specialists:no-instance:${workspace}`;
+  const jobsSwr = useSWR(jobsKey, () => instance ? listMissionJobs(instance, workspace) : Promise.resolve([]), {
+    ttlMs: 10_000,
+    persist: "session",
+    enabled: !!instance && !!workspace && !jobs,
+  });
+  const jobsBySpecialist = useMemo(() => {
+    const map = new Map<string, MissionJob>();
+    for (const job of jobs || jobsSwr.data || []) {
+      const ids = [job.specialist_id, job.persona, typeof job.specialist === "string" ? job.specialist : ""]
+        .map((value) => String(value || "").trim())
+        .filter(Boolean);
+      for (const id of ids) {
+        const current = map.get(id);
+        if (!current || Number(job.updated_at || job.started_at || 0) > Number(current.updated_at || current.started_at || 0)) map.set(id, job);
+      }
+    }
+    return map;
+  }, [jobs, jobsSwr.data]);
 
   const refresh = useCallback(async () => {
     if (!instance || specialists) return;
@@ -305,6 +384,8 @@ export function SpecialistsTab({
     <SpecialistListRowView
       key={`${row.scope}:${row.id}`}
       row={row}
+      workspace={workspace}
+      activeJob={jobsBySpecialist.get(row.id) || jobsBySpecialist.get(personaVisibleLabel(row))}
       busy={busyId === row.id}
       onToggle={(item) => void toggle(item)}
       onEdit={onEditSpecialist}
