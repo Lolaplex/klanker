@@ -206,7 +206,19 @@ def dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
     conn = None
     try:
         conn = _open_store(ws)
-        if action == "threads" and method == "GET":
+        if action == "health" and method == "GET":
+            from .a2a_dispatch import a2a_dispatch_enabled, a2a_dispatch_health
+
+            row = a2a_dispatch_health(conn)
+            if not a2a_dispatch_enabled():
+                row["status"] = "disabled"
+                row["enabled"] = False
+            else:
+                row["enabled"] = True
+            row["ok"] = True
+            row["workspace"] = str(ws.id)
+            h._write_json(row, 200)
+        elif action == "threads" and method == "GET":
             _threads(h, ws, conn)
         elif action == "messages" and method == "POST":
             _post_message(h, ws, conn)
@@ -214,7 +226,7 @@ def dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
             _post_retry(h, ws, conn)
         elif action == "pause" and method in ("GET", "POST"):
             _pause(h, method, ws, conn, query)
-        elif action in ("threads", "messages", "retry", "pause"):
+        elif action in ("threads", "messages", "retry", "pause", "health"):
             h.send_error(405, "method not allowed")
         else:
             h.send_error(404, "unknown a2a route")

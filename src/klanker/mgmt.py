@@ -2690,6 +2690,13 @@ def _dispatch(h: Any, method: str) -> bool:
 
         if delegation.delegate_route(h, method, path.rstrip("/"), query):
             return True
+    needsyou_parts = path.rstrip("/").split("/")
+    if len(needsyou_parts) >= 3 and needsyou_parts[1] == "v1" and needsyou_parts[2] == "needs-you":
+        if not _operator_edge_allowed(h, query, "needs-you"):
+            return True
+        from . import needsyou_http
+
+        return needsyou_http.dispatch(h, method, path.rstrip("/"), query)
     mission_parts = path.rstrip("/").split("/")
     if len(mission_parts) >= 3 and mission_parts[1] == "v1" and mission_parts[2] in (
             "missions", "main-client", "specialists"):

@@ -228,6 +228,33 @@ def _check_relay_secret(env: Mapping[str, str]) -> Check:
     return Check("relay.secret", "warn", "no RELAY_SECRET", "set RELAY_SECRET to gate the HTTP API")
 
 
+def _check_a2a_dispatch() -> Check:
+    """Autonomous A2A dispatcher health (klanker#395): the operator truth row.
+
+    Disabled is a pass-with-note (opt-in feature), failed/stale is a warn —
+    inbound signed mail still lands in the store lane either way, only the
+    autonomous turns stop.
+    """
+    try:
+        from .a2a_dispatch import a2a_dispatch_enabled, a2a_dispatch_health
+    except Exception as exc:  # noqa: BLE001
+        return Check("a2a_dispatch", "warn", f"health probe unavailable: {exc}")
+    if not a2a_dispatch_enabled():
+        return Check("a2a_dispatch", "pass", "disabled (opt-in KLANKER_A2A_DISPATCH unset)")
+    row = a2a_dispatch_health()
+    status = str(row.get("status") or "disabled")
+    if status == "failed":
+        detail = str(row.get("last_error") or "dispatcher failed")
+        return Check("a2a_dispatch", "warn", f"failed: {detail}",
+                     hint="restart klanker serve; check sweep logs")
+    if status == "live":
+        age = row.get("heartbeat_age_s")
+        beat = f"{age:.0f}s ago" if isinstance(age, (int, float)) else "no heartbeat yet"
+        sweeps = row.get("sweeps") or 0
+        return Check("a2a_dispatch", "pass", f"live — heartbeat {beat}, {sweeps} sweeps")
+    return Check("a2a_dispatch", "warn", f"unexpected status {status!r}")
+
+
 def collect_checks(caps: HostCapabilities | None = None, env: Mapping[str, str] | None = None) -> Report:
     caps = caps or probe_host()
     env = env if env is not None else os.environ
@@ -243,6 +270,7 @@ def collect_checks(caps: HostCapabilities | None = None, env: Mapping[str, str] 
     report.checks.append(_check_agent_keys())
     report.checks.append(_check_disk())
     report.checks.append(_check_relay_secret(env))
+    report.checks.append(_check_a2a_dispatch())
     return report
 
 
