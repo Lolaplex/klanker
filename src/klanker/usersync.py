@@ -548,6 +548,24 @@ class UserSync:
                 log.debug("user %s: ufile projection render failed", self.uid, exc_info=True)
             _emit_local_event(
                 "ufile.changed", {"source": "sync", "user": self.uid})
+        if _batch_touches(envelopes, ("main_client:",)):
+            try:
+                from agents_workspace import Host
+
+                from .ownership import render_main_client_record
+
+                render_main_client_record(Host.from_env(), self.user_dir, self.uid)
+            except Exception:  # noqa: BLE001 - materialization retries on redelivery/tick
+                log.debug("user %s: main-client materialize failed", self.uid, exc_info=True)
+        if _batch_touches(envelopes, ("user_specialist:",))                 or _batch_scrubs(envelopes, ("user_specialist:",)):
+            try:
+                from agents_workspace import Host
+
+                from .ownership import render_user_specialist_records
+
+                render_user_specialist_records(Host.from_env(), self.user_dir, self.uid)
+            except Exception:  # noqa: BLE001 - materialization retries on redelivery/tick
+                log.debug("user %s: specialist materialize failed", self.uid, exc_info=True)
         if _batch_touches(envelopes, ("user:onboarding",)):
             try:
                 from agents_workspace import Host
@@ -814,10 +832,12 @@ def converge_owner_hello(
 def owner_link_state(row: dict) -> str:
     """Credential-kind evidence state of one ``hubs.json`` row.
 
-    ``owner`` and ``ws_member`` are the only trustworthy states because the
-    boolean marker was written from the redeem response. A missing or
-    malformed marker is ``legacy``/ambiguous and must never be inferred into
-    owner evidence by a consumer.
+    ``owner`` and ``ws_member`` are the only trustworthy states. The boolean
+    marker is one redeem-time proof; an explicit ``role`` written by
+    ``agents_relay.channel_client.connect_hub`` is the same class of proof
+    for direct API pairings that never passed through klanker's management
+    wrapper. Rows with neither proof are ``legacy``/ambiguous and must never
+    be inferred into owner evidence by a consumer.
     """
     if not isinstance(row, dict):
         return "legacy"
@@ -825,6 +845,11 @@ def owner_link_state(row: dict) -> str:
     if marker is True:
         return "owner"
     if marker is False:
+        return "ws_member"
+    role = str(row.get("role") or "").strip()
+    if role == "host":
+        return "owner"
+    if role == "ws_member":
         return "ws_member"
     return "legacy"
 
@@ -947,7 +972,14 @@ def sync_users() -> dict:
     try:
         from agents_workspace import Host
 
+        from .ownership import reconcile_user_device_directory, reconcile_user_sync_hosts
+
         host = Host.from_env()
+        try:
+            reconcile_user_device_directory(host)
+            reconcile_user_sync_hosts(host)
+        except Exception:  # noqa: BLE001 - projection failure leaves legacy ACL closed as-is
+            pass
         users = host.list_users()
     except Exception:  # noqa: BLE001 - no user plane means no user sync
         return {}
@@ -1096,6 +1128,20 @@ class UserSyncRuntime:
         if user is None:
             return False
         try:
+            from agents_workspace import Host
+
+            from .ownership import read_user_devices, uid_v2_complete
+
+            host = Host.from_env()
+            rows = [row for row in read_user_devices(host, uid)
+                    if row.get("device_id") == device_id]
+            if rows and any(row.get("status") == "revoked" for row in rows):
+                return False
+            if uid_v2_complete(host):
+                return bool(rows) and all(row.get("status") == "active" for row in rows)
+            # Pre-cutover compatibility: user_device rows are only a mirror;
+            # user.json sync_hosts remains the legacy authority until the
+            # migration marker makes the uid directory authoritative.
             return bool(user.allows_device(device_id))
         except Exception:  # noqa: BLE001
             return False
@@ -1338,7 +1384,19 @@ class UserSyncRuntime:
         if user is None:
             return
         try:
-            members = set(user.sync_hosts or ())
+            from agents_workspace import Host
+
+            from .ownership import read_user_devices, uid_v2_complete
+
+            host = Host.from_env()
+            rows = read_user_devices(host, uid)
+            if uid_v2_complete(host):
+                members = {row.get("device_id") for row in rows
+                           if row.get("status") == "active" and row.get("device_id")}
+            else:
+                members = set(user.sync_hosts or ())
+                members -= {row.get("device_id") for row in rows
+                            if row.get("status") == "revoked"}
         except Exception:  # noqa: BLE001
             return
         hub = self._hub
@@ -1374,6 +1432,17 @@ class UserSyncRuntime:
             ensure_domains(conn)
             project_memory(conn, Path(user_dir), node=self.local_node())
             project_user_ufiles(conn, Path(user_dir), node=self.local_node())
+            try:
+                from agents_workspace import Host
+
+                from .ownership import project_main_client_record, project_user_specialist_records
+
+                project_main_client_record(
+                    Host.from_env(), Path(user_dir), uid, node=self.local_node())
+                project_user_specialist_records(
+                    Host.from_env(), Path(user_dir), uid, node=self.local_node())
+            except Exception:  # noqa: BLE001 - specialist metadata projection is additive
+                pass
             render_memory_projection(conn, Path(user_dir))
             render_user_ufiles(conn, Path(user_dir))
         except Exception as exc:  # noqa: BLE001 - retry on next tick

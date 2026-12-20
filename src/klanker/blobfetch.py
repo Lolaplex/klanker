@@ -621,7 +621,7 @@ def rpc_blob_fetch(params: dict, cfg) -> Iterator[dict]:
         if not device:
             continue
         try:
-            admitted = bool(ws.allows_device(device))
+            admitted = str(device) in _compiled_workspace_devices(ws)
         except Exception:  # noqa: BLE001 - membership resolution fails closed
             admitted = False
         if not admitted:
@@ -634,6 +634,18 @@ def rpc_blob_fetch(params: dict, cfg) -> Iterator[dict]:
             }
             return
     yield from iter_local_blob_frames(Path(ws.dir), query)
+
+
+def _compiled_workspace_devices(ws) -> frozenset[str]:
+    """EffectiveDeviceSet for blob ACL/fan-out; legacy projection pre-migration."""
+    try:
+        from agents_workspace import Host
+
+        from .ownership import compile_workspace_devices
+
+        return compile_workspace_devices(Host.from_env(), ws)
+    except Exception:  # noqa: BLE001 - membership compilation fails closed
+        return frozenset()
 
 
 def _read_http_error(exc: urllib.error.HTTPError, query: str) -> BlobFetchError:
@@ -763,7 +775,7 @@ def _fetch_via_hub_runtime(ws, query: str, timeout_sec: float,
     if hub is None:
         raise _NoChannelPeer()
     try:
-        members = sorted(str(d) for d in (getattr(ws, "sync_hosts", None) or ()) if d)
+        members = sorted(str(d) for d in _compiled_workspace_devices(ws) if d)
         online = set(hub.connected_devices())
     except Exception:  # noqa: BLE001
         raise _NoChannelPeer()

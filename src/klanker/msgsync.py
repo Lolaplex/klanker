@@ -485,7 +485,277 @@ def project_memory_context(conn, node: str, ev) -> str:
     return "projected" if res.applied else "skipped"
 
 
-def project_event(conn, node: str, ev, *, traces_dir=None) -> str:
+def _canonical_actor_uid(meta: dict) -> str:
+    """Canonical uid for chat projections; legacy rows use the host owner."""
+    actor_meta = meta.get("actor") if isinstance(meta.get("actor"), dict) else {}
+    uid = str(actor_meta.get("uid") or meta.get("uid") or "").strip()
+    if uid:
+        return uid
+    try:
+        from agents_workspace import Host
+
+        return str(Host.from_env().owner_user_id(create=False) or "").strip()
+    except Exception:  # noqa: BLE001 - no owner proof means no uid stamp
+        return ""
+
+
+def _json_wire(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _chat_projection_datoms(
+        session_id: str, key: str, uid: str, ws_id: str, role: str,
+        body: str, ts: str, meta: dict) -> list[tuple]:
+    """Canonical uid-scoped chat rows for the private user-plane store."""
+    if not uid or not session_id:
+        return []
+    workspace_id = str(ws_id or meta.get("workspace") or meta.get("workspace_id") or "")
+    cse = f"chat_session:{uid}/{workspace_id}/{session_id}"
+    cme = f"chat_msg:{uid}/{workspace_id}/{session_id}/{key}"
+    telemetry = meta.get("telemetry") if isinstance(meta.get("telemetry"), dict) else {}
+    if not telemetry:
+        telemetry = {
+            key: meta[key] for key in ("channel", "conversation", "persona")
+            if meta.get(key) not in (None, "")
+        }
+    model = str(meta.get("model") or "")
+    return [
+        (cse, "chat_session:uid", uid, True),
+        (cse, "chat_session:workspace_id", workspace_id, True),
+        (cse, "chat_session:session_id", session_id, True),
+        (cse, "chat_session:ts", ts, True),
+        (cse, "chat_session:model", model, True),
+        (cse, "chat_session:telemetry", _json_wire(telemetry), True),
+        (cme, "chat_msg:uid", uid, True),
+        (cme, "chat_msg:workspace_id", workspace_id, True),
+        (cme, "chat_msg:session_id", session_id, True),
+        (cme, "chat_msg:role", role, True),
+        (cme, "chat_msg:content", body, True),
+        (cme, "chat_msg:ts", ts, True),
+        (cme, "chat_msg:model", model, True),
+        (cme, "chat_msg:telemetry", _json_wire(telemetry), True),
+    ]
+
+
+def project_chat_message(conn, node: str, uid: str, ws_id: str,
+                         session_id: str, key: str, role: str,
+                         body: str, ts: str, meta: dict | None = None) -> str:
+    """Write one canonical private continuum message into a user store.
+
+    Entities are content-addressed exactly like the legacy ``msg:*`` lane, so
+    projection is idempotent across replicas and crash retries. Unlike the
+    legacy workspace projection these rows never enter the shared workspace
+    op log.
+    """
+    uid = str(uid or "").strip()
+    session_id = str(session_id or "").strip()
+    body = str(body or "")
+    if not uid or not session_id or not body.strip():
+        return "skipped"
+    meta = dict(meta or {})
+    entity = f"chat_msg:{uid}/{ws_id}/{session_id}/{key}"
+    if conn.execute(
+            "SELECT 1 FROM datom WHERE e = ? AND a = 'chat_msg:content' LIMIT 1",
+            (entity,)).fetchone():
+        return "skipped"
+    datoms = _chat_projection_datoms(
+        session_id, key, uid, ws_id, role, body, ts, meta)
+    if not datoms:
+        return "skipped"
+    origin = actor("proj", node, f"chat/{uid}/{ws_id}/{session_id}")
+    res = ingest(conn, origin, next_seq(conn, origin), _proj_hlc(ts), datoms)
+    if res.refused:
+        raise RuntimeError(
+            f"chat projection refused for {session_id}: {res.refused} datoms")
+    return "projected" if res.applied else "skipped"
+
+
+def project_chat_event(conn, node: str, ev, *, traces_dir=None,
+                       ws_id: str = "", owner_uid: str = "") -> str:
+    """Project one trace message into canonical user-plane chat datoms."""
+    if getattr(ev, "type", "") != "message":
+        return "skipped"
+    session_id = str(getattr(ev, "session", "") or "")
+    meta = getattr(ev, "metadata", None) or {}
+    role = str(meta.get("role") or "").lower()
+    if not session_id or role not in PROJ_ROLES:
+        return "skipped"
+    body = _body(ev, traces_dir)
+    if not body.strip():
+        return "skipped"
+    body = _redact_local_paths(
+        body, Path(traces_dir).parent if traces_dir else None)
+    ts = str(getattr(ev, "ts", "") or "")
+    owner = str(owner_uid or "").strip()
+    actor_meta = meta.get("actor") if isinstance(meta.get("actor"), dict) else {}
+    actor_uid = str(actor_meta.get("uid") or meta.get("uid") or "").strip()
+    if actor_uid and owner and actor_uid != owner:
+        return "skipped"
+    uid = actor_uid or owner or _canonical_actor_uid(meta)
+    return project_chat_message(
+        conn, node, uid, ws_id, session_id, message_key(ts, role, body),
+        role, body, ts, meta)
+
+
+def migrate_legacy_chat_rows(user_conn, ws_conn, node: str, uid: str,
+                             ws_id: str) -> dict:
+    """Copy unstamped legacy ``msg:*`` rows into owner-plane ``chat_msg:*``.
+
+    Legacy workspace history predates uid-aware actors. Its deterministic
+    owner is the workspace owner's uid; content-addressed keys make the copy
+    idempotent and preserve one row per original message without deleting or
+    rewriting the legacy projection.
+    """
+    uid = str(uid or "").strip()
+    ws_id = str(ws_id or "").strip()
+    stats = {"projected": 0, "skipped": 0, "messages": 0}
+    if not uid or not ws_id:
+        return stats
+    rows: dict[str, dict[str, str]] = {}
+    for entity, attr, value in ws_conn.execute(
+            "SELECT e, a, v FROM v_current WHERE e LIKE 'msg:%'"):
+        rows.setdefault(str(entity), {})[str(attr)] = str(value)
+    for entity in sorted(rows):
+        row = rows[entity]
+        body = str(row.get("msg:text") or "")
+        role = str(row.get("msg:role") or "").lower()
+        ts = str(row.get("msg:ts") or "")
+        if not body.strip() or role not in PROJ_ROLES:
+            continue
+        rest = entity[len("msg:"):]
+        if ":" not in rest:
+            continue
+        session_id, key = rest.rsplit(":", 1)
+        stats["messages"] += 1
+        stats[project_chat_message(
+            user_conn, node, uid, ws_id, session_id, key,
+            role, body, ts, {})] += 1
+    return stats
+
+
+def migrate_workspace_legacy_chat(host, ws, *, node: str, uid: str = "") -> dict:
+    """Open both stores and migrate one workspace's legacy chat rows."""
+    from agents_store.db import connect
+
+    from .store_domains import ensure_domains
+
+    uid = str(uid or host.owner_user_id(create=False) or "").strip()
+    store_path = Path(getattr(ws, "store_db", Path(ws.dir) / "store.db"))
+    if not uid or not store_path.is_file():
+        return {"projected": 0, "skipped": 0, "messages": 0}
+    user_dir = Path(host.users_dir) / uid
+    user_dir.mkdir(parents=True, exist_ok=True)
+    ws_conn = connect(store_path)
+    user_conn = connect(user_dir / "store.db")
+    try:
+        ensure_domains(user_conn)
+        return migrate_legacy_chat_rows(
+            user_conn, ws_conn, node, uid, str(ws.id))
+    finally:
+        user_conn.close()
+        ws_conn.close()
+
+
+def _user_chat_cursor_path(user_dir: Path, ws_id: str) -> Path:
+    digest = hashlib.sha256(str(ws_id).encode("utf-8")).hexdigest()[:24]
+    return Path(user_dir) / "chat_cursors" / f"{digest}.json"
+
+
+def _load_json_dict(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_json_dict(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, indent=1, sort_keys=True) + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def project_user_chat_traces(host, ws_dir, *, node: str, ws_id: str,
+                             traces_dir=None) -> dict:
+    """Incrementally mirror local trace turns into the owner's user plane.
+
+    This lane has its own byte cursor, independent of the workspace legacy
+    projection. A write failure therefore retries on the next sync tick even
+    though the workspace cursor already advanced.
+    """
+    from agents_store.db import connect
+    from agents_traces.models import TraceEvent
+
+    from .store_domains import ensure_domains
+
+    uid = str(host.owner_user_id(create=False) or "").strip()
+    if not uid:
+        return {"projected": 0, "skipped": 0, "files": 0, "reason": "no-owner-user"}
+    user_dir = Path(host.users_dir) / uid
+    user_dir.mkdir(parents=True, exist_ok=True)
+    ws_dir = Path(ws_dir)
+    tdir = Path(traces_dir) if traces_dir else ws_dir / "traces"
+    stats = {"projected": 0, "skipped": 0, "files": 0}
+    if not tdir.is_dir():
+        return stats
+    cursor_path = _user_chat_cursor_path(user_dir, str(ws_id))
+    cursors = _load_json_dict(cursor_path)
+    if str(cursors.get("workspace_id") or "") not in ("", str(ws_id)):
+        cursors = {}
+    offsets = cursors.get("files")
+    if not isinstance(offsets, dict):
+        offsets = {}
+    conn = connect(user_dir / "store.db")
+    try:
+        ensure_domains(conn)
+        changed = False
+        for path in sorted(tdir.glob("*.jsonl")):
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            off = int(offsets.get(path.name) or 0)
+            if size < off:
+                off = 0
+            if size == off:
+                continue
+            with open(path, "rb") as f:
+                f.seek(off)
+                chunk = f.read(size - off)
+            end = chunk.rfind(b"\n")
+            if end < 0:
+                continue
+            stats["files"] += 1
+            for raw in chunk[: end + 1].splitlines():
+                if b'"message"' not in raw:
+                    continue
+                ev = TraceEvent.from_json(raw.decode("utf-8", errors="replace"))
+                if ev is None or getattr(ev, "transport", None) == "replicated":
+                    continue
+                stats[project_chat_event(
+                    conn, node, ev, traces_dir=tdir,
+                    ws_id=str(ws_id or ws_dir.name), owner_uid=uid)] += 1
+            offsets[path.name] = off + end + 1
+            changed = True
+    finally:
+        conn.close()
+    if changed:
+        cursors["workspace_id"] = str(ws_id)
+        cursors["files"] = offsets
+        _save_json_dict(cursor_path, cursors)
+    return stats
+
+
+def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> str:
     """Project one trace event. Returns "projected" | "skipped"."""
     etype = getattr(ev, "type", "")
     if etype == "frame":
@@ -591,7 +861,7 @@ def project_session(conn, ws_dir, session_id: str, events, *,
                 ev.session = session_id
             except AttributeError:
                 pass
-        stats[project_event(conn, node, ev, traces_dir=traces_dir)] += 1
+        stats[project_event(conn, node, ev, traces_dir=traces_dir, ws_id=Path(ws_dir).name)] += 1
     _refresh_session(conn, session_id, node)
     return stats
 
@@ -650,7 +920,7 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
             ev = TraceEvent.from_json(raw.decode("utf-8", errors="replace"))
             if ev is None or getattr(ev, "transport", None) == "replicated":
                 continue
-            projected = project_event(conn, node, ev, traces_dir=tdir)
+            projected = project_event(conn, node, ev, traces_dir=tdir, ws_id=ws_id)
             stats[projected] += 1
             sid = str(getattr(ev, "session", "") or "")
             if sid:
@@ -674,6 +944,14 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
         _mission_wire_user_turns(conn, ws_id, user_turns)
     if ws_id and compactions:
         _mission_wire_compactions(conn, ws_id, compactions)
+    try:
+        from agents_workspace import Host
+
+        project_user_chat_traces(
+            Host.from_env(), ws_dir, node=node, ws_id=str(ws_id or ws_dir.name),
+            traces_dir=tdir)
+    except Exception:  # noqa: BLE001 - private projection retries from its own cursor next tick
+        pass
     return stats
 
 

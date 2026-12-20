@@ -26,6 +26,7 @@ klanker workspace create|list       # workspace lifecycle
 klanker workspace share <id> --to <device>   # grant a paired device ws access
 klanker workspace unshare|members   # revoke / inspect member set
 klanker workspace invite|join       # mint a ws-scoped pair code on the hub / redeem one
+klanker device pair|list|revoke|sync-config   # owner-fleet device lifecycle and per-device sync policy
 klanker hub mark-owner <hub>        # explicitly assert a legacy owner-fleet hub link
 klanker workspace privacy heal      # audit/confirm manual repair of legacy mixed-host guest shares
 klanker migrate --to-store          # fold personas/config/memory into <ws>/store.db

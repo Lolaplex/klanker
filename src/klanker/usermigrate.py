@@ -47,6 +47,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -117,6 +119,120 @@ def _acquire_lock(host):
             except OSError:
                 break
     raise _LockHeld(str(lock_path))
+
+
+def ensure_pre_uid_v2_backup(host) -> Path | None:
+    """Snapshot migration inputs once before uid-v2 authority writes.
+
+    Only the contract files are copied: host ``users.json`` plus each
+    workspace's ``workspace.json`` and ``store.db``. The first existing
+    ``pre-uid-v2-*`` backup wins forever; reruns never overwrite it.
+    """
+    root = Path(host.dir) / "backups"
+    try:
+        existing = sorted(p for p in root.glob("pre-uid-v2-*") if p.is_dir())
+    except OSError:
+        existing = []
+    if existing:
+        return existing[0]
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    dest = root / f"pre-uid-v2-{stamp}"
+    suffix = 1
+    while dest.exists():
+        suffix += 1
+        dest = root / f"pre-uid-v2-{stamp}-{suffix}"
+    dest.mkdir(parents=True, exist_ok=False)
+    try:
+        users_json = Path(host.dir) / "users.json"
+        if users_json.is_file():
+            shutil.copy2(users_json, dest / "users.json")
+        copied = []
+        for ws in host.list_workspaces():
+            wdest = dest / "workspaces" / str(ws.id)
+            wdest.mkdir(parents=True, exist_ok=True)
+            for name in ("workspace.json", "store.db"):
+                src = Path(ws.dir) / name
+                if src.is_file():
+                    shutil.copy2(src, wdest / name)
+                    copied.append(f"{ws.id}/{name}")
+        (dest / "manifest.json").write_text(
+            json.dumps({
+                "kind": "pre-uid-v2",
+                "created_at": time.time(),
+                "files": sorted(copied),
+            }, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8")
+        return dest
+    except Exception:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+
+
+def _persona_slug(raw: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", str(raw or "").strip().lower()).strip("-")
+    return slug or "rescued-default"
+
+
+def rescue_legacy_default_personas(host, workspaces=None) -> dict:
+    """Non-destructively rescue customized legacy ``default`` personas.
+
+    A custom name or prompt means the old default was a real persona in
+    disguise. It is copied to ``personas/<slug>/persona.json`` as a
+    specialist with ``migrated_from='default'``; the source remains intact.
+    """
+    rows = list(workspaces) if workspaces is not None else host.list_workspaces()
+    rescued: dict[str, str] = {}
+    generic_names = {"", "default", "Klanker", "Klanker #1"}
+    for ws in rows:
+        source = Path(ws.dir) / "personas" / "default" / "persona.json"
+        if not source.is_file():
+            continue
+        try:
+            data = json.loads(source.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        name = str(data.get("name") or "").strip()
+        prompt = "\n".join(str(data.get(key) or "")
+                           for key in ("system_prompt", "system_append", "prompt")).strip()
+        if name in generic_names and not prompt:
+            continue
+        personas_root = Path(ws.dir) / "personas"
+        already = False
+        for manifest in personas_root.glob("*/persona.json"):
+            try:
+                row = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if isinstance(row, dict) and row.get("migrated_from") == "default":
+                already = True
+                break
+        if already:
+            continue
+        base = _persona_slug(name if name not in generic_names else "rescued-default")
+        slug = base
+        n = 2
+        while (personas_root / slug / "persona.json").exists() or slug in {"default", "main_client"}:
+            slug = f"{base}-{n}"
+            n += 1
+        target_dir = personas_root / slug
+        target_dir.mkdir(parents=True, exist_ok=True)
+        row = dict(data)
+        row.update({
+            "id": slug,
+            "role": "specialist",
+            "migrated_from": "default",
+        })
+        target = target_dir / "persona.json"
+        tmp = target_dir / ".persona.json.tmp"
+        tmp.write_text(json.dumps(row, indent=2, ensure_ascii=False) + "\n",
+                       encoding="utf-8")
+        os.replace(tmp, target)
+        rescued[str(ws.id)] = slug
+        log.info("user-split: %s rescued legacy default persona as specialist %s",
+                 ws.id, slug)
+    return rescued
 
 
 def _state_path(host) -> Path:
@@ -563,6 +679,19 @@ def _run_locked(host, *, log, workspace: str, dry_run: bool,
     states = _read_state(host)
     stats: dict = {}
     targets = _ordered_workspaces(host)
+    if not dry_run:
+        try:
+            backup = ensure_pre_uid_v2_backup(host)
+            stats["_uid_v2_backup"] = {"path": str(backup or "")}
+        except Exception as exc:  # noqa: BLE001 - no backup means no migration mutation
+            log.error("user-split: pre-uid-v2 backup failed; migration refused: %s", exc)
+            return {"_error": f"pre-uid-v2 backup failed: {exc}"}
+        try:
+            rescued = rescue_legacy_default_personas(host, targets)
+            if rescued:
+                stats["_persona_rescue"] = dict(rescued)
+        except Exception as exc:  # noqa: BLE001 - rescue is non-destructive and retries next boot
+            log.warning("user-split: legacy default persona rescue failed: %s", exc)
     if workspace:
         targets = [ws for ws in targets if ws.id == workspace]
         if not targets:
@@ -795,4 +924,23 @@ def _run_locked(host, *, log, workspace: str, dry_run: bool,
             _write_state(host, states)
         except OSError as exc:
             log.warning("user-split: host completion state write failed: %s", exc)
+        try:
+            blocked = any(
+                isinstance(row, dict)
+                and str(row.get("status") or "") in {"partial", "failed"}
+                for key, row in stats.items() if not str(key).startswith("_"))
+            if blocked:
+                stats["_uid_v2"] = {"complete": False, "reason": "workspace migration incomplete"}
+            else:
+                from .ownership import migrate_uid_v2_control_plane
+
+                stats["_uid_v2"] = migrate_uid_v2_control_plane(host, node=node)
+                if stats["_uid_v2"].get("complete"):
+                    log.info("uid-v2 ownership migration complete")
+                elif stats["_uid_v2"].get("error") != "no-owner-user":
+                    log.warning("uid-v2 ownership migration incomplete: %s",
+                                stats["_uid_v2"].get("error") or stats["_uid_v2"].get("errors"))
+        except Exception as exc:  # noqa: BLE001 - authority migration retries next boot
+            stats["_uid_v2"] = {"complete": False, "error": str(exc)}
+            log.warning("uid-v2 ownership migration failed: %s", exc)
     return stats

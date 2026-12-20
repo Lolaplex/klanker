@@ -372,6 +372,10 @@ def test_ws_member_allowed_turn_reaches_kernel_with_scoped_caller(kernel_server,
     })
     ws.config.write_text(json.dumps({"approval": {"mode": "strict"}}), encoding="utf-8")
     device = mint_device(label="guest", role="ws_member", allowlist=["wmember"])
+    from agents_workspace.members import write_members
+
+    guest = host.user("u_guest123456").init()
+    write_members(ws, [{"id": device["device_id"], "role": "member", "user_id": guest.id}])
     import klanker.abi_http as abi_http
 
     original_caller = abi_http._caller_from_transport
