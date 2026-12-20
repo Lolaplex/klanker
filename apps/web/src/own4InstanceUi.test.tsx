@@ -68,6 +68,32 @@ async function input(el: HTMLInputElement, value: string): Promise<void> {
   });
 }
 
+function makeDataTransfer() {
+  const data = new Map<string, string>();
+  const types: string[] = [];
+  return {
+    dropEffect: "copy",
+    effectAllowed: "copy",
+    types,
+    setData(type: string, value: string) {
+      data.set(type, String(value));
+      if (!types.includes(type)) types.push(type);
+    },
+    getData(type: string) {
+      return data.get(type) || "";
+    },
+  };
+}
+
+async function fireDrag(type: string, el: Element, dataTransfer: ReturnType<typeof makeDataTransfer>): Promise<void> {
+  await act(async () => {
+    const event = new window.Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+    el.dispatchEvent(event);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
 beforeEach(() => {
   clearSWRCache();
   window.sessionStorage.clear();
@@ -202,6 +228,111 @@ describe("OWN-4 dual-scope specialists", () => {
       assert.equal(patchBody.scope, "personal");
       assert.equal(patchBody.enabled, false, "personal specialist toggle must write enabled");
       assert.equal(patchBody.accepts_messages, undefined, "personal specialist toggle must not write accepts_messages");
+    } finally {
+      r.unmount();
+      stub.restore();
+    }
+  });
+
+  it("uses borderless topbar typography and copies specialists bidirectionally", async () => {
+    let copiedQaPersonal = false;
+    let copiedNotesWorkspace = false;
+    let copiedScribeWorkspace = false;
+    const qa = { id: "qa", name: "QA", role: "specialist", accepts_messages: true, system_append: "Check releases", model: "fast-model" };
+    const notes = { id: "notes", name: "Notes", role: "specialist", enabled: true, system_prompt: "Remember details", model: "personal-model" };
+    const scribe = { id: "scribe", name: "Scribe", role: "specialist", enabled: true, system_prompt: "Write minutes", model: "scribe-model" };
+    const stub = stubFetch((url, init) => {
+      if (url.includes("/v1/specialists") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+        if (body.scope === "personal" && body.id === "qa") copiedQaPersonal = true;
+        if (body.scope === "workspace" && body.id === "notes") copiedNotesWorkspace = true;
+        if (body.scope === "workspace" && body.id === "scribe") copiedScribeWorkspace = true;
+        return jsonRes({ ok: true, specialist: { ...body, role: "specialist" } }, 201);
+      }
+      if (url.includes("/v1/specialists")) {
+        const workspaceRows = [
+          qa,
+          ...(copiedNotesWorkspace ? [{ ...notes, accepts_messages: true }] : []),
+          ...(copiedScribeWorkspace ? [{ ...scribe, accepts_messages: true }] : []),
+        ];
+        const personalRows = [notes, scribe, ...(copiedQaPersonal ? [{ ...qa, enabled: true }] : [])];
+        return jsonRes({ ok: true, specialists: [...workspaceRows, ...personalRows], workspace: workspaceRows, personal: personalRows });
+      }
+      return null;
+    });
+    const r = await renderInDom(
+      <ContextMenuProvider>
+        <SpecialistsTab instance={inst} workspace="alpha" />
+      </ContextMenuProvider>
+    );
+    try {
+      await settle();
+      const qaName = document.querySelector("[data-specialist-name='qa']") as HTMLElement;
+      assert.ok(qaName, "specialist name missing");
+      assert.equal(qaName.textContent, "QA");
+      assert.ok(!qaName.textContent?.startsWith("@"), "specialist name keeps @ prefix");
+      for (const cls of ["font-mono", "text-[12px]", "font-semibold", "text-ink-primary"]) {
+        assert.ok(qaName.classList.contains(cls), `topbar typography class missing: ${cls}`);
+      }
+      const avatar = document.querySelector("[data-specialist-avatar='qa']") as HTMLElement;
+      assert.ok(avatar, "specialist avatar wrapper missing");
+      assert.equal(avatar.classList.contains("border"), false, "avatar wrapper keeps a border");
+      assert.equal(avatar.classList.contains("rounded-lg"), false, "avatar wrapper keeps a rounded box");
+      assert.equal(avatar.classList.contains("bg-main"), false, "avatar wrapper keeps a box fill");
+
+      const qaRow = document.querySelector("[data-specialist-row='qa'][data-specialist-scope='workspace']") as HTMLElement;
+      const personalZone = document.querySelector("[data-specialist-drop='personal']") as HTMLElement;
+      assert.equal(qaRow.draggable, true, "workspace specialist card is not draggable");
+      const qaDrag = makeDataTransfer();
+      await fireDrag("dragstart", qaRow, qaDrag);
+      assert.ok(qaDrag.getData("application/x-klanker-specialist").includes('"scope":"workspace"'), "drag payload missing source scope");
+      await fireDrag("dragover", personalZone, qaDrag);
+      assert.ok(personalZone.classList.contains("ring-1"), "personal drop highlight missing");
+      assert.ok(personalZone.classList.contains("ring-strong"), "personal drop ring tone missing");
+      assert.ok(personalZone.classList.contains("bg-hover/40"), "personal drop fill missing");
+      await fireDrag("drop", personalZone, qaDrag);
+      await settle(100);
+
+      const posts = () => stub.calls.filter((c) => c.init?.method === "POST" && c.url.includes("/v1/specialists"));
+      const qaPost = posts().find((c) => c.url.includes("scope=personal") && String(c.init?.body).includes('"id":"qa"'));
+      assert.ok(qaPost, "workspace to personal copy POST missing");
+      const qaBody = JSON.parse(String(qaPost.init?.body || "{}")) as Record<string, unknown>;
+      assert.equal(qaBody.scope, "personal");
+      assert.equal(qaBody.role_prompt, "Check releases");
+      assert.equal(qaBody.system_prompt, "Check releases");
+      assert.equal(qaBody.model, "fast-model");
+
+      const notesRow = document.querySelector("[data-specialist-row='notes'][data-specialist-scope='personal']") as HTMLElement;
+      const workspaceZone = document.querySelector("[data-specialist-drop='workspace']") as HTMLElement;
+      assert.equal(notesRow.draggable, true, "personal specialist card is not draggable");
+      const notesDrag = makeDataTransfer();
+      await fireDrag("dragstart", notesRow, notesDrag);
+      await fireDrag("dragover", workspaceZone, notesDrag);
+      assert.ok(workspaceZone.classList.contains("ring-1"), "workspace drop highlight missing");
+      await fireDrag("drop", workspaceZone, notesDrag);
+      await settle(100);
+      const notesPost = posts().find((c) => c.url.includes("scope=workspace") && String(c.init?.body).includes('"id":"notes"'));
+      assert.ok(notesPost, "personal to workspace copy POST missing");
+      const notesBody = JSON.parse(String(notesPost.init?.body || "{}")) as Record<string, unknown>;
+      assert.equal(notesBody.scope, "workspace");
+      assert.equal(notesBody.system_append, "Remember details");
+      assert.equal(notesBody.model, "personal-model");
+
+      const scribeRow = document.querySelector("[data-specialist-row='scribe'][data-specialist-scope='personal']") as HTMLElement;
+      await act(async () => {
+        scribeRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+      const copyItem = document.querySelector("[data-menu-item='copy-specialist-scope']") as HTMLElement;
+      assert.ok(copyItem, "copy context-menu item missing");
+      assert.equal(copyItem.textContent, "Copy to Workspace Specialists");
+      assert.ok(copyItem.querySelector("svg"), "uniform copy icon missing");
+      await click(copyItem);
+      await settle(100);
+      const scribePost = posts().find((c) => c.url.includes("scope=workspace") && String(c.init?.body).includes('"id":"scribe"'));
+      assert.ok(scribePost, "context-menu copy POST missing");
+      assert.equal(JSON.parse(String(scribePost.init?.body || "{}")).scope, "workspace");
+      assert.ok(stub.calls.filter((c) => c.url.includes("/v1/specialists") && !c.init?.method).length >= 4, "copied roster did not refresh cleanly");
     } finally {
       r.unmount();
       stub.restore();

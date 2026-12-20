@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pencil, Plus, Power, PowerOff, RefreshCw, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Copy, Pencil, Plus, Power, PowerOff, RefreshCw, X } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
-import { api, type SpecialistScope } from "../services/api";
+import { api, type SpecialistScope, type SpecialistWriteFields } from "../services/api";
 import { listMissionJobs, type MissionJob } from "../services/missionControl";
 import { swrKey, useSWR } from "../services/swrCache";
 import { personaVisibleLabel } from "../firstPersona";
@@ -25,6 +25,97 @@ export interface SpecialistRow {
 }
 
 type UiRow = SpecialistRow & { scope: SpecialistScope };
+
+const SPECIALIST_DRAG_MIME = "application/x-klanker-specialist";
+
+type SpecialistDragPayload = {
+  id: string;
+  scope: SpecialistScope;
+  name: string;
+  role_prompt: string;
+  avatar: unknown;
+  model?: string;
+  [key: string]: unknown;
+};
+
+function textValue(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function firstText(...values: unknown[]): string {
+  for (const value of values) {
+    const text = textValue(value);
+    if (text) return text;
+  }
+  return "";
+}
+
+function specialistDragPayload(row: UiRow): SpecialistDragPayload {
+  const { scope: _scope, ...rest } = row as Record<string, unknown>;
+  const prompt = firstText(row.role_prompt, row.system_append, row.system_prompt, row.prompt);
+  const model = firstText(row.model, row.default_model);
+  return {
+    ...rest,
+    id: row.id,
+    scope: row.scope,
+    name: personaVisibleLabel(row),
+    role_prompt: prompt,
+    avatar: row.avatar ?? null,
+    ...(model ? { model } : {}),
+    accepts_messages: row.accepts_messages !== false,
+    enabled: row.accepts_messages !== false,
+  };
+}
+
+function parseSpecialistDragPayload(raw: string): SpecialistDragPayload | null {
+  if (!raw) return null;
+  try {
+    const row = JSON.parse(raw) as Record<string, unknown>;
+    const id = textValue(row.id);
+    const scope = row.scope === "personal" ? "personal" : row.scope === "workspace" ? "workspace" : "";
+    if (!id || !scope) return null;
+    return {
+      ...row,
+      id,
+      scope,
+      name: firstText(row.name, id),
+      role_prompt: firstText(row.role_prompt, row.system_append, row.system_prompt, row.prompt),
+      avatar: row.avatar ?? null,
+    } as SpecialistDragPayload;
+  } catch {
+    return null;
+  }
+}
+
+function specialistCopyFields(payload: SpecialistDragPayload, targetScope: SpecialistScope) {
+  const active = payload.accepts_messages !== false;
+  const prompt = firstText(payload.role_prompt, payload.system_append, payload.system_prompt, payload.prompt);
+  const model = firstText(payload.model, payload.default_model);
+  const fields: SpecialistWriteFields = {
+    id: payload.id,
+    name: firstText(payload.name, payload.id),
+    notes: firstText(payload.notes),
+    accepts_messages: active,
+    enabled: active,
+    ...(model ? { model } : {}),
+  };
+  if (prompt) {
+    if (targetScope === "personal") {
+      fields.role_prompt = prompt;
+      fields.system_prompt = prompt;
+    } else {
+      fields.system_append = prompt;
+    }
+  }
+  fields.allow_peers = Array.isArray(payload.allow_peers) ? payload.allow_peers.map((item) => String(item)) : null;
+  if (payload.appearance && typeof payload.appearance === "object") {
+    fields.appearance = payload.appearance as NonNullable<typeof fields.appearance>;
+  }
+  if (payload.avatar !== undefined) {
+    fields.avatar = payload.avatar as typeof fields.avatar;
+  }
+  return fields;
+}
 
 function norm(value: string | undefined | null): string {
   return (value || "").trim().toLowerCase();
@@ -77,6 +168,8 @@ function SpecialistListRowView({
   menuItems,
   bindLongPress,
   onContextMenu,
+  onDragStart,
+  onDragEnd,
 }: {
   row: UiRow;
   workspace: string;
@@ -87,6 +180,8 @@ function SpecialistListRowView({
   menuItems: ContextMenuItem[];
   bindLongPress: ReturnType<typeof useLongPress<UiRow>>;
   onContextMenu: (e: React.MouseEvent) => void;
+  onDragStart: (row: UiRow, e: React.DragEvent<HTMLElement>) => void;
+  onDragEnd: () => void;
 }) {
   const active = row.accepts_messages !== false;
   const jobLive = liveJob(activeJob);
@@ -98,10 +193,13 @@ function SpecialistListRowView({
       data-specialist-row={row.id}
       data-specialist-scope={row.scope}
       data-specialist-active={active ? "true" : "false"}
+      draggable
+      onDragStart={(e) => onDragStart(row, e)}
+      onDragEnd={onDragEnd}
       onContextMenu={onContextMenu}
       {...bindLongPress(row)}
     >
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-subtle bg-main" data-specialist-avatar={row.id}>
+      <span className="relative flex h-8 w-8 shrink-0 items-center justify-center" data-specialist-avatar={row.id}>
         <PersonaActivityAvatar
           workspace={workspace}
           personaId={row.id}
@@ -115,7 +213,7 @@ function SpecialistListRowView({
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate text-[12px] text-ink-primary">@{label}</span>
+          <span className="min-w-0 truncate font-mono text-[12px] font-semibold text-ink-primary" data-specialist-name={row.id}>{label}</span>
           {jobLive && activeJob ? (
             <span className="min-w-0 max-w-40 truncate rounded-full border border-accent px-1.5 py-0.5 font-mono text-[9px] text-accent" title={activeJob.step_summary || activeJob.title || activeJob.prompt || activeJob.id} data-specialist-job={row.id}>
               {activeJob.step_summary || activeJob.title || activeJob.prompt || activeJob.id}
@@ -163,21 +261,39 @@ function SpecialistSection({
   label,
   rows,
   empty,
+  dropScope,
+  dropActive,
+  onDropScopeDragOver,
+  onDropScopeDragLeave,
+  onDropScopeDrop,
   children,
 }: {
   label: string;
   rows: UiRow[];
   empty: string;
+  dropScope: SpecialistScope;
+  dropActive: boolean;
+  onDropScopeDragOver: (scope: SpecialistScope, e: React.DragEvent<HTMLElement>) => void;
+  onDropScopeDragLeave: (scope: SpecialistScope, e: React.DragEvent<HTMLElement>) => void;
+  onDropScopeDrop: (scope: SpecialistScope, e: React.DragEvent<HTMLElement>) => void;
   children: (row: UiRow) => React.ReactNode;
 }) {
   return (
-    <SurfaceSection label={label} count={rows.length}>
-      {rows.length === 0 ? (
-        <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-3 text-center text-[11px] text-ink-dim">{empty}</div>
-      ) : (
-        <div className="flex flex-col gap-1.5">{rows.map(children)}</div>
-      )}
-    </SurfaceSection>
+    <div
+      data-specialist-drop={dropScope}
+      className={`rounded-lg transition-colors ${dropActive ? "ring-1 ring-strong bg-hover/40" : ""}`}
+      onDragOver={(e) => onDropScopeDragOver(dropScope, e)}
+      onDragLeave={(e) => onDropScopeDragLeave(dropScope, e)}
+      onDrop={(e) => onDropScopeDrop(dropScope, e)}
+    >
+      <SurfaceSection label={label} count={rows.length}>
+        {rows.length === 0 ? (
+          <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-3 text-center text-[11px] text-ink-dim">{empty}</div>
+        ) : (
+          <div className="flex flex-col gap-1.5">{rows.map(children)}</div>
+        )}
+      </SurfaceSection>
+    </div>
   );
 }
 
@@ -220,6 +336,8 @@ export function SpecialistsTab({
   const [createName, setCreateName] = useState("");
   const [createSlug, setCreateSlug] = useState("");
   const [creating, setCreating] = useState(false);
+  const [dropScope, setDropScope] = useState<SpecialistScope | null>(null);
+  const dragPayloadRef = useRef<SpecialistDragPayload | null>(null);
   const { openMenu } = useContextMenu();
   const jobsKey = instance ? swrKey(instance.id, workspace, "mission-jobs") : `specialists:no-instance:${workspace}`;
   const jobsSwr = useSWR(jobsKey, () => instance ? listMissionJobs(instance, workspace) : Promise.resolve([]), {
@@ -263,6 +381,77 @@ export function SpecialistsTab({
     void refresh();
   }, [refresh]);
 
+  const copySpecialist = useCallback(async (payload: SpecialistDragPayload, targetScope: SpecialistScope) => {
+    if (!instance || busyId || payload.scope === targetScope) return;
+    setBusyId(payload.id);
+    setNote("");
+    try {
+      const created = await api.createSpecialist(instance, workspace, targetScope, specialistCopyFields(payload, targetScope));
+      setRows((cur) => normalizeRows([
+        ...cur.filter((row) => !(row.scope === targetScope && row.id === created.id)),
+        { ...created, scope: targetScope },
+      ], mainClient));
+      if (!specialists) await refresh();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyId("");
+    }
+  }, [instance, busyId, workspace, specialists, refresh, mainClient]);
+
+  const startSpecialistDrag = useCallback((row: UiRow, e: React.DragEvent<HTMLElement>) => {
+    const payload = specialistDragPayload(row);
+    dragPayloadRef.current = payload;
+    const raw = JSON.stringify(payload);
+    try {
+      e.dataTransfer?.setData(SPECIALIST_DRAG_MIME, raw);
+    } catch {}
+    try {
+      e.dataTransfer?.setData("text/plain", raw);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
+    } catch {}
+  }, []);
+
+  const endSpecialistDrag = useCallback(() => {
+    dragPayloadRef.current = null;
+    setDropScope(null);
+  }, []);
+
+  const dragPayloadFromEvent = useCallback((e: React.DragEvent<HTMLElement>): SpecialistDragPayload | null => {
+    let raw = "";
+    try {
+      raw = e.dataTransfer?.getData(SPECIALIST_DRAG_MIME) || e.dataTransfer?.getData("text/plain") || "";
+    } catch {}
+    return parseSpecialistDragPayload(raw) || dragPayloadRef.current;
+  }, []);
+
+  const dropScopeDragOver = useCallback((scope: SpecialistScope, e: React.DragEvent<HTMLElement>) => {
+    const payload = dragPayloadFromEvent(e);
+    if (!payload || payload.scope === scope) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    } catch {}
+    setDropScope(scope);
+  }, [dragPayloadFromEvent]);
+
+  const dropScopeDragLeave = useCallback((scope: SpecialistScope, e: React.DragEvent<HTMLElement>) => {
+    const next = e.relatedTarget;
+    if (typeof Node !== "undefined" && next instanceof Node && e.currentTarget.contains(next)) return;
+    setDropScope((cur) => (cur === scope ? null : cur));
+  }, []);
+
+  const dropScopeDrop = useCallback((scope: SpecialistScope, e: React.DragEvent<HTMLElement>) => {
+    const payload = dragPayloadFromEvent(e);
+    if (!payload || payload.scope === scope) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragPayloadRef.current = null;
+    setDropScope(null);
+    void copySpecialist(payload, scope);
+  }, [copySpecialist, dragPayloadFromEvent]);
+
   const toggle = useCallback(async (row: UiRow) => {
     if (busyId) return;
     const next = row.accepts_messages === false;
@@ -301,6 +490,13 @@ export function SpecialistsTab({
         disabled: !onEditSpecialist,
         onSelect: () => onEditSpecialist?.(row.id, row.scope),
       },
+      {
+        id: "copy-specialist-scope",
+        label: row.scope === "workspace" ? "Copy to Personal Specialists" : "Copy to Workspace Specialists",
+        icon: <Copy className="h-3.5 w-3.5" />,
+        disabled: !instance,
+        onSelect: () => void copySpecialist(specialistDragPayload(row), row.scope === "workspace" ? "personal" : "workspace"),
+      },
       { id: "specialist-state-separator", separator: true },
       {
         id: "toggle-specialist",
@@ -309,7 +505,7 @@ export function SpecialistsTab({
         onSelect: () => void toggle(row),
       },
     ];
-  }, [onEditSpecialist, toggle]);
+  }, [onEditSpecialist, toggle, instance, copySpecialist]);
   const openSpecialistMenuAt = useCallback((row: UiRow, x: number, y: number) => {
     openMenu({ clientX: x, clientY: y, pointerType: "touch", preventDefault: () => {}, stopPropagation: () => {} }, specialistMenuItems(row));
   }, [openMenu, specialistMenuItems]);
@@ -392,6 +588,8 @@ export function SpecialistsTab({
       menuItems={specialistMenuItems(row)}
       bindLongPress={bindSpecialistLongPress}
       onContextMenu={(e) => openMenu(e, specialistMenuItems(row))}
+      onDragStart={startSpecialistDrag}
+      onDragEnd={endSpecialistDrag}
     />
   );
 
@@ -400,10 +598,28 @@ export function SpecialistsTab({
       {note && <div className="rounded-lg border border-red-500 bg-surface/60 px-2.5 py-1.5 text-[11px] text-red-500" role="alert">{note}</div>}
       {loading && <div className="text-[11px] text-ink-dim">loading specialists…</div>}
 
-      <SpecialistSection label="workspace specialists" rows={workspaceRows} empty={`No specialists in ${workspace || "this workspace"} yet.`}>
+      <SpecialistSection
+        label="workspace specialists"
+        rows={workspaceRows}
+        empty={`No specialists in ${workspace || "this workspace"} yet.`}
+        dropScope="workspace"
+        dropActive={dropScope === "workspace"}
+        onDropScopeDragOver={dropScopeDragOver}
+        onDropScopeDragLeave={dropScopeDragLeave}
+        onDropScopeDrop={dropScopeDrop}
+      >
         {renderRow}
       </SpecialistSection>
-      <SpecialistSection label="personal specialists" rows={personalRows} empty="No personal specialists yet.">
+      <SpecialistSection
+        label="personal specialists"
+        rows={personalRows}
+        empty="No personal specialists yet."
+        dropScope="personal"
+        dropActive={dropScope === "personal"}
+        onDropScopeDragOver={dropScopeDragOver}
+        onDropScopeDragLeave={dropScopeDragLeave}
+        onDropScopeDrop={dropScopeDrop}
+      >
         {renderRow}
       </SpecialistSection>
 
