@@ -2367,7 +2367,7 @@ PACKS: list[dict[str, Any]] = [
                 "binding": _b_voice_transcribe,
                 "probe": _probe_voice_transcribe,
                 "affordances": ["sync", "batch"],
-                "description": "Batch STT over a workspace-confined audio file — eureka --ear lane when configured, else the provider registry (groq, openai, or local-whisper). Loudly refuses missing providers instead of falling back.",
+                "description": "Batch STT over a workspace-confined audio file — eureka --ear lane when configured, else the configured provider registry (groq, openai, or local-whisper). Loudly refuses missing providers instead of falling back.",
                 "signature": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}},
             },
             {
