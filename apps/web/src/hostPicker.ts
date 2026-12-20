@@ -42,6 +42,8 @@ export interface HostRow {
   online: boolean;
   self: boolean;
   role: string;
+  /** Authenticated-user uid for replica grouping when supplied by the relay. */
+  uid?: string;
   /** This device holds an active execution lease on SOME session. */
   leased: boolean;
 }
@@ -84,17 +86,35 @@ export function originHostLabel(
   return friendlyHostName(id);
 }
 
-/** The chat host picker only carries information when a choice exists:
- *  a local-policy workspace with at most one member host has nothing to
- *  switch to — the chip is pure noise there (klanker#158 U03). */
-export function hostPickerVisible(hosts: WorkspaceHosts | null | undefined): boolean {
+/** The host chip is execution information, not ambient presence chrome.
+ *  It becomes interactive/prominent only when there is a real compute choice
+ *  (two or more online compute hosts) or when a local repo/workdir pin makes
+ *  the execution host materially important even with a single host. */
+export function hostPickerVisible(
+  hosts: WorkspaceHosts | null | undefined,
+  opts: { repoPinned?: boolean } = {}
+): boolean {
   if (!hosts) return false;
   const rows = canonicalWorkspaceHostRows(hosts);
-  const count = rows.length;
-  const policy = String(hosts.sync_policy || "local").toLowerCase();
-  if (policy === "synced" || policy === "shared") return count > 0;
-  const runnableMembers = rows.filter((h) => !h.self && h.role !== "hub" && h.via !== "hub");
-  return runnableMembers.length > 0 && count > 1;
+  if (!rows.length) return false;
+  if (opts.repoPinned) return true;
+  const onlineCompute = rows.filter((h) => !!h.online && h.role !== "hub" && h.via !== "hub");
+  return onlineCompute.length > 1;
+}
+
+/** Group picker rows by authenticated-user uid. Rows without user-plane
+ *  metadata stay singleton groups; rows sharing a uid are replicas of the
+ *  same user rather than independent people/devices. */
+export function hostReplicaGroups(rows: HostRow[]): { key: string; uid?: string; rows: HostRow[] }[] {
+  const groups = new Map<string, { key: string; uid?: string; rows: HostRow[] }>();
+  for (const row of rows) {
+    const uid = (row.uid || "").trim();
+    const key = uid ? `uid:${uid}` : `device:${row.deviceId}`;
+    const group = groups.get(key) || { key, uid: uid || undefined, rows: [] };
+    group.rows.push(row);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
 }
 
 /** Fold relayed spoke self aliases into the channel device row. Older
@@ -135,6 +155,7 @@ export function hostPickerRows(payload: WorkspaceHosts | null | undefined): Host
     online: !!h.online,
     self: !!h.self,
     role: h.role || "member",
+    uid: h.uid,
     leased: (h.leases || []).length > 0,
   }));
   const tier = (r: HostRow) => (r.self ? 0 : r.online ? 1 : 2);

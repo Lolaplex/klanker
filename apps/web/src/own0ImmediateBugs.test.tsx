@@ -175,15 +175,16 @@ describe("OWN-0 specialists canonical endpoint", () => {
     }
   });
 
-  it("SpecialistsTab uses api.listSpecialists instead of the legacy workspace persona list", async () => {
+  it("SpecialistsTab uses the scoped specialists endpoint instead of the legacy workspace persona list", async () => {
     const inst = remoteInst();
     const specialistCalls: string[] = [];
     let personaCalls = 0;
-    const originalListSpecialists = api.listSpecialists;
+    const originalListSpecialists = api.listSpecialistsScoped;
     const originalListPersonas = api.listPersonas;
-    (api as unknown as { listSpecialists: typeof originalListSpecialists }).listSpecialists = async (_instance, workspace) => {
+    (api as unknown as { listSpecialistsScoped: typeof originalListSpecialists }).listSpecialistsScoped = async (_instance, workspace) => {
       specialistCalls.push(workspace);
-      return [{ id: "qa", name: "QA", role: "specialist", accepts_messages: true, workspace }];
+      const row = { id: "qa", name: "QA", role: "specialist", accepts_messages: true, workspace, scope: "workspace" as const };
+      return { workspace: [row], personal: [], all: [row] };
     };
     (api as unknown as { listPersonas: typeof originalListPersonas }).listPersonas = async () => {
       personaCalls += 1;
@@ -197,7 +198,7 @@ describe("OWN-0 specialists canonical endpoint", () => {
       assert.ok(document.querySelector('[data-specialist-row="qa"]'), "specialist row missing");
     } finally {
       r.unmount();
-      (api as unknown as { listSpecialists: typeof originalListSpecialists }).listSpecialists = originalListSpecialists;
+      (api as unknown as { listSpecialistsScoped: typeof originalListSpecialists }).listSpecialistsScoped = originalListSpecialists;
       (api as unknown as { listPersonas: typeof originalListPersonas }).listPersonas = originalListPersonas;
     }
   });

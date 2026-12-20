@@ -769,6 +769,9 @@ export interface WorkspaceHosts {
 export interface WorkspaceHost {
   device_id: string;
   host_id?: string;
+  /** Canonical authenticated-user uid when the relay serves user-plane
+   *  membership metadata; devices sharing it are replicas of one user. */
+  uid?: string;
   label: string;
   role: string;
   self: boolean;

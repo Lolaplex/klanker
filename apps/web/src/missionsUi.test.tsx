@@ -187,7 +187,7 @@ describe("MISSION-3 overview", () => {
       assert.ok(text.includes("alpha mission"), "active mission row missing");
       assert.ok(text.includes("done mission"), "done mission row missing");
       assert.ok(text.includes("active missions".toUpperCase()) || text.includes("active missions"), "active lane missing");
-      assert.ok(document.querySelector("[data-unlinked-job='job-9']"), "unlinked job row missing");
+      assert.ok(document.querySelector("[data-live-job='job-9']"), "live job row missing");
 
       // status filter keeps only matching rows
       await act(async () => {
@@ -214,7 +214,7 @@ describe("MISSION-3 overview", () => {
     }
   });
 
-  it("filters by workspace and quick search", async () => {
+  it("follows the active workspace, opts into all workspaces, and quick-searches", async () => {
     const alpha = wireMission();
     const beta = wireMission({
       mission_id: "m-beta",
@@ -231,24 +231,15 @@ describe("MISSION-3 overview", () => {
     try {
       await settle();
       assert.ok(document.querySelector("[data-mission-row='m1']"), "alpha row missing");
-      assert.ok(document.querySelector("[data-mission-row='m-beta']"), "beta row missing");
-
-      const select = document.querySelector("[data-testid='mission-workspace-filter']") as HTMLSelectElement;
-      await act(async () => {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
-        setter?.call(select, "beta");
-        select.dispatchEvent(new window.Event("change", { bubbles: true }));
-      });
-      await settle(20);
-      assert.ok(!document.querySelector("[data-mission-row='m1']"), "workspace filter did not hide alpha");
-      assert.ok(document.querySelector("[data-mission-row='m-beta']"), "workspace filter hid beta");
+      assert.ok(!document.querySelector("[data-mission-row='m-beta']"), "beta visible before cross-workspace opt-in");
+      assert.ok(!document.querySelector("[data-testid='mission-workspace-filter']"), "legacy workspace dropdown remains");
 
       await act(async () => {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
-        setter?.call(select, "all");
-        select.dispatchEvent(new window.Event("change", { bubbles: true }));
+        (document.querySelector("[data-testid='mission-all-workspaces']") as HTMLButtonElement).click();
       });
       await settle(20);
+      assert.ok(document.querySelector("[data-mission-row='m1']"), "all-workspaces mode hid alpha");
+      assert.ok(document.querySelector("[data-mission-row='m-beta']"), "all-workspaces mode hid beta");
       const search = document.querySelector("[data-testid='mission-search']") as HTMLInputElement;
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;

@@ -41,6 +41,15 @@ async function renderInDom(el: React.ReactElement): Promise<{ html: () => string
 
 const flush = async (ms = 30) => act(async () => new Promise((res) => setTimeout(res, ms)));
 
+const waitFor = async (check: () => boolean, timeoutMs = 1200): Promise<boolean> => {
+  const started = Date.now();
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) return false;
+    await flush(25);
+  }
+  return true;
+};
+
 function stubFetch(handler: (url: string, init?: RequestInit) => unknown) {
   const calls: { url: string; init?: RequestInit }[] = [];
   const orig = globalThis.fetch;
@@ -98,7 +107,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
       const tabs = [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
-      assert.ok(tabs.includes("Devices"), `devices tab missing: ${tabs.join(",")}`);
+      assert.ok(tabs.includes("Devices & Sync"), `devices tab missing: ${tabs.join(",")}`);
       assert.ok(tabs.includes("Providers & Agents"), "providers tab missing");
       assert.ok(tabs.includes("Host & Desktop"), "host tab missing");
       assert.ok(tabs.includes("Notifications"), "notifications tab missing");
@@ -111,10 +120,10 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const fx = stubFetch(hubPayloads);
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices & Sync") as HTMLElement;
       assert.ok(devicesTab, "devices tab missing");
       await act(async () => devicesTab.click());
-      await flush(60);
+      assert.ok(await waitFor(() => r.html().includes("phone")), "lazy devices surface did not mount");
       const html = r.html();
       // Unified layer-1 device action bar.
       assert.ok(html.includes("+ Connect device"), "connect device action missing");
@@ -132,7 +141,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
       assert.ok(html.includes("phone"), "paired device row missing");
       assert.ok(html.includes("Revoke"), "revoke control missing");
       assert.ok(html.includes("Disconnect"), "hub disconnect control missing");
-      assert.ok(!html.includes("advanced / ops remotes"), "legacy advanced section must be removed");
+      assert.ok(html.includes("Advanced / Ops remotes"), "advanced ops section missing");
       // The hub payloads must actually be pulled — no capability was dropped.
       for (const path of ["/v1/hub/links", "/v1/hub/devices", "/v1/hub/leases", "/v1/host"]) {
         assert.ok(fx.calls.some((c) => c.url.includes(path)), `${path} never fetched`);
@@ -156,11 +165,13 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     });
     const r = await renderInDom(React.createElement(SettingsPanel, props as never));
     try {
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices & Sync") as HTMLElement;
       await act(async () => devicesTab.click());
-      await flush(60);
+      assert.ok(
+        await waitFor(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "+ Connect device")),
+        "unified connect button missing"
+      );
       const connectBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "+ Connect device") as HTMLButtonElement;
-      assert.ok(connectBtn, "unified connect button missing");
       await act(async () => connectBtn.click());
       assert.equal(paired, 0, "legacy onPair fired");
       assert.deepEqual(connectedModes, [undefined], "onConnect did not fire exactly once");
@@ -174,11 +185,10 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const fx = stubFetch(hubPayloads);
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "devices" }) as never));
     try {
-      await flush(60);
+      assert.ok(await waitFor(() => r.html().includes("+ Connect device")), "devices surface not mounted on open");
       const html = r.html();
-      assert.ok(html.includes("+ Connect device"), "devices surface not mounted on open");
       assert.ok(!html.includes("Join a hub"), "split join control mounted on open");
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices & Sync") as HTMLElement;
       assert.equal(devicesTab.getAttribute("aria-selected"), "true", "devices tab not selected");
     } finally {
       r.unmount();

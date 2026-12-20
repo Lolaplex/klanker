@@ -725,8 +725,10 @@ type PersonaListRow = {
   name?: string;
   role?: string;
   system_append?: string;
+  system_prompt?: string;
   notes?: string;
   accepts_messages?: boolean;
+  enabled?: boolean;
   allow_peers?: string[] | null | boolean;
   appearance?: BlockLook;
   avatar?: PersonaPicture;
@@ -748,9 +750,13 @@ function mapPersonaRow(workspace: string, p: WireRow | string): PersonaListRow {
     id,
     name: wstr(o.name) || wstr(o.id) || fallback,
     role: wstr(o.role),
-    system_append: wstr(o.system_append),
+    system_append: wstr(o.system_append) || wstr(o.system_prompt),
+    system_prompt: wstr(o.system_prompt),
     notes: wstr(o.notes),
-    accepts_messages: o.accepts_messages === undefined ? undefined : wbool(o.accepts_messages),
+    accepts_messages: o.accepts_messages === undefined
+      ? (o.enabled === undefined ? undefined : wbool(o.enabled))
+      : wbool(o.accepts_messages),
+    enabled: o.enabled === undefined ? undefined : wbool(o.enabled),
     allow_peers: wallowPeers(o.allow_peers),
     appearance,
     avatar,
@@ -860,6 +866,80 @@ export type SidebarBootstrap = {
   inbox_counts: Record<string, number | Record<string, WsInboxPersona>>;
 };
 
+
+export type SpecialistScope = "workspace" | "personal";
+
+export type ScopedSpecialistRow = SpecialistListRow & {
+  scope: SpecialistScope;
+};
+
+export type SpecialistRoster = {
+  workspace: ScopedSpecialistRow[];
+  personal: ScopedSpecialistRow[];
+  all: ScopedSpecialistRow[];
+};
+
+export type SpecialistWriteFields = {
+  id?: string;
+  slug?: string;
+  name?: string;
+  system_append?: string;
+  system_prompt?: string;
+  notes?: string;
+  accepts_messages?: boolean;
+  enabled?: boolean;
+  allow_peers?: string[] | null;
+  appearance?: BlockLook;
+  avatar?: PersonaPicture | null;
+};
+
+export type OwnerDeviceRow = {
+  device_id: string;
+  label?: string;
+  platform?: string;
+  status?: string;
+  online?: boolean;
+  sync_mode?: string;
+  excluded_workspaces?: string[];
+  uid?: string;
+  last_seen?: string | number;
+  created_at?: string | number;
+  paired_at?: string | number;
+  revoked_at?: string | number;
+};
+
+export type OwnerDeviceFleet = {
+  uid: string;
+  devices: OwnerDeviceRow[];
+};
+
+
+function specialistWireFields(scope: SpecialistScope, fields: SpecialistWriteFields): SpecialistWriteFields {
+  const wire: SpecialistWriteFields = { ...fields };
+  if (scope !== "personal") return wire;
+  if (wire.system_append !== undefined) {
+    if (wire.system_prompt === undefined) wire.system_prompt = wire.system_append;
+    delete wire.system_append;
+  }
+  if (wire.accepts_messages !== undefined) {
+    if (wire.enabled === undefined) wire.enabled = wire.accepts_messages;
+    delete wire.accepts_messages;
+  }
+  return wire;
+}
+
+export type DevicePairResult = {
+  code?: string;
+  pair_code?: string;
+  qr?: string;
+  url?: string;
+  pair_url?: string;
+  token?: string;
+  device_id?: string;
+  expires_at?: string | number;
+  expires_in?: number;
+};
+
 export const api = {
   // --- settings (localStorage) -------------------------------------------
 
@@ -930,6 +1010,7 @@ export const api = {
           kind: "remote",
           via: m.via === "channel" ? "channel" : "relay",
           device_id: m.device_id || undefined,
+          user_id: m.user_id || undefined,
           endpoint: { base_url: m.base_url },
           has_secret: m.has_secret,
           created_at: f?.created_at || now,
@@ -1499,7 +1580,7 @@ export const api = {
   async listPersonas(
     inst: KlankerInstance,
     workspace: string
-  ): Promise<{ id: string; name?: string; role?: string; system_append?: string; notes?: string; accepts_messages?: boolean; allow_peers?: string[] | null | boolean; appearance?: BlockLook; avatar?: PersonaPicture }[]> {
+  ): Promise<PersonaListRow[]> {
     const q = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     const r = await req<{ personas?: (WireRow | string)[] }>(inst, `/v1/personas${q}`, { headers: headers(inst) });
     return (r.personas || []).map((p) => mapPersonaRow(workspace, p));
@@ -1520,6 +1601,119 @@ export const api = {
         .filter((row) => !["default", "main_client"].includes(row.id.trim().toLowerCase()))
         .map((row) => ({ ...row, workspace }));
     }
+  },
+
+  /** GET /v1/specialists?workspace=<ws> split by ownership scope. The flat
+   *  `specialists` array remains the backward-compatible union; older relays
+   *  only expose workspace personas and therefore produce no personal rows. */
+  async listSpecialistsScoped(inst: KlankerInstance, workspace: string): Promise<SpecialistRoster> {
+    const q = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    const scopedRows = (rows: (WireRow | string)[] | undefined, scope: SpecialistScope): ScopedSpecialistRow[] =>
+      (rows || []).map((row) => ({ ...mapSpecialistRow(workspace, row), scope }));
+    try {
+      const r = await req<{
+        specialists?: (WireRow | string)[];
+        workspace?: (WireRow | string)[];
+        personal?: (WireRow | string)[];
+      }>(inst, `/v1/specialists${q}`, { headers: headers(inst) });
+      if (Array.isArray(r.workspace) || Array.isArray(r.personal)) {
+        const wsRows = scopedRows(r.workspace, "workspace");
+        const personalRows = scopedRows(r.personal, "personal");
+        return { workspace: wsRows, personal: personalRows, all: [...wsRows, ...personalRows] };
+      }
+      const rows = scopedRows(r.specialists, "workspace");
+      return { workspace: rows, personal: [], all: rows };
+    } catch (e) {
+      if (!endpointMissing(e)) throw e;
+      const rows = await this.listSpecialists(inst, workspace);
+      const wsRows = rows.map((row) => ({ ...row, scope: "workspace" as const }));
+      return { workspace: wsRows, personal: [], all: wsRows };
+    }
+  },
+
+  /** POST /v1/specialists — create one specialist in the explicitly chosen
+   *  ownership scope. Workspace scope uses the workspace persona manifest;
+   *  personal scope writes the user-plane roster. */
+  async createSpecialist(
+    inst: KlankerInstance,
+    workspace: string,
+    scope: SpecialistScope,
+    fields: SpecialistWriteFields
+  ): Promise<ScopedSpecialistRow> {
+    const q = `?workspace=${encodeURIComponent(workspace)}&scope=${encodeURIComponent(scope)}`;
+    const id = (fields.id || fields.slug || "").trim();
+    const r = await jsonReq<{ specialist?: WireRow }>(inst, `/v1/specialists${q}`, {
+      ...specialistWireFields(scope, fields),
+      ...(id ? { id } : {}),
+      workspace,
+      scope,
+      role: "specialist",
+    });
+    if (!r.specialist) throw new Error("relay returned no specialist");
+    return { ...mapSpecialistRow(workspace, r.specialist), scope };
+  },
+
+  /** PATCH /v1/specialists/<id> — mutate a scoped specialist without
+   *  crossing the user/workspace boundary. */
+  async patchSpecialist(
+    inst: KlankerInstance,
+    workspace: string,
+    scope: SpecialistScope,
+    id: string,
+    patch: SpecialistWriteFields
+  ): Promise<ScopedSpecialistRow> {
+    const q = `?workspace=${encodeURIComponent(workspace)}&scope=${encodeURIComponent(scope)}`;
+    const r = await req<{ specialist?: WireRow }>(inst, `/v1/specialists/${encodeURIComponent(id)}${q}`, {
+      method: "PATCH",
+      headers: headers(inst, true),
+      body: JSON.stringify({ ...specialistWireFields(scope, patch), workspace, scope }),
+    });
+    if (!r.specialist) throw new Error("relay returned no specialist");
+    return { ...mapSpecialistRow(workspace, r.specialist), scope };
+  },
+
+  /** DELETE /v1/specialists/<id> — remove a scoped specialist. */
+  async deleteSpecialist(inst: KlankerInstance, workspace: string, scope: SpecialistScope, id: string): Promise<void> {
+    const q = `?workspace=${encodeURIComponent(workspace)}&scope=${encodeURIComponent(scope)}`;
+    await req(inst, `/v1/specialists/${encodeURIComponent(id)}${q}`, { method: "DELETE", headers: headers(inst) });
+  },
+
+  /** GET /v1/devices — authenticated owner's replicas grouped under the
+   *  canonical user-plane uid. */
+  async listOwnerDeviceFleet(inst: KlankerInstance): Promise<OwnerDeviceFleet> {
+    const r = await req<{ uid?: string; devices?: OwnerDeviceRow[] }>(inst, "/v1/devices", { headers: headers(inst) });
+    return { uid: (r.uid || "").trim(), devices: r.devices || [] };
+  },
+
+  /** GET /v1/devices — authenticated owner's devices/replicas. */
+  async listOwnerDevices(inst: KlankerInstance): Promise<OwnerDeviceRow[]> {
+    return (await this.listOwnerDeviceFleet(inst)).devices;
+  },
+
+  /** POST /v1/devices/pair — mint a short-lived owner-device pairing code. */
+  async pairOwnerDevice(inst: KlankerInstance, ttlSec = 300): Promise<DevicePairResult> {
+    return jsonReq<DevicePairResult>(inst, "/v1/devices/pair", { ttl_sec: ttlSec });
+  },
+
+  /** POST /v1/devices/<device_id>/revoke — revoke one authenticated-user device. */
+  async revokeOwnerDevice(inst: KlankerInstance, deviceId: string): Promise<void> {
+    await req(inst, `/v1/devices/${encodeURIComponent(deviceId)}/revoke`, { method: "POST", headers: headers(inst) });
+  },
+
+  /** PATCH /v1/devices/sync-config — per-device user-plane sync policy.
+   *  `sync_mode` is device-wide; `excluded_workspaces` is the per-workspace
+   *  opt-out list. */
+  async patchOwnerDeviceSyncConfig(
+    inst: KlankerInstance,
+    deviceId: string,
+    patch: { sync_mode?: string; excluded_workspaces?: string[] }
+  ): Promise<OwnerDeviceRow | null> {
+    const r = await req<OwnerDeviceRow & { device_id?: string }>(inst, "/v1/devices/sync-config", {
+      method: "PATCH",
+      headers: headers(inst, true),
+      body: JSON.stringify({ device_id: deviceId, ...patch }),
+    });
+    return r && typeof r === "object" ? r : null;
   },
 
   /** GET /v1/main-client — singular user-plane Main-Klanker profile. */
@@ -3661,6 +3855,7 @@ async function relayRemotes(): Promise<KlankerInstance[] | null> {
       label: string;
       via?: string;
       device_id?: string;
+      user_id?: string;
       has_secret: boolean;
     }[]).map(
       (m): KlankerInstance => ({
@@ -3677,6 +3872,7 @@ async function relayRemotes(): Promise<KlankerInstance[] | null> {
         kind: "remote",
         via: m.via === "channel" ? "channel" : "relay",
         device_id: m.device_id || undefined,
+        user_id: m.user_id || undefined,
         has_secret: m.has_secret,
         endpoint: { base_url: m.base_url },
         created_at: now,
@@ -3694,6 +3890,7 @@ type RelayRemoteRow = {
   label: string;
   via?: string;
   device_id?: string;
+  user_id?: string;
   has_secret?: boolean;
 };
 
@@ -3708,6 +3905,7 @@ function mapRelayRemoteRow(raw: unknown): RelayRemoteRow | null {
     label: wstr(row.label) || "",
     via: wstr(row.via),
     device_id: wstr(row.device_id),
+    user_id: wstr(row.user_id),
     has_secret: typeof row.has_secret === "boolean" ? row.has_secret : undefined,
   };
 }
@@ -3725,6 +3923,7 @@ function mergeCanonicalRemote(inst: KlankerInstance, remote: RelayRemoteRow | un
     name: remote.label || inst.name || remote.id,
     via: remote.via === "channel" ? "channel" : "relay",
     device_id: remote.device_id || undefined,
+    user_id: remote.user_id || inst.user_id || undefined,
     has_secret: remote.has_secret ?? (!!(inst.secret || inst.endpoint?.secret) || !!inst.has_secret),
   };
   if (baseUrl) out.endpoint = { ...(out.endpoint || {}), base_url: baseUrl };

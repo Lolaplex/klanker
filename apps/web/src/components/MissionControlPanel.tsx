@@ -1,12 +1,10 @@
-import React, { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, CircleSlash, Pause, RefreshCw } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
 import { listA2AThreads } from "../services/a2aApi";
 import { cancelMissionJob, listMissionJobs, type MissionJob } from "../services/missionControl";
 import { swrKey, useSWR } from "../services/swrCache";
 import { SurfaceShell, SurfaceSection, surfaceBtnClass } from "./SurfaceShell";
-
-const SpecialistsTab = React.lazy(() => import("./SpecialistsTab"));
 
 const STATUS_STYLE: Record<string, string> = {
   running: "border-accent text-accent",
@@ -48,22 +46,17 @@ export function MissionControlPanel({
   instance,
   workspace,
   onOpenInbox,
-  onEditSpecialist,
-  onNewSpecialist,
   toolbar,
 }: {
   instance: KlankerInstance;
   workspace: string;
   onOpenInbox?: (workspace: string) => void;
-  onEditSpecialist?: (id: string) => void;
-  onNewSpecialist?: () => void;
   /** Outer surface tabs (missions/jobs) injected by the missions overview so
    *  the shell toolbar stays in one consistent row. */
-  toolbar?: React.ReactNode;
+  toolbar?: ReactNode;
 }) {
   const [note, setNote] = useState("");
   const [busyJob, setBusyJob] = useState("");
-  const [tab, setTab] = useState<"missions" | "specialists">("missions");
   const jobsKey = swrKey(instance.id, workspace, "mission-jobs");
   const a2aKey = swrKey(instance.id, workspace, "a2a-threads");
   const jobsSwr = useSWR(jobsKey, () => listMissionJobs(instance, workspace), {
@@ -157,36 +150,8 @@ export function MissionControlPanel({
           <RefreshCw className="h-3.5 w-3.5" /> Refresh
         </button>
       }
-      toolbar={
-        <>
-          {toolbar}
-          <span className="flex items-center gap-1" role="tablist" aria-label="Mission control sections" data-testid="mission-control-tabs">
-            {(["missions", "specialists"] as const).map((key) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={tab === key}
-                data-mc-tab={key}
-                onClick={() => setTab(key)}
-                className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors ${
-                  tab === key
-                    ? "border-strong bg-hover text-ink-primary"
-                    : "border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
-                }`}
-              >
-                {key === "missions" ? "jobs" : key}
-              </button>
-            ))}
-          </span>
-        </>
-      }
+      toolbar={toolbar}
     >
-      {tab === "specialists" ? (
-        <React.Suspense fallback={<div className="text-[11px] text-ink-dim">loading specialists…</div>}>
-          <SpecialistsTab instance={instance} workspace={workspace} onEditSpecialist={onEditSpecialist} onNewSpecialist={onNewSpecialist} embedded />
-        </React.Suspense>
-      ) : (
       <>
       {error && <div className="rounded-lg border border-red-500 bg-surface/60 px-2.5 py-1.5 text-[11px] text-red-500">{error}</div>}
       {loading && <div className="text-[11px] text-ink-dim">loading mission state…</div>}
@@ -247,7 +212,6 @@ export function MissionControlPanel({
         )}
       </SurfaceSection>
       </>
-      )}
     </SurfaceShell>
   );
 }

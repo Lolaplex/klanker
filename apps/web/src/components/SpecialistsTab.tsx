@@ -1,19 +1,22 @@
-import { useCallback, useEffect, useState } from "react";
-import { Pencil, Plus, RefreshCw, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Pencil, Plus, RefreshCw, X } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
-import { api } from "../services/api";
+import { api, type SpecialistScope } from "../services/api";
 import { personaVisibleLabel } from "../firstPersona";
 import type { MainClientProfile } from "../mainClient";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
-import { SurfaceShell, SurfaceEmpty, surfaceBtnClass, surfaceBtnPrimaryClass } from "./SurfaceShell";
+import { SurfaceShell, SurfaceSection, surfaceBtnClass, surfaceBtnPrimaryClass, surfaceInputClass } from "./SurfaceShell";
 
 export interface SpecialistRow {
   id: string;
   name?: string;
   role?: string;
   accepts_messages?: boolean;
+  scope?: SpecialistScope;
 }
+
+type UiRow = SpecialistRow & { scope: SpecialistScope };
 
 function norm(value: string | undefined | null): string {
   return (value || "").trim().toLowerCase();
@@ -30,10 +33,100 @@ export function isMainKlankerRow(row: SpecialistRow, mainClient?: MainClientProf
   return Boolean((mainId && (id === mainId || name === mainId)) || (mainName && (id === mainName || name === mainName)));
 }
 
-/** Specialists tab inside Mission Control: the workspace/swarm persona
- *  roster (Buchhaltung, QA, Coder, …) with role, A2A reachability status,
- *  active toggle, edit and creation. Lazy-loaded — the base chat bundle
- *  never pays for it. */
+function slugify(value: string): string {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+}
+
+function normalizeRows(rows: SpecialistRow[] | undefined, mainClient?: MainClientProfile): UiRow[] {
+  return (rows || [])
+    .map((row) => ({ ...row, scope: row.scope === "personal" ? "personal" as const : "workspace" as const }))
+    .filter((row) => !isMainKlankerRow(row, mainClient));
+}
+
+function SpecialistListRowView({
+  row,
+  busy,
+  onToggle,
+  onEdit,
+  menuItems,
+  bindLongPress,
+  onContextMenu,
+}: {
+  row: UiRow;
+  busy: boolean;
+  onToggle: (row: UiRow) => void;
+  onEdit?: (id: string, scope: SpecialistScope) => void;
+  menuItems: ContextMenuItem[];
+  bindLongPress: ReturnType<typeof useLongPress<UiRow>>;
+  onContextMenu: (e: React.MouseEvent) => void;
+}) {
+  const active = row.accepts_messages !== false;
+  return (
+    <article
+      className="flex min-w-0 items-center gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2 transition-colors hover:bg-hover/60"
+      data-specialist-row={row.id}
+      data-specialist-scope={row.scope}
+      data-specialist-active={active ? "true" : "false"}
+      onContextMenu={onContextMenu}
+      {...bindLongPress(row)}
+    >
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-accent" : "bg-ink-dim"}`} title={active ? "A2A reachable" : "disabled"} />
+      <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary">@{personaVisibleLabel(row)}</span>
+      {row.role && <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">{row.role}</span>}
+      <span className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${active ? "border-accent text-accent" : "border-strong text-ink-dim"}`} data-specialist-status={row.id}>
+        {active ? "a2a live" : "disabled"}
+      </span>
+      <button
+        type="button"
+        onClick={() => onToggle(row)}
+        disabled={busy}
+        aria-label={`${active ? "Disable" : "Enable"} specialist ${personaVisibleLabel(row)}`}
+        aria-pressed={active}
+        data-specialist-toggle={row.id}
+        className={`inline-flex h-6 items-center rounded-md border px-1.5 font-mono text-[10px] disabled:opacity-50 ${active ? "border-accent text-accent" : "border-strong text-ink-dim hover:text-ink-primary"}`}
+      >
+        {active ? "active" : "off"}
+      </button>
+      {onEdit && (
+        <button
+          type="button"
+          onClick={() => onEdit(row.id, row.scope)}
+          aria-label={`Edit specialist ${personaVisibleLabel(row)}`}
+          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary"
+        >
+          <Pencil className="h-3 w-3" />
+        </button>
+      )}
+      <span className="hidden">{menuItems.length}</span>
+    </article>
+  );
+}
+
+function SpecialistSection({
+  label,
+  rows,
+  empty,
+  children,
+}: {
+  label: string;
+  rows: UiRow[];
+  empty: string;
+  children: (row: UiRow) => React.ReactNode;
+}) {
+  return (
+    <SurfaceSection label={label} count={rows.length}>
+      {rows.length === 0 ? (
+        <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-3 text-center text-[11px] text-ink-dim">{empty}</div>
+      ) : (
+        <div className="flex flex-col gap-1.5">{rows.map(children)}</div>
+      )}
+    </SurfaceSection>
+  );
+}
+
+/** Dual-scope specialist roster: workspace specialists stay in the active
+ *  workspace; personal specialists belong to the authenticated user and can
+ *  be used across workspaces. Creation explicitly chooses one scope. */
 export function SpecialistsTab({
   instance,
   workspace,
@@ -46,22 +139,27 @@ export function SpecialistsTab({
 }: {
   instance?: KlankerInstance;
   workspace: string;
-  onEditSpecialist?: (id: string) => void;
+  onEditSpecialist?: (id: string, scope?: SpecialistScope) => void;
   onNewSpecialist?: () => void;
   /** Pre-loaded rows. When absent and `instance` is set, the tab fetches
-   *  the specialist roster itself; tests pass rows directly. */
+   *  the scoped specialist roster itself; tests may pass rows directly. */
   specialists?: SpecialistRow[];
   /** Singular user-plane Klanker used to filter accidental roster duplicates. */
   mainClient?: MainClientProfile;
-  onToggleSpecialist?: (id: string, active: boolean) => void | Promise<void>;
+  onToggleSpecialist?: (id: string, active: boolean, scope?: SpecialistScope) => void | Promise<void>;
   /** Embedded inside Mission Control — skips the standalone SurfaceShell
    *  frame (the parent shell already provides header + rhythm). */
   embedded?: boolean;
 }) {
-  const [rows, setRows] = useState<SpecialistRow[]>(specialists || []);
+  const [rows, setRows] = useState<UiRow[]>(() => normalizeRows(specialists, mainClient));
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createScope, setCreateScope] = useState<SpecialistScope>("workspace");
+  const [createName, setCreateName] = useState("");
+  const [createSlug, setCreateSlug] = useState("");
+  const [creating, setCreating] = useState(false);
   const { openMenu } = useContextMenu();
 
   const refresh = useCallback(async () => {
@@ -69,8 +167,8 @@ export function SpecialistsTab({
     setLoading(true);
     setNote("");
     try {
-      const fetched = await api.listSpecialists(instance, workspace);
-      setRows(fetched.map((r) => ({ id: r.id, name: r.name, role: r.role, accepts_messages: r.accepts_messages })).filter((row) => !isMainKlankerRow(row, mainClient)));
+      const roster = await api.listSpecialistsScoped(instance, workspace);
+      setRows(normalizeRows(roster.all, mainClient));
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -79,20 +177,20 @@ export function SpecialistsTab({
   }, [instance, workspace, specialists, mainClient]);
 
   useEffect(() => {
-    if (specialists) setRows(specialists.filter((row) => !isMainKlankerRow(row, mainClient)));
+    if (specialists) setRows(normalizeRows(specialists, mainClient));
   }, [specialists, mainClient]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
-  const toggle = useCallback(async (row: SpecialistRow) => {
+  const toggle = useCallback(async (row: UiRow) => {
     if (busyId) return;
     const next = row.accepts_messages === false;
     if (onToggleSpecialist) {
       setBusyId(row.id);
       try {
-        await onToggleSpecialist(row.id, next);
+        await onToggleSpecialist(row.id, next, row.scope);
       } finally {
         setBusyId("");
       }
@@ -102,11 +200,8 @@ export function SpecialistsTab({
     setBusyId(row.id);
     setNote("");
     try {
-      await api.savePersona(instance, workspace, row.id, {
-        role: row.role || "",
-        accepts_messages: next,
-      });
-      setRows((cur) => cur.map((r) => (r.id === row.id ? { ...r, accepts_messages: next } : r)));
+      await api.patchSpecialist(instance, workspace, row.scope, row.id, { accepts_messages: next });
+      setRows((cur) => cur.map((r) => (r.id === row.id && r.scope === row.scope ? { ...r, accepts_messages: next } : r)));
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -114,9 +209,10 @@ export function SpecialistsTab({
     }
   }, [busyId, instance, workspace, onToggleSpecialist]);
 
-  const visibleRows = rows.filter((row) => !isMainKlankerRow(row, mainClient));
+  const workspaceRows = useMemo(() => rows.filter((row) => row.scope === "workspace"), [rows]);
+  const personalRows = useMemo(() => rows.filter((row) => row.scope === "personal"), [rows]);
 
-  const specialistMenuItems = (row: SpecialistRow): ContextMenuItem[] => {
+  const specialistMenuItems = useCallback((row: UiRow): ContextMenuItem[] => {
     const active = row.accepts_messages !== false;
     return [
       {
@@ -124,7 +220,7 @@ export function SpecialistsTab({
         label: "Edit specialist",
         icon: <Pencil className="h-3 w-3" />,
         disabled: !onEditSpecialist,
-        onSelect: () => onEditSpecialist?.(row.id),
+        onSelect: () => onEditSpecialist?.(row.id, row.scope),
       },
       { id: "specialist-state-separator", separator: true },
       {
@@ -133,13 +229,52 @@ export function SpecialistsTab({
         onSelect: () => void toggle(row),
       },
     ];
-  };
-  const openSpecialistMenuAt = (row: SpecialistRow, x: number, y: number) => {
+  }, [onEditSpecialist, toggle]);
+  const openSpecialistMenuAt = useCallback((row: UiRow, x: number, y: number) => {
     openMenu({ clientX: x, clientY: y, pointerType: "touch", preventDefault: () => {}, stopPropagation: () => {} }, specialistMenuItems(row));
-  };
-  const bindSpecialistLongPress = useLongPress<SpecialistRow>((row, point) => {
+  }, [openMenu, specialistMenuItems]);
+  const bindSpecialistLongPress = useLongPress<UiRow>((row, point) => {
     openSpecialistMenuAt(row, point.x, point.y);
   }, { ms: 450 });
+
+  const openCreate = useCallback(() => {
+    if (!instance) {
+      onNewSpecialist?.();
+      return;
+    }
+    setCreateScope("workspace");
+    setCreateName("");
+    setCreateSlug("");
+    setCreateOpen(true);
+  }, [instance, onNewSpecialist]);
+
+  const createSpecialist = useCallback(async () => {
+    if (!instance || creating) return;
+    const id = (createSlug || slugify(createName)).trim();
+    if (!id) {
+      setNote("specialist id is required");
+      return;
+    }
+    setCreating(true);
+    setNote("");
+    try {
+      const row = await api.createSpecialist(instance, workspace, createScope, {
+        id,
+        name: createName.trim(),
+        system_append: "",
+        notes: "",
+        accepts_messages: true,
+      });
+      setRows((cur) => normalizeRows([...cur, { ...row, scope: createScope }], mainClient));
+      setCreateOpen(false);
+      setCreateName("");
+      setCreateSlug("");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCreating(false);
+    }
+  }, [instance, creating, createSlug, createName, createScope, workspace, mainClient]);
 
   const actionButtons = (
     <>
@@ -156,7 +291,7 @@ export function SpecialistsTab({
       )}
       <button
         type="button"
-        onClick={onNewSpecialist}
+        onClick={openCreate}
         data-testid="new-specialist-btn"
         className={embedded ? "inline-flex h-7 items-center gap-1 rounded-md border border-subtle px-2 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary" : surfaceBtnPrimaryClass}
       >
@@ -165,60 +300,65 @@ export function SpecialistsTab({
     </>
   );
 
+  const renderRow = (row: UiRow) => (
+    <SpecialistListRowView
+      key={`${row.scope}:${row.id}`}
+      row={row}
+      busy={busyId === row.id}
+      onToggle={(item) => void toggle(item)}
+      onEdit={onEditSpecialist}
+      menuItems={specialistMenuItems(row)}
+      bindLongPress={bindSpecialistLongPress}
+      onContextMenu={(e) => openMenu(e, specialistMenuItems(row))}
+    />
+  );
+
   const listContent = (
     <>
-      {note && <div className="rounded-lg border border-red-500 bg-surface/60 px-2.5 py-1.5 text-[11px] text-red-500">{note}</div>}
+      {note && <div className="rounded-lg border border-red-500 bg-surface/60 px-2.5 py-1.5 text-[11px] text-red-500" role="alert">{note}</div>}
       {loading && <div className="text-[11px] text-ink-dim">loading specialists…</div>}
 
-      {!loading && visibleRows.length === 0 ? (
-        <SurfaceEmpty
-          icon={<Users className="h-5 w-5" />}
-          title="No specialists yet"
-          description="The Herder runs solo until you create one."
-        />
-      ) : (
-        <div className="flex flex-col gap-1.5">
-          {visibleRows.map((row) => {
-            const active = row.accepts_messages !== false;
-            return (
-              <article
-                key={row.id}
-                className="flex min-w-0 items-center gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2 transition-colors hover:bg-hover/60"
-                data-specialist-row={row.id}
-                data-specialist-active={active ? "true" : "false"}
-                onContextMenu={(e) => openMenu(e, specialistMenuItems(row))}
-                {...bindSpecialistLongPress(row)}
-              >
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-accent" : "bg-ink-dim"}`} title={active ? "A2A reachable" : "disabled"} />
-                <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary">@{personaVisibleLabel(row)}</span>
-                {row.role && <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">{row.role}</span>}
-                <span className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${active ? "border-accent text-accent" : "border-strong text-ink-dim"}`} data-specialist-status={row.id}>
-                  {active ? "a2a live" : "disabled"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void toggle(row)}
-                  disabled={busyId === row.id}
-                  aria-label={`${active ? "Disable" : "Enable"} specialist ${personaVisibleLabel(row)}`}
-                  aria-pressed={active}
-                  data-specialist-toggle={row.id}
-                  className={`inline-flex h-6 items-center rounded-md border px-1.5 font-mono text-[10px] disabled:opacity-50 ${active ? "border-accent text-accent" : "border-strong text-ink-dim hover:text-ink-primary"}`}
-                >
-                  {active ? "active" : "off"}
-                </button>
-                {onEditSpecialist && (
-                  <button
-                    type="button"
-                    onClick={() => onEditSpecialist(row.id)}
-                    aria-label={`Edit specialist ${personaVisibleLabel(row)}`}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary"
-                  >
-                    <Pencil className="h-3 w-3" />
-                  </button>
-                )}
-              </article>
-            );
-          })}
+      <SpecialistSection label="workspace specialists" rows={workspaceRows} empty={`No specialists in ${workspace || "this workspace"} yet.`}>
+        {renderRow}
+      </SpecialistSection>
+      <SpecialistSection label="personal specialists" rows={personalRows} empty="No personal specialists yet.">
+        {renderRow}
+      </SpecialistSection>
+
+      {createOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true" aria-label="Create specialist">
+          <form
+            className="flex w-full max-w-sm flex-col gap-3 rounded-xl border border-subtle bg-main p-4 font-mono shadow-2xl"
+            onSubmit={(e) => { e.preventDefault(); void createSpecialist(); }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[12px] font-semibold text-ink-primary">New specialist</h2>
+              <button type="button" onClick={() => setCreateOpen(false)} aria-label="Close create specialist" className="text-ink-dim hover:text-ink-primary"><X className="h-4 w-4" /></button>
+            </div>
+            <fieldset className="flex flex-col gap-1">
+              <legend className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">scope</legend>
+              <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
+                <input type="radio" name="specialist-scope" value="workspace" checked={createScope === "workspace"} onChange={() => setCreateScope("workspace")} />
+                Workspace — only {workspace || "this workspace"}
+              </label>
+              <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
+                <input type="radio" name="specialist-scope" value="personal" checked={createScope === "personal"} onChange={() => setCreateScope("personal")} />
+                Personal — available in every workspace
+              </label>
+            </fieldset>
+            <label className="flex flex-col gap-1">
+              <span className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">name</span>
+              <input value={createName} onChange={(e) => { setCreateName(e.target.value); if (!createSlug) setCreateSlug(""); }} className={surfaceInputClass} aria-label="Specialist name" placeholder="Buchhaltung" />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">id</span>
+              <input value={createSlug} onChange={(e) => setCreateSlug(slugify(e.target.value))} className={surfaceInputClass} aria-label="Specialist id" placeholder={slugify(createName) || "buchhaltung"} />
+            </label>
+            <div className="flex items-center justify-end gap-2">
+              <button type="button" onClick={() => setCreateOpen(false)} className={surfaceBtnClass}>Cancel</button>
+              <button type="submit" disabled={creating} className={surfaceBtnPrimaryClass}>{creating ? "Creating…" : "Create"}</button>
+            </div>
+          </form>
         </div>
       )}
     </>
@@ -240,7 +380,7 @@ export function SpecialistsTab({
     <div data-testid="specialists-tab" className="flex min-h-0 flex-1 flex-col">
       <SurfaceShell
         title="Specialists"
-        subtitle="background swarm roles for this workspace"
+        subtitle="workspace roles plus personal cross-workspace specialists"
         ariaLabel="Specialists"
         actions={actionButtons}
       >

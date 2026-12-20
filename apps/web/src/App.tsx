@@ -237,7 +237,7 @@ export function App() {
   const [newWsOpen, setNewWsOpen] = useState(false);
   const [joinWsOpen, setJoinWsOpen] = useState(false);
   const [sseHealthy, setSseHealthy] = useState(false);
-  const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string } | null>(null);
+  const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string; specialistScope?: "workspace" | "personal" } | null>(null);
   const [startRecord, setStartRecord] = useState<StartRecord | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [startErrorClosed, setStartErrorClosed] = useState(false);
@@ -2392,6 +2392,13 @@ export function App() {
   );
 
   const selectedWsRow = tree.workspaces.find((w) => w.id === selWs);
+  const selectedWsWorkdir = (selectedWsRow?.workdir || "").trim().replace(/[\/]+$/, "");
+  const selectedWsInternalScratch = /(?:^|[\/])workspaces[\/][^\/]+[\/]work$/i.test(selectedWsWorkdir);
+  const workspaceRepoPinned = Boolean(
+    (selectedWsWorkdir && !selectedWsInternalScratch) ||
+    (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
+    (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
+  );
   const selectedPersonaRow = tree.personasOf(selWs)?.find((p) => p.id === selPersona);
   const personaLabel = personaVisibleLabel(selectedPersonaRow, selPersona);
   const pendingName = namingPersona && namingPersona.workspaceId === selWs ? namingPersona : null;
@@ -2690,7 +2697,7 @@ export function App() {
       instance: activeInstance,
       workspace: effectiveSelWs,
       onOpenInbox: (ws: string) => setWsModal({ id: ws, tab: "inbox" }),
-      onEditSpecialist: (id: string) => setPersonaEditor({ ws: effectiveSelWs, persona: id }),
+      onEditSpecialist: (id: string, scope?: "workspace" | "personal") => setPersonaEditor({ ws: effectiveSelWs, persona: id, specialistScope: scope }),
       onNewSpecialist: () => openPersonaNameStep(effectiveSelWs),
       focusMissionId: missionFocusId,
       onMissionFocusConsumed: () => setMissionFocusId(null),
@@ -2876,13 +2883,14 @@ export function App() {
           exportMenu={{ disabled: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
           pluginEntries={activeInstance ? mobilePluginEntries : []}
           onPluginAction={onRibbonAction}
-          mobileHost={activeInstance && wsHosts && hostPickerVisible(wsHosts) ? {
+          mobileHost={activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? {
             rows: hostPickerRows(wsHosts),
             binding: chatHostBinding,
             switching: hostSwitching,
+            repoPinned: workspaceRepoPinned,
             onSwitch: (id) => void handleSwitchHost(id),
           } : null}
-          controls={activeInstance && wsHosts && hostPickerVisible(wsHosts) ? (
+          controls={activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? (
             <HostPicker
               rows={hostPickerRows(wsHosts)}
               binding={chatHostBinding}
@@ -2976,7 +2984,7 @@ export function App() {
                         instance={activeInstance}
                         workspace={effectiveSelWs}
                         mainClient={mainClient}
-                        onEditSpecialist={(id) => setPersonaEditor({ ws: effectiveSelWs, persona: id })}
+                        onEditSpecialist={(id, scope) => setPersonaEditor({ ws: effectiveSelWs, persona: id, specialistScope: scope })}
                         onNewSpecialist={() => openPersonaNameStep(effectiveSelWs)}
                       />
                     </Suspense>
@@ -3021,7 +3029,7 @@ export function App() {
                     }}
                     onOpenProviderSettings={openSettings}
                     host={
-                      wsHosts && hostPickerVisible(wsHosts)
+                      wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned })
                         ? {
                             rows: hostPickerRows(wsHosts),
                             binding: chatHostBinding,
@@ -3268,6 +3276,7 @@ export function App() {
           voiceEnabled={voiceEnabled}
           onToggleVoice={voiceSupported ? toggleVoice : undefined}
           initialTab={settingsInitialTab}
+          workspaces={tree.workspaces}
           devices={devicesInst ? {
             instance: devicesInst,
             status: inst.herd.local ?? null,
@@ -3328,6 +3337,7 @@ export function App() {
             instance={activeInstance}
             workspace={personaEditor.ws}
             persona={personaEditor.persona}
+            specialistScope={personaEditor.specialistScope}
             onSaved={() => tree.refreshPersonas(personaEditor.ws, { force: true })}
             onClose={() => setPersonaEditor(null)}
           />

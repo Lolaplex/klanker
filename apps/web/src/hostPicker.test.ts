@@ -11,6 +11,7 @@ import {
   hostLabelFor,
   hostPickerRows,
   hostPickerVisible,
+  hostReplicaGroups,
   friendlyHostName,
   originHostLabel,
   leaseHolderFor,
@@ -395,15 +396,16 @@ test("hostPickerVisible hides the chip for a local single-host ws (klanker#158)"
   // Local multi-host: a choice exists — visible.
   const local2 = wsHosts({ sync_policy: "local" });
   assert.equal(hostPickerVisible(local2), true);
-  // Synced/shared render even with a single known member — the workspace
-  // is multi-host by policy.
+  // A single online compute host is not a choice even in a synced workspace.
+  // The chip returns when a local repo pin makes execution placement material.
   const synced1 = wsHosts({
     sync_policy: "synced",
     hosts: [
       { device_id: "dev-a", label: "laptop", role: "owner", self: true, online: true, via: "", last_seen: 1, status: "", leases: [] },
     ],
   });
-  assert.equal(hostPickerVisible(synced1), true);
+  assert.equal(hostPickerVisible(synced1), false);
+  assert.equal(hostPickerVisible(synced1, { repoPinned: true }), true);
 });
 
 
@@ -440,6 +442,20 @@ test("hostPickerVisible stays hidden on local workspaces with only a synthesized
     ],
   });
   assert.equal(hostPickerVisible(localWithMember), true);
+});
+
+
+test("hostReplicaGroups folds rows with the same authenticated uid into one replica group", () => {
+  const rows = [
+    { deviceId: "dev-a", label: "laptop", online: true, self: true, role: "owner", uid: "u_owner", leased: false },
+    { deviceId: "dev-b", label: "phone", online: true, self: false, role: "member", uid: "u_owner", leased: false },
+    { deviceId: "dev-c", label: "guest", online: true, self: false, role: "member", uid: "u_guest", leased: false },
+    { deviceId: "dev-d", label: "legacy", online: true, self: false, role: "member", leased: false },
+  ];
+  const groups = hostReplicaGroups(rows);
+  assert.equal(groups.length, 3);
+  assert.deepEqual(groups.find((g) => g.uid === "u_owner")?.rows.map((r) => r.deviceId), ["dev-a", "dev-b"]);
+  assert.equal(groups.find((g) => g.key === "device:dev-d")?.rows.length, 1);
 });
 
 test("friendlyHostName never leaks raw 37-char hex ids", () => {
