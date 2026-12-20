@@ -52,9 +52,16 @@ def test_registry_only_specialists(ws):
 
 
 def test_privacy_safe_env_strips_user_plane():
-    env = delegation.privacy_safe_env({"AGENTS_USER": "u1", "AGENTS_USER_DIR": "/x", "PATH": "p"})
+    env = delegation.privacy_safe_env({
+        "AGENTS_USER": "u1", "AGENTS_USER_DIR": "/x", "PATH": "p",
+        "RELAY_SECRET": "relay", "RELAY_WEB_TOKEN": "web",
+        "AGENTS_SYNC_TOKEN": "sync",
+    })
     assert "AGENTS_USER" not in env
     assert "AGENTS_USER_DIR" not in env
+    assert "RELAY_SECRET" not in env
+    assert "RELAY_WEB_TOKEN" not in env
+    assert "AGENTS_SYNC_TOKEN" not in env
     assert env["PATH"] == "p"
 
 

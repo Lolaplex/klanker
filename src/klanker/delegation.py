@@ -110,12 +110,19 @@ def privacy_safe_env(base: dict | None = None) -> dict:
     """Delegation run environment with the User-Plane boundary stripped.
 
     User-plane memory never reaches a specialist run: the explicit brief
-    plus workspace context is the entire input. Infra secrets are dropped
-    by the suite env resolver downstream; here we sever the plane itself.
+    plus workspace context is the entire input. Relay/infra secrets do not
+    ride into helper subprocesses either; provider keys needed for the turn
+    remain subject to the downstream workspace role resolver.
     """
     env = dict(os.environ if base is None else base)
     for key in ("AGENTS_USER", "AGENTS_USER_DIR"):
         env.pop(key, None)
+    from agents_workspace.workspace import INFRA_SECRET_KEYS
+
+    for key in INFRA_SECRET_KEYS:
+        if key != "DOCKER_HOST":  # container execution itself may need the daemon endpoint
+            env.pop(key, None)
+    env.pop("AGENTS_SYNC_TOKEN", None)
     return env
 
 

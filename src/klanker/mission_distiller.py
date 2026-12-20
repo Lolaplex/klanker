@@ -57,6 +57,19 @@ def _iso_now(now: float | None = None) -> str:
     return datetime.fromtimestamp(stamp, timezone.utc).isoformat()
 
 
+def _activity_stamp(mission: dict) -> float:
+    """Latest observable mission activity as a unix timestamp.
+
+    Meta edits are activity, but so are distilled milestones: summary and
+    milestone lanes intentionally do not rewrite ``meta.updated_at``.
+    """
+    meta = mission.get("meta") or {}
+    stamps = [_parse_iso(meta.get("updated_at") or meta.get("created_at"))]
+    stamps.extend(_parse_iso((row or {}).get("ts"))
+                  for row in (mission.get("milestones") or []))
+    return max(stamps or [0.0])
+
+
 def distill_task_transition(
     conn,
     ws,
@@ -227,7 +240,7 @@ def sweep_inactive(conn, ws, *, now: float | None = None,
             continue
         if not meta.get("auto_managed"):
             continue
-        updated = _parse_iso(meta.get("updated_at") or meta.get("created_at"))
+        updated = _activity_stamp(mission)
         if not updated or stamp - updated <= inactive_sec:
             continue
         row = {"mission_id": mission["mission_id"], "locked": False, "archived": False}
