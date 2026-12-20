@@ -534,6 +534,14 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                     if callable(getattr(host, "owner_user_id", None)) else ""
                 if existing_owner:
                     mc_migration = _up.migrate_main_client_plane(host)
+                    try:
+                        from .ownership import project_main_client_record
+
+                        user = host.user(existing_owner)
+                        project_main_client_record(
+                            host, user.dir, existing_owner, node="boot")
+                    except Exception:  # noqa: BLE001 - management surface retries the additive projection
+                        pass
                     if mc_migration.get("created") or mc_migration.get("specialists"):
                         log.info(
                             "main-client migration: created=%s specialists=%s",
@@ -579,6 +587,10 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 reconcile_owner_user_sync,
                 sync_users,
             )
+            from .ownership import install_device_revoke_compat, install_owner_freshness_compat
+
+            install_owner_freshness_compat()
+            install_device_revoke_compat()
 
             # Content blob lane (klanker#278): relay owns the authenticated
             # HTTP/channel transport; klanker owns membership policy, blob
@@ -592,6 +604,18 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             sync_rt = SyncRuntime()
             if migration_excluded:
                 sync_rt.exclude_workspaces(migration_excluded)
+            try:
+                from .ownership import reconcile_user_wide_state
+
+                ownership_stats = reconcile_user_wide_state(host)
+                if ownership_stats.get("created") or ownership_stats.get("projected"):
+                    log.info(
+                        "ownership reconcile: cataloged=%s created=%s projected=%s",
+                        len(ownership_stats.get("cataloged") or ()),
+                        len(ownership_stats.get("created") or ()),
+                        len(ownership_stats.get("projected") or ()))
+            except Exception as exc:  # noqa: BLE001 - ownership projection retries in SyncRuntime
+                log.warning("ownership reconcile failed: %s", exc)
             ws_map = {}
             if not migration_total_failure:
                 cleanup_state["sync_rt"] = sync_rt

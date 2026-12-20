@@ -9,9 +9,9 @@ Real-process topology on one machine (loopback, free ports):
 
 Scenarios (order matters — 2..5 build on the shared ws "alpha"):
 
-    pair-isolation    fresh-pair A->hub; hub/local ws never leak (W01)
+    pair-isolation    fresh-pair A->hub; owner-fleet workspaces auto-replicate (OWN-2)
     share-sync        invite->join only; turns on A+B; mem/cfg converge;
-                      a 3rd non-member device probes every ACL (W02)
+                      a 3rd ws-scoped non-member device probes every ACL (W02)
     divergence-scrub  B offline -> concurrent LWW + entity/attr scrubs ->
                       rejoin merges; forged frames + late datoms refused (W03)
     bind-switch       mutating tool binds host; approval mirror roundtrip;
@@ -867,7 +867,7 @@ class Gate:
     # -- scenarios --------------------------------------------------------
 
     def s_pair_isolation(self) -> None:
-        self.section("scenario 1 — pair-once isolation")
+        self.section("scenario 1 — owner-fleet auto-replication")
         node_a, node_h = self.nodes[A], self.nodes[HUB]
         only_hub = f"hubonly{SUFFIX}"
         solo = f"solo{SUFFIX}"
@@ -882,21 +882,29 @@ class Gate:
         while time.monotonic() < deadline:
             time.sleep(1.0)
         ws_a = workspaces(node_a)
-        self.check("A sees ZERO hub workspaces",
-                   only_hub not in ws_a and "default" in ws_a,
+        self.check("hub workspace auto-replicates to A",
+                   only_hub in ws_a and "default" in ws_a,
                    f"A ws={ws_a}")
-        self.check("hub never provisions A local ws",
-                   solo not in workspaces(node_h),
+        self.check("A workspace auto-replicates to hub",
+                   solo in workspaces(node_h),
                    f"hub ws={workspaces(node_h)}")
-        self.check("local ws never got a sync worker (zero op frames)",
-                   not (node_a["host_dir"] / "workspaces" / solo
-                        / "sync_peers.json").exists(),
-                   "sync_peers.json absent")
+        self.check("replicated ws gets a sync worker",
+                   (node_a["host_dir"] / "workspaces" / solo
+                    / "sync_peers.json").exists(),
+                   "sync_peers.json present")
         rows = _sql(node_a, solo,
                     "SELECT v FROM v_current WHERE e=? AND a='msg:text'",
                     (f"solo:{SUFFIX}",))
-        self.check("local ws datom intact on A",
+        self.check("origin ws datom intact on A",
                    rows and rows[0] == ["local-only"], f"rows={rows}")
+        replicated = poll(lambda: _sql(
+            node_h, solo,
+            "SELECT v FROM v_current WHERE e=? AND a='msg:text'",
+            (f"solo:{SUFFIX}",)) == [["local-only"]] or None,
+            timeout=90)
+        self.check("pre-pair workspace datom replicates to hub",
+                   bool(replicated),
+                   f"hub rows={_sql(node_h, solo, 'SELECT v FROM v_current WHERE e=?', (f'solo:{SUFFIX}',))}")
         devices = api(node_h, "GET", "/v1/hub/devices")[1].get("devices") or []
         self.check("hub device registry has only A",
                    [d.get("id") for d in devices] == [self.dev_a],
@@ -1020,7 +1028,7 @@ class Gate:
 
         # --- a paired non-member device (dev_c) probes every ACL ---------
         dev_c, tok_c = self._pair_dev_c(node_h)
-        self.check("dev_c pairs (role=host, no ws grant)", bool(tok_c),
+        self.check("dev_c pairs (ws_member outside alpha)", bool(tok_c),
                    f"device_id={dev_c}")
         if tok_c:
             probes = [
@@ -1029,13 +1037,13 @@ class Gate:
                      {"action": "acquire", "ws": ALPHA,
                       "session": "ses_c", "run_id": "gate"},
                      token=tok_c, device_id=dev_c), (403,)),
-                ("dev_c device registry read refused 401",
+                ("dev_c device registry read refused 403",
                  req("GET", node_h["base"] + "/v1/hub/devices",
-                     token=tok_c, device_id=dev_c), (401,)),
-                ("dev_c device delete refused 401",
+                     token=tok_c, device_id=dev_c), (403,)),
+                ("dev_c device delete refused 403",
                  req("DELETE",
                      node_h["base"] + f"/v1/hub/devices/{dev_c}",
-                     token=tok_c, device_id=dev_c), (401,)),
+                     token=tok_c, device_id=dev_c), (403,)),
                 ("dev_c workspace create refused 403",
                  req("POST", node_h["base"] + "/v1/workspaces",
                      {"id": "rogue", "label": "rogue"},
@@ -1134,10 +1142,18 @@ class Gate:
                    f"{len(va)}/{len(vh)}/{len(vb)}")
 
     def _pair_dev_c(self, node_h: dict) -> tuple[str, str]:
-        """Pair a third device over the live pair route WITHOUT a ws
-        grant — role=host, empty allowlist. Returns (device_id, token)."""
-        st, res = api(node_h, "POST", "/v1/pair/create",
-                      {"mode": "remote", "ttl_sec": 120})
+        """Pair a third device as a ws_member for an unrelated probe ws.
+
+        OWN-2 made ``mode=remote`` host pairings owner-fleet devices: such a
+        probe is lawfully inside the owner's EffectiveDeviceSet and can no
+        longer represent a non-member attacker. The adversarial credential
+        for this gate is therefore a live ws_member scoped to another room —
+        authenticated, paired, but never allowlisted for ALPHA.
+        """
+        probe_ws = f"probe{SUFFIX}"
+        create_ws(node_h, probe_ws, "gate probe")
+        st, res = api(node_h, "POST", "/v1/ws/invite",
+                      {"ws": probe_ws, "ttl_sec": 120})
         code = str(res.get("code") or "")
         if st != 200 or not code:
             return "", ""
@@ -1515,10 +1531,14 @@ class Gate:
         # while the ask is pending the turn holds the (ws, session) lease
         held = poll(lambda: next(
             (l for l in leases(node_h)
-             if l.get("ws") == ALPHA and l.get("session") == sid_slow),
+             if l.get("ws") == ALPHA and (
+                 l.get("session") == sid_slow
+                 or str(l.get("session") or "").startswith("uidlease:u_"))),
             None), timeout=60)
-        self.check("B run holds the (ws, session) lease",
-                   bool(held) and held.get("holder") == self.dev_b,
+        lease_key = str((held or {}).get("session") or "")
+        self.check("B run holds the uid-scoped execution lease",
+                   bool(held) and held.get("holder") == self.dev_b
+                   and (lease_key == sid_slow or lease_key.startswith("uidlease:u_")),
                    f"leases={leases(node_h)}")
         st2, res2 = api(node_b, "POST", "/v1/turn", {
             "message": f"concurrent {SUFFIX}", "session": sid_slow,

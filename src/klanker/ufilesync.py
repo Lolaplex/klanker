@@ -127,6 +127,11 @@ USER_FILE_DOMAINS = (
     UfileDomain("skills"),
     UfileDomain("persona-templates"),
     UfileDomain(
+        "specialists",
+        direct_only=True,
+        suffixes=(".json",),
+    ),
+    UfileDomain(
         "schedules",
         direct_only=True,
         suffixes=(".json",),

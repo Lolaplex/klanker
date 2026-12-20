@@ -597,8 +597,11 @@ def _lease_holder_for(ws_id: str, session_id: str) -> str:
         try:
             from agents_relay.leases import hub_leases
 
+            from .remote_dispatch import _lease_applies_to_session
+
             for s in hub_leases().snapshot():
-                if s["ws"] == ws_id and s["session"] == session_id:
+                if s["ws"] == ws_id and _lease_applies_to_session(
+                        s["session"], session_id):
                     return str(s["holder"])
         except Exception:  # noqa: BLE001
             pass
@@ -617,8 +620,12 @@ def _lease_holder_for(ws_id: str, session_id: str) -> str:
                          **outbound_headers()})
             data = json.loads(
                 urllib.request.urlopen(req, timeout=10).read())
+            from .remote_dispatch import _lease_applies_to_session
+
             for s in data.get("leases") or []:
-                if s.get("ws") == ws_id and s.get("session") == session_id:
+                row_session = str(s.get("session") or "")
+                if s.get("ws") == ws_id and _lease_applies_to_session(
+                        row_session, session_id):
                     return str(s.get("holder") or "")
         except Exception:  # noqa: BLE001
             continue

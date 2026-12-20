@@ -1280,6 +1280,48 @@ def _is_hub() -> bool:
     return not _hub_rows()
 
 
+def _lease_uid(body: dict | None = None, ctx: dict | None = None) -> str:
+    """Canonical uid scoping turn execution leases; empty means legacy key."""
+    for row in ((ctx or {}).get("actor"), (body or {}).get("actor")):
+        if isinstance(row, dict):
+            for key in ("uid", "user_id"):
+                if str(row.get(key) or "").strip():
+                    return str(row.get(key) or "").strip()
+    if str((body or {}).get("user_id") or "").strip():
+        return str((body or {}).get("user_id") or "").strip()
+    if str((ctx or {}).get("kind") or "") in ("cookie", "device"):
+        return ""
+    try:
+        from agents_workspace import Host
+
+        return str(Host.from_env().owner_user_id(create=False) or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _lease_session_key(session: str, uid: str) -> str:
+    """Execution lease key: uid-wide when identity is known, legacy session otherwise."""
+    session = str(session or "")
+    uid = str(uid or "").strip()
+    return f"uidlease:{uid}" if uid else session
+
+
+def _lease_inner_session(key: str) -> str:
+    key = str(key or "")
+    if key.startswith("uid:"):
+        parts = key.split(":", 2)
+        if len(parts) == 3:
+            return parts[2]
+    return key
+
+
+def _lease_applies_to_session(lease_key: str, session: str) -> bool:
+    """A uid lease covers every continuum session of its workspace."""
+    key = str(lease_key or "")
+    session = str(session or "")
+    return key == session or _lease_inner_session(key) == session or key.startswith("uidlease:")
+
+
 def _lease_holder() -> str:
     ids = sorted(_own_device_ids())
     return ids[0] if ids else "__local__"
@@ -1429,9 +1471,9 @@ def _renew_held() -> None:
                     pass
                 continue
             out = _hub_lease_call(
-                "renew", ws_id, session, fence=rec.get("fence") or 0) \
+                "renew", ws_id, str(rec.get("lease_session") or session), fence=rec.get("fence") or 0) \
                 if not rec.get("hub_book") else rec["hub_book"].renew(
-                    ws_id, session, rec["holder"],
+                    ws_id, str(rec.get("lease_session") or session), rec["holder"],
                     int(rec.get("fence") or 0), ttl=ttl)
             if out.get("granted"):
                 rec["touched"] = time.time()
@@ -1457,6 +1499,8 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
         or f"run-{uuid.uuid4().hex[:12]}"
     holder = _lease_holder()
     ttl = _lease_ttl(ws_id)
+    lease_uid = _lease_uid(body, ctx)
+    lease_session = _lease_session_key(session, lease_uid)
     with _HELD_LOCK:
         held_rec = _HELD.get((ws_id, session))
     if held_rec is not None:
@@ -1474,39 +1518,41 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
         from agents_relay.leases import hub_leases
 
         book = hub_leases()
-        out = book.acquire(ws_id, session, holder, run_id, ttl=ttl)
+        out = book.acquire(ws_id, lease_session, holder, run_id, ttl=ttl)
         if not out.get("granted"):
             return _lease_conflict(out.get("holder"), out.get("run_id"),
                                    expires_in=out.get("expires_in"))
         rec = {"fence": out.get("fence"), "holder": holder,
                "hub_book": book, "ttl": ttl, "touched": time.time(),
-               "run_id": run_id}
+               "run_id": run_id, "lease_session": lease_session}
     elif policy == "local" or (policy == "synced" and sync_hosts and not remote_peers):
         # A local workspace is never a hub resource — pairing this host to
         # a hub must not make every local chat depend on hub admission.
         # Same for a synced workspace whose sync_hosts name only this
         # device: zero remote peers to coordinate with, and asking the hub
         # for a lease can hit an unrelated same-id local workspace there.
-        conflict = _local_lock(ws, session, holder, ttl, run_id)
+        conflict = _local_lock(ws, lease_session, holder, ttl, run_id)
         if conflict is not None:
             return conflict
-        rec = {"lock": str(_lockfile(Path(ws.dir), session)),
+        rec = {"lock": str(_lockfile(Path(ws.dir), lease_session)),
                "holder": holder, "ttl": ttl,
-               "touched": time.time(), "run_id": run_id}
+               "touched": time.time(), "run_id": run_id,
+                   "lease_session": lease_session}
     else:
-        out = _hub_lease_call("acquire", ws_id, session, run_id=run_id)
+        out = _hub_lease_call("acquire", ws_id, lease_session, run_id=run_id)
         status = int(out.get("status") or 0) if out else 0
         if not out or status == 404:
             # Hub offline — or the hub has not provisioned this workspace
             # yet. Both are topology, not denial: degrade to the same
             # ws-local single-runner lockfile. Genuine 401/403 credential
             # refusals on a shared workspace still surface unchanged.
-            conflict = _local_lock(ws, session, holder, ttl, run_id)
+            conflict = _local_lock(ws, lease_session, holder, ttl, run_id)
             if conflict is not None:
                 return conflict
-            rec = {"lock": str(_lockfile(Path(ws.dir), session)),
+            rec = {"lock": str(_lockfile(Path(ws.dir), lease_session)),
                    "holder": holder, "ttl": ttl,
-                   "touched": time.time(), "run_id": run_id}
+                   "touched": time.time(), "run_id": run_id,
+                   "lease_session": lease_session}
         elif not out.get("granted"):
             # upstream 401/403 keeps its status — a revoked credential is
             # not a lease conflict (klanker#155)
@@ -1519,7 +1565,7 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
         else:
             rec = {"fence": out.get("fence"), "holder": holder,
                    "ttl": ttl, "touched": time.time(),
-                   "run_id": run_id}
+                   "run_id": run_id, "lease_session": lease_session}
     with _HELD_LOCK:
         _HELD[(ws_id, session)] = rec
     global _renew_thread
@@ -1582,15 +1628,15 @@ def _release(ws_id: str, session: str) -> None:
     if rec is None:
         return
     if rec.get("lock") is not None and ws is not None:
-        _local_unlock(ws, session, rec["holder"])
+        _local_unlock(ws, str(rec.get("lease_session") or session), rec["holder"])
     elif rec.get("hub_book") is not None:
         try:
-            rec["hub_book"].release(ws_id, session, rec["holder"],
+            rec["hub_book"].release(ws_id, str(rec.get("lease_session") or session), rec["holder"],
                                     int(rec.get("fence") or 0))
         except Exception:  # noqa: BLE001
             pass
     else:
-        _hub_lease_call("release", ws_id, session,
+        _hub_lease_call("release", ws_id, str(rec.get("lease_session") or session),
                         fence=int(rec.get("fence") or 0))
 
 

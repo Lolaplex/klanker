@@ -745,6 +745,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--force", action="store_true",
         help="Remove the worktree even when dirty")
 
+
+    # 3g. Owner-fleet devices
+    dev_p = sub.add_parser("device", help="Manage owner-fleet devices and sync policy")
+    dev_sub = dev_p.add_subparsers(dest="device_cmd")
+    dev_pair = dev_sub.add_parser("pair", help="Mint an owner-fleet host-device pairing code")
+    dev_pair.add_argument("--ttl", type=int, default=60, help="Validity window in seconds (15-120)")
+    dev_list = dev_sub.add_parser("list", help="List replicated owner-fleet devices")
+    dev_list.add_argument("--json", action="store_true", help="Machine output")
+    dev_revoke = dev_sub.add_parser("revoke", help="Revoke one owner-fleet device")
+    dev_revoke.add_argument("device_id", help="Channel device id")
+    dev_cfg = dev_sub.add_parser("sync-config", help="Set one device's local sync policy")
+    dev_cfg.add_argument("device_id", help="Channel device id")
+    dev_cfg.add_argument("--sync-mode", choices=["full", "metadata-only", "excluded"], default="full")
+    dev_cfg.add_argument("--exclude", default="", help="Comma-separated workspace ids to exclude")
+
     pair_p = sub.add_parser("pair", help="Create a single-use 60s pairing code/QR for Web or remote CLI")
     pair_p.add_argument("--remote", action="store_true", help="Mint a remote CLI pairing code")
     pair_p.add_argument(
@@ -776,6 +791,7 @@ KNOWN_SUBCOMMANDS = {
     "persona",
     "plugin",
     "workspace",
+    "device",
     "hub",
     "session",
     "_session-gate",
@@ -1067,6 +1083,22 @@ def main(argv: list[str] | None = None) -> int:
                       "the next owner reconcile will also consider it")
             return 0
         print("Error: missing hub subcommand (expected mark-owner)", file=sys.stderr)
+        return 2
+
+
+    elif args.command == "device":
+        from . import devices_cli
+
+        cmd = getattr(args, "device_cmd", "") or ""
+        handlers = {
+            "pair": devices_cli.cmd_device_pair,
+            "list": devices_cli.cmd_device_list,
+            "revoke": devices_cli.cmd_device_revoke,
+            "sync-config": devices_cli.cmd_device_sync_config,
+        }
+        if cmd in handlers:
+            return handlers[cmd](args)
+        print("Error: missing device subcommand", file=sys.stderr)
         return 2
 
     elif args.command == "workspace":

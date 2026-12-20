@@ -120,6 +120,49 @@ def _upstream_device_role(device_id: str, hub_id: str = "") -> tuple[str, str]:
     return role, ""
 
 
+def _valid_uid(raw: str) -> bool:
+    try:
+        from agents_workspace.workspace import _is_valid_id
+
+        return str(raw or "").startswith("u_") and bool(_is_valid_id(str(raw or "")))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _share_workspace_to_user(host, ws, uid: str) -> int:
+    """OWN-2 user-plane share: ws_member is authority, devices compile later."""
+    from .ownership import (
+        compile_workspace_devices,
+        owner_uid,
+        project_workspace_devices,
+        upsert_user_workspace,
+        upsert_workspace_member,
+    )
+
+    uid = str(uid or "").strip()
+    owner = owner_uid(host, create=False)
+    upsert_workspace_member(
+        ws, uid, role="member", granted_by=owner, status="active",
+        node=str(host.host_id()))
+    # A target user plane present on this host receives the catalog row
+    # immediately. When the plane has not converged here yet, ws_member still
+    # travels inside the workspace op log and the catalog is additive on the
+    # next ownership reconcile.
+    try:
+        upsert_user_workspace(
+            host, uid, str(ws.id), role="member", status="active",
+            node=str(host.host_id()))
+    except Exception as exc:  # noqa: BLE001 - absent foreign user plane is not a share failure
+        print(f"warning: user catalog row not written locally for {uid}: {exc}",
+              file=sys.stderr)
+    effective = compile_workspace_devices(host, ws)
+    project_workspace_devices(host, ws, effective, cataloged=True)
+    print(f"workspace {ws.id}: shared -> user {uid} "
+          f"(effective devices: {', '.join(sorted(effective)) or 'none yet'})")
+    print("propagates via running `klanker serve` on the next sync tick")
+    return 0
+
+
 def cmd_ws_share(args) -> int:
     from agents_workspace import Host
 
@@ -130,11 +173,16 @@ def cmd_ws_share(args) -> int:
     if not host.workspace_exists(ws_id):
         print(f"Error: unknown workspace id: {ws_id}", file=sys.stderr)
         return 2
+    raw_target = str(args.to or "").strip()
+    if _valid_uid(raw_target):
+        return _share_workspace_to_user(host, host.workspace(ws_id), raw_target)
     target = _device_id(args.to)
     if not target:
-        print("Error: --to <device-id> required "
+        print("Error: --to <uid|device-id> required "
               "(see /v1/hub/devices on the hub)", file=sys.stderr)
         return 2
+    print("warning: `workspace share --to <device>` is deprecated; "
+          "use `--to <uid>` for user-wide membership", file=sys.stderr)
     own = _own_device_ids(getattr(args, "hub", "") or "")
     if target in own:
         print("Error: target is one of this host's own device ids",
@@ -206,6 +254,28 @@ def cmd_ws_share(args) -> int:
     return 0
 
 
+def _unshare_workspace_from_user(host, ws, uid: str) -> int:
+    from .ownership import (
+        compile_workspace_devices,
+        project_workspace_devices,
+        read_user_devices,
+        upsert_workspace_member,
+    )
+
+    uid = str(uid or "").strip()
+    upsert_workspace_member(
+        ws, uid, role="member", status="revoked", node=str(host.host_id()))
+    effective = compile_workspace_devices(host, ws)
+    project_workspace_devices(host, ws, effective, cataloged=True)
+    known = sorted(row.get("device_id") for row in read_user_devices(host, uid)
+                   if row.get("device_id"))
+    print(f"workspace {ws.id}: unshared <- user {uid} "
+          f"(effective devices: {', '.join(sorted(effective)) or 'none — closed'})")
+    if known:
+        print(f"closed user devices: {', '.join(known)}")
+    return 0
+
+
 def cmd_ws_unshare(args) -> int:
     from agents_workspace import Host
 
@@ -214,9 +284,12 @@ def cmd_ws_unshare(args) -> int:
     if not host.workspace_exists(ws_id):
         print(f"Error: unknown workspace id: {ws_id}", file=sys.stderr)
         return 2
+    raw_target = str(args.to or "").strip()
+    if _valid_uid(raw_target):
+        return _unshare_workspace_from_user(host, host.workspace(ws_id), raw_target)
     target = _device_id(args.to)
     if not target:
-        print("Error: --to <device-id> required", file=sys.stderr)
+        print("Error: --to <uid|device-id> required", file=sys.stderr)
         return 2
     if target in _own_device_ids(getattr(args, "hub", "") or ""):
         print("Error: refusing to unshare this host's own device id",
@@ -932,6 +1005,25 @@ def cmd_ws_join(args) -> int:
             return 2
     device_id = str(res.get("device_id") or "")
     hub_id = str(res.get("hub_id") or "")
+    if res.get("ws"):
+        # The joining device owns the proof of membership. Persist it in
+        # its own user-plane catalog immediately so every other device of
+        # the same uid auto-subscribes after ordinary user sync — no
+        # per-workspace pairing step.
+        try:
+            from agents_workspace import Host
+
+            from .ownership import owner_uid, upsert_user_workspace
+
+            host = Host.from_env()
+            uid = owner_uid(host, create=False)
+            if uid:
+                upsert_user_workspace(
+                    host, uid, str(res.get("ws") or ""), role="member",
+                    hub_url=hub_url, node=device_id or str(host.host_id()))
+        except Exception as exc:  # noqa: BLE001 - ws grant remains valid; catalog retries on reconcile
+            print(f"warning: user workspace catalog row not written: {exc}",
+                  file=sys.stderr)
     if not local_used and hub_id and res.get("ws"):
         # Direct fallback path: the live-serve route records this inside
         # the serve process; here the CLI must persist the explicit grant

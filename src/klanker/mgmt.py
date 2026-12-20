@@ -2622,6 +2622,129 @@ def _workspace_jobs_route(h: Any, method: str, path: str, query: dict[str, str])
     h.send_error(405)
 
 
+def _devices_route(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
+    """OWN-2 owner-fleet device management endpoints."""
+    clean = path.rstrip("/")
+    parts = clean.split("/")
+    if len(parts) < 3 or parts[1] != "v1" or parts[2] != "devices":
+        return False
+    if not _operator_edge_allowed(h, query, "device management"):
+        return True
+    from agents_workspace import Host
+
+    from .ownership import (
+        owner_uid,
+        paired_host_devices,
+        read_device_sync,
+        read_user_devices,
+        reconcile_user_device_directory,
+        reconcile_user_sync_hosts,
+        revoke_device_transport_and_control,
+        write_device_sync_row,
+    )
+
+    host = Host.from_env()
+    uid = owner_uid(host, create=False)
+    if method == "GET" and clean == "/v1/devices":
+        reconcile_user_device_directory(host)
+        rows = read_user_devices(host, uid) if uid else []
+        cfg = read_device_sync(host).get("devices", {})
+        out = []
+        for row in rows:
+            did = str(row.get("device_id") or "")
+            local_cfg = cfg.get(did) if isinstance(cfg.get(did), dict) else {}
+            out.append({
+                "device_id": did,
+                "label": str(row.get("label") or did),
+                "status": str(row.get("status") or "active"),
+                "sync_mode": str(local_cfg.get("sync_mode") or row.get("sync_mode") or "full"),
+                "excluded_workspaces": list(local_cfg.get("excluded_workspaces")
+                                            or row.get("excluded_workspaces") or []),
+                "paired_at": str(row.get("paired_at") or ""),
+                "revoked_at": str(row.get("revoked_at") or ""),
+                "transport_known": did in paired_host_devices(host),
+            })
+        h._write_json({"ok": True, "uid": uid, "devices": out}, 200)
+        return True
+    if method == "POST" and clean == "/v1/devices/pair":
+        body = h._read_json()
+        if body is None:
+            return True
+        try:
+            ttl = int(body.get("ttl_sec") or 60)
+        except (TypeError, ValueError):
+            ttl = 60
+        try:
+            from agents_relay import pairing
+
+            data = pairing.create_pair(
+                mode="remote", ttl_sec=ttl,
+                host_id=str(host.host_id()), base_url="")
+        except Exception as exc:  # noqa: BLE001
+            h._write_json({"ok": False, "error": str(exc)}, 503)
+            return True
+        h._write_json({"ok": True, **data}, 201)
+        return True
+    if method == "POST" and len(parts) == 5 and parts[4] == "revoke":
+        device_id = urllib.parse.unquote(parts[3])
+        reconcile_user_device_directory(host)
+        rows = [row for row in read_user_devices(host, uid)
+                if row.get("device_id") == device_id] if uid else []
+        if not rows:
+            h.send_error(404, "unknown owner-fleet device")
+            return True
+        revoked = revoke_device_transport_and_control(
+            host, device_id, node=str(host.host_id()))
+        compiled = reconcile_user_sync_hosts(host, node=str(host.host_id()))
+        rt = _runtime()
+        if rt is not None:
+            try:
+                rt.notify()
+            except Exception:  # noqa: BLE001
+                pass
+        h._write_json({
+            "ok": True, "device_id": device_id, "status": "revoked",
+            "transport_revoked": bool(revoked.get("transport_revoked")),
+            "sync_hosts": list(compiled.get("hosts") or []),
+        }, 200)
+        return True
+    if method == "PATCH" and clean == "/v1/devices/sync-config":
+        body = h._read_json()
+        if body is None:
+            return True
+        device_id = str(body.get("device_id") or "").strip()
+        if not device_id:
+            h.send_error(400, "device_id is required")
+            return True
+        excluded = body.get("excluded_workspaces")
+        if excluded is None:
+            excluded = body.get("exclude") or []
+        if isinstance(excluded, str):
+            excluded = [part.strip() for part in excluded.split(",") if part.strip()]
+        try:
+            kwargs = {}
+            if "sync_mode" in body:
+                kwargs["sync_mode"] = str(body.get("sync_mode") or "")
+            if "excluded_workspaces" in body or "exclude" in body:
+                kwargs["excluded_workspaces"] = list(excluded or [])
+            row = write_device_sync_row(host, device_id, **kwargs)
+        except ValueError as exc:
+            h.send_error(400, str(exc))
+            return True
+        rt = _runtime()
+        if rt is not None:
+            try:
+                rt.notify()
+            except Exception:  # noqa: BLE001
+                pass
+        h._write_json({"ok": True, "device_id": device_id, **row}, 200)
+        return True
+    if clean == "/v1/devices" or len(parts) >= 4:
+        h.send_error(405)
+        return True
+    return False
+
+
 def _dispatch(h: Any, method: str) -> bool:
     """Handle ``/v1/klanker/*``, ``/v1/workspaces/<ws>/repo-paths`` and the
     jailed plugin-static mount; returns True when the request was consumed.
@@ -2697,6 +2820,8 @@ def _dispatch(h: Any, method: str) -> bool:
         from . import needsyou_http
 
         return needsyou_http.dispatch(h, method, path.rstrip("/"), query)
+    if _devices_route(h, method, path.rstrip("/"), query):
+        return True
     mission_parts = path.rstrip("/").split("/")
     if len(mission_parts) >= 3 and mission_parts[1] == "v1" and mission_parts[2] in (
             "missions", "main-client", "specialists"):

@@ -2897,16 +2897,24 @@ class SyncRuntime:
             return None
 
     def _ws_member(self, ws_id: str, device_id: str) -> bool:
-        """Live ACL: ws must be syncable and explicitly allow the device."""
+        """Live ACL: syncable ws plus the compiled EffectiveDeviceSet."""
         ws = self._ws_live(ws_id)
         if ws is None:
             return False
-        allows = getattr(ws, "allows_device", None)
-        if callable(allows):
-            return bool(allows(device_id))
-        return bool(
-            getattr(ws, "sync_policy", "local") != "local"
-            and device_id in (getattr(ws, "sync_hosts", None) or ()))
+        syncable = getattr(ws, "is_syncable", None)
+        try:
+            if callable(syncable) and not syncable():
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+        try:
+            from agents_workspace import Host
+
+            from .ownership import compile_workspace_devices
+
+            return str(device_id) in compile_workspace_devices(Host.from_env(), ws)
+        except Exception:  # noqa: BLE001 - compiler failure closes the ACL
+            return False
 
     def _notify_members(self, ws_id: str, *, skip: str = "") -> None:
         """Nudge every member worker of a ws to drain the hub tail —
@@ -3412,6 +3420,14 @@ class SyncRuntime:
         # retire the worker the adoption just spawned.
         self._attach_new_hubs()
         self._adopt_ready_collisions()
+        try:
+            from .ownership import reconcile_user_wide_state
+
+            stats = reconcile_user_wide_state(node=self.local_node())
+            if stats.get("changed"):
+                self._dirty.set()
+        except Exception as exc:  # noqa: BLE001 - ownership reconcile retries next tick
+            log.warning("ownership reconcile failed: %s", exc)
         if self._hub is not None:
             # The paired-device registry is authoritative only for devices
             # that paired TO this relay. A host that is itself a spoke carries
@@ -3442,8 +3458,20 @@ class SyncRuntime:
             return
         with self._lock:
             excluded = set(self._excluded_workspaces)
-        fresh = {ws_id: entry for ws_id, entry in fresh_all.items()
-                 if ws_id not in excluded}
+        try:
+            from agents_workspace import Host
+
+            from .ownership import local_discovery_exclusions
+
+            local_exclusions = local_discovery_exclusions(Host.from_env())
+        except Exception:  # noqa: BLE001 - unknown local config never opens a worker
+            local_exclusions = {"*"}
+        if "*" in local_exclusions:
+            fresh = {}
+        else:
+            excluded.update(local_exclusions)
+            fresh = {ws_id: entry for ws_id, entry in fresh_all.items()
+                     if ws_id not in excluded}
         state_changed = False
 
         # spoke role: announce member-set changes; retire gone-local ws
@@ -3884,6 +3912,14 @@ def sync_workspaces() -> dict:
             # local — never wire-synced by default (klanker#155)
             continue
         hosts = getattr(ws, "sync_hosts", None) or ()
+        try:
+            from agents_workspace import Host
+
+            from .ownership import compile_workspace_devices
+
+            hosts = compile_workspace_devices(Host.from_env(), ws)
+        except Exception:  # noqa: BLE001 - compilation failure stays legacy-closed
+            hosts = frozenset(str(h) for h in hosts if str(h))
         out[str(ws.id)] = {
             "dir": ws.dir,
             "hosts": frozenset(str(h) for h in hosts),
@@ -4241,9 +4277,15 @@ def _ws_member_ids(ws_id: str) -> list[str]:
     try:
         from agents_workspace import Host
 
-        ws = Host.from_env().workspace(ws_id)
-        return sorted(str(d) for d in
-                      (getattr(ws, "sync_hosts", None) or ()) if d)
+        host = Host.from_env()
+        ws = host.workspace(ws_id)
+        try:
+            from .ownership import compile_workspace_devices
+
+            return sorted(str(d) for d in compile_workspace_devices(host, ws) if d)
+        except Exception:  # noqa: BLE001
+            return sorted(str(d) for d in
+                          (getattr(ws, "sync_hosts", None) or ()) if d)
     except Exception:  # noqa: BLE001
         return []
 
