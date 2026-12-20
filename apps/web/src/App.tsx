@@ -2842,6 +2842,8 @@ export function App() {
       instance: activeInstance,
       workspace: effectiveSelWs,
       onOpenInbox: (ws: string) => setWsModal({ id: ws, tab: "inbox" }),
+      onEditSpecialist: (id: string) => setPersonaEditor({ ws: effectiveSelWs, persona: id }),
+      onNewSpecialist: () => openPersonaNameStep(effectiveSelWs),
       focusMissionId: missionFocusId,
       onMissionFocusConsumed: () => setMissionFocusId(null),
     },
