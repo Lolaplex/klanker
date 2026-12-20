@@ -1,0 +1,483 @@
+import "./testing/domSetup.ts";
+import assert from "node:assert/strict";
+import { beforeEach, describe, it } from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import type { KlankerInstance } from "./types/klanker.ts";
+import { clearSWRCache } from "./services/swrCache.ts";
+import { dialogs } from "./services/dialogs.ts";
+import {
+  dismissMission,
+  mergeMission,
+  moveMissionLink,
+  normalizeMission,
+  patchMission,
+  splitMission,
+} from "./services/missions.ts";
+import { groupMissions, groupLinks } from "./components/missions/missionFormat.ts";
+import { MissionsOverview } from "./components/missions/MissionsOverview.tsx";
+import { MissionDetail } from "./components/missions/MissionDetail.tsx";
+
+const inst = {
+  id: "local",
+  kind: "local",
+  name: "klanker",
+  workspace: "",
+  endpoint: { base_url: "http://127.0.0.1:8787" },
+} as unknown as KlankerInstance;
+
+const jsonRes = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+function stubFetch(handler: (url: string, init?: RequestInit) => Response | null) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const orig = globalThis.fetch;
+  (globalThis as { fetch: unknown }).fetch = async (input: unknown, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : (input as { url: string }).url;
+    calls.push({ url, init });
+    return handler(url, init) || jsonRes({ ok: true });
+  };
+  return { calls, restore: () => void ((globalThis as { fetch: unknown }).fetch = orig) };
+}
+
+async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => void }> {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => root.render(el));
+  return {
+    unmount: () => {
+      act(() => root.unmount());
+      host.remove();
+    },
+  };
+}
+
+async function settle(ms = 80): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+}
+
+function wireMission(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    mission_id: "m1",
+    entity: "mission:m1",
+    workspace: "alpha",
+    meta: {
+      title: "alpha mission",
+      goal: "ship it",
+      status: "active",
+      workspace_id: "alpha",
+      title_locked: false,
+      status_locked: false,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-02T00:00:00Z",
+    },
+    summary: { decisions: ["use store"], outcomes: [], open_questions: ["why?"], next_action: "wire ui" },
+    participants: ["nova"],
+    milestones: [
+      { id: "ms1", ts: "2026-01-01T01:00:00Z", kind: "decision", text: "chose projection", evidence_ref: "ev-1" },
+    ],
+    links: [
+      { id: "l1", kind: "task", ref: "job-1" },
+      { id: "l2", kind: "artifact", ref: "artifact/a" },
+      { id: "l3", kind: "evidence", ref: "ev-1" },
+    ],
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  clearSWRCache();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  document.body.innerHTML = "";
+});
+
+describe("MISSION-3 service payloads", () => {
+  it("sends merge/split/move-link/dismiss/patch bodies verbatim", async () => {
+    const stub = stubFetch(() => jsonRes({ ok: true, mission: wireMission(), result: { ok: true } }));
+    try {
+      await mergeMission(inst, "m1", "m2");
+      await splitMission(inst, "m1", ["l1", "l2"], "new title");
+      await moveMissionLink(inst, "m1", "l1", "m2");
+      await dismissMission(inst, "m1");
+      await patchMission(inst, "m1", { title: "x", title_locked: true });
+
+      const body = (i: number) => JSON.parse(String(stub.calls[i].init?.body || "{}")) as Record<string, unknown>;
+      assert.ok(stub.calls[0].url.endsWith("/v1/missions/m1/merge"), "merge url");
+      assert.equal(stub.calls[0].init?.method, "POST");
+      assert.deepEqual(body(0), { target_id: "m2" });
+
+      assert.ok(stub.calls[1].url.endsWith("/v1/missions/m1/split"), "split url");
+      assert.deepEqual(body(1), { link_ids: ["l1", "l2"], title: "new title" });
+
+      assert.ok(stub.calls[2].url.endsWith("/v1/missions/m1/move-link"), "move-link url");
+      assert.deepEqual(body(2), { link_id: "l1", target_id: "m2" });
+
+      assert.ok(stub.calls[3].url.endsWith("/v1/missions/m1/dismiss"), "dismiss url");
+      assert.deepEqual(body(3), {});
+
+      assert.ok(stub.calls[4].url.endsWith("/v1/missions/m1"), "patch url");
+      assert.equal(stub.calls[4].init?.method, "PATCH");
+      assert.deepEqual(body(4), { title: "x", title_locked: true });
+    } finally {
+      stub.restore();
+    }
+  });
+
+  it("normalizes the mission projection shape", () => {
+    const mission = normalizeMission(wireMission());
+    assert.equal(mission.mission_id, "m1");
+    assert.equal(mission.meta.title, "alpha mission");
+    assert.equal(mission.summary.next_action, "wire ui");
+    assert.equal(mission.links.length, 3);
+    assert.equal(mission.milestones[0].evidence_ref, "ev-1");
+    assert.deepEqual(mission.participants, ["nova"]);
+  });
+});
+
+describe("MISSION-3 grouping helpers", () => {
+  it("groups active/blocked/done lanes", () => {
+    const mk = (id: string, status: string) =>
+      normalizeMission(wireMission({ mission_id: id, meta: { ...wireMission().meta as object, status } }));
+    const groups = groupMissions([mk("a", "active"), mk("b", "blocked"), mk("c", "done"), mk("d", "waiting"), mk("e", "archived")]);
+    assert.deepEqual(groups.active.map((m) => m.mission_id), ["a"]);
+    assert.deepEqual(groups.blocked.map((m) => m.mission_id).sort(), ["b", "d"]);
+    assert.deepEqual(groups.done.map((m) => m.mission_id).sort(), ["c", "e"]);
+  });
+
+  it("groups links by kind", () => {
+    const grouped = groupLinks(normalizeMission(wireMission()).links);
+    assert.equal(grouped.tasks.length, 1);
+    assert.equal(grouped.artifacts.length, 1);
+    assert.equal(grouped.evidence.length, 1);
+    assert.equal(grouped.other.length, 0);
+  });
+});
+
+describe("MISSION-3 overview", () => {
+  it("renders lanes, filters by status and drills into detail", async () => {
+    const missions = [
+      wireMission(),
+      wireMission({ mission_id: "m2", meta: { ...wireMission().meta as object, title: "done mission", status: "done" } }),
+    ];
+    const stub = stubFetch((url) => {
+      if (url.endsWith("/v1/missions/m1")) return jsonRes({ ok: true, mission: wireMission() });
+      if (url.includes("/v1/missions?") || url.endsWith("/v1/missions")) return jsonRes({ ok: true, missions });
+      if (url.includes("/v1/workspaces/alpha/jobs")) return jsonRes({ ok: true, jobs: [
+        { id: "job-9", status: "running", prompt: "unlinked work", created_at: "2026-01-01T00:00:00Z" },
+      ] });
+      return null;
+    });
+    const rendered = await renderInDom(<MissionsOverview instance={inst} workspace="alpha" />);
+    try {
+      await settle();
+      const text = document.body.textContent || "";
+      assert.ok(text.includes("alpha mission"), "active mission row missing");
+      assert.ok(text.includes("done mission"), "done mission row missing");
+      assert.ok(text.includes("active missions".toUpperCase()) || text.includes("active missions"), "active lane missing");
+      assert.ok(document.querySelector("[data-unlinked-job='job-9']"), "unlinked job row missing");
+
+      // status filter keeps only matching rows
+      await act(async () => {
+        (document.querySelector("[data-status-filter='done']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      const filtered = document.body.textContent || "";
+      assert.ok(!filtered.includes("alpha mission"), "active row should be filtered out");
+      assert.ok(filtered.includes("done mission"), "done row should remain");
+
+      // drill into detail
+      await act(async () => {
+        (document.querySelector("[data-status-filter='all']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      await act(async () => {
+        (document.querySelector("[data-mission-row='m1']") as HTMLButtonElement).click();
+      });
+      await settle();
+      assert.ok(document.body.textContent?.includes("chose projection"), "detail did not render milestone");
+    } finally {
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+
+  it("consumes a shell mission focus directly into the detail view", async () => {
+    const stub = stubFetch((url) => {
+      if (url.endsWith("/v1/missions/m1")) return jsonRes({ ok: true, mission: wireMission() });
+      if (url.includes("/v1/missions?") || url.endsWith("/v1/missions")) return jsonRes({ ok: true, missions: [wireMission()] });
+      if (url.includes("/v1/workspaces/alpha/jobs")) return jsonRes({ ok: true, jobs: [] });
+      return null;
+    });
+    let consumed = 0;
+    const onConsumed = () => { consumed += 1; };
+    const rendered = await renderInDom(
+      <MissionsOverview
+        instance={inst}
+        workspace="alpha"
+        focusMissionId="m1"
+        onMissionFocusConsumed={onConsumed}
+      />
+    );
+    try {
+      await settle();
+      assert.equal(consumed, 1);
+      assert.ok(document.querySelector("[data-milestone='ms1']"), "focused mission detail did not open");
+      assert.ok((document.body.textContent || "").includes("chose projection"), "focused milestone missing");
+    } finally {
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+
+  it("shows a loud error when listing fails", async () => {
+    const stub = stubFetch((url) => {
+      if (url.includes("/v1/missions")) return jsonRes({ error: "boom" }, 500);
+      return null;
+    });
+    const rendered = await renderInDom(<MissionsOverview instance={inst} workspace="alpha" />);
+    try {
+      await settle();
+      assert.ok(document.querySelector("[role='alert']"), "error banner missing");
+      assert.ok((document.body.textContent || "").includes("500"), "error text missing");
+    } finally {
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+});
+
+describe("MISSION-3 detail", () => {
+  function detailStub(extra?: (url: string, init?: RequestInit) => Response | null) {
+    return stubFetch((url, init) => {
+      const custom = extra?.(url, init);
+      if (custom) return custom;
+      if (url.endsWith("/v1/missions/m1")) return jsonRes({ ok: true, mission: wireMission() });
+      if (url.endsWith("/v1/missions") || url.includes("/v1/missions?")) {
+        return jsonRes({ ok: true, missions: [wireMission(), wireMission({ mission_id: "m2" })] });
+      }
+      return null;
+    });
+  }
+
+  it("renders executive brief and collapsible evidence drilldown", async () => {
+    const stub = detailStub();
+    const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
+    try {
+      await settle();
+      const text = document.body.textContent || "";
+      assert.ok(text.includes("alpha mission"), "title missing");
+      assert.ok(text.includes("ship it"), "goal missing");
+      assert.ok(text.includes("use store"), "decision missing");
+      assert.ok(text.includes("why?"), "open question missing");
+      assert.ok(text.includes("wire ui"), "next action missing");
+      assert.ok(text.includes("nova"), "participant missing");
+
+      // evidence collapsed by default
+      assert.ok(!document.querySelector("[data-evidence-panel='ms1']"), "evidence should be collapsed");
+      await act(async () => {
+        (document.querySelector("[data-evidence-toggle='ms1']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      const panel = document.querySelector("[data-evidence-panel='ms1']");
+      assert.ok(panel, "evidence panel did not expand");
+      assert.ok((panel.textContent || "").includes("ev-1"), "evidence ref missing");
+    } finally {
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+
+  it("sends lock PATCH bodies from the ··· menu", async () => {
+    const patchBodies: Record<string, unknown>[] = [];
+    const stub = detailStub((url, init) => {
+      if (url.endsWith("/v1/missions/m1") && init?.method === "PATCH") {
+        patchBodies.push(JSON.parse(String(init.body || "{}")) as Record<string, unknown>);
+        return jsonRes({ ok: true, mission: wireMission(), updated: true });
+      }
+      return null;
+    });
+    const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
+    try {
+      await settle();
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-menu-lock-title']") as HTMLButtonElement).click();
+      });
+      await settle();
+      assert.deepEqual(patchBodies[0], { title_locked: true }, "lock title patch body wrong");
+
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-menu-lock-status']") as HTMLButtonElement).click();
+      });
+      await settle();
+      assert.deepEqual(patchBodies[1], { status_locked: true }, "lock status patch body wrong");
+    } finally {
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+
+  it("merge flow posts target_id; split flow posts link_ids+title; move posts link_id+target_id", async () => {
+    const posts: { url: string; body: Record<string, unknown> }[] = [];
+    const stub = detailStub((url, init) => {
+      if (init?.method === "POST" && url.includes("/v1/missions/m1/")) {
+        posts.push({ url, body: JSON.parse(String(init.body || "{}")) as Record<string, unknown> });
+        return jsonRes({ ok: true, result: { ok: true, mission_id: "m-new" } });
+      }
+      return null;
+    });
+    const origConfirm = dialogs.confirm;
+    dialogs.confirm = async () => true;
+    const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
+    try {
+      await settle();
+
+      // merge
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-menu-merge']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      const mergeSelect = document.querySelector("[data-testid='mission-merge-form'] select") as HTMLSelectElement;
+      assert.ok(mergeSelect, "merge select missing");
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
+        setter?.call(mergeSelect, "m2");
+        mergeSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      await settle(20);
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-merge-confirm']") as HTMLButtonElement).click();
+      });
+      await settle();
+      assert.ok(posts.some((p) => p.url.endsWith("/merge") && p.body.target_id === "m2"), "merge body wrong");
+
+      // split: enable select mode, tick one link, title, confirm
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-split-enable']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      const checkbox = document.querySelector("[data-link='l1'] input[type='checkbox']") as HTMLInputElement;
+      assert.ok(checkbox, "split checkbox missing");
+      await act(async () => checkbox.click());
+      await settle(20);
+      const titleInput = document.querySelector("[data-testid='mission-split-title']") as HTMLInputElement;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        setter?.call(titleInput, "extracted");
+        titleInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      await settle(20);
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-split-confirm']") as HTMLButtonElement).click();
+      });
+      await settle();
+      assert.ok(
+        posts.some((p) => p.url.endsWith("/split") && Array.isArray(p.body.link_ids) && (p.body.link_ids as string[]).includes("l1") && p.body.title === "extracted"),
+        "split body wrong"
+      );
+
+      // move link
+      await act(async () => {
+        (document.querySelector("[data-link='l2'] button[aria-label='Move link l2']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      const moveSelect = document.querySelector("[data-testid='mission-move-form'] select") as HTMLSelectElement;
+      assert.ok(moveSelect, "move select missing");
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
+        setter?.call(moveSelect, "m2");
+        moveSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      await settle(20);
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-move-confirm']") as HTMLButtonElement).click();
+      });
+      await settle();
+      assert.ok(
+        posts.some((p) => p.url.endsWith("/move-link") && p.body.link_id === "l2" && p.body.target_id === "m2"),
+        "move-link body wrong"
+      );
+    } finally {
+      dialogs.confirm = origConfirm;
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+
+  it("dismiss requires confirm and posts empty body", async () => {
+    const posts: { url: string; body: Record<string, unknown> }[] = [];
+    const stub = detailStub((url, init) => {
+      if (init?.method === "POST" && url.endsWith("/v1/missions/m1/dismiss")) {
+        posts.push({ url, body: JSON.parse(String(init.body || "{}")) as Record<string, unknown> });
+        return jsonRes({ ok: true, result: { ok: true } });
+      }
+      return null;
+    });
+    const origConfirm = dialogs.confirm;
+    let asked = false;
+    dialogs.confirm = async () => {
+      asked = true;
+      return true;
+    };
+    const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
+    try {
+      await settle();
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-menu-dismiss']") as HTMLButtonElement).click();
+      });
+      await settle();
+      assert.equal(asked, true, "dismiss did not confirm");
+      assert.ok(posts.some((p) => p.url.endsWith("/dismiss")), "dismiss post missing");
+    } finally {
+      dialogs.confirm = origConfirm;
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+
+  it("shows loud mutation errors", async () => {
+    const stub = detailStub((url, init) => {
+      if (url.endsWith("/v1/missions/m1") && init?.method === "PATCH") {
+        return jsonRes({ error: "title_locked: automatic overwrite refused" }, 409);
+      }
+      return null;
+    });
+    const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
+    try {
+      await settle();
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-menu-lock-title']") as HTMLButtonElement).click();
+      });
+      await settle();
+      const alert = document.querySelector("[role='alert']");
+      assert.ok(alert, "error banner missing");
+      assert.ok((alert.textContent || "").includes("409"), "error detail missing");
+    } finally {
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+});
