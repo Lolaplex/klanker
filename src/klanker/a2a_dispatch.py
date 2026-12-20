@@ -43,6 +43,83 @@ _PAUSE_SCOPE = "a2a"
 _PAUSE_WORKSPACE_KEY = "workspace"
 _PAUSE_WORKSPACE_ENTITY = "state:a2a/workspace"
 
+# Process-local dispatcher health (klanker#395): the operator surface needs
+# live|disabled|failed plus heartbeat and last-error truth without scraping
+# logs. Writes happen only inside the wake thread; reads are lock-free
+# snapshots of immutable dict copies.
+_HEALTH = {
+    "status": "disabled",
+    "last_heartbeat": 0.0,
+    "last_error": "",
+    "last_error_at": 0.0,
+    "sweeps": 0,
+}
+
+
+def _health_beat() -> None:
+    _HEALTH["status"] = "live"
+    _HEALTH["last_heartbeat"] = time.time()
+    _HEALTH["sweeps"] = int(_HEALTH.get("sweeps") or 0) + 1
+
+
+def _health_error(message: str) -> None:
+    _HEALTH["status"] = "failed"
+    _HEALTH["last_error"] = str(message or "")[-300:]
+    _HEALTH["last_error_at"] = time.time()
+
+
+def a2a_dispatch_health(conn=None, *, now=None) -> dict:
+    """Operator health row for the autonomous dispatcher.
+
+    ``status`` is ``disabled`` when the opt-in gate never started the wake
+    thread, ``live`` when heartbeats are fresh, ``failed`` when the last sweep
+    raised. A stale heartbeat on a supposedly-live dispatcher degrades to
+    ``failed`` with a loud reason — silent looping is the failure mode this
+    row exists to catch. Pending-count/oldest-age come from the store lane
+    when a connection is passed.
+    """
+    effective_now = _effective_now(now)
+    snap = dict(_HEALTH)
+    status = str(snap.get("status") or "disabled")
+    heartbeat = float(snap.get("last_heartbeat") or 0.0)
+    age = max(0.0, effective_now - heartbeat) if heartbeat else None
+    stale_after = 30.0
+    if status == "live" and (age is None or age > stale_after):
+        status = "failed"
+        if not snap.get("last_error"):
+            snap["last_error"] = "dispatcher heartbeat stale — wake thread dead or wedged"
+            snap["last_error_at"] = effective_now
+    out = {
+        "status": status,
+        "heartbeat_age_s": round(age, 3) if age is not None else None,
+        "last_error": str(snap.get("last_error") or ""),
+        "last_error_at": float(snap.get("last_error_at") or 0.0) or None,
+        "sweeps": int(snap.get("sweeps") or 0),
+        "pending_count": None,
+        "oldest_pending_age_s": None,
+    }
+    if conn is not None:
+        try:
+            pending = list_pending_a2a(conn, now=effective_now)
+            out["pending_count"] = len(pending)
+            ages = []
+            for env in pending:
+                created = str((env.get("payload") or {}).get("created_at") or "")
+                ts = 0.0
+                try:
+                    from datetime import datetime
+
+                    ts = datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
+                except (TypeError, ValueError):
+                    ts = 0.0
+                if ts:
+                    ages.append(max(0.0, effective_now - ts))
+            if ages:
+                out["oldest_pending_age_s"] = round(max(ages), 3)
+        except Exception as exc:  # noqa: BLE001 - projection failure is loud, not fatal
+            out["pending_error"] = str(exc)[:200]
+    return out
+
 
 def _effective_now(now=None) -> float:
     return time.time() if now is None else float(now)
@@ -894,11 +971,13 @@ def start_a2a_wake_dispatcher(
                 lease_ttl=lease_ttl,
                 max_attempts=max_attempts,
             )
+            _health_beat()
             for row in rows:
                 if row.get("status") not in ("done", "paused"):
                     log.warning("a2a dispatch ws %s message %s: %s",
                                 ws_id, row.get("message_id"), row)
-        except Exception:  # noqa: BLE001 - one ws must not kill the wake loop
+        except Exception as exc:  # noqa: BLE001 - one ws must not kill the wake loop
+            _health_error(f"sweep ws {ws_id}: {exc}")
             log.exception("a2a dispatcher sweep failed for ws %s", ws_id)
 
     def _sweep_all() -> None:

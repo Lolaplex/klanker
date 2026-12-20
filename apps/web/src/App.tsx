@@ -61,6 +61,7 @@ import { MIN_RELAY } from "./relayCompat";
 import { AuthGate } from "./components/AuthGate";
 const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").then((m) => ({ default: m.WorkbenchRail })));
 const NotificationCenter = lazy(() => import("./components/NotificationCenter").then((m) => ({ default: m.NotificationCenter })));
+const NeedsYouPanel = lazy(() => import("./components/NeedsYouPanel").then((m) => ({ default: m.NeedsYouPanel })));
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 const WorkspaceModal = lazy(() => import("./components/WorkspaceModal").then((m) => ({ default: m.WorkspaceModal })));
 const PersonaEditorModal = lazy(() => import("./components/PersonaEditorModal").then((m) => ({ default: m.PersonaEditorModal })));
@@ -3044,6 +3045,8 @@ export function App() {
           personaMark={headerMark}
           notificationCenter={activeInstance ? (
             <Suspense fallback={null}>
+            <div className="flex items-center gap-1">
+            <NeedsYouPanel instance={activeInstance} />
             <NotificationCenter
               items={notifications.items}
               unreadCount={notifications.unreadCount}
@@ -3056,6 +3059,7 @@ export function App() {
               onOpenSettings={() => openSettings("notifications")}
               onNavigate={openNotificationTarget}
             />
+            </div>
             </Suspense>
           ) : undefined}
           exportMenu={{ disabled: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
