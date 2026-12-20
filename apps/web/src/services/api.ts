@@ -714,6 +714,12 @@ async function readHubLinksState(inst?: KlankerInstance): Promise<HubLinksState>
   return normalizeHubLinksState(raw);
 }
 
+export const MAIN_CLIENT_ENDPOINT_UNAVAILABLE = "Main-client endpoint not available on this host — restart klanker serve to update.";
+
+function endpointMissing(e: unknown): boolean {
+  return e instanceof Error && /^404(?:\s|:)/.test(e.message);
+}
+
 type PersonaListRow = {
   id: string;
   name?: string;
@@ -724,6 +730,11 @@ type PersonaListRow = {
   allow_peers?: string[] | null | boolean;
   appearance?: BlockLook;
   avatar?: PersonaPicture;
+};
+
+type SpecialistListRow = PersonaListRow & {
+  workspace?: string;
+  status?: string;
 };
 
 function mapPersonaRow(workspace: string, p: WireRow | string): PersonaListRow {
@@ -743,6 +754,16 @@ function mapPersonaRow(workspace: string, p: WireRow | string): PersonaListRow {
     allow_peers: wallowPeers(o.allow_peers),
     appearance,
     avatar,
+  };
+}
+
+function mapSpecialistRow(workspace: string, p: WireRow | string): SpecialistListRow {
+  const row = mapPersonaRow(workspace, p);
+  const o: WireRow = typeof p === "object" && p !== null ? p : {};
+  return {
+    ...row,
+    workspace: wstr(o.workspace) || workspace,
+    status: wstr(o.status),
   };
 }
 
@@ -1484,22 +1505,49 @@ export const api = {
     return (r.personas || []).map((p) => mapPersonaRow(workspace, p));
   },
 
+  /** GET /v1/specialists?workspace=<ws> — canonical specialist roster.
+   *  Pre-main-client relays answered 404; only that exact generation falls
+   *  back to the legacy persona list with client/default rows filtered out. */
+  async listSpecialists(inst: KlankerInstance, workspace: string): Promise<SpecialistListRow[]> {
+    const q = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    try {
+      const r = await req<{ specialists?: (WireRow | string)[] }>(inst, `/v1/specialists${q}`, { headers: headers(inst) });
+      return (r.specialists || []).map((p) => mapSpecialistRow(workspace, p));
+    } catch (e) {
+      if (!endpointMissing(e)) throw e;
+      const rows = await this.listPersonas(inst, workspace);
+      return rows
+        .filter((row) => !["default", "main_client"].includes(row.id.trim().toLowerCase()))
+        .map((row) => ({ ...row, workspace }));
+    }
+  },
+
   /** GET /v1/main-client — singular user-plane Main-Klanker profile. */
   async getMainClient(inst: KlankerInstance): Promise<MainClientProfile> {
-    const r = await req<{ main_client?: MainClientProfile }>(inst, "/v1/main-client", { headers: headers(inst) });
-    if (!r.main_client) throw new Error("relay returned no main_client profile");
-    return r.main_client;
+    try {
+      const r = await req<{ main_client?: MainClientProfile }>(inst, "/v1/main-client", { headers: headers(inst) });
+      if (!r.main_client) throw new Error("relay returned no main_client profile");
+      return r.main_client;
+    } catch (e) {
+      if (endpointMissing(e)) throw new Error(MAIN_CLIENT_ENDPOINT_UNAVAILABLE);
+      throw e;
+    }
   },
 
   /** PATCH /v1/main-client — mutate only the user-plane profile fields. */
   async patchMainClient(inst: KlankerInstance, patch: Partial<Pick<MainClientProfile, "name" | "avatar" | "default_model" | "system_prompt" | "voice_profile">>): Promise<MainClientProfile> {
-    const r = await req<{ main_client?: MainClientProfile }>(inst, "/v1/main-client", {
-      method: "PATCH",
-      headers: headers(inst, true),
-      body: JSON.stringify(patch),
-    });
-    if (!r.main_client) throw new Error("relay returned no main_client profile");
-    return r.main_client;
+    try {
+      const r = await req<{ main_client?: MainClientProfile }>(inst, "/v1/main-client", {
+        method: "PATCH",
+        headers: headers(inst, true),
+        body: JSON.stringify(patch),
+      });
+      if (!r.main_client) throw new Error("relay returned no main_client profile");
+      return r.main_client;
+    } catch (e) {
+      if (endpointMissing(e)) throw new Error(MAIN_CLIENT_ENDPOINT_UNAVAILABLE);
+      throw e;
+    }
   },
 
   /** POST /v1/workspaces/<ws>/personas — upsert the persona manifest

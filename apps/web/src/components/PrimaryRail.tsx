@@ -38,7 +38,7 @@ interface PrimaryRailProps {
   onWorkspaceShare?: (ws: string) => void;
   onWorkspaceRename?: (ws: string) => void;
   onWorkspaceDelete?: (ws: string) => void;
-  onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow) => void;
+  onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow, closeSwitcher?: () => void) => void;
 }
 
 const ENTRIES: { id: PrimaryView; label: string; icon: typeof MessageSquare }[] = [
@@ -103,12 +103,23 @@ export function PrimaryRail({
     },
   ];
 
-  const openWorkspaceMenu = (event: React.MouseEvent, w: WorkspaceRow) => {
+  const openWorkspaceMenu = (event: React.MouseEvent, w: WorkspaceRow, closeSwitcher?: () => void) => {
     if (onWorkspaceMenu) {
-      onWorkspaceMenu(event, w);
+      onWorkspaceMenu(event, w, closeSwitcher);
       return;
     }
-    openMenu(event, workspaceMenuItems(w));
+    const items = workspaceMenuItems(w).map((item) => {
+      if (!item.onSelect || !closeSwitcher) return item;
+      const select = item.onSelect;
+      return {
+        ...item,
+        onSelect: () => {
+          select();
+          closeSwitcher();
+        },
+      };
+    });
+    openMenu(event, items);
   };
 
   const openEntryMenu = (event: React.MouseEvent, entry: PrimaryEntry) => {

@@ -7,6 +7,12 @@ import { Popover as BasePopover } from "@base-ui/react/popover";
  * primitive. The trigger is fully caller-owned; the popup is a styled
  * dark panel.
  */
+type OpenChangeDetails = {
+  reason?: string;
+  event?: Event;
+  cancel: () => void;
+};
+
 export function Popover({
   open,
   onOpenChange,
@@ -24,8 +30,22 @@ export function Popover({
   align?: "start" | "center" | "end";
   side?: "top" | "bottom" | "left" | "right";
 }) {
+  const handleOpenChange = (nextOpen: boolean, details: OpenChangeDetails) => {
+    const target = details.event?.target as { closest?: (selector: string) => Element | null } | null;
+    if (
+      !nextOpen
+      && details.reason === "outside-press"
+      && typeof target?.closest === "function"
+      && target.closest('[data-testid="context-menu"], [data-testid="context-menu-layer"]')
+    ) {
+      details.cancel();
+      return;
+    }
+    onOpenChange(nextOpen);
+  };
+
   return (
-    <BasePopover.Root open={open} onOpenChange={onOpenChange}>
+    <BasePopover.Root open={open} onOpenChange={handleOpenChange}>
       <BasePopover.Trigger render={trigger} />
       <BasePopover.Portal>
         <BasePopover.Positioner className="z-[70]" sideOffset={4} align={align} side={side}>
