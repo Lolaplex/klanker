@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronDown, ChevronRight, Lock, LockOpen, MoreHorizontal } from "lucide-react";
-import type { KlankerInstance } from "../../types/klanker";
+import { ArrowLeft, ChevronDown, ChevronRight, CircleSlash, ExternalLink, Eye, Lock, LockOpen, MoreHorizontal } from "lucide-react";
+import type { ArtifactRef, KlankerInstance } from "../../types/klanker";
 import {
   dismissMission,
   getMission,
@@ -14,9 +14,11 @@ import {
 } from "../../services/missions";
 import { invalidateSWRDomain, swrKey, useSWR } from "../../services/swrCache";
 import { dialogs } from "../../services/dialogs";
-import { clipText, groupLinks, missionStatusClass, missionTimeText } from "./missionFormat";
+import { api, fetchArtifact } from "../../services/api";
+import { cancelMissionJob, listMissionJobs, type MissionJob } from "../../services/missionControl";
+import { clipText, groupLinks, missionStatusClass, missionTimeText, transcriptEvidenceSnippet } from "./missionFormat";
 
-const MISSION_STATUSES = ["active", "waiting", "blocked", "done"] as const;
+const MISSION_STATUSES = ["active", "waiting", "blocked", "done", "archived"] as const;
 
 type Props = {
   instance: KlankerInstance;
@@ -24,6 +26,8 @@ type Props = {
   missionId: string;
   onBack: () => void;
   onChanged?: () => void;
+  /** Escape hatch into the legacy jobs/swarm operator surface. */
+  onOpenJobs?: () => void;
 };
 
 function BriefList({ label, items }: { label: string; items: string[] }) {
@@ -40,9 +44,109 @@ function BriefList({ label, items }: { label: string; items: string[] }) {
   );
 }
 
-function MilestoneRow({ milestone, evidenceLinks }: { milestone: MissionMilestone; evidenceLinks: MissionLink[] }) {
+function artifactWireRef(workspace: string, ref: string): ArtifactRef {
+  const id = ref.trim();
+  return {
+    id,
+    name: id.split(/[\\/]/).pop() || id,
+    url: `/v1/workspaces/${encodeURIComponent(workspace)}/artifacts/${encodeURIComponent(id)}`,
+  };
+}
+
+async function openMissionArtifact(instance: KlankerInstance, workspace: string, ref: string): Promise<void> {
+  const clean = ref.trim();
+  if (!clean) throw new Error("artifact ref is empty");
+  if (/^https?:\/\//i.test(clean)) {
+    window.open(clean, "_blank", "noopener");
+    return;
+  }
+  const wireRef = artifactWireRef(workspace, clean);
+  const res = await fetchArtifact(instance, wireRef);
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  window.open(objectUrl, "_blank", "noopener");
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+}
+
+function evidenceKindFor(ref: string, taskRefs: Set<string>, artifactRefs: Set<string>): "task" | "artifact" | "thread" {
+  if (taskRefs.has(ref)) return "task";
+  if (artifactRefs.has(ref)) return "artifact";
+  return "thread";
+}
+
+function EvidenceSnippet({
+  instance,
+  workspace,
+  reference,
+  kind,
+  job,
+}: {
+  instance: KlankerInstance;
+  workspace: string;
+  reference: string;
+  kind: "task" | "artifact" | "thread";
+  job?: MissionJob;
+}) {
+  const evidenceKey = swrKey(instance.id, workspace, `missions:evidence:${kind}:${reference}`);
+  const evidenceSwr = useSWR(evidenceKey, async () => {
+    if (kind === "task") {
+      if (!job) throw new Error(`task evidence unavailable: ${reference}`);
+      return [
+        `status: ${job.status || "unknown"}`,
+        job.prompt ? `prompt: ${job.prompt}` : "",
+        job.summary || job.result ? `result: ${job.summary || String(job.result || "")}` : "",
+      ].filter(Boolean).join("\n");
+    }
+    if (kind === "artifact") {
+      return `artifact evidence: ${reference}\nOpen the artifact from Tasks & artifacts below.`;
+    }
+    const transcript = await api.exportSession(instance, workspace, reference, "md");
+    if (!transcript) throw new Error(`trace evidence unavailable: ${reference}`);
+    return transcriptEvidenceSnippet(transcript);
+  }, { ttlMs: 60_000, persist: "session" });
+
+  return (
+    <div className="flex flex-col gap-0.5" data-evidence-snippet={reference}>
+      <div className="truncate text-[10px] uppercase tracking-wider text-ink-dim" title={reference}>
+        {kind} evidence: {reference}
+      </div>
+      {evidenceSwr.isLoading ? (
+        <div className="text-[10px] text-ink-dim">loading evidence…</div>
+      ) : evidenceSwr.error ? (
+        <div className="text-[10px] text-red-500" role="alert">{evidenceSwr.error}</div>
+      ) : (
+        <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded border border-subtle bg-surface px-1.5 py-1 text-[10px] text-ink-secondary">{evidenceSwr.data || ""}</pre>
+      )}
+    </div>
+  );
+}
+
+function MilestoneRow({
+  milestone,
+  evidenceLinks,
+  instance,
+  workspace,
+  jobsById,
+  taskRefs,
+  artifactRefs,
+}: {
+  milestone: MissionMilestone;
+  evidenceLinks: MissionLink[];
+  instance: KlankerInstance;
+  workspace: string;
+  jobsById: Map<string, MissionJob>;
+  taskRefs: Set<string>;
+  artifactRefs: Set<string>;
+}) {
   const [open, setOpen] = useState(false);
-  const hasEvidence = !!milestone.evidence_ref || evidenceLinks.length > 0;
+  const refs = useMemo(() => {
+    const out: string[] = [];
+    for (const ref of [milestone.evidence_ref || "", ...evidenceLinks.map((l) => l.ref)]) {
+      if (ref && !out.includes(ref)) out.push(ref);
+    }
+    return out;
+  }, [milestone.evidence_ref, evidenceLinks]);
+  const hasEvidence = refs.length > 0;
   return (
     <div className="flex flex-col gap-1 rounded-md border border-subtle bg-surface-raised px-2 py-1.5" data-milestone={milestone.id}>
       <div className="flex min-w-0 items-center gap-2">
@@ -65,17 +169,20 @@ function MilestoneRow({ milestone, evidenceLinks }: { milestone: MissionMileston
         <span className="shrink-0 text-[10px] text-ink-dim">{missionTimeText(milestone.ts)}</span>
       </div>
       {open && hasEvidence && (
-        <div className="ml-7 flex flex-col gap-0.5 border-l border-subtle pl-2" data-evidence-panel={milestone.id}>
-          {milestone.evidence_ref && (
-            <div className="truncate text-[10px] text-ink-secondary" title={milestone.evidence_ref}>
-              evidence: {milestone.evidence_ref}
-            </div>
-          )}
-          {evidenceLinks.map((link) => (
-            <div key={link.id} className="truncate text-[10px] text-ink-secondary" title={link.ref}>
-              evidence: {link.ref}
-            </div>
-          ))}
+        <div className="ml-7 flex flex-col gap-1 border-l border-subtle pl-2" data-evidence-panel={milestone.id}>
+          {refs.map((ref) => {
+            const kind = evidenceKindFor(ref, taskRefs, artifactRefs);
+            return (
+              <EvidenceSnippet
+                key={ref}
+                instance={instance}
+                workspace={workspace}
+                reference={ref}
+                kind={kind}
+                job={jobsById.get(ref)}
+              />
+            );
+          })}
         </div>
       )}
     </div>
@@ -89,6 +196,11 @@ function LinkRow({
   onToggle,
   onMove,
   moving,
+  job,
+  onOpenArtifact,
+  onInspectJob,
+  onCancelJob,
+  cancelling,
 }: {
   link: MissionLink;
   selectable: boolean;
@@ -96,7 +208,15 @@ function LinkRow({
   onToggle: (id: string) => void;
   onMove: (link: MissionLink) => void;
   moving: boolean;
+  job?: MissionJob;
+  onOpenArtifact?: (link: MissionLink) => void;
+  onInspectJob?: (job: MissionJob) => void;
+  onCancelJob?: (job: MissionJob) => void;
+  cancelling?: boolean;
 }) {
+  const kind = (link.kind || "").toLowerCase();
+  const activeJob = job && ["queued", "running", "waiting"].includes((job.status || "").toLowerCase());
+  const label = kind === "task" && job ? (job.prompt || job.goal || job.id) : link.ref;
   return (
     <div className="flex min-w-0 items-center gap-2 rounded-md border border-subtle bg-surface-raised px-2 py-1" data-link={link.id} data-link-kind={link.kind}>
       {selectable && (
@@ -108,8 +228,47 @@ function LinkRow({
           className="h-3 w-3 shrink-0 accent-current"
         />
       )}
-      <span className="min-w-0 flex-1 truncate text-[11px] text-ink-secondary" title={link.ref}>{clipText(link.ref, 100)}</span>
+      <span className="min-w-0 flex-1 truncate text-[11px] text-ink-secondary" title={label}>{clipText(label, 100)}</span>
       <span className="shrink-0 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-dim">{link.kind}</span>
+      {job && (
+        <span className="shrink-0 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted" data-job-status={job.status}>
+          {job.status}
+        </span>
+      )}
+      {kind === "artifact" && onOpenArtifact && (
+        <button
+          type="button"
+          onClick={() => onOpenArtifact(link)}
+          aria-label={`Open artifact ${link.ref}`}
+          data-open-artifact={link.id}
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-muted hover:text-ink-primary"
+        >
+          <ExternalLink className="h-3 w-3" />
+        </button>
+      )}
+      {job && onInspectJob && (
+        <button
+          type="button"
+          onClick={() => onInspectJob(job)}
+          aria-label={`Inspect job ${job.id}`}
+          data-inspect-job={job.id}
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-muted hover:text-ink-primary"
+        >
+          <Eye className="h-3 w-3" />
+        </button>
+      )}
+      {job && activeJob && onCancelJob && (
+        <button
+          type="button"
+          onClick={() => onCancelJob(job)}
+          disabled={cancelling}
+          aria-label={`Cancel job ${job.id}`}
+          data-cancel-job={job.id}
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-red-500 hover:text-red-400 disabled:opacity-50"
+        >
+          <CircleSlash className="h-3 w-3" />
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onMove(link)}
@@ -126,7 +285,7 @@ function LinkRow({
 /** Mission detail: executive brief, curated timeline with collapsible
  *  evidence drilldown, grouped tasks/artifacts, participants and the ···
  *  manual-correction menu (merge/split/move-link/lock/dismiss). */
-export function MissionDetail({ instance, workspace, missionId, onBack, onChanged }: Props) {
+export function MissionDetail({ instance, workspace, missionId, onBack, onChanged, onOpenJobs }: Props) {
   const detailKey = swrKey(instance.id, workspace, `missions:detail:${missionId}`);
   const missionsKey = swrKey(instance.id, workspace, "missions");
   const swr = useSWR(detailKey, () => getMission(instance, missionId), { ttlMs: 15_000, persist: "session" });
@@ -136,8 +295,16 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
   });
 
   const mission = swr.data;
+  const missionWorkspace = mission?.workspace || mission?.meta.workspace_id || workspace;
+  const jobsKey = swrKey(instance.id, missionWorkspace, `missions:detail:jobs:${missionId}`);
+  const jobsSwr = useSWR(jobsKey, () => listMissionJobs(instance, missionWorkspace), {
+    ttlMs: 15_000,
+    persist: "session",
+    enabled: !!missionWorkspace,
+  });
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [busyJob, setBusyJob] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [mode, setMode] = useState<"" | "merge" | "split" | "move">("");
   const [mergeTarget, setMergeTarget] = useState("");
@@ -150,6 +317,15 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const links = useMemo(() => groupLinks(mission?.links || []), [mission]);
+  const jobsById = useMemo(() => new Map((jobsSwr.data || []).map((job) => [job.id, job])), [jobsSwr.data]);
+  const taskRefs = useMemo(
+    () => new Set((mission?.links || []).filter((l) => (l.kind || "").toLowerCase() === "task").map((l) => l.ref)),
+    [mission]
+  );
+  const artifactRefs = useMemo(
+    () => new Set((mission?.links || []).filter((l) => (l.kind || "").toLowerCase() === "artifact").map((l) => l.ref)),
+    [mission]
+  );
   const otherMissions = useMemo(
     () => (listSwr.data || []).filter((m) => m.mission_id !== missionId && (m.meta.status || "").toLowerCase() !== "archived"),
     [listSwr.data, missionId]
@@ -161,7 +337,7 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
     for (const ms of mission?.milestones || []) {
       if (!ms.evidence_ref) continue;
       const hits = (mission?.links || []).filter(
-        (l) => (l.kind || "").toLowerCase() === "evidence" && l.ref === ms.evidence_ref
+        (l) => ["evidence", "thread"].includes((l.kind || "").toLowerCase()) && l.ref === ms.evidence_ref
       );
       if (hits.length) map.set(ms.id, hits);
     }
@@ -206,11 +382,32 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
     [run, instance, missionId]
   );
 
+  const openArtifact = useCallback((link: MissionLink) => {
+    setNote("");
+    void openMissionArtifact(instance, missionWorkspace, link.ref).catch((e) => {
+      setNote(e instanceof Error ? e.message : String(e));
+    });
+  }, [instance, missionWorkspace]);
+
+  const cancelJob = useCallback((job: MissionJob) => {
+    if (busyJob) return;
+    setBusyJob(job.id);
+    setNote("");
+    void cancelMissionJob(instance, missionWorkspace, job.id)
+      .then(() => jobsSwr.refresh())
+      .catch((e) => setNote(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusyJob(""));
+  }, [busyJob, instance, missionWorkspace, jobsSwr.refresh]);
+
+  const inspectJob = useCallback((_job: MissionJob) => {
+    onOpenJobs?.();
+  }, [onOpenJobs]);
+
   const toggleLink = useCallback((id: string) => {
     setSelectedLinks((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   }, []);
 
-  const error = note || swr.error;
+  const error = note || swr.error || jobsSwr.error;
 
   if (!mission && swr.isLoading) {
     return (
@@ -292,6 +489,34 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
               <button
                 type="button"
                 role="menuitem"
+                data-testid="mission-menu-close-reopen"
+                className="rounded px-2 py-1 text-left text-[11px] text-ink-secondary hover:bg-elevated disabled:opacity-50"
+                disabled={busy}
+                onClick={() => {
+                  setMenuOpen(false);
+                  void patch({ status: meta.status === "done" ? "active" : "done" });
+                }}
+              >
+                {meta.status === "done" ? "reopen mission" : "close mission"}
+              </button>
+              {meta.status !== "archived" && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="mission-menu-archive"
+                  className="rounded px-2 py-1 text-left text-[11px] text-ink-secondary hover:bg-elevated disabled:opacity-50"
+                  disabled={busy}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void patch({ status: "archived" });
+                  }}
+                >
+                  archive mission
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
                 data-testid="mission-menu-dismiss"
                 className="rounded px-2 py-1 text-left text-[11px] text-red-500 hover:bg-elevated disabled:opacity-50"
                 disabled={busy}
@@ -330,11 +555,11 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && editTitle.trim()) void patch({ title: editTitle.trim() });
+                if (e.key === "Enter" && editTitle.trim()) void patch({ title: editTitle.trim(), title_locked: true });
                 if (e.key === "Escape") setEditTitle(null);
               }}
               onBlur={() => {
-                if (editTitle.trim() && editTitle.trim() !== meta.title) void patch({ title: editTitle.trim() });
+                if (editTitle.trim() && editTitle.trim() !== meta.title) void patch({ title: editTitle.trim(), title_locked: true });
                 else setEditTitle(null);
               }}
               aria-label="Mission title"
@@ -344,6 +569,11 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
             />
           )}
           {meta.title_locked && <Lock className="h-3 w-3 shrink-0 text-ink-dim" aria-label="title locked" />}
+          {missionWorkspace && (
+            <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="mission-workspace-badge">
+              {missionWorkspace}
+            </span>
+          )}
           <select
             value={meta.status}
             onChange={(e) => void patch({ status: e.target.value })}
@@ -509,7 +739,16 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
         ) : (
           <div className="flex flex-col gap-1">
             {mission.milestones.map((ms) => (
-              <MilestoneRow key={ms.id} milestone={ms} evidenceLinks={evidenceByMilestone.get(ms.id) || []} />
+              <MilestoneRow
+                key={ms.id}
+                milestone={ms}
+                evidenceLinks={evidenceByMilestone.get(ms.id) || []}
+                instance={instance}
+                workspace={missionWorkspace}
+                jobsById={jobsById}
+                taskRefs={taskRefs}
+                artifactRefs={artifactRefs}
+              />
             ))}
           </div>
         )}
@@ -552,6 +791,11 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
                     selected={selectedLinks.includes(link.id)}
                     onToggle={toggleLink}
                     moving={busy}
+                    job={jobsById.get(link.ref)}
+                    onOpenArtifact={openArtifact}
+                    onInspectJob={onOpenJobs ? inspectJob : undefined}
+                    onCancelJob={cancelJob}
+                    cancelling={busyJob === link.ref}
                     onMove={(l) => {
                       setMoveLinkSel(l);
                       setMode("move");

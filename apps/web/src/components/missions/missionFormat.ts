@@ -91,8 +91,18 @@ export function groupLinks(links: MissionLink[]): GroupedLinks {
     const kind = (link.kind || "").toLowerCase();
     if (kind === "task") out.tasks.push(link);
     else if (kind === "artifact") out.artifacts.push(link);
-    else if (kind === "evidence") out.evidence.push(link);
+    else if (kind === "evidence" || kind === "thread") out.evidence.push(link);
     else out.other.push(link);
   }
   return out;
+}
+
+/** Compact one transcript export into the exact evidence snippet shown in a
+ *  milestone drilldown. The export stays out of the default render; only the
+ *  expanded tail is shown so the detail view never degenerates into a raw
+ *  chat dump. */
+export function transcriptEvidenceSnippet(markdown: string, max = 900): string {
+  const clean = String(markdown || "").replace(/\r\n/g, "\n").trim();
+  if (clean.length <= max) return clean;
+  return `…${clean.slice(-max).trimStart()}`;
 }

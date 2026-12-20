@@ -21,29 +21,40 @@ type Props = {
   onMissionFocusConsumed?: () => void;
 };
 
-const STATUS_FILTERS = ["all", "active", "waiting", "blocked", "done"] as const;
+const STATUS_FILTERS = ["all", "active", "waiting", "blocked", "done", "archived"] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
 
 function MissionRow({ mission, onOpen }: { mission: Mission; onOpen: (id: string) => void }) {
   const meta = mission.meta;
   const taskCount = mission.links.filter((l) => (l.kind || "").toLowerCase() === "task").length;
+  const ws = mission.workspace || meta.workspace_id || "";
   return (
     <button
       type="button"
       onClick={() => onOpen(mission.mission_id)}
       data-mission-row={mission.mission_id}
       data-mission-status={meta.status}
-      className="flex w-full min-w-0 items-center gap-2 rounded-md border border-subtle bg-surface-raised px-2 py-1.5 text-left hover:bg-elevated"
+      className="flex w-full min-w-0 flex-col gap-1 rounded-md border border-subtle bg-surface-raised px-2 py-1.5 text-left hover:bg-elevated"
     >
-      <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary" title={meta.title}>
-        {clipText(meta.title || mission.mission_id, 90)}
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary" title={meta.title}>
+          {clipText(meta.title || mission.mission_id, 90)}
+        </span>
+        {taskCount > 0 && <span className="shrink-0 text-[10px] text-ink-dim">{taskCount} task{taskCount === 1 ? "" : "s"}</span>}
+        {ws && <span className="shrink-0 truncate rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim">{ws}</span>}
+        {(meta.title_locked || meta.status_locked) && <Lock className="h-3 w-3 shrink-0 text-ink-dim" aria-label="locked" />}
+        <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${missionStatusClass(meta.status)}`}>
+          {meta.status || "unknown"}
+        </span>
       </span>
-      {taskCount > 0 && <span className="shrink-0 text-[10px] text-ink-dim">{taskCount} task{taskCount === 1 ? "" : "s"}</span>}
-      <span className="shrink-0 truncate text-[10px] text-ink-dim">{mission.workspace || meta.workspace_id || ""}</span>
-      {(meta.title_locked || meta.status_locked) && <Lock className="h-3 w-3 shrink-0 text-ink-dim" aria-label="locked" />}
-      <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${missionStatusClass(meta.status)}`}>
-        {meta.status || "unknown"}
-      </span>
+      {(mission.summary.next_action || mission.participants.length > 0) && (
+        <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-ink-dim">
+          {mission.summary.next_action && <span className="min-w-0 flex-1 truncate">next: {mission.summary.next_action}</span>}
+          {mission.participants.slice(0, 4).map((p) => (
+            <span key={p} className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{p}</span>
+          ))}
+        </span>
+      )}
     </button>
   );
 }
@@ -90,6 +101,8 @@ export function MissionsOverview({
 }: Props) {
   const [tab, setTab] = useState<"missions" | "jobs">("missions");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [workspaceFilter, setWorkspaceFilter] = useState("all");
+  const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState("");
 
@@ -110,10 +123,35 @@ export function MissionsOverview({
   });
 
   const missions = useMemo(() => missionsSwr.data || [], [missionsSwr.data]);
+  const workspaceChoices = useMemo(() => {
+    const out = new Set<string>();
+    if (workspace) out.add(workspace);
+    for (const mission of missions) {
+      const ws = mission.workspace || mission.meta.workspace_id || "";
+      if (ws) out.add(ws);
+    }
+    return [...out].sort((a, b) => a.localeCompare(b));
+  }, [missions, workspace]);
   const filtered = useMemo(() => {
-    if (statusFilter === "all") return missions;
-    return missions.filter((m) => (m.meta.status || "").toLowerCase() === statusFilter);
-  }, [missions, statusFilter]);
+    const q = query.trim().toLowerCase();
+    return missions.filter((mission) => {
+      if (statusFilter !== "all" && (mission.meta.status || "").toLowerCase() !== statusFilter) return false;
+      const ws = mission.workspace || mission.meta.workspace_id || "";
+      if (workspaceFilter !== "all" && ws !== workspaceFilter) return false;
+      if (!q) return true;
+      const haystack = [
+        mission.meta.title,
+        mission.meta.goal,
+        mission.summary.next_action,
+        ws,
+        ...mission.participants,
+        ...mission.summary.decisions,
+        ...mission.summary.outcomes,
+        ...mission.summary.open_questions,
+      ].join(" ").toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [missions, statusFilter, workspaceFilter, query]);
   const groups = useMemo(() => groupMissions(filtered), [filtered]);
 
   // Jobs not referenced by any mission task link surface as unlinked
@@ -166,6 +204,7 @@ export function MissionsOverview({
           missionId={selected}
           onBack={() => setSelected(null)}
           onChanged={() => void missionsSwr.refresh().catch(() => {})}
+          onOpenJobs={() => setTab("jobs")}
         />
       </div>
     );
@@ -176,7 +215,7 @@ export function MissionsOverview({
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-[10px] uppercase tracking-[0.2em] text-ink-dim">missions</div>
-          <div className="truncate text-[12px] text-ink-primary">all workspaces</div>
+          <div className="truncate text-[12px] text-ink-primary">{workspaceFilter === "all" ? "all workspaces" : workspaceFilter}</div>
         </div>
         <button
           type="button"
@@ -189,6 +228,29 @@ export function MissionsOverview({
       </div>
 
       <TabBar tab={tab} setTab={setTab} />
+
+      <div className="flex min-w-0 items-center gap-1.5">
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="search missions…"
+          aria-label="Search missions"
+          data-testid="mission-search"
+          className="min-w-0 flex-1 rounded-md border border-strong bg-surface px-2 py-1 text-[11px] text-ink-primary"
+        />
+        <select
+          value={workspaceFilter}
+          onChange={(e) => setWorkspaceFilter(e.target.value)}
+          aria-label="Workspace filter"
+          data-testid="mission-workspace-filter"
+          className="shrink-0 rounded-md border border-strong bg-surface px-1.5 py-1 text-[11px] text-ink-primary"
+        >
+          <option value="all">all workspaces</option>
+          {workspaceChoices.map((ws) => (
+            <option key={ws} value={ws}>{ws}</option>
+          ))}
+        </select>
+      </div>
 
       <div className="flex items-center gap-1" role="group" aria-label="Status filter">
         {STATUS_FILTERS.map((key) => (
@@ -214,7 +276,7 @@ export function MissionsOverview({
       )}
       <MissionSection label="recent / done" missions={groups.done} empty="no completed missions yet." onOpen={setSelected} />
 
-      {unlinkedJobs.length > 0 && (
+      {unlinkedJobs.length > 0 && (workspaceFilter === "all" || workspaceFilter === workspace) && (
         <section className="flex flex-col gap-1.5" aria-label="Unlinked active jobs">
           <div className="text-[10px] uppercase tracking-wider text-ink-dim">unlinked active jobs</div>
           <div className="flex flex-col gap-1">

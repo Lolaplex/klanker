@@ -130,7 +130,7 @@ export function normalizeMission(row: Record<string, unknown>): Mission {
 }
 
 export async function listMissions(inst: KlankerInstance, opts: { status?: string; workspace?: string } = {}): Promise<Mission[]> {
-  const params: string[] = [];
+  const params: string[] = ["include_archived=1"];
   if (opts.status) params.push(`status=${encodeURIComponent(opts.status)}`);
   if (opts.workspace) params.push(`workspace=${encodeURIComponent(opts.workspace)}`);
   const qs = params.length ? `?${params.join("&")}` : "";

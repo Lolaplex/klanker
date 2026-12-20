@@ -14,7 +14,7 @@ import {
   patchMission,
   splitMission,
 } from "./services/missions.ts";
-import { groupMissions, groupLinks } from "./components/missions/missionFormat.ts";
+import { groupMissions, groupLinks, transcriptEvidenceSnippet } from "./components/missions/missionFormat.ts";
 import { MissionsOverview } from "./components/missions/MissionsOverview.tsx";
 import { MissionDetail } from "./components/missions/MissionDetail.tsx";
 
@@ -148,12 +148,21 @@ describe("MISSION-3 grouping helpers", () => {
     assert.deepEqual(groups.done.map((m) => m.mission_id).sort(), ["c", "e"]);
   });
 
-  it("groups links by kind", () => {
-    const grouped = groupLinks(normalizeMission(wireMission()).links);
+  it("groups links by kind and keeps chat threads in the evidence lane", () => {
+    const grouped = groupLinks([
+      ...normalizeMission(wireMission()).links,
+      { id: "l-thread", kind: "thread", ref: "ses-1" },
+    ]);
     assert.equal(grouped.tasks.length, 1);
     assert.equal(grouped.artifacts.length, 1);
-    assert.equal(grouped.evidence.length, 1);
+    assert.equal(grouped.evidence.length, 2);
     assert.equal(grouped.other.length, 0);
+  });
+
+  it("compacts transcript evidence to a bounded tail snippet", () => {
+    const snippet = transcriptEvidenceSnippet(`prefix${"x".repeat(1200)}tail`, 100);
+    assert.ok(snippet.length <= 101, "snippet is not bounded");
+    assert.ok(snippet.endsWith("tail"), "snippet lost the evidence tail");
   });
 });
 
@@ -199,6 +208,57 @@ describe("MISSION-3 overview", () => {
       });
       await settle();
       assert.ok(document.body.textContent?.includes("chose projection"), "detail did not render milestone");
+    } finally {
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+
+  it("filters by workspace and quick search", async () => {
+    const alpha = wireMission();
+    const beta = wireMission({
+      mission_id: "m-beta",
+      workspace: "beta",
+      meta: { ...wireMission().meta as object, title: "beta mission", workspace_id: "beta" },
+      summary: { decisions: [], outcomes: [], open_questions: [], next_action: "publish beta artifact" },
+    });
+    const stub = stubFetch((url) => {
+      if (url.includes("/v1/missions?") || url.endsWith("/v1/missions")) return jsonRes({ ok: true, missions: [alpha, beta] });
+      if (url.includes("/v1/workspaces/alpha/jobs")) return jsonRes({ ok: true, jobs: [] });
+      return null;
+    });
+    const rendered = await renderInDom(<MissionsOverview instance={inst} workspace="alpha" />);
+    try {
+      await settle();
+      assert.ok(document.querySelector("[data-mission-row='m1']"), "alpha row missing");
+      assert.ok(document.querySelector("[data-mission-row='m-beta']"), "beta row missing");
+
+      const select = document.querySelector("[data-testid='mission-workspace-filter']") as HTMLSelectElement;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
+        setter?.call(select, "beta");
+        select.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      await settle(20);
+      assert.ok(!document.querySelector("[data-mission-row='m1']"), "workspace filter did not hide alpha");
+      assert.ok(document.querySelector("[data-mission-row='m-beta']"), "workspace filter hid beta");
+
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
+        setter?.call(select, "all");
+        select.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      await settle(20);
+      const search = document.querySelector("[data-testid='mission-search']") as HTMLInputElement;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        setter?.call(search, "publish beta");
+        search.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      await settle(20);
+      assert.ok(!document.querySelector("[data-mission-row='m1']"), "quick search did not hide alpha");
+      assert.ok(document.querySelector("[data-mission-row='m-beta']"), "quick search hid matching beta");
+      assert.ok((document.body.textContent || "").includes("next: publish beta artifact"), "next action line missing");
     } finally {
       rendered.unmount();
       stub.restore();
@@ -259,6 +319,17 @@ describe("MISSION-3 detail", () => {
       if (url.endsWith("/v1/missions") || url.includes("/v1/missions?")) {
         return jsonRes({ ok: true, missions: [wireMission(), wireMission({ mission_id: "m2" })] });
       }
+      if (url.includes("/v1/workspaces/alpha/jobs")) {
+        return jsonRes({ ok: true, jobs: [
+          { id: "job-1", status: "running", prompt: "implement alpha task", summary: "half way", created_at: "2026-01-01T00:00:00Z" },
+        ] });
+      }
+      if (url.includes("/sessions/ev-1/export")) {
+        return new Response("# session\n\nuser: investigate\nassistant: exact evidence answer", {
+          status: 200,
+          headers: { "Content-Type": "text/markdown" },
+        });
+      }
       return null;
     });
   }
@@ -276,8 +347,9 @@ describe("MISSION-3 detail", () => {
       assert.ok(text.includes("wire ui"), "next action missing");
       assert.ok(text.includes("nova"), "participant missing");
 
-      // evidence collapsed by default
+      // evidence collapsed by default — no raw transcript in the detail render
       assert.ok(!document.querySelector("[data-evidence-panel='ms1']"), "evidence should be collapsed");
+      assert.ok(!text.includes("exact evidence answer"), "raw transcript leaked into default detail render");
       await act(async () => {
         (document.querySelector("[data-evidence-toggle='ms1']") as HTMLButtonElement).click();
       });
@@ -285,6 +357,8 @@ describe("MISSION-3 detail", () => {
       const panel = document.querySelector("[data-evidence-panel='ms1']");
       assert.ok(panel, "evidence panel did not expand");
       assert.ok((panel.textContent || "").includes("ev-1"), "evidence ref missing");
+      await settle();
+      assert.ok((panel.textContent || "").includes("exact evidence answer"), "linked trace snippet missing");
     } finally {
       rendered.unmount();
       stub.restore();
@@ -322,6 +396,72 @@ describe("MISSION-3 detail", () => {
       });
       await settle();
       assert.deepEqual(patchBodies[1], { status_locked: true }, "lock status patch body wrong");
+    } finally {
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+
+  it("inline rename PATCHes the title and locks it against the auto-distiller", async () => {
+    const patchBodies: Record<string, unknown>[] = [];
+    const stub = detailStub((url, init) => {
+      if (url.endsWith("/v1/missions/m1") && init?.method === "PATCH") {
+        patchBodies.push(JSON.parse(String(init.body || "{}")) as Record<string, unknown>);
+        return jsonRes({ ok: true, mission: wireMission(), updated: true });
+      }
+      return null;
+    });
+    const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
+    try {
+      await settle();
+      await act(async () => {
+        (document.querySelector("[data-testid='mission-title']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      const input = document.querySelector("[data-testid='mission-title-input']") as HTMLInputElement;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        setter?.call(input, "renamed mission");
+        input.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      await settle(20);
+      await act(async () => {
+        input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      await settle();
+      assert.deepEqual(patchBodies[0], { title: "renamed mission", title_locked: true }, "rename did not lock the title");
+    } finally {
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+
+  it("close/reopen and archive actions PATCH explicit lifecycle status", async () => {
+    const patchBodies: Record<string, unknown>[] = [];
+    const stub = detailStub((url, init) => {
+      if (url.endsWith("/v1/missions/m1") && init?.method === "PATCH") {
+        patchBodies.push(JSON.parse(String(init.body || "{}")) as Record<string, unknown>);
+        return jsonRes({ ok: true, mission: wireMission(), updated: true });
+      }
+      return null;
+    });
+    const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
+    try {
+      await settle();
+      const clickMenuItem = async (testid: string) => {
+        await act(async () => {
+          (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
+        });
+        await settle(20);
+        await act(async () => {
+          (document.querySelector(`[data-testid='${testid}']`) as HTMLButtonElement).click();
+        });
+        await settle();
+      };
+      await clickMenuItem("mission-menu-close-reopen");
+      await clickMenuItem("mission-menu-archive");
+      assert.deepEqual(patchBodies[0], { status: "done" }, "close patch body wrong");
+      assert.deepEqual(patchBodies[1], { status: "archived" }, "archive patch body wrong");
     } finally {
       rendered.unmount();
       stub.restore();
@@ -414,6 +554,64 @@ describe("MISSION-3 detail", () => {
       );
     } finally {
       dialogs.confirm = origConfirm;
+      rendered.unmount();
+      stub.restore();
+    }
+  });
+
+  it("task rows expose inspect+cancel and artifact rows open through the relay artifact route", async () => {
+    const posts: string[] = [];
+    const stub = detailStub((url, init) => {
+      if (init?.method === "POST" && url.includes("/jobs/job-1/cancel")) {
+        posts.push(url);
+        return jsonRes({ ok: true, job: { id: "job-1", status: "cancelled" } });
+      }
+      if (url.includes("/artifacts/")) return new Response("artifact bytes", { status: 200 });
+      return null;
+    });
+    const opened: string[] = [];
+    const origOpen = window.open;
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    const origWindowSetTimeout = window.setTimeout;
+    window.open = ((url?: string | URL) => {
+      opened.push(String(url || ""));
+      return null;
+    }) as typeof window.open;
+    URL.createObjectURL = (() => "blob:mission-artifact") as typeof URL.createObjectURL;
+    URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+    window.setTimeout = (() => 0) as unknown as typeof window.setTimeout;
+    let inspected = 0;
+    const rendered = await renderInDom(
+      <MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} onOpenJobs={() => { inspected += 1; }} />
+    );
+    try {
+      await settle();
+      assert.ok((document.body.textContent || "").includes("implement alpha task"), "linked job prompt missing");
+      assert.ok(document.querySelector("[data-job-status='running']"), "linked job status missing");
+
+      await act(async () => {
+        (document.querySelector("[data-inspect-job='job-1']") as HTMLButtonElement).click();
+      });
+      await settle(20);
+      assert.equal(inspected, 1, "inspect escape hatch missing");
+
+      await act(async () => {
+        (document.querySelector("[data-cancel-job='job-1']") as HTMLButtonElement).click();
+      });
+      await settle();
+      assert.ok(posts.some((url) => url.includes("/jobs/job-1/cancel")), "cancel post missing");
+
+      await act(async () => {
+        (document.querySelector("[data-open-artifact='l2']") as HTMLButtonElement).click();
+      });
+      await settle();
+      assert.deepEqual(opened, ["blob:mission-artifact"], "artifact did not open through authenticated blob lane");
+    } finally {
+      window.open = origOpen;
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      window.setTimeout = origWindowSetTimeout;
       rendered.unmount();
       stub.restore();
     }
