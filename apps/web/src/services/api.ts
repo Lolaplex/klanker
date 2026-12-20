@@ -726,6 +726,9 @@ type PersonaListRow = {
   role?: string;
   system_append?: string;
   system_prompt?: string;
+  role_prompt?: string;
+  model?: string;
+  default_model?: string;
   notes?: string;
   accepts_messages?: boolean;
   enabled?: boolean;
@@ -750,8 +753,11 @@ function mapPersonaRow(workspace: string, p: WireRow | string): PersonaListRow {
     id,
     name: wstr(o.name) || wstr(o.id) || fallback,
     role: wstr(o.role),
-    system_append: wstr(o.system_append) || wstr(o.system_prompt),
+    system_append: wstr(o.system_append) || wstr(o.system_prompt) || wstr(o.role_prompt),
     system_prompt: wstr(o.system_prompt),
+    role_prompt: wstr(o.role_prompt),
+    model: wstr(o.model) || wstr(o.default_model),
+    default_model: wstr(o.default_model),
     notes: wstr(o.notes),
     accepts_messages: o.accepts_messages === undefined
       ? (o.enabled === undefined ? undefined : wbool(o.enabled))
@@ -888,6 +894,8 @@ export type SpecialistWriteFields = {
   notes?: string;
   accepts_messages?: boolean;
   enabled?: boolean;
+  role_prompt?: string;
+  model?: string;
   allow_peers?: string[] | null;
   appearance?: BlockLook;
   avatar?: PersonaPicture | null;

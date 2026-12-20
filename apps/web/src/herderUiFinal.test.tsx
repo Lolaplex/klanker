@@ -214,8 +214,10 @@ describe("HERDER-UI-FINAL oracle (d): specialists surface", () => {
     try {
       const tab = document.querySelector('[data-testid="specialists-tab"]') as HTMLElement;
       assert.ok(tab, "specialists tab missing");
-      assert.ok(tab.textContent?.includes("@Buchhaltung"), "Buchhaltung specialist missing");
-      assert.ok(tab.textContent?.includes("@QA"), "QA specialist missing");
+      assert.ok(tab.textContent?.includes("Buchhaltung"), "Buchhaltung specialist missing");
+      assert.ok(tab.textContent?.includes("QA"), "QA specialist missing");
+      assert.ok(!tab.textContent?.includes("@Buchhaltung"), "Buchhaltung specialist keeps @ prefix");
+      assert.ok(!tab.textContent?.includes("@QA"), "QA specialist keeps @ prefix");
       assert.ok(tab.textContent?.includes("finance"), "role chip missing");
       const liveRow = document.querySelector('[data-specialist-row="buchhaltung"]') as HTMLElement;
       assert.equal(liveRow.dataset.specialistActive, "true");
