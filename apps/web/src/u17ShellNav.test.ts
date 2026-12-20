@@ -47,7 +47,7 @@ function setInputValue(input: HTMLInputElement, value: string) {
 }
 
 describe("unified 44px shell header", () => {
-  it("renders exactly one h-11 header row with breadcrumb, palette and workbench commands", async () => {
+  it("renders exactly one h-11 header row with left Klanker identity, palette and workbench commands", async () => {
     const r = await renderInDom(
       React.createElement(Header, {
         activeInstance: inst,
@@ -68,11 +68,14 @@ describe("unified 44px shell header", () => {
       const html = r.html();
       assert.ok(html.includes('md:hidden" data-tauri-drag-region'), "mobile app bar missing");
       assert.ok(html.includes('hidden h-11'), "desktop header must stay exactly 44px (h-11)");
-      assert.ok(html.includes('min-w-0 flex-1'), "desktop header breadcrumb must stay the shrinking element so controls never collide with it");
-      assert.ok(html.includes('flex shrink-0 items-center gap-1'), "desktop header controls must never shrink into the breadcrumb");
-      assert.ok(html.includes("Alpha"), "workspace breadcrumb missing");
-      assert.ok(html.includes("Nova"), "persona breadcrumb missing");
-      assert.ok(html.includes("fix the shell navigation"), "chat breadcrumb missing");
+      assert.ok(html.includes('data-testid="topbar-identity-slot"'), "desktop topbar identity slot missing");
+      assert.ok(html.includes('data-testid="klanker-identity-name"'), "desktop Klanker identity name missing");
+      assert.ok(html.includes('data-testid="main-client-topbar-identity"'), "mobile Klanker identity missing");
+      assert.ok(html.includes('min-w-0 flex-1'), "desktop header context must stay the shrinking element so controls never collide with it");
+      assert.ok(html.includes('flex shrink-0 items-center gap-1'), "desktop header controls must never shrink into the context row");
+      assert.ok(html.includes("Alpha"), "passive workspace context missing");
+      assert.ok(html.includes("Nova"), "Klanker identity missing");
+      assert.ok(!html.includes("fix the shell navigation"), "legacy chat breadcrumb resurrected");
       assert.ok(html.includes("Open command palette"), "palette trigger missing");
       assert.ok(html.includes("Toggle workbench"), "workbench trigger missing");
       assert.ok(html.includes("provider"), "host/provider controls slot missing");
@@ -93,7 +96,7 @@ describe("unified 44px shell header", () => {
     const src = readFileSync("src/components/Header.tsx", "utf-8");
     assert.ok(src.includes("bg-main"), "header must stay opaque — no transparent overlay over chat text");
     assert.ok(src.includes('grid-cols-[minmax(0,1fr)_44px_44px_44px]'), "MAIN-3B mobile header grid missing");
-    assert.ok(src.includes('aria-label="Customize Main Klanker"'), "mobile Main-Klanker identity missing");
+    assert.ok(src.includes('aria-label="Customize Klanker"'), "mobile Klanker identity missing");
     assert.equal(src.includes('aria-label="Open navigation"'), false, "legacy mobile navigation trigger resurrected");
     assert.ok(src.includes('aria-label="More actions"'), "mobile overflow trigger missing");
     assert.ok(src.includes("min-h-[44px]"), "mobile tap targets must be 44px");
@@ -118,16 +121,18 @@ describe("MAIN-3B primary navigation", () => {
     onWorkspaceSettings: () => {},
   };
 
-  it("renders the labeled primary rail with Main-Klanker identity and direct surfaces", async () => {
+  it("renders the labeled primary rail with direct surfaces and no duplicate Klanker identity", async () => {
     const r = await renderInDom(React.createElement(PrimaryRail, { ...railProps, herderActive: true, activeMissionCount: 2 } as never));
     try {
       const html = r.html();
       assert.ok(html.includes('data-testid="primary-rail"'), "primary rail missing");
-      assert.ok(html.includes('data-testid="main-client-rail-identity"'), "Main-Klanker identity missing");
-      assert.ok(html.includes("Nova"), "Main-Klanker name missing");
-      for (const id of ["herder", "missions", "specialists", "plugins", "computer-use"]) {
+      assert.ok(!html.includes('data-testid="main-client-rail-identity"'), "duplicate Klanker identity rendered in the rail");
+      assert.ok(!html.includes("Nova"), "Klanker name must stay in the topbar, not duplicate in the rail");
+      assert.ok(html.includes("Chat"), "Chat nav label missing");
+      for (const id of ["herder", "missions", "specialists", "plugins"]) {
         assert.ok(html.includes(`data-testid="primary-rail-${id}"`), `primary surface ${id} missing`);
       }
+      assert.ok(!html.includes('data-testid="primary-rail-computer-use"'), "Computer Use must not consume primary rail chrome");
       assert.ok(html.includes('data-testid="missions-active-count"'), "active mission count missing");
       assert.ok(html.includes('data-testid="workspace-switcher-footer"'), "workspace footer missing");
       assert.ok(!html.includes('data-testid="continuum-mode-toggle"'), "continuum toggle must never render");
@@ -160,10 +165,16 @@ describe("MAIN-3B primary navigation", () => {
     assert.ok(!app.includes("<KlankerList"), "legacy sidebar tree rendered by the shell");
     assert.ok(!app.includes("<NavDrawer"), "legacy drawer rendered by the shell");
     assert.ok(!app.includes("onSelectPersona:"), "equal-rank persona navigation still wired");
-    assert.ok(!app.includes("collapsed"), "legacy sidebar collapse state still wired");
+    assert.ok(app.includes("sidebarCollapsed"), "approved collapsible sidebar state missing");
+    assert.ok(app.includes("onToggleSidebar"), "topbar sidebar toggle is not wired");
     const rail = readFileSync("src/components/PrimaryRail.tsx", "utf-8");
     assert.ok(rail.includes("hidden") && rail.includes("md:flex"), "desktop rail must yield to mobile bottom navigation");
-    assert.ok(rail.includes("w-40"), "labeled rail width missing");
+    assert.ok(rail.includes("collapsed ? 52 : 224"), "dynamic 52/224 rail width missing");
+    assert.ok(rail.includes("onContextMenu={(event) => openEntryMenu(event, entry)}"), "rail entry custom context menu missing");
+    const header = readFileSync("src/components/Header.tsx", "utf-8");
+    assert.ok(header.includes("sidebarCollapsed ? 52 : 224"), "topbar identity width does not mirror the rail width — divider offset regression");
+    assert.ok(header.includes("useLongPress"), "topbar identity long-press menu missing");
+    assert.ok(header.includes("onContextMenu"), "topbar identity right-click menu missing");
   });
 });
 

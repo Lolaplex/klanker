@@ -1,6 +1,8 @@
-/** User-plane Main-Klanker profile helpers. The relay stores `avatar` as a
- *  string; the UI uses a compact JSON string so icon and accent stay inside
- *  the peer-compatible wire shape. Legacy plain avatar strings still render. */
+import { parseLook, parsePicture, type PersonaFace } from "./activity/appearance.ts";
+
+/** User-plane Klanker profile helpers. The relay stores `avatar` as a
+ *  string; the UI uses the same generated/uploaded Klanker face shape as
+ *  workspace personas, serialized into that peer-compatible string. */
 export interface MainClientProfile {
   id: string;
   name: string;
@@ -10,24 +12,6 @@ export interface MainClientProfile {
   voice_profile: Record<string, unknown>;
   created_at: string;
 }
-
-export type MainClientIcon = "bot" | "sparkles" | "brain" | "hexagon" | "cpu" | "orbit" | "zap" | "star";
-export type MainClientAccent = "cyan" | "violet" | "amber" | "emerald" | "rose" | "blue";
-
-export interface MainClientLook {
-  icon: MainClientIcon;
-  accent: MainClientAccent;
-}
-
-export const MAIN_CLIENT_ICONS: MainClientIcon[] = ["bot", "sparkles", "brain", "hexagon", "cpu", "orbit", "zap", "star"];
-export const MAIN_CLIENT_ACCENTS: Record<MainClientAccent, { label: string; hex: string }> = {
-  cyan: { label: "Cyan", hex: "#22d3ee" },
-  violet: { label: "Violet", hex: "#a78bfa" },
-  amber: { label: "Amber", hex: "#fbbf24" },
-  emerald: { label: "Emerald", hex: "#34d399" },
-  rose: { label: "Rose", hex: "#fb7185" },
-  blue: { label: "Blue", hex: "#60a5fa" },
-};
 
 export const DEFAULT_MAIN_CLIENT: MainClientProfile = {
   id: "main_client",
@@ -39,31 +23,45 @@ export const DEFAULT_MAIN_CLIENT: MainClientProfile = {
   created_at: "",
 };
 
-function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
-  return allowed.includes(value as T) ? value as T : fallback;
+const MAIN_CLIENT_FACE_TYPE = "klanker-face/v1";
+
+export const DEFAULT_MAIN_CLIENT_FACE: PersonaFace = {
+  appearance: { seed: 9931, hue: 205, eye: 1 },
+  avatar: null,
+};
+
+function cloneDefaultFace(): PersonaFace {
+  return {
+    appearance: { ...DEFAULT_MAIN_CLIENT_FACE.appearance, ...(DEFAULT_MAIN_CLIENT_FACE.appearance.body ? { body: { ...DEFAULT_MAIN_CLIENT_FACE.appearance.body } } : {}) },
+    avatar: null,
+  };
 }
 
-export function serializeMainClientLook(look: MainClientLook): string {
-  return JSON.stringify({ icon: look.icon, accent: look.accent });
+export function serializeMainClientFace(face: PersonaFace): string {
+  return JSON.stringify({
+    type: MAIN_CLIENT_FACE_TYPE,
+    appearance: face.appearance,
+    avatar: face.avatar,
+  });
 }
 
-export function parseMainClientLook(avatar: string | undefined | null): MainClientLook {
-  const raw = (avatar || "").trim();
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as { icon?: unknown; accent?: unknown };
-      if (parsed && typeof parsed === "object") {
-        return {
-          icon: oneOf(parsed.icon, MAIN_CLIENT_ICONS, "bot"),
-          accent: oneOf(parsed.accent, Object.keys(MAIN_CLIENT_ACCENTS) as MainClientAccent[], "cyan"),
-        };
-      }
-    } catch {
-      // Legacy/plain token path below.
-    }
-    if (MAIN_CLIENT_ICONS.includes(raw as MainClientIcon)) return { icon: raw as MainClientIcon, accent: "cyan" };
+/** Decode the user-plane face. Legacy values (including the short-lived
+ *  icon/accent chrome) intentionally fall back to the generated Klanker
+ *  face instead of preserving generic launcher-icon visuals. */
+export function parseMainClientFace(rawValue: string | undefined | null): PersonaFace {
+  const fallback = cloneDefaultFace();
+  const raw = (rawValue || "").trim();
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as { type?: unknown; appearance?: unknown; avatar?: unknown; picture?: unknown };
+    if (!parsed || typeof parsed !== "object") return fallback;
+    if (parsed.type !== MAIN_CLIENT_FACE_TYPE && parsed.appearance === undefined) return fallback;
+    const appearance = parseLook(parsed.appearance) ?? fallback.appearance;
+    const avatar = parsePicture(parsed.avatar ?? parsed.picture) ?? null;
+    return { appearance, avatar };
+  } catch {
+    return fallback;
   }
-  return { icon: "bot", accent: "cyan" };
 }
 
 export function normalizeMainClientProfile(row: Partial<MainClientProfile> | null | undefined): MainClientProfile {

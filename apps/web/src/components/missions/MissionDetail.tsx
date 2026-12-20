@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, ChevronRight, CircleSlash, ExternalLink, Eye, Lock, LockOpen, MoreHorizontal } from "lucide-react";
 import type { ArtifactRef, KlankerInstance } from "../../types/klanker";
 import {
@@ -17,6 +17,7 @@ import { dialogs } from "../../services/dialogs";
 import { api, fetchArtifact } from "../../services/api";
 import { cancelMissionJob, listMissionJobs, type MissionJob } from "../../services/missionControl";
 import { clipText, groupLinks, missionStatusClass, missionTimeText, transcriptEvidenceSnippet } from "./missionFormat";
+import { SurfaceShell, surfaceBtnClass, surfaceIconBtnClass } from "../SurfaceShell";
 
 const MISSION_STATUSES = ["active", "waiting", "blocked", "done", "archived"] as const;
 
@@ -28,6 +29,8 @@ type Props = {
   onChanged?: () => void;
   /** Escape hatch into the legacy jobs/swarm operator surface. */
   onOpenJobs?: () => void;
+  /** Outer surface tabs injected by the missions overview. */
+  toolbar?: ReactNode;
 };
 
 function BriefList({ label, items }: { label: string; items: string[] }) {
@@ -285,7 +288,7 @@ function LinkRow({
 /** Mission detail: executive brief, curated timeline with collapsible
  *  evidence drilldown, grouped tasks/artifacts, participants and the ···
  *  manual-correction menu (merge/split/move-link/lock/dismiss). */
-export function MissionDetail({ instance, workspace, missionId, onBack, onChanged, onOpenJobs }: Props) {
+export function MissionDetail({ instance, workspace, missionId, onBack, onChanged, onOpenJobs, toolbar }: Props) {
   const detailKey = swrKey(instance.id, workspace, `missions:detail:${missionId}`);
   const missionsKey = swrKey(instance.id, workspace, "missions");
   const swr = useSWR(detailKey, () => getMission(instance, missionId), { ttlMs: 15_000, persist: "session" });
@@ -411,7 +414,7 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
 
   if (!mission && swr.isLoading) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-2 bg-surface p-3 font-mono text-xs">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 bg-main p-5 font-mono text-xs">
         <button type="button" onClick={onBack} className="inline-flex w-fit items-center gap-1 text-[11px] text-ink-muted hover:text-ink-primary">
           <ArrowLeft className="h-3 w-3" /> back
         </button>
@@ -422,7 +425,7 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
 
   if (!mission) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-2 bg-surface p-3 font-mono text-xs">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 bg-main p-5 font-mono text-xs">
         <button type="button" onClick={onBack} className="inline-flex w-fit items-center gap-1 text-[11px] text-ink-muted hover:text-ink-primary">
           <ArrowLeft className="h-3 w-3" /> back
         </button>
@@ -436,19 +439,25 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
   const meta = mission.meta;
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-surface p-3 font-mono text-xs" aria-label={`Mission ${meta.title || missionId}`}>
-      <div className="flex items-center justify-between gap-2">
-        <button type="button" onClick={onBack} aria-label="Back to missions" className="inline-flex items-center gap-1 text-[11px] text-ink-muted hover:text-ink-primary">
-          <ArrowLeft className="h-3 w-3" /> missions
-        </button>
-        <div className="relative" ref={menuRef}>
+    <SurfaceShell
+      kicker="mission"
+      title={meta.title || missionId}
+      subtitle={missionWorkspace || undefined}
+      ariaLabel={`Mission ${meta.title || missionId}`}
+      toolbar={toolbar}
+      actions={
+        <>
+          <button type="button" onClick={onBack} aria-label="Back to missions" className={surfaceBtnClass}>
+            <ArrowLeft className="h-3.5 w-3.5" /> missions
+          </button>
+          <div className="relative" ref={menuRef}>
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
             aria-label="Mission actions"
             aria-expanded={menuOpen}
             data-testid="mission-actions-menu"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-strong text-ink-muted hover:text-ink-primary"
+            className={surfaceIconBtnClass}
           >
             <MoreHorizontal className="h-3.5 w-3.5" />
           </button>
@@ -532,8 +541,10 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
               </button>
             </div>
           )}
-        </div>
-      </div>
+          </div>
+        </>
+      }
+    >
 
       {error && <div className="rounded-md border border-red-500 bg-surface-raised px-2 py-1.5 text-[11px] text-red-500" role="alert">{error}</div>}
 
@@ -807,7 +818,7 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
           )
         )}
       </section>
-    </section>
+    </SurfaceShell>
   );
 }
 

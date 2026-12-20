@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { MainClientCustomizeModal } from "./components/MainClientCustomizeModal.tsx";
+import { PersonaEditorModal } from "./components/PersonaEditorModal.tsx";
 import { LiveVoiceOverlay } from "./components/LiveVoiceOverlay.tsx";
 import { DEFAULT_HERDER_NAME, OnboardingWizard } from "./components/OnboardingWizard.tsx";
-import { DEFAULT_MAIN_CLIENT, parseMainClientLook, type MainClientProfile } from "./mainClient.ts";
+import { DEFAULT_MAIN_CLIENT, parseMainClientFace, type MainClientProfile } from "./mainClient.ts";
 import { api } from "./services/api.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
 
@@ -33,8 +33,8 @@ async function input(el: HTMLInputElement | HTMLTextAreaElement, value: string) 
 
 const inst = { id: "local", name: "local", url: "http://local", kind: "local" } as unknown as KlankerInstance;
 
-describe("MAIN-3B Main-Klanker personalization", () => {
-  it("opens the dedicated sheet, edits identity/look/prompt/model/voice and persists through PATCH /v1/main-client", async () => {
+describe("MAIN-3C Klanker personalization", () => {
+  it("opens the existing authentic Klanker customizer, edits identity/look/prompt/model/voice and persists through PATCH /v1/main-client", async () => {
     const original = api.patchMainClient;
     const patches: Record<string, unknown>[] = [];
     let savedName = "";
@@ -42,22 +42,42 @@ describe("MAIN-3B Main-Klanker personalization", () => {
       patches.push(patch as Record<string, unknown>);
       return { ...DEFAULT_MAIN_CLIENT, ...patch } as MainClientProfile;
     };
-    const r = await render(<MainClientCustomizeModal instance={inst} profile={DEFAULT_MAIN_CLIENT} onSaved={(p) => { savedName = p.name; }} onClose={() => {}} />);
+    const r = await render(
+      <PersonaEditorModal
+        instance={inst}
+        workspace="__user__"
+        persona="main_client"
+        mainClient={DEFAULT_MAIN_CLIENT}
+        onMainClientSaved={(p) => { savedName = p.name; }}
+        onSaved={() => {}}
+        onClose={() => {}}
+      />
+    );
     try {
-      assert.ok(document.querySelector('[data-testid="main-client-customize-modal"]'), "customize sheet missing");
-      await input(document.querySelector('input[aria-label="Main Klanker name"]') as HTMLInputElement, "Jarvis");
-      await input(document.querySelector('textarea[aria-label="Main Klanker system prompt"]') as HTMLTextAreaElement, "Direct, warm, concise.");
-      await input(document.querySelector('input[aria-label="Main Klanker default model"]') as HTMLInputElement, "gpt-5-mini");
-      await click(document.querySelector('[data-testid="main-icon-sparkles"]') as HTMLElement);
-      await click(document.querySelector('[data-testid="main-accent-violet"]') as HTMLElement);
-      await click(document.querySelector('[data-testid="main-client-save"]') as HTMLElement);
+      await act(async () => { await new Promise((res) => setTimeout(res, 30)); });
+      const modal = document.querySelector('[data-testid="klanker-customizer-modal"]') as HTMLElement;
+      assert.ok(modal, "customize sheet missing");
+      assert.equal(document.querySelector('[data-testid="main-client-customize-modal"]'), null, "generic customize sheet resurrected");
+      assert.ok(document.querySelector('[data-testid="klanker-face-preview"] [data-avatar-box="true"]'), "authentic generated Klanker face preview missing");
+      assert.ok(document.querySelector('[aria-label="Klanker shape"]'), "authentic shape picker missing");
+      assert.equal(document.querySelector('[data-testid^="main-icon-"]'), null, "generic icon picker remains");
+      assert.equal(document.querySelector('[data-testid^="main-accent-"]'), null, "generic accent pills remain");
+      assert.ok(!document.body.textContent?.includes("Main Klanker"), "Main-Klanker jargon rendered");
+
+      await input(document.querySelector('input[aria-label="Klanker name"]') as HTMLInputElement, "Jarvis");
+      await input(document.querySelector('textarea[aria-label="Klanker system prompt"]') as HTMLTextAreaElement, "Direct, warm, concise.");
+      await input(document.querySelector('input[aria-label="Klanker default model"]') as HTMLInputElement, "gpt-5-mini");
+      await click(document.querySelector('button[aria-label="Shape: hexagon"]') as HTMLElement);
+      await click(document.querySelector('[data-testid="klanker-save"]') as HTMLElement);
       assert.equal(patches.length, 1, "PATCH /v1/main-client was not issued exactly once");
       const patch = patches[0];
       assert.equal(patch.name, "Jarvis");
       assert.equal(patch.system_prompt, "Direct, warm, concise.");
       assert.equal(patch.default_model, "gpt-5-mini");
       assert.equal((patch.voice_profile as Record<string, unknown>).voice, "default");
-      assert.deepEqual(parseMainClientLook(String(patch.avatar)), { icon: "sparkles", accent: "violet" });
+      const face = parseMainClientFace(String(patch.avatar));
+      assert.equal(face.appearance.body?.n, 6, "authentic hexagon Klanker look was not serialized");
+      assert.equal(face.avatar, null);
       assert.equal(savedName, "Jarvis", "saved profile did not update shell state");
     } finally {
       (api as unknown as { patchMainClient: typeof original }).patchMainClient = original;
@@ -67,7 +87,7 @@ describe("MAIN-3B Main-Klanker personalization", () => {
 });
 
 describe("MAIN-3B onboarding personalization", () => {
-  it("defaults to Klanker and patches the user-wide Main-Klanker on launch", async () => {
+  it("defaults to Klanker and patches the user-wide Klanker on launch", async () => {
     const original = api.patchMainClient;
     const patches: Record<string, unknown>[] = [];
     let launchedName = "";
@@ -78,7 +98,7 @@ describe("MAIN-3B onboarding personalization", () => {
     const r = await render(<OnboardingWizard instance={inst} onLaunch={(state) => { launchedName = state.herderName; }} />);
     try {
       const nameInput = document.querySelector('[data-testid="wizard-herder-name"]') as HTMLInputElement;
-      assert.ok(nameInput, "Main-Klanker naming input missing");
+      assert.ok(nameInput, "Klanker naming input missing");
       assert.equal(DEFAULT_HERDER_NAME, "Klanker");
       assert.equal(nameInput.value, "Klanker", "onboarding default is not Klanker");
       await input(nameInput, "Ava");
@@ -86,14 +106,13 @@ describe("MAIN-3B onboarding personalization", () => {
       await click(document.querySelector('[data-testid="wizard-next"]') as HTMLElement);
       await click(document.querySelector('[data-testid="wizard-next"]') as HTMLElement);
       assert.deepEqual(patches, [{ name: "Ava" }], "onboarding did not PATCH /v1/main-client exactly once");
-      assert.equal(launchedName, "Ava", "launch did not continue after the Main-Klanker save");
+      assert.equal(launchedName, "Ava", "launch did not continue after the Klanker save");
     } finally {
       (api as unknown as { patchMainClient: typeof original }).patchMainClient = original;
       r.unmount();
     }
   });
 });
-
 
 describe("MAIN-3B live voice overlay", () => {
   it("renders voice as a dismissible overlay dialog, not a navigation tab", async () => {

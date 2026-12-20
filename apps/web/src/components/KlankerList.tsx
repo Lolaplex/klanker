@@ -233,7 +233,7 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
   };
 
   const herderAvatar = (size: number) => (
-    <PersonaAvatar state="idle" look={primaryPersona?.appearance ?? QUIET_LOOK} size={size} slot="sidebar" allowSleep={false} animate={false} />
+    <PersonaAvatar state="idle" look={primaryPersona?.appearance ?? QUIET_LOOK} size={size} slot="sidebar" />
   );
 
   const renderMissionRow = (mission: ActiveMissionRow) => {

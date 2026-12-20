@@ -1,14 +1,20 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import type { KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
-import { currentFace, manifestFor, noteServerFace, subscribeLooks, type BlockLook } from "../activity/appearance";
+import { currentFace, manifestFor, noteServerFace, rememberFace, subscribeLooks, type BlockLook } from "../activity/appearance";
 import { PersonaFaceControls } from "./PersonaFaceControls";
 import { inputClass, labelClass } from "./ui/inputClass";
 import { Dialog } from "./ui/Dialog";
 import { Switch } from "./ui/Switch";
 import { PersonaAvatar } from "./PersonaAvatar";
 import { UNNAMED_PERSONA_LABEL } from "../firstPersona";
-
+import {
+  mainClientVoiceName,
+  normalizeMainClientProfile,
+  parseMainClientFace,
+  serializeMainClientFace,
+  type MainClientProfile,
+} from "../mainClient";
 
 interface Props {
   instance: KlankerInstance;
@@ -17,20 +23,38 @@ interface Props {
   /** Saved manifest — the sidebar tree refetches so names/roles update. */
   onSaved: () => void;
   onClose: () => void;
+  /** User-plane Klanker adapter. The same authentic Klanker face editor is
+   *  reused, but persistence goes through PATCH /v1/main-client. */
+  mainClient?: MainClientProfile;
+  onMainClientSaved?: (profile: MainClientProfile) => void;
 }
+
+const VOICES = ["default", "warm", "calm", "bright", "neutral"];
 
 function unnamedVisibleLabel(personaId: string): string {
   return personaId.trim().toLowerCase() === "default" ? UNNAMED_PERSONA_LABEL : personaId;
 }
 
-/** Persona manifest editor (klanker#161 U06): name, role and the system
- *  prompt fragment, persisted through the relay workspace persona endpoint.
- *  The save verifies the read-back — a relay that cannot update manifests
- *  fails loudly instead of pretending success. */
-export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, persona, onSaved, onClose }) => {
+/** Klanker manifest editor: name, authentic generated/uploaded face, and
+ *  prompt fragment. Workspace specialists persist through the persona
+ *  endpoint; the user-plane adapter persists through PATCH /v1/main-client.
+ *  The specialist save verifies the read-back — a relay that cannot update
+ *  manifests fails loudly instead of pretending success. */
+export const PersonaEditorModal: React.FC<Props> = ({
+  instance,
+  workspace,
+  persona,
+  onSaved,
+  onClose,
+  mainClient,
+  onMainClientSaved,
+}) => {
+  const userPlane = Boolean(mainClient);
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [systemAppend, setSystemAppend] = useState("");
+  const [defaultModel, setDefaultModel] = useState("");
+  const [voice, setVoice] = useState("default");
   // Team-mesh flags (klanker#169 U15): whether peers/user can hand tasks
   // to this persona and free-text operator notes — already honored by the
   // relay manifest contract, never exposed in the UI before.
@@ -43,12 +67,30 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
     () => currentFace(workspace, persona),
     () => currentFace(workspace, persona),
   );
-  const look: BlockLook = face?.appearance ?? { seed: 1, hue: 0, eye: 1 };
+  const fallbackLook: BlockLook = mainClient ? parseMainClientFace(mainClient.avatar).appearance : { seed: 1, hue: 0, eye: 1 };
+  const look: BlockLook = face?.appearance ?? fallbackLook;
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
   useEffect(() => {
+    if (mainClient) {
+      const row = normalizeMainClientProfile(mainClient);
+      setName(row.name);
+      setRole("");
+      setSystemAppend(row.system_prompt);
+      setDefaultModel(row.default_model);
+      setVoice(mainClientVoiceName(row));
+      setNotes("");
+      setAcceptsMessages(true);
+      setAllowPeers(true);
+      setSavedAllowList(null);
+      rememberFace(workspace, persona, parseMainClientFace(row.avatar));
+      setLoaded(true);
+      setNote(null);
+      return;
+    }
+
     void api
       .listPersonas(instance, workspace)
       .then((rows) => {
@@ -74,13 +116,28 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
         setLoaded(true);
       })
       .catch((e) => setNote(e instanceof Error ? e.message : String(e)));
-  }, [instance, workspace, persona]);
+  }, [instance, workspace, persona, mainClient]);
 
   const save = async () => {
     if (busy) return;
     setBusy(true);
     setNote(null);
     try {
+      if (mainClient) {
+        const normalized = normalizeMainClientProfile(mainClient);
+        const faceNow = currentFace(workspace, persona) ?? parseMainClientFace(normalized.avatar);
+        const saved = await api.patchMainClient(instance, {
+          name: name.trim() || "Klanker",
+          avatar: serializeMainClientFace(faceNow),
+          system_prompt: systemAppend,
+          default_model: defaultModel,
+          voice_profile: { ...(normalized.voice_profile || {}), voice },
+        });
+        onMainClientSaved?.(saved);
+        onClose();
+        return;
+      }
+
       await api.savePersona(instance, workspace, persona, {
         name: name.trim(),
         role: role.trim(),
@@ -99,8 +156,8 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
   };
 
   return (
-    <Dialog open onClose={onClose} title={<>Klanker · {persona}</>}>
-        <div className="p-4 flex flex-col gap-3 overflow-y-auto">
+    <Dialog open onClose={onClose} title={userPlane ? "Customize Klanker" : <>Klanker · {persona}</>}>
+        <div className="p-4 flex flex-col gap-3 overflow-y-auto" data-testid="klanker-customizer-modal">
           {!loaded && !note && <p className="text-[10px] text-ink-dim">loading manifest…</p>}
           <label className="flex flex-col gap-1">
             {/* The reserved label stays allowed here. The name step refuses it. */}
@@ -111,29 +168,31 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
               onChange={(e) => setName(e.target.value)}
               placeholder={loaded && !name.trim()
                 ? `no name — shown as ${unnamedVisibleLabel(persona)}`
-                : persona}
+                : userPlane ? "Klanker" : persona}
               aria-label="Klanker name"
             />
           </label>
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <div className="shrink-0">
-                <PersonaAvatar state="idle" look={look} size={48} manifest={manifestFor(face, look)} animate={false} />
+              <div className="shrink-0" data-testid="klanker-face-preview">
+                <PersonaAvatar state="idle" look={look} size={48} manifest={manifestFor(face, look)} />
               </div>
               <p className="min-w-0 text-[10px] leading-relaxed text-ink-dim">The look stays when you rename this Klanker.</p>
             </div>
-            <PersonaFaceControls instance={instance} workspace={workspace} personaId={persona} disabled={busy || !loaded} />
+            <PersonaFaceControls instance={instance} workspace={workspace} personaId={persona} disabled={busy || !loaded} persist={!userPlane} />
           </div>
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>role</span>
-            <input
-              className={inputClass}
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              placeholder="e.g. reviewer, researcher"
-              aria-label="Klanker role"
-            />
-          </label>
+          {!userPlane ? (
+            <label className="flex flex-col gap-1">
+              <span className={labelClass}>role</span>
+              <input
+                className={inputClass}
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                placeholder="e.g. reviewer, researcher"
+                aria-label="Klanker role"
+              />
+            </label>
+          ) : null}
           <label className="flex flex-col gap-1">
             <span className={labelClass}>system prompt</span>
             <textarea
@@ -144,29 +203,52 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
               aria-label="Klanker system prompt"
             />
           </label>
-          <div className="flex gap-4">
-            <label className="inline-flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
-              <Switch checked={acceptsMessages} onCheckedChange={setAcceptsMessages} ariaLabel="accepts messages" />
-              accepts messages
-            </label>
-            <label className="inline-flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
-              <Switch checked={allowPeers} onCheckedChange={setAllowPeers} ariaLabel="allow peer handoffs" />
-              allow peer handoffs
-            </label>
-          </div>
-          {allowPeers && savedAllowList?.length ? (
-            <p className="-mt-1 text-[10px] text-ink-dim">allowlist preserved: {savedAllowList.join(", ")}</p>
-          ) : null}
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>notes</span>
-            <textarea
-              className={`${inputClass} resize-y min-h-14`}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="operator notes — not part of the prompt"
-              aria-label="Klanker notes"
-            />
-          </label>
+          {userPlane ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="flex flex-col gap-1">
+                <span className={labelClass}>default model</span>
+                <input
+                  className={inputClass}
+                  value={defaultModel}
+                  onChange={(e) => setDefaultModel(e.target.value)}
+                  placeholder="provider/model or model"
+                  aria-label="Klanker default model"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className={labelClass}>voice profile</span>
+                <select className={inputClass} value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Klanker voice profile">
+                  {VOICES.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              </label>
+            </div>
+          ) : (
+            <>
+              <div className="flex gap-4">
+                <label className="inline-flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
+                  <Switch checked={acceptsMessages} onCheckedChange={setAcceptsMessages} ariaLabel="accepts messages" />
+                  accepts messages
+                </label>
+                <label className="inline-flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
+                  <Switch checked={allowPeers} onCheckedChange={setAllowPeers} ariaLabel="allow peer handoffs" />
+                  allow peer handoffs
+                </label>
+              </div>
+              {allowPeers && savedAllowList?.length ? (
+                <p className="-mt-1 text-[10px] text-ink-dim">allowlist preserved: {savedAllowList.join(", ")}</p>
+              ) : null}
+              <label className="flex flex-col gap-1">
+                <span className={labelClass}>notes</span>
+                <textarea
+                  className={`${inputClass} resize-y min-h-14`}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="operator notes — not part of the prompt"
+                  aria-label="Klanker notes"
+                />
+              </label>
+            </>
+          )}
           {note && <div className="text-red-500 break-words">{note}</div>}
           <div className="flex justify-end gap-2 pt-1">
             <button
@@ -178,6 +260,7 @@ export const PersonaEditorModal: React.FC<Props> = ({ instance, workspace, perso
             </button>
             <button
               type="button"
+              data-testid="klanker-save"
               onClick={() => void save()}
               disabled={busy || !loaded}
               className="px-3 py-1.5 border border-accent rounded-md bg-accent text-accent-ink hover:bg-accent-hover disabled:opacity-50"

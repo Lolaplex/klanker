@@ -58,9 +58,8 @@ import {
   runHostSwitch,
 } from "./hostPicker";
 import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
-import { DEFAULT_MAIN_CLIENT, normalizeMainClientProfile, type MainClientProfile } from "./mainClient";
-import { MainClientAvatar } from "./components/MainClientAvatar";
-import type { WorkspaceContextMenuProps } from "./components/WorkspaceContextPopover";
+import { DEFAULT_MAIN_CLIENT, normalizeMainClientProfile, parseMainClientFace, type MainClientProfile } from "./mainClient";
+import type { WorkspaceContextMenuProps } from "./components/WorkspaceSwitcherFooter";
 
 import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
@@ -86,7 +85,6 @@ const FirstPersonaCard = lazy(() => import("./components/FirstPersonaCard").then
 // personalization modal are lazy — the entry bundle carries only the rail,
 // the tab bar and the chat stream.
 const LiveVoiceOverlay = lazy(() => import("./components/LiveVoiceOverlay"));
-const MainClientCustomizeModal = lazy(() => import("./components/MainClientCustomizeModal").then((m) => ({ default: m.MainClientCustomizeModal })));
 const ComputerUsePanel = lazy(() => import("./components/ComputerUsePanel"));
 const PluginGalleryPanel = lazy(() => import("./components/PluginGalleryPanel"));
 const SpecialistsTab = lazy(() => import("./components/SpecialistsTab").then((m) => ({ default: m.SpecialistsTab })));
@@ -286,6 +284,7 @@ export function App() {
   // `primaryView` is the slim rail's active surface; plugin tabs take
   // precedence over it in the center surface while one is active.
   const [primaryView, setPrimaryView] = useState<PrimaryView>("herder");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [delegationChips, setDelegationChips] = useState<DelegationChip[]>([]);
   const [missionFocusId, setMissionFocusId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -2332,6 +2331,9 @@ export function App() {
       if (key === "k") {
         e.preventDefault();
         setPaletteOpen((v) => !v);
+      } else if (key === "b") {
+        e.preventDefault();
+        setSidebarCollapsed((v) => !v);
       } else if (key === "j") {
         e.preventDefault();
         setWorkbenchOpen((v) => !v);
@@ -2625,6 +2627,31 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers are stable setters
   }, [activeInstance, selWs]);
 
+  const handleRenameWorkspace = async (ws: string) => {
+    const inst0 = activeInstance;
+    const wsRow = tree.workspaces.find((row) => row.id === ws);
+    if (!inst0 || !wsRow) return;
+    const current = wsRow.label || wsRow.id;
+    const answer = await dialogs.prompt(`Rename workspace "${current}"`, {
+      value: wsRow.label || "",
+      placeholder: "Workspace name",
+      okLabel: "Rename",
+    });
+    if (answer === null) return;
+    const label = answer.trim();
+    if (!label || label === current) return;
+    try {
+      const row = await api.updateWorkspace(inst0, ws, { label });
+      if (row) {
+        tree.setWorkspaces(tree.workspaces.map((w) => (w.id === ws ? { ...w, ...row } : w)));
+      } else {
+        tree.setWorkspaces(await api.listWorkspaces(inst0));
+      }
+    } catch (e) {
+      setWsNote(`workspace: ${e instanceof Error ? e.message : e}`);
+    }
+  };
+
   const workshopOpenRoom = useCallback(
     (ws: string) => {
       tree.expandWs(ws);
@@ -2697,8 +2724,22 @@ export function App() {
   }
 
   const liveOpen = isLoadingTurn || remoteActive;
-  const headerMark = activeInstance ? <MainClientAvatar avatar={mainClient.avatar} size={16} testId="main-client-header-avatar" /> : null;
-  const thinkingMark = activeInstance ? <MainClientAvatar avatar={mainClient.avatar} size={14} testId="main-client-thinking-avatar" /> : null;
+  const mainClientFace = parseMainClientFace(mainClient.avatar);
+  const mainClientMark = (size: number, slot: "header" | "thinking" | "sidebar") => (
+    <PersonaActivityAvatar
+      workspace="__user__"
+      personaId="main_client"
+      personaName={mainClient.name}
+      session={openSession}
+      size={size}
+      slot={slot}
+      forceLive={liveOpen}
+      fallbackLook={mainClientFace.appearance}
+      fallbackAvatar={mainClientFace.avatar}
+    />
+  );
+  const headerMark = activeInstance ? mainClientMark(26, "header") : null;
+  const thinkingMark = activeInstance ? mainClientMark(14, "thinking") : null;
   const firstMark = firstPersonaRow
     ? openAvatar(
         "orb",
@@ -2763,6 +2804,8 @@ export function App() {
     onJoinWorkspace: () => setJoinWsOpen(true),
     onWorkspaceSettings: (ws: string) => setWsModal({ id: ws }),
     onWorkspaceShare: (ws: string) => setWsModal({ id: ws, tab: "sharing" }),
+    onWorkspaceRename: (ws: string) => void handleRenameWorkspace(ws),
+    onWorkspaceDelete: (ws: string) => void handleArchiveWorkspace(ws),
   };
 
 
@@ -2841,12 +2884,13 @@ export function App() {
           hubOffline={Boolean(wsHosts?.hub_offline)}
           onOpenDevices={() => openSettings("devices")}
           onOpenSettings={() => openSettings("profile")}
-          onOpenWorkspace={() => selWs && setWsModal({ id: selWs })}
           workspaceUnread={tree.workspaceInboxCounts[selWs] ?? Object.values(tree.personaCounts[selWs] || {}).reduce((n, c) => n + (c.unread ?? c.open ?? 0) + (c.running ?? 0), 0)}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
           mainClientName={mainClient.name}
+          mainClientActive={activeMissionCount > 0}
           onCustomizeMainClient={() => setMainClientEditorOpen(true)}
           onOpenLiveVoice={() => setLiveVoiceOpen(true)}
-          workspaceSwitcher={workspaceContextMenu}
           onOpenPalette={() => setPaletteOpen(true)}
           onToggleWorkbench={() => setWorkbenchOpen((v) => !v)}
           workbenchOpen={workbenchOpen}
@@ -2900,8 +2944,11 @@ export function App() {
         <PrimaryRail
           active={railActiveView}
           onSelect={selectPrimaryView}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
           mainClientName={mainClient.name}
           mainClientAvatar={mainClient.avatar}
+          mainClientMark={mainClientMark}
           onCustomizeMainClient={() => setMainClientEditorOpen(true)}
           herderActive={activeMissionCount > 0}
           activeMissionCount={activeMissionCount}
@@ -2972,6 +3019,7 @@ export function App() {
                       <SpecialistsTab
                         instance={activeInstance}
                         workspace={effectiveSelWs}
+                        mainClient={mainClient}
                         onEditSpecialist={(id) => setPersonaEditor({ ws: effectiveSelWs, persona: id })}
                         onNewSpecialist={() => openPersonaNameStep(effectiveSelWs)}
                       />
@@ -3069,7 +3117,7 @@ export function App() {
                           workspace={shownWorkspaceLabel}
                           persona={mainClient.name || personaLabel || selPersona}
                           personaRole={selectedPersonaRow?.role || ""}
-                          avatar={<MainClientAvatar avatar={mainClient.avatar} size={56} testId="main-client-empty-avatar" />}
+                          avatar={mainClientMark(56, "sidebar")}
                           hasWorkspace={Boolean(selWs)}
                           hasPersona={Boolean(selPersona)}
                           hasRepo={Boolean(
@@ -3155,10 +3203,13 @@ export function App() {
       )}
       {mainClientEditorOpen && activeInstance && (
         <Suspense fallback={null}>
-          <MainClientCustomizeModal
+          <PersonaEditorModal
             instance={activeInstance}
-            profile={mainClient}
-            onSaved={(profile) => setMainClient(normalizeMainClientProfile(profile))}
+            workspace="__user__"
+            persona="main_client"
+            mainClient={mainClient}
+            onMainClientSaved={(profile) => setMainClient(normalizeMainClientProfile(profile))}
+            onSaved={() => {}}
             onClose={() => setMainClientEditorOpen(false)}
           />
         </Suspense>

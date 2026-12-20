@@ -6,6 +6,7 @@ import { listMissionJobs } from "../../services/missionControl";
 import { swrKey, useSWR } from "../../services/swrCache";
 import { clipText, groupMissions, missionStatusClass, missionTimeText } from "./missionFormat";
 import { MissionDetail } from "./MissionDetail";
+import { SurfaceShell, SurfaceSection, surfaceBtnClass, surfaceInputClass } from "../SurfaceShell";
 
 const MissionControlPanel = React.lazy(() => import("../MissionControlPanel"));
 
@@ -34,16 +35,16 @@ function MissionRow({ mission, onOpen }: { mission: Mission; onOpen: (id: string
       onClick={() => onOpen(mission.mission_id)}
       data-mission-row={mission.mission_id}
       data-mission-status={meta.status}
-      className="flex w-full min-w-0 flex-col gap-1 rounded-md border border-subtle bg-surface-raised px-2 py-1.5 text-left hover:bg-elevated"
+      className="flex w-full min-w-0 flex-col gap-1 rounded-lg border border-subtle bg-surface/60 px-3 py-2 text-left transition-colors hover:bg-hover/60"
     >
       <span className="flex min-w-0 items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary" title={meta.title}>
           {clipText(meta.title || mission.mission_id, 90)}
         </span>
         {taskCount > 0 && <span className="shrink-0 text-[10px] text-ink-dim">{taskCount} task{taskCount === 1 ? "" : "s"}</span>}
-        {ws && <span className="shrink-0 truncate rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim">{ws}</span>}
+        {ws && <span className="shrink-0 truncate rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">{ws}</span>}
         {(meta.title_locked || meta.status_locked) && <Lock className="h-3 w-3 shrink-0 text-ink-dim" aria-label="locked" />}
-        <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${missionStatusClass(meta.status)}`}>
+        <span className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${missionStatusClass(meta.status)}`}>
           {meta.status || "unknown"}
         </span>
       </span>
@@ -51,7 +52,7 @@ function MissionRow({ mission, onOpen }: { mission: Mission; onOpen: (id: string
         <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-ink-dim">
           {mission.summary.next_action && <span className="min-w-0 flex-1 truncate">next: {mission.summary.next_action}</span>}
           {mission.participants.slice(0, 4).map((p) => (
-            <span key={p} className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{p}</span>
+            <span key={p} className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">{p}</span>
           ))}
         </span>
       )}
@@ -71,18 +72,17 @@ function MissionSection({
   onOpen: (id: string) => void;
 }) {
   return (
-    <section className="flex flex-col gap-1.5" aria-label={label}>
-      <div className="text-[10px] uppercase tracking-wider text-ink-dim">{label}</div>
+    <SurfaceSection label={label} count={missions.length}>
       {missions.length === 0 ? (
-        <div className="rounded-md border border-subtle bg-surface-raised px-3 py-3 text-center text-[11px] text-ink-dim">{empty}</div>
+        <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-3 text-center text-[11px] text-ink-dim">{empty}</div>
       ) : (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           {missions.map((mission) => (
             <MissionRow key={mission.mission_id} mission={mission} onOpen={onOpen} />
           ))}
         </div>
       )}
-    </section>
+    </SurfaceSection>
   );
 }
 
@@ -177,97 +177,92 @@ export function MissionsOverview({
 
   const error = note || missionsSwr.error || (jobsSwr.error && workspace ? jobsSwr.error : "");
 
+  const tabsNode = <TabBar tab={tab} setTab={setTab} />;
+
   if (tab === "jobs") {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <TabBar tab={tab} setTab={setTab} />
-        <React.Suspense fallback={<div className="p-3 font-mono text-[11px] text-ink-dim">loading jobs & swarm…</div>}>
-          <MissionControlPanel
-            instance={instance}
-            workspace={workspace}
-            onOpenInbox={onOpenInbox}
-            onEditSpecialist={onEditSpecialist}
-            onNewSpecialist={onNewSpecialist}
-          />
-        </React.Suspense>
-      </div>
+      <React.Suspense fallback={<div className="flex min-h-0 flex-1 items-center justify-center bg-main p-3 font-mono text-[11px] text-ink-dim">loading jobs & swarm…</div>}>
+        <MissionControlPanel
+          instance={instance}
+          workspace={workspace}
+          onOpenInbox={onOpenInbox}
+          onEditSpecialist={onEditSpecialist}
+          onNewSpecialist={onNewSpecialist}
+          toolbar={tabsNode}
+        />
+      </React.Suspense>
     );
   }
 
   if (selected) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <TabBar tab={tab} setTab={setTab} />
-        <MissionDetail
-          instance={instance}
-          workspace={workspace}
-          missionId={selected}
-          onBack={() => setSelected(null)}
-          onChanged={() => void missionsSwr.refresh().catch(() => {})}
-          onOpenJobs={() => setTab("jobs")}
-        />
-      </div>
+      <MissionDetail
+        instance={instance}
+        workspace={workspace}
+        missionId={selected}
+        onBack={() => setSelected(null)}
+        onChanged={() => void missionsSwr.refresh().catch(() => {})}
+        onOpenJobs={() => setTab("jobs")}
+        toolbar={tabsNode}
+      />
     );
   }
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-surface p-3 font-mono text-xs" aria-label="Missions overview">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-[10px] uppercase tracking-[0.2em] text-ink-dim">missions</div>
-          <div className="truncate text-[12px] text-ink-primary">{workspaceFilter === "all" ? "all workspaces" : workspaceFilter}</div>
-        </div>
-        <button
-          type="button"
-          onClick={() => void refresh()}
-          aria-label="Refresh missions"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-strong text-ink-muted hover:text-ink-primary"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
+    <SurfaceShell
+      title="Missions"
+      subtitle={workspaceFilter === "all" ? "all workspaces" : workspaceFilter}
+      ariaLabel="Missions overview"
+      actions={
+        <button type="button" onClick={() => void refresh()} aria-label="Refresh missions" className={surfaceBtnClass}>
+          <RefreshCw className="h-3.5 w-3.5" /> Refresh
         </button>
-      </div>
-
-      <TabBar tab={tab} setTab={setTab} />
-
-      <div className="flex min-w-0 items-center gap-1.5">
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="search missions…"
-          aria-label="Search missions"
-          data-testid="mission-search"
-          className="min-w-0 flex-1 rounded-md border border-strong bg-surface px-2 py-1 text-[11px] text-ink-primary"
-        />
-        <select
-          value={workspaceFilter}
-          onChange={(e) => setWorkspaceFilter(e.target.value)}
-          aria-label="Workspace filter"
-          data-testid="mission-workspace-filter"
-          className="shrink-0 rounded-md border border-strong bg-surface px-1.5 py-1 text-[11px] text-ink-primary"
-        >
-          <option value="all">all workspaces</option>
-          {workspaceChoices.map((ws) => (
-            <option key={ws} value={ws}>{ws}</option>
-          ))}
-        </select>
-      </div>
-
-      <div className="flex items-center gap-1" role="group" aria-label="Status filter">
-        {STATUS_FILTERS.map((key) => (
-          <button
-            key={key}
-            type="button"
-            data-status-filter={key}
-            aria-pressed={statusFilter === key}
-            onClick={() => setStatusFilter(key)}
-            className={`rounded-md px-2 py-0.5 text-[10px] capitalize transition-colors ${statusFilter === key ? "bg-elevated text-ink-primary" : "text-ink-dim hover:text-ink-primary"}`}
+      }
+      toolbar={
+        <>
+          {tabsNode}
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="search missions…"
+            aria-label="Search missions"
+            data-testid="mission-search"
+            className={surfaceInputClass}
+          />
+          <select
+            value={workspaceFilter}
+            onChange={(e) => setWorkspaceFilter(e.target.value)}
+            aria-label="Workspace filter"
+            data-testid="mission-workspace-filter"
+            className="shrink-0 rounded-md border border-subtle bg-transparent px-1.5 py-1.5 font-mono text-[11px] text-ink-primary focus:border-strong focus:outline-none"
           >
-            {key}
-          </button>
-        ))}
-      </div>
-
-      {error && <div className="rounded-md border border-red-500 bg-surface-raised px-2 py-1.5 text-[11px] text-red-500" role="alert">{error}</div>}
+            <option value="all">all workspaces</option>
+            {workspaceChoices.map((ws) => (
+              <option key={ws} value={ws}>{ws}</option>
+            ))}
+          </select>
+          <span className="flex items-center gap-1" role="group" aria-label="Status filter">
+            {STATUS_FILTERS.map((key) => (
+              <button
+                key={key}
+                type="button"
+                data-status-filter={key}
+                aria-pressed={statusFilter === key}
+                onClick={() => setStatusFilter(key)}
+                className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors ${
+                  statusFilter === key
+                    ? "border-strong bg-hover text-ink-primary"
+                    : "border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
+                }`}
+              >
+                {key}
+              </button>
+            ))}
+          </span>
+        </>
+      }
+    >
+      {error && <div className="rounded-lg border border-red-500 bg-surface/60 px-2.5 py-1.5 text-[11px] text-red-500" role="alert">{error}</div>}
       {missionsSwr.isLoading && <div className="text-[11px] text-ink-dim">loading missions…</div>}
 
       <MissionSection label="active missions" missions={groups.active} empty="no active missions." onOpen={setSelected} />
@@ -277,26 +272,25 @@ export function MissionsOverview({
       <MissionSection label="recent / done" missions={groups.done} empty="no completed missions yet." onOpen={setSelected} />
 
       {unlinkedJobs.length > 0 && (workspaceFilter === "all" || workspaceFilter === workspace) && (
-        <section className="flex flex-col gap-1.5" aria-label="Unlinked active jobs">
-          <div className="text-[10px] uppercase tracking-wider text-ink-dim">unlinked active jobs</div>
-          <div className="flex flex-col gap-1">
+        <SurfaceSection label="unlinked active jobs" count={unlinkedJobs.length} ariaLabel="Unlinked active jobs">
+          <div className="flex flex-col gap-1.5">
             {unlinkedJobs.map((job) => (
-              <div key={job.id} data-unlinked-job={job.id} className="flex min-w-0 items-center gap-2 rounded-md border border-dashed border-subtle bg-surface-raised px-2 py-1.5">
+              <div key={job.id} data-unlinked-job={job.id} className="flex min-w-0 items-center gap-2 rounded-lg border border-dashed border-subtle bg-surface/60 px-3 py-2">
                 <span className="min-w-0 flex-1 truncate text-[11px] text-ink-secondary">{clipText(job.prompt || job.goal || job.id, 80)}</span>
                 <span className="shrink-0 text-[10px] uppercase text-ink-dim">{job.status}</span>
                 <span className="shrink-0 text-[10px] text-ink-dim">{missionTimeText(job.updated_at || job.created_at)}</span>
               </div>
             ))}
           </div>
-        </section>
+        </SurfaceSection>
       )}
-    </section>
+    </SurfaceShell>
   );
 }
 
 function TabBar({ tab, setTab }: { tab: "missions" | "jobs"; setTab: (t: "missions" | "jobs") => void }) {
   return (
-    <div className="flex items-center gap-1 border-b border-subtle px-3 pb-1 pt-2 font-mono text-xs" role="tablist" aria-label="Mission surface sections" data-testid="missions-surface-tabs">
+    <span className="flex items-center gap-1" role="tablist" aria-label="Mission surface sections" data-testid="missions-surface-tabs">
       {(["missions", "jobs"] as const).map((key) => (
         <button
           key={key}
@@ -305,12 +299,16 @@ function TabBar({ tab, setTab }: { tab: "missions" | "jobs"; setTab: (t: "missio
           aria-selected={tab === key}
           data-missions-tab={key}
           onClick={() => setTab(key)}
-          className={`rounded-md px-2.5 py-1 text-[11px] capitalize transition-colors ${tab === key ? "bg-elevated text-ink-primary" : "text-ink-dim hover:text-ink-primary"}`}
+          className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors ${
+            tab === key
+              ? "border-strong bg-hover text-ink-primary"
+              : "border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
+          }`}
         >
           {key === "jobs" ? "jobs & swarm" : key}
         </button>
       ))}
-    </div>
+    </span>
   );
 }
 

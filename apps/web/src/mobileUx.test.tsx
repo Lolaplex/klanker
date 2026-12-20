@@ -37,7 +37,7 @@ async function renderInDom(el: React.ReactElement) {
 }
 
 describe("mobile native shell regression", () => {
-  it("renders the MAIN-3B mobile app bar with Main-Klanker context, voice, notifications and overflow", async () => {
+  it("renders the MAIN-3C mobile app bar with Klanker context, voice, notifications and overflow", async () => {
     const r = await renderInDom(
       React.createElement(Header, {
         activeInstance: inst,
@@ -57,11 +57,12 @@ describe("mobile native shell regression", () => {
     try {
       const html = r.html();
       assert.ok(html.includes("grid-cols-[minmax(0,1fr)_44px_44px_44px]"), "MAIN-3B mobile grid missing");
-      assert.ok(html.includes('aria-label="Customize Main Klanker"'), "Main-Klanker identity missing");
+      assert.ok(html.includes('aria-label="Customize Klanker"'), "Klanker identity missing");
       assert.ok(html.includes('aria-label="Open live voice"'), "live-voice action missing");
       assert.equal(html.includes('aria-label="Open navigation"'), false, "legacy hamburger navigation resurrected");
       assert.ok(html.includes('aria-label="More actions"'), "overflow trigger missing");
       assert.ok(html.includes("Nova Klanker"), "Klanker title missing");
+      assert.ok(html.includes('data-testid="main-client-topbar-identity"'), "topbar Klanker identity hook missing");
       assert.ok(html.includes("Alpha Workspace"), "workspace meta missing");
       assert.ok(html.includes("min-h-[44px]") && html.includes("min-w-[44px]"), "44px mobile target classes missing");
       assert.ok(html.includes("truncate"), "title/meta truncation missing");

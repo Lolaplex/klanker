@@ -1,23 +1,29 @@
 import React from "react";
-import { Bot, Monitor, Puzzle, Rocket, Users } from "lucide-react";
+import { Archive, MessageSquare, Puzzle, Rocket, Settings2, Share2, Users } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge } from "../wsTree";
 import { WorkspaceSwitcherFooter } from "./WorkspaceSwitcherFooter";
-import { MainClientAvatar } from "./MainClientAvatar";
+import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 
-/** MAIN-3B primary navigation surfaces. `herder` is the single user-plane
- *  Main-Klanker stream; voice is deliberately absent because live voice is
- *  an overlay, never a competing surface. */
+/** Primary navigation surfaces. `herder` is the single user-plane Klanker
+ *  stream; voice is deliberately absent because live voice is an overlay,
+ *  never a competing surface. */
 export type PrimaryView = "herder" | "computer-use" | "missions" | "plugins" | "specialists";
 
 interface PrimaryRailProps {
   active: PrimaryView;
   onSelect: (view: PrimaryView) => void;
-  /** Singular Main-Klanker identity shown above every specialist surface. */
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  /** Singular Klanker identity shown in the topbar shell slot. Kept in this
+   *  prop contract for older rail consumers while the rail itself renders
+   *  navigation only. */
   mainClientName: string;
   mainClientAvatar?: string;
+  /** Activity-driven animated sprite supplied by the shell. */
+  mainClientMark?: (size: number, slot: "sidebar") => React.ReactNode;
   onCustomizeMainClient: () => void;
-  /** Live background work shown as the Main-Klanker status dot. */
+  /** Live background work shown as the Klanker status dot. */
   herderActive?: boolean;
   /** Active/blocked mission count badge on the rail entry. */
   activeMissionCount?: number;
@@ -30,26 +36,27 @@ interface PrimaryRailProps {
   onJoinWorkspace?: () => void;
   onWorkspaceSettings: (ws: string) => void;
   onWorkspaceShare?: (ws: string) => void;
+  onWorkspaceRename?: (ws: string) => void;
+  onWorkspaceDelete?: (ws: string) => void;
   onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow) => void;
 }
 
-const ENTRIES: { id: PrimaryView; label: string; icon: typeof Bot }[] = [
-  { id: "herder", label: "Chat", icon: Bot },
+const ENTRIES: { id: PrimaryView; label: string; icon: typeof MessageSquare }[] = [
+  { id: "herder", label: "Chat", icon: MessageSquare },
   { id: "missions", label: "Missions", icon: Rocket },
   { id: "specialists", label: "Specialists", icon: Users },
   { id: "plugins", label: "Plugins", icon: Puzzle },
-  { id: "computer-use", label: "Computer Use", icon: Monitor },
 ];
 
-/** Unified desktop primary rail. It is the only left navigation chrome:
- *  no legacy tree, no drawer, no equal-rank persona switcher. */
+type PrimaryEntry = (typeof ENTRIES)[number];
+
+/** Classic collapsible Klanker sidebar with the MAIN-3 navigation content.
+ *  Identity and collapse live in the topbar shell slot above this rail; the
+ *  rail starts directly with Chat so no duplicate header row consumes space. */
 export function PrimaryRail({
   active,
   onSelect,
-  mainClientName,
-  mainClientAvatar,
-  onCustomizeMainClient,
-  herderActive = false,
+  collapsed,
   activeMissionCount = 0,
   workspaces,
   activeWs,
@@ -59,33 +66,84 @@ export function PrimaryRail({
   onJoinWorkspace,
   onWorkspaceSettings,
   onWorkspaceShare,
+  onWorkspaceRename,
+  onWorkspaceDelete,
   onWorkspaceMenu,
 }: PrimaryRailProps) {
+  const { openMenu } = useContextMenu();
+  const width = collapsed ? 52 : 224;
+
+  const workspaceMenuItems = (w: WorkspaceRow): ContextMenuItem[] => [
+    {
+      id: "rename-workspace",
+      label: "Rename",
+      onSelect: () => (onWorkspaceRename ? onWorkspaceRename(w.id) : onWorkspaceSettings(w.id)),
+    },
+    {
+      id: "workspace-settings",
+      label: "Workspace settings",
+      icon: <Settings2 className="h-3 w-3" />,
+      onSelect: () => onWorkspaceSettings(w.id),
+    },
+    {
+      id: "share-invite",
+      label: "Share / Invite",
+      icon: <Share2 className="h-3 w-3" />,
+      disabled: !onWorkspaceShare,
+      onSelect: () => onWorkspaceShare?.(w.id),
+    },
+    { id: "workspace-danger-separator", separator: true },
+    {
+      id: "delete-leave-workspace",
+      label: w.is_home ? "Delete / Leave (move Home first)" : "Delete / Leave",
+      icon: <Archive className="h-3 w-3" />,
+      danger: true,
+      disabled: !!w.is_home || !onWorkspaceDelete,
+      onSelect: () => onWorkspaceDelete?.(w.id),
+    },
+  ];
+
+  const openWorkspaceMenu = (event: React.MouseEvent, w: WorkspaceRow) => {
+    if (onWorkspaceMenu) {
+      onWorkspaceMenu(event, w);
+      return;
+    }
+    openMenu(event, workspaceMenuItems(w));
+  };
+
+  const openEntryMenu = (event: React.MouseEvent, entry: PrimaryEntry) => {
+    openMenu(event, [
+      {
+        id: `open-${entry.id}`,
+        label: `Open ${entry.label}`,
+        icon: <entry.icon className="h-3 w-3" />,
+        onSelect: () => onSelect(entry.id),
+      },
+    ]);
+  };
+
+  const suppressEmptySpaceMenu = (event: React.MouseEvent) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("button") || target.closest("[data-testid='workspace-switcher-footer']")) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   return (
     <nav
       aria-label="Primary"
       data-testid="primary-rail"
-      className="hidden md:flex w-40 shrink-0 flex-col border-r border-subtle bg-main py-2"
+      data-collapsed={collapsed ? "true" : "false"}
+      onContextMenu={suppressEmptySpaceMenu}
+      style={{
+        width,
+        minWidth: width,
+        maxWidth: width,
+        transition: "width 0.34s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.34s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.34s cubic-bezier(0.22, 1, 0.36, 1)",
+      }}
+      className="hidden md:flex shrink-0 flex-col overflow-hidden border-r border-subtle bg-main select-none"
     >
-      <button
-        type="button"
-        data-testid="main-client-rail-identity"
-        onClick={onCustomizeMainClient}
-        className="mx-2 mb-2 flex min-w-0 items-center gap-2 rounded-lg border border-subtle bg-surface px-2 py-2 text-left transition-colors hover:border-strong hover:bg-hover"
-        title="Customize Main Klanker"
-      >
-        <span className="relative shrink-0">
-          <MainClientAvatar avatar={mainClientAvatar} size={32} />
-          {herderActive ? (
-            <span aria-label="background work active" data-testid="herder-active-dot" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent" />
-          ) : null}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[12px] font-semibold text-ink-primary" data-testid="main-client-rail-name">{mainClientName}</span>
-          <span className="block truncate text-[9px] uppercase tracking-wider text-ink-dim">Main Klanker</span>
-        </span>
-      </button>
-      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2" role="list">
+      <div className={`flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-2 ${collapsed ? "items-center px-0" : "px-2"}`} role="list">
         {ENTRIES.map((entry) => {
           const Icon = entry.icon;
           const isActive = active === entry.id;
@@ -99,19 +157,22 @@ export function PrimaryRail({
               title={entry.label}
               data-testid={`primary-rail-${entry.id}`}
               onClick={() => onSelect(entry.id)}
-              className={`relative flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left transition-colors ${
+              onContextMenu={(event) => openEntryMenu(event, entry)}
+              className={`relative flex min-h-9 items-center rounded-lg transition-colors ${collapsed ? "h-10 w-10 justify-center" : "w-full gap-2 px-2 text-left"} ${
                 isActive
                   ? "bg-surface-active text-ink-primary ring-1 ring-inset ring-subtle"
                   : "text-ink-dim hover:bg-surface-hover hover:text-ink-primary"
               }`}
             >
               <Icon className="h-4 w-4 shrink-0" />
-              <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{entry.label}</span>
+              {!collapsed ? <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{entry.label}</span> : null}
               {entry.id === "missions" && activeMissionCount > 0 ? (
                 <span
                   aria-label={`${activeMissionCount} active missions`}
                   data-testid="missions-active-count"
-                  className="min-w-4 rounded-full bg-accent px-1 text-center text-[9px] font-semibold leading-4 text-accent-ink"
+                  className={collapsed
+                    ? "absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-accent px-1 text-center text-[9px] font-semibold leading-4 text-accent-ink"
+                    : "min-w-4 rounded-full bg-accent px-1 text-center text-[9px] font-semibold leading-4 text-accent-ink"}
                 >
                   {activeMissionCount}
                 </span>
@@ -120,18 +181,18 @@ export function PrimaryRail({
           );
         })}
       </div>
-      <div className="mt-2 flex w-full flex-col items-center" data-testid="primary-rail-footer">
+      <div className="mt-auto flex w-full flex-col items-stretch" data-testid="primary-rail-footer">
         <WorkspaceSwitcherFooter
           workspaces={workspaces}
           activeWs={activeWs}
           badgeOf={badgeOf}
-          iconMode
+          iconMode={collapsed}
           onSwitchWorkspace={onSwitchWorkspace}
           onNewWorkspace={onNewWorkspace}
           onJoinWorkspace={onJoinWorkspace}
           onWorkspaceSettings={onWorkspaceSettings}
           onWorkspaceShare={onWorkspaceShare}
-          onWorkspaceMenu={onWorkspaceMenu}
+          onWorkspaceMenu={openWorkspaceMenu}
         />
       </div>
     </nav>

@@ -6,7 +6,8 @@ import { bindingText, type HostBinding, type HostRow } from "../hostPicker";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 import type { RibbonEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
-import { WorkspaceContextPopover, WorkspaceChevron, type WorkspaceContextMenuProps } from "./WorkspaceContextPopover";
+import { useLongPress } from "../hooks/useLongPress";
+import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 
 export interface HeaderPluginEntry {
   entry: RibbonEntry;
@@ -28,7 +29,8 @@ interface HeaderProps {
    *  indicator's click. */
   onOpenDevices?: () => void;
   onOpenSettings: () => void;
-  onOpenWorkspace: () => void;
+  /** Legacy compatibility prop retained for older shell tests; workspace switching lives in the sidebar footer. */
+  onOpenWorkspace?: () => void;
   /** Legacy compatibility prop retained for older shell tests; no navigation chrome consumes it. */
   onOpenNav?: () => void;
   onOpenPalette: () => void;
@@ -51,12 +53,11 @@ interface HeaderProps {
     switching: boolean;
     onSwitch: (deviceId: string) => void;
   } | null;
-  /** Main-Klanker identity and customization entry. */
+  /** Klanker identity and customization entry. */
   mainClientName?: string;
+  mainClientActive?: boolean;
   onCustomizeMainClient?: () => void;
   onOpenLiveVoice?: () => void;
-  /** Compact workspace switching popover for the topbar context pill. */
-  workspaceSwitcher?: WorkspaceContextMenuProps;
   /** Persona cube for the open chat. The shell owns the state. */
   personaMark?: React.ReactNode;
   /** Unified notification center trigger/popover. Kept distinct from the
@@ -155,23 +156,22 @@ const HeaderBase: React.FC<HeaderProps> = ({
   workspaceLabel,
   selPersona,
   personaLabel,
-  chatTitle,
   status,
   hubOffline = false,
   onOpenDevices,
   onOpenSettings,
-  onOpenWorkspace,
   onOpenPalette,
   onToggleWorkbench,
   workbenchOpen = false,
   onToggleWorkshop,
   workshopOpen = false,
-  workspaceUnread = 0,
+  sidebarCollapsed = false,
+  onToggleSidebar,
   pendingApprovals = 0,
   mainClientName,
+  mainClientActive = false,
   onCustomizeMainClient,
   onOpenLiveVoice,
-  workspaceSwitcher,
   controls,
   mobileHost = null,
   personaMark,
@@ -197,6 +197,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [mobileHostPickerOpen, setMobileHostPickerOpen] = React.useState(false);
   const [mobileExportOpen, setMobileExportOpen] = React.useState(false);
+  const { openMenu } = useContextMenu();
 
   const workspaceText = workspaceLabel || selWs || activeInstance?.name || "workspace";
   const klankerText = mainClientName || personaLabel || selPersona || "Klanker";
@@ -210,37 +211,43 @@ const HeaderBase: React.FC<HeaderProps> = ({
   // A one-row list (self only) carries no choice — the button stays hidden
   // instead of offering a switch to the host the session already rides.
   const showMobileHost = Boolean(mobileHost && mobileHost.rows.length > 1);
-  const renderWorkspaceContext = (compact = false) => {
-    const trigger = (
-      <button
-        type="button"
-        aria-label="Switch workspace context"
-        data-testid="workspace-context-pill"
-        className={compact
-          ? "flex min-h-[44px] min-w-0 items-center gap-1 rounded-lg px-1 py-1 text-left transition-colors hover:bg-hover"
-          : "flex h-8 min-w-0 items-center gap-1 rounded-r-md px-1.5 py-1 text-left transition-colors hover:bg-hover"}
-      >
-        <span className="min-w-0 truncate text-ink-secondary">{compact ? mobileMeta : workspaceText}</span>
-        <WorkspaceChevron />
-      </button>
-    );
-    if (workspaceSwitcher) {
-      return <WorkspaceContextPopover {...workspaceSwitcher} trigger={trigger} />;
-    }
-    return (
-      <button
-        type="button"
-        onClick={onOpenWorkspace}
-        aria-label="Open workspace settings"
-        data-testid="workspace-context-pill"
-        className={compact
-          ? "flex min-h-[44px] min-w-0 items-center gap-1 rounded-lg px-1 py-1 text-left transition-colors hover:bg-hover"
-          : "flex h-8 min-w-0 items-center gap-1 rounded-r-md px-1.5 py-1 text-left transition-colors hover:bg-hover"}
-      >
-        <span className="min-w-0 truncate text-ink-secondary">{compact ? mobileMeta : workspaceText}</span>
-      </button>
-    );
+  // Workspace switching has exactly one home: the picker pinned to the
+  // bottom of the sidebar. The topbar keeps the current workspace as passive
+  // context so the control can never duplicate that picker.
+  const identityMenuItems = (): ContextMenuItem[] => [
+    {
+      id: "customize-klanker",
+      label: "Customize Klanker",
+      disabled: !onCustomizeMainClient,
+      onSelect: () => onCustomizeMainClient?.(),
+    },
+    {
+      id: "toggle-sidebar",
+      label: sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar",
+      disabled: !onToggleSidebar,
+      onSelect: () => onToggleSidebar?.(),
+    },
+  ];
+  const openIdentityMenuAt = (x: number, y: number) => {
+    openMenu({ clientX: x, clientY: y, pointerType: "touch", preventDefault: () => {}, stopPropagation: () => {} }, identityMenuItems());
   };
+  const bindIdentityLongPress = useLongPress<true>((_meta, point) => {
+    openIdentityMenuAt(point.x, point.y);
+  }, { ms: 450 });
+  const identityLongPress = bindIdentityLongPress(true);
+  const identityActiveDot = mainClientActive ? (
+    <span aria-label="background work active" data-testid="herder-active-dot" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent" />
+  ) : null;
+  const topbarSidebarWidth = sidebarCollapsed ? 52 : 224;
+
+  const renderWorkspaceContext = () => (
+    <span
+      data-testid="workspace-context-label"
+      className="flex min-h-[44px] min-w-0 items-center rounded-lg px-1 py-1"
+    >
+      <span className="min-w-0 truncate text-ink-secondary">{mobileMeta}</span>
+    </span>
+  );
 
   return (
     <header data-tauri-drag-region className="app-header-shell shrink-0 select-none border-b border-subtle bg-main z-30">
@@ -254,17 +261,18 @@ const HeaderBase: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onCustomizeMainClient}
-            aria-label="Customize Main Klanker"
+            onContextMenu={(event) => openMenu(event, identityMenuItems())}
+            {...identityLongPress}
+            aria-label="Customize Klanker"
             data-testid="main-client-topbar-identity"
             className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
           >
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center">{personaMark}</span>
+            <span className="relative flex h-[26px] w-[26px] shrink-0 items-center justify-center">{personaMark}{identityActiveDot}</span>
             <span className="min-w-0">
               <span className="block truncate text-[13px] font-semibold leading-5 text-ink-primary">{klankerText}</span>
-              <span className="block truncate text-[9px] leading-3 text-ink-muted">Main Klanker</span>
             </span>
           </button>
-          {renderWorkspaceContext(true)}
+          {renderWorkspaceContext()}
         </div>
 
         <button
@@ -339,39 +347,40 @@ const HeaderBase: React.FC<HeaderProps> = ({
       {/* Dense desktop command row (>=768px). Breadcrumb sits left so the
        *  workspace anchor stays visible when the controls squeeze the row —
        *  it truncates tail-first instead of colliding with pinned actions. */}
-      <div className="hidden h-11 items-center gap-2 px-2 md:flex" data-tauri-drag-region>
+      <div className="hidden h-11 items-center gap-2 pl-0 pr-2 md:flex" data-tauri-drag-region>
+        <div
+          data-testid="topbar-identity-slot"
+          style={{
+            width: topbarSidebarWidth,
+            minWidth: topbarSidebarWidth,
+            maxWidth: topbarSidebarWidth,
+            transition: "width 0.34s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.34s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.34s cubic-bezier(0.22, 1, 0.36, 1)",
+          }}
+          className="flex h-11 shrink-0 items-stretch border-r border-subtle bg-main"
+        >
+          <button
+            type="button"
+            onClick={() => onToggleSidebar?.()}
+            onContextMenu={(event) => openMenu(event, identityMenuItems())}
+            {...identityLongPress}
+            title={sidebarCollapsed ? "Expand sidebar (Ctrl/⌘ B)" : "Collapse sidebar (Ctrl/⌘ B)"}
+            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            data-testid="sidebar-collapse-toggle"
+            className="flex h-11 min-w-0 flex-1 items-center outline-none transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
+          >
+            <span className="relative flex h-11 w-[52px] shrink-0 items-center justify-center">
+              {personaMark}
+              {identityActiveDot}
+            </span>
+            {!sidebarCollapsed ? (
+              <span className="min-w-0 flex-1 truncate pr-2 text-left font-mono text-[12px] font-semibold text-ink-primary" data-testid="klanker-identity-name">
+                {klankerText}
+              </span>
+            ) : null}
+          </button>
+        </div>
         <nav aria-label="Current context" className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden font-mono text-[11px]" data-tauri-drag-region>
-          {activeInstance ? (
-            <>
-              <div className="flex min-w-0 max-w-72 items-center rounded-md border border-subtle bg-surface px-1 py-0.5" data-testid="topbar-context-pill">
-                <button
-                  type="button"
-                  onClick={onCustomizeMainClient}
-                  className="flex min-w-0 items-center gap-1.5 rounded-l-md px-1 py-1 text-left font-semibold text-ink-primary hover:bg-hover"
-                  title="Customize Main Klanker"
-                  data-testid="herder-context"
-                >
-                  {personaMark}
-                  <span className="max-w-32 truncate">{klankerText}</span>
-                </button>
-                <span className="px-0.5 text-ink-dim">·</span>
-                {renderWorkspaceContext(false)}
-              </div>
-              {workspaceUnread > 0 && (
-                <span className="rounded-full bg-accent px-1 text-[9px] text-accent-ink" aria-label={`${workspaceUnread} open handoffs`}>
-                  {workspaceUnread}
-                </span>
-              )}
-              {chatTitle && (
-                <>
-                  <span className="hidden md:inline text-ink-dim">/</span>
-                  <span className="hidden md:inline max-w-64 truncate text-ink-dim">{chatTitle}</span>
-                </>
-              )}
-            </>
-          ) : (
-            <span className="text-ink-dim">no relay connected</span>
-          )}
+          {!activeInstance ? <span className="text-ink-dim">no relay connected</span> : null}
         </nav>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -500,7 +509,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
           <SheetRow
             icon={<AudioLines className="h-4 w-4" />}
             label="Live voice"
-            detail="voice overlay for the Main Klanker"
+            detail="voice overlay for Klanker"
             onClick={mobileAction(() => onOpenLiveVoice?.())}
             testId="mobile-action-live-voice"
           />

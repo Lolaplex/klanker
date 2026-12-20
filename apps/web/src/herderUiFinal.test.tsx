@@ -91,17 +91,19 @@ describe("HERDER-UI-FINAL oracle (a): MAIN-3B legacy chrome is gone", () => {
 });
 
 describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary navigation", () => {
-  it("renders the Main-Klanker identity, direct surfaces, mission count and workspace footer", async () => {
+  it("renders direct surfaces, mission count and workspace footer without duplicate identity chrome", async () => {
     const r = await renderRail(railProps({ herderActive: true, activeMissionCount: 2 }));
     try {
       const rail = document.querySelector('[data-testid="primary-rail"]') as HTMLElement;
       assert.ok(rail, "primary rail missing");
-      assert.equal((rail.querySelector('[data-testid="main-client-rail-name"]')?.textContent || "").trim(), "Klanker");
-      assert.ok(rail.querySelector('[data-testid="main-client-rail-identity"]'), "Main-Klanker identity missing");
-      assert.ok(rail.querySelector('[data-testid="herder-active-dot"]'), "background-work status dot missing");
-      for (const id of ["herder", "missions", "specialists", "plugins", "computer-use"]) {
+      assert.equal(rail.querySelector('[data-testid="main-client-rail-name"]'), null, "duplicate Klanker name rendered in the rail");
+      assert.equal(rail.querySelector('[data-testid="main-client-rail-identity"]'), null, "duplicate Klanker identity rendered in the rail");
+      assert.equal(rail.querySelector('[data-testid="herder-active-dot"]'), null, "background-work status dot must stay in the topbar identity");
+      for (const id of ["herder", "missions", "specialists", "plugins"]) {
         assert.ok(rail.querySelector(`[data-testid="primary-rail-${id}"]`), `rail entry ${id} missing`);
       }
+      assert.ok((rail.querySelector('[data-testid="primary-rail-herder"]')?.textContent || "").includes("Chat"), "Chat nav label missing");
+      assert.equal(rail.querySelector('[data-testid="primary-rail-computer-use"]'), null, "Computer Use must not consume primary rail chrome");
       assert.equal((rail.querySelector('[data-testid="missions-active-count"]')?.textContent || "").trim(), "2");
       assert.ok(rail.querySelector('[data-testid="workspace-switcher-footer"]'), "workspace switcher footer missing");
     } finally {
@@ -113,10 +115,10 @@ describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary
     const selected: string[] = [];
     const r = await renderRail(railProps({ onSelect: (view: string) => selected.push(view) }));
     try {
-      for (const id of ["herder", "missions", "specialists", "plugins", "computer-use"]) {
+      for (const id of ["herder", "missions", "specialists", "plugins"]) {
         await click(document.querySelector(`[data-testid="primary-rail-${id}"]`) as HTMLElement);
       }
-      assert.deepEqual(selected, ["herder", "missions", "specialists", "plugins", "computer-use"]);
+      assert.deepEqual(selected, ["herder", "missions", "specialists", "plugins"]);
     } finally {
       r.unmount();
     }
@@ -162,7 +164,7 @@ describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar
     }
   });
 
-  it("Header renders the `<Main Klanker> · <workspace>` context pill", async () => {
+  it("Header renders Klanker identity left and passive workspace context", async () => {
     const { Header } = await import("./components/Header.tsx");
     const r = await renderInDom(
       React.createElement(Header, {
@@ -170,6 +172,7 @@ describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar
         selWs: "mainpc",
         workspaceLabel: "mainpc",
         mainClientName: "Klanker",
+        mainClientActive: true,
         status: null as never,
         onOpenDevices: () => {},
         onOpenSettings: () => {},
@@ -179,12 +182,15 @@ describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar
       } as never)
     );
     try {
-      const ctx = document.querySelector('[data-testid="topbar-context-pill"]') as HTMLElement;
-      assert.ok(ctx, "topbar context pill missing");
-      assert.ok(ctx.textContent?.includes("Klanker"), "Main-Klanker name missing in topbar context");
-      assert.ok(ctx.textContent?.includes("·"), "`·` separator missing in topbar context");
-      assert.ok(ctx.textContent?.includes("mainpc"), "workspace missing in topbar context");
-      assert.ok(document.querySelector('[data-testid="main-client-topbar-identity"]'), "mobile Main-Klanker identity entry missing");
+      assert.ok(document.querySelector('[data-testid="topbar-identity-slot"]'), "desktop topbar identity slot missing");
+      assert.equal((document.querySelector('[data-testid="klanker-identity-name"]')?.textContent || "").trim(), "Klanker");
+      assert.ok(document.querySelector('[data-testid="main-client-topbar-identity"]'), "mobile Klanker identity entry missing");
+      assert.ok(document.querySelector('[data-testid="herder-active-dot"]'), "background-work status dot missing from topbar identity");
+      const ctx = document.querySelector('[data-testid="workspace-context-label"]') as HTMLElement;
+      assert.ok(ctx, "passive workspace context missing");
+      assert.ok(ctx.textContent?.includes("mainpc"), "workspace missing in passive context");
+      assert.equal(document.querySelector('[data-testid="topbar-context-pill"]'), null, "legacy topbar context pill resurrected");
+      assert.equal(document.querySelector('[data-testid="workspace-context-pill"]'), null, "legacy workspace switch pill resurrected");
     } finally {
       r.unmount();
     }
