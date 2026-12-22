@@ -7,6 +7,7 @@ import { attachSessionArtifacts, eventsToMessages, mergeMessages } from "../chat
 import { fetchSWR, onSWRInvalidation, peekSWR, subscribeSWR } from "../services/swrCache";
 import { sessionEventsKey } from "../services/sessionCache";
 import { publishTurnEvent } from "../turnStream";
+import { subscribeRelayEventFanout } from "./useRelayEvents";
 
 /**
  * Session history sync for the open chat: reconcile against server trace
@@ -57,7 +58,6 @@ export function useChatSync(args: {
     remoteActiveRef.current = false;
     setRemoteActive(false);
     const apply = (restored: ChatMessage[]) => {
-      if (restored.length === 0) return;
       setChats((prev) =>
         mapChat(prev, key, chatId, (item) => {
           if (busyForChat(turnBusyRef.current, chatId)) return item;
@@ -70,6 +70,11 @@ export function useChatSync(args: {
     };
     const eventsKey = sessionEventsKey(inst.id, ws, persona, session);
     let streamedTurnEnd = false;
+    // /v1/runs/active is authoritative. The trace heuristic alone races a
+    // just-registered run whose first trace row has not landed yet, and a
+    // quiet long-running turn may emit no trace rows for minutes.
+    let authoritativeActive = false;
+    let authoritativeSince = 0;
     const processEvents = (events: NonNullable<Awaited<ReturnType<typeof api.sessionEvents>>>) => {
       // A foreign turn is in flight when the newest trace event is anything
       // but an assistant message (user msg awaiting reply, tool_call, …) and
@@ -78,7 +83,15 @@ export function useChatSync(args: {
       const lastTs = lastEv ? Date.parse(String(lastEv.ts || "")) : NaN;
       const settled =
         !lastEv || (lastEv.type === "message" && lastEv.metadata?.role === "assistant");
-      const active = !settled && Number.isFinite(lastTs) && Date.now() - lastTs < 120_000;
+      if (
+        authoritativeActive &&
+        settled &&
+        Number.isFinite(lastTs) &&
+        lastTs >= authoritativeSince - 1_000
+      ) {
+        authoritativeActive = false;
+      }
+      const active = authoritativeActive || (!settled && Number.isFinite(lastTs) && Date.now() - lastTs < 120_000);
       const wasRemote = remoteActiveRef.current;
       remoteActiveRef.current = active;
       setRemoteActive(active);
@@ -133,9 +146,14 @@ export function useChatSync(args: {
           // replays the current run, not the session history before it.
           void run(true);
           if (active) {
+            authoritativeActive = true;
+            const startedAt = Number((active as { started_at?: unknown }).started_at || 0);
+            authoritativeSince = Number.isFinite(startedAt) && startedAt > 0 ? startedAt * 1000 : Date.now();
             remoteActiveRef.current = true;
             setRemoteActive(true);
             maybeAttach(active.run_id || active.run || active.active_run_id || undefined);
+          } else {
+            authoritativeActive = false;
           }
         })
         .catch(() => void run(force));
@@ -200,7 +218,8 @@ export function useChatSync(args: {
                         role: "klanker",
                         content: text,
                         timestamp: new Date().toISOString(),
-                      },
+                        streaming: true,
+                      } as ChatMessage & { streaming: boolean },
                     ],
                   };
                 })
@@ -224,6 +243,22 @@ export function useChatSync(args: {
         if (ended || remoteActiveRef.current) void run(true);
       })();
     };
+    // A foreign device starting a turn in this exact session is a live-attach
+    // signal, not merely a sidebar invalidation. Probe the authoritative
+    // active-run endpoint immediately; resumeOrReconcile then attaches the
+    // run stream and reconciles the persisted transcript in parallel.
+    const offRunStarted = subscribeRelayEventFanout((ev) => {
+      if (ev.kind !== "run.started") return;
+      const payload = ev.payload || {};
+      const evWs = String(payload.workspace ?? payload.ws_id ?? ev.workspace ?? "").trim();
+      const evSession = String(payload.session ?? payload.session_id ?? "").trim();
+      const evPersona = String(payload.persona ?? "").trim();
+      if (!evSession || evSession !== session) return;
+      if (evWs && evWs !== ws) return;
+      if (evPersona && evPersona !== persona) return;
+      if (busyForChat(turnBusyRef.current, chatId)) return;
+      resumeOrReconcile(true);
+    });
     resumeOrReconcile();
     document.addEventListener("visibilitychange", onVisible);
     // Cheap sync: one raw JSONL line per tick; the heavy events pull only runs
@@ -240,8 +275,7 @@ export function useChatSync(args: {
           const rearm = () => tickPoll();
           if (
             document.visibilityState !== "visible" ||
-            busyForChat(turnBusyRef.current, chatId) ||
-            !remoteActiveRef.current
+            busyForChat(turnBusyRef.current, chatId)
           ) {
             rearm();
             return;
@@ -266,6 +300,7 @@ export function useChatSync(args: {
     return () => {
       offCache();
       offInvalidation();
+      offRunStarted();
       document.removeEventListener("visibilitychange", onVisible);
       window.clearTimeout(pollTimer);
       remoteActiveRef.current = false;

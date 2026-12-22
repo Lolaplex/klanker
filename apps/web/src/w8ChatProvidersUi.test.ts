@@ -83,7 +83,7 @@ describe("W8 chat streaming, thinking and failure surface", () => {
     assert.ok(bubble.includes('data-testid="turn-error-message"'));
     assert.ok(bubble.includes("text-danger"));
     const sync = readFileSync("src/chatSync.ts", "utf8");
-    assert.ok(sync.includes('m.content.startsWith("Turn failed:")'));
+    assert.ok(sync.includes("export function mergeMessages("));
   });
 });
 

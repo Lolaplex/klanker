@@ -95,6 +95,49 @@ def _emit_local_event(kind: str, payload: dict | None = None, *,
         pass
 
 
+def run_control_payload(kind: str, *, workspace: str, session_id: str,
+                        run_id: str, host_id: str) -> dict:
+    """Canonical ephemeral live-run control frame payload."""
+    return {
+        "v": 2,
+        "op": "run.control",
+        "ws": str(workspace or ""),
+        "event": str(kind or ""),
+        "workspace": str(workspace or ""),
+        "session_id": str(session_id or ""),
+        "run_id": str(run_id or ""),
+        "host_id": str(host_id or ""),
+        "ts": time.time(),
+    }
+
+
+def _is_run_control_payload(payload: dict) -> bool:
+    return int((payload or {}).get("v") or 0) == 2 and \
+        str((payload or {}).get("op") or "") == "run.control" and \
+        str((payload or {}).get("event") or "") in ("run.started", "run.done")
+
+
+def _emit_run_control(payload: dict) -> None:
+    """Project one replicated live-run control signal onto this relay bus."""
+    kind = str((payload or {}).get("event") or "")
+    ws_id = str((payload or {}).get("workspace") or (payload or {}).get("ws") or "")
+    if kind not in ("run.started", "run.done") or not ws_id:
+        return
+    run_id = str((payload or {}).get("run_id") or "")
+    body = {
+        "workspace": ws_id,
+        "ws_id": ws_id,
+        "session_id": str((payload or {}).get("session_id") or ""),
+        "session": str((payload or {}).get("session_id") or ""),
+        "run_id": run_id,
+        "run": run_id,
+        "id": run_id,
+        "host_id": str((payload or {}).get("host_id") or ""),
+        "source": "sync",
+    }
+    _emit_local_event(kind, body, workspace=ws_id)
+
+
 def _fleet_scrub_keys() -> dict:
     """Fleet scrub key generations held in this host's vault (klanker#316).
 
@@ -1681,6 +1724,10 @@ class WsSync:
     # -- receive side ---------------------------------------------------
 
     def on_op(self, payload: dict) -> None:
+        if _is_run_control_payload(payload):
+            if str((payload or {}).get("ws") or "") == self.ws_id:
+                _emit_run_control(payload)
+            return
         if int((payload or {}).get("v") or 0) == 2 and \
                 str((payload or {}).get("op") or "") == "events":
             self.on_events(payload)
@@ -1907,6 +1954,54 @@ class WsSync:
                 if row is not None:
                     entries.append(row)
         return entries
+
+
+def workspace_deleted_tombstone(host, ws_id: str) -> dict:
+    """Local proof that ``ws_id`` was user-deleted (empty dict when absent).
+
+    The user catalog is the primary subtraction plane. Workspace-store
+    ``ws_meta`` rows are checked too so a peer that has not converged the user
+    plane yet still refuses stale desired-state announces while the lifecycle
+    datom is locally available.
+    """
+    ws_id = str(ws_id or "").strip()
+    if not ws_id:
+        return {}
+    try:
+        from .ownership import owner_uid, read_user_workspaces
+
+        uid = owner_uid(host, create=False)
+        if uid:
+            for row in read_user_workspaces(host, uid):
+                if str(row.get("workspace_id") or "") == ws_id and \
+                        str(row.get("status") or "") == "deleted":
+                    return {"source": "user_catalog", "row": dict(row)}
+    except Exception:  # noqa: BLE001 - catalog uncertainty falls through to ws truth
+        pass
+    try:
+        from .ws_lifecycle import read_workspace_lifecycle_file
+
+        candidates = []
+        try:
+            if host.workspace_exists(ws_id):
+                candidates.append(Path(host.workspace(ws_id).dir))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            for row in host.list_archived_workspaces():
+                if str(row.get("id") or "") == ws_id:
+                    candidates.append(Path(str(row.get("dir") or "")))
+        except Exception:  # noqa: BLE001
+            pass
+        for path in candidates:
+            state, ord_key = read_workspace_lifecycle_file(path, ws_id)
+            deleted = str(state.get("lifecycle_state") or "").lower() == "deleted" or \
+                str(state.get("deleted") or "").lower() == "true"
+            if deleted:
+                return {"source": "ws_meta", "dir": path, "state": state, "ord": ord_key}
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
 
 
 class SyncRuntime:
@@ -2267,6 +2362,46 @@ class SyncRuntime:
         tick consumes it, so bursts collapse into one drain (<=200ms)."""
         self._dirty.set()
 
+    def publish_run_control(self, kind: str, *, workspace: str, session_id: str,
+                            run_id: str, host_id: str) -> int:
+        """Best-effort ephemeral live-run signal fan-out over hub channels.
+
+        The signal is control, not content: it never enters the durable op log
+        and never waits for the sync tick. Spokes send it upstream as an op
+        envelope; the hub-side op handler projects it onto the hub event bus
+        and forwards it to the other workspace members.
+        """
+        ws_id = str(workspace or "")
+        if not ws_id:
+            return 0
+        payload = run_control_payload(
+            kind, workspace=ws_id, session_id=session_id,
+            run_id=run_id, host_id=host_id)
+        sent = 0
+        hub = self._hub
+        if hub is not None:
+            with self._lock:
+                entry = dict(self._ws_lookup.get(ws_id) or {})
+            for dev in sorted(entry.get("hosts") or ()):
+                try:
+                    rc = hub.publish(str(dev), "op", dict(payload))
+                    if rc is None or rc >= 0:
+                        sent += 1
+                except Exception:  # noqa: BLE001 - next member still gets the signal
+                    continue
+        with self._lock:
+            clients = dict(self._clients)
+            workers = {hub_id: list(rows) for hub_id, rows in self._client_workers.items()}
+        for hub_id, client in clients.items():
+            if not any(w.ws_id == ws_id for w in workers.get(hub_id, [])):
+                continue
+            try:
+                client.send("op", dict(payload))
+                sent += 1
+            except Exception:  # noqa: BLE001 - control lane is best-effort
+                continue
+        return sent
+
     # -- one-boot migration quarantine -----------------------------------
 
     def exclude_workspaces(self, workspace_ids) -> None:
@@ -2473,36 +2608,59 @@ class SyncRuntime:
             log.warning("ws %s: lifecycle apply gave up after 3 retries", ws_id)
 
     def _workspace_lifecycle_store_path(self, ws_id: str) -> tuple[Path | None, bool, str]:
-        """Resolve the live or newest archived store path for ``ws_id``.
+        """Resolve the store carrying the newest lifecycle truth for ``ws_id``.
 
-        Returns ``(workspace_dir, active, archive_id)``. Newest-first archive
-        order is the same order the relay archive API exposes.
+        Returns ``(workspace_dir, active, archive_id)``. A blank recreated
+        active shell must not mask an archived/deleted copy whose ``ws_meta``
+        datoms are newer; lifecycle authority is compared before physical
+        recency.
         """
         from agents_workspace import Host
 
+        from .ws_lifecycle import read_workspace_lifecycle_file
+
         host = Host.from_env()
+        active_dir = None
+        active_state: dict = {}
+        active_ord = ""
         try:
             if host.workspace_exists(ws_id):
-                return Path(host.workspace(ws_id).dir), True, ""
+                active_dir = Path(host.workspace(ws_id).dir)
+                active_state, active_ord = read_workspace_lifecycle_file(active_dir, ws_id)
         except Exception:  # noqa: BLE001
-            pass
+            active_dir = None
         try:
             rows = host.list_archived_workspaces()
         except Exception:  # noqa: BLE001
             rows = []
+        archived: list[tuple[str, str, Path, dict, str]] = []
         for row in rows:
-            if str(row.get("id") or "") == ws_id:
-                return Path(str(row.get("dir") or "")), False, str(row.get("archive_id") or "")
+            if str(row.get("id") or "") != ws_id:
+                continue
+            path = Path(str(row.get("dir") or ""))
+            state, ord_key = read_workspace_lifecycle_file(path, ws_id)
+            archived.append((ord_key, str(row.get("archive_id") or ""), path, state,
+                             str(row.get("archived_at") or "")))
+        archived.sort(key=lambda item: (item[0], item[4], item[1]), reverse=True)
+        best_archive = archived[0] if archived else None
+        if active_dir is not None:
+            if best_archive is not None and best_archive[3] and (
+                    not active_state or best_archive[0] > active_ord):
+                return best_archive[2], False, best_archive[1]
+            return active_dir, True, ""
+        if best_archive is not None:
+            return best_archive[2], False, best_archive[1]
         return None, False, ""
 
     def apply_workspace_lifecycle(self, ws_id: str) -> bool:
-        """Apply replicated archive truth to the physical workspace pool.
+        """Apply replicated lifecycle truth to the physical workspace pool.
 
-        The store projection is authoritative. Applying it uses the original
-        Host archive/restore operations under the lifecycle-write suppression
-        guard, so convergence never mints echo transitions back onto the wire.
-        Missing local copies are a no-op: provisioning/announce flow owns
-        creation, this hook owns only active <-> archived transitions.
+        The newest store projection is authoritative. Applying it uses the
+        original Host archive/restore/delete operations under lifecycle-write
+        suppression, so convergence never mints echo transitions back onto the
+        wire. Deletion first lands the local user-catalog tombstone; without
+        that durable subtraction the ownership reconciler could recreate a
+        blank shell behind the delete.
         """
         ws_id = str(ws_id)
         with self._lock:
@@ -2512,6 +2670,7 @@ class SyncRuntime:
             from agents_workspace import Host
 
             from .ws_lifecycle import (
+                _write_user_catalog_state,
                 ensure_ws_lifecycle_domains,
                 read_workspace_lifecycle,
                 suppress_lifecycle_writes,
@@ -2526,8 +2685,54 @@ class SyncRuntime:
                 state = read_workspace_lifecycle(conn, ws_id)
             finally:
                 conn.close()
-            archived = str(state.get("archived") or "").lower() == "true"
+            lifecycle_state = str(state.get("lifecycle_state") or "").lower()
+            archived = lifecycle_state == "archived" or (
+                not lifecycle_state and str(state.get("archived") or "").lower() == "true")
+            deleted = lifecycle_state == "deleted" or \
+                str(state.get("deleted") or "").lower() == "true"
             host = Host.from_env()
+            if deleted:
+                # The user-plane tombstone is the durable subtraction that
+                # prevents reconcile/announce resurrection after the physical
+                # store is gone. Failing here is retryable and fail-closed.
+                _write_user_catalog_state(
+                    host, ws_id, "deleted", node=self.local_node())
+                self.retire_workspace_workers(ws_id)
+                with suppress_lifecycle_writes():
+                    if host.workspace_exists(ws_id):
+                        host.delete(ws_id, hard=True)
+                    try:
+                        archived_rows = [
+                            row for row in host.list_archived_workspaces()
+                            if str(row.get("id") or "") == ws_id]
+                    except Exception:  # noqa: BLE001
+                        archived_rows = []
+                    for row in archived_rows:
+                        aid = str(row.get("archive_id") or "")
+                        if aid:
+                            host.purge_archived_workspace(aid)
+                log.info("ws %s: applied synced delete lifecycle", ws_id)
+                _emit_local_event(
+                    "workspace.changed",
+                    {"source": "sync", "action": "delete", "ws": ws_id},
+                    workspace=ws_id)
+                with self._lock:
+                    self._lifecycle_attempts.pop(ws_id, None)
+                return True
+
+            live_exists = False
+            try:
+                live_exists = host.workspace_exists(ws_id)
+            except Exception:  # noqa: BLE001
+                live_exists = bool(active)
+            if not active and live_exists:
+                # A resurrected same-id active shell must not mask or block
+                # the archived store that carries newer lifecycle truth.
+                self.retire_workspace_workers(ws_id)
+                with suppress_lifecycle_writes():
+                    host.delete(ws_id)
+                active = False
+                live_exists = False
             if archived and active:
                 self.retire_workspace_workers(ws_id)
                 with suppress_lifecycle_writes():
@@ -2540,7 +2745,7 @@ class SyncRuntime:
                 with self._lock:
                     self._lifecycle_attempts.pop(ws_id, None)
                 return True
-            if not archived and not active and archive_id:
+            if not archived and not active and not live_exists and archive_id:
                 self.retire_workspace_workers(ws_id)
                 with suppress_lifecycle_writes():
                     host.restore_workspace(archive_id)
@@ -2679,6 +2884,13 @@ class SyncRuntime:
             return False
         sender = str(getattr(client, "hub_id", "") or "hub")
         host = Host.from_env()
+        tombstone = workspace_deleted_tombstone(host, ws_id)
+        if tombstone:
+            self._policy_mark_seen(sender, ws_id, payload)
+            log.warning(
+                "ws %s: announce from %s rejected — user deletion tombstone (%s)",
+                ws_id, sender, tombstone.get("source") or "local")
+            return False
         origin = str(payload.get("origin_host_id") or "").strip()
         if not host.workspace_exists(ws_id):
             ws = _create_workspace(
@@ -2814,6 +3026,18 @@ class SyncRuntime:
                     log.warning(
                         "ws %s: dropping op from non-member device %s",
                         ws_id, device_id)
+                    return
+                if _is_run_control_payload(payload):
+                    # Ephemeral control plane: project onto the hub's relay
+                    # bus, then forward to workspace members without entering
+                    # the durable datom op log or ack/cursor machinery.
+                    _emit_run_control(payload)
+                    with self._lock:
+                        entry = dict(self._ws_lookup.get(ws_id) or {})
+                    for dev in sorted(entry.get("hosts") or ()):
+                        if str(dev) == str(device_id):
+                            continue
+                        hub.publish(str(dev), "op", dict(payload))
                     return
                 w = self._hub_worker(device_id, ws_id)
                 if w is None:
@@ -3050,6 +3274,13 @@ class SyncRuntime:
         except ValueError as exc:
             log.warning("ws %s: announce metadata rejected on hub: %s",
                         ws_id, exc)
+            return
+        tombstone = workspace_deleted_tombstone(host, ws_id)
+        if tombstone:
+            self._policy_mark_seen(device_id, ws_id, payload)
+            log.warning(
+                "ws %s: announce from %s rejected on hub — user deletion tombstone (%s)",
+                ws_id, device_id, tombstone.get("source") or "local")
             return
         origin = str(payload.get("origin_host_id") or "").strip()
         exists = host.workspace_exists(ws_id)
@@ -3904,10 +4135,48 @@ def sync_workspaces() -> dict:
     from agents_workspace import Workspace
 
     out = {}
-    active_workspaces = Workspace.list_all()
-    archived_by_id = {str(ws.id): ws for ws in _archived_workspace_objects()}
-    for ws in active_workspaces:
-        archived_by_id.pop(str(ws.id), None)  # active path wins after restore
+    active_workspaces = list(Workspace.list_all())
+    archived_candidates: dict[str, list] = {}
+    for ws in _archived_workspace_objects():
+        archived_candidates.setdefault(str(ws.id), []).append(ws)
+    archived_by_id = {}
+    if archived_candidates:
+        from .ws_lifecycle import read_workspace_lifecycle_file
+
+        def truth(ws_obj) -> tuple[dict, str]:
+            try:
+                return read_workspace_lifecycle_file(Path(ws_obj.dir), str(ws_obj.id))
+            except Exception:  # noqa: BLE001
+                return {}, ""
+
+        for ws in list(active_workspaces):
+            ws_id = str(ws.id)
+            candidates = archived_candidates.get(ws_id) or []
+            if not candidates:
+                continue
+            best = max(candidates, key=lambda row: (
+                truth(row)[1], str(getattr(row, "archived_at", "") or ""), str(row.dir)))
+            active_state, active_ord = truth(ws)
+            archive_state, archive_ord = truth(best)
+            if archive_state and (not active_state or archive_ord > active_ord):
+                # The archive carries newer lifecycle truth than a recreated
+                # active shell. Desired state must follow that truth rather
+                # than silently re-announcing the blank shell.
+                archived_by_id[ws_id] = best
+                active_workspaces.remove(ws)
+            # Otherwise the active copy is a real restore/newer truth and the
+            # stranded archive stays off the desired-state wire.
+        active_ids = {str(ws.id) for ws in active_workspaces}
+        for ws_id, candidates in archived_candidates.items():
+            if ws_id in active_ids or ws_id in archived_by_id:
+                continue
+            archived_by_id[ws_id] = max(candidates, key=lambda row: (
+                truth(row)[1], str(getattr(row, "archived_at", "") or ""), str(row.dir)))
+    else:
+        active_ids = {str(ws.id) for ws in active_workspaces}
+        for ws in _archived_workspace_objects():
+            if str(ws.id) not in active_ids and str(ws.id) not in archived_by_id:
+                archived_by_id[str(ws.id)] = ws
     for ws in [*active_workspaces, *archived_by_id.values()]:
         syncable = getattr(ws, "is_syncable", None)
         if callable(syncable):

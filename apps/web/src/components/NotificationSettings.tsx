@@ -424,7 +424,7 @@ export function NotificationSettings({
   const systemChannelOn = desktop ? effectivePrefs.channels.desktop : effectivePrefs.channels.web_push;
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4" data-testid="notification-settings">
+    <div className="space-y-4" data-testid="notification-settings">
       {prefsLoading && <p className="text-[10px] text-ink-dim">loading notification preferences…</p>}
       {prefsUnsupported && (
         <p className="rounded-md border border-subtle px-2.5 py-2 text-[11px] text-ink-dim" data-testid="notification-prefs-unsupported">

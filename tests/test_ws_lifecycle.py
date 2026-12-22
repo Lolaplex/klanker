@@ -36,12 +36,14 @@ def _lifecycle_hooks():
 
     original_delete = Host.delete
     original_restore = Host.restore_workspace
+    original_purge = Host.purge_archived_workspace
     try:
         install_workspace_lifecycle_hooks()
         yield
     finally:
         Host.delete = original_delete
         Host.restore_workspace = original_restore
+        Host.purge_archived_workspace = original_purge
 
 
 def test_lifecycle_write_and_projection_roundtrip(tmp_path, monkeypatch):
@@ -154,13 +156,32 @@ def test_sync_runtime_applies_replicated_archive_and_restore_truth(tmp_path, mon
         assert host.list_archived_workspaces() == []
 
 
-def test_hard_delete_does_not_mint_lifecycle_truth(tmp_path, monkeypatch):
+def test_hard_delete_mints_terminal_lifecycle_truth_before_removal(tmp_path, monkeypatch):
     host = _host(tmp_path, monkeypatch)
     ws = _create_pair(host)
+    import klanker.ws_lifecycle as lifecycle
+    from klanker.ownership import read_user_workspaces
+
+    calls = []
+    real_write = lifecycle.write_workspace_lifecycle
+
+    def spy_write(*args, **kwargs):
+        calls.append(dict(kwargs))
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(lifecycle, "write_workspace_lifecycle", spy_write)
     with _lifecycle_hooks():
         host.delete("wsx", hard=True)
         assert not (ws.dir / "store.db").exists()
         assert host.list_archived_workspaces() == []
+    assert calls and calls[0]["deleted"] is True
+    assert calls[0]["lifecycle_state"] == "deleted"
+    uid = host.owner_user_id(create=False)
+    row = next(row for row in read_user_workspaces(host, uid)
+               if row["workspace_id"] == "wsx")
+    assert row["status"] == "deleted"
+    assert row["deleted_at"]
+    assert row["lifecycle_epoch"] > 0
 
 
 def test_synced_archive_refuses_to_move_when_lifecycle_write_fails(tmp_path, monkeypatch):

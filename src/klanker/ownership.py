@@ -326,7 +326,12 @@ def owner_uid(host, *, create: bool = False) -> str:
 
 
 def user_store_path(host, uid: str) -> Path:
-    return Path(host.users_dir) / str(uid) / "store.db"
+    if hasattr(host, "users_dir"):
+        return Path(host.users_dir) / str(uid) / "store.db"
+    root = Path(host)
+    if root.name == "users":
+        return root / str(uid) / "store.db"
+    return root / "users" / str(uid) / "store.db"
 
 
 def user_device_entity(uid: str, device_id: str) -> str:
@@ -453,14 +458,29 @@ def read_user_devices(
     return rows
 
 
+def _lifecycle_epoch(value=None, existing=None) -> int:
+    """Monotonic per-row lifecycle epoch, tolerant of clock skew/replay."""
+    try:
+        candidate = int(value if value is not None else time.time_ns())
+    except (TypeError, ValueError):
+        candidate = int(time.time_ns())
+    try:
+        prior = int(existing or 0)
+    except (TypeError, ValueError):
+        prior = 0
+    return max(candidate, prior + 1)
+
+
 def upsert_user_workspace(host, uid: str, workspace_id: str, *, node: str = "local", **row) -> bool:
     uid = str(uid or "").strip()
     workspace_id = str(workspace_id or "").strip()
     if not uid or not workspace_id:
         raise ValueError("uid and workspace_id are required")
+    explicit_restore = bool(row.pop("_restore", False) or row.pop("allow_restore", False))
     existing_rows = [old for old in read_user_workspaces(host, uid)
                      if old.get("workspace_id") == workspace_id]
     existing = dict(existing_rows[0]) if existing_rows else {}
+    existing_status = str(existing.get("status") or "active")
 
     def _value(key: str, default):
         if key in row:
@@ -469,16 +489,70 @@ def upsert_user_workspace(host, uid: str, workspace_id: str, *, node: str = "loc
             return existing.get(key)
         return default
 
+    status = str(_value("status", "active") or "active")
+    if existing_status in ("archived", "deleted") and status == "active" and not explicit_restore:
+        # Enrollment and ordinary share/compile writes are additive. They may
+        # touch role/hub fields, but they never reopen a lifecycle tombstone;
+        # only the explicit restore path may do that.
+        status = existing_status
     attrs = {
         "user_ws:workspace_id": workspace_id,
         "user_ws:role": str(_value("role", "owner") or "owner"),
         "user_ws:hub_url": str(_value("hub_url", "") or ""),
         "user_ws:grant_sig": str(_value("grant_sig", "") or ""),
-        "user_ws:status": str(_value("status", "active") or "active"),
+        "user_ws:status": status,
         "user_ws:joined_at": str(_value("joined_at", utc_now()) or utc_now()),
+        "user_ws:deleted_at": str(_value("deleted_at", "") or ""),
+        "user_ws:lifecycle_epoch": _lifecycle_epoch(
+            _value("lifecycle_epoch", 0), existing.get("lifecycle_epoch"))
+        if "lifecycle_epoch" in row else int(existing.get("lifecycle_epoch") or 0),
     }
     return upsert_store_record(
         user_store_path(host, uid), user_ws_entity(uid, workspace_id), attrs, node=node
+    )
+
+
+def tombstone_user_workspace(host_dir, uid: str, ws_id: str, *, status: str = "deleted",
+                             epoch=None, node: str = "local") -> bool:
+    """Write the user-wide terminal/non-materializing workspace tombstone.
+
+    ``host_dir`` may be a Host object, the host root, or the host ``users``
+    directory. Deleted rows are terminal for passive enrollment; archived rows
+    are non-materializing until the explicit restore path flips them active.
+    """
+    status = str(status or "").strip().lower()
+    if status not in ("archived", "deleted"):
+        raise ValueError("workspace tombstone status must be archived or deleted")
+    uid = str(uid or "").strip()
+    ws_id = str(ws_id or "").strip()
+    if not uid or not ws_id:
+        raise ValueError("uid and workspace_id are required")
+    existing_rows = [old for old in read_user_workspaces(host_dir, uid)
+                     if old.get("workspace_id") == ws_id]
+    existing = dict(existing_rows[0]) if existing_rows else {}
+    lifecycle_epoch = _lifecycle_epoch(epoch, existing.get("lifecycle_epoch"))
+    return upsert_user_workspace(
+        host_dir,
+        uid,
+        ws_id,
+        node=node,
+        status=status,
+        deleted_at=utc_now() if status == "deleted" else str(existing.get("deleted_at") or ""),
+        lifecycle_epoch=lifecycle_epoch,
+    )
+
+
+def restore_user_workspace(host_dir, uid: str, ws_id: str, *, node: str = "local") -> bool:
+    """Explicitly reopen an archived/deleted catalog row after a restore."""
+    return upsert_user_workspace(
+        host_dir,
+        uid,
+        ws_id,
+        node=node,
+        status="active",
+        deleted_at="",
+        lifecycle_epoch=_lifecycle_epoch(),
+        _restore=True,
     )
 
 
@@ -494,6 +568,11 @@ def read_user_workspaces(host, uid: str) -> list[dict]:
         row["hub_url"] = str(row.get("user_ws:hub_url") or "")
         row["grant_sig"] = str(row.get("user_ws:grant_sig") or "")
         row["joined_at"] = str(row.get("user_ws:joined_at") or "")
+        row["deleted_at"] = str(row.get("user_ws:deleted_at") or "")
+        try:
+            row["lifecycle_epoch"] = int(row.get("user_ws:lifecycle_epoch") or 0)
+        except (TypeError, ValueError):
+            row["lifecycle_epoch"] = 0
         out.append(row)
     return sorted(out, key=lambda r: r["workspace_id"])
 
@@ -1189,18 +1268,55 @@ def project_workspace_devices(host, ws, devices, *, cataloged: bool = False) -> 
     return True
 
 
+def _archived_rows_for_workspace(host, ws_id: str) -> list[dict]:
+    try:
+        rows = host.list_archived_workspaces()
+    except Exception:  # noqa: BLE001 - older/broken host exposes no archive list
+        return []
+    return [row for row in rows if str(row.get("id") or "") == str(ws_id)]
+
+
+def _apply_user_workspace_lifecycle(host, ws_id: str, status: str) -> bool:
+    """Quiesce one local copy already condemned by the user catalog.
+
+    The catalog row is authoritative in the user plane. This pass performs only
+    the physical effect and intentionally suppresses fresh lifecycle datoms:
+    re-minting them here would create echo storms without adding truth.
+    """
+    from .ws_lifecycle import _quiesce_workspace_workers, suppress_lifecycle_writes
+
+    changed = False
+    _quiesce_workspace_workers(str(ws_id))
+    with suppress_lifecycle_writes():
+        if status == "deleted":
+            if host.workspace_exists(ws_id):
+                host.delete(ws_id, hard=True)
+                changed = True
+            for row in _archived_rows_for_workspace(host, ws_id):
+                archive_id = str(row.get("archive_id") or "")
+                if archive_id:
+                    host.purge_archived_workspace(archive_id)
+                    changed = True
+        elif status == "archived" and host.workspace_exists(ws_id):
+            host.delete(ws_id)
+            changed = True
+    return changed
+
+
 def reconcile_user_wide_state(host=None, *, node: str = "local") -> dict:
     """One additive ownership reconcile pass used by the serve sync tick.
 
     Steps are deliberately ordered: mirror devices, enroll local workspaces,
-    merge/compile the user sync projection, materialize missing catalog rows,
-    then compile every workspace's legacy device projection.
+    apply terminal catalog tombstones, merge/compile the user sync projection,
+    materialize missing ACTIVE catalog rows, then compile every workspace's
+    legacy device projection. Archived/deleted rows are never materialized.
     """
     if host is None:
         from agents_workspace import Host
 
         host = Host.from_env()
-    stats = {"uid": "", "devices": [], "cataloged": [], "created": [], "projected": [], "changed": False}
+    stats = {"uid": "", "devices": [], "cataloged": [], "created": [],
+             "projected": [], "lifecycle_applied": [], "changed": False}
     uid = owner_uid(host, create=False)
     stats["uid"] = uid
     if not uid:
@@ -1210,6 +1326,26 @@ def reconcile_user_wide_state(host=None, *, node: str = "local") -> dict:
     stats["changed"] = bool(dev.get("changed")) or stats["changed"]
     enrolled = enroll_local_workspaces(host, node=node)
     stats["changed"] = bool(enrolled.get("changed")) or stats["changed"]
+
+    # Subtract before union materialization: a tombstoned catalog row must
+    # never recreate the blank same-id shell that used to strand the archived
+    # store behind an empty active one.
+    try:
+        catalog_rows = read_user_workspaces(host, uid)
+    except Exception:  # noqa: BLE001 - catalog read retries next tick
+        catalog_rows = []
+    for row in catalog_rows:
+        status = str(row.get("status") or "active")
+        ws_id = str(row.get("workspace_id") or "")
+        if status not in ("archived", "deleted") or not ws_id:
+            continue
+        try:
+            if _apply_user_workspace_lifecycle(host, ws_id, status):
+                stats["lifecycle_applied"].append(ws_id)
+                stats["changed"] = True
+        except Exception as exc:  # noqa: BLE001 - one bad ws must not stop fleet reconciliation
+            log.warning("ws %s: user lifecycle apply failed: %s", ws_id, exc)
+
     device_rows = None if dev.get("store_write_error") else list(dev.get("rows") or [])
     sync_hosts = reconcile_user_sync_hosts(host, node=node, device_rows=device_rows)
     stats["changed"] = bool(sync_hosts.get("changed")) or stats["changed"]

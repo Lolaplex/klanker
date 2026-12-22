@@ -697,7 +697,7 @@ describe("settings restart", () => {
       } as never)
     );
     try {
-      const hostTab = [...document.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Host & Desktop") as HTMLElement;
+      const hostTab = [...document.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "This Host & Desktop") as HTMLElement;
       await act(async () => hostTab.click());
       const button = [...document.querySelectorAll("button")].find((item) => item.textContent === "Show the start steps again") as HTMLButtonElement;
       assert.ok(button, "restart control missing");

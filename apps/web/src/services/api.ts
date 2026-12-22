@@ -55,7 +55,7 @@ import type {
   WsInboxPersona,
   WsInvite,
 } from "../types/klanker";
-import { parseSseChunk, parseStoreListResponse } from "../relayEvents.ts";
+import { parseStoreListResponse } from "../relayEvents.ts";
 import { safeArtifactPath } from "../artifacts.ts";
 import { incompatibleRelayDetail } from "../relayCompat.ts";
 import { remoteMountId } from "../hostPicker.ts";
@@ -333,6 +333,44 @@ export function httpErrorMessage(status: number, body: string): string {
   return `${status}${msg ? `: ${String(msg).slice(0, 300)}` : ""}`;
 }
 
+/** Parse one `/v1/events` SSE frame. The relay carries the resume cursor in
+ *  both the SSE `id:` line and the JSON `id`/`seq` fields; tolerate either so
+ *  reconnects can resume even when a proxy or older relay only preserves one. */
+function parseRelayEventFrame(frame: string): RelayEvent[] {
+  let eventName = "";
+  let sseId = "";
+  const dataLines: string[] = [];
+  for (const rawLine of frame.split(/\r?\n/)) {
+    const line = rawLine.trimEnd();
+    if (!line || line.startsWith(":")) continue;
+    if (line.startsWith("id:")) sseId = line.slice(3).trim();
+    else if (line.startsWith("event:")) eventName = line.slice(6).trim();
+    else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+  }
+  if (!dataLines.length) return [];
+  try {
+    const parsed = JSON.parse(dataLines.join("\n")) as Partial<RelayEvent> & { type?: unknown; seq?: unknown };
+    const kind = String(parsed.kind || parsed.type || eventName || "").trim();
+    if (!kind) return [];
+    const numeric = (value: unknown): number => {
+      const n = Number(value);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    return [{
+      id: numeric(parsed.id) || numeric(parsed.seq) || numeric(sseId),
+      kind,
+      workspace: String(parsed.workspace || ""),
+      ts: Number(parsed.ts ?? 0),
+      payload:
+        parsed.payload && typeof parsed.payload === "object"
+          ? (parsed.payload as Record<string, unknown>)
+          : {},
+    }];
+  } catch {
+    return [];
+  }
+}
+
 /** Build the authenticated relay URL for an artifact ref (klanker#219).
  *  Mounted remotes ride the `/v1/remote/<id>` prefix, same-origin web calls
  *  authenticate by cookie, desktop by bearer — the path shape is identical.
@@ -385,6 +423,10 @@ async function authedFetch(
   init: RequestInit = {}
 ): Promise<Response> {
   await hydrateSecret(inst);
+  // Pair/passkey login can mint an HttpOnly session on a cross-origin desktop
+  // loopback relay. Include cookies on credentialed CORS surfaces; bearer
+  // headers still determine the auth context whenever an instance secret exists.
+  if (!init.credentials) init = { ...init, credentials: "include" };
   if (inst.secret && init.headers) (init.headers as Record<string, string>)["Authorization"] = `Bearer ${inst.secret}`;
   let res = await fetch(url, init);
   if (res.status === 401 && caps.keyring) {
@@ -1351,13 +1393,34 @@ export const api = {
     }
   },
 
-  async authStatus(inst: KlankerInstance): Promise<{ authenticated: boolean; enabled: boolean; user: string; cookie_warning?: string }> {
-    const r = await req<{ authenticated?: boolean; enabled?: boolean; user?: string; cookie_warning?: string }>(
+  async authStatus(inst: KlankerInstance): Promise<{
+    authenticated: boolean;
+    enabled: boolean;
+    user: string;
+    cookie_warning?: string;
+    webauthn_available?: boolean;
+    webauthn_error?: string;
+  }> {
+    const r = await req<{
+      authenticated?: boolean;
+      enabled?: boolean;
+      user?: string;
+      cookie_warning?: string;
+      webauthn_available?: boolean;
+      webauthn_error?: string;
+    }>(
       inst,
       "/v1/auth/status",
       { headers: headers(inst) }
     );
-    return { authenticated: !!r.authenticated, enabled: !!r.enabled, user: r.user || "", cookie_warning: r.cookie_warning };
+    return {
+      authenticated: !!r.authenticated,
+      enabled: !!r.enabled,
+      user: r.user || "",
+      cookie_warning: r.cookie_warning,
+      webauthn_available: typeof r.webauthn_available === "boolean" ? r.webauthn_available : undefined,
+      webauthn_error: typeof r.webauthn_error === "string" ? r.webauthn_error : undefined,
+    };
   },
 
   /** Exchange RELAY_WEB_TOKEN for the HttpOnly cookie (same-origin). */
@@ -3334,6 +3397,7 @@ export const api = {
     const res = await fetch(`${base(inst)}/v1/pair/redeem`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "include",
       body: JSON.stringify({ token: credential }),
     });
     const text = await res.text().catch(() => "");
@@ -3404,11 +3468,16 @@ export const api = {
     inst: KlankerInstance,
     signal: AbortSignal,
     onEvent: (ev: RelayEvent) => void,
-    workspace = ""
+    workspace = "",
+    after: number | string = ""
   ): Promise<void> {
     const ws = workspace.trim();
-    const qs = ws ? `?workspace=${encodeURIComponent(ws)}` : "";
-    const res = await authedFetch(inst, `${base(inst)}/v1/events${qs}`, {
+    const qs = new URLSearchParams();
+    if (ws) qs.set("workspace", ws);
+    const cursor = String(after ?? "").trim();
+    if (cursor) qs.set("after", cursor);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const res = await authedFetch(inst, `${base(inst)}/v1/events${suffix}`, {
       headers: { ...headers(inst), Accept: "text/event-stream" },
       signal,
     });
@@ -3431,7 +3500,7 @@ export const api = {
           const sepLen = splitAt === idx ? 2 : 4;
           const frame = buf.slice(0, splitAt);
           buf = buf.slice(splitAt + sepLen);
-          for (const ev of parseSseChunk(frame)) {
+          for (const ev of parseRelayEventFrame(frame)) {
             onEvent(ev);
           }
           idx = buf.indexOf("\n\n");
@@ -4031,6 +4100,7 @@ async function localRelayFetch(
     }
     return await fetch(`${localRelayBaseUrl()}${path}`, {
       method,
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
         ...(secret ? { Authorization: `Bearer ${secret}` } : {}),

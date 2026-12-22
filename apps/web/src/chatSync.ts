@@ -93,6 +93,7 @@ function foldReaction(message: ChatMessage, metadata: Record<string, unknown>): 
 export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   const targetIndex = new Map<string, number>();
+  const seenEventIds = new Set<string>();
   for (const event of events || []) {
     const metadata = (event.metadata && typeof event.metadata === "object")
       ? event.metadata as Record<string, unknown>
@@ -100,6 +101,13 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
     const type = String(event.type ?? "").trim();
     if (type === "message" && metadata?.content) {
       const eventId = String((event as Record<string, unknown>).event_id ?? metadata.event_id ?? "").trim();
+      // Trace replication and the store projection can both surface the same
+      // logical row during read-time union. The trace event id is the only
+      // deterministic cross-lane identity; later copies fold onto the first.
+      if (eventId) {
+        if (seenEventIds.has(eventId)) continue;
+        seenEventIds.add(eventId);
+      }
       const actor = actorFrom(metadata);
       const conversation = String(metadata.conversation ?? "").trim();
       const platform = metadata.platform && typeof metadata.platform === "object"
@@ -182,24 +190,54 @@ export function messageKey(message: ChatMessage): string {
 
 /**
  * Merge server-restored messages over the local copy. localStorage is
- * per-device: a dead stream (iOS suspends the SSE fetch) leaves stranded
- * empty bubbles or "Error executing turn" text while the server completed
- * the turn. Server messages win; local messages only survive when they are
- * newer than the last server event (unsent/failed) or an error annotation
- * the server genuinely never answered.
+ * per-device: server rows are the transcript of record, while only explicit
+ * pending/streaming rows may survive as in-flight client state. Stale cached
+ * rows never resurrect a divergent transcript on another device.
  */
 export function mergeMessages(local: ChatMessage[], server: ChatMessage[]): ChatMessage[] {
-  if (!server.length) return local;
-  const lastTs = server[server.length - 1].timestamp;
+  // localStorage is a per-device cache, never a competing transcript. Only
+  // rows explicitly marked as still in flight by the sender (`pending` for
+  // an optimistic send, `streaming` for a live assistant bubble) may survive
+  // reconciliation. Everything else is server-authoritative: a stale laptop
+  // must not resurrect rows another device already replaced or never accepted.
+  const transientState = (m: ChatMessage): { pending: boolean; streaming: boolean } => {
+    const row = m as ChatMessage & { pending?: unknown; streaming?: unknown };
+    return { pending: row.pending === true, streaming: row.streaming === true };
+  };
+  const isTransient = (m: ChatMessage): boolean => {
+    const state = transientState(m);
+    return state.pending || state.streaming;
+  };
   const seen = new Set(server.map(messageKey));
-  const lastUserTs = server.reduce((acc, m) => (m.role === "user" ? m.timestamp : acc), "");
-  const serverReplied = !lastUserTs || server.some((m) => m.role === "klanker" && m.timestamp >= lastUserTs);
-  const extra = local.filter((m) => {
-    if (!m.content) return false;
-    if (m.timestamp > lastTs) return true;
+  const bodyKey = (m: ChatMessage): string => [
+    m.role,
+    m.actor?.id || m.actor?.displayName || m.actor?.username || "",
+    m.content,
+  ].join("\u0000");
+  const serverBodies = new Set(server.map(bodyKey));
+  const serverAssistantTs = server.reduce((acc, m) => {
+    if (m.role !== "klanker") return acc;
+    const ts = Date.parse(m.timestamp || "");
+    return Number.isFinite(ts) ? Math.max(acc, ts) : acc;
+  }, Number.NEGATIVE_INFINITY);
+  const keepTransient = (m: ChatMessage): boolean => {
+    if (!isTransient(m)) return false;
     if (seen.has(messageKey(m))) return false;
-    return m.role === "klanker" && (m.error || m.content.startsWith("Error") || m.content.startsWith("Turn failed:")) && !serverReplied;
-  });
+    // Once the server carries the same role/actor/body, the optimistic row
+    // has been accepted and the server row is the canonical replacement.
+    if (m.content && serverBodies.has(bodyKey(m))) return false;
+    const state = transientState(m);
+    // A terminal assistant row newer than a streaming partial means the turn
+    // already completed server-side. Keeping the partial would duplicate the
+    // final answer whenever the attach trailer is delayed or lost.
+    if (state.streaming && m.role === "klanker" && Number.isFinite(serverAssistantTs)) {
+      const localTs = Date.parse(m.timestamp || "");
+      if (!Number.isFinite(localTs) || serverAssistantTs >= localTs) return false;
+    }
+    return m.content.length > 0 || state.streaming;
+  };
+  const extra = local.filter(keepTransient);
+  if (!server.length) return extra;
   // Client-side per-message metadata (latency, thinking, token usage) is
   // never re-emitted by the server sync — carry it over onto the replacing
   // server row. Primary match is the merge key; right after a streaming

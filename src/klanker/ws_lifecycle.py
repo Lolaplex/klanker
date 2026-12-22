@@ -15,6 +15,7 @@ import json
 import logging
 from pathlib import Path
 import threading
+import time
 
 log = logging.getLogger("klanker.ws_lifecycle")
 
@@ -42,6 +43,10 @@ WS_LIFECYCLE_ATTRS = {
     "ws_meta:label": ("text", "one"),
     "ws_meta:archived": ("bool", "one"),
     "ws_meta:archived_at": ("text", "one"),
+    "ws_meta:deleted": ("bool", "one"),
+    "ws_meta:deleted_at": ("text", "one"),
+    "ws_meta:lifecycle_state": ("text", "one"),
+    "ws_meta:lifecycle_epoch": ("int", "one"),
     "ws_meta:lifecycle_host": ("text", "one"),
 }
 
@@ -94,15 +99,32 @@ def write_workspace_lifecycle(
     label: str = "",
     archived: bool,
     archived_at: str = "",
+    deleted: bool = False,
+    deleted_at: str = "",
+    lifecycle_state: str = "",
+    lifecycle_epoch=None,
     node: str = "",
 ) -> bool:
     """Write one syncable lifecycle state, or raise the store/ingest error.
 
-    ``archived_at`` is meaningful only for archive transitions; restore keeps
-    the field empty rather than inventing a second timestamp facet.
+    The state machine is ``active | archived | deleted``. Legacy callers can
+    still pass only ``archived``; deletion is terminal for passive sync and
+    carries both a timestamp and a monotonic per-row lifecycle epoch.
     """
     from agents_store import connect
     from agents_store.ingest import ingest
+
+    state = str(lifecycle_state or "").strip().lower()
+    if state and state not in ("active", "archived", "deleted"):
+        raise ValueError("workspace lifecycle_state must be active, archived, or deleted")
+    deleted = bool(deleted) or state == "deleted"
+    if not state:
+        state = "deleted" if deleted else ("archived" if archived else "active")
+    if state == "archived":
+        archived = True
+    elif state == "active":
+        archived = False
+        deleted = False
 
     ws_dir = Path(ws_dir)
     conn = connect(ws_dir / "store.db", check_same_thread=False)
@@ -111,12 +133,30 @@ def write_workspace_lifecycle(
         node = node or _node()
         origin = f"proj@{node}:ws:{ws_id}"
         entity = lifecycle_entity(ws_id)
-        stamp = archived_at or (datetime.now(timezone.utc).isoformat() if archived else "")
+        now = datetime.now(timezone.utc).isoformat()
+        stamp = archived_at or (now if archived else "")
+        deleted_stamp = deleted_at or (now if deleted else "")
+        try:
+            prior = conn.execute(
+                "SELECT v FROM v_current WHERE e = ? AND a = 'ws_meta:lifecycle_epoch'",
+                (entity,)).fetchone()
+            prior_epoch = int(str(prior[0] or 0)) if prior else 0
+        except Exception:  # noqa: BLE001 - absent/unreadable epoch starts at zero
+            prior_epoch = 0
+        try:
+            epoch = int(lifecycle_epoch if lifecycle_epoch is not None else time.time_ns())
+        except (TypeError, ValueError):
+            epoch = int(time.time_ns())
+        epoch = max(epoch, prior_epoch + 1)
         datoms = [
             (entity, "ws_meta:id", str(ws_id), True),
             (entity, "ws_meta:label", str(label or ws_id), True),
             (entity, "ws_meta:archived", "true" if archived else "false", True),
             (entity, "ws_meta:archived_at", stamp, True),
+            (entity, "ws_meta:deleted", "true" if deleted else "false", True),
+            (entity, "ws_meta:deleted_at", deleted_stamp, True),
+            (entity, "ws_meta:lifecycle_state", state, True),
+            (entity, "ws_meta:lifecycle_epoch", str(epoch), True),
             (entity, "ws_meta:lifecycle_host", node, True),
         ]
         res = ingest(conn, origin, _next_seq(conn, origin), _fresh_ord(conn, node), datoms)
@@ -139,9 +179,43 @@ def read_workspace_lifecycle(conn, ws_id: str) -> dict:
         for a, v in cur.fetchall():
             key = a.split(":", 1)[1]
             out[key] = v
+        if out and not out.get("lifecycle_state"):
+            if str(out.get("deleted") or "").lower() == "true":
+                out["lifecycle_state"] = "deleted"
+            elif str(out.get("archived") or "").lower() == "true":
+                out["lifecycle_state"] = "archived"
+            else:
+                out["lifecycle_state"] = "active"
         return out
     except Exception:  # noqa: BLE001 - older stores/projections read as absent
         return {}
+
+
+def workspace_lifecycle_ord(conn, ws_id: str) -> str:
+    """Newest lifecycle datom ord for conflict resolution across copies."""
+    entity = lifecycle_entity(ws_id)
+    try:
+        row = conn.execute(
+            "SELECT MAX(ord) FROM datom WHERE e = ? AND a LIKE 'ws_meta:%'",
+            (entity,)).fetchone()
+        return str(row[0] or "") if row else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def read_workspace_lifecycle_file(ws_dir: str | Path, ws_id: str) -> tuple[dict, str]:
+    """Read ``(state, ord)`` from one workspace dir without mutating it."""
+    store = Path(ws_dir) / "store.db"
+    if not store.is_file():
+        return {}, ""
+    from agents_store import connect
+
+    conn = connect(store, check_same_thread=False)
+    try:
+        state = read_workspace_lifecycle(conn, ws_id)
+        return state, workspace_lifecycle_ord(conn, ws_id)
+    finally:
+        conn.close()
 
 
 def _read_meta(ws_dir: Path) -> dict:
@@ -192,45 +266,85 @@ def _drain_workspace_workers(ws_id: str) -> None:
         log.debug("workspace lifecycle drain skipped", exc_info=True)
 
 
+def _synced_or_shared(meta: dict) -> bool:
+    return str((meta or {}).get("sync_policy") or "local") in ("synced", "shared")
+
+
+def _write_user_catalog_state(host, ws_id: str, status: str, *, node: str) -> None:
+    """Persist the owner user-plane catalog lifecycle row for this transition."""
+    from .ownership import restore_user_workspace, tombstone_user_workspace
+
+    user = host.ensure_owner_user()
+    if status == "active":
+        restore_user_workspace(host, user.id, ws_id, node=node)
+    else:
+        tombstone_user_workspace(host, user.id, ws_id, status=status, node=node)
+
+
+def _write_transition_truth(host, root: Path, ws_id: str, meta: dict, *,
+                            state: str, archived: bool, deleted: bool) -> None:
+    """Write both durable lifecycle planes before the physical mutation."""
+    node = _node(host)
+    write_workspace_lifecycle(
+        root,
+        ws_id,
+        label=str(meta.get("label") or ws_id),
+        archived=archived,
+        deleted=deleted,
+        lifecycle_state=state,
+        node=node,
+    )
+    _write_user_catalog_state(host, ws_id, state, node=node)
+    _drain_workspace_workers(ws_id)
+
+
+def _write_transition_best_effort(host, root: Path, ws_id: str, meta: dict, *,
+                                  state: str, archived: bool, deleted: bool,
+                                  action: str) -> None:
+    try:
+        _write_transition_truth(
+            host, root, ws_id, meta,
+            state=state, archived=archived, deleted=deleted)
+    except Exception:
+        if _synced_or_shared(meta):
+            raise  # never mutate a synced/shared workspace without convergence truth
+        log.warning("ws %s: lifecycle %s truth failed", ws_id, action, exc_info=True)
+
+
 def install_workspace_lifecycle_hooks() -> bool:
-    """Wrap Host delete/restore in this serve process.
+    """Wrap Host delete/purge/restore in this serve process.
 
     agents-workspace owns the physical move; klanker owns the syncable truth.
-    The wrapper never suppresses the original error and never blocks a hard
-    delete — only the default archive/restore lifecycle gains datoms.
+    Soft archive, hard delete, archive purge, and restore all write the
+    workspace-store lifecycle row plus the owner user-catalog row before the
+    directory mutation. Synced/shared workspaces fail closed when either
+    durable truth write fails.
     """
     try:
         from agents_workspace import Host
     except ImportError:
         return False
-    if getattr(Host.delete, "_klanker_ws_lifecycle", False):
-        return True
     original_delete = Host.delete
     original_restore = getattr(Host, "restore_workspace", None)
+    original_purge = getattr(Host, "purge_archived_workspace", None)
 
-    def delete_with_lifecycle(self, ws_id: str, *, hard: bool = False, env=None):
-        if not hard and not lifecycle_writes_suppressed():
-            root = self._workspaces_dir(env) / ws_id  # suite path contract
-            meta = _read_meta(root)
-            try:
-                write_workspace_lifecycle(
-                    root,
-                    ws_id,
-                    label=str(meta.get("label") or ws_id),
-                    archived=True,
-                    node=_node(self),
-                )
-                _drain_workspace_workers(ws_id)
-            except Exception:
-                if str(meta.get("sync_policy") or "local") in ("synced", "shared"):
-                    raise  # never archive a synced workspace without its convergence truth
-                log.warning("ws %s: lifecycle archive datom failed", ws_id, exc_info=True)
-        if not hard:
+    if not getattr(Host.delete, "_klanker_ws_lifecycle", False):
+        def delete_with_lifecycle(self, ws_id: str, *, hard: bool = False, env=None):
+            if not lifecycle_writes_suppressed():
+                root = self._workspaces_dir(env) / ws_id  # suite path contract
+                meta = _read_meta(root)
+                state = "deleted" if hard else "archived"
+                _write_transition_best_effort(
+                    self, root, ws_id, meta,
+                    state=state,
+                    archived=not hard,
+                    deleted=hard,
+                    action="delete" if hard else "archive")
             _quiesce_workspace_workers(ws_id)
-        return original_delete(self, ws_id, hard=hard, env=env)
+            return original_delete(self, ws_id, hard=hard, env=env)
 
-    delete_with_lifecycle._klanker_ws_lifecycle = True  # type: ignore[attr-defined]
-    Host.delete = delete_with_lifecycle
+        delete_with_lifecycle._klanker_ws_lifecycle = True  # type: ignore[attr-defined]
+        Host.delete = delete_with_lifecycle
 
     if callable(original_restore) and not getattr(original_restore, "_klanker_ws_lifecycle", False):
         def restore_with_lifecycle(self, archive_id: str, *, env=None):
@@ -238,23 +352,29 @@ def install_workspace_lifecycle_hooks() -> bool:
             meta = _read_meta(target)
             ws_id = str(meta.get("id") or archive_id.rsplit("-", 1)[0])
             if not lifecycle_writes_suppressed():
-                try:
-                    write_workspace_lifecycle(
-                        target,
-                        ws_id,
-                        label=str(meta.get("label") or ws_id),
-                        archived=False,
-                        archived_at="",
-                        node=_node(self),
-                    )
-                    _drain_workspace_workers(ws_id)
-                except Exception:
-                    if str(meta.get("sync_policy") or "local") in ("synced", "shared"):
-                        raise  # restore of a synced workspace must carry convergence truth
-                    log.warning("ws %s: lifecycle restore datom failed", ws_id, exc_info=True)
+                _write_transition_best_effort(
+                    self, target, ws_id, meta,
+                    state="active", archived=False, deleted=False,
+                    action="restore")
             _quiesce_workspace_workers(ws_id)
             return original_restore(self, archive_id, env=env)
 
         restore_with_lifecycle._klanker_ws_lifecycle = True  # type: ignore[attr-defined]
         Host.restore_workspace = restore_with_lifecycle
+
+    if callable(original_purge) and not getattr(original_purge, "_klanker_ws_lifecycle", False):
+        def purge_with_lifecycle(self, archive_id: str, *, env=None):
+            target = self._archive_target(archive_id, env=env)
+            meta = _read_meta(target)
+            ws_id = str(meta.get("id") or archive_id.rsplit("-", 1)[0])
+            if not lifecycle_writes_suppressed():
+                _write_transition_best_effort(
+                    self, target, ws_id, meta,
+                    state="deleted", archived=True, deleted=True,
+                    action="purge")
+            _quiesce_workspace_workers(ws_id)
+            return original_purge(self, archive_id, env=env)
+
+        purge_with_lifecycle._klanker_ws_lifecycle = True  # type: ignore[attr-defined]
+        Host.purge_archived_workspace = purge_with_lifecycle
     return True

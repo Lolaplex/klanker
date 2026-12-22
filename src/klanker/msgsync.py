@@ -46,6 +46,7 @@ MSG_ATTRS = {
     "msg:text": ("text", "one"),
     "msg:ts": ("instant", "one"),
     "msg:host": ("text", "one"),
+    "msg:event_id": ("text", "one"),
     "msg:memory_context": ("json", "one"),
     "msg:persona": ("text", "one"),
     "msg:user": ("text", "one"),
@@ -775,6 +776,7 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
     body = _redact_local_paths(
         body, Path(traces_dir).parent if traces_dir else None)
     ts = str(getattr(ev, "ts", "") or "")
+    event_id = str(getattr(ev, "event_id", "") or meta.get("event_id") or "")
     e = message_entity(session_id, ts, role, body)
     # Session-level attrs ride along on every projected message — and are
     # still written when the msg entity already exists, so a rescan
@@ -796,14 +798,23 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
         if not cur or str(cur[0]) != channel:
             sess_datoms.append((se, "session:channel", channel, True))
     # Same event already present (own earlier projection, or a peer's
-    # synced projection of the same trace line): only session attrs land.
+    # synced projection of the same trace line): only missing maintenance
+    # attrs land. In particular, pre-event-id projections are back-filled so
+    # downstream consumers can dedupe by durable trace identity.
     if conn.execute(
             "SELECT 1 FROM datom WHERE e = ? AND a = 'msg:text' LIMIT 1",
             (e,)).fetchone():
-        if not sess_datoms:
+        maintenance = list(sess_datoms)
+        if event_id:
+            cur = conn.execute(
+                "SELECT v FROM v_current WHERE e = ? AND a = 'msg:event_id'",
+                (e,)).fetchone()
+            if not cur or not str(cur[0] or ""):
+                maintenance.append((e, "msg:event_id", event_id, True))
+        if not maintenance:
             return "skipped"
         origin = actor("proj", node, session_id)
-        res = ingest(conn, origin, next_seq(conn, origin), _proj_hlc(ts), sess_datoms)
+        res = ingest(conn, origin, next_seq(conn, origin), _proj_hlc(ts), maintenance)
         return "projected" if res.applied else "skipped"
     origin = actor("proj", node, session_id)
     datoms = [(e, "msg:session", session_id, True),
@@ -812,6 +823,8 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
               (e, "msg:ts", ts, True),
               (e, "msg:host", node, True)]
     datoms.extend(sess_datoms)
+    if event_id:
+        datoms.append((e, "msg:event_id", event_id, True))
     persona = str(meta.get("persona") or "")
     if persona:
         datoms.append((e, "msg:persona", persona, True))

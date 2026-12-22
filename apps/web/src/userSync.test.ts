@@ -17,6 +17,7 @@ import {
 } from "./userSync.ts";
 import type { HubDevice, HubLinksState, KlankerInstance, UserPlaneProfile } from "./types/klanker.ts";
 import { UserProfileSettings } from "./components/UserProfileSettings.tsx";
+import { DevicesSyncTab } from "./components/DevicesSyncTab.tsx";
 
 function device(id: string, role: string, label = id): HubDevice {
   return {
@@ -159,8 +160,8 @@ test("legacy owner-link nudge is advisory metadata and old relays stay distingui
   assert.equal(hubLinksExposeOwnerState(noNudge), true);
 });
 
-// --- Profile settings surface: the pure fail-closed rules above are wired
-// into the operator UI without silent mutation or hidden ws_member choices.
+// --- Devices & Sync surface: the pure fail-closed rules above are wired
+// into the replication operator UI without silent mutation or hidden ws_member choices.
 
 const profileInst = {
   id: "remote",
@@ -205,6 +206,18 @@ function stubProfileFetch(user: UserPlaneProfile, devices: HubDevice[], hubLinks
     if (url === "http://r/v1/hub/links") {
       return jsonResponse(hubLinks);
     }
+    if (url === "http://r/v1/devices") {
+      return jsonResponse({ ok: true, uid: "u_1", devices: [] });
+    }
+    if (url === "http://r/v1/workspaces") {
+      return jsonResponse({ ok: true, workspaces: [{ id: "w1", label: "Workspace One" }] });
+    }
+    if (url === "http://r/v1/hub/leases") {
+      return jsonResponse({ ok: true, leases: [] });
+    }
+    if (url === "http://r/v1/host") {
+      return jsonResponse({ ok: true, host_id: "host-self", host_label: "this host" });
+    }
     return jsonResponse({ error: `unexpected ${url}` }, 404);
   };
   return {
@@ -233,7 +246,24 @@ async function renderProfileSettings(): Promise<{ html: () => string; unmount: (
   };
 }
 
-describe("UserProfileSettings user sync editor", () => {
+async function renderDevicesSyncSettings(): Promise<{ html: () => string; unmount: () => void }> {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => {
+    root.render(React.createElement(DevicesSyncTab, { instance: profileInst }));
+  });
+  await flushProfile(80);
+  return {
+    html: () => document.body.innerHTML,
+    unmount: () => {
+      act(() => root.unmount());
+      host.remove();
+    },
+  };
+}
+
+describe("User sync editor in Devices & Sync", () => {
   it("shows a retryable profile-load error on 503 instead of spinning forever", async () => {
     let userDown = true;
     const orig = globalThis.fetch;
@@ -286,9 +316,11 @@ describe("UserProfileSettings user sync editor", () => {
         owner_link_nudge: { needed: true, count: 1, hubs: ["hub-legacy"], command: "klanker hub mark-owner <hub>" },
       },
     );
-    const rendered = await renderProfileSettings();
+    const rendered = await renderDevicesSyncSettings();
     try {
-      const html = rendered.html();
+      const syncSection = document.querySelector('[data-testid="user-sync-settings"]') as HTMLElement;
+      assert.ok(syncSection, "user sync section missing");
+      const html = syncSection.innerHTML;
       assert.ok(html.includes("Legacy hub links need review"), "legacy nudge missing");
       assert.ok(html.includes("klanker hub mark-owner hub-legacy"), "copyable repair command missing");
       assert.ok(html.includes("Copy repair command"), "copy action missing");
@@ -298,7 +330,7 @@ describe("UserProfileSettings user sync editor", () => {
       assert.ok(!html.includes("browser client"), "client device was offered as a user-sync host");
       assert.ok(html.includes("dev-stale"), "stored unknown id must remain visible");
       assert.ok(html.includes("not a paired host"), "stored unknown id is not marked as a refusal");
-      const save = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Save sync policy")) as HTMLButtonElement;
+      const save = [...syncSection.querySelectorAll("button")].find((b) => b.textContent?.includes("Save sync policy")) as HTMLButtonElement;
       assert.ok(save, "save button missing");
       assert.equal(save.disabled, true, "unknown stored host must block the save fail-closed");
       assert.equal(
@@ -329,7 +361,7 @@ describe("UserProfileSettings user sync editor", () => {
       [device("dev-host", "host", "host laptop")],
       linksPayload,
     );
-    const rendered = await renderProfileSettings();
+    const rendered = await renderDevicesSyncSettings();
     try {
       assert.ok(rendered.html().includes("Legacy hub links need review"), "initial legacy nudge missing");
       linksPayload.links = [
@@ -359,9 +391,9 @@ describe("UserProfileSettings user sync editor", () => {
         owner_link_nudge: { needed: false, count: 0, hubs: [], command: "klanker hub mark-owner <hub>" },
       },
     );
-    const rendered = await renderProfileSettings();
+    const rendered = await renderDevicesSyncSettings();
     try {
-      const toggle = document.querySelector('[role="switch"]') as HTMLElement;
+      const toggle = document.querySelector('[data-testid="user-sync-settings"] [role="switch"]') as HTMLElement;
       assert.ok(toggle, "sync switch missing");
       await act(async () => toggle.click());
       await flushProfile();
