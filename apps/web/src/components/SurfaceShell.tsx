@@ -49,15 +49,22 @@ export function SurfaceShell({
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-main font-mono" aria-label={ariaLabel || title}>
       <header className="shrink-0 border-b border-subtle">
-        <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3 px-5 py-3 md:px-8">
-          <div className="min-w-0">
+        <div
+          className="mx-auto flex w-full max-w-4xl flex-col gap-2 px-5 py-3 md:flex-row md:items-center md:justify-between md:gap-3 md:px-8"
+          data-testid="surface-header-layout"
+        >
+          <div className="min-w-0" data-testid="surface-title-block">
             {shownKicker && !duplicateKicker ? (
               <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{shownKicker}</div>
             ) : null}
-            <h1 className="truncate text-[13px] font-semibold text-ink-primary">{title}</h1>
-            {subtitle ? <p className="mt-0.5 truncate text-[11px] text-ink-muted">{subtitle}</p> : null}
+            <h1 className="break-words text-[13px] font-semibold text-ink-primary">{title}</h1>
+            {subtitle ? <p className="mt-0.5 break-words text-[11px] text-ink-muted">{subtitle}</p> : null}
           </div>
-          {actions ? <div className="flex shrink-0 items-center gap-1.5">{actions}</div> : null}
+          {actions ? (
+            <div className="flex flex-wrap items-center gap-1.5 md:w-auto md:shrink-0 md:flex-nowrap" data-testid="surface-action-cluster">
+              {actions}
+            </div>
+          ) : null}
         </div>
         {toolbar ? (
           <div className="mx-auto w-full max-w-4xl px-5 pb-3 md:px-8">

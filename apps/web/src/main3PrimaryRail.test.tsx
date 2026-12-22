@@ -122,6 +122,7 @@ describe("MAIN-3B mobile bottom navigation", () => {
       assert.equal(bar.querySelector('[data-testid="mobile-tab-nav"]'), null, "drawer/menu tab present");
       const text = bar.textContent || "";
       for (const label of ["Chat", "Missions", "Specialists", "More"]) assert.ok(text.includes(label), `mobile label ${label} missing`);
+      assert.equal(bar.querySelector('[data-testid="mobile-tab-plugins"]')?.getAttribute("aria-label"), "More", "mobile plugins destination is not truthfully labelled More");
       assert.ok(bar.className.includes("md:hidden"), "tab bar must be mobile-only");
     } finally { r.unmount(); }
   });
@@ -245,6 +246,18 @@ describe("MAIN-3C shell contract (App.tsx source)", () => {
       assert.ok(src.includes("SurfaceShell"), `${path} does not use the shared SurfaceShell`);
       assert.ok(src.includes("<SurfaceShell"), `${path} does not render the shared SurfaceShell frame`);
     }
+  });
+
+  it("keeps the mobile More inventory canonical and free of first-class surface duplicates", () => {
+    const gallery = readFileSync("src/components/PluginGalleryPanel.tsx", "utf-8");
+    assert.ok(gallery.includes('"(min-width: 768px)"'), "responsive More/Plugins media query missing");
+    assert.ok(gallery.includes('isDesktop ? "Plugins" : "More"'), "truthful responsive surface title missing");
+    assert.ok(gallery.includes('label="Surfaces"'), "mobile Surfaces section missing");
+    assert.ok(gallery.includes('label="Installed plugins"'), "installed-plugin inventory section missing");
+    assert.ok(!gallery.includes("plugin-gallery-open-specialists"), "duplicate Specialists shortcut still rendered");
+    const builtins = readFileSync("src/plugins/builtin.ts", "utf-8");
+    const missionsBlock = /id: "builtin\.missions"[\s\S]*?row: \{ id: "builtin\.meet"/.exec(builtins)?.[0] || "";
+    assert.ok(missionsBlock.includes("sidebarDefault: false"), "builtin Missions is not excluded from plugin inventory");
   });
 
   it("workspace switching changes context only and never replaces the stream view", () => {

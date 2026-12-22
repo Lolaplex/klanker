@@ -67,6 +67,14 @@ function stubFetch(handler: (url: string, init?: RequestInit) => unknown) {
 }
 
 const hubPayloads = (url: string) => {
+  if (url.endsWith("/v1/devices")) {
+    return {
+      uid: "u_owner",
+      devices: [
+        { device_id: "dev-laptop", label: "laptop", status: "active", online: true, sync_mode: "full", excluded_workspaces: [] },
+      ],
+    };
+  }
   if (url.includes("/v1/hub/links")) {
     return { links: [{ hub_id: "hub1", hub_url: "https://hub.example", device_id: "dev-me", label: "vps", connected_at: 1, connected: true }] };
   }
@@ -79,24 +87,16 @@ const hubPayloads = (url: string) => {
   }
   if (url.includes("/v1/hub/leases")) return { leases: [] };
   if (url.includes("/v1/host")) return { ok: true, host_id: "host-me", host_label: "devbox" };
+  if (url.includes("/v1/workspaces")) return { workspaces: [{ id: "alpha", label: "Alpha" }] };
+  if (url.includes("/v1/discover")) return { peers: [] };
   return { ok: true };
 };
-
-const devicesProps = () => ({
-  instance: inst,
-  status: { is_running: true, port: 8787, state: "running" },
-  instances: [inst],
-  onEditInstance: () => {},
-  onConnect: () => {},
-  onPair: () => {},
-});
 
 const settingsProps = (extra: Record<string, unknown> = {}) => ({
   settings: { workspace: "", autostart: false, hub_mode: false },
   instance: inst,
   workspace: "alpha",
   persona: "default",
-  devices: devicesProps(),
   onClose: () => {},
   onSave: () => {},
   ...extra,
@@ -116,34 +116,34 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     }
   });
 
-  it("renders the full pairing/device-management surface with controls after tab click", async () => {
+  it("renders the primary two-sided pairing and device-management surface after tab click", async () => {
     const fx = stubFetch(hubPayloads);
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
       const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices & Sync") as HTMLElement;
       assert.ok(devicesTab, "devices tab missing");
       await act(async () => devicesTab.click());
-      assert.ok(await waitFor(() => r.html().includes("phone")), "lazy devices surface did not mount");
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="devices-sync-tab"]'))), "lazy devices surface did not mount");
+      assert.ok(await waitFor(() => r.html().includes("phone")), "transport device row did not load");
       const html = r.html();
-      // Unified layer-1 device action bar.
-      assert.ok(html.includes("+ Connect device"), "connect device action missing");
+      assert.ok(document.querySelector('[data-testid="pair-device-btn"]'), "add-device action missing");
+      assert.ok(document.querySelector('[data-testid="connect-device-btn"]'), "connect-device action missing");
+      assert.ok(html.includes("Add Device"), "add-device label missing");
+      assert.ok(html.includes("Connect Device"), "connect-device label missing");
       assert.ok(!html.includes("Link a device"), "split link action remains");
       assert.ok(!html.includes("Join a hub"), "split join action remains");
-      assert.ok(html.includes("Refresh devices"), "manual refresh missing");
-      // One operator list: self, outbound relay links, paired devices, ops remotes.
-      assert.ok(html.includes("devices"), "devices section missing");
-      assert.ok(html.includes("this device"), "this-device badge missing");
-      assert.ok(!html.includes("paired hub links"), "split hub-links heading remains");
-      assert.ok(!html.includes("connected &amp; paired devices"), "split paired-devices heading remains");
-      assert.ok(html.includes("connected"), "hub link badge missing");
-      assert.ok(html.includes(">hub</span>"), "hub badge missing");
+      assert.ok(html.includes("Refresh"), "manual refresh missing");
+      assert.ok(!html.includes("Advanced / Ops remotes"), "advanced ops drawer remains");
+
+      assert.ok(document.querySelector('[data-device-row="dev-laptop"]'), "owner replica row missing");
+      assert.ok(document.querySelector('[data-hub-link-row="hub1"]'), "outbound hub link row missing");
+      assert.ok(document.querySelector('[data-transport-device-row="dev-phone"]'), "paired transport device row missing");
+      assert.ok(document.querySelector('[data-testid="transport-this-host"]'), "this-relay transport row missing");
       assert.ok(html.includes("devbox"), "host label missing");
       assert.ok(html.includes("phone"), "paired device row missing");
       assert.ok(html.includes("Revoke"), "revoke control missing");
       assert.ok(html.includes("Disconnect"), "hub disconnect control missing");
-      assert.ok(html.includes("Advanced / Ops remotes"), "advanced ops section missing");
-      // The hub payloads must actually be pulled — no capability was dropped.
-      for (const path of ["/v1/hub/links", "/v1/hub/devices", "/v1/hub/leases", "/v1/host"]) {
+      for (const path of ["/v1/devices", "/v1/hub/links", "/v1/hub/devices", "/v1/hub/leases", "/v1/host"]) {
         assert.ok(fx.calls.some((c) => c.url.includes(path)), `${path} never fetched`);
       }
     } finally {
@@ -152,29 +152,66 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     }
   });
 
-  it("+ Connect device fires the unified connect handler", async () => {
-    let paired = 0;
-    const connectedModes: unknown[] = [];
-    const fx = stubFetch(hubPayloads);
-    const props = settingsProps({
-      devices: {
-        ...devicesProps(),
-        onPair: () => { paired += 1; },
-        onConnect: (mode?: "connect" | "add") => { connectedModes.push(mode); },
-      },
+  it("shows a retryable device-load error instead of a false empty fleet", async () => {
+    let fleetDown = true;
+    const fx = stubFetch((url) => {
+      if (url.endsWith("/v1/devices") && fleetDown) {
+        return new Response(JSON.stringify({ error: "backend busy" }), { status: 503, headers: { "Content-Type": "application/json" } });
+      }
+      return hubPayloads(url);
     });
-    const r = await renderInDom(React.createElement(SettingsPanel, props as never));
+    const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "devices" }) as never));
+    try {
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="devices-retry-btn"]'))), "devices retry button missing");
+      assert.ok(!(document.body.textContent || "").includes("No active devices"), "failed fleet load was rendered as an empty fleet");
+      fleetDown = false;
+      await act(async () => (document.querySelector('[data-testid="devices-retry-btn"]') as HTMLButtonElement).click());
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-device-row="dev-laptop"]'))), "retry did not load the owner fleet");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
+
+  it("Connect Device opens the existing connect/redeem modal in manual-entry mode", async () => {
+    const fx = stubFetch(hubPayloads);
+    const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
       const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices & Sync") as HTMLElement;
       await act(async () => devicesTab.click());
-      assert.ok(
-        await waitFor(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "+ Connect device")),
-        "unified connect button missing"
-      );
-      const connectBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "+ Connect device") as HTMLButtonElement;
-      await act(async () => connectBtn.click());
-      assert.equal(paired, 0, "legacy onPair fired");
-      assert.deepEqual(connectedModes, [undefined], "onConnect did not fire exactly once");
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="connect-device-btn"]'))), "connect button missing");
+      await act(async () => (document.querySelector('[data-testid="connect-device-btn"]') as HTMLButtonElement).click());
+      assert.ok(await waitFor(() => Boolean(document.querySelector('input[aria-label="Device address"]'))), "device address input missing");
+      assert.ok(document.querySelector('input[aria-label="Pair code"]'), "pair-code input missing");
+      assert.ok((document.body.textContent || "").includes("Connect to a device"), "connect mode is not selected");
+      assert.match(document.body.textContent || "", /paste the invite link|full invite link/i, "manual paste/link guidance missing");
+      assert.equal(fx.calls.some((c) => c.url.includes("/v1/pair/create")), false, "connect mode must not mint an add-side pair");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
+
+  it("owner pairing uses the relay origin, warns for loopback, and expires with a live countdown", async () => {
+    const fx = stubFetch((url, init) => {
+      if (url.includes("/v1/devices/pair")) {
+        return { code: "LPW9-VCAB", token: "tok", pair_url: "/#kind=remote&pair=tok", expires_in: 1 };
+      }
+      return hubPayloads(url);
+    });
+    const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "devices" }) as never));
+    try {
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="pair-device-btn"]'))), "pair button missing");
+      await act(async () => (document.querySelector('[data-testid="pair-device-btn"]') as HTMLButtonElement).click());
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="owner-device-pair-card"]'))), "pair card missing");
+      const payload = document.querySelector('[data-testid="owner-device-qr-payload"]')?.textContent || "";
+      assert.ok(payload.startsWith("http://127.0.0.1:8787/#kind=remote&pair=tok"), `pair payload used the wrong origin: ${payload}`);
+      assert.ok(!payload.startsWith("http://localhost:1420"), "Vite/Tauri webview origin leaked into pair link");
+      assert.ok(document.querySelector('[data-testid="owner-pair-loopback-warning"]'), "loopback warning missing");
+      assert.match(document.querySelector('[data-testid="owner-device-expiry"]')?.textContent || "", /expires in \ds/);
+      assert.ok(await waitFor(() => (document.querySelector('[data-testid="owner-device-expiry"]')?.textContent || "") === "expired", 2200), "countdown never expired");
+      assert.equal(document.querySelector('[data-testid="owner-device-pair-qr"]')?.getAttribute("data-expired"), "true", "expired QR is not marked");
+      assert.ok(document.querySelector('[data-testid="regenerate-pair-btn"]'), "Generate new code button missing");
     } finally {
       r.unmount();
       fx.restore();
@@ -185,9 +222,10 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const fx = stubFetch(hubPayloads);
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "devices" }) as never));
     try {
-      assert.ok(await waitFor(() => r.html().includes("+ Connect device")), "devices surface not mounted on open");
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="connect-device-btn"]'))), "devices surface not mounted on open");
       const html = r.html();
       assert.ok(!html.includes("Join a hub"), "split join control mounted on open");
+      assert.ok(!html.includes("Advanced / Ops remotes"), "advanced ops drawer mounted on open");
       const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices & Sync") as HTMLElement;
       assert.equal(devicesTab.getAttribute("aria-selected"), "true", "devices tab not selected");
     } finally {
@@ -222,6 +260,53 @@ describe("Header degraded-only indicator (klanker#188 W15-06)", () => {
       } finally {
         r.unmount();
       }
+    }
+  });
+
+  it("reserves the macOS traffic-light inset and hides fallback window controls in macOS Tauri", async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(navigator, "platform");
+    Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+    Object.defineProperty(window, "__TAURI__", {
+      value: { window: { getCurrentWindow: () => ({ minimize: async () => {}, toggleMaximize: async () => {}, close: async () => {} }) } },
+      configurable: true,
+    });
+    const r = await renderInDom(React.createElement(Header, headerProps() as never));
+    try {
+      const row = document.querySelector('[data-testid="desktop-command-row"]') as HTMLElement;
+      assert.ok(row, "desktop command row missing");
+      assert.ok(row.classList.contains("pl-[76px]"), "macOS traffic-light inset missing");
+      assert.equal(document.querySelector('button[aria-label="Minimize"]'), null, "fallback minimize control rendered on macOS");
+      assert.equal(document.querySelector('button[aria-label="Close"]'), null, "fallback close control rendered on macOS");
+    } finally {
+      r.unmount();
+      if (platformDescriptor) Object.defineProperty(navigator, "platform", platformDescriptor);
+      else delete (navigator as unknown as { platform?: string }).platform;
+      delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+    }
+  });
+
+  it("keeps fallback window controls on Windows/Linux Tauri", async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(navigator, "platform");
+    Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+    Object.defineProperty(window, "__TAURI__", {
+      value: { window: { getCurrentWindow: () => ({ minimize: async () => {}, toggleMaximize: async () => {}, close: async () => {} }) } },
+      configurable: true,
+    });
+    const r = await renderInDom(React.createElement(Header, headerProps() as never));
+    try {
+      const row = document.querySelector('[data-testid="desktop-command-row"]') as HTMLElement;
+      assert.ok(row, "desktop command row missing");
+      assert.ok(!row.classList.contains("pl-[76px]"), "macOS inset leaked into Windows/Linux");
+      assert.ok(document.querySelector('button[aria-label="Minimize"]'), "fallback minimize control missing on Windows/Linux");
+    } finally {
+      r.unmount();
+      if (platformDescriptor) Object.defineProperty(navigator, "platform", platformDescriptor);
+      else delete (navigator as unknown as { platform?: string }).platform;
+      delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
     }
   });
 
@@ -320,11 +405,15 @@ describe("W15-06 wiring contracts", () => {
     assert.ok(app.includes('openSettings("devices")'), "settings devices deep-link missing in App");
     assert.ok(app.includes("hubOffline"), "header hubOffline wiring missing in App");
     assert.ok(app.includes("initialTab={settingsInitialTab}"), "settings initialTab wiring missing in App");
+    assert.ok(app.includes("devicesInstance={devicesInst}"), "settings devices surface lost local-first instance wiring");
   });
 
-  it("the devices surface lives exactly once, inside SettingsPanel", () => {
+  it("the primary devices surface lives inside SettingsPanel without the legacy ops drawer", () => {
     const settings = src("src/components/SettingsPanel.tsx");
-    assert.ok(settings.includes("<DevicesPanel"), "SettingsPanel does not embed DevicesPanel");
+    assert.ok(settings.includes("<DevicesSyncTab"), "SettingsPanel does not embed DevicesSyncTab");
+    assert.ok(!settings.includes("<DevicesPanel"), "legacy DevicesPanel remains embedded");
+    assert.ok(!settings.includes("Advanced / Ops remotes"), "legacy ops drawer label remains");
+    assert.ok(settings.includes('data-testid="settings-devices-scroll"'), "devices tab scroll container missing");
     assert.ok(settings.includes('"devices"'), "devices tab id missing");
     assert.ok(!src("src/components/Header.tsx").includes("bg-success animate-pulse"), "green pulsing pill remains in Header");
     const header = src("src/components/Header.tsx");

@@ -17,6 +17,7 @@ export function HostPicker({
   switching = false,
   note = null,
   onSwitch,
+  compact = false,
 }: {
   rows: HostRow[];
   binding: HostBinding;
@@ -25,106 +26,127 @@ export function HostPicker({
   /** Last switch result line (bound: x · klanker/s-…, refusal, kept). */
   note?: string | null;
   onSwitch: (deviceId: string) => void;
+  /** Mobile topbar presentation: same picker rows, icon-only 44px trigger. */
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
 
   const locked = binding.kind === "locked" || switching;
   const text = bindingText(binding);
+  const trigger = compact ? (
+    <button
+      type="button"
+      title={locked ? `${text} — switch after the run ends` : `chat host — ${text}`}
+      aria-label="Switch host"
+      aria-busy={switching}
+      data-testid="compact-host-picker-trigger"
+      className="relative inline-flex h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 items-center justify-center rounded-full text-ink-secondary outline-none transition-colors hover:bg-hover hover:text-ink-primary focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
+    >
+      <Monitor className="h-5 w-5" aria-hidden="true" />
+      <span
+        className={`absolute right-2 top-2 h-1.5 w-1.5 rounded-full ${binding.online ? "bg-accent" : "bg-hover"}`}
+        aria-hidden="true"
+      />
+    </button>
+  ) : (
+    <button
+      type="button"
+      disabled={locked}
+      title={locked ? `${text} — switch after the run ends` : `chat host — ${text}`}
+      aria-label={`Chat host — ${text}`}
+      aria-busy={switching}
+      className={`h-8 rounded-md border bg-transparent px-2.5 text-[11px] font-mono outline-none max-w-[180px] truncate inline-flex items-center gap-1.5 transition-colors ${
+        locked
+          ? "border-subtle text-ink-dim cursor-not-allowed"
+          : binding.kind === "bound"
+            ? "border-subtle text-ink-primary hover:border-strong hover:bg-hover cursor-pointer"
+            : "border-subtle text-ink-secondary hover:text-ink-primary hover:border-strong hover:bg-hover cursor-pointer"
+      }`}
+    >
+      <span
+        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+          binding.online ? "bg-accent" : "bg-hover"
+        }`}
+        aria-hidden="true"
+      />
+      <Monitor className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span className="truncate">
+        {switching ? "switching…" : binding.label || "host"}
+      </span>
+    </button>
+  );
 
   return (
     <div className="relative">
       <AdaptivePopover
         open={open}
         onOpenChange={(v) => {
-          if (locked && v) return;
+          if (locked && v && !compact) return;
           setOpen(v);
         }}
         widthClass="w-64"
-        trigger={
-          <button
-            type="button"
-            disabled={locked}
-            title={locked ? `${text} — switch after the run ends` : `chat host — ${text}`}
-            aria-label={`Chat host — ${text}`}
-            aria-busy={switching}
-            className={`h-8 rounded-md border bg-transparent px-2.5 text-[11px] font-mono outline-none max-w-[180px] truncate inline-flex items-center gap-1.5 transition-colors ${
-              locked
-                ? "border-subtle text-ink-dim cursor-not-allowed"
-                : binding.kind === "bound"
-                  ? "border-subtle text-ink-primary hover:border-strong hover:bg-hover cursor-pointer"
-                  : "border-subtle text-ink-secondary hover:text-ink-primary hover:border-strong hover:bg-hover cursor-pointer"
-            }`}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                binding.online ? "bg-accent" : "bg-hover"
-              }`}
-              aria-hidden="true"
-            />
-            <Monitor className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              {switching ? "switching…" : binding.label || "host"}
-            </span>
-          </button>
-        }
+        title="Switch host"
+        trigger={trigger}
       >
-        <div className="px-2 pt-2 pb-1 text-[10px] uppercase tracking-wider text-ink-muted">
-          chat host · {text}
-        </div>
-        <div className="max-h-64 overflow-y-auto pb-1">
-          {hostReplicaGroups(rows).map((group) => (
-            <Fragment key={group.key}>
-              {group.uid && group.rows.length > 1 ? (
-                <div className="px-2 pb-0.5 pt-1 text-[9px] uppercase tracking-wider text-ink-dim" data-testid={`host-replica-group-${group.uid}`}>
-                  replicas · {group.uid}
-                </div>
-              ) : null}
-              {group.rows.map((r) => {
-                const selected = binding.kind !== "unbound" && r.deviceId === binding.host;
-                return (
-                  <button
-                    key={r.deviceId}
-                    type="button"
-                    disabled={r.deviceId === binding.host && binding.kind !== "unbound"}
-                    onClick={() => {
-                      setOpen(false);
-                      onSwitch(r.deviceId);
-                    }}
-                    aria-label={`Switch host to ${r.label}`}
-                    className={`w-full flex items-center gap-2 min-h-9 px-2 py-1.5 text-left ${
-                      selected
-                        ? "bg-elevated text-ink-primary"
-                        : "text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-60"
-                    }`}
-                  >
-                    <span className="w-4 shrink-0 text-center">
-                      {selected && <Check className="w-3.5 h-3.5" />}
-                    </span>
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        r.online ? "bg-accent" : "bg-hover"
+        <div data-testid={compact ? "mobile-host-menu" : undefined}>
+          <div className="px-2 pt-2 pb-1 text-[10px] uppercase tracking-wider text-ink-muted">
+            chat host · {text}
+          </div>
+          <div className="max-h-64 overflow-y-auto pb-1">
+            {hostReplicaGroups(rows).map((group) => (
+              <Fragment key={group.key}>
+                {group.uid && group.rows.length > 1 ? (
+                  <div className="px-2 pb-0.5 pt-1 text-[9px] uppercase tracking-wider text-ink-dim" data-testid={`host-replica-group-${group.uid}`}>
+                    replicas · {group.uid}
+                  </div>
+                ) : null}
+                {group.rows.map((r) => {
+                  const selected = binding.kind !== "unbound" && r.deviceId === binding.host;
+                  return (
+                    <button
+                      key={r.deviceId}
+                      type="button"
+                      disabled={locked || selected}
+                      onClick={() => {
+                        setOpen(false);
+                        onSwitch(r.deviceId);
+                      }}
+                      aria-label={`Switch host to ${r.label}`}
+                      className={`w-full flex items-center gap-2 ${compact ? "min-h-[44px] px-3 py-2" : "min-h-9 px-2 py-1.5"} text-left ${
+                        selected
+                          ? "bg-elevated text-ink-primary"
+                          : "text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-60"
                       }`}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate flex-1">{r.label}</span>
-                    <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
-                      {r.self ? "self" : r.online ? r.role : "offline"}
-                      {r.leased ? " · run" : ""}
-                    </span>
-                  </button>
-                );
-              })}
-            </Fragment>
-          ))}
-          {rows.length === 0 && (
-            <div className="px-2 py-3 text-ink-dim">no member hosts</div>
+                    >
+                      <span className="w-4 shrink-0 text-center">
+                        {selected && <Check className="w-3.5 h-3.5" />}
+                      </span>
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          r.online ? "bg-accent" : "bg-hover"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate flex-1">{r.label}</span>
+                      <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
+                        {r.self ? "self" : r.online ? r.role : "offline"}
+                        {r.leased ? " · run" : ""}
+                      </span>
+                    </button>
+                  );
+                })}
+              </Fragment>
+            ))}
+            {rows.length === 0 && (
+              <div className="px-2 py-3 text-ink-dim">no member hosts</div>
+            )}
+          </div>
+          {note && (
+            <div className="px-2 py-1.5 border-t border-subtle text-[10px] text-ink-muted break-words">
+              {note}
+            </div>
           )}
         </div>
-        {note && (
-          <div className="px-2 py-1.5 border-t border-subtle text-[10px] text-ink-muted break-words">
-            {note}
-          </div>
-        )}
       </AdaptivePopover>
       {/* Checkpoint progress / switch result — visible with the dropdown
           closed too (dropdown shows the same line inside its footer). */}

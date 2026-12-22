@@ -19,19 +19,47 @@ type Props = {
    *  once so later tab switches do not keep forcing the same detail open. */
   focusMissionId?: string | null;
   onMissionFocusConsumed?: () => void;
+  workspaceLabel?: string;
+  workspaceLabelOf?: (workspaceId: string) => string;
 };
 
 const STATUS_FILTERS = ["all", "active", "waiting", "blocked", "done", "archived"] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
 
+function cleanLabel(value: string | undefined): string {
+  return (value || "").trim();
+}
+
+function resolveWorkspaceLabel(
+  workspaceId: string,
+  activeWorkspace: string,
+  activeLabel: string | undefined,
+  labelOf: ((workspaceId: string) => string) | undefined
+): string {
+  const id = cleanLabel(workspaceId);
+  if (!id) return "";
+  const active = id === activeWorkspace ? cleanLabel(activeLabel) : "";
+  const mapped = cleanLabel(labelOf?.(id));
+  return active || mapped || id;
+}
+
 function activeJob(job: MissionJob): boolean {
   return ["queued", "running"].includes((job.status || "").toLowerCase());
 }
 
-function MissionRow({ mission, onOpen }: { mission: Mission; onOpen: (id: string) => void }) {
+function MissionRow({
+  mission,
+  onOpen,
+  labelForWorkspace,
+}: {
+  mission: Mission;
+  onOpen: (id: string) => void;
+  labelForWorkspace: (workspaceId: string) => string;
+}) {
   const meta = mission.meta;
   const taskCount = mission.links.filter((l) => (l.kind || "").toLowerCase() === "task").length;
   const ws = mission.workspace || meta.workspace_id || "";
+  const wsLabel = ws ? labelForWorkspace(ws) : "";
   return (
     <button
       type="button"
@@ -45,7 +73,11 @@ function MissionRow({ mission, onOpen }: { mission: Mission; onOpen: (id: string
           {clipText(meta.title || mission.mission_id, 90)}
         </span>
         {taskCount > 0 && <span className="shrink-0 text-[10px] text-ink-dim">{taskCount} task{taskCount === 1 ? "" : "s"}</span>}
-        {ws && <span className="shrink-0 truncate rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">{ws}</span>}
+        {ws && (
+          <span className="shrink-0 truncate rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-dim" title={ws} data-workspace-id={ws}>
+            {wsLabel}
+          </span>
+        )}
         {(meta.title_locked || meta.status_locked) && <Lock className="h-3 w-3 shrink-0 text-ink-dim" aria-label="locked" />}
         <span className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${missionStatusClass(meta.status)}`}>
           {meta.status || "unknown"}
@@ -68,11 +100,13 @@ function MissionSection({
   missions,
   empty,
   onOpen,
+  labelForWorkspace,
 }: {
   label: string;
   missions: Mission[];
   empty: string;
   onOpen: (id: string) => void;
+  labelForWorkspace: (workspaceId: string) => string;
 }) {
   return (
     <SurfaceSection label={label} count={missions.length}>
@@ -81,7 +115,7 @@ function MissionSection({
       ) : (
         <div className="flex flex-col gap-1.5">
           {missions.map((mission) => (
-            <MissionRow key={mission.mission_id} mission={mission} onOpen={onOpen} />
+            <MissionRow key={mission.mission_id} mission={mission} onOpen={onOpen} labelForWorkspace={labelForWorkspace} />
           ))}
         </div>
       )}
@@ -97,6 +131,8 @@ export function MissionsOverview({
   onOpenInbox,
   focusMissionId = null,
   onMissionFocusConsumed,
+  workspaceLabel,
+  workspaceLabelOf,
 }: Props) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [allWorkspaces, setAllWorkspaces] = useState(false);
@@ -127,6 +163,10 @@ export function MissionsOverview({
   });
 
   const missions = useMemo(() => missionsSwr.data || [], [missionsSwr.data]);
+  const labelForWorkspace = useCallback(
+    (workspaceId: string) => resolveWorkspaceLabel(workspaceId, workspace, workspaceLabel, workspaceLabelOf),
+    [workspace, workspaceLabel, workspaceLabelOf]
+  );
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return missions.filter((mission) => {
@@ -139,6 +179,7 @@ export function MissionsOverview({
         mission.meta.goal,
         mission.summary.next_action,
         ws,
+        labelForWorkspace(ws),
         ...mission.participants,
         ...mission.summary.decisions,
         ...mission.summary.outcomes,
@@ -146,7 +187,7 @@ export function MissionsOverview({
       ].join(" ").toLowerCase();
       return haystack.includes(q);
     });
-  }, [missions, statusFilter, allWorkspaces, workspace, query]);
+  }, [missions, statusFilter, allWorkspaces, workspace, query, labelForWorkspace]);
   const groups = useMemo(() => groupMissions(filtered), [filtered]);
 
   const jobs = useMemo(() => jobsSwr.data || [], [jobsSwr.data]);
@@ -190,6 +231,8 @@ export function MissionsOverview({
         missionId={selected}
         onBack={() => setSelected(null)}
         onChanged={() => void missionsSwr.refresh().catch(() => {})}
+        workspaceLabel={workspaceLabel}
+        workspaceLabelOf={workspaceLabelOf}
       />
     );
   }
@@ -197,7 +240,7 @@ export function MissionsOverview({
   return (
     <SurfaceShell
       title="Missions"
-      subtitle={allWorkspaces ? "all workspaces" : workspace}
+      subtitle={allWorkspaces ? "all workspaces" : labelForWorkspace(workspace)}
       ariaLabel="Missions overview"
       actions={
         <button type="button" onClick={() => void refresh()} aria-label="Refresh missions" className={surfaceBtnClass}>
@@ -287,9 +330,9 @@ export function MissionsOverview({
         </SurfaceSection>
       )}
 
-      <MissionSection label="Active & Needs You" missions={[...groups.active, ...groups.blocked]} empty="no active missions or blocked work." onOpen={setSelected} />
-      <MissionSection label="Standing & Recurring" missions={groups.standing} empty="no standing or recurring missions." onOpen={setSelected} />
-      <MissionSection label="Completed / Archived" missions={groups.done} empty="no completed missions yet." onOpen={setSelected} />
+      <MissionSection label="Active & Needs You" missions={[...groups.active, ...groups.blocked]} empty="no active missions or blocked work." onOpen={setSelected} labelForWorkspace={labelForWorkspace} />
+      <MissionSection label="Standing & Recurring" missions={groups.standing} empty="no standing or recurring missions." onOpen={setSelected} labelForWorkspace={labelForWorkspace} />
+      <MissionSection label="Completed / Archived" missions={groups.done} empty="no completed missions yet." onOpen={setSelected} labelForWorkspace={labelForWorkspace} />
 
     </SurfaceShell>
   );

@@ -279,6 +279,14 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::Manager;
+                if let Some(main_win) = app.get_webview_window(tray::MAIN_LABEL) {
+                    let _ = main_win.set_decorations(true);
+                    let _ = main_win.set_shadow(true);
+                }
+            }
             if let Ok(hd) = desktop_host_dir() {
                 secrets::migrate_legacy_openrouter_key(&hd);
             }
@@ -375,6 +383,27 @@ pub fn run() {
 #[cfg(all(test, windows))]
 #[link(name = "resource", kind = "static")]
 extern "C" {}
+
+#[cfg(test)]
+mod platform_config_tests {
+    fn first_window(json: &str) -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(json).unwrap()["app"]["windows"][0].clone()
+    }
+
+    #[test]
+    fn macos_config_replaces_the_whole_window_with_native_overlay_chrome() {
+        let base = first_window(include_str!("../tauri.conf.json"));
+        let macos = first_window(include_str!("../tauri.macos.conf.json"));
+        assert_eq!(base["decorations"], false);
+
+        let mut expected = base.clone();
+        let object = expected.as_object_mut().unwrap();
+        object.insert("decorations".into(), true.into());
+        object.insert("titleBarStyle".into(), "Overlay".into());
+        object.insert("hiddenTitle".into(), true.into());
+        assert_eq!(macos, expected);
+    }
+}
 
 #[cfg(test)]
 mod startup_trace_tests {

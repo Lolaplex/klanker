@@ -138,6 +138,48 @@ export function PluginTabSurface({
   );
 }
 
+const OVERLAY_WIDTH = 320;
+const OVERLAY_HEIGHT = 256;
+const OVERLAY_MARGIN = 8;
+
+function readViewportSize(): { width: number; height: number } {
+  if (typeof window === "undefined") return { width: 1024, height: 768 };
+  return { width: window.innerWidth || 1024, height: window.innerHeight || 768 };
+}
+
+function useViewportSize(): { width: number; height: number } {
+  const [size, setSize] = useState(readViewportSize);
+  useEffect(() => {
+    const update = () => setSize(readViewportSize());
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return size;
+}
+
+export function overlayWidthForViewport(viewportWidth: number): number {
+  return Math.max(0, Math.min(OVERLAY_WIDTH, viewportWidth - OVERLAY_MARGIN * 2));
+}
+
+function clampAxis(value: number, viewport: number, size: number): number {
+  const upper = Math.max(0, viewport - size - OVERLAY_MARGIN);
+  const lower = Math.min(OVERLAY_MARGIN, upper);
+  const finite = Number.isFinite(value) ? value : 0;
+  return Math.max(lower, Math.min(finite, upper));
+}
+
+export function clampOverlayPosition(
+  pos: { x: number; y: number },
+  viewportWidth: number,
+  viewportHeight: number
+): { x: number; y: number } {
+  return {
+    x: clampAxis(pos.x, viewportWidth, overlayWidthForViewport(viewportWidth)),
+    y: clampAxis(pos.y, viewportHeight, OVERLAY_HEIGHT),
+  };
+}
+
 /** Floating plugin overlay window — draggable, bounds persisted by caller. */
 export function PluginOverlayWindow({
   host,
@@ -156,6 +198,8 @@ export function PluginOverlayWindow({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ dx: number; dy: number } | null>(null);
+  const viewport = useViewportSize();
+  const clampedPos = clampOverlayPosition(pos, viewport.width, viewport.height);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -164,8 +208,8 @@ export function PluginOverlayWindow({
   }, [host, plugin, entry.key]);
   return (
     <div
-      className="absolute z-40 flex h-64 w-80 flex-col overflow-hidden rounded-lg border border-strong bg-surface shadow-2xl"
-      style={{ left: pos.x, top: pos.y }}
+      className="absolute z-40 flex h-64 w-80 max-w-[calc(100vw_-_1rem)] flex-col overflow-hidden rounded-lg border border-strong bg-surface shadow-2xl"
+      style={{ left: clampedPos.x, top: clampedPos.y }}
       data-plugin-overlay={entry.key}
     >
       <div
@@ -178,7 +222,12 @@ export function PluginOverlayWindow({
         }}
         onPointerMove={(ev) => {
           if (!drag.current) return;
-          onMove(Math.max(0, ev.clientX - drag.current.dx), Math.max(0, ev.clientY - drag.current.dy));
+          const next = clampOverlayPosition(
+            { x: ev.clientX - drag.current.dx, y: ev.clientY - drag.current.dy },
+            viewport.width,
+            viewport.height
+          );
+          onMove(next.x, next.y);
         }}
         onPointerUp={() => { drag.current = null; }}
       >

@@ -1,3 +1,4 @@
+import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -20,6 +21,9 @@ import {
   remoteMountId,
   runHostSwitch,
 } from "./hostPicker.ts";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { HostPicker } from "./components/HostPicker.tsx";
 import { api } from "./services/api.ts";
 import type { RelayEvent, SessionHostSwitch, WorkspaceHosts } from "./types/klanker.ts";
 
@@ -508,4 +512,85 @@ test("hostPickerRows renders friendly labels, never raw hex (klanker#158)", () =
   assert.equal(rows.length, 1);
   assert.equal(rows[0].label, "host·f3a9c1");
   assert.ok(!rows[0].label.includes("f3a9c1e7b2d40596813ef7a2c4b6d8e0"));
+});
+
+
+async function renderHostPicker(props: Parameters<typeof HostPicker>[0]) {
+  document.body.innerHTML = "";
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => root.render(React.createElement(HostPicker, props)));
+  return {
+    unmount() {
+      act(() => root.unmount());
+      host.remove();
+    },
+  };
+}
+
+async function clickDom(el: Element) {
+  await act(async () => {
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await new Promise((res) => setTimeout(res, 30));
+  });
+}
+
+test("compact HostPicker reuses replica grouping, offline rows, selected disabling and the switch note", async () => {
+  const rows = [
+    { deviceId: "dev-a", label: "laptop", online: true, self: true, role: "owner", uid: "u-owner", leased: false },
+    { deviceId: "dev-b", label: "phone", online: true, self: false, role: "member", uid: "u-owner", leased: false },
+    { deviceId: "dev-c", label: "guest", online: false, self: false, role: "member", uid: "u-guest", leased: false },
+  ];
+  const r = await renderHostPicker({
+    rows,
+    binding: { kind: "bound", host: "dev-a", label: "laptop", online: true },
+    switching: false,
+    note: "bound: laptop · klanker/s-ses_1",
+    onSwitch: () => {},
+    compact: true,
+  });
+  try {
+    const trigger = document.querySelector('button[aria-label="Switch host"]') as HTMLButtonElement;
+    assert.ok(trigger, "compact host trigger missing");
+    assert.ok(trigger.className.includes("min-h-[44px]"), "compact trigger is not a 44px mobile target");
+    await clickDom(trigger);
+    const menu = document.querySelector('[data-testid="mobile-host-menu"]');
+    assert.ok(menu, "compact host menu missing");
+    assert.ok(document.querySelector('[data-testid="host-replica-group-u-owner"]'), "replica group header missing");
+    assert.ok(menu.textContent?.includes("offline"), "offline state missing");
+    assert.ok(menu.textContent?.includes("bound: laptop · klanker/s-ses_1"), "switch note missing");
+    assert.equal((document.querySelector('button[aria-label="Switch host to laptop"]') as HTMLButtonElement).disabled, true, "selected row is not disabled");
+    assert.equal((document.querySelector('button[aria-label="Switch host to phone"]') as HTMLButtonElement).disabled, false, "switchable row is disabled");
+  } finally {
+    r.unmount();
+  }
+});
+
+test("compact HostPicker stays inspectable while locked but disables every switch row", async () => {
+  const rows = [
+    { deviceId: "dev-a", label: "laptop", online: true, self: true, role: "owner", leased: false },
+    { deviceId: "dev-b", label: "vps", online: true, self: false, role: "member", leased: false },
+  ];
+  const r = await renderHostPicker({
+    rows,
+    binding: { kind: "locked", host: "dev-a", label: "laptop", online: true },
+    switching: false,
+    note: "checkpoint → klanker/s-ses_1",
+    onSwitch: () => {},
+    compact: true,
+  });
+  try {
+    const trigger = document.querySelector('button[aria-label="Switch host"]') as HTMLButtonElement;
+    assert.ok(trigger, "locked compact trigger missing");
+    await clickDom(trigger);
+    const menu = document.querySelector('[data-testid="mobile-host-menu"]');
+    assert.ok(menu, "locked compact menu did not open read-only");
+    for (const row of [...menu.querySelectorAll('button[aria-label^="Switch host to"]')] as HTMLButtonElement[]) {
+      assert.equal(row.disabled, true, `${row.getAttribute("aria-label")} must stay disabled while locked`);
+    }
+    assert.ok(menu.textContent?.includes("checkpoint → klanker/s-ses_1"), "locked progress note missing");
+  } finally {
+    r.unmount();
+  }
 });

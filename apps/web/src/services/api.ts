@@ -399,25 +399,63 @@ async function authedFetch(
   return res;
 }
 
+export type ApiRequestOptions = { timeoutMs?: number };
+
+export const MANAGEMENT_REQUEST_TIMEOUT_MS = 12_000;
+
+function timeoutMessage(timeoutMs: number): string {
+  return `request timed out after ${Math.ceil(timeoutMs / 1000)}s — check the relay connection and retry`;
+}
+
 async function req<T = unknown>(
   inst: KlankerInstance,
   path: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  options: ApiRequestOptions = {}
 ): Promise<T> {
-  const res = await authedFetch(inst, base(inst) + path, { ...init });
-  const body = await res.text().catch(() => "");
-  if (!res.ok) {
-    throw new Error(httpErrorMessage(res.status, body));
+  let requestInit = init;
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let detachUpstream: (() => void) | undefined;
+  if (options.timeoutMs && options.timeoutMs > 0) {
+    const controller = new AbortController();
+    const upstream = init.signal;
+    if (upstream) {
+      const abortFromUpstream = () => controller.abort(upstream.reason);
+      if (upstream.aborted) abortFromUpstream();
+      else {
+        upstream.addEventListener("abort", abortFromUpstream, { once: true });
+        detachUpstream = () => upstream.removeEventListener("abort", abortFromUpstream);
+      }
+    }
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error(timeoutMessage(options.timeoutMs || 0)));
+    }, options.timeoutMs);
+    requestInit = { ...init, signal: controller.signal };
   }
   try {
-    return JSON.parse(body) as T;
-  } catch {
-    return body as unknown as T;
+    const res = await authedFetch(inst, base(inst) + path, { ...requestInit });
+    const body = await res.text().catch(() => "");
+    if (!res.ok) {
+      throw new Error(httpErrorMessage(res.status, body));
+    }
+    try {
+      return JSON.parse(body) as T;
+    } catch {
+      return body as unknown as T;
+    }
+  } catch (e) {
+    if (timedOut) throw new Error(timeoutMessage(options.timeoutMs || 0));
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+    detachUpstream?.();
   }
 }
 
-const jsonReq = <T = unknown>(inst: KlankerInstance, path: string, body: object) =>
-  req<T>(inst, path, { method: "POST", headers: headers(inst, true), body: JSON.stringify(body) });
+const jsonReq = <T = unknown>(inst: KlankerInstance, path: string, body: object, options: ApiRequestOptions = {}) =>
+  req<T>(inst, path, { method: "POST", headers: headers(inst, true), body: JSON.stringify(body) }, options);
 
 function notificationsPath(workspace = "", suffix = ""): string {
   const basePath = workspace.trim()
@@ -707,9 +745,9 @@ function normalizeHubLinksState(raw: unknown): HubLinksState {
   return { links, legacy_owner_links: legacyHubs, owner_link_nudge: nudge };
 }
 
-async function readHubLinksState(inst?: KlankerInstance): Promise<HubLinksState> {
+async function readHubLinksState(inst?: KlankerInstance, options: ApiRequestOptions = {}): Promise<HubLinksState> {
   const raw = inst
-    ? await req<WireRow>(inst, "/v1/hub/links", { headers: headers(inst) })
+    ? await req<WireRow>(inst, "/v1/hub/links", { headers: headers(inst) }, options)
     : await localRelayJson<WireRow>("/v1/hub/links");
   return normalizeHubLinksState(raw);
 }
@@ -946,6 +984,10 @@ export type DevicePairResult = {
   device_id?: string;
   expires_at?: string | number;
   expires_in?: number;
+  advertised_url?: string;
+  loopback_warning?: boolean;
+  loopback_substituted?: boolean;
+  loopback_only?: boolean;
 };
 
 export const api = {
@@ -1329,8 +1371,8 @@ export const api = {
 
   // --- workspaces / personas ----------------------------------------------
 
-  async listWorkspaces(inst: KlankerInstance): Promise<WorkspaceRow[]> {
-    const r = await req<{ workspaces?: (WireRow | string)[] }>(inst, "/v1/workspaces", { headers: headers(inst) });
+  async listWorkspaces(inst: KlankerInstance, options: ApiRequestOptions = {}): Promise<WorkspaceRow[]> {
+    const r = await req<{ workspaces?: (WireRow | string)[] }>(inst, "/v1/workspaces", { headers: headers(inst) }, options);
     return (r.workspaces || []).map((w) => mapWorkspaceRow(w));
   },
 
@@ -1688,8 +1730,8 @@ export const api = {
 
   /** GET /v1/devices — authenticated owner's replicas grouped under the
    *  canonical user-plane uid. */
-  async listOwnerDeviceFleet(inst: KlankerInstance): Promise<OwnerDeviceFleet> {
-    const r = await req<{ uid?: string; devices?: OwnerDeviceRow[] }>(inst, "/v1/devices", { headers: headers(inst) });
+  async listOwnerDeviceFleet(inst: KlankerInstance, options: ApiRequestOptions = {}): Promise<OwnerDeviceFleet> {
+    const r = await req<{ uid?: string; devices?: OwnerDeviceRow[] }>(inst, "/v1/devices", { headers: headers(inst) }, options);
     return { uid: (r.uid || "").trim(), devices: r.devices || [] };
   },
 
@@ -1699,13 +1741,13 @@ export const api = {
   },
 
   /** POST /v1/devices/pair — mint a short-lived owner-device pairing code. */
-  async pairOwnerDevice(inst: KlankerInstance, ttlSec = 300): Promise<DevicePairResult> {
-    return jsonReq<DevicePairResult>(inst, "/v1/devices/pair", { ttl_sec: ttlSec });
+  async pairOwnerDevice(inst: KlankerInstance, ttlSec = 300, options: ApiRequestOptions = {}): Promise<DevicePairResult> {
+    return jsonReq<DevicePairResult>(inst, "/v1/devices/pair", { ttl_sec: ttlSec }, options);
   },
 
   /** POST /v1/devices/<device_id>/revoke — revoke one authenticated-user device. */
-  async revokeOwnerDevice(inst: KlankerInstance, deviceId: string): Promise<void> {
-    await req(inst, `/v1/devices/${encodeURIComponent(deviceId)}/revoke`, { method: "POST", headers: headers(inst) });
+  async revokeOwnerDevice(inst: KlankerInstance, deviceId: string, options: ApiRequestOptions = {}): Promise<void> {
+    await req(inst, `/v1/devices/${encodeURIComponent(deviceId)}/revoke`, { method: "POST", headers: headers(inst) }, options);
   },
 
   /** PATCH /v1/devices/sync-config — per-device user-plane sync policy.
@@ -1714,13 +1756,14 @@ export const api = {
   async patchOwnerDeviceSyncConfig(
     inst: KlankerInstance,
     deviceId: string,
-    patch: { sync_mode?: string; excluded_workspaces?: string[] }
+    patch: { sync_mode?: string; excluded_workspaces?: string[] },
+    options: ApiRequestOptions = {}
   ): Promise<OwnerDeviceRow | null> {
     const r = await req<OwnerDeviceRow & { device_id?: string }>(inst, "/v1/devices/sync-config", {
       method: "PATCH",
       headers: headers(inst, true),
       body: JSON.stringify({ device_id: deviceId, ...patch }),
-    });
+    }, options);
     return r && typeof r === "object" ? r : null;
   },
 
@@ -2969,9 +3012,9 @@ export const api = {
 
   // --- user plane (/v1/klanker/user*) ----------------------------------------
 
-  async fetchUserProfile(inst: KlankerInstance, user = ""): Promise<UserPlaneProfile> {
+  async fetchUserProfile(inst: KlankerInstance, user = "", options: ApiRequestOptions = {}): Promise<UserPlaneProfile> {
     const uq = user ? `?user=${encodeURIComponent(user)}` : "";
-    const r = await req<{ user?: WireRow }>(inst, `/v1/klanker/user${uq}`, { headers: headers(inst) });
+    const r = await req<{ user?: WireRow }>(inst, `/v1/klanker/user${uq}`, { headers: headers(inst) }, options);
     return mapUserProfile(r.user || {});
   },
 
@@ -2991,23 +3034,23 @@ export const api = {
     return mapUserProfile(r.user || {});
   },
 
-  async listUserMemory(inst: KlankerInstance, user = "", q = ""): Promise<UserMemoryFile[]> {
+  async listUserMemory(inst: KlankerInstance, user = "", q = "", options: ApiRequestOptions = {}): Promise<UserMemoryFile[]> {
     const params = new URLSearchParams();
     if (user) params.set("user", user);
     if (q) params.set("q", q);
     const encodedParams = params.toString();
     const suffix = encodedParams ? `?${encodedParams}` : "";
-    const r = await req<{ files?: WireRow[] }>(inst, `/v1/klanker/user/memory${suffix}`, { headers: headers(inst) });
+    const r = await req<{ files?: WireRow[] }>(inst, `/v1/klanker/user/memory${suffix}`, { headers: headers(inst) }, options);
     return (r.files || []).map((f) => ({
       path: wstr(f.path) || "",
       bytes: typeof f.bytes === "number" ? f.bytes : 0,
     }));
   },
 
-  async readUserMemory(inst: KlankerInstance, path: string, user = ""): Promise<string> {
+  async readUserMemory(inst: KlankerInstance, path: string, user = "", options: ApiRequestOptions = {}): Promise<string> {
     const params = new URLSearchParams({ path });
     if (user) params.set("user", user);
-    const r = await req<{ content?: string }>(inst, `/v1/klanker/user/memory/file?${params.toString()}`, { headers: headers(inst) });
+    const r = await req<{ content?: string }>(inst, `/v1/klanker/user/memory/file?${params.toString()}`, { headers: headers(inst) }, options);
     return r.content || "";
   },
 
@@ -3029,11 +3072,12 @@ export const api = {
     await req(inst, `/v1/klanker/user/memory/file?${params.toString()}`, { method: "DELETE", headers: headers(inst) });
   },
 
-  async fetchMemberProfile(inst: KlankerInstance, workspace: string, member = "self"): Promise<{ member: WorkspaceMemberProfile; profile: MemberProfileCard }> {
+  async fetchMemberProfile(inst: KlankerInstance, workspace: string, member = "self", options: ApiRequestOptions = {}): Promise<{ member: WorkspaceMemberProfile; profile: MemberProfileCard }> {
     const r = await req<{ member?: WireRow; profile?: WireRow }>(
       inst,
       `/v1/workspaces/${encodeURIComponent(workspace)}/members/${encodeURIComponent(member)}/profile`,
       { headers: headers(inst) },
+      options,
     );
     const row = r.member || {};
     return {
@@ -3406,8 +3450,10 @@ export const api = {
 
   /** GET /v1/hub/links — live paired-hub links (this relay as spoke). */
   /** GET /v1/host — this relay's host identity (U01 contract). */
-  async fetchHostInfo(): Promise<HostInfo> {
-    return localRelayJson<HostInfo>("/v1/host");
+  async fetchHostInfo(inst?: KlankerInstance, options: ApiRequestOptions = {}): Promise<HostInfo> {
+    return inst
+      ? await req<HostInfo>(inst, "/v1/host", { headers: headers(inst) }, options)
+      : await localRelayJson<HostInfo>("/v1/host");
   },
 
   /** PATCH /v1/host — rename this host; the friendly label is what every
@@ -3472,12 +3518,12 @@ export const api = {
   /** GET /v1/hub/links including klanker#283 owner-link metadata when the
    *  relay serves it. `inst` is optional so the same surface can inspect a
    *  mounted remote relay; omitted means the managed/same-origin relay. */
-  async fetchHubLinksState(inst?: KlankerInstance): Promise<HubLinksState> {
-    return readHubLinksState(inst);
+  async fetchHubLinksState(inst?: KlankerInstance, options: ApiRequestOptions = {}): Promise<HubLinksState> {
+    return readHubLinksState(inst, options);
   },
 
-  async fetchHubLinks(inst?: KlankerInstance): Promise<HubLink[]> {
-    return (await readHubLinksState(inst)).links;
+  async fetchHubLinks(inst?: KlankerInstance, options: ApiRequestOptions = {}): Promise<HubLink[]> {
+    return (await readHubLinksState(inst, options)).links;
   },
 
   /** POST /v1/hub/connect — redeem a ws/hub invite (`url` may carry a
@@ -3496,27 +3542,31 @@ export const api = {
 
   /** DELETE /v1/hub/links/<hub_id> — stop the channel client, drop the
    *  hubs.json row + vault token. */
-  async disconnectHub(id: string): Promise<void> {
-    await localRelayJson(`/v1/hub/links/${encodeURIComponent(id)}`, "DELETE");
+  async disconnectHub(id: string, inst?: KlankerInstance, options: ApiRequestOptions = {}): Promise<void> {
+    if (inst) await req(inst, `/v1/hub/links/${encodeURIComponent(id)}`, { method: "DELETE", headers: headers(inst) }, options);
+    else await localRelayJson(`/v1/hub/links/${encodeURIComponent(id)}`, "DELETE");
   },
 
   /** GET /v1/hub/devices — devices paired with this relay (hub side). */
-  async fetchHubDevices(inst?: KlankerInstance): Promise<HubDevice[]> {
+  async fetchHubDevices(inst?: KlankerInstance, options: ApiRequestOptions = {}): Promise<HubDevice[]> {
     const r = inst
-      ? await req<{ devices?: HubDevice[] }>(inst, "/v1/hub/devices", { headers: headers(inst) })
+      ? await req<{ devices?: HubDevice[] }>(inst, "/v1/hub/devices", { headers: headers(inst) }, options)
       : await localRelayJson<{ devices?: HubDevice[] }>("/v1/hub/devices");
     return r.devices || [];
   },
 
   /** DELETE /v1/hub/devices/<id> — revoke a paired device (total: live
    *  stream, leases and the dev-<id> remote row all drop). */
-  async revokeHubDevice(id: string): Promise<void> {
-    await localRelayJson(`/v1/hub/devices/${encodeURIComponent(id)}`, "DELETE");
+  async revokeHubDevice(id: string, inst?: KlankerInstance, options: ApiRequestOptions = {}): Promise<void> {
+    if (inst) await req(inst, `/v1/hub/devices/${encodeURIComponent(id)}`, { method: "DELETE", headers: headers(inst) }, options);
+    else await localRelayJson(`/v1/hub/devices/${encodeURIComponent(id)}`, "DELETE");
   },
 
   /** GET /v1/hub/leases — active (ws, session) execution leases. */
-  async fetchHubLeases(): Promise<HubLease[]> {
-    const r = await localRelayJson<{ leases?: HubLease[] }>("/v1/hub/leases");
+  async fetchHubLeases(inst?: KlankerInstance, options: ApiRequestOptions = {}): Promise<HubLease[]> {
+    const r = inst
+      ? await req<{ leases?: HubLease[] }>(inst, "/v1/hub/leases", { headers: headers(inst) }, options)
+      : await localRelayJson<{ leases?: HubLease[] }>("/v1/hub/leases");
     return r.leases || [];
   },
 

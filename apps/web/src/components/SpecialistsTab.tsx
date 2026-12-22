@@ -158,6 +158,23 @@ function liveJob(job: MissionJob | undefined): boolean {
   return !!job && ["queued", "running", "waiting", "waiting_input", "blocked"].includes((job.status || "").toLowerCase());
 }
 
+function cleanLabel(value: string | undefined): string {
+  return (value || "").trim();
+}
+
+function resolveWorkspaceLabel(
+  workspaceId: string,
+  activeWorkspace: string,
+  activeLabel: string | undefined,
+  labelOf: ((workspaceId: string) => string) | undefined
+): string {
+  const id = cleanLabel(workspaceId);
+  if (!id) return "";
+  const active = id === activeWorkspace ? cleanLabel(activeLabel) : "";
+  const mapped = cleanLabel(labelOf?.(id));
+  return active || mapped || id;
+}
+
 function SpecialistListRowView({
   row,
   workspace,
@@ -310,9 +327,13 @@ export function SpecialistsTab({
   mainClient,
   onToggleSpecialist,
   embedded = false,
+  workspaceLabel,
+  workspaceLabelOf,
 }: {
   instance?: KlankerInstance;
   workspace: string;
+  workspaceLabel?: string;
+  workspaceLabelOf?: (workspaceId: string) => string;
   onEditSpecialist?: (id: string, scope?: SpecialistScope) => void;
   onNewSpecialist?: () => void;
   /** Pre-loaded rows. When absent and `instance` is set, the tab fetches
@@ -358,6 +379,7 @@ export function SpecialistsTab({
     }
     return map;
   }, [jobs, jobsSwr.data]);
+  const activeWorkspaceLabel = resolveWorkspaceLabel(workspace, workspace, workspaceLabel, workspaceLabelOf);
 
   const refresh = useCallback(async () => {
     if (!instance || specialists) return;
@@ -601,7 +623,7 @@ export function SpecialistsTab({
       <SpecialistSection
         label="workspace specialists"
         rows={workspaceRows}
-        empty={`No specialists in ${workspace || "this workspace"} yet.`}
+        empty={`No specialists in ${activeWorkspaceLabel || "this workspace"} yet.`}
         dropScope="workspace"
         dropActive={dropScope === "workspace"}
         onDropScopeDragOver={dropScopeDragOver}
@@ -637,7 +659,7 @@ export function SpecialistsTab({
               <legend className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">scope</legend>
               <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
                 <input type="radio" name="specialist-scope" value="workspace" checked={createScope === "workspace"} onChange={() => setCreateScope("workspace")} />
-                Workspace — only {workspace || "this workspace"}
+                Workspace — only {activeWorkspaceLabel || "this workspace"}
               </label>
               <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
                 <input type="radio" name="specialist-scope" value="personal" checked={createScope === "personal"} onChange={() => setCreateScope("personal")} />

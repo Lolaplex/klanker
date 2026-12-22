@@ -16,8 +16,10 @@ Wired by ``klanker serve`` into ``agents_relay.http_adapter``:
 from __future__ import annotations
 
 import inspect
+import ipaddress
 import json
 import logging
+import os
 import re
 import time
 import urllib.error
@@ -64,9 +66,81 @@ def _hub_rows() -> dict:
 
 def _write_hub_rows(rows: dict) -> None:
     """Persist hub rows in the exact redeem-time shape (metadata only)."""
+    from agents_relay.state import write_json_atomic
+
+    write_json_atomic(_hubs_path(), {"hubs": rows})
+
+
+def _hub_file_bytes() -> bytes | None:
+    try:
+        return _hubs_path().read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _restore_hub_file_bytes(data: bytes | None) -> None:
     path = _hubs_path()
+    if data is None:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"hubs": rows}, indent=1), encoding="utf-8")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _hub_token_snapshot() -> dict[str, str] | None:
+    try:
+        from agents_workspace import Host
+        from agents_workspace.secrets import secrets_host_file
+
+        path = secrets_host_file(Host.from_env())
+        if not path.is_file():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {}
+        return {
+            str(key): value
+            for key, value in data.items()
+            if str(key).startswith("HUB_") and str(key).endswith("_TOKEN")
+            and isinstance(value, str) and value
+        }
+    except Exception:  # noqa: BLE001 - snapshot failure must never become destructive rollback
+        return None
+
+
+def _restore_hub_token_snapshot(before: dict[str, str] | None) -> tuple[bool, list[str]]:
+    from agents_workspace import delete_secret, write_secret
+
+    if before is None:
+        return False, ["hub token snapshot unavailable"]
+    after = _hub_token_snapshot()
+    if after is None:
+        return False, ["hub token snapshot unavailable after failed redeem"]
+    changed = False
+    errors: list[str] = []
+    for key in sorted(set(before) | set(after)):
+        if before.get(key) == after.get(key):
+            continue
+        try:
+            if key in before:
+                write_secret(key, before[key], scope="host")
+            else:
+                delete_secret(key, scope="host")
+            changed = True
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{key}: {exc}")
+    return changed, errors
 
 
 def _http_json(url: str, *, token: str = "", device_id: str = "",
@@ -482,7 +556,7 @@ def _parse_connect(body: dict) -> tuple[str, str]:
 
 
 def hub_connect(body: dict) -> dict:
-    """POST /v1/hub/connect — redeem + persist + live-attach."""
+    """POST /v1/hub/connect — redeem + persist + truthful live-attach."""
     from agents_relay.channel_client import connect_hub
 
     url, code = _parse_connect(body)
@@ -491,6 +565,12 @@ def hub_connect(body: dict) -> dict:
                 "status": 400}
     label = str(body.get("label") or "")
     hub_label = str(body.get("hub_label") or "")
+    try:
+        before_hub_file = _hub_file_bytes()
+    except OSError as exc:
+        return {"ok": False, "error": f"hubs.json snapshot failed before redeem: {exc}",
+                "status": 500}
+    before_tokens = _hub_token_snapshot()
     try:
         kwargs = {"label": label}
         try:
@@ -512,10 +592,36 @@ def hub_connect(body: dict) -> dict:
             except Exception:  # noqa: BLE001
                 pass
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False,
-                "error": f"redeem failed: {exc}", "status": 502}
+        rollback_error = ""
+        rolled_back = False
+        try:
+            after_hub_file = _hub_file_bytes()
+            if after_hub_file != before_hub_file:
+                try:
+                    _restore_hub_file_bytes(before_hub_file)
+                    rolled_back = True
+                except Exception as rollback_exc:  # noqa: BLE001
+                    rollback_error = str(rollback_exc)
+        except Exception as rollback_exc:  # noqa: BLE001
+            rollback_error = str(rollback_exc)
+        try:
+            tokens_restored, token_errors = _restore_hub_token_snapshot(before_tokens)
+            rolled_back = rolled_back or tokens_restored
+            if token_errors:
+                detail = "; ".join(token_errors)
+                rollback_error = f"{rollback_error}; {detail}" if rollback_error else detail
+        except Exception as rollback_exc:  # noqa: BLE001
+            detail = str(rollback_exc)
+            rollback_error = f"{rollback_error}; {detail}" if rollback_error else detail
+        out = {"ok": False,
+               "error": f"redeem failed: {exc}", "status": 502,
+               "rolled_back": rolled_back}
+        if rollback_error:
+            out["rollback_error"] = rollback_error
+        return out
     ws_grant = str(row.get("ws") or "")
     hub_id = str(row.get("hub_id") or "")
+    warnings: list[str] = []
     if hub_id:
         # Persist the credential kind on the link row: a ws-invite redeem
         # mints a ws_member device, a host pairing mints an owner-fleet
@@ -530,6 +636,7 @@ def hub_connect(body: dict) -> dict:
                 rows[hub_id]["owner_link"] = not ws_grant
                 _write_hub_rows(rows)
         except Exception as exc:  # noqa: BLE001
+            warnings.append(f"owner_link marker write failed: {exc}")
             log.warning("hub %s owner_link marker write failed: %s",
                         hub_id, exc)
     if ws_grant and hub_id:
@@ -540,18 +647,33 @@ def hub_connect(body: dict) -> dict:
 
             record_pending_adopt(hub_id, ws_grant)
         except Exception as exc:  # noqa: BLE001
+            warnings.append(f"pending adopt record failed: {exc}")
             log.warning("ws %s pending adopt record failed: %s",
                         ws_grant, exc)
     rt = _runtime()
+    attach_error = ""
     if rt is not None:
-        rt._attach_new_hubs()  # immediate attach, not next-tick
-    return {"ok": True, "hub_id": row.get("hub_id"),
-            "device_id": row.get("device_id"),
-            "ws": row.get("ws") or "",
-            "reused": bool(row.get("reused")),
-            "connected": bool(
-                rt is not None and rt.client_connected(
-                    str(row.get("hub_id") or "")))}
+        try:
+            rt._attach_new_hubs()  # immediate attach, not next-tick
+        except Exception as exc:  # noqa: BLE001 - persisted link is still truthful success
+            attach_error = str(exc)
+            log.warning("hub %s immediate attach failed: %s", hub_id, exc)
+    try:
+        connected = bool(
+            rt is not None and rt.client_connected(str(row.get("hub_id") or "")))
+    except Exception as exc:  # noqa: BLE001
+        connected = False
+        warnings.append(f"connected-state probe failed: {exc}")
+    out = {"ok": True, "hub_id": row.get("hub_id"),
+           "device_id": row.get("device_id"),
+           "ws": row.get("ws") or "",
+           "reused": bool(row.get("reused")),
+           "connected": connected}
+    if attach_error:
+        out["attach_error"] = attach_error
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
 def hub_disconnect(hub_id: str) -> dict:
@@ -2705,7 +2827,93 @@ def _workspace_jobs_route(h: Any, method: str, path: str, query: dict[str, str])
     h.send_error(405)
 
 
-def _devices_route(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
+def _bind_host_info(h: Any) -> tuple[str, int]:
+    """Best local evidence for the relay bind address (host, port)."""
+    host = ""
+    port = 0
+    server = getattr(h, "server", None)
+    try:
+        addr = getattr(server, "server_address", None)
+        if addr:
+            host = str(addr[0] or "")
+            port = int(addr[1] or 0)
+    except (AttributeError, IndexError, TypeError, ValueError):
+        pass
+    cfg = None
+    try:
+        cfg_fn = getattr(h, "_cfg", None)
+        cfg = cfg_fn() if callable(cfg_fn) else None
+    except Exception:  # noqa: BLE001
+        cfg = None
+    if not host:
+        host = str(getattr(cfg, "relay_host", "") or os.environ.get("RELAY_HOST", "") or "127.0.0.1")
+    if not port:
+        try:
+            port = int(getattr(cfg, "relay_port", 0) or os.environ.get("RELAY_PORT", 0) or 8787)
+        except (TypeError, ValueError):
+            port = 8787
+    return host, port
+
+
+def _loopback_only_bind(host: str) -> bool:
+    text = str(host or "").strip().lower().rstrip(".")
+    if text in ("localhost", "localhost.localdomain"):
+        return True
+    try:
+        ip = ipaddress.ip_address(text.strip("[]"))
+    except ValueError:
+        return False
+    # 0.0.0.0/:: are unspecified wildcard binds, not loopback-only binds.
+    return bool(ip.is_loopback)
+
+
+def _unspecified_bind(host: str) -> bool:
+    try:
+        return bool(ipaddress.ip_address(str(host or "").strip().strip("[]")).is_unspecified)
+    except ValueError:
+        return False
+
+
+def _remote_pair_url_parts(h: Any) -> tuple[str, dict[str, Any]]:
+    """Use the relay's advertised-base machinery for owner-fleet pair links."""
+    try:
+        from agents_relay.http_adapter import _pair_advertisement
+
+        cfg_fn = getattr(h, "_cfg", None)
+        cfg = cfg_fn() if callable(cfg_fn) else None
+        base, meta = _pair_advertisement(h, cfg, "remote")
+        if not str(base or "").strip():
+            raise ValueError("empty relay pair advertisement base")
+    except Exception:  # noqa: BLE001 - tests/minimal embedders still need absolute links
+        base = (os.environ.get("AGENTS_RELAY_PUBLIC_URL", "")
+                or os.environ.get("AGENTS_RELAY_URL", "") or "").strip().rstrip("/")
+        substituted = False
+        if not base:
+            bind_host, port = _bind_host_info(h)
+            try:
+                from agents_relay.http_adapter import detect_non_loopback_ipv4
+
+                detected = detect_non_loopback_ipv4()
+            except Exception:  # noqa: BLE001
+                detected = ""
+            needs_interface = _loopback_only_bind(bind_host) or _unspecified_bind(bind_host)
+            substituted = bool(detected and needs_interface)
+            host = detected if substituted else bind_host
+            if _loopback_only_bind(host) or _unspecified_bind(host) or not host:
+                host = "127.0.0.1"
+            base = f"http://{host}:{port}"
+        meta = {"advertised_url": base,
+                "loopback_warning": _loopback_only_bind(urllib.parse.urlsplit(base).hostname or ""),
+                "loopback_substituted": substituted}
+    bind_host, _port = _bind_host_info(h)
+    meta = dict(meta or {})
+    meta["advertised_url"] = str(meta.get("advertised_url") or base).rstrip("/")
+    meta["bind_host"] = bind_host
+    meta["loopback_only"] = _loopback_only_bind(bind_host)
+    return str(base).rstrip("/"), meta
+
+
+def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
     """OWN-2 owner-fleet device management endpoints."""
     clean = path.rstrip("/")
     parts = clean.split("/")
@@ -2729,9 +2937,12 @@ def _devices_route(h: Any, method: str, path: str, query: dict[str, str]) -> boo
     host = Host.from_env()
     uid = owner_uid(host, create=False)
     if method == "GET" and clean == "/v1/devices":
-        reconcile_user_device_directory(host)
-        rows = read_user_devices(host, uid) if uid else []
+        reconciled = reconcile_user_device_directory(host, strict=True) if uid else {"rows": []}
+        rows = reconciled.get("rows")
+        if rows is None:
+            rows = read_user_devices(host, uid, strict=True) if uid else []
         cfg = read_device_sync(host).get("devices", {})
+        transport = paired_host_devices(host)
         out = []
         for row in rows:
             did = str(row.get("device_id") or "")
@@ -2745,7 +2956,7 @@ def _devices_route(h: Any, method: str, path: str, query: dict[str, str]) -> boo
                                             or row.get("excluded_workspaces") or []),
                 "paired_at": str(row.get("paired_at") or ""),
                 "revoked_at": str(row.get("revoked_at") or ""),
-                "transport_known": did in paired_host_devices(host),
+                "transport_known": did in transport,
             })
         h._write_json({"ok": True, "uid": uid, "devices": out}, 200)
         return True
@@ -2760,18 +2971,19 @@ def _devices_route(h: Any, method: str, path: str, query: dict[str, str]) -> boo
         try:
             from agents_relay import pairing
 
+            pair_base, pair_meta = _remote_pair_url_parts(h)
             data = pairing.create_pair(
                 mode="remote", ttl_sec=ttl,
-                host_id=str(host.host_id()), base_url="")
+                host_id=str(host.host_id()), base_url=pair_base)
         except Exception as exc:  # noqa: BLE001
             h._write_json({"ok": False, "error": str(exc)}, 503)
             return True
-        h._write_json({"ok": True, **data}, 201)
+        h._write_json({"ok": True, **data, **pair_meta}, 201)
         return True
     if method == "POST" and len(parts) == 5 and parts[4] == "revoke":
         device_id = urllib.parse.unquote(parts[3])
-        reconcile_user_device_directory(host)
-        rows = [row for row in read_user_devices(host, uid)
+        reconcile_user_device_directory(host, strict=True)
+        rows = [row for row in read_user_devices(host, uid, strict=True)
                 if row.get("device_id") == device_id] if uid else []
         if not rows:
             h.send_error(404, "unknown owner-fleet device")
@@ -2826,6 +3038,29 @@ def _devices_route(h: Any, method: str, path: str, query: dict[str, str]) -> boo
         h.send_error(405)
         return True
     return False
+
+
+def _devices_route(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
+    """Owner-device route boundary: SQLite contention is typed, never relay-500."""
+    try:
+        return _devices_route_impl(h, method, path, query)
+    except Exception as exc:  # noqa: BLE001 - boundary owns every route-internal failure
+        from .ownership import sqlite_busy_error
+
+        busy = sqlite_busy_error(exc)
+        status = 503 if busy else 500
+        payload = {
+            "ok": False,
+            "error": "owner_device_store_busy" if busy else "owner_device_route_error",
+            "detail": str(exc),
+        }
+        if busy:
+            payload["retryable"] = True
+        try:
+            h._write_json(payload, status)
+        except Exception:  # noqa: BLE001 - last-resort HTTP shape, still inside boundary
+            h.send_error(status, payload["error"])
+        return True
 
 
 def _dispatch(h: Any, method: str) -> bool:

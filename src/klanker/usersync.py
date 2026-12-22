@@ -976,8 +976,9 @@ def sync_users() -> dict:
 
         host = Host.from_env()
         try:
-            reconcile_user_device_directory(host)
-            reconcile_user_sync_hosts(host)
+            device_state = reconcile_user_device_directory(host)
+            device_rows = None if device_state.get("store_write_error") else list(device_state.get("rows") or [])
+            reconcile_user_sync_hosts(host, device_rows=device_rows)
         except Exception:  # noqa: BLE001 - projection failure leaves legacy ACL closed as-is
             pass
         users = host.list_users()
@@ -1471,8 +1472,9 @@ class UserSyncRuntime:
         except Exception as exc:  # noqa: BLE001 - retry next tick; never block sync
             log.debug("user %s: legacy user-plane adoption failed: %s", uid, exc)
 
-    def _reconcile_client_users(self) -> None:
-        desired = sync_users()
+    def _reconcile_client_users(self, desired: dict | None = None) -> None:
+        if desired is None:
+            desired = sync_users()
         with self._lock:
             clients = dict(self._clients)
             existing = {hid: list(rows) for hid, rows in self._client_workers.items()}
@@ -1520,10 +1522,11 @@ class UserSyncRuntime:
                 with self._lock:
                     self._client_workers[hub_id] = workers
 
-    def _reconcile_hub_users(self) -> None:
+    def _reconcile_hub_users(self, desired: dict | None = None) -> None:
         if self._hub is None:
             return
-        desired = sync_users()
+        if desired is None:
+            desired = sync_users()
         with self._lock:
             self._user_lookup = desired
             keys = list(self._hub_workers)
@@ -1535,12 +1538,12 @@ class UserSyncRuntime:
 
     def tick(self) -> None:
         desired = sync_users()
-        self._reconcile_client_users()
+        self._reconcile_client_users(desired)
         for uid, row in desired.items():
             user_dir = Path(row["dir"])
             self._adopt_legacy_once(uid, user_dir)
             self._project_user_once(uid, user_dir)
-        self._reconcile_hub_users()
+        self._reconcile_hub_users(desired)
         with self._lock:
             workers = [w for rows in self._client_workers.values() for w in rows]
             workers.extend(self._hub_workers.values())

@@ -1,0 +1,25 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Klanker",
+        "url": "/",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 800,
+        "minHeight": 550,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "shadow": true,
+        "resizable": true,
+        "center": true,
+        "visible": false,
+        "focus": true,
+        "dragDropEnabled": false,
+        "backgroundColor": "#000000"
+      }
+    ]
+  }
+}

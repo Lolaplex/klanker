@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Check, Copy } from "lucide-react";
 
-import { api } from "../services/api";
+import { api, MANAGEMENT_REQUEST_TIMEOUT_MS } from "../services/api";
 import type { HubDevice, HubLinksState, KlankerInstance, MemberProfileCard, UserMemoryFile, UserPlaneProfile, WorkspaceMemberProfile } from "../types/klanker";
 import {
   buildUserSyncPatch,
@@ -21,6 +21,7 @@ interface UserProfileSettingsProps {
 const inputCls = "w-full bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-[11px] text-ink-primary outline-none";
 const labelCls = "text-[10px] uppercase tracking-wider text-ink-dim";
 const buttonCls = "inline-flex min-h-9 items-center gap-1 rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary transition-colors hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50";
+const managementOptions = { timeoutMs: MANAGEMENT_REQUEST_TIMEOUT_MS };
 
 function cleanProfile(profile: MemberProfileCard): MemberProfileCard {
   const out: MemberProfileCard = {};
@@ -64,6 +65,8 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNote, setSyncNote] = useState<string | null>(null);
+  const [profileReloadKey, setProfileReloadKey] = useState(0);
+  const [hubReloadKey, setHubReloadKey] = useState(0);
 
   const workspaceId = (workspace || instance.workspace || "default").trim() || "default";
 
@@ -73,15 +76,39 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
     setError(null);
     setMemberNote(null);
     void (async () => {
+      const [userResult, memberResult] = await Promise.allSettled([
+        api.fetchUserProfile(instance, "", managementOptions),
+        api.fetchMemberProfile(instance, workspaceId, "self", managementOptions),
+      ]);
+      if (cancelled) return;
+
+      if (memberResult.status === "fulfilled") {
+        setMember(memberResult.value.member);
+        setProfileDraft(memberResult.value.profile || {});
+      } else {
+        setMember(null);
+        setMemberNote(memberResult.reason instanceof Error ? memberResult.reason.message : String(memberResult.reason));
+      }
+
+      if (userResult.status === "rejected") {
+        setError(userResult.reason instanceof Error ? userResult.reason.message : String(userResult.reason));
+        setLoading(false);
+        return;
+      }
+
+      const userRow = userResult.value;
+      setUser(userRow);
+      setSyncEnabled(userRow.sync_policy === "synced");
+      setSyncSelection(cleanUserSyncHostIds(userRow.sync_hosts));
+      setSyncError(null);
+      setSyncNote(null);
+
       try {
-        const userRow = await api.fetchUserProfile(instance);
-        if (cancelled) return;
-        setUser(userRow);
-        setSyncEnabled(userRow.sync_policy === "synced");
-        setSyncSelection(cleanUserSyncHostIds(userRow.sync_hosts));
-        setSyncError(null);
-        setSyncNote(null);
-        const rows = await api.listUserMemory(instance, userRow.id).catch(() => []);
+        let memoryError = "";
+        const rows = await api.listUserMemory(instance, userRow.id, "", managementOptions).catch((e) => {
+          memoryError = e instanceof Error ? e.message : String(e);
+          return [];
+        });
         if (cancelled) return;
         setFiles(rows);
         const preferred = rows.find((row) => row.path === "profile.md")
@@ -89,32 +116,22 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
           || { path: "profile.md", bytes: 0 };
         setFilePath(preferred.path);
         if (preferred.bytes > 0 || rows.some((row) => row.path === preferred.path)) {
-          const content = await api.readUserMemory(instance, preferred.path, userRow.id).catch(() => "");
+          const content = await api.readUserMemory(instance, preferred.path, userRow.id, managementOptions).catch(() => "");
           if (!cancelled) setMemoryDraft(content);
         } else if (!cancelled) {
           setMemoryDraft("");
         }
+        if (memoryError && !cancelled) setError(`memory: ${memoryError}`);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       } finally {
         if (!cancelled) setLoading(false);
       }
-      try {
-        const card = await api.fetchMemberProfile(instance, workspaceId, "self");
-        if (cancelled) return;
-        setMember(card.member);
-        setProfileDraft(card.profile || {});
-      } catch (e) {
-        if (!cancelled) {
-          setMember(null);
-          setMemberNote(e instanceof Error ? e.message : String(e));
-        }
-      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [instance, workspaceId]);
+  }, [instance, workspaceId, profileReloadKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -125,8 +142,8 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
     setHubLinksError(null);
     void (async () => {
       const [devicesResult, linksResult] = await Promise.allSettled([
-        api.fetchHubDevices(instance),
-        api.fetchHubLinksState(instance),
+        api.fetchHubDevices(instance, managementOptions),
+        api.fetchHubLinksState(instance, managementOptions),
       ]);
       if (cancelled) return;
       if (devicesResult.status === "fulfilled") {
@@ -144,7 +161,7 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
     return () => {
       cancelled = true;
     };
-  }, [instance]);
+  }, [instance, hubReloadKey]);
 
   const knownPaths = useMemo(() => {
     const rows = new Map(files.map((row) => [row.path, row]));
@@ -157,7 +174,7 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
     setSavedNote(null);
     if (!user) return;
     try {
-      const content = await api.readUserMemory(instance, path, user.id);
+      const content = await api.readUserMemory(instance, path, user.id, managementOptions);
       setMemoryDraft(content);
     } catch {
       setMemoryDraft("");
@@ -171,7 +188,7 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
     setSavedNote(null);
     try {
       await api.writeUserMemory(instance, filePath, memoryDraft, user.id);
-      const rows = await api.listUserMemory(instance, user.id).catch(() => files);
+      const rows = await api.listUserMemory(instance, user.id, "", managementOptions).catch(() => files);
       setFiles(rows);
       setSavedNote("memory saved");
     } catch (e) {
@@ -277,7 +294,7 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
     setSyncError(null);
     setSyncNote(null);
     try {
-      const state = await api.fetchHubLinksState(instance);
+      const state = await api.fetchHubLinksState(instance, managementOptions);
       setHubLinksState(state);
       setHubLinksError(null);
       if (hubLinksExposeOwnerState(state) && !legacyOwnerLinkHubs(state).length) {
@@ -308,6 +325,19 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
 
   if (loading) {
     return <p className="p-4 text-[10px] text-ink-dim">loading user profile…</p>;
+  }
+
+  if (!user && error) {
+    return (
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4" data-testid="user-profile-settings">
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/50 bg-main px-3 py-2 text-[11px] text-danger" role="alert">
+          <span className="min-w-0 flex-1 break-words">{error}</span>
+          <button type="button" onClick={() => setProfileReloadKey((key) => key + 1)} className={buttonCls} data-testid="profile-retry-btn">
+            Retry
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -423,9 +453,14 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
           <div className={labelCls}>Sync hosts</div>
           {!hubDevicesLoaded && !hubDevicesError && <p className="text-[10px] text-ink-dim">loading paired host devices…</p>}
           {hubDevicesError && (
-            <p className="rounded-md border border-danger/50 px-2.5 py-2 text-[10px] text-danger">
-              Host device registry unavailable: {hubDevicesError}. Enabling sync is refused fail-closed.
-            </p>
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/50 px-2.5 py-2 text-[10px] text-danger" role="alert">
+              <span className="min-w-0 flex-1 break-words">
+                Host device registry unavailable: {hubDevicesError}. Enabling sync is refused fail-closed.
+              </span>
+              <button type="button" onClick={() => setHubReloadKey((key) => key + 1)} className={buttonCls} data-testid="profile-hosts-retry-btn">
+                Retry
+              </button>
+            </div>
           )}
           {hubDevicesLoaded && hostRows.length === 0 && (
             <p className="text-[10px] text-ink-dim">

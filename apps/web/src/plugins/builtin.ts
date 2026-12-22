@@ -36,6 +36,7 @@ export const BUILTIN_PLUGINS: LoadedPlugin[] = [
       icon: { kind: "symbol", value: "monitor" },
       contributions: {
         tabs: [{ id: "missions", title: "Missions", retainWhenHidden: true }],
+        sidebarDefault: false,
       },
     },
   },

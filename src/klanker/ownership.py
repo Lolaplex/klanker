@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ from agents_store.db import connect
 from agents_store.ingest import ingest
 from agents_wire.hlc import fresh_ord, next_seq
 
-from .store_domains import ensure_domains
+from .store_domains import ALL_ATTRS, ensure_domains
 
 log = logging.getLogger(__name__)
 
@@ -59,11 +60,43 @@ def _read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _connect_store(path: Path):
+def _connect_store(path: Path, *, timeout: float = 5.0):
     try:
-        return connect(path, check_same_thread=False)
+        return connect(path, check_same_thread=False, timeout=timeout)
     except TypeError:
         return connect(path)
+
+
+def sqlite_busy_error(exc: BaseException) -> bool:
+    """True for SQLite writer/reader lock contention across Python versions."""
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    if getattr(exc, "sqlite_errorcode", None) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        return True
+    text = str(exc).lower()
+    return "database is locked" in text or "database table is locked" in text or "database is busy" in text
+
+
+def _connect_store_readonly(path: Path, *, timeout: float = 0.25):
+    """Open a non-bootstrapping query-only SQLite connection.
+
+    agents_store.connect() intentionally performs WAL/schema bootstrap writes;
+    management-plane reads must never join that writer convoy. Prefer SQLite's
+    read-only URI mode and fall back to an ordinary connection plus
+    ``PRAGMA query_only`` for WAL shapes SQLite cannot open read-only on this
+    platform. Neither path performs schema or journal-mode writes.
+    """
+    try:
+        uri = path.resolve().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=timeout)
+    except sqlite3.Error:
+        conn = sqlite3.connect(str(path), timeout=timeout)
+    try:
+        conn.execute("PRAGMA query_only = ON")
+    except BaseException:
+        conn.close()
+        raise
+    return conn
 
 
 def _attr_types(conn) -> dict[str, str]:
@@ -99,6 +132,141 @@ def _decode_value(value_type: str, value: str) -> Any:
     return value
 
 
+def _registry_types() -> dict[str, str]:
+    return {str(name): str(spec[0]) for name, spec in ALL_ATTRS.items()}
+
+
+def _read_store_raw(
+    store_path: str | Path,
+    *,
+    prefix: str = "",
+    entities: list[str] | None = None,
+    strict: bool = False,
+    timeout: float = 0.25,
+) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """Read raw current datoms without write-schema bootstrap.
+
+    Returns ``(attr_types, {entity: {attr: encoded_value}})``. Non-strict
+    callers preserve the historical compile-closed behavior for malformed or
+    absent replication state; strict callers get the underlying SQLite error
+    so management routes can answer a typed busy/unavailable response.
+    """
+    path = Path(store_path)
+    types = _registry_types()
+    if not path.is_file():
+        return types, {}
+    conn = None
+    try:
+        conn = _connect_store_readonly(path, timeout=timeout)
+        types.update(_attr_types(conn))
+        params: list[str] = []
+        where = ""
+        if entities is not None:
+            if not entities:
+                return types, {}
+            where = "WHERE e IN (%s)" % ",".join("?" for _ in entities)
+            params.extend(entities)
+        elif prefix:
+            where = "WHERE e >= ? AND e < ?"
+            params.extend([prefix, prefix + chr(0x10FFFF)])
+        rows: dict[str, dict[str, str]] = {}
+        for entity, attr, value in conn.execute(
+            f"SELECT e, a, v FROM v_current {where} ORDER BY e, a", params
+        ):
+            rows.setdefault(str(entity), {})[str(attr)] = str(value)
+        return types, rows
+    except Exception as exc:
+        if strict or sqlite_busy_error(exc):
+            raise
+        log.warning("ownership store read failed for %s prefix %s", path, prefix, exc_info=True)
+        return types, {}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _diff_store_records(
+    records: Mapping[str, Mapping[str, Any]],
+    current: Mapping[str, Mapping[str, str]],
+    types: Mapping[str, str],
+) -> list[tuple[str, str, str, bool]]:
+    datoms: list[tuple[str, str, str, bool]] = []
+    for entity in sorted(records):
+        attrs = records[entity]
+        old_attrs = current.get(entity) or {}
+        for attr, raw in attrs.items():
+            value_type = types.get(attr)
+            if not value_type:
+                raise ValueError(f"unknown ownership attr: {attr}")
+            encoded = None if raw is None else _encode_value(value_type, raw)
+            old = old_attrs.get(attr)
+            if old == encoded or (old is None and encoded is None):
+                continue
+            if old is not None:
+                datoms.append((entity, attr, old, False))
+            if encoded is not None:
+                datoms.append((entity, attr, encoded, True))
+    return datoms
+
+
+def _ingest_ownership_datoms(
+    store_path: str | Path,
+    datoms: list[tuple[str, str, str, bool]],
+    *,
+    node: str,
+    timeout: float,
+) -> bool:
+    if not datoms:
+        return False
+    path = Path(store_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = _connect_store(path, timeout=timeout)
+    try:
+        ensure_domains(conn)
+        origin = f"proj@{node}:ownership"
+        res = ingest(
+            conn,
+            origin,
+            next_seq(conn, origin),
+            fresh_ord(conn, node),
+            datoms,
+        )
+        if res.refused:
+            raise RuntimeError(f"ownership write refused: {res.refused} datoms")
+        return bool(res.applied)
+    finally:
+        conn.close()
+
+
+def upsert_store_records(
+    store_path: str | Path,
+    records: Mapping[str, Mapping[str, Any]],
+    *,
+    node: str = "local",
+    write_timeout: float = 0.5,
+    _current: Mapping[str, Mapping[str, str]] | None = None,
+    _types: Mapping[str, str] | None = None,
+) -> bool:
+    """Diff and batch-upsert ownership records through one write connection.
+
+    The read side is query-only and performs no schema bootstrap. When every
+    row already matches, no write connection is opened at all. Changed rows
+    are emitted as one ingest batch rather than one SQLite open/scan/write per
+    device.
+    """
+    clean = {str(entity): dict(attrs) for entity, attrs in records.items() if str(entity)}
+    if not clean:
+        return False
+    if _current is None or _types is None:
+        types, current = _read_store_raw(
+            store_path, entities=sorted(clean), strict=True, timeout=0.25)
+    else:
+        types, current = dict(_types), {str(e): dict(v) for e, v in _current.items()}
+    datoms = _diff_store_records(clean, current, types)
+    return _ingest_ownership_datoms(
+        store_path, datoms, node=node, timeout=write_timeout)
+
+
 def upsert_store_record(
     store_path: str | Path,
     entity: str,
@@ -112,70 +280,26 @@ def upsert_store_record(
     a local projection actor, so they replicate through the existing op-log
     lane without any special transport case.
     """
-    path = Path(store_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = _connect_store(path)
-    try:
-        ensure_domains(conn)
-        types = _attr_types(conn)
-        current = {
-            str(a): str(v)
-            for a, v in conn.execute(
-                "SELECT a, v FROM v_current WHERE e = ?", (entity,)
-            )
-        }
-        datoms: list[tuple[str, str, str, bool]] = []
-        for attr, raw in attrs.items():
-            value_type = types.get(attr)
-            if not value_type:
-                raise ValueError(f"unknown ownership attr: {attr}")
-            encoded = None if raw is None else _encode_value(value_type, raw)
-            old = current.get(attr)
-            if old == encoded or (old is None and encoded is None):
-                continue
-            if old is not None:
-                datoms.append((entity, attr, old, False))
-            if encoded is not None:
-                datoms.append((entity, attr, encoded, True))
-        if not datoms:
-            return False
-        origin = f"proj@{node}:ownership"
-        res = ingest(
-            conn,
-            origin,
-            next_seq(conn, origin),
-            fresh_ord(conn, node),
-            datoms,
-        )
-        if res.refused:
-            raise RuntimeError(f"ownership write refused for {entity}: {res.refused} datoms")
-        return bool(res.applied)
-    finally:
-        conn.close()
+    return upsert_store_records(store_path, {str(entity): attrs}, node=node)
 
 
-def read_store_records(store_path: str | Path, prefix: str) -> list[dict]:
+def read_store_records(
+    store_path: str | Path,
+    prefix: str,
+    *,
+    strict: bool = False,
+    timeout: float = 0.25,
+) -> list[dict]:
     """Read current card-one records whose entities share ``prefix``."""
-    path = Path(store_path)
-    if not path.is_file():
-        return []
-    conn = _connect_store(path)
-    try:
-        types = _attr_types(conn)
-        upper = prefix + chr(0x10FFFF)
-        rows: dict[str, dict] = {}
-        for entity, attr, value in conn.execute(
-            "SELECT e, a, v FROM v_current WHERE e >= ? AND e < ? ORDER BY e, a",
-            (prefix, upper),
-        ):
-            row = rows.setdefault(str(entity), {"entity": str(entity)})
-            row[str(attr)] = _decode_value(types.get(str(attr), "text"), str(value))
-        return list(rows.values())
-    except Exception:  # noqa: BLE001 - malformed replication state compiles closed
-        log.warning("ownership store read failed for %s prefix %s", path, prefix, exc_info=True)
-        return []
-    finally:
-        conn.close()
+    types, raw_rows = _read_store_raw(
+        store_path, prefix=prefix, strict=strict, timeout=timeout)
+    rows: list[dict] = []
+    for entity in sorted(raw_rows):
+        row = {"entity": entity}
+        for attr, value in raw_rows[entity].items():
+            row[attr] = _decode_value(types.get(attr, "text"), value)
+        rows.append(row)
+    return rows
 
 
 def owner_user(host, *, create: bool = False):
@@ -217,16 +341,7 @@ def ws_member_entity(ws_id: str, uid: str) -> str:
     return f"ws_member:{ws_id}/{uid}"
 
 
-def upsert_user_device(host, uid: str, device_id: str, *, node: str = "local", **row) -> bool:
-    device_id = str(device_id or "").strip()
-    uid = str(uid or "").strip()
-    if not uid or not device_id:
-        raise ValueError("uid and device_id are required")
-    now = utc_now()
-    existing_rows = [old for old in read_user_devices(host, uid)
-                     if old.get("device_id") == device_id]
-    existing = dict(existing_rows[0]) if existing_rows else {}
-
+def _user_device_attrs(device_id: str, existing: Mapping[str, Any], row: Mapping[str, Any], *, now: str) -> dict:
     def _value(key: str, default):
         if key in row:
             return row[key]
@@ -240,7 +355,7 @@ def upsert_user_device(host, uid: str, device_id: str, *, node: str = "local", *
     excluded = _value("excluded_workspaces", [])
     if not isinstance(excluded, list):
         excluded = []
-    attrs = {
+    return {
         "user_device:device_id": device_id,
         "user_device:pubkey": str(row.get("pubkey") or row.get("pubkey_did")
                                   or existing.get("pubkey") or ""),
@@ -252,6 +367,17 @@ def upsert_user_device(host, uid: str, device_id: str, *, node: str = "local", *
         "user_device:paired_at": str(_value("paired_at", now) or now),
         "user_device:revoked_at": _value("revoked_at", None) or None,
     }
+
+
+def upsert_user_device(host, uid: str, device_id: str, *, node: str = "local", **row) -> bool:
+    device_id = str(device_id or "").strip()
+    uid = str(uid or "").strip()
+    if not uid or not device_id:
+        raise ValueError("uid and device_id are required")
+    existing_rows = [old for old in read_user_devices(host, uid)
+                     if old.get("device_id") == device_id]
+    existing = dict(existing_rows[0]) if existing_rows else {}
+    attrs = _user_device_attrs(device_id, existing, row, now=utc_now())
     return upsert_store_record(
         user_store_path(host, uid), user_device_entity(uid, device_id), attrs, node=node
     )
@@ -270,9 +396,7 @@ def merge_user_device(host, uid: str, device_id: str, *, node: str = "local", **
     return upsert_user_device(host, uid, device_id, node=node, **base)
 
 
-def read_user_devices(host, uid: str) -> list[dict]:
-    prefix = f"user_device:{uid}/"
-    rows = read_store_records(user_store_path(host, uid), prefix)
+def _normalize_user_device_rows(rows: list[dict], uid: str) -> list[dict]:
     out = []
     for row in rows:
         row = dict(row)
@@ -288,6 +412,45 @@ def read_user_devices(host, uid: str) -> list[dict]:
         row["revoked_at"] = str(row.get("user_device:revoked_at") or "")
         out.append(row)
     return sorted(out, key=lambda r: r["device_id"])
+
+
+def _decode_store_rows(
+    raw_rows: Mapping[str, Mapping[str, str]],
+    types: Mapping[str, str],
+) -> list[dict]:
+    rows: list[dict] = []
+    for entity in sorted(raw_rows):
+        row = {"entity": entity}
+        for attr, value in raw_rows[entity].items():
+            row[attr] = _decode_value(types.get(attr, "text"), value)
+        rows.append(row)
+    return rows
+
+
+def _read_user_device_state(
+    host,
+    uid: str,
+    *,
+    strict: bool = False,
+    timeout: float = 0.25,
+) -> tuple[list[dict], dict[str, dict[str, str]], dict[str, str]]:
+    """One query-only owner-device read: normalized rows plus raw datoms."""
+    prefix = f"user_device:{uid}/"
+    types, raw = _read_store_raw(
+        user_store_path(host, uid), prefix=prefix, strict=strict, timeout=timeout)
+    return _normalize_user_device_rows(_decode_store_rows(raw, types), uid), raw, types
+
+
+def read_user_devices(
+    host,
+    uid: str,
+    *,
+    strict: bool = False,
+    timeout: float = 0.25,
+) -> list[dict]:
+    rows, _raw, _types = _read_user_device_state(
+        host, uid, strict=strict, timeout=timeout)
+    return rows
 
 
 def upsert_user_workspace(host, uid: str, workspace_id: str, *, node: str = "local", **row) -> bool:
@@ -456,7 +619,13 @@ def paired_host_devices(host) -> dict[str, dict]:
     return dict(sorted(out.items()))
 
 
-def enforce_revoked_transport_devices(host=None, *, node: str = "local") -> dict:
+def enforce_revoked_transport_devices(
+    host=None,
+    *,
+    node: str = "local",
+    owner_rows: list[dict] | None = None,
+    strict: bool = False,
+) -> dict:
     """Apply replicated owner-fleet revocations to this transport registry.
 
     Only the host owner's plane is transport-deletion evidence here. Foreign
@@ -476,11 +645,16 @@ def enforce_revoked_transport_devices(host=None, *, node: str = "local") -> dict
     uid = owner_uid(host, create=False)
     if uid:
         try:
+            rows = owner_rows
+            if rows is None:
+                rows = read_user_devices(host, uid, strict=strict)
             revoked_ids.update(
                 str(row.get("device_id") or "")
-                for row in read_user_devices(host, uid)
+                for row in rows
                 if row.get("status") == "revoked" and row.get("device_id"))
-        except Exception:  # noqa: BLE001 - unreadable owner plane means no registry mutation
+        except Exception:
+            if strict:
+                raise
             revoked_ids = set()
     removed: list[str] = []
     if revoked_ids:
@@ -500,11 +674,18 @@ def enforce_revoked_transport_devices(host=None, *, node: str = "local") -> dict
     return {"revoked": sorted(revoked_ids), "removed": removed, "changed": bool(removed)}
 
 
-def reconcile_user_device_directory(host=None, *, node: str = "local") -> dict:
+def reconcile_user_device_directory(
+    host=None,
+    *,
+    node: str = "local",
+    strict: bool = False,
+) -> dict:
     """Mirror paired owner-fleet transport devices into ``user_device:*``.
 
-    The merge is additive: existing replicated rows are never rewritten away;
-    missing rows are minted, and local sync config overlays fill the row.
+    The merge is additive and batched: one query-only read, an in-memory diff,
+    and at most one write connection/ingest batch for rows that actually
+    changed. Unchanged fleet reads never join the agents-store schema-write
+    bootstrap convoy.
     """
     if host is None:
         from agents_workspace import Host
@@ -512,11 +693,15 @@ def reconcile_user_device_directory(host=None, *, node: str = "local") -> dict:
         host = Host.from_env()
     uid = owner_uid(host, create=False)
     if not uid:
-        return {"uid": "", "changed": False, "devices": []}
+        return {"uid": "", "changed": False, "devices": [], "rows": []}
     cfg = read_device_sync(host).get("devices", {})
-    changed = False
-    rows = []
-    for device_id, meta in paired_host_devices(host).items():
+    existing_rows, raw, types = _read_user_device_state(host, uid, strict=strict)
+    existing_by_id = {str(row.get("device_id") or ""): row for row in existing_rows}
+    transport = paired_host_devices(host)
+    records: dict[str, dict] = {}
+    merged_by_id = dict(existing_by_id)
+    now = utc_now()
+    for device_id, meta in transport.items():
         local_cfg = cfg.get(device_id) if isinstance(cfg.get(device_id), dict) else {}
         row = {
             "pubkey": str(meta.get("pubkey_did") or meta.get("pubkey") or ""),
@@ -525,16 +710,31 @@ def reconcile_user_device_directory(host=None, *, node: str = "local") -> dict:
             "sync_mode": str(local_cfg.get("sync_mode") or "full"),
             "excluded_workspaces": list(local_cfg.get("excluded_workspaces") or []),
         }
-        try:
-            changed = upsert_user_device(host, uid, device_id, node=node, **row) or changed
-            rows.append(device_id)
-        except Exception as exc:  # noqa: BLE001 - one bad row must not close the fleet reconcile
-            log.warning("user %s: user_device mirror failed for %s: %s", uid, device_id, exc)
-    enforced = enforce_revoked_transport_devices(host, node=node)
+        existing = existing_by_id.get(device_id) or {}
+        attrs = _user_device_attrs(device_id, existing, row, now=now)
+        entity = user_device_entity(uid, device_id)
+        records[entity] = attrs
+        logical = {"entity": entity, **attrs}
+        merged_by_id[device_id] = _normalize_user_device_rows([logical], uid)[0]
+    write_error = ""
+    try:
+        changed = upsert_store_records(
+            user_store_path(host, uid), records, node=node,
+            write_timeout=0.5, _current=raw, _types=types)
+    except Exception as exc:
+        if strict:
+            raise
+        write_error = str(exc)
+        log.warning("user %s: user_device mirror batch failed", uid, exc_info=True)
+        changed = False
+    enforced = enforce_revoked_transport_devices(
+        host, node=node, owner_rows=existing_rows, strict=strict)
     changed = changed or bool(enforced.get("changed"))
-    return {"uid": uid, "changed": changed, "devices": sorted(rows),
+    rows = sorted((dict(row) for row in merged_by_id.values()),
+                  key=lambda row: str(row.get("device_id") or ""))
+    return {"uid": uid, "changed": changed, "devices": sorted(transport),
+            "rows": rows, "store_write_error": write_error,
             "transport_revoked": list(enforced.get("removed") or [])}
-
 
 def revoke_user_device_everywhere(host, device_id: str, *, node: str = "local") -> dict:
     """Mark one transport-revoked device revoked in every local user plane.
@@ -729,7 +929,8 @@ def install_device_revoke_compat() -> None:
     devices.revoke_device = wrapped
 
 
-def reconcile_user_sync_hosts(host=None, *, node: str = "local", force: bool = False) -> dict:
+def reconcile_user_sync_hosts(host=None, *, node: str = "local", force: bool = False,
+                             device_rows: list[dict] | None = None) -> dict:
     """Compile ``user.json.sync_hosts`` from active ``user_device:*`` rows.
 
     Legacy manually configured rows stay unioned. Rows proven revoked in the
@@ -746,7 +947,7 @@ def reconcile_user_sync_hosts(host=None, *, node: str = "local", force: bool = F
         return {"changed": False, "hosts": [], "reason": "no-owner-user"}
     user = host.user(uid)
     existing = {str(d).strip() for d in (user.sync_hosts or ()) if str(d).strip()}
-    devices = read_user_devices(host, uid)
+    devices = device_rows if device_rows is not None else read_user_devices(host, uid)
     if not devices:
         return {"changed": False, "hosts": sorted(existing), "reason": "no-user-device-rows"}
     revoked = {r["device_id"] for r in devices if r.get("status") == "revoked"}
@@ -1009,7 +1210,8 @@ def reconcile_user_wide_state(host=None, *, node: str = "local") -> dict:
     stats["changed"] = bool(dev.get("changed")) or stats["changed"]
     enrolled = enroll_local_workspaces(host, node=node)
     stats["changed"] = bool(enrolled.get("changed")) or stats["changed"]
-    sync_hosts = reconcile_user_sync_hosts(host, node=node)
+    device_rows = None if dev.get("store_write_error") else list(dev.get("rows") or [])
+    sync_hosts = reconcile_user_sync_hosts(host, node=node, device_rows=device_rows)
     stats["changed"] = bool(sync_hosts.get("changed")) or stats["changed"]
 
     cataloged = sorted(catalog_workspace_ids(host, uid))

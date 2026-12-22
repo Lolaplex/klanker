@@ -28,12 +28,19 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | generative-spaces | serve | — | web | open | D |
 | goblin-harvest | serve | — | desktop | open | D |
 | intent-ui | serve | — | web | open | D |
+| macos-keychain-read-cache | serve | — | daemon | open | M |
 | memory-index-plane-ownership | brain | — | any | landed | M |
 | mixed-host-privacy-heal | serve | — | cli | landed | D |
+| mobile-header-ws-host-parity | cli | — | web | landed | M |
+| mobile-more-plugin-inventory | cli | — | web | landed | M |
+| mobile-secondary-surface-geometry | cli | — | web | landed | M |
+| mobile-surface-labels-density | cli | — | web | landed | M |
+| onboarding-host-step-redesign | cli | — | web | open | D |
 | oplog-frame-signing | wire | pairing-challenge-response | any | landed | M |
 | pairing-challenge-response | wire | — | any | open | M |
 | persona-synced-lifecycle | serve | — | daemon | landed | M |
 | plugin-audio-booth | serve | plugin-web-shell-host | any | open | D |
+| plugin-board-live | serve | plugin-web-shell-host | any | open | D |
 | plugin-books | serve | plugin-web-shell-host | web | open | D |
 | plugin-browser | serve | plugin-web-shell-host | web | open | D |
 | plugin-calendar-view | serve | plugin-web-shell-host | web | open | D |
@@ -69,7 +76,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```a2a-persona-room, agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, pairing-challenge-response, plugin-audio-booth, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, sandboxed-desktop-stream, scrub-tombstone-metadata
+```a2a-persona-room, agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, macos-keychain-read-cache, onboarding-host-step-redesign, pairing-challenge-response, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, sandboxed-desktop-stream, scrub-tombstone-metadata
 ```
 
 <!-- board:end -->
