@@ -12,7 +12,6 @@ import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 import { readAlwaysShowTelemetry, writeAlwaysShowTelemetry } from "../telemetryPref";
 import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
-import { PasskeysCard } from "./PasskeysCard";
 import { ArchivePanel } from "./ArchivePanel";
 import { UserProfileSettings } from "./UserProfileSettings";
 import { Dialog } from "./ui/Dialog";
@@ -52,17 +51,17 @@ export type SettingsTab = "providers" | "profile" | "host" | "devices" | "archiv
 type Tab = SettingsTab;
 
 const TABS: { id: Tab; label: string }[] = [
-  { id: "providers", label: "Providers & Agents" },
-  { id: "profile", label: "Profile" },
-  { id: "host", label: "Host & Desktop" },
+  { id: "providers", label: "AI Providers & Agents" },
+  { id: "profile", label: "Account & Security" },
   { id: "devices", label: "Devices & Sync" },
+  { id: "host", label: "This Host & Desktop" },
+  { id: "notifications", label: "Preferences & Notifications" },
   { id: "archive", label: "Archive" },
-  { id: "notifications", label: "Notifications" },
 ];
 
-/** Tabbed host settings (klanker#160 U05): providers & agents, host/desktop
- *  surface, devices & pairing (klanker#188 W15-06), notifications. Device
- *  transport/hub visibility lives directly in the primary Devices tab. */
+/** Settings organized by object ownership: providers/agents, account security,
+ *  devices/replication, this host/desktop, preferences/notifications, archive.
+ *  Device transport/hub visibility lives directly in the primary Devices tab. */
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   settings,
   instance,
@@ -241,7 +240,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
         {tab === "profile" && (
           instance ? (
-            <UserProfileSettings instance={instance} workspace={workspace} />
+            <UserProfileSettings instance={instance} workspace={workspace} workspaceLabel={workspaceLabel} />
           ) : (
             <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
           )
@@ -249,29 +248,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
         {tab === "host" && (
           <form onSubmit={save} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4">
-            <div className="border border-subtle rounded-md p-3">
-              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Appearance</div>
-              <ThemeSwitcher />
-              <p className="text-[10px] text-ink-dim mt-1">
-                Dark is the klanker default — White inverts the same monochrome slots, System follows the OS.
-              </p>
-              <label className="mt-2 inline-flex min-h-9 items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
-                <Switch
-                  checked={alwaysTelemetry}
-                  onCheckedChange={(v) => {
-                    writeAlwaysShowTelemetry(v);
-                    setAlwaysTelemetry(v);
-                  }}
-                  ariaLabel="Always show message telemetry"
-                />
-                Always show message telemetry
-              </label>
-              <p className="text-[10px] text-ink-dim mt-1">
-                Off: model, duration, tokens and cost hide behind the ⓘ hover action and the right-click menu.
-              </p>
-            </div>
             <UpdaterSection />
-            <PasskeysCard instance={instance ?? null} />
             <div className="border border-subtle rounded-md p-3">
               <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">This device</div>
               <label className="flex flex-col gap-1">
@@ -448,16 +425,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
             </details>
 
-            {onToggleVoice && (
-              <div className="border border-subtle rounded-md p-3">
-                <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Web</div>
-                <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
-                  <Switch checked={!!voiceEnabled} onCheckedChange={() => onToggleVoice()} ariaLabel="Browser read-aloud" />
-                  Browser read-aloud (experimental)
-                </label>
-              </div>
-            )}
-
             <div className="flex items-center justify-end space-x-2">
               {saveNote && <span className="text-[10px] text-ink-dim">{saveNote}</span>}
               <button type="button" onClick={onClose} className="inline-flex min-h-9 items-center px-3 py-1.5 text-ink-muted hover:text-ink-primary">
@@ -498,9 +465,55 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         )}
 
         {tab === "notifications" && (
-          <Suspense fallback={null}>
-            <NotificationSettings instance={instance} workspace={workspace} persona={persona} />
-          </Suspense>
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4" data-testid="settings-notifications-scroll">
+            <section className="border border-subtle rounded-md p-3 space-y-3" data-testid="settings-preferences">
+              <div>
+                <div className="text-[10px] text-ink-muted uppercase tracking-wider">Preferences</div>
+                <p className="mt-1 text-[10px] text-ink-dim">Client-only appearance and chat display choices. These do not change the host or replication topology.</p>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">Theme</div>
+                <ThemeSwitcher />
+                <p className="text-[10px] text-ink-dim mt-1">
+                  Dark is the klanker default — White inverts the same monochrome slots, System follows the OS.
+                </p>
+              </div>
+              <div>
+                <label className="inline-flex min-h-9 items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
+                  <Switch
+                    checked={alwaysTelemetry}
+                    onCheckedChange={(v) => {
+                      writeAlwaysShowTelemetry(v);
+                      setAlwaysTelemetry(v);
+                    }}
+                    ariaLabel="Always show message telemetry"
+                  />
+                  Always show message telemetry
+                </label>
+                <p className="text-[10px] text-ink-dim mt-1">
+                  Off: model, duration, tokens and cost hide behind the ⓘ hover action and the right-click menu.
+                </p>
+              </div>
+              {onToggleVoice && (
+                <div>
+                  <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
+                    <Switch checked={!!voiceEnabled} onCheckedChange={() => onToggleVoice()} ariaLabel="Browser read-aloud" />
+                    Browser read-aloud (experimental)
+                  </label>
+                </div>
+              )}
+            </section>
+
+            <section className="space-y-2" data-testid="settings-notifications-section" aria-label="Notifications">
+              <div>
+                <div className="text-[10px] text-ink-muted uppercase tracking-wider">Notifications</div>
+                <p className="mt-1 text-[10px] text-ink-dim">Delivery channels, event categories, and quiet hours.</p>
+              </div>
+              <Suspense fallback={null}>
+                <NotificationSettings instance={instance} workspace={workspace} persona={persona} />
+              </Suspense>
+            </section>
+          </div>
         )}
     </Dialog>
   );

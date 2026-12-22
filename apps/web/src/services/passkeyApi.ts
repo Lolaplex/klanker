@@ -1,3 +1,5 @@
+import { caps, localRelayBaseUrl } from "./api";
+
 /** Passkey/WebAuthn API helpers (klanker#335/#336).
  *
  *  Wire contract: agents-relay `webauthn.py` + `http_adapter.py`. All binary
@@ -26,6 +28,10 @@ export interface AuthStatus {
   auth_mode: string;
   did_auth_enabled: boolean;
   passkey_count: number;
+  /** False when the relay cannot load/run its WebAuthn verifier at all. */
+  webauthn_available?: boolean;
+  /** Backend verifier/import/storage diagnostic when unavailable. */
+  webauthn_error?: string;
 }
 
 export interface PasskeyRow {
@@ -180,9 +186,90 @@ export function isWebAuthnAvailable(): boolean {
   return typeof window !== "undefined" && !!window.PublicKeyCredential;
 }
 
-/** True for the browser-authenticator cancellation family — not a failure. */
+function errorName(err: unknown): string {
+  if (err && typeof err === "object") {
+    const name = String((err as { name?: unknown }).name || "").trim();
+    if (name) return name;
+  }
+  return err instanceof Error ? "Error" : "UnknownError";
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message || "";
+  if (err && typeof err === "object") return String((err as { message?: unknown }).message || "");
+  return String(err || "");
+}
+
+/** True only when the browser/authenticator explicitly reports user
+ *  cancellation. NotAllowedError is NOT enough: browsers also use it for
+ *  RP/origin/security-context failures, and hiding those as "cancelled" makes
+ *  broken enrollment indistinguishable from a user abort. */
 export function isPasskeyCancellation(err: unknown): boolean {
-  return err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "AbortError");
+  const name = errorName(err);
+  if (name === "AbortError") return true;
+  if (name !== "NotAllowedError") return false;
+  return /(?:cancelled|canceled) by user|user (?:cancelled|canceled|declined|denied)/i.test(errorMessage(err));
+}
+
+export type WebAuthnOriginIssueKind = "tauri" | "loopback-ip" | "raw-ip";
+
+export interface WebAuthnOriginIssue {
+  kind: WebAuthnOriginIssueKind;
+  origin: string;
+  hostname: string;
+  /** Loopback-IP only: same scheme/port on the WebAuthn-viable localhost name. */
+  localhostOrigin?: string;
+}
+
+const ipv4Host = (host: string): boolean => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+
+/** Detect origins that cannot produce portable/valid WebAuthn ceremonies.
+ *  Tauri custom webview schemes are caller origins in production desktop;
+ *  raw IP hosts are not valid relying-party domains. `localhost` itself is
+ *  fine — `127.0.0.1` is the trap because the relay prints it by default. */
+export function detectWebAuthnOriginIssue(origin = ""): WebAuthnOriginIssue | null {
+  const raw = (origin || (typeof window !== "undefined" ? window.location.origin : "")).trim();
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  const protocol = url.protocol.toLowerCase();
+  const hostname = url.hostname.toLowerCase();
+  const displayOrigin = url.origin === "null" ? raw.replace(/\/+$/, "") : url.origin;
+  if (protocol === "tauri:" || hostname === "tauri.localhost" || hostname.endsWith(".tauri.localhost")) {
+    return { kind: "tauri", origin: displayOrigin, hostname };
+  }
+  const bareHost = hostname.replace(/^\[|\]$/g, "");
+  if ((ipv4Host(bareHost) && bareHost.startsWith("127.")) || bareHost === "::1") {
+    const port = url.port ? `:${url.port}` : "";
+    return {
+      kind: "loopback-ip",
+      origin: displayOrigin,
+      hostname: bareHost,
+      localhostOrigin: `${url.protocol}//localhost${port}`,
+    };
+  }
+  if (ipv4Host(bareHost) || bareHost.includes(":")) {
+    return { kind: "raw-ip", origin: displayOrigin, hostname: bareHost };
+  }
+  return null;
+}
+
+/** Render the honest browser/backend failure plus the origin/RP pair needed
+ *  to diagnose the dominant WebAuthn misconfiguration. Never collapse this to
+ *  a generic cancellation string. */
+export function passkeyErrorDiagnostic(err: unknown, opts: { rpId?: string; operation?: string } = {}): string {
+  const name = errorName(err);
+  const message = errorMessage(err).trim();
+  const operation = opts.operation || "ceremony";
+  const base = `${name}: ${message || `passkey ${operation} failed`}`;
+  const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "unknown";
+  return opts.rpId
+    ? `${base} — origin ${origin} vs rp.id ${opts.rpId}`
+    : `${base} — origin ${origin}`;
 }
 
 // --- HTTP ---------------------------------------------------------------------
@@ -191,11 +278,26 @@ export function isPasskeyCancellation(err: unknown): boolean {
 function renderHttpError(status: number, body: string): string {
   let msg = body;
   try {
-    const parsed = JSON.parse(body) as { error?: string; detail?: string };
-    msg = parsed.error || parsed.detail || body;
+    const parsed = JSON.parse(body) as {
+      error?: string;
+      detail?: string;
+      hint?: string;
+      rp_id?: string;
+      expected_origin?: string;
+      webauthn_error?: string;
+    };
+    const code = parsed.error || "";
+    const detail = parsed.detail || parsed.webauthn_error || "";
+    msg = code && detail && detail !== code ? `${code} — ${detail}` : detail || code || body;
+    const extras = [
+      parsed.rp_id ? `rp.id ${parsed.rp_id}` : "",
+      parsed.expected_origin ? `expected origin ${parsed.expected_origin}` : "",
+      parsed.hint || "",
+    ].filter(Boolean);
+    if (extras.length) msg = `${msg} (${extras.join("; ")})`;
   } catch {}
   if (/^\s*</.test(msg)) msg = msg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-  return `${status}${msg ? `: ${String(msg).slice(0, 300)}` : ""}`;
+  return `${status}${msg ? `: ${String(msg).slice(0, 500)}` : ""}`;
 }
 
 /** Optional target relay for passkey calls. Accepts either the plain
@@ -208,14 +310,35 @@ export interface PasskeyTarget {
   token?: string;
   base_url?: string;
   secret?: string;
+  kind?: string;
   endpoint?: { base_url?: string; secret?: string };
 }
 
 function resolveTarget(instance?: PasskeyTarget | null): { base: string; token: string } {
   if (!instance) return { base: "", token: "" };
-  const base = (instance.url || instance.endpoint?.base_url || instance.base_url || "").replace(/\/+$/, "");
+  let base = (instance.url || instance.endpoint?.base_url || instance.base_url || "").replace(/\/+$/, "");
+  // Desktop production runs the UI on a custom webview origin, so a bare
+  // synthetic local instance must still address the managed loopback relay.
+  if (!base && caps.spawn && instance.kind === "local") base = localRelayBaseUrl();
   const token = (instance.token || instance.endpoint?.secret || instance.secret || "").trim();
   return { base, token };
+}
+
+/** Canonical relay enrollment URL for a custom-webview shell. Instance base
+ *  wins because desktop remotes can run on non-default ports; the loopback
+ *  fallback only covers a bare same-origin card with no target context. */
+export function canonicalPasskeyUrl(instance?: PasskeyTarget | null): string {
+  const base = resolveTarget(instance).base || localRelayBaseUrl();
+  try {
+    const url = new URL(base);
+    const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if ((/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) && host.startsWith("127.")) || host === "::1") {
+      url.hostname = "localhost";
+    }
+    return `${url.origin}/`;
+  } catch {
+    return `${base.replace(/\/+$/, "")}/`;
+  }
 }
 
 /** Passkey endpoints live on the serving relay. Cookies carry the session
@@ -252,6 +375,8 @@ export async function fetchAuthStatus(instance?: PasskeyTarget | null): Promise<
     auth_mode: typeof r.auth_mode === "string" ? r.auth_mode : "compat",
     did_auth_enabled: r.did_auth_enabled !== false,
     passkey_count: typeof r.passkey_count === "number" ? r.passkey_count : 0,
+    webauthn_available: typeof r.webauthn_available === "boolean" ? r.webauthn_available : undefined,
+    webauthn_error: typeof r.webauthn_error === "string" ? r.webauthn_error : undefined,
   };
 }
 
@@ -265,12 +390,12 @@ export async function passkeyRegisterVerify(payload: AttestationPayload, instanc
   return r.credential;
 }
 
-export async function passkeyLoginOptions(): Promise<ServerRequestOptions> {
-  return post<ServerRequestOptions>("/v1/auth/passkey/login/options");
+export async function passkeyLoginOptions(instance?: PasskeyTarget | null): Promise<ServerRequestOptions> {
+  return post<ServerRequestOptions>("/v1/auth/passkey/login/options", undefined, instance);
 }
 
-export async function passkeyLoginVerify(payload: AssertionPayload): Promise<{ ok: boolean; token?: string }> {
-  const r = await post<{ ok?: boolean; token?: string }>("/v1/auth/passkey/login/verify", payload);
+export async function passkeyLoginVerify(payload: AssertionPayload, instance?: PasskeyTarget | null): Promise<{ ok: boolean; token?: string }> {
+  const r = await post<{ ok?: boolean; token?: string }>("/v1/auth/passkey/login/verify", payload, instance);
   if (!r.ok) throw new Error("passkey sign-in failed");
   return { ok: true, token: r.token };
 }

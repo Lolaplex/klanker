@@ -101,7 +101,7 @@ beforeEach(() => {
 });
 
 describe("W11 Bug 1 chat merge and detached turns", () => {
-  it("keeps a repeated short local message whose timestamp is newer than the last server event", () => {
+  it("does not resurrect an unmarked local message whose timestamp is newer than the last server event", () => {
     const server = [
       msg("user", "Hi", "2026-01-01T00:00:00.000Z"),
       msg("klanker", "Hello", "2026-01-01T00:00:01.000Z"),
@@ -111,10 +111,10 @@ describe("W11 Bug 1 chat merge and detached turns", () => {
       msg("user", "Hi", "2026-01-01T00:00:02.000Z"),
     ];
     const merged = mergeMessages(local, server);
-    assert.equal(merged.filter((m) => m.role === "user" && m.content === "Hi").length, 2);
+    assert.equal(merged.filter((m) => m.role === "user" && m.content === "Hi").length, 1);
   });
 
-  it("writes a loud detached-stream error and lets a later server reply replace it", () => {
+  it("writes a loud detached-stream error locally but never lets it outrank server history", () => {
     const app = readFileSync("src/App.tsx", "utf8");
     assert.ok(app.includes('outcome === "detached"'));
     assert.ok(app.includes("await api.sessionEvents(inst0, selWs, selPersona, session)"));
@@ -123,7 +123,7 @@ describe("W11 Bug 1 chat merge and detached turns", () => {
 
     const serverWithoutReply = [msg("user", "hi", "2026-01-01T00:00:00.000Z")];
     const errorBubble = msg("klanker", "Turn failed: stream disconnected before a reply arrived. Check the relay or retry.", "2026-01-01T00:00:01.000Z", { error: true });
-    assert.equal(mergeMessages([errorBubble], serverWithoutReply).some((m) => m.error), true);
+    assert.equal(mergeMessages([errorBubble], serverWithoutReply).some((m) => m.error), false);
 
     const serverWithReply = [
       ...serverWithoutReply,

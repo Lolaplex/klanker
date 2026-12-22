@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { api, localInstance } from "../services/api";
-import {classifyPairHash, fullInviteUrl } from "../pairLink";
+import { api, caps, localInstance, rememberSecret, secretAccount } from "../services/api";
+import { classifyPairHash, fullInviteUrl } from "../pairLink";
 import {
+  fetchAuthStatus,
   isPasskeyCancellation,
   isWebAuthnAvailable,
+  passkeyErrorDiagnostic,
   passkeyLoginOptions,
   passkeyLoginVerify,
   serializeAssertion,
@@ -22,8 +24,30 @@ interface PairPrompt {
   hash: string;
 }
 
-/** Same-origin relay token gate. "checking" renders the quiet spinner,
- *  "needed" the token form; a good login sets the cookie and reloads. */
+function nonWebPairError(mode: string): Error & { pairMode?: string } {
+  const err = new Error(
+    `that link paired a ${mode} device — it is consumed; mint a fresh invite and use Join shared workspace in the app`
+  ) as Error & { pairMode?: string };
+  err.pairMode = mode;
+  return err;
+}
+
+/** Passkey/WebAuthn login returns the same signed session as a Bearer token,
+ *  pair redemption may return one, and the compat operator token is itself a
+ *  bearer credential. Cookies cover relay-hosted browsers; desktop/custom-origin
+ *  surfaces need that credential in the OS keyring before reload. */
+async function persistSessionToken(token?: string): Promise<void> {
+  const clean = (token || "").trim();
+  if (!clean) return;
+  const inst = localInstance();
+  const account = secretAccount(inst);
+  rememberSecret(account, clean);
+  if (caps.keyring) await api.secretSet(account, clean);
+}
+
+/** Same-origin relay login gate. Passkeys are the owner-primary path, web
+ *  pair codes are the recovery/bootstrap path in every auth mode, and the raw
+ *  operator token is only a collapsed compat-mode fallback. */
 export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
   const [loginToken, setLoginToken] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -31,34 +55,29 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
   const [cookieWarning, setCookieWarning] = useState<string | null>(null);
   const [pairPrompt, setPairPrompt] = useState<PairPrompt | null>(null);
   const [pairCopied, setPairCopied] = useState(false);
+  const [pairOpen, setPairOpen] = useState(false);
+  const [pairCode, setPairCode] = useState("");
   const [authMode, setAuthMode] = useState<string>("compat");
   const [passkeyCount, setPasskeyCount] = useState(0);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [passkeyNote, setPasskeyNote] = useState<string | null>(null);
+  const [backendWebauthnError, setBackendWebauthnError] = useState<string | null>(null);
+
+  const redeemWebPair = async (token: string) => {
+    const res = await api.redeemPairToken(localInstance(), token);
+    if (res.mode && res.mode !== "web") throw nonWebPairError(res.mode);
+    await persistSessionToken(res.token);
+    window.location.reload();
+  };
 
   const redeem = (token: string) => {
     setLoginBusy(true);
     setLoginError(null);
-    void api
-      .redeemPairToken(localInstance(), token)
-      .then((res) => {
-        if (res.mode && res.mode !== "web") {
-          // The stored mode wins: a ws/remote invite redeemed here minted
-          // a device credential instead of a cookie — the link is spent.
-          setPairPrompt(null);
-          setLoginError(
-            `that link paired a ${res.mode} device — it is consumed; mint a fresh invite and use Join shared workspace in the app`
-          );
-          setLoginBusy(false);
-          return;
-        }
-        window.location.reload();
-      })
-      .catch((err) => {
-        setLoginError(`pairing failed: ${err instanceof Error ? err.message : String(err)}`);
-        setLoginBusy(false);
-      });
-    // callers own the stop flag via unmount/choice
+    void redeemWebPair(token).catch((err) => {
+      if ((err as { pairMode?: string }).pairMode) setPairPrompt(null);
+      setLoginError(err instanceof Error ? err.message : String(err));
+      setLoginBusy(false);
+    });
   };
 
   // `#pair=<token>` handling (klanker#151): only a BARE web-session link
@@ -79,42 +98,31 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
     let stop = false;
     setLoginBusy(true);
     setLoginError(null);
-    void api
-      .redeemPairToken(localInstance(), action.token)
-      .then((res) => {
-        if (res.mode && res.mode !== "web") {
-          if (!stop) {
-            setLoginError(
-              `that link paired a ${res.mode} device — it is consumed; mint a fresh invite and use Join shared workspace in the app`
-            );
-            setLoginBusy(false);
-          }
-          return;
-        }
-        if (!stop) window.location.reload();
-      })
-      .catch((err) => {
-        if (!stop) {
-          setLoginError(`pairing failed: ${err instanceof Error ? err.message : String(err)}`);
-          setLoginBusy(false);
-        }
-      });
+    void redeemWebPair(action.token).catch((err) => {
+      if (!stop) {
+        setLoginError(err instanceof Error ? err.message : String(err));
+        setLoginBusy(false);
+      }
+    });
     return () => {
       stop = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // The relay reports an actionable warning when the session cookie was
   // minted under a different scheme/host (X-Forwarded-Proto mismatch).
   useEffect(() => {
     let stop = false;
-    void fetch("/v1/auth/status")
-      .then((r) => (r.ok ? r.json() : null))
+    void fetchAuthStatus(localInstance())
       .then((s) => {
-        if (stop || !s) return;
+        if (stop) return;
         if (s.cookie_warning) setCookieWarning(String(s.cookie_warning));
-        if (typeof s.auth_mode === "string") setAuthMode(s.auth_mode);
-        if (typeof s.passkey_count === "number") setPasskeyCount(s.passkey_count);
+        setAuthMode(s.auth_mode || "compat");
+        setPasskeyCount(s.passkey_count);
+        if (s.webauthn_available === false) {
+          setBackendWebauthnError(s.webauthn_error || "relay WebAuthn verifier unavailable");
+        }
       })
       .catch(() => {});
     return () => {
@@ -123,31 +131,34 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
   }, []);
 
   // Passkey login (klanker#336): options -> navigator.credentials.get ->
-  // verify. The relay mints the exact same cookie as the legacy login, so a
-  // success is a reload, identical to submitLogin.
+  // verify. The relay mints the same cookie as the legacy login and returns a
+  // Bearer-capable signed session for non-cookie shells.
   const passkeyLogin = async () => {
     if (passkeyBusy) return;
     setPasskeyBusy(true);
     setPasskeyNote(null);
     setLoginError(null);
+    let rpId = "";
     try {
-      const options = await passkeyLoginOptions();
+      const options = await passkeyLoginOptions(localInstance());
+      rpId = options.rpId || "";
       const credential = (await navigator.credentials.get({
         publicKey: toRequestOptions(options),
       })) as PublicKeyCredential | null;
       if (!credential) {
         setPasskeyNote("passkey sign-in cancelled");
-        setPasskeyBusy(false);
         return;
       }
-      await passkeyLoginVerify(serializeAssertion(credential));
+      const result = await passkeyLoginVerify(serializeAssertion(credential), localInstance());
+      await persistSessionToken(result.token);
       window.location.reload();
     } catch (err) {
       if (isPasskeyCancellation(err)) {
         setPasskeyNote("passkey sign-in cancelled");
       } else {
-        setLoginError(err instanceof Error ? err.message : String(err));
+        setLoginError(passkeyErrorDiagnostic(err, { rpId, operation: "sign-in" }));
       }
+    } finally {
       setPasskeyBusy(false);
     }
   };
@@ -162,7 +173,11 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
     setLoginBusy(true);
     setLoginError(null);
     try {
-      await api.login(localInstance(), loginToken.trim());
+      const credential = loginToken.trim();
+      await api.login(localInstance(), credential);
+      // Desktop shells cannot rely on the relay-domain cookie; the operator
+      // token itself is their bearer credential and belongs in the OS keyring.
+      await persistSessionToken(credential);
       window.location.reload();
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : String(err));
@@ -170,12 +185,19 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
     }
   };
 
+  const submitPairCode = (e: React.FormEvent) => {
+    e.preventDefault();
+    const credential = pairCode.trim();
+    if (loginBusy || !credential) return;
+    redeem(credential);
+  };
+
   if (pairPrompt) {
     return (
       <div className="fixed inset-0 flex items-center justify-center bg-main text-ink-primary font-sans p-4">
-        <div className="w-80 flex flex-col gap-3 font-mono text-xs">
+        <div className="w-full max-w-sm rounded-lg border border-subtle bg-surface p-5 flex flex-col gap-3 font-mono text-xs shadow-lg">
           <div className="text-ink-secondary tracking-widest uppercase">KLANKER</div>
-          <div className="text-ink-primary">pair device or web login?</div>
+          <div className="text-ink-primary text-sm">pair device or web login?</div>
           <p className="text-ink-muted leading-relaxed">
             This link {pairPrompt.ws ? (
               <>joins workspace <span className="text-ink-primary">{pairPrompt.ws}</span> — it pairs a <span className="text-ink-primary">device</span>, not a browser.</>
@@ -190,7 +212,7 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
               const inviteUrl = fullInviteUrl(window.location.origin, pairPrompt.hash);
               void navigator.clipboard?.writeText(inviteUrl).then(() => setPairCopied(true)).catch(() => {});
             }}
-            className="border border-strong px-3 py-2 text-left hover:bg-hover"
+            className="rounded-md border border-strong px-3 py-2 text-left hover:bg-hover"
           >
             {pairCopied ? "invite copied — paste it in the app under Join shared workspace" : "copy invite for the app — workspace menu → Join shared workspace"}
           </button>
@@ -198,7 +220,7 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
             type="button"
             disabled={loginBusy}
             onClick={() => redeem(pairPrompt.token)}
-            className="border border-strong px-3 py-2 hover:bg-hover disabled:opacity-50"
+            className="rounded-md border border-strong px-3 py-2 hover:bg-hover disabled:opacity-50"
           >
             {loginBusy ? "…" : "web login — redeem here (consumes the link)"}
           </button>
@@ -210,77 +232,126 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
             }}
             className="text-ink-dim hover:text-ink-primary text-left"
           >
-            dismiss — plain token login
+            dismiss — choose another sign-in method
           </button>
-          {loginError && <div className="text-red-500">{loginError}</div>}
+          {loginError && <div className="text-danger">{loginError}</div>}
         </div>
       </div>
     );
   }
 
   const passkeyBlock = showPasskeyButton ? (
-    <>
+    <section className="flex flex-col gap-2" data-testid="passkey-login-section">
       {passkeyAvailable ? (
         <button
           type="button"
           data-testid="passkey-login-button"
           disabled={passkeyBusy || loginBusy}
           onClick={() => void passkeyLogin()}
-          className="border border-strong px-3 py-2 hover:bg-hover disabled:opacity-50"
+          className="inline-flex min-h-10 items-center justify-center rounded-md border border-accent bg-accent px-3 py-2 font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-50"
         >
           {passkeyBusy ? "…" : "Sign in with Passkey"}
         </button>
       ) : (
-        <div className="text-ink-dim" data-testid="passkey-unavailable">
+        <div className="rounded-md border border-subtle px-3 py-2 text-ink-dim" data-testid="passkey-unavailable">
           this browser does not support passkeys
         </div>
       )}
       {passkeyNote && <div className="text-ink-dim">{passkeyNote}</div>}
-    </>
+    </section>
   ) : null;
 
-  const loginFields = (
-    <>
-      <input
-        type="password"
-        value={loginToken}
-        onChange={(e) => setLoginToken(e.target.value)}
-        placeholder="relay web token"
-        autoFocus
-        className="bg-surface border border-strong px-3 py-2 outline-none focus:border-strong"
-      />
-      {loginError && <div className="text-red-500">{loginError}</div>}
-      {cookieWarning && <div className="text-amber-500">{cookieWarning}</div>}
-      <button
-        type="submit"
-        disabled={loginBusy}
-        className="border border-strong px-3 py-2 hover:bg-hover disabled:opacity-50"
-      >
-        {loginBusy ? "..." : "unlock"}
-      </button>
-      {passkeyBlock}
-    </>
-  );
-
   return (
-    <div className="fixed inset-0 flex items-center justify-center bg-main text-ink-primary font-sans">
+    <div className="fixed inset-0 flex items-center justify-center bg-main text-ink-primary font-sans p-4">
       {auth === "needed" ? (
-        strictMode ? (
-          <div className="w-72 flex flex-col gap-3 font-mono text-xs">
+        <div className="w-full max-w-sm rounded-lg border border-subtle bg-surface p-5 flex flex-col gap-4 font-mono text-xs shadow-lg" data-testid="auth-gate-card">
+          <div>
             <div className="text-ink-secondary tracking-widest uppercase">KLANKER</div>
-            <div className="text-ink-muted" data-testid="strict-auth-notice">
-              Strict DID/Passkey auth enabled — token login is disabled on this relay.
-            </div>
-            {loginError && <div className="text-red-500">{loginError}</div>}
-            {cookieWarning && <div className="text-amber-500">{cookieWarning}</div>}
-            {passkeyBlock}
+            <div className="mt-1 text-sm text-ink-primary">Owner sign-in</div>
+            <p className="mt-1 leading-relaxed text-ink-muted">
+              Unlock this relay with a passkey or a one-time web pair code.
+            </p>
           </div>
-        ) : (
-          <form onSubmit={submitLogin} className="w-72 flex flex-col gap-3 font-mono text-xs">
-            <div className="text-ink-secondary tracking-widest uppercase">KLANKER</div>
-            {loginFields}
-          </form>
-        )
+
+          {strictMode && (
+            <div className="rounded-md border border-subtle bg-elevated px-3 py-2 text-ink-muted" data-testid="strict-auth-notice">
+              Strict DID/Passkey auth enabled — operator token login is disabled on this relay.
+            </div>
+          )}
+          {backendWebauthnError && (
+            <div className="rounded-md border border-danger/50 px-3 py-2 text-danger" data-testid="authgate-webauthn-error">
+              {backendWebauthnError}
+            </div>
+          )}
+          {loginError && <div className="rounded-md border border-danger/50 px-3 py-2 text-danger" data-testid="authgate-error">{loginError}</div>}
+          {cookieWarning && <div className="rounded-md border border-warn/50 px-3 py-2 text-warn">{cookieWarning}</div>}
+
+          {passkeyBlock}
+
+          <section className="flex flex-col gap-2" data-testid="pair-code-login">
+            <button
+              type="button"
+              data-testid="pair-code-toggle"
+              aria-expanded={pairOpen}
+              onClick={() => setPairOpen((open) => !open)}
+              className="inline-flex min-h-10 items-center justify-center rounded-md border border-strong px-3 py-2 text-ink-primary hover:bg-hover"
+            >
+              Sign in with Pair Code
+            </button>
+            {pairOpen && (
+              <form onSubmit={submitPairCode} className="flex flex-col gap-2 rounded-md border border-subtle bg-elevated p-3" data-testid="pair-code-form">
+                <label className="text-ink-muted" htmlFor="pair-code-input">
+                  one-time web pair code or pair token
+                </label>
+                <input
+                  id="pair-code-input"
+                  data-testid="pair-code-input"
+                  value={pairCode}
+                  onChange={(e) => setPairCode(e.target.value)}
+                  placeholder="XXXX-XXXX or pair token"
+                  autoComplete="one-time-code"
+                  className="bg-surface border border-subtle px-3 py-2 outline-none focus:border-strong"
+                />
+                <button
+                  type="submit"
+                  data-testid="pair-code-submit"
+                  disabled={loginBusy || !pairCode.trim()}
+                  className="rounded-md border border-strong px-3 py-2 hover:bg-hover disabled:opacity-50"
+                >
+                  {loginBusy ? "…" : "redeem pair code"}
+                </button>
+              </form>
+            )}
+          </section>
+
+          {!strictMode && (
+            <details className="rounded-md border border-subtle bg-elevated px-3 py-2" data-testid="operator-token-login">
+              <summary className="cursor-pointer select-none text-ink-muted hover:text-ink-primary">
+                Operator token fallback
+              </summary>
+              <form onSubmit={submitLogin} className="mt-3 flex flex-col gap-2" data-testid="operator-token-form">
+                <input
+                  type="password"
+                  value={loginToken}
+                  onChange={(e) => setLoginToken(e.target.value)}
+                  placeholder="relay web token"
+                  autoComplete="current-password"
+                  className="bg-surface border border-subtle px-3 py-2 outline-none focus:border-strong"
+                />
+                <button
+                  type="submit"
+                  disabled={loginBusy || !loginToken.trim()}
+                  className="rounded-md border border-strong px-3 py-2 hover:bg-hover disabled:opacity-50"
+                >
+                  {loginBusy ? "…" : "unlock with operator token"}
+                </button>
+                <p className="text-[10px] leading-relaxed text-ink-dim">
+                  RELAY_WEB_TOKEN is the recovery path only; prefer a passkey after first sign-in.
+                </p>
+              </form>
+            </details>
+          )}
+        </div>
       ) : (
         <div className="text-ink-dim font-mono text-xs">…</div>
       )}

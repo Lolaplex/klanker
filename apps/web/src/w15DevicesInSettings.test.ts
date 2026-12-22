@@ -108,9 +108,10 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     try {
       const tabs = [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
       assert.ok(tabs.includes("Devices & Sync"), `devices tab missing: ${tabs.join(",")}`);
-      assert.ok(tabs.includes("Providers & Agents"), "providers tab missing");
-      assert.ok(tabs.includes("Host & Desktop"), "host tab missing");
-      assert.ok(tabs.includes("Notifications"), "notifications tab missing");
+      assert.ok(tabs.includes("AI Providers & Agents"), "providers tab missing");
+      assert.ok(tabs.includes("Account & Security"), "account tab missing");
+      assert.ok(tabs.includes("This Host & Desktop"), "host tab missing");
+      assert.ok(tabs.includes("Preferences & Notifications"), "preferences/notifications tab missing");
     } finally {
       r.unmount();
     }
@@ -228,6 +229,61 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
       assert.ok(!html.includes("Advanced / Ops remotes"), "advanced ops drawer mounted on open");
       const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices & Sync") as HTMLElement;
       assert.equal(devicesTab.getAttribute("aria-selected"), "true", "devices tab not selected");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
+
+
+  it("places passkeys in Account & Security and never in This Host & Desktop", async () => {
+    const fx = stubFetch(hubPayloads);
+    const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "profile" }) as never));
+    try {
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="sign-in-passkeys-section"] [data-testid="passkeys-card"]'))), "passkeys card missing from Account & Security");
+      const hostTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "This Host & Desktop") as HTMLElement;
+      assert.ok(hostTab, "host tab missing");
+      await act(async () => hostTab.click());
+      assert.ok(await waitFor(() => Boolean(document.querySelector('input[placeholder="how paired devices see this machine"]'))), "host surface did not mount");
+      assert.equal(document.querySelector('[data-testid="passkeys-card"]'), null, "passkeys card leaked into This Host & Desktop");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
+
+  it("places user sync host policy in Devices & Sync and never in Account & Security", async () => {
+    const fx = stubFetch(hubPayloads);
+    const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "devices" }) as never));
+    try {
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="user-sync-settings"]'))), "user sync policy missing from Devices & Sync");
+      const accountTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Account & Security") as HTMLElement;
+      assert.ok(accountTab, "account tab missing");
+      await act(async () => accountTab.click());
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="user-profile-settings"]'))), "account surface did not mount");
+      assert.equal(document.querySelector('[data-testid="user-sync-settings"]'), null, "user sync policy leaked into Account & Security");
+      assert.ok((document.body.textContent || "").includes("Replication topology is managed in Devices"), "account scope hint missing");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
+
+  it("places theme, telemetry, and read-aloud preferences outside This Host & Desktop", async () => {
+    const fx = stubFetch(hubPayloads);
+    const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "notifications", voiceEnabled: false, onToggleVoice: () => {} }) as never));
+    try {
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="settings-preferences"]'))), "preferences section missing");
+      assert.ok(document.querySelector('[aria-label="Theme"]'), "theme switcher missing from Preferences & Notifications");
+      assert.ok((document.body.textContent || "").includes("Always show message telemetry"), "telemetry preference missing from Preferences & Notifications");
+      assert.ok((document.body.textContent || "").includes("Browser read-aloud"), "read-aloud preference missing from Preferences & Notifications");
+      const hostTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "This Host & Desktop") as HTMLElement;
+      assert.ok(hostTab, "host tab missing");
+      await act(async () => hostTab.click());
+      assert.ok(await waitFor(() => Boolean(document.querySelector('input[placeholder="how paired devices see this machine"]'))), "host surface did not mount");
+      assert.equal(document.querySelector('[aria-label="Theme"]'), null, "theme switcher leaked into This Host & Desktop");
+      assert.ok(!(document.body.textContent || "").includes("Always show message telemetry"), "telemetry preference leaked into This Host & Desktop");
+      assert.ok(!(document.body.textContent || "").includes("Browser read-aloud"), "read-aloud preference leaked into This Host & Desktop");
     } finally {
       r.unmount();
       fx.restore();

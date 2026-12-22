@@ -1,31 +1,43 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  canonicalPasskeyUrl,
   deletePasskey,
+  detectWebAuthnOriginIssue,
   fetchAuthStatus,
   isPasskeyCancellation,
   isWebAuthnAvailable,
   listPasskeys,
+  passkeyErrorDiagnostic,
   passkeyRegisterOptions,
   passkeyRegisterVerify,
   serializeAttestation,
   toCreationOptions,
+  type AuthStatus,
   type PasskeyRow,
   type PasskeyTarget,
 } from "../services/passkeyApi";
+import { openExternalUrl } from "../services/desktopApi";
 
 /** Passkey management card (klanker#335/#336): list registered passkeys,
  *  register a new one through navigator.credentials.create, remove with an
  *  inline confirm. The relay enrollment endpoints are operator-only — a
- *  401/403 surfaces as a visible error, never a silent empty list. */
-export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null }> = ({ instance = null }) => {
+ *  401/403 surfaces as a visible error, never a silent empty list.
+ *
+ *  `instance` stays the only required surface prop (Settings passes it through
+ *  unchanged). `origin` is optional embedding/test context; production callers
+ *  normally omit it and the browser origin is used. */
+export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: string }> = ({ instance = null, origin = "" }) => {
   const [rows, setRows] = useState<PasskeyRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [label, setLabel] = useState("");
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  const [didAuthEnabled, setDidAuthEnabled] = useState<boolean | null>(null);
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const webauthn = isWebAuthnAvailable();
+  const originIssue = detectWebAuthnOriginIssue(origin);
+  const canonicalUrl = canonicalPasskeyUrl(instance);
+  const backendUnavailable = authStatus?.webauthn_available === false;
 
   const refresh = useCallback(async () => {
     try {
@@ -41,17 +53,19 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null }> = ({ in
   useEffect(() => {
     void refresh();
     void fetchAuthStatus(instance)
-      .then((s) => setDidAuthEnabled(s.did_auth_enabled))
-      .catch(() => setDidAuthEnabled(null));
-  }, [refresh]);
+      .then((s) => setAuthStatus(s))
+      .catch(() => setAuthStatus(null));
+  }, [refresh, instance]);
 
   const register = async () => {
-    if (busy) return;
+    if (busy || backendUnavailable) return;
     setBusy(true);
     setError(null);
     setNote(null);
+    let rpId = "";
     try {
       const options = await passkeyRegisterOptions(instance);
+      rpId = options.rp?.id || "";
       const credential = (await navigator.credentials.create({
         publicKey: toCreationOptions(options),
       })) as PublicKeyCredential | null;
@@ -68,7 +82,7 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null }> = ({ in
       if (isPasskeyCancellation(e)) {
         setNote("passkey registration cancelled");
       } else {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(passkeyErrorDiagnostic(e, { rpId, operation: "registration" }));
       }
     } finally {
       setBusy(false);
@@ -92,7 +106,13 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null }> = ({ in
     }
   };
 
-  if (didAuthEnabled === false) {
+  const openCanonicalRelay = () => {
+    void openExternalUrl(canonicalUrl).then((opened) => {
+      if (!opened) window.open(canonicalUrl, "_blank", "noopener");
+    });
+  };
+
+  if (authStatus?.did_auth_enabled === false) {
     return (
       <div className="border border-subtle rounded-md p-3" data-testid="passkeys-card">
         <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Passkeys</div>
@@ -107,6 +127,59 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null }> = ({ in
       <p className="text-[10px] text-ink-dim mb-2">
         Sign in to this relay without the web token. Passkeys never leave this host.
       </p>
+
+      {backendUnavailable && (
+        <div className="mb-2 rounded-md border border-danger/50 bg-surface px-2.5 py-2" data-testid="passkeys-backend-unavailable">
+          <div className="text-[10px] font-medium text-danger">relay WebAuthn unavailable</div>
+          <p className="text-[10px] text-ink-dim mt-0.5">
+            {authStatus?.webauthn_error || "The relay reported that its passkey verifier is not available."}
+          </p>
+        </div>
+      )}
+
+      {originIssue?.kind === "loopback-ip" && (
+        <div className="mb-2 rounded-md border border-warn/50 bg-surface px-2.5 py-2" data-testid="passkey-origin-warning">
+          <div className="text-[10px] font-medium text-ink-primary">open enrollment through localhost</div>
+          <p className="text-[10px] text-ink-dim mt-0.5">
+            This page uses the raw IP origin <span className="text-ink-secondary">{originIssue.origin}</span>. Browsers cannot mint portable passkeys for an IP relying-party id.
+          </p>
+          <a
+            href={originIssue.localhostOrigin || "http://localhost"}
+            data-testid="passkey-localhost-link"
+            className="mt-1 inline-flex min-h-7 items-center rounded-md border border-subtle px-2 py-0.5 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary"
+          >
+            open {originIssue.localhostOrigin || "localhost"}
+          </a>
+        </div>
+      )}
+
+      {originIssue?.kind === "raw-ip" && (
+        <div className="mb-2 rounded-md border border-warn/50 bg-surface px-2.5 py-2" data-testid="passkey-origin-warning">
+          <div className="text-[10px] font-medium text-ink-primary">raw IP origins cannot enroll passkeys</div>
+          <p className="text-[10px] text-ink-dim mt-0.5">
+            Use the relay's canonical hostname over HTTPS (or localhost on the same machine). Credentials minted against one IP alias are not portable to another host name.
+          </p>
+        </div>
+      )}
+
+      {originIssue?.kind === "tauri" && (
+        <div className="mb-2 rounded-md border border-warn/50 bg-surface px-2.5 py-2" data-testid="passkey-origin-warning">
+          <div className="text-[10px] font-medium text-ink-primary">enroll in the system browser</div>
+          <p className="text-[10px] text-ink-dim mt-0.5">
+            The desktop webview origin <span className="text-ink-secondary">{originIssue.origin}</span> is not the relay's WebAuthn relying-party origin. Open the relay in your browser, enroll there, then return here.
+          </p>
+          <button
+            type="button"
+            onClick={openCanonicalRelay}
+            data-testid="passkey-open-relay"
+            data-url={canonicalUrl}
+            className="mt-1 inline-flex min-h-7 items-center rounded-md border border-subtle px-2 py-0.5 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary"
+          >
+            open relay in system browser
+          </button>
+        </div>
+      )}
+
       {rows === null ? (
         <p className="text-[10px] text-ink-dim">loading…</p>
       ) : rows.length === 0 && !error ? (
@@ -172,7 +245,7 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null }> = ({ in
           />
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || backendUnavailable}
             onClick={() => void register()}
             data-testid="passkey-register"
             className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
@@ -186,7 +259,7 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null }> = ({ in
         </p>
       )}
       {error && <p className="text-[10px] text-danger mt-1" data-testid="passkeys-error">{error}</p>}
-      {note && <p className="text-[10px] text-ink-dim mt-1">{note}</p>}
+      {note && <p className="text-[10px] text-ink-dim mt-1" data-testid="passkeys-note">{note}</p>}
     </div>
   );
 };

@@ -94,7 +94,7 @@ class TestKlanker(unittest.TestCase):
             with patch.dict(os.environ, env, clear=True), \
                  patch("pathlib.Path.home", return_value=fake_home):
                 url = _maybe_generate_web_token(False)
-                self.assertTrue(url.startswith("http://127.0.0.1:8787/?token="))
+                self.assertTrue(url.startswith("http://localhost:8787/?token="))
                 self.assertTrue(os.environ["RELAY_WEB_TOKEN"])
                 # second call: token already set, nothing new
                 self.assertEqual(_maybe_generate_web_token(False), "")
@@ -128,7 +128,7 @@ class TestKlanker(unittest.TestCase):
                 with patch.dict(os.environ, env, clear=True), \
                      patch("pathlib.Path.home", return_value=fake_home):
                     url = _maybe_generate_web_token(False)
-                    self.assertTrue(url.startswith("http://127.0.0.1:8787/?token="))
+                    self.assertTrue(url.startswith("http://localhost:8787/?token="))
                     token = os.environ.get("RELAY_WEB_TOKEN", "")
                     self.assertTrue(token)
                     self.assertNotEqual(token, bogus)
@@ -193,7 +193,7 @@ class TestKlanker(unittest.TestCase):
                  patch("pathlib.Path.home", return_value=fake_home):
                 self.assertTrue(
                     _maybe_generate_web_token(False).startswith(
-                        "http://127.0.0.1:8787/?token="))
+                        "http://localhost:8787/?token="))
                 self.assertTrue(os.environ.get("RELAY_WEB_TOKEN"))
                 self.assertNotIn("RELAY_NO_AUTH", os.environ)
 
@@ -224,7 +224,7 @@ class TestKlanker(unittest.TestCase):
                 url = _maybe_generate_web_token(False)
                 minted = os.environ["RELAY_WEB_TOKEN"]
                 self.assertEqual(os.environ["RELAY_SECRET"], minted)
-                self.assertEqual(url, f"http://127.0.0.1:8787/?token={minted}")
+                self.assertEqual(url, f"http://localhost:8787/?token={minted}")
             vault_path = secrets_host_file(Host.open(host_dir))
             self.assertTrue(vault_path.is_file())
             self.assertEqual(json.loads(vault_path.read_text(encoding="utf-8"))["RELAY_WEB_TOKEN"], minted)
@@ -239,7 +239,7 @@ class TestKlanker(unittest.TestCase):
             with patch.dict(os.environ, dict(base_env), clear=True), \
                  patch("pathlib.Path.home", return_value=fake_home):
                 url2 = _maybe_generate_web_token(False)
-                self.assertEqual(url2, "http://127.0.0.1:8787/?token=vault-token-abc")
+                self.assertEqual(url2, "http://localhost:8787/?token=vault-token-abc")
                 self.assertEqual(os.environ["RELAY_WEB_TOKEN"], "vault-token-abc")
             self.assertEqual(legacy_pin.read_text(encoding="utf-8"), "legacy-token-xyz\n")
 
@@ -258,7 +258,7 @@ class TestKlanker(unittest.TestCase):
             with patch.dict(os.environ, env, clear=True), \
                  patch("pathlib.Path.home", return_value=fake_home):
                 url = _maybe_generate_web_token(False)
-                self.assertEqual(url, "http://127.0.0.1:8787/?token=legacy-only-token")
+                self.assertEqual(url, "http://localhost:8787/?token=legacy-only-token")
                 self.assertEqual(os.environ["RELAY_WEB_TOKEN"], "legacy-only-token")
             vault_path = secrets_host_file(Host.open(host_dir))
             self.assertEqual(

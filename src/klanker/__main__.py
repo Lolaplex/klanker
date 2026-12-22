@@ -142,7 +142,8 @@ def _maybe_generate_web_token(no_auth: bool) -> str:
     os.environ.setdefault("RELAY_SECRET", token)
     bind_host = os.environ.get("RELAY_HOST", "127.0.0.1")
     port = os.environ.get("RELAY_PORT", "8787")
-    return f"http://{bind_host}:{port}/?token={token}"
+    display_host = "localhost" if bind_host == "127.0.0.1" else bind_host
+    return f"http://{display_host}:{port}/?token={token}"
 
 
 def apply_workdir(raw: str | None) -> int | None:

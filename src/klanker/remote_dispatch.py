@@ -394,36 +394,70 @@ def _hub_lease_snapshot() -> list[dict]:
 
 
 def _active_lease(ws_id: str, session_id: str) -> dict:
-    """Live lease row for ``(ws, session)`` across hub/local fallbacks."""
+    """Live lease row for ``(ws, session)`` across hub/local fallbacks.
+
+    uid-scoped execution leases are workspace-wide mutexes. Discovery must use
+    the same applicability rule as acquisition instead of comparing the lease
+    key with the requested random session id byte-for-byte.
+    """
     ws_id = str(ws_id or "")
     session_id = str(session_id or "")
+
+    def held_view(rec: dict) -> dict:
+        ttl = float(rec.get("ttl") or _lease_ttl(ws_id))
+        age = time.time() - float(rec.get("touched") or 0)
+        if age >= ttl:
+            return {}
+        lease_session = str(rec.get("lease_session") or session_id)
+        return {"ws": ws_id, "session": lease_session,
+                "holder": str(rec.get("holder") or ""),
+                "run_id": str(rec.get("run_id") or ""),
+                "expires_in": round(ttl - age, 3)}
+
     with _HELD_LOCK:
-        held = dict(_HELD.get((ws_id, session_id)) or {})
-    if held:
-        ttl = float(held.get("ttl") or _lease_ttl(ws_id))
-        age = time.time() - float(held.get("touched") or 0)
-        if age < ttl:
-            return {"ws": ws_id, "session": session_id,
-                    "holder": str(held.get("holder") or ""),
-                    "run_id": str(held.get("run_id") or ""),
-                    "expires_in": round(ttl - age, 3)}
+        held_rows = [dict(_HELD.get((ws_id, session_id)) or {})]
+        held_rows.extend(dict(rec) for (held_ws, _sid), rec in _HELD.items()
+                         if held_ws == ws_id)
+    for held in held_rows:
+        if held and _lease_applies_to_session(
+                str(held.get("lease_session") or session_id), session_id):
+            out = held_view(held)
+            if out:
+                return out
     for row in _hub_lease_snapshot():
-        if str(row.get("ws") or "") == ws_id \
-                and str(row.get("session") or "") == session_id:
+        if str(row.get("ws") or "") == ws_id and _lease_applies_to_session(
+                str(row.get("session") or ""), session_id):
             return dict(row)
     ws = _ws_obj(ws_id)
     if ws is not None:
+        candidates = [_lockfile(Path(ws.dir), session_id)]
         try:
-            meta = json.loads(_lockfile(Path(ws.dir), session_id).read_text(encoding="utf-8"))
-            ttl = float(meta.get("ttl") or _lease_ttl(ws_id))
-            age = time.time() - float(meta.get("ts") or 0)
-            if age < ttl:
-                return {"ws": ws_id, "session": session_id,
-                        "holder": str(meta.get("holder") or ""),
-                        "run_id": str(meta.get("run_id") or ""),
-                        "expires_in": round(ttl - age, 3)}
-        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            candidates.extend(sorted((Path(ws.dir) / "run").glob("session-*.lock")))
+        except OSError:
             pass
+        seen: set[Path] = set()
+        for lockfile in candidates:
+            if lockfile in seen:
+                continue
+            seen.add(lockfile)
+            try:
+                meta = json.loads(lockfile.read_text(encoding="utf-8"))
+                stem = lockfile.stem[len("session-"):] if lockfile.stem.startswith("session-") else ""
+                inferred = stem
+                if stem.startswith("uidlease_"):
+                    inferred = "uidlease:" + stem[len("uidlease_"):]
+                lease_session = str(meta.get("lease_session") or meta.get("session") or inferred or session_id)
+                if not _lease_applies_to_session(lease_session, session_id):
+                    continue
+                ttl = float(meta.get("ttl") or _lease_ttl(ws_id))
+                age = time.time() - float(meta.get("ts") or 0)
+                if age < ttl:
+                    return {"ws": ws_id, "session": lease_session,
+                            "holder": str(meta.get("holder") or ""),
+                            "run_id": str(meta.get("run_id") or ""),
+                            "expires_in": round(ttl - age, 3)}
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                pass
     return {}
 
 
@@ -813,8 +847,7 @@ def remote_query_dispatch(handler, path: str, query: dict) -> bool:
             persona = urllib.parse.unquote(parts[5])
         if _local_session_read_hit(ws, session, persona):
             return False
-    bound = (_resolve_target(session, ws_id) if route_kind == "stream"
-             else _resolve_query_target(session, ws_id))
+    bound = _resolve_query_target(session, ws_id)
     if not bound or bound in _own_device_ids():
         return False
     qs = urllib.parse.urlencode({k: v for k, v in query.items() if v})
@@ -1383,6 +1416,7 @@ def _local_lock(ws, session_id: str, holder: str, ttl: float,
         lf.parent.mkdir(parents=True, exist_ok=True)
         lf.write_text(json.dumps(
             {"holder": holder, "run_id": run_id,
+             "lease_session": session_id,
              "ts": time.time(), "ttl": ttl}))
     except OSError as exc:
         return {"ok": False, "error": f"lease_unavailable: {exc}",
@@ -1465,6 +1499,8 @@ def _renew_held() -> None:
                 try:
                     Path(rec["lock"]).write_text(json.dumps(
                         {"holder": rec["holder"],
+                         "run_id": str(rec.get("run_id") or ""),
+                         "lease_session": str(rec.get("lease_session") or session),
                          "ts": time.time(), "ttl": ttl}))
                     rec["touched"] = time.time()
                 except OSError:
@@ -1578,6 +1614,12 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
     if workdir_conflict is not None:
         _release(ws_id, session)
         return workdir_conflict
+    # Turn start is a replication-relevant edge too: the user message and
+    # early tool/progress traces must not wait for the periodic 60s tick.
+    _notify_sync(ws_id)
+    _notify_run_control(
+        "run.started", ws_id, session,
+        str(body.get("run") or run_id), holder)
     return None
 
 
@@ -1587,23 +1629,36 @@ _renew_thread = None
 def turn_lease_release(body: dict, ctx: dict) -> None:
     session = str(body.get("session") or "").strip()
     ws_id = str(body.get("workspace") or "").strip()
+    lease = _active_lease(ws_id, session)
     _release(ws_id, session)
     _notify_sync(ws_id)
+    _notify_run_control(
+        "run.done", ws_id, session,
+        str(body.get("run") or lease.get("run_id") or ""),
+        str(lease.get("holder") or _lease_holder()))
 
 
 def run_done_release(run_id: str, entry: dict) -> None:
     """web.run_done_hook: async run finished -> drop its lease."""
     meta = entry.get("meta") or {}
     ws_id = str(meta.get("workspace") or "")
-    _release(ws_id, str(meta.get("session") or ""))
+    session = str(meta.get("session") or "")
+    lease = _active_lease(ws_id, session)
+    _release(ws_id, session)
     _notify_sync(ws_id)
+    _notify_run_control(
+        "run.done", ws_id, session,
+        str(run_id or lease.get("run_id") or ""),
+        str(lease.get("holder") or _lease_holder()))
 
 
 def _notify_sync(ws_id: str = "") -> None:
-    """A turn just finished — its trace messages sit unprojected until
-    the next 60s tick otherwise. Kick the running SyncRuntime so
-    project_traces() + drain() land inside the debounce window
-    (klanker#184); never break lease release on a sync failure."""
+    """A turn boundary wrote trace state — wake projection/drain now.
+
+    Completion was the original trigger (klanker#184); start uses the same
+    debounced lane so the user message and mid-turn progress do not wait for
+    the periodic tick. Never break lease handling on a sync failure.
+    """
     try:
         from .wssync import _runtime
 
@@ -1611,6 +1666,23 @@ def _notify_sync(ws_id: str = "") -> None:
         if rt is not None and ws_id:
             rt.notify(ws_id)
     except Exception:  # noqa: BLE001
+        pass
+
+
+def _notify_run_control(kind: str, ws_id: str, session_id: str,
+                        run_id: str, host_id: str) -> None:
+    """Forward live-run control over the sync runtime's hub channel lane."""
+    if not ws_id:
+        return
+    try:
+        from .wssync import _runtime
+
+        rt = _runtime()
+        if rt is not None and hasattr(rt, "publish_run_control"):
+            rt.publish_run_control(
+                kind, workspace=ws_id, session_id=session_id,
+                run_id=run_id, host_id=host_id)
+    except Exception:  # noqa: BLE001 - control signals never break execution
         pass
 
 

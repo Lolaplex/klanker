@@ -28,16 +28,25 @@ MAIN_CLIENT_ATTRS = {
     "main_client:voice_profile": ("json", "one"),
     "main_client:created_at": ("instant", "one"),
 }
-ALL_ATTRS = {**_impl.ALL_ATTRS, **MAIN_CLIENT_ATTRS}
+
+# Klanker-owned extensions whose canonical package registry has not caught
+# up yet. They still live in the shared ensure_domains path so hub and
+# spokes accept exactly the same replicated datoms.
+KLANKER_ATTRS = {
+    "msg:event_id": ("text", "one"),
+    "user_ws:deleted_at": ("text", "one"),
+    "user_ws:lifecycle_epoch": ("int", "one"),
+}
+ALL_ATTRS = {**_impl.ALL_ATTRS, **MAIN_CLIENT_ATTRS, **KLANKER_ATTRS}
 
 
 def ensure_domains(conn) -> None:
     _impl.ensure_domains(conn)
-    for name, (vt, card) in MAIN_CLIENT_ATTRS.items():
+    for name, (vt, card) in {**MAIN_CLIENT_ATTRS, **KLANKER_ATTRS}.items():
         conn.execute(
             "INSERT OR IGNORE INTO attr (name, value_type, cardinality, doc)"
             " VALUES (?, ?, ?, ?)",
-            (name, vt, card, "klanker user main-client sync domain"))
+            (name, vt, card, "klanker sync domain extension"))
 
 
 def __getattr__(name: str):

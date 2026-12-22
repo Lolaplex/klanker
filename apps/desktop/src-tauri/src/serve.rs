@@ -2635,10 +2635,10 @@ Aktive Verbindungen
     #[cfg(unix)]
     #[test]
     fn login_shell_path_parser_extracts_marked_path_despite_shell_noise() {
-        let output = "noise before\n\u{1b}[0m\n__KLANKER_PATH_BEGIN__\n/opt/homebrew/bin:/Users/me/.nvm/versions/node/v24/bin:/usr/bin:/bin\n__KLANKER_PATH_END__\nnoise after\n";
+        let output = "noise before\n\u{1b}[0m\n__KLANKER_PATH_BEGIN__\n/opt/homebrew/bin:/tmp/example-home/.nvm/versions/node/v24/bin:/usr/bin:/bin\n__KLANKER_PATH_END__\nnoise after\n";
         assert_eq!(
             parse_login_shell_path_output(output).as_deref(),
-            Some("/opt/homebrew/bin:/Users/me/.nvm/versions/node/v24/bin:/usr/bin:/bin")
+            Some("/opt/homebrew/bin:/tmp/example-home/.nvm/versions/node/v24/bin:/usr/bin:/bin")
         );
         assert_eq!(parse_login_shell_path_output("/usr/bin:/bin"), None);
         assert_eq!(

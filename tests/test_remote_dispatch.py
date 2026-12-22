@@ -219,8 +219,9 @@ def test_query_bound_to_hub_gets_direct_stream(local_env, monkeypatch):
     assert rd.remote_query_dispatch(
         h, "/v1/runs/stream",
         {"session": "s1", "workspace": "w1", "run": "r1"}) is True
-    assert len(reqs) == 1
-    req = reqs[0]
+    proxy_reqs = [r for r in reqs if "/v1/hub/leases" not in r.full_url]
+    assert len(proxy_reqs) == 1
+    req = proxy_reqs[0]
     assert req.full_url.startswith(
         "http://hub-target.example/v1/runs/stream?")
     assert "/v1/remote/" not in req.full_url
