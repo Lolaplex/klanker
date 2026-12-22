@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Puzzle } from "lucide-react";
 import type { RibbonEntry } from "../plugins/host";
 import type { LoadedPlugin } from "../plugins/types";
@@ -11,9 +11,27 @@ interface PluginGalleryPanelProps {
   plugins: LoadedPlugin[];
   activeKeys?: ReadonlySet<string>;
   onAction: (entry: RibbonEntry) => void;
-  /** Mobile More-surface escape hatches for primary modalities outside the
+  /** Mobile More-surface escape hatch for primary modalities outside the
    *  four bottom tabs. */
-  onOpenSurface?: (view: "computer-use" | "specialists") => void;
+  onOpenSurface?: (view: "computer-use") => void;
+}
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+    return window.matchMedia(query).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [query]);
+
+  return matches;
 }
 
 /** MAIN-3 Plugins surface — the plugin list that used to squat in the
@@ -21,6 +39,8 @@ interface PluginGalleryPanelProps {
  *  Same entries, same actions (`tab:`/`overlay:`), same ordering. */
 export function PluginGalleryPanel({ entries, order, plugins, activeKeys, onAction, onOpenSurface }: PluginGalleryPanelProps) {
   const [query, setQuery] = useState("");
+  const isDesktop = useMediaQuery("(min-width: 768px)");
+  const surfaceTitle = isDesktop ? "Plugins" : "More";
   const ordered = useMemo(() => orderedRibbonEntries(entries, order), [entries, order]);
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -31,9 +51,9 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, onActi
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="plugin-gallery">
       <SurfaceShell
-        title="Plugins"
+        title={surfaceTitle}
         subtitle="workspace apps and plugin surfaces — tabs open next to the chat stream, overlays float above it"
-        ariaLabel="Plugins"
+        ariaLabel={surfaceTitle}
         toolbar={
           <input
             value={query}
@@ -46,28 +66,23 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, onActi
         }
       >
         {onOpenSurface ? (
-          <div className="grid grid-cols-2 gap-1.5 md:hidden" data-testid="plugin-gallery-more-surfaces">
-            <button
-              type="button"
-              data-testid="plugin-gallery-open-computer-use"
-              onClick={() => onOpenSurface("computer-use")}
-              className="min-h-11 rounded-lg border border-subtle bg-surface/60 px-3 py-2 text-left text-[12px] font-medium text-ink-primary transition-colors hover:border-strong hover:bg-hover/60"
-            >
-              Computer Use
-              <span className="block text-[10px] font-normal text-ink-dim">screen · eyes · hands</span>
-            </button>
-            <button
-              type="button"
-              data-testid="plugin-gallery-open-specialists"
-              onClick={() => onOpenSurface("specialists")}
-              className="min-h-11 rounded-lg border border-subtle bg-surface/60 px-3 py-2 text-left text-[12px] font-medium text-ink-primary transition-colors hover:border-strong hover:bg-hover/60"
-            >
-              Specialists
-              <span className="block text-[10px] font-normal text-ink-dim">background swarm</span>
-            </button>
+          <div className="md:hidden" data-testid="plugin-gallery-mobile-home">
+            <SurfaceSection label="Surfaces" count={1}>
+              <div className="grid grid-cols-1 gap-1.5" data-testid="plugin-gallery-more-surfaces">
+                <button
+                  type="button"
+                  data-testid="plugin-gallery-open-computer-use"
+                  onClick={() => onOpenSurface("computer-use")}
+                  className="min-h-11 rounded-lg border border-subtle bg-surface/60 px-3 py-2 text-left text-[12px] font-medium text-ink-primary transition-colors hover:border-strong hover:bg-hover/60"
+                >
+                  Computer Use
+                  <span className="block text-[10px] font-normal text-ink-dim">screen · eyes · hands</span>
+                </button>
+              </div>
+            </SurfaceSection>
           </div>
         ) : null}
-        <SurfaceSection label="installed plugins" count={visible.length}>
+        <SurfaceSection label="Installed plugins" count={visible.length}>
           {visible.length === 0 ? (
             <SurfaceEmpty
               icon={<Puzzle className="h-5 w-5" />}

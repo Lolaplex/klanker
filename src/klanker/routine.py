@@ -1434,7 +1434,13 @@ def _routine_mission_link(ws: "Workspace | None", job: dict[str, Any], job_run_i
         from . import mission_router
         from .store_domains import ensure_domains
 
-        conn = connect(Path(getattr(ws, "store_db", Path(ws.dir) / "store.db")), check_same_thread=False)
+        store_db = getattr(ws, "store_db", "")
+        if not store_db:
+            ws_dir = getattr(ws, "dir", "")
+            if not ws_dir:
+                return ""
+            store_db = Path(ws_dir) / "store.db"
+        conn = connect(Path(store_db), check_same_thread=False)
         ensure_domains(conn)
         explicit = str(job.get("mission_id") or "").strip()
         if explicit:

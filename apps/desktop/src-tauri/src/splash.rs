@@ -5,9 +5,9 @@
 //! first-launch flow in the web shell, and it plays only while that flow is
 //! on the intro step.
 //!
-//! The splash is an embedded data URL: no frontend asset, no network wait, no
-//! JavaScript. React closes it after the main app mounts; a six-second native
-//! deadline closes it even when the webview never gets that far.
+//! The splash is a static frontend asset with no JavaScript. React closes it
+//! after the main app mounts; a six-second native deadline closes it even when
+//! the webview never gets that far.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -18,31 +18,12 @@ pub const SPLASH_LABEL: &str = "splash";
 static SPLASH_DISMISSED: AtomicBool = AtomicBool::new(false);
 const SPLASH_TIMEOUT: Duration = Duration::from_secs(6);
 
-// Same ten-bot D geometry as apps/web KlankerMark, inlined because the splash
-// must paint before any web bundle asset exists.
-const SPLASH_HTML: &str = r##"<!doctype html>
-<html><head><meta charset="utf-8"><style>
-html,body{margin:0;width:100%;height:100%;background:rgb(0,0,0);overflow:hidden}
-body{display:flex;align-items:center;justify-content:center}
-.mark{opacity:1}
-</style></head><body>
-<svg class="mark" width="72" height="72" viewBox="0 0 24 24" role="img" aria-label="Klanker">
-<rect width="24" height="24" rx="5" fill="rgb(0,0,0)"/>
-<g transform="rotate(45 12 12)" fill="rgb(255,255,255)">
-<rect x="7.15" y="5.9" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="8.4" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="10.9" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="13.4" width="2.2" height="2.2" rx=".66"/><rect x="7.15" y="15.9" width="2.2" height="2.2" rx=".66"/>
-<rect x="9.65" y="10.9" width="2.2" height="2.2" rx=".66"/>
-<rect x="12.15" y="8.4" width="2.2" height="2.2" rx=".66"/><rect x="12.15" y="13.4" width="2.2" height="2.2" rx=".66"/>
-<rect x="14.65" y="5.9" width="2.2" height="2.2" rx=".66"/><rect x="14.65" y="15.9" width="2.2" height="2.2" rx=".66"/>
-</g>
-<g transform="rotate(45 12 12)" fill="rgb(0,0,0)">
-<circle cx="7.854" cy="6.824" r=".176"/><circle cx="8.646" cy="6.824" r=".176"/><circle cx="7.854" cy="9.324" r=".176"/><circle cx="8.646" cy="9.324" r=".176"/><circle cx="7.854" cy="11.824" r=".176"/><circle cx="8.646" cy="11.824" r=".176"/><circle cx="7.854" cy="14.324" r=".176"/><circle cx="8.646" cy="14.324" r=".176"/><circle cx="7.854" cy="16.824" r=".176"/><circle cx="8.646" cy="16.824" r=".176"/>
-<circle cx="10.354" cy="11.824" r=".176"/><circle cx="11.146" cy="11.824" r=".176"/>
-<circle cx="12.854" cy="9.324" r=".176"/><circle cx="13.646" cy="9.324" r=".176"/><circle cx="12.854" cy="14.324" r=".176"/><circle cx="13.646" cy="14.324" r=".176"/>
-<circle cx="15.354" cy="6.824" r=".176"/><circle cx="16.146" cy="6.824" r=".176"/><circle cx="15.354" cy="16.824" r=".176"/><circle cx="16.146" cy="16.824" r=".176"/>
-</g>
-</svg>
-</body></html>"##;
+// Same ten-bot D geometry as apps/web KlankerMark. The bundled file is
+// copied verbatim into the Vite dev server and dist root.
+#[allow(dead_code)]
+const SPLASH_HTML: &str = include_str!("../../../web/public/splash.html");
 
+#[allow(dead_code)]
 fn percent_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len() * 2);
     for byte in input.bytes() {
@@ -55,6 +36,7 @@ fn percent_encode(input: &str) -> String {
     out
 }
 
+#[allow(dead_code)]
 pub(crate) fn splash_data_url() -> String {
     format!(
         "data:text/html;charset=utf-8,{}",
@@ -98,9 +80,8 @@ pub fn setup_splash(app: &AppHandle) -> Result<(), String> {
     if app.get_webview_window(SPLASH_LABEL).is_some() {
         return Ok(());
     }
-    let url =
-        tauri::Url::parse(&splash_data_url()).map_err(|e| format!("parse splash data url: {e}"))?;
-    WebviewWindowBuilder::new(app, SPLASH_LABEL, WebviewUrl::CustomProtocol(url))
+    let splash_url = WebviewUrl::App("splash.html".into());
+    WebviewWindowBuilder::new(app, SPLASH_LABEL, splash_url)
         .title("Klanker")
         .inner_size(360.0, 220.0)
         .resizable(false)
@@ -136,6 +117,21 @@ pub fn close_splash(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splash_window_uses_the_bundled_asset_without_document_write() {
+        let src = include_str!("splash.rs");
+        let start = src.find("pub fn setup_splash").expect("setup_splash");
+        let end = src[start..]
+            .find("#[tauri::command]")
+            .map(|offset| start + offset)
+            .expect("setup_splash end");
+        let body = &src[start..end];
+        assert!(body.contains("WebviewUrl::App(\"splash.html\".into())"));
+        assert!(!body.contains("about:blank"));
+        assert!(!body.contains("document.write"));
+        assert!(!body.contains("initialization_script"));
+    }
 
     #[test]
     fn splash_payload_is_embedded_monochrome_and_scriptless() {

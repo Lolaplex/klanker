@@ -17,7 +17,7 @@ import {
 import { api, apiRequest, caps, isMounted, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
 import { usePlugins, loadRibbonOrder, loadOverlayPos, saveOverlayPos } from "./plugins/usePlugins";
 import { wsSyncBadge } from "./wsTree";
-import { PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries, ribbonAssetBase } from "./plugins/mounts";
+import { PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries } from "./plugins/mounts";
 import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
 import { MISSIONS_TAB_KEY } from "./plugins/builtinMissions";
 import { MEET_TAB_KEY } from "./plugins/builtinMeet";
@@ -59,7 +59,7 @@ import {
 } from "./hostPicker";
 import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
 import { DEFAULT_MAIN_CLIENT, normalizeMainClientProfile, parseMainClientFace, type MainClientProfile } from "./mainClient";
-import type { WorkspaceContextMenuProps } from "./components/WorkspaceSwitcherFooter";
+import type { WorkspaceContextMenuProps } from "./components/WorkspaceSwitcherMenu";
 
 import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
@@ -73,7 +73,6 @@ const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) =
 const WorkspaceModal = lazy(() => import("./components/WorkspaceModal").then((m) => ({ default: m.WorkspaceModal })));
 const PersonaEditorModal = lazy(() => import("./components/PersonaEditorModal").then((m) => ({ default: m.PersonaEditorModal })));
 const InstanceSheet = lazy(() => import("./components/InstanceSheet").then((m) => ({ default: m.InstanceSheet })));
-const ConnectDeviceModal = lazy(() => import("./components/ConnectDeviceModal").then((m) => ({ default: m.ConnectDeviceModal })));
 const JoinWorkspaceModal = lazy(() => import("./components/JoinWorkspaceModal").then((m) => ({ default: m.JoinWorkspaceModal })));
 const NewWorkspaceModal = lazy(() => import("./components/NewWorkspaceModal").then((m) => ({ default: m.NewWorkspaceModal })));
 const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
@@ -255,7 +254,6 @@ export function App() {
   });
   const startGen = useRef(0);
   const [namingPersona, setNamingPersona] = useState<PersonaNameTarget | null>(null);
-  const [connectDevice, setConnectDevice] = useState<{ mode?: "connect" | "add" } | null>(null);
   const [storeSupported, setStoreSupported] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [sttConfigured, setSttConfigured] = useState<boolean | null>(null);
@@ -490,6 +488,11 @@ export function App() {
 
   const firstWorkspaceId = tree.workspaces[0]?.id || "";
   const effectiveSelWs = selWs || firstWorkspaceId;
+  const workspaceLabelOf = useCallback(
+    (workspaceId: string) => tree.workspaces.find((w) => w.id === workspaceId)?.label || workspaceId,
+    [tree.workspaces]
+  );
+  const shownWorkspaceLabel = workspaceLabelOf(selWs);
 
   // Singular user-plane Main-Klanker profile. Older relays without the
   // endpoint fall back to the generic identity, but specialists never gain
@@ -516,10 +519,6 @@ export function App() {
   const orderedPluginRibbonEntries = useMemo(
     () => orderedRibbonEntries(plugins.ribbon, ribbonOrder),
     [plugins.ribbon, ribbonOrder]
-  );
-  const mobilePluginEntries = useMemo(
-    () => orderedPluginRibbonEntries.map((entry) => ({ entry, assetBase: ribbonAssetBase(entry, plugins.plugins) })),
-    [orderedPluginRibbonEntries, plugins.plugins]
   );
   const activeRibbonKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -2696,6 +2695,8 @@ export function App() {
     [MISSIONS_TAB_KEY]: {
       instance: activeInstance,
       workspace: effectiveSelWs,
+      workspaceLabel: shownWorkspaceLabel,
+      workspaceLabelOf,
       onOpenInbox: (ws: string) => setWsModal({ id: ws, tab: "inbox" }),
       onEditSpecialist: (id: string, scope?: "workspace" | "personal") => setPersonaEditor({ ws: effectiveSelWs, persona: id, specialistScope: scope }),
       onNewSpecialist: () => openPersonaNameStep(effectiveSelWs),
@@ -2751,7 +2752,6 @@ export function App() {
       }
     : null;
 
-  const shownWorkspaceLabel = tree.workspaces.find((w) => w.id === selWs)?.label || selWs;
   const workspaceContextMenu: WorkspaceContextMenuProps = {
     workspaces: navWorkspaces as WorkspaceRow[],
     activeWs: tree.workspaces.find((w) => w.id === selWs) ?? null,
@@ -2840,6 +2840,7 @@ export function App() {
           activeInstance={activeInstance}
           selWs={selWs}
           workspaceLabel={shownWorkspaceLabel || undefined}
+          workspaceMenu={workspaceContextMenu}
           selPersona={selPersona}
           personaLabel={personaLabel || undefined}
           chatTitle={headerChatTitle}
@@ -2881,13 +2882,12 @@ export function App() {
             </Suspense>
           ) : undefined}
           exportMenu={{ disabled: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
-          pluginEntries={activeInstance ? mobilePluginEntries : []}
-          onPluginAction={onRibbonAction}
           mobileHost={activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? {
             rows: hostPickerRows(wsHosts),
             binding: chatHostBinding,
             switching: hostSwitching,
             repoPinned: workspaceRepoPinned,
+            note: hostNote,
             onSwitch: (id) => void handleSwitchHost(id),
           } : null}
           controls={activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? (
@@ -2895,7 +2895,7 @@ export function App() {
               rows={hostPickerRows(wsHosts)}
               binding={chatHostBinding}
               switching={hostSwitching}
-              note={null}
+              note={hostNote}
               onSwitch={(id) => void handleSwitchHost(id)}
             />
           ) : undefined}
@@ -2983,6 +2983,8 @@ export function App() {
                       <SpecialistsTab
                         instance={activeInstance}
                         workspace={effectiveSelWs}
+                        workspaceLabel={shownWorkspaceLabel}
+                        workspaceLabelOf={workspaceLabelOf}
                         mainClient={mainClient}
                         onEditSpecialist={(id, scope) => setPersonaEditor({ ws: effectiveSelWs, persona: id, specialistScope: scope })}
                         onNewSpecialist={() => openPersonaNameStep(effectiveSelWs)}
@@ -3276,22 +3278,9 @@ export function App() {
           voiceEnabled={voiceEnabled}
           onToggleVoice={voiceSupported ? toggleVoice : undefined}
           initialTab={settingsInitialTab}
+          devicesInstance={devicesInst}
+          onDevicesChanged={() => void inst.refreshInstances()}
           workspaces={tree.workspaces}
-          devices={devicesInst ? {
-            instance: devicesInst,
-            status: inst.herd.local ?? null,
-            instances: inst.instances,
-            // The target surfaces are own modals — the settings dialog
-            // yields exactly like the retired devices sheet did.
-            onEditInstance: (i) => {
-              setSettingsOpen(false);
-              setInstanceSheetInst(i);
-            },
-            onConnect: (mode) => {
-              setSettingsOpen(false);
-              setConnectDevice({ mode });
-            },
-          } : undefined}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveSettings}
           onRestartStart={restartStartFlow}
@@ -3340,19 +3329,6 @@ export function App() {
             specialistScope={personaEditor.specialistScope}
             onSaved={() => tree.refreshPersonas(personaEditor.ws, { force: true })}
             onClose={() => setPersonaEditor(null)}
-          />
-        </Suspense>
-      )}
-      {connectDevice && devicesInst && (
-        <Suspense fallback={null}>
-          <ConnectDeviceModal
-            instance={devicesInst}
-            initialMode={connectDevice.mode}
-            onClose={() => setConnectDevice(null)}
-            onConnected={() => {
-              invalidateSWR(swrKey("local", "devices-panel"));
-              void inst.refreshInstances();
-            }}
           />
         </Suspense>
       )}

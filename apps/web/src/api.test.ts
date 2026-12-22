@@ -506,6 +506,23 @@ const remoteInst = (base_url: string): KlankerInstance => ({
   updated_at: "",
 });
 
+test("management requests honor their explicit timeout instead of hanging forever", async () => {
+  const inst = remoteInst("http://r");
+  const { restore } = stubFetch(async (_url, init) => new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+  }));
+  try {
+    const started = Date.now();
+    await assert.rejects(
+      api.listOwnerDeviceFleet(inst, { timeoutMs: 25 }),
+      /request timed out after 1s/
+    );
+    assert.ok(Date.now() - started < 1000, "timeout did not bound the management request promptly");
+  } finally {
+    restore();
+  }
+});
+
 test("model pick API carries user/options and preserves resolution provenance", async () => {
   reset();
   const inst = remoteInst("http://r");

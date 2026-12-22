@@ -33,22 +33,50 @@ pub fn valid_account(account: &str) -> bool {
 /// Keyring reads cache because a Credential Manager / Secret Service call
 /// costs hundreds of ms — but an external writer (CLI, second app
 /// instance) can replace the OS credential underneath us. The TTL bounds
-/// how long a stale cached value can be served.
+/// how long a stale cached value can be served. Accounts written only by
+/// this process never expire in-memory; every mutation removes their entry.
 const KEYRING_CACHE_TTL: Duration = Duration::from_secs(30);
 
-fn cache() -> &'static Mutex<HashMap<String, (String, Instant)>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, (String, Instant)>>> = OnceLock::new();
+fn process_stable_account(account: &str) -> bool {
+    account == relay_account("local") || account.starts_with("device.")
+}
+
+#[derive(Clone)]
+struct KeyringCacheEntry {
+    value: String,
+    expires_at: Option<Instant>,
+}
+
+fn cache() -> &'static Mutex<HashMap<String, KeyringCacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, KeyringCacheEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn cache_get(account: &str) -> Option<String> {
-    let (value, at) = cache().lock().ok()?.get(account)?.clone();
-    (at.elapsed() < KEYRING_CACHE_TTL).then_some(value)
+    let entry = cache().lock().ok()?.get(account)?.clone();
+    match entry.expires_at {
+        Some(deadline) if Instant::now() >= deadline => {
+            cache_remove(account);
+            None
+        }
+        _ => Some(entry.value),
+    }
 }
 
 fn cache_set(account: &str, secret: &str) {
     if let Ok(mut map) = cache().lock() {
-        map.insert(account.to_string(), (secret.to_string(), Instant::now()));
+        let expires_at = if process_stable_account(account) {
+            None
+        } else {
+            Some(Instant::now() + KEYRING_CACHE_TTL)
+        };
+        map.insert(
+            account.to_string(),
+            KeyringCacheEntry {
+                value: secret.to_string(),
+                expires_at,
+            },
+        );
     }
 }
 
@@ -58,35 +86,117 @@ fn cache_remove(account: &str) {
     }
 }
 
+#[cfg(not(test))]
+fn keyring_password_get(service: &str, account: &str) -> Option<String> {
+    keyring::Entry::new(service, account)
+        .ok()?
+        .get_password()
+        .ok()
+}
+
+#[cfg(not(test))]
+fn keyring_password_set(service: &str, account: &str, secret: &str) -> Result<(), String> {
+    keyring::Entry::new(service, account)
+        .map_err(|_| "credential store rejected the value")?
+        .set_password(secret)
+        .map_err(|_| "credential store rejected the value".to_string())
+}
+
+#[cfg(not(test))]
+fn keyring_password_delete(service: &str, account: &str) {
+    if let Ok(entry) = keyring::Entry::new(service, account) {
+        let _ = entry.delete_credential();
+    }
+}
+
+#[cfg(test)]
+fn test_keyring_store() -> &'static Mutex<HashMap<(String, String), String>> {
+    static STORE: OnceLock<Mutex<HashMap<(String, String), String>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(test)]
+fn test_keyring_reads() -> &'static Mutex<HashMap<(String, String), usize>> {
+    static READS: OnceLock<Mutex<HashMap<(String, String), usize>>> = OnceLock::new();
+    READS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(test)]
+fn test_keyring_key(service: &str, account: &str) -> (String, String) {
+    (service.to_string(), account.to_string())
+}
+
+#[cfg(test)]
+fn keyring_password_get(service: &str, account: &str) -> Option<String> {
+    let key = test_keyring_key(service, account);
+    if let Ok(mut reads) = test_keyring_reads().lock() {
+        *reads.entry(key.clone()).or_insert(0) += 1;
+    }
+    test_keyring_store().lock().ok()?.get(&key).cloned()
+}
+
+#[cfg(test)]
+fn keyring_password_set(service: &str, account: &str, secret: &str) -> Result<(), String> {
+    if let Ok(mut store) = test_keyring_store().lock() {
+        store.insert(test_keyring_key(service, account), secret.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn keyring_password_delete(service: &str, account: &str) {
+    if let Ok(mut store) = test_keyring_store().lock() {
+        store.remove(&test_keyring_key(service, account));
+    }
+}
+
+#[cfg(test)]
+fn test_keyring_seed(service: &str, account: &str, secret: &str) {
+    if let Ok(mut store) = test_keyring_store().lock() {
+        store.insert(test_keyring_key(service, account), secret.to_string());
+    }
+}
+
+#[cfg(test)]
+fn test_keyring_reset(service: &str, account: &str) {
+    let key = test_keyring_key(service, account);
+    if let Ok(mut store) = test_keyring_store().lock() {
+        store.remove(&key);
+    }
+    if let Ok(mut reads) = test_keyring_reads().lock() {
+        reads.remove(&key);
+    }
+}
+
+#[cfg(test)]
+fn test_keyring_read_count(service: &str, account: &str) -> usize {
+    test_keyring_reads()
+        .lock()
+        .ok()
+        .and_then(|reads| reads.get(&test_keyring_key(service, account)).copied())
+        .unwrap_or(0)
+}
+
 pub fn get(account: &str) -> Option<String> {
     if let Some(value) = cache_get(account) {
         if !value.is_empty() {
             return Some(value);
         }
     }
-    if cfg!(test) {
-        return None;
-    }
-    if let Ok(entry) = keyring::Entry::new(SERVICE, account) {
-        if let Ok(raw) = entry.get_password() {
-            let value = raw.trim().to_string();
-            if !value.is_empty() {
-                cache_set(account, &value);
-                return Some(value);
-            }
+    if let Some(raw) = keyring_password_get(SERVICE, account) {
+        let value = raw.trim().to_string();
+        if !value.is_empty() {
+            cache_set(account, &value);
+            return Some(value);
         }
     }
     // 1-release fallback from legacy "klanker-desktop" keyring service + mirror forward.
-    if let Ok(legacy) = keyring::Entry::new(LEGACY_SERVICE, account) {
-        if let Ok(raw) = legacy.get_password() {
-            let value = raw.trim().to_string();
-            if !value.is_empty() {
-                cache_set(account, &value);
-                if let Ok(primary) = keyring::Entry::new(SERVICE, account) {
-                    let _ = primary.set_password(&value);
-                }
-                return Some(value);
-            }
+    if let Some(raw) = keyring_password_get(LEGACY_SERVICE, account) {
+        let value = raw.trim().to_string();
+        if !value.is_empty() {
+            cache_set(account, &value);
+            let _ = keyring_password_set(SERVICE, account, &value);
+            return Some(value);
         }
     }
     None
@@ -101,29 +211,15 @@ pub fn set(account: &str, secret: &str) -> Result<(), String> {
     if secret.is_empty() {
         return Ok(());
     }
-    if cfg!(test) {
-        cache_set(account, secret);
-        return Ok(());
-    }
-    let entry = keyring::Entry::new(SERVICE, account).map_err(|_| "credential store rejected the value")?;
-    entry
-        .set_password(secret)
-        .map_err(|_| "credential store rejected the value".to_string())?;
-    // Cache only after the store accepted the write — caching first
-    // poisons every read with a value the OS rejected.
-    cache_set(account, secret);
+    keyring_password_set(SERVICE, account, secret)?;
+    cache_remove(account);
     Ok(())
 }
 
 pub fn delete(account: &str) {
     cache_remove(account);
-    if cfg!(test) {
-        return;
-    }
     for svc in [SERVICE, LEGACY_SERVICE] {
-        if let Ok(entry) = keyring::Entry::new(svc, account) {
-            let _ = entry.delete_credential();
-        }
+        keyring_password_delete(svc, account);
     }
 }
 
@@ -442,6 +538,58 @@ pub fn migrate_legacy_openrouter_key(host_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_stable_accounts_skip_cache_expiry() {
+        assert!(process_stable_account(&relay_account("local")));
+        assert!(process_stable_account("device.example"));
+        assert!(!process_stable_account("relay.other"));
+        assert!(!process_stable_account("OPENROUTER_API_KEY"));
+    }
+
+    #[test]
+    fn relay_local_get_caches_once_and_mutations_invalidate() {
+        let account = relay_account("local");
+        test_keyring_reset(SERVICE, &account);
+        test_keyring_reset(LEGACY_SERVICE, &account);
+        cache_remove(&account);
+        test_keyring_seed(SERVICE, &account, "tok-one");
+
+        assert_eq!(get(&account).as_deref(), Some("tok-one"));
+        assert_eq!(get(&account).as_deref(), Some("tok-one"));
+        assert_eq!(test_keyring_read_count(SERVICE, &account), 1);
+        assert!(
+            cache()
+                .lock()
+                .unwrap()
+                .get(&account)
+                .is_some_and(|entry| entry.expires_at.is_none()),
+            "relay.local must be cached for the process lifetime"
+        );
+
+        set(&account, "tok-two").unwrap();
+        assert!(
+            cache().lock().unwrap().get(&account).is_none(),
+            "set() must invalidate the cached value"
+        );
+        assert_eq!(get(&account).as_deref(), Some("tok-two"));
+        assert_eq!(test_keyring_read_count(SERVICE, &account), 2);
+        assert_eq!(get(&account).as_deref(), Some("tok-two"));
+        assert_eq!(test_keyring_read_count(SERVICE, &account), 2);
+
+        delete(&account);
+        assert!(
+            cache().lock().unwrap().get(&account).is_none(),
+            "delete() must invalidate the cached value"
+        );
+        test_keyring_seed(SERVICE, &account, "tok-three");
+        assert_eq!(get(&account).as_deref(), Some("tok-three"));
+        assert_eq!(test_keyring_read_count(SERVICE, &account), 3);
+
+        delete(&account);
+        test_keyring_reset(SERVICE, &account);
+        test_keyring_reset(LEGACY_SERVICE, &account);
+    }
 
     struct TempDir(PathBuf);
 

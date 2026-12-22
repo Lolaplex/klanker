@@ -1,0 +1,266 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Check, Cloud, Globe, GripVertical, Home, Plus, Settings2, Share2, Users, WifiOff } from "lucide-react";
+import type { WorkspaceRow } from "../types/klanker";
+import type { WsBadge, WsBadgeKind } from "../wsTree";
+import { isCoarsePointer } from "./ui/AdaptivePopover";
+import { dropEdge } from "../sidebarPrefs";
+import {
+  loadWorkspaceOrder,
+  moveWorkspaceId,
+  moveWorkspaceIdByOffset,
+  resolveWorkspaceOrder,
+  saveWorkspaceOrder,
+} from "../lib/workspaceOrder";
+
+const badgeClass = (kind: WsBadgeKind): string => {
+  const base = "shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px]";
+  if (kind === "hub") return `${base} text-ink-primary`;
+  if (kind === "synced") return `${base} text-ink-secondary`;
+  if (kind === "offline") return `${base} text-red-400`;
+  return `${base} text-ink-dim`;
+};
+
+export const SyncBadge: React.FC<{ badge: WsBadge }> = ({ badge }) => {
+  if (badge.kind === "local") return null;
+  return (
+    <span className={badgeClass(badge.kind)} title={badge.tooltip} aria-label={badge.tooltip}>
+      {badge.kind === "synced" && <><Cloud className="w-2.5 h-2.5" />{badge.count > 0 && <span className="font-mono">{badge.count}</span>}</>}
+      {badge.kind === "hub" && <Globe className="w-2.5 h-2.5" />}
+      {badge.kind === "offline" && <WifiOff className="w-2.5 h-2.5" />}
+    </span>
+  );
+};
+
+export interface WorkspaceContextMenuProps {
+  workspaces: WorkspaceRow[];
+  activeWs: WorkspaceRow | null;
+  badgeOf: (ws: WorkspaceRow) => WsBadge;
+  onSwitchWorkspace: (ws: string) => void;
+  onNewWorkspace: () => void;
+  onJoinWorkspace?: () => void;
+  onWorkspaceSettings: (ws: string) => void;
+  onWorkspaceShare?: (ws: string) => void;
+  onWorkspaceRename?: (ws: string) => void;
+  onWorkspaceDelete?: (ws: string) => void;
+}
+
+export interface WorkspaceSwitcherMenuProps extends WorkspaceContextMenuProps {
+  onClose?: () => void;
+  /** Bottom-sheet presentation gets 44px rows; desktop popovers stay dense. */
+  touch?: boolean;
+  onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow, closeSwitcher?: () => void) => void;
+}
+
+const WORKSPACE_ORDER_EVENT = "klanker:workspace-order-changed";
+
+function useSavedWorkspaceOrder(): [string[], (ids: string[]) => void] {
+  const [savedOrder, setSavedOrder] = useState<string[]>(() => loadWorkspaceOrder() || []);
+
+  useEffect(() => {
+    const sync = () => setSavedOrder(loadWorkspaceOrder() || []);
+    window.addEventListener("storage", sync);
+    window.addEventListener(WORKSPACE_ORDER_EVENT, sync);
+    return () => {
+      window.removeEventListener("storage", sync);
+      window.removeEventListener(WORKSPACE_ORDER_EVENT, sync);
+    };
+  }, []);
+
+  const persistOrder = (ids: string[]) => {
+    saveWorkspaceOrder(ids);
+    setSavedOrder(ids);
+    window.dispatchEvent(new Event(WORKSPACE_ORDER_EVENT));
+  };
+
+  return [savedOrder, persistOrder];
+}
+
+/** Shared workspace switcher content. The shell decides whether this sits in
+ *  an AdaptivePopover (desktop) or a BottomSheet (mobile); ordering, labels,
+ *  badges and workspace actions have exactly this one implementation. */
+export function WorkspaceSwitcherMenu({
+  workspaces,
+  activeWs,
+  badgeOf,
+  onSwitchWorkspace,
+  onNewWorkspace,
+  onJoinWorkspace,
+  onWorkspaceSettings,
+  onWorkspaceShare,
+  onWorkspaceMenu,
+  onClose,
+  touch = false,
+}: WorkspaceSwitcherMenuProps) {
+  const [savedOrder, persistOrder] = useSavedWorkspaceOrder();
+  const [draggingId, setDraggingId] = useState("");
+  const [dropIndicator, setDropIndicator] = useState<{ id: string; edge: "top" | "bottom" } | null>(null);
+  const dragRef = React.useRef<string | null>(null);
+  const orderedWorkspaces = useMemo(() => resolveWorkspaceOrder(workspaces, savedOrder), [workspaces, savedOrder]);
+  const orderedIds = useMemo(() => orderedWorkspaces.map((ws) => ws.id), [orderedWorkspaces]);
+  const coarse = isCoarsePointer();
+  const close = () => onClose?.();
+  const rowMinHeight = touch ? "min-h-[44px]" : "min-h-9";
+
+  const clearDrag = () => {
+    dragRef.current = null;
+    setDraggingId("");
+    setDropIndicator(null);
+  };
+
+  const reorderByKeyboard = (id: string, offset: number) => {
+    const next = moveWorkspaceIdByOffset(orderedIds, id, offset);
+    if (next.join("\0") !== orderedIds.join("\0")) persistOrder(next);
+  };
+
+  const dropLine = (edge: "top" | "bottom") => (
+    <span
+      aria-hidden
+      data-drop-indicator={edge}
+      className={`pointer-events-none absolute left-1 right-1 z-10 flex items-center ${edge === "top" ? "-top-px" : "-bottom-px"}`}
+    >
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent shadow-[0_0_4px] shadow-accent" />
+      <span className="h-0.5 flex-1 rounded-full bg-accent shadow-[0_0_4px] shadow-accent" />
+    </span>
+  );
+
+  return (
+    <>
+      <div className="px-2 pt-2 pb-1 text-[10px] uppercase tracking-wider text-ink-dim">workspaces</div>
+      <div className="max-h-64 overflow-y-auto pb-1" data-testid="workspace-switcher-list">
+        {orderedWorkspaces.map((w) => {
+          const label = w.label || w.id;
+          const active = activeWs?.id === w.id;
+          const badge = badgeOf(w);
+          const edge = dropIndicator?.id === w.id ? dropIndicator.edge : null;
+          return (
+            <button
+              key={w.id}
+              type="button"
+              data-workspace-row="true"
+              data-workspace-id={w.id}
+              data-active={active ? "true" : undefined}
+              aria-current={active ? "true" : undefined}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onWorkspaceMenu?.(e, w, close);
+              }}
+              draggable={!coarse}
+              onDragStart={(e) => {
+                e.stopPropagation();
+                dragRef.current = w.id;
+                setDraggingId(w.id);
+                try {
+                  e.dataTransfer?.setData("text/plain", w.id);
+                  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+                } catch { /* jsdom */ }
+              }}
+              onDragEnd={clearDrag}
+              onDragOver={(e) => {
+                const dragId = dragRef.current;
+                if (!dragId || dragId === w.id) return;
+                e.preventDefault();
+                e.stopPropagation();
+                try {
+                  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+                } catch { /* jsdom */ }
+                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                setDropIndicator({ id: w.id, edge: dropEdge(e.clientY, rect) });
+              }}
+              onDrop={(e) => {
+                const dragId = dragRef.current;
+                if (!dragId) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                const edge = dropEdge(e.clientY, rect);
+                if (dragId !== w.id) persistOrder(moveWorkspaceId(orderedIds, dragId, w.id, edge));
+                clearDrag();
+              }}
+              onKeyDown={(e) => {
+                if (!e.altKey) return;
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  reorderByKeyboard(w.id, -1);
+                } else if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  reorderByKeyboard(w.id, 1);
+                }
+              }}
+              onClick={() => {
+                close();
+                onSwitchWorkspace(w.id);
+              }}
+              aria-label={`Switch to workspace ${label}`}
+              className={`group/ws relative flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong ${active ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"} ${draggingId === w.id ? "opacity-40" : ""}`}
+            >
+              {edge && dropLine(edge)}
+              <span className="inline-flex w-3 shrink-0 justify-center text-ink-dim opacity-0 transition-opacity group-hover/ws:opacity-70 group-focus-within/ws:opacity-70" aria-hidden>
+                <GripVertical className="h-3 w-3" />
+              </span>
+              <span className="min-w-0 flex-1 truncate">{label}</span>
+              {w.is_home && (
+                <span className="shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px] text-ink-secondary" title="Home workspace" aria-label="Home workspace" data-testid="workspace-home-badge">
+                  <Home className="h-2.5 w-2.5" />Home
+                </span>
+              )}
+              {badge.kind !== "local" && <SyncBadge badge={badge} />}
+              <span className="inline-flex w-4 shrink-0 justify-center">{active && <Check className="h-3.5 w-3.5" />}</span>
+            </button>
+          );
+        })}
+        {orderedWorkspaces.length === 0 && <div className="px-2 py-3 text-ink-dim">no workspaces yet</div>}
+      </div>
+      <div className="mt-1 border-t border-subtle py-1">
+        <button
+          type="button"
+          disabled={!activeWs}
+          onClick={() => {
+            close();
+            if (activeWs) onWorkspaceSettings(activeWs.id);
+          }}
+          className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50`}
+        >
+          <Settings2 className="h-3.5 w-3.5" /> Workspace settings
+        </button>
+        {onWorkspaceShare && (
+          <button
+            type="button"
+            disabled={!activeWs}
+            onClick={() => {
+              close();
+              if (activeWs) onWorkspaceShare(activeWs.id);
+            }}
+            className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50`}
+          >
+            <Share2 className="h-3.5 w-3.5" /> Share / Invite
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            close();
+            onNewWorkspace();
+          }}
+          className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary`}
+        >
+          <Plus className="h-3.5 w-3.5" /> New workspace
+        </button>
+        {onJoinWorkspace && (
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              onJoinWorkspace();
+            }}
+            className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary`}
+          >
+            <Users className="h-3.5 w-3.5" /> Join shared workspace
+          </button>
+        )}
+      </div>
+    </>
+  );
+}

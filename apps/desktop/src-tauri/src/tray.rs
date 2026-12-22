@@ -155,8 +155,10 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
         .cloned()
         .ok_or_else(|| "no default window icon for tray".to_string())?;
 
-    TrayIconBuilder::with_id("main")
-        .icon(icon)
+    let builder = TrayIconBuilder::with_id("main").icon(icon);
+    #[cfg(target_os = "macos")]
+    let builder = builder.icon_as_template(true);
+    builder
         .menu(&menu)
         .tooltip("Klanker")
         .show_menu_on_left_click(false)
@@ -221,6 +223,17 @@ mod tests {
         let body = &src[start..start + 180];
         assert!(!body.contains("kill_owned"), "quit must not kill the resident serve");
         assert!(body.contains("app.exit(0)"));
+    }
+
+    #[test]
+    fn tray_icon_is_template_only_under_macos_cfg() {
+        let src = include_str!("tray.rs");
+        let start = src
+            .find("let builder = TrayIconBuilder")
+            .expect("tray builder");
+        let body = &src[start..start + 240];
+        assert!(body.contains("#[cfg(target_os = \"macos\")]"));
+        assert!(body.contains("icon_as_template(true)"));
     }
 
     #[test]

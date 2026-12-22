@@ -3,7 +3,6 @@ import { Check } from "lucide-react";
 
 const NotificationSettings = lazy(() => import("./NotificationSettings").then((m) => ({ default: m.NotificationSettings })));
 const OnboardingWizard = lazy(() => import("./OnboardingWizard").then((m) => ({ default: m.OnboardingWizard })));
-const DevicesPanelLazy = lazy(() => import("./DevicesPanel").then((m) => ({ default: m.DevicesPanel })));
 const DevicesSyncTab = lazy(() => import("./DevicesSyncTab").then((m) => ({ default: m.DevicesSyncTab })));
 import { DesktopSettings, KlankerInstance, WorkspaceRow } from "../types/klanker";
 import { api, caps } from "../services/api";
@@ -13,7 +12,6 @@ import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 import { readAlwaysShowTelemetry, writeAlwaysShowTelemetry } from "../telemetryPref";
 import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
-import type { DevicesPanelProps } from "./DevicesPanel";
 import { PasskeysCard } from "./PasskeysCard";
 import { ArchivePanel } from "./ArchivePanel";
 import { UserProfileSettings } from "./UserProfileSettings";
@@ -33,10 +31,8 @@ interface SettingsPanelProps {
    *  (klanker#160 U05). */
   voiceEnabled?: boolean;
   onToggleVoice?: () => void;
-  /** Device/pairing management surface (klanker#188 W15-06) — the former
-   *  header devices sheet embedded as a tab. Absent only when no instance
-   *  exists at all. */
-  devices?: DevicesPanelProps;
+  devicesInstance?: KlankerInstance | null;
+  onDevicesChanged?: () => void;
   /** Workspace rows used for per-device exclusion controls. */
   workspaces?: WorkspaceRow[];
   /** Open directly on a tab (the degraded header indicator deep-links to
@@ -65,9 +61,8 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 /** Tabbed host settings (klanker#160 U05): providers & agents, host/desktop
- *  surface, devices & pairing (klanker#188 W15-06), notifications. The
- *  legacy INSTANCES list is gone — ops remotes live under Devices →
- *  Advanced / Ops remotes only. */
+ *  surface, devices & pairing (klanker#188 W15-06), notifications. Device
+ *  transport/hub visibility lives directly in the primary Devices tab. */
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   settings,
   instance,
@@ -78,7 +73,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onPersonaRestored,
   voiceEnabled,
   onToggleVoice,
-  devices,
+  devicesInstance,
+  onDevicesChanged,
   workspaces,
   initialTab,
   onClose,
@@ -112,6 +108,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [relayStopBusy, setRelayStopBusy] = useState(false);
   const [relayStopNote, setRelayStopNote] = useState<string | null>(null);
   const desktop = typeof window !== "undefined" && ("__TAURI__" in window || "__TAURI_INTERNALS__" in window);
+  const deviceMgmtInstance = devicesInstance ?? instance ?? null;
+  const deviceMgmtWorkspaces = deviceMgmtInstance && instance && deviceMgmtInstance.id === instance.id ? workspaces : undefined;
 
   // Desktop truth wins over the stored flag (user may have toggled the OS
   // setting outside the app). Hydrate once per open.
@@ -474,16 +472,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         )}
 
         {tab === "devices" && (
-          instance ? (
-            <Suspense fallback={<p className="p-4 text-[10px] text-ink-dim">loading devices…</p>}>
-              <DevicesSyncTab instance={instance} workspaces={workspaces} />
-              {devices ? (
-                <details className="mx-4 mb-4 rounded-md border border-subtle bg-surface/50">
-                  <summary className="cursor-pointer px-3 py-2 text-[10px] uppercase tracking-wider text-ink-dim hover:text-ink-primary">Advanced / Ops remotes</summary>
-                  <DevicesPanelLazy {...devices} />
-                </details>
-              ) : null}
-            </Suspense>
+          deviceMgmtInstance ? (
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain" data-testid="settings-devices-scroll">
+              <Suspense fallback={<p className="p-4 text-[10px] text-ink-dim">loading devices…</p>}>
+                <DevicesSyncTab instance={deviceMgmtInstance} workspaces={deviceMgmtWorkspaces} onChanged={onDevicesChanged} />
+              </Suspense>
+            </div>
           ) : (
             <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
           )

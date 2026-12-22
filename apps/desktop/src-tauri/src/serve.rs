@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+#[cfg(unix)]
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -575,11 +577,29 @@ fn pid_is_ours(pid: u32) -> bool {
             })
             .unwrap_or(false)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     {
         fs::read_to_string(format!("/proc/{pid}/cmdline"))
-            .map(|c| c.contains("klanker") || c.contains("python") || c.contains("uv"))
+            .map(|c| {
+                let low = c.to_lowercase();
+                low.contains("klanker") || low.contains("python") || low.contains("uv")
+            })
             .unwrap_or_else(|_| pid_alive(pid))
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "linux")))]
+    {
+        Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "command="])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                let low = String::from_utf8_lossy(&o.stdout).to_lowercase();
+                low.contains("klanker") || low.contains("python") || low.contains("uv")
+            })
+            .unwrap_or_else(|| pid_alive(pid))
     }
 }
 
@@ -839,6 +859,27 @@ pub(crate) fn runtime_roots(
     out
 }
 
+/// Repo-local virtualenv python candidates for dev builds (`tauri dev`).
+/// Works identically on macOS, Linux (`.venv/bin/python3`) and Windows
+/// (`.venv/Scripts/python.exe`).
+#[cfg(debug_assertions)]
+pub(crate) fn dev_venv_pythons() -> Vec<PathBuf> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // apps/desktop/src-tauri -> repo root (3 levels up)
+    let Some(repo_root) = manifest.parent().and_then(|p| p.parent()).and_then(|p| p.parent())
+    else {
+        return Vec::new();
+    };
+    if cfg!(windows) {
+        vec![repo_root.join(".venv").join("Scripts").join("python.exe")]
+    } else {
+        vec![
+            repo_root.join(".venv").join("bin").join("python3"),
+            repo_root.join(".venv").join("bin").join("python"),
+        ]
+    }
+}
+
 /// Tiered python launch candidates ahead of the system fallbacks.
 /// Tier 1: `KLANKER_PYTHON` explicit dev override (not bundled — a dev
 /// interpreter keeps its own site semantics). Tier 2: the bundled
@@ -905,6 +946,15 @@ fn find_klanker(app: &AppHandle) -> Option<(Vec<String>, Option<String>, bool)> 
             return Some((prefix, v, bundled));
         }
     }
+    #[cfg(debug_assertions)]
+    for exe in dev_venv_pythons() {
+        if exe.is_file() {
+            let exe_s = exe.to_string_lossy().into_owned();
+            if let Some(v) = try_probe(&[exe_s.as_str(), "-m", "klanker"]) {
+                return Some((vec![exe_s, "-m".into(), "klanker".into()], v, false));
+            }
+        }
+    }
     for prefix in module_probe_prefixes() {
         if let Some(v) = try_probe(&prefix) {
             return Some((prefix.iter().map(|s| (*s).to_string()).collect(), v, false));
@@ -925,6 +975,135 @@ fn find_klanker(app: &AppHandle) -> Option<(Vec<String>, Option<String>, bool)> 
         }
     }
     None
+}
+
+#[cfg(unix)]
+const LOGIN_SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(unix)]
+const LOGIN_PATH_BEGIN: &str = "__KLANKER_PATH_BEGIN__";
+#[cfg(unix)]
+const LOGIN_PATH_END: &str = "__KLANKER_PATH_END__";
+
+#[cfg(unix)]
+fn parse_login_shell_path_output(output: &str) -> Option<String> {
+    let start = output.rfind(LOGIN_PATH_BEGIN)? + LOGIN_PATH_BEGIN.len();
+    let rest = output.get(start..)?;
+    let end = rest.find(LOGIN_PATH_END)?;
+    let path = rest[..end].trim_matches(|c| c == '\r' || c == '\n');
+    if path.is_empty() || path.contains(['\r', '\n']) {
+        None
+    } else {
+        Some(path.to_string())
+    }
+}
+
+#[cfg(unix)]
+fn login_shell_candidate() -> Option<PathBuf> {
+    if let Some(shell) = std::env::var_os("SHELL")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_file())
+    {
+        return Some(shell);
+    }
+    for fallback in [PathBuf::from("/bin/zsh"), PathBuf::from("/bin/sh")] {
+        if fallback.is_file() {
+            return Some(fallback);
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn login_shell_path() -> Option<String> {
+    let shell = login_shell_candidate()?;
+    let mut command = Command::new(shell);
+    command
+        .arg("-lic")
+        .arg(r#"printf '\n__KLANKER_PATH_BEGIN__\n%s\n__KLANKER_PATH_END__\n' "$PATH""#)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        let _ = tx.send(bytes);
+    });
+
+    let deadline = Instant::now() + LOGIN_SHELL_PATH_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Err(_) => break None,
+        }
+    }?;
+    if !status.success() {
+        return None;
+    }
+    let remaining = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(20));
+    let bytes = rx.recv_timeout(remaining).ok()?;
+    parse_login_shell_path_output(&String::from_utf8_lossy(&bytes))
+}
+
+#[cfg(unix)]
+fn merge_posix_path(base: &str, additions: &[&str]) -> String {
+    let mut entries: Vec<&str> = Vec::new();
+    for entry in base
+        .split(':')
+        .chain(additions.iter().flat_map(|addition| addition.split(':')))
+    {
+        if !entry.is_empty() && !entries.contains(&entry) {
+            entries.push(entry);
+        }
+    }
+    entries.join(":")
+}
+
+#[cfg(unix)]
+fn posix_path_augmentation_dirs() -> Vec<String> {
+    let mut candidates = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    if let Some(home) = dirs::home_dir() {
+        candidates.push(home.join(".local").join("bin"));
+    }
+    candidates
+        .into_iter()
+        .filter(|path| path.is_dir())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
+}
+
+#[cfg(unix)]
+fn posix_spawn_path() -> Option<String> {
+    static PATH: OnceLock<Option<String>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let login = login_shell_path();
+        let inherited = std::env::var("PATH").unwrap_or_default();
+        let base = login.clone().unwrap_or_else(|| inherited.clone());
+        let mut additions = Vec::new();
+        if login.is_some() {
+            additions.push(inherited);
+        }
+        additions.extend(posix_path_augmentation_dirs());
+        let addition_refs: Vec<&str> = additions.iter().map(String::as_str).collect();
+        let merged = merge_posix_path(&base, &addition_refs);
+        (!merged.is_empty()).then_some(merged)
+    })
+    .clone()
 }
 
 fn spawn_klanker(
@@ -972,6 +1151,10 @@ fn spawn_klanker(
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))
         .stderr(Stdio::from(err));
+    #[cfg(unix)]
+    if let Some(path) = posix_spawn_path() {
+        cmd.env("PATH", path);
+    }
     // PYTHONUTF8 always; PYTHONNOUSERSITE only for the bundled runtime so
     // host user-site packages never leak into it.
     for (k, v) in python_env_pairs(bundled) {
@@ -2447,6 +2630,46 @@ Aktive Verbindungen
         assert!(!out[0].1);
         assert_eq!(out[1].0[0], exe.to_string_lossy());
         assert!(out[1].1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_shell_path_parser_extracts_marked_path_despite_shell_noise() {
+        let output = "noise before\n\u{1b}[0m\n__KLANKER_PATH_BEGIN__\n/opt/homebrew/bin:/Users/me/.nvm/versions/node/v24/bin:/usr/bin:/bin\n__KLANKER_PATH_END__\nnoise after\n";
+        assert_eq!(
+            parse_login_shell_path_output(output).as_deref(),
+            Some("/opt/homebrew/bin:/Users/me/.nvm/versions/node/v24/bin:/usr/bin:/bin")
+        );
+        assert_eq!(parse_login_shell_path_output("/usr/bin:/bin"), None);
+        assert_eq!(
+            parse_login_shell_path_output(
+                "__KLANKER_PATH_BEGIN__\n/usr/bin\n/bad\n__KLANKER_PATH_END__\n"
+            ),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn merge_posix_path_appends_missing_entries_and_deduplicates() {
+        assert_eq!(
+            merge_posix_path(
+                "/usr/bin:/bin",
+                &["/opt/homebrew/bin:/usr/bin", "/usr/local/bin", ""],
+            ),
+            "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"
+        );
+        assert_eq!(merge_posix_path("", &[]), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn posix_path_augmentation_dirs_are_absolute_existing_dirs() {
+        for dir in posix_path_augmentation_dirs() {
+            let path = Path::new(&dir);
+            assert!(path.is_absolute());
+            assert!(path.is_dir());
+        }
     }
 
     #[test]

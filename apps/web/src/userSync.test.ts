@@ -234,6 +234,41 @@ async function renderProfileSettings(): Promise<{ html: () => string; unmount: (
 }
 
 describe("UserProfileSettings user sync editor", () => {
+  it("shows a retryable profile-load error on 503 instead of spinning forever", async () => {
+    let userDown = true;
+    const orig = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async (input: unknown) => {
+      const url = typeof input === "string" ? input : (input as { url: string }).url;
+      if (url === "http://r/v1/klanker/user") {
+        if (userDown) return jsonResponse({ error: "backend busy" }, 503);
+        return jsonResponse({ ok: true, user: { id: "u_1", sync_policy: "local", sync_hosts: [] } });
+      }
+      if (url === "http://r/v1/workspaces/w1/members/self/profile") {
+        return jsonResponse({ ok: true, member: { id: "dev-self", role: "owner" }, profile: {} });
+      }
+      if (url === "http://r/v1/klanker/user/memory?user=u_1") return jsonResponse({ ok: true, files: [] });
+      if (url === "http://r/v1/hub/devices") return jsonResponse({ ok: true, devices: [device("dev-host", "host", "host laptop")] });
+      if (url === "http://r/v1/hub/links") {
+        return jsonResponse({ links: [], legacy_owner_links: [], owner_link_nudge: { needed: false, count: 0, hubs: [], command: "klanker hub mark-owner <hub>" } });
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404);
+    };
+    const rendered = await renderProfileSettings();
+    try {
+      const retry = document.querySelector('[data-testid="profile-retry-btn"]') as HTMLButtonElement;
+      assert.ok(retry, "profile retry button missing after 503");
+      assert.ok((document.body.textContent || "").includes("backend busy"), "profile 503 message missing");
+      userDown = false;
+      await act(async () => retry.click());
+      await flushProfile(80);
+      assert.equal(document.querySelector('[data-testid="profile-retry-btn"]'), null, "profile retry still visible after successful reload");
+      assert.ok((document.body.textContent || "").includes("u_1"), "reloaded user profile missing");
+    } finally {
+      rendered.unmount();
+      (globalThis as { fetch: unknown }).fetch = orig;
+    }
+  });
+
   it("shows the legacy owner-link nudge, hides non-host candidates, and refuses a stored unknown id", async () => {
     const fx = stubProfileFetch(
       { id: "u_1", sync_policy: "synced", sync_hosts: ["dev-stale"] },

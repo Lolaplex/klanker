@@ -43,6 +43,23 @@ function normalizeRows(rows: SpecialistRow[] | undefined, mainClient?: MainClien
     .filter((row) => !isMainKlankerRow(row, mainClient));
 }
 
+function cleanLabel(value: string | undefined): string {
+  return (value || "").trim();
+}
+
+function resolveWorkspaceLabel(
+  workspaceId: string,
+  activeWorkspace: string,
+  activeLabel: string | undefined,
+  labelOf: ((workspaceId: string) => string) | undefined
+): string {
+  const id = cleanLabel(workspaceId);
+  if (!id) return "";
+  const active = id === activeWorkspace ? cleanLabel(activeLabel) : "";
+  const mapped = cleanLabel(labelOf?.(id));
+  return active || mapped || id;
+}
+
 function SpecialistListRowView({
   row,
   busy,
@@ -136,9 +153,13 @@ export function SpecialistsTab({
   mainClient,
   onToggleSpecialist,
   embedded = false,
+  workspaceLabel,
+  workspaceLabelOf,
 }: {
   instance?: KlankerInstance;
   workspace: string;
+  workspaceLabel?: string;
+  workspaceLabelOf?: (workspaceId: string) => string;
   onEditSpecialist?: (id: string, scope?: SpecialistScope) => void;
   onNewSpecialist?: () => void;
   /** Pre-loaded rows. When absent and `instance` is set, the tab fetches
@@ -161,6 +182,7 @@ export function SpecialistsTab({
   const [createSlug, setCreateSlug] = useState("");
   const [creating, setCreating] = useState(false);
   const { openMenu } = useContextMenu();
+  const activeWorkspaceLabel = resolveWorkspaceLabel(workspace, workspace, workspaceLabel, workspaceLabelOf);
 
   const refresh = useCallback(async () => {
     if (!instance || specialists) return;
@@ -319,7 +341,7 @@ export function SpecialistsTab({
       {note && <div className="rounded-lg border border-red-500 bg-surface/60 px-2.5 py-1.5 text-[11px] text-red-500" role="alert">{note}</div>}
       {loading && <div className="text-[11px] text-ink-dim">loading specialists…</div>}
 
-      <SpecialistSection label="workspace specialists" rows={workspaceRows} empty={`No specialists in ${workspace || "this workspace"} yet.`}>
+      <SpecialistSection label="workspace specialists" rows={workspaceRows} empty={`No specialists in ${activeWorkspaceLabel || "this workspace"} yet.`}>
         {renderRow}
       </SpecialistSection>
       <SpecialistSection label="personal specialists" rows={personalRows} empty="No personal specialists yet.">
@@ -340,7 +362,7 @@ export function SpecialistsTab({
               <legend className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">scope</legend>
               <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
                 <input type="radio" name="specialist-scope" value="workspace" checked={createScope === "workspace"} onChange={() => setCreateScope("workspace")} />
-                Workspace — only {workspace || "this workspace"}
+                Workspace — only {activeWorkspaceLabel || "this workspace"}
               </label>
               <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
                 <input type="radio" name="specialist-scope" value="personal" checked={createScope === "personal"} onChange={() => setCreateScope("personal")} />

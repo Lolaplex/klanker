@@ -90,6 +90,40 @@ describe("WorkspaceSwitcherFooter solo-workspace chrome", () => {
   });
 });
 
+describe("WorkspaceSwitcherFooter shared menu contract", () => {
+  it("renders labels/actions through the shared menu and invokes the footer switch callback", async () => {
+    const rows = [ws("ws_0458a6092b45", "mainpc"), ws("beta", "Beta")];
+    const switched: string[] = [];
+    const r = await renderInDom(React.createElement(WorkspaceSwitcherFooter, {
+      workspaces: rows,
+      activeWs: rows[0],
+      badgeOf: () => ({ kind: "synced" as const, count: 2, tooltip: "synced · 2 hosts" }),
+      iconMode: false,
+      onSwitchWorkspace: (id) => switched.push(id),
+      onNewWorkspace: () => {},
+      onJoinWorkspace: () => {},
+      onWorkspaceSettings: () => {},
+      onWorkspaceShare: () => {},
+    }));
+    try {
+      await openSwitcher();
+      const list = document.querySelector('[data-testid="workspace-switcher-list"]');
+      assert.ok(list, "shared workspace list missing");
+      assert.ok(list.textContent?.includes("mainpc"), "workspace label missing");
+      assert.equal(list.textContent?.includes("ws_0458a6092b45"), false, "raw workspace id rendered despite a label");
+      assert.equal(document.querySelector(`[data-workspace-id="${rows[0].id}"]`)?.getAttribute("data-active"), "true", "active row state missing");
+      assert.ok(document.querySelector('[aria-label="synced · 2 hosts"]'), "sync badge missing");
+      for (const label of ["Workspace settings", "Share / Invite", "New workspace", "Join shared workspace"]) {
+        assert.ok(document.body.textContent?.includes(label), `${label} missing`);
+      }
+      await click(document.querySelector('button[aria-label="Switch to workspace Beta"]') as Element);
+      assert.deepEqual(switched, ["beta"]);
+    } finally {
+      r.unmount();
+    }
+  });
+});
+
 describe("WorkspaceSwitcherFooter ordering", () => {
   it("renders workspaces alphabetically by display label by default", async () => {
     const rows = [ws("sync-test"), ws("sync-testung"), ws("web-engine"), ws("ws_0458a6092b45", "mainpc")];

@@ -62,6 +62,24 @@ function loadPositions(key: string): Record<string, WorkshopPlatePos> {
   }
 }
 
+function useViewportWidth(): number {
+  const read = () => (typeof window === "undefined" ? 1024 : window.innerWidth || 1024);
+  const [width, setWidth] = useState(read);
+  useEffect(() => {
+    const update = () => setWidth(read());
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return width;
+}
+
+function clampMobilePlateX(x: number, viewportWidth: number): number {
+  const upper = Math.max(0, viewportWidth - PLATE_W - MAT_PAD);
+  const lower = Math.min(MAT_PAD, upper);
+  return Math.max(lower, Math.min(x, upper));
+}
+
 interface RegionDef {
   id: string;
   label: string;
@@ -113,6 +131,8 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
   const [dropRegion, setDropRegion] = useState<string | null>(null);
   const [coachmark, setCoachmark] = useState(() => localStorage.getItem(coachKey) !== "done");
   const regionRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const viewportWidth = useViewportWidth();
+  const narrowViewport = viewportWidth < 768;
 
   useEffect(() => {
     setPositions(loadPositions(posKey));
@@ -278,11 +298,14 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
     const c = countsOf(ws.id);
     const isDrag = drag?.ws === ws.id;
     const synced = ws.sync_policy && ws.sync_policy !== "local";
+    const rawX = isDrag ? drag.x : p?.x ?? MAT_PAD;
+    const rawY = isDrag ? drag.y : p?.y ?? MAT_PAD;
+    const placedX = narrowViewport ? clampMobilePlateX(rawX, viewportWidth) : rawX;
     const style: React.CSSProperties = mat
       ? {}
       : isDrag
-      ? { left: drag.x, top: drag.y, zIndex: 30 }
-      : { left: p?.x ?? MAT_PAD, top: p?.y ?? MAT_PAD };
+      ? { left: placedX, top: rawY, zIndex: 30 }
+      : { left: placedX, top: rawY };
     return (
       <div
         data-ws-plate={ws.id}
@@ -341,7 +364,7 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
         ref={(el) => {
           regionRefs.current[def.id] = el;
         }}
-        className={`relative flex-1 overflow-y-auto min-h-[220px] ${def.online ? "" : "opacity-75"}`}
+        className={`relative min-h-[220px] overflow-y-visible md:flex-1 md:overflow-y-auto ${def.online ? "" : "opacity-75"}`}
       >
         <div
           className={`sticky top-0 z-20 flex items-center gap-2 border-b px-3 py-2 font-mono text-[11px] uppercase tracking-widest backdrop-blur ${
@@ -420,11 +443,11 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
           Back to chat
         </button>
       </div>
-      <div className="flex-1 flex min-h-0">
-        <div className="flex-1 flex min-w-0 border-r border-subtle">
+      <div className="flex-1 flex min-h-0 flex-col overflow-y-auto md:flex-row md:overflow-visible" data-testid="workshop-regions">
+        <div className="flex w-full min-w-0 shrink-0 flex-col border-b border-subtle md:flex-1 md:shrink md:border-b-0 md:border-r" data-testid="workshop-self-pane">
           <Region def={regions[0]} wide />
         </div>
-        <div className="w-[300px] shrink-0 flex flex-col divide-y divide-subtle overflow-y-auto">
+        <div className="flex w-full shrink-0 flex-col divide-y divide-subtle overflow-y-visible md:w-[300px] md:overflow-y-auto" data-testid="workshop-machine-dock">
           {regions.slice(1).map((def) => (
             <Region key={def.id} def={def} />
           ))}

@@ -3,19 +3,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { Header } from "./components/Header.tsx";
 import { PluginGalleryPanel } from "./components/PluginGalleryPanel.tsx";
 import { readFileSync } from "node:fs";
-import type { RibbonEntry } from "./plugins/host.ts";
-import type { KlankerInstance } from "./types/klanker.ts";
-
-const inst = {
-  id: "local",
-  kind: "local",
-  name: "klanker",
-  workspace: "",
-  endpoint: { base_url: "http://127.0.0.1:8787" },
-} as unknown as KlankerInstance;
+import { PluginHost, type RibbonEntry } from "./plugins/host.ts";
+import { BUILTIN_PLUGINS } from "./plugins/builtin.ts";
 
 const entries: RibbonEntry[] = [
   {
@@ -51,13 +42,32 @@ async function renderInDom(el: React.ReactElement) {
   };
 }
 
-async function flush(ms = 40) {
-  await act(async () => new Promise((res) => setTimeout(res, ms)));
+function setDesktopMode(desktop: boolean) {
+  const impl = (query: string) => ({
+    matches: desktop && query.includes("min-width"),
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }) as MediaQueryList;
+  Object.defineProperty(window, "matchMedia", { value: impl, configurable: true, writable: true });
+}
+
+async function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+  await act(async () => {
+    setter?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((res) => setTimeout(res, 10));
+  });
 }
 
 // MAIN-3: the docked right-edge PluginRibbon is retired — the plugin list
 // now lives in the rail's Plugins surface (PluginGalleryPanel). These tests
-// pin the replacement contract plus the unchanged mobile overflow sheet.
+// pin the replacement contract plus the canonical mobile More inventory home.
 describe("plugin gallery/mobile layout", () => {
   it("the retired right-edge ribbon component is gone from the plugin mounts", () => {
     const mounts = readFileSync("src/plugins/mounts.tsx", "utf-8");
@@ -77,20 +87,62 @@ describe("plugin gallery/mobile layout", () => {
     }
   });
 
-  it("lists entries with labels, highlights active keys, and dispatches the entry action", async () => {
-    const actions: string[] = [];
+  it("labels the same surface More below md and Plugins at md+", async () => {
+    for (const [desktop, title] of [[false, "More"], [true, "Plugins"]] as const) {
+      setDesktopMode(desktop);
+      const r = await renderInDom(
+        <PluginGalleryPanel entries={entries} order={[]} plugins={[]} onAction={() => {}} />
+      );
+      try {
+        const shell = document.querySelector('[data-testid="plugin-gallery"] > div[aria-label]') as HTMLElement;
+        assert.ok(shell, "surface shell missing");
+        assert.equal(shell.getAttribute("aria-label"), title);
+        assert.equal(shell.querySelector("h1")?.textContent, title);
+      } finally {
+        r.unmount();
+      }
+    }
+  });
+
+  it("groups the mobile inventory into Surfaces and Installed plugins without a duplicate Specialists shortcut", async () => {
+    setDesktopMode(false);
+    const opened: string[] = [];
+    const r = await renderInDom(
+      <PluginGalleryPanel entries={entries} order={[]} plugins={[]} onAction={() => {}} onOpenSurface={(view) => opened.push(view)} />
+    );
+    try {
+      assert.ok(document.querySelector('section[aria-label="Surfaces"]'), "Surfaces section missing");
+      assert.ok(document.querySelector('section[aria-label="Installed plugins"]'), "Installed plugins section missing");
+      assert.equal(document.querySelectorAll('[data-testid="plugin-gallery-open-computer-use"]').length, 1, "Computer Use shortcut count wrong");
+      assert.equal(document.querySelector('[data-testid="plugin-gallery-open-specialists"]'), null, "duplicate Specialists shortcut rendered");
+      await act(async () => {
+        (document.querySelector('[data-testid="plugin-gallery-open-computer-use"]') as HTMLButtonElement).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+      assert.deepEqual(opened, ["computer-use"]);
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("lists entries in ribbon order, highlights active keys, and dispatches original tab/overlay actions", async () => {
+    const actions: RibbonEntry[] = [];
     const r = await renderInDom(
       <PluginGalleryPanel
         entries={entries}
-        order={[]}
+        order={["two:beta", "one:alpha"]}
         plugins={[]}
         activeKeys={new Set(["one:alpha"])}
-        onAction={(entry) => actions.push(entry.key)}
+        onAction={(entry) => actions.push(entry)}
       />
     );
     try {
       const list = document.querySelector('[data-testid="plugin-gallery-list"]') as HTMLElement;
       assert.ok(list, "gallery list missing");
+      assert.deepEqual(
+        Array.from(list.querySelectorAll("li > button")).map((button) => button.getAttribute("data-testid")),
+        ['plugin-gallery-two:beta', 'plugin-gallery-one:alpha'],
+        "ribbon order not preserved"
+      );
       const first = document.querySelector('[data-testid="plugin-gallery-one:alpha"]') as HTMLButtonElement;
       const second = document.querySelector('[data-testid="plugin-gallery-two:beta"]') as HTMLButtonElement;
       assert.ok(first.textContent?.includes("Alpha app"), "first entry label missing");
@@ -100,49 +152,51 @@ describe("plugin gallery/mobile layout", () => {
       assert.ok(second.textContent?.includes("overlay"), "overlay kind not surfaced");
       await act(async () => {
         first.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        second.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
       });
-      assert.deepEqual(actions, ["one:alpha"]);
+      assert.deepEqual(actions.map((entry) => [entry.key, entry.action]), [["one:alpha", "tab:alpha"], ["two:beta", "overlay:beta"]]);
     } finally {
       r.unmount();
     }
   });
 
-  it("renders Apps & Plugins in the mobile overflow sheet and dispatches the entry action", async () => {
-    const actions: RibbonEntry[] = [];
+  it("keeps search filtering scoped to real plugin entries", async () => {
     const r = await renderInDom(
-      <Header
-        activeInstance={inst}
-        selWs="alpha"
-        onOpenSettings={() => {}}
-        onOpenWorkspace={() => {}}
-        onOpenNav={() => {}}
-        onOpenPalette={() => {}}
-        onToggleWorkbench={() => {}}
-        pluginEntries={[{ entry: entries[0] }]}
-        onPluginAction={(entry) => actions.push(entry)}
-      />
+      <PluginGalleryPanel entries={entries} order={[]} plugins={[]} onAction={() => {}} />
     );
     try {
-      const trigger = document.querySelector('button[aria-label="More actions"]') as HTMLButtonElement;
-      assert.ok(trigger, "mobile overflow trigger missing");
-      await act(async () => {
-        trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-      });
-      await flush();
+      const input = document.querySelector('[data-testid="plugin-gallery-search"]') as HTMLInputElement;
+      assert.ok(input, "search input missing");
+      await setInputValue(input, "beta");
+      assert.equal(document.querySelector('[data-testid="plugin-gallery-one:alpha"]'), null, "non-matching entry still visible");
+      assert.ok(document.querySelector('[data-testid="plugin-gallery-two:beta"]'), "matching entry missing");
+      assert.ok(document.querySelector('section[aria-label="Installed plugins"]')?.textContent?.includes("(1)"), "filtered count missing");
+    } finally {
+      r.unmount();
+    }
+  });
 
-      const section = document.querySelector('[data-testid="mobile-plugin-section"]') as HTMLElement;
-      assert.ok(section, "Apps & Plugins section missing");
-      assert.ok(section.textContent?.includes("Apps & Plugins"), "section title missing");
-      const row = document.querySelector('[data-testid="mobile-plugin-one:alpha"]') as HTMLButtonElement;
-      assert.ok(row, "plugin row missing");
-      assert.ok(row.className.includes("min-h-[44px]"), "plugin row is not touch-sized");
-      assert.ok(row.textContent?.includes("Alpha app"), "plugin label missing");
-
+  it("omits duplicated builtin Missions while preserving real builtin entry behavior", async () => {
+    const host = new PluginHost({} as never, "alpha");
+    const builtinEntries = host.ribbonEntries([...BUILTIN_PLUGINS]);
+    assert.ok(!builtinEntries.some((entry) => entry.key === "builtin.missions:missions"), "builtin missions still exposed as a ribbon entry");
+    const actions: RibbonEntry[] = [];
+    const r = await renderInDom(
+      <PluginGalleryPanel entries={builtinEntries} order={[]} plugins={BUILTIN_PLUGINS} onAction={(entry) => actions.push(entry)} />
+    );
+    try {
+      assert.equal(document.querySelector('[data-testid="plugin-gallery-builtin.missions:missions"]'), null, "Missions row duplicated in gallery");
+      const list = document.querySelector('[data-testid="plugin-gallery-list"]') as HTMLElement;
+      assert.ok(list, "builtin gallery list missing");
+      assert.ok(!list.textContent?.includes("Missions"), "Missions label duplicated in gallery inventory");
+      const input = document.querySelector('[data-testid="plugin-gallery-search"]') as HTMLInputElement;
+      await setInputValue(input, "probe");
+      const probe = document.querySelector('[data-testid="plugin-gallery-builtin.probe:probe"]') as HTMLButtonElement;
+      assert.ok(probe, "search did not find the builtin Probe entry");
       await act(async () => {
-        row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        probe.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
       });
-      await flush();
-      assert.deepEqual(actions.map((entry) => entry.key), ["one:alpha"]);
+      assert.deepEqual(actions.map((entry) => [entry.key, entry.action]), [["builtin.probe:probe", "tab:probe"]]);
     } finally {
       r.unmount();
     }

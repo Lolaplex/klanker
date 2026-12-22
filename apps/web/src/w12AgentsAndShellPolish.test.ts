@@ -10,6 +10,7 @@ import { ProvidersPanel } from "./components/ProvidersPanel.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { Header } from "./components/Header.tsx";
+import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import type { KlankerInstance, ProviderRow } from "./types/klanker.ts";
@@ -43,6 +44,15 @@ async function renderInDom(el: React.ReactElement) {
 function click(el: Element | null | undefined) {
   assert.ok(el, "click target missing");
   act(() => (el as HTMLElement).dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })));
+}
+
+async function waitFor(check: () => boolean, timeoutMs = 1200): Promise<boolean> {
+  const started = Date.now();
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) return false;
+    await flush(25);
+  }
+  return true;
 }
 
 function jsonRes(body: unknown, status = 200) {
@@ -278,6 +288,30 @@ describe("W12D fixed dialogs and shell cleanup", () => {
     assert.ok(src("src/components/WorkspaceModal.tsx").includes("wide fixedHeight"), "WorkspaceModal does not pass fixedHeight");
     assert.ok(src("src/components/SettingsPanel.tsx").includes("flex-1 min-h-0 overflow-y-auto"), "Settings tab scroll contract missing");
     assert.ok(src("src/components/WorkspaceModal.tsx").includes("flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-y-auto"), "Workspace tab scroll contract missing");
+  });
+
+  it("gives the Devices settings tab its own bounded scroll container at DOM level", async () => {
+    const fx = stubProviderFetch([]);
+    const r = await renderInDom(React.createElement(SettingsPanel, {
+      settings: { workspace: "", autostart: false, hub_mode: false },
+      instance: inst,
+      workspace: "alpha",
+      initialTab: "devices",
+      onClose: () => {},
+      onSave: () => {},
+    } as never));
+    try {
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="settings-devices-scroll"] [data-testid="devices-sync-tab"]'))), "devices tab never mounted inside its scroller");
+      const scroller = document.querySelector('[data-testid="settings-devices-scroll"]') as HTMLElement;
+      assert.ok(scroller, "devices scroll container missing");
+      for (const cls of ["flex-1", "min-h-0", "overflow-y-auto", "overscroll-y-contain"]) {
+        assert.ok(scroller.classList.contains(cls), `devices scroll container missing .${cls}`);
+      }
+      assert.equal(scroller.querySelector("details"), null, "legacy advanced details drawer remains inside devices tab");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
   });
 
   it("names an incompatible relay instead of online, in the badge and the empty sidebar", async () => {

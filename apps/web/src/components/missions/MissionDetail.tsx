@@ -31,7 +31,26 @@ type Props = {
   onOpenJobs?: () => void;
   /** Outer surface tabs injected by the missions overview. */
   toolbar?: ReactNode;
+  workspaceLabel?: string;
+  workspaceLabelOf?: (workspaceId: string) => string;
 };
+
+function cleanLabel(value: string | undefined): string {
+  return (value || "").trim();
+}
+
+function resolveWorkspaceLabel(
+  workspaceId: string,
+  activeWorkspace: string,
+  activeLabel: string | undefined,
+  labelOf: ((workspaceId: string) => string) | undefined
+): string {
+  const id = cleanLabel(workspaceId);
+  if (!id) return "";
+  const active = id === activeWorkspace ? cleanLabel(activeLabel) : "";
+  const mapped = cleanLabel(labelOf?.(id));
+  return active || mapped || id;
+}
 
 function BriefList({ label, items }: { label: string; items: string[] }) {
   if (items.length === 0) return null;
@@ -288,7 +307,7 @@ function LinkRow({
 /** Mission detail: executive brief, curated timeline with collapsible
  *  evidence drilldown, grouped tasks/artifacts, participants and the ···
  *  manual-correction menu (merge/split/move-link/lock/dismiss). */
-export function MissionDetail({ instance, workspace, missionId, onBack, onChanged, onOpenJobs, toolbar }: Props) {
+export function MissionDetail({ instance, workspace, missionId, onBack, onChanged, onOpenJobs, toolbar, workspaceLabel, workspaceLabelOf }: Props) {
   const detailKey = swrKey(instance.id, workspace, `missions:detail:${missionId}`);
   const missionsKey = swrKey(instance.id, workspace, "missions");
   const swr = useSWR(detailKey, () => getMission(instance, missionId), { ttlMs: 15_000, persist: "session" });
@@ -299,6 +318,7 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
 
   const mission = swr.data;
   const missionWorkspace = mission?.workspace || mission?.meta.workspace_id || workspace;
+  const missionWorkspaceLabel = resolveWorkspaceLabel(missionWorkspace, workspace, workspaceLabel, workspaceLabelOf);
   const jobsKey = swrKey(instance.id, missionWorkspace, `missions:detail:jobs:${missionId}`);
   const jobsSwr = useSWR(jobsKey, () => listMissionJobs(instance, missionWorkspace), {
     ttlMs: 15_000,
@@ -442,7 +462,7 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
     <SurfaceShell
       kicker="mission"
       title={meta.title || missionId}
-      subtitle={missionWorkspace || undefined}
+      subtitle={missionWorkspaceLabel || undefined}
       ariaLabel={`Mission ${meta.title || missionId}`}
       toolbar={toolbar}
       actions={
@@ -581,8 +601,13 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
           )}
           {meta.title_locked && <Lock className="h-3 w-3 shrink-0 text-ink-dim" aria-label="title locked" />}
           {missionWorkspace && (
-            <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="mission-workspace-badge">
-              {missionWorkspace}
+            <span
+              className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim"
+              data-testid="mission-workspace-badge"
+              data-workspace-id={missionWorkspace}
+              title={missionWorkspace}
+            >
+              {missionWorkspaceLabel}
             </span>
           )}
           <select

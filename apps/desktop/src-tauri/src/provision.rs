@@ -115,35 +115,32 @@ fn sha256_file(path: &PathBuf) -> Result<String, String> {
     }
 }
 
-fn unzip(zip: &PathBuf, dest: &PathBuf) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        // bsdtar ships with Windows 10+ and handles zip fine.
-        let status = silent(Command::new("tar").args(["-xf"]))
-            .arg(zip)
-            .arg("-C")
-            .arg(dest)
-            .status()
-            .map_err(|e| format!("tar: {e}"))?;
-        if status.success() {
-            return Ok(());
-        }
-        Err(format!("tar exited {status}"))
+fn uv_archive_extension(target: &str) -> &'static str {
+    if target.ends_with("-pc-windows-msvc") {
+        "zip"
+    } else {
+        "tar.gz"
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let status = Command::new("unzip")
-            .args(["-o", "-q"])
-            .arg(zip)
-            .arg("-d")
-            .arg(dest)
-            .status()
-            .map_err(|e| format!("unzip: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("unzip exited {status}"))
-        }
+}
+
+fn uv_archive_url(target: &str) -> String {
+    let extension = uv_archive_extension(target);
+    format!(
+        "https://github.com/astral-sh/uv/releases/download/{UV_VERSION}/uv-{target}.{extension}"
+    )
+}
+
+fn extract_archive(archive: &PathBuf, dest: &PathBuf) -> Result<(), String> {
+    let status = silent(Command::new("tar").args(["-xf"]))
+        .arg(archive)
+        .arg("-C")
+        .arg(dest)
+        .status()
+        .map_err(|e| format!("tar: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("tar exited {status}"))
     }
 }
 
@@ -154,11 +151,9 @@ fn ensure_uv(app: &AppHandle) -> Result<PathBuf, String> {
     }
     let dir = uv_dir(app)?;
     let target = uv_target();
-    let base = format!(
-        "https://github.com/astral-sh/uv/releases/download/{UV_VERSION}/uv-{target}.zip"
-    );
-    let zip = dir.join("uv.zip");
-    download(&base, &zip)?;
+    let base = uv_archive_url(target);
+    let archive = dir.join(format!("uv.{}", uv_archive_extension(target)));
+    download(&base, &archive)?;
     let sum_file = dir.join("uv.sha256");
     download(&format!("{base}.sha256"), &sum_file)?;
     let want = fs::read_to_string(&sum_file)
@@ -167,11 +162,11 @@ fn ensure_uv(app: &AppHandle) -> Result<PathBuf, String> {
         .next()
         .unwrap_or("")
         .to_lowercase();
-    let got = sha256_file(&zip)?;
+    let got = sha256_file(&archive)?;
     if !want.is_empty() && want != got {
         return Err("uv checksum mismatch — aborted".into());
     }
-    unzip(&zip, &dir)?;
+    extract_archive(&archive, &dir)?;
     let bin = dir.join(if cfg!(windows) { "uv.exe" } else { "uv" });
     if !bin.is_file() {
         return Err("uv binary missing after extract".into());
@@ -251,4 +246,40 @@ pub async fn klanker_upgrade(app: AppHandle) -> Result<ProvisionStatus, String> 
         klanker_version: klanker_version_probe(),
         detail: Some(log.lines().last().unwrap_or("upgraded").to_string()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_msvc_targets_use_zip_archives() {
+        for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+            assert_eq!(uv_archive_extension(target), "zip");
+            assert!(uv_archive_url(target).ends_with(&format!("uv-{target}.zip")));
+        }
+    }
+
+    #[test]
+    fn macos_and_linux_targets_use_tar_gz_archives() {
+        for target in [
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+            "aarch64-unknown-linux-gnu",
+            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
+        ] {
+            assert_eq!(uv_archive_extension(target), "tar.gz");
+            assert!(uv_archive_url(target).ends_with(&format!("uv-{target}.tar.gz")));
+        }
+    }
+
+    #[test]
+    fn compile_target_archive_matches_platform_family() {
+        let extension = uv_archive_extension(uv_target());
+        #[cfg(target_os = "windows")]
+        assert_eq!(extension, "zip");
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(extension, "tar.gz");
+    }
 }

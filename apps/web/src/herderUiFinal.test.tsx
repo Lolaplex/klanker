@@ -133,6 +133,7 @@ describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary
       const text = bar.textContent || "";
       for (const label of ["Chat", "Missions", "Specialists", "More"]) assert.ok(text.includes(label), `${label} tab missing`);
       for (const id of ["herder", "missions", "specialists", "plugins"]) assert.ok(bar.querySelector(`[data-testid="mobile-tab-${id}"]`), `${id} tab hook missing`);
+      assert.equal(bar.querySelector('[data-testid="mobile-tab-plugins"]')?.getAttribute("aria-label"), "More", "mobile plugin inventory tab is not labelled More");
       assert.equal(bar.querySelector('[data-testid="mobile-tab-voice"]'), null, "voice must stay an overlay, never a tab");
       assert.equal((bar.querySelector('[data-testid="mobile-missions-active-count"]')?.textContent || "").trim(), "2");
       await click(bar.querySelector('[data-testid="mobile-tab-missions"]') as HTMLElement);

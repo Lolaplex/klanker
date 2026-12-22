@@ -1,18 +1,13 @@
 import React from "react";
-import { AudioLines, Check, ChevronDown, Copy, Download, Map, Minus, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, Search, Settings, SlidersHorizontal, Square, WifiOff, X } from "lucide-react";
+import { AudioLines, ChevronDown, Copy, Download, Map, Minus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, Search, Settings, SlidersHorizontal, Square, WifiOff, X } from "lucide-react";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { BottomSheet } from "./ui/BottomSheet";
-import { bindingText, type HostBinding, type HostRow } from "../hostPicker";
+import type { HostBinding, HostRow } from "../hostPicker";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
-import type { RibbonEntry } from "../plugins/host";
-import { RibbonGlyph } from "../plugins/mounts";
+import { HostPicker } from "./HostPicker";
+import { SyncBadge, WorkspaceSwitcherMenu, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
-
-export interface HeaderPluginEntry {
-  entry: RibbonEntry;
-  assetBase?: string;
-}
 
 interface HeaderProps {
   activeInstance: KlankerInstance | null;
@@ -45,6 +40,8 @@ interface HeaderProps {
   pendingApprovals?: number;
   /** Host/provider pickers and turn controls moved out of the chat stream. */
   controls?: React.ReactNode;
+  /** Workspace data/actions shared with the sidebar footer switcher. */
+  workspaceMenu?: WorkspaceContextMenuProps;
   /** Mobile host-switch data behind the desktop host chip — the top bar
    *  gets a dedicated monitor button when a real choice exists. */
   mobileHost?: {
@@ -52,6 +49,7 @@ interface HeaderProps {
     binding: HostBinding;
     switching: boolean;
     repoPinned?: boolean;
+    note?: string | null;
     onSwitch: (deviceId: string) => void;
   } | null;
   /** Klanker identity and customization entry. */
@@ -66,9 +64,6 @@ interface HeaderProps {
   notificationCenter?: React.ReactNode;
   /** Mobile-accessible transcript export/copy menu for the open chat. */
   exportMenu?: { disabled?: boolean; onExport: (format: "md" | "json", action: "download" | "copy") => void };
-  /** Ordered plugin ribbon entries exposed through the mobile overflow sheet. */
-  pluginEntries?: HeaderPluginEntry[];
-  onPluginAction?: (entry: RibbonEntry) => void;
 }
 
 type TauriWindow = { minimize(): Promise<void>; toggleMaximize(): Promise<void>; close(): Promise<void> };
@@ -76,6 +71,14 @@ type TauriWindow = { minimize(): Promise<void>; toggleMaximize(): Promise<void>;
 function tauriWindow(): TauriWindow | null {
   const w = window as unknown as { __TAURI__?: { window?: { getCurrentWindow?: () => TauriWindow } } };
   return w.__TAURI__?.window?.getCurrentWindow?.() ?? null;
+}
+
+export function isTauriMacDesktop(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  if (!("__TAURI_INTERNALS__" in window)) return false;
+  const platform = navigator.platform || "";
+  const userAgent = navigator.userAgent || "";
+  return /mac/i.test(platform) || /macintosh|mac os x/i.test(userAgent);
 }
 
 function statusLabel(status: ProcessStatus | null | undefined): string {
@@ -174,14 +177,14 @@ const HeaderBase: React.FC<HeaderProps> = ({
   onCustomizeMainClient,
   onOpenLiveVoice,
   controls,
+  workspaceMenu,
   mobileHost = null,
   personaMark,
   notificationCenter,
   exportMenu,
-  pluginEntries = [],
-  onPluginAction,
 }) => {
   const win = tauriWindow();
+  const tauriMac = isTauriMacDesktop();
   const run = (fn: (w: TauriWindow) => Promise<void>) => () => {
     if (win) void fn(win).catch(() => undefined);
   };
@@ -196,25 +199,21 @@ const HeaderBase: React.FC<HeaderProps> = ({
   const degraded = Boolean(activeInstance) && degradedReasons.length > 0;
   const [exportOpen, setExportOpen] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
-  const [mobileHostPickerOpen, setMobileHostPickerOpen] = React.useState(false);
+  const [mobileWorkspaceOpen, setMobileWorkspaceOpen] = React.useState(false);
   const [mobileExportOpen, setMobileExportOpen] = React.useState(false);
   const { openMenu } = useContextMenu();
 
   const workspaceText = workspaceLabel || selWs || activeInstance?.name || "workspace";
   const klankerText = mainClientName || personaLabel || selPersona || "Klanker";
-  const hostText = mobileHost?.binding.label || "";
-  const mobileMeta = hostText ? `${workspaceText} · ${hostText}` : workspaceText;
   const mobileAction = (fn: () => void) => () => {
     setMobileMenuOpen(false);
     fn();
   };
-  const hostSwitchLocked = mobileHost?.binding.kind === "locked" || mobileHost?.switching;
   // A one-row list (self only) carries no choice unless a repo pin makes
   // execution placement material — otherwise the button stays hidden.
   const showMobileHost = Boolean(mobileHost && (mobileHost.rows.length > 1 || mobileHost.repoPinned));
-  // Workspace switching has exactly one home: the picker pinned to the
-  // bottom of the sidebar. The topbar keeps the current workspace as passive
-  // context so the control can never duplicate that picker.
+  // Desktop switching stays pinned to the sidebar footer; mobile reuses
+  // the same menu data here because the footer is not part of the small-shell chrome.
   const identityMenuItems = (): ContextMenuItem[] => [
     {
       id: "customize-klanker",
@@ -243,21 +242,49 @@ const HeaderBase: React.FC<HeaderProps> = ({
   ) : null;
   const topbarSidebarWidth = sidebarCollapsed ? 52 : 224;
 
-  const renderWorkspaceContext = () => (
-    <span
-      data-testid="workspace-context-label"
-      className="flex min-h-[44px] min-w-0 items-center rounded-lg px-1 py-1"
-    >
-      <span className="min-w-0 truncate text-ink-secondary">{mobileMeta}</span>
-    </span>
-  );
+  const activeWorkspaceBadge = workspaceMenu?.activeWs ? workspaceMenu.badgeOf(workspaceMenu.activeWs) : null;
+  const renderWorkspaceContext = () => {
+    if (!workspaceMenu) {
+      return (
+        <span
+          data-testid="workspace-context-label"
+          className="flex min-h-[44px] min-w-0 items-center rounded-lg px-1 py-1"
+        >
+          <span className="min-w-0 truncate text-ink-secondary">{workspaceText}</span>
+        </span>
+      );
+    }
+    return (
+      <AdaptivePopover
+        open={mobileWorkspaceOpen}
+        onOpenChange={setMobileWorkspaceOpen}
+        title="Switch workspace"
+        widthClass="w-64"
+        trigger={
+          <button
+            type="button"
+            aria-label="Switch workspace"
+            data-testid="workspace-context-label"
+            data-mobile-workspace-switcher="true"
+            className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
+          >
+            <span className="min-w-0 flex-1 truncate text-ink-secondary">{workspaceText}</span>
+            {activeWorkspaceBadge && activeWorkspaceBadge.kind !== "local" ? <SyncBadge badge={activeWorkspaceBadge} /> : null}
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-dim" aria-hidden="true" />
+          </button>
+        }
+      >
+        {({ close, isSheet }) => <WorkspaceSwitcherMenu {...workspaceMenu} onClose={close} touch={isSheet} />}
+      </AdaptivePopover>
+    );
+  };
 
   return (
     <header data-tauri-drag-region className="app-header-shell shrink-0 select-none border-b border-subtle bg-main z-30">
       {/* Mobile native app bar: menu, context title, notifications, host
        *  switch (when a choice exists), overflow. */}
       <div
-        className={`grid h-14 ${showMobileHost ? "grid-cols-[minmax(0,1fr)_44px_44px_44px_44px]" : "grid-cols-[minmax(0,1fr)_44px_44px_44px]"} items-center gap-1 px-2 md:hidden`}
+        className={`grid h-14 ${showMobileHost ? "grid-cols-[minmax(0,1fr)_auto_44px_44px]" : "grid-cols-[minmax(0,1fr)_auto_44px]"} items-center gap-1 ${tauriMac ? "pl-[76px] pr-2" : "px-2"} md:hidden`}
         data-tauri-drag-region
       >
         <div className="flex min-w-0 items-center gap-1">
@@ -278,64 +305,18 @@ const HeaderBase: React.FC<HeaderProps> = ({
           {renderWorkspaceContext()}
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenLiveVoice}
-          className={mobileIconBtn}
-          aria-label="Open live voice"
-          data-testid="topbar-live-voice"
-        >
-          <AudioLines className="h-5 w-5" />
-        </button>
-        <div className="flex h-11 w-11 items-center justify-center">{notificationCenter}</div>
+        <div className="flex h-11 shrink-0 items-center justify-center gap-1" data-testid="mobile-notification-cluster">{notificationCenter}</div>
         {showMobileHost && mobileHost ? (
-          <AdaptivePopover
-            open={mobileHostPickerOpen}
-            onOpenChange={setMobileHostPickerOpen}
-            title="Switch host"
-            widthClass="w-64"
-            trigger={
-              <button
-                type="button"
-                aria-label="Switch host"
-                title={bindingText(mobileHost.binding)}
-                className={mobileIconBtn}
-              >
-                <Monitor className="h-5 w-5" />
-              </button>
-            }
-          >
-            {({ close }) => (
-              <div className="px-2 pb-2" data-testid="mobile-host-menu">
-                <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">
-                  chat host · {bindingText(mobileHost.binding)}
-                </div>
-                {mobileHost.rows.map((row) => {
-                  const selected = mobileHost.binding.kind !== "unbound" && row.deviceId === mobileHost.binding.host;
-                  return (
-                    <button
-                      key={row.deviceId}
-                      type="button"
-                      disabled={hostSwitchLocked || selected}
-                      onClick={() => {
-                        close();
-                        mobileHost.onSwitch(row.deviceId);
-                      }}
-                      aria-label={`Switch host to ${row.label}`}
-                      className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-45"
-                    >
-                      <span className="flex w-4 shrink-0 justify-center">{selected ? <Check className="h-3.5 w-3.5" /> : null}</span>
-                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${row.online ? "bg-accent" : "bg-hover"}`} aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate">{row.label}</span>
-                      <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
-                        {row.self ? "self" : row.online ? row.role : "offline"}{row.leased ? " · run" : ""}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </AdaptivePopover>
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center">
+            <HostPicker
+              rows={mobileHost.rows}
+              binding={mobileHost.binding}
+              switching={mobileHost.switching}
+              note={mobileHost.note}
+              onSwitch={mobileHost.onSwitch}
+              compact
+            />
+          </div>
         ) : null}
         <button
           type="button"
@@ -350,7 +331,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
       {/* Dense desktop command row (>=768px). Breadcrumb sits left so the
        *  workspace anchor stays visible when the controls squeeze the row —
        *  it truncates tail-first instead of colliding with pinned actions. */}
-      <div className="hidden h-11 items-center gap-2 pl-0 pr-2 md:flex" data-tauri-drag-region>
+      <div className={`hidden h-11 items-center gap-2 ${tauriMac ? "pl-[76px]" : "pl-0"} pr-2 md:flex`} data-tauri-drag-region data-testid="desktop-command-row">
         <div
           data-testid="topbar-identity-slot"
           style={{
@@ -480,7 +461,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
           <button type="button" onClick={onOpenSettings} aria-label="Settings" title="Settings" className={ghostBtn}>
             <Settings className="h-3.5 w-3.5" />
           </button>
-          {win && (
+          {win && !tauriMac && (
             <div className="hidden md:flex items-center">
               <div className="mx-1 h-4 w-px bg-hover" />
               <button onClick={run((w) => w.minimize())} aria-label="Minimize" className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-elevated hover:text-ink-primary">
@@ -576,21 +557,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
             onClick={mobileAction(onOpenSettings)}
             testId="mobile-action-settings"
           />
-          {pluginEntries.length ? (
-            <div data-testid="mobile-plugin-section">
-              <div className="px-3 pb-1 pt-3 text-[10px] uppercase tracking-wider text-ink-muted">Apps &amp; Plugins</div>
-              {pluginEntries.map(({ entry, assetBase }) => (
-                <SheetRow
-                  key={entry.key}
-                  icon={<RibbonGlyph icon={entry.icon} assetBase={assetBase} />}
-                  label={entry.label}
-                  detail={entry.pluginId}
-                  onClick={mobileAction(() => onPluginAction?.(entry))}
-                  testId={`mobile-plugin-${entry.key}`}
-                />
-              ))}
-            </div>
-          ) : null}
         </div>
       </BottomSheet>
     </header>

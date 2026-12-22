@@ -73,7 +73,7 @@ describe("unified 44px shell header", () => {
       assert.ok(html.includes('data-testid="main-client-topbar-identity"'), "mobile Klanker identity missing");
       assert.ok(html.includes('min-w-0 flex-1'), "desktop header context must stay the shrinking element so controls never collide with it");
       assert.ok(html.includes('flex shrink-0 items-center gap-1'), "desktop header controls must never shrink into the context row");
-      assert.ok(html.includes("Alpha"), "passive workspace context missing");
+      assert.ok(html.includes("Alpha"), "workspace context missing");
       assert.ok(html.includes("Nova"), "Klanker identity missing");
       assert.ok(!html.includes("fix the shell navigation"), "legacy chat breadcrumb resurrected");
       assert.ok(html.includes("Open command palette"), "palette trigger missing");
@@ -95,7 +95,7 @@ describe("unified 44px shell header", () => {
   it("grows the opaque header shell by the iOS safe-area inset while the inner row stays 44px", () => {
     const src = readFileSync("src/components/Header.tsx", "utf-8");
     assert.ok(src.includes("bg-main"), "header must stay opaque — no transparent overlay over chat text");
-    assert.ok(src.includes('grid-cols-[minmax(0,1fr)_44px_44px_44px]'), "MAIN-3B mobile header grid missing");
+    assert.ok(src.includes('grid-cols-[minmax(0,1fr)_auto_44px]'), "MAIN-3B mobile header grid missing");
     assert.ok(src.includes('aria-label="Customize Klanker"'), "mobile Klanker identity missing");
     assert.equal(src.includes('aria-label="Open navigation"'), false, "legacy mobile navigation trigger resurrected");
     assert.ok(src.includes('aria-label="More actions"'), "mobile overflow trigger missing");
