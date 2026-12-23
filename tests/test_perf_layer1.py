@@ -333,12 +333,19 @@ def test_pooled_http_error_is_resource_closed_but_body_readable():
 
 
 def test_urlopen_unary_honors_proxy_and_installed_opener_boundaries(monkeypatch):
+    monkeypatch.setattr(urllib.request, "_opener", urllib.request.build_opener())
     monkeypatch.setattr(urllib.request, "getproxies", lambda: {"http": "http://proxy.test:8080"})
     monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
     assert http_pool.urllib_transport_needs_legacy_path("http://example.test/v1/x") is True
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {})
+    monkeypatch.setattr(urllib.request, "_opener", urllib.request.build_opener())
+    assert http_pool.urllib_transport_needs_legacy_path("http://example.test/v1/x") is False
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {"http": "http://proxy.test:8080"})
+    monkeypatch.setattr(urllib.request, "_opener", urllib.request.build_opener())
     monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: host == "example.test")
     assert http_pool.urllib_transport_needs_legacy_path("http://example.test/v1/x") is False
     monkeypatch.setattr(urllib.request, "getproxies", lambda: {})
+    monkeypatch.setattr(urllib.request, "_opener", urllib.request.build_opener())
     assert http_pool.urllib_transport_needs_legacy_path("http://example.test/v1/x") is False
     monkeypatch.setattr(urllib.request, "_opener", object())
     assert http_pool.urllib_transport_needs_legacy_path("http://example.test/v1/x") is True

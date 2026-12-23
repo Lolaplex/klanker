@@ -31,6 +31,34 @@ _STALE_KEEPALIVE_ERRORS = (
     ConnectionResetError,
 )
 _ORIGINAL_URLOPEN = urllib.request.urlopen
+_DEFAULT_OPENER_HANDLER_TYPES = frozenset(
+    type(h) for h in urllib.request.build_opener().handlers
+)
+
+
+def _has_custom_installed_opener(proxies: Mapping[str, str]) -> bool:
+    """True only when a non-default opener is installed via ``install_opener``.
+
+    ``urllib.request.urlopen`` lazily populates ``urllib.request._opener`` with
+    ``build_opener()`` on its first call in the process.  That stdlib default
+    opener must not permanently disable connection pooling for the rest of the
+    process lifetime.
+    """
+    opener = getattr(urllib.request, "_opener", None)
+    if opener is None:
+        return False
+    if type(opener) is not urllib.request.OpenerDirector:
+        return True
+    handlers = getattr(opener, "handlers", None)
+    if not isinstance(handlers, list):
+        return True
+    if {type(h) for h in handlers} != _DEFAULT_OPENER_HANDLER_TYPES:
+        return True
+    for h in handlers:
+        if isinstance(h, urllib.request.ProxyHandler):
+            if dict(getattr(h, "proxies", {}) or {}) != dict(proxies):
+                return True
+    return False
 
 
 def urllib_urlopen_overridden() -> bool:
@@ -280,13 +308,13 @@ def urllib_transport_needs_legacy_path(url: str) -> bool:
     into a direct connection with different behavior.
     """
     try:
-        if getattr(urllib.request, "_opener", None) is not None:
+        proxies = urllib.request.getproxies()
+        if _has_custom_installed_opener(proxies):
             return True
         parsed = urllib.parse.urlsplit(str(url or ""))
         host = parsed.hostname or ""
         if not host:
             return False
-        proxies = urllib.request.getproxies()
         if not proxies:
             return False
         if urllib.request.proxy_bypass(host):
