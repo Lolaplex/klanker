@@ -33,7 +33,7 @@ _STALE_KEEPALIVE_ERRORS = (
 _ORIGINAL_URLOPEN = urllib.request.urlopen
 _DEFAULT_OPENER_HANDLER_TYPES = frozenset(
     type(h) for h in urllib.request.build_opener().handlers
-)
+) | frozenset({urllib.request.ProxyHandler})
 
 
 def _has_custom_installed_opener(proxies: Mapping[str, str]) -> bool:
@@ -52,7 +52,7 @@ def _has_custom_installed_opener(proxies: Mapping[str, str]) -> bool:
     handlers = getattr(opener, "handlers", None)
     if not isinstance(handlers, list):
         return True
-    if {type(h) for h in handlers} != _DEFAULT_OPENER_HANDLER_TYPES:
+    if not {type(h) for h in handlers}.issubset(_DEFAULT_OPENER_HANDLER_TYPES):
         return True
     for h in handlers:
         if isinstance(h, urllib.request.ProxyHandler):
