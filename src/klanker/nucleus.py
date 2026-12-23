@@ -9,6 +9,7 @@ import sys
 from typing import Any
 
 
+from . import warm_worker
 from .sensing import HostCapabilities, probe_host
 
 log = logging.getLogger("klanker.nucleus")
@@ -169,6 +170,25 @@ class Nucleus:
             if isolation == "container":
                 cmd = to_container_argv(ws, cmd)
                 env = to_container_env(ws, env)
+            else:
+                try:
+                    if warm_worker.warm_worker_enabled() and len(cmd) >= 3 \
+                            and cmd[0] == sys.executable \
+                            and cmd[1] == "-m" and cmd[2] == "klanker.turn":
+                        try:
+                            return int(warm_worker.execute_turn(
+                                argv=cmd[3:],
+                                env=env,
+                                python_exe=sys.executable,
+                                workdir=workdir or str(env.get("AGENTS_WORKDIR") or ""),
+                                workspace=str(getattr(ws, "id", "") or ""),
+                            ))
+                        except Exception as exc:  # noqa: BLE001 - warm lane is never a turn availability risk
+                            log.warning(
+                                "warm harness worker unavailable; falling back to classic turn subprocess: %s",
+                                exc)
+                except Exception as exc:  # noqa: BLE001 - import/config failure uses the proven path
+                    log.debug("warm harness worker gate unavailable: %s", exc)
             res = ws_run(ws, cmd, env, capture=False)
             return int(res.returncode)
         else:

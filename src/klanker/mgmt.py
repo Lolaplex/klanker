@@ -26,6 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import http_pool
 from .outbound import outbound_headers
 
 log = logging.getLogger(__name__)
@@ -57,10 +58,11 @@ def _hubs_path():
 
 def _hub_rows() -> dict:
     try:
-        return dict(
-            (json.loads(_hubs_path().read_text(encoding="utf-8")) or {})
-            .get("hubs") or {})
-    except (OSError, json.JSONDecodeError):
+        from .store_pool import read_json_cached
+
+        data = read_json_cached(_hubs_path(), default={})
+        return dict((data or {}).get("hubs") or {}) if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001 - absent/corrupt hub metadata is the legacy empty row set
         return {}
 
 
@@ -160,7 +162,7 @@ def _http_json(url: str, *, token: str = "", device_id: str = "",
                                  method=method)
     resp = None
     try:
-        resp = urllib.request.urlopen(req, timeout=timeout)
+        resp = http_pool.urlopen_unary(req, timeout)
         raw = resp.read()
         status = int(getattr(resp, "status", 200) or 200)
     except urllib.error.HTTPError as exc:
@@ -1251,6 +1253,46 @@ def _memory_rows_root(root: Path, query: str = "") -> list[dict[str, Any]]:
     return rows
 
 
+def _cached_user(host, uid: str):
+    """Read one user through the exact metadata cache with Host.user semantics."""
+    from agents_workspace import User
+
+    from .store_pool import read_json_cached
+
+    udir = host.users_dir / uid
+    meta = read_json_cached(udir / "user.json", default={})
+    meta = dict(meta) if isinstance(meta, dict) else {}
+    policy_error = False
+    policy_raw = str(meta.get("sync_policy") or "").strip().lower()
+    policy = policy_raw or "local"
+    if policy not in ("local", "synced"):
+        policy = "local"
+        if policy_raw:
+            policy_error = True
+    hosts_raw = meta.get("sync_hosts")
+    sync_hosts: tuple[str, ...] = ()
+    if hosts_raw:
+        if isinstance(hosts_raw, list) and all(
+            isinstance(item, str) and item.strip() for item in hosts_raw
+        ):
+            sync_hosts = tuple(str(item).strip() for item in hosts_raw)
+        else:
+            policy_error = True
+    if policy == "local" and sync_hosts:
+        sync_hosts = ()
+        policy_error = True
+    return User(
+        host=host,
+        dir=udir,
+        id=uid,
+        did=str(meta.get("did") or "").strip(),
+        display_name=str(meta.get("display_name") or "").strip(),
+        sync_policy=policy,
+        sync_hosts=sync_hosts,
+        _policy_error=policy_error,
+    )
+
+
 def _resolve_user(ref: str = ""):
     """Resolve an explicit user id or the host owner; errors stay loud."""
     from agents_workspace import Host
@@ -1260,7 +1302,10 @@ def _resolve_user(ref: str = ""):
     if uid:
         if not host.user_exists(uid):
             raise KeyError(f"unknown user: {uid}")
-        return host.user(uid)
+        return _cached_user(host, uid)
+    uid = host.owner_user_id(create=True)
+    if host.user_exists(uid):
+        return _cached_user(host, uid)
     return host.ensure_owner_user()
 
 

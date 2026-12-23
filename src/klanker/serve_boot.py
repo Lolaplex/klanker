@@ -828,6 +828,12 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             target=_background_init, name="klanker-serve-init", daemon=True
         ).start()
 
+    # Long-lived serve process marker: enables the bounded warm harness worker
+    # pool by default while one-shot CLI turns keep the classic subprocess cost
+    # unless explicitly opted in. KLANKER_WARM_WORKER=0 remains a hard opt-out.
+    had_serve_marker = "KLANKER_SERVE" in os.environ
+    old_serve_marker = os.environ.get("KLANKER_SERVE")
+    os.environ["KLANKER_SERVE"] = "1"
     try:
         return _serve_relay_process(
             no_telegram=no_telegram,
@@ -843,4 +849,22 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
         init_done.wait(timeout=5)
         _cleanup_init()
         overlay_thread.join(timeout=2)
+        try:
+            from .warm_worker import close_all as close_warm_workers
+
+            close_warm_workers()
+        except Exception:  # noqa: BLE001 - shutdown best effort
+            pass
+        try:
+            from .http_pool import close_all as close_http_pool
+            from .store_pool import close_all as close_store_pool
+
+            close_http_pool()
+            close_store_pool()
+        except Exception:  # noqa: BLE001 - shutdown best effort
+            pass
+        if had_serve_marker:
+            os.environ["KLANKER_SERVE"] = str(old_serve_marker or "")
+        else:
+            os.environ.pop("KLANKER_SERVE", None)
         _daemon.release_pid_file(state_path, os.getpid())

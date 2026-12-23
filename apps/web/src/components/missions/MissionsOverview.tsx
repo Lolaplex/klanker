@@ -4,7 +4,7 @@ import type { KlankerInstance } from "../../types/klanker";
 import { listMissions, type Mission } from "../../services/missions";
 import { cancelMissionJob, listMissionJobs, type MissionJob } from "../../services/missionControl";
 import { listA2AThreads } from "../../services/a2aApi";
-import { swrKey, useSWR } from "../../services/swrCache";
+import { swrKey, useSWR } from "../../hooks/useSWR";
 import { clipText, groupMissions, missionStatusClass } from "./missionFormat";
 import { MissionDetail } from "./MissionDetail";
 import { SurfaceShell, SurfaceSection, surfaceBtnClass, surfaceInputClass } from "../SurfaceShell";

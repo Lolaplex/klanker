@@ -281,13 +281,11 @@
       --kb-dur: 0.28s;
     }
 
-    /* iOS standalone sizes the layout viewport (ICB, 100%, dvh, innerHeight)
-       as if a 47px browser toolbar sat at the bottom, while the web view and
-       100vh span the full screen. Keep html/body/#root at 100vh so idle
-       paints the full screen without clipping, and lock body fixed during
-       touch/focus (data-kb-lock) without changing heights. */
+    /* Keep the standalone root on the dynamic viewport unit. The shell's
+       measured pixel height still handles keyboard geometry, while the root
+       itself avoids legacy 100vh compositor mismatch at the safe-area edge. */
     html, body, #root {
-      height: 100vh;
+      height: 100dvh;
       overflow: hidden;
     }
 

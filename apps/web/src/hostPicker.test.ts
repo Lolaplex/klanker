@@ -448,6 +448,21 @@ test("hostPickerVisible stays hidden on local workspaces with only a synthesized
   assert.equal(hostPickerVisible(localWithMember), true);
 });
 
+test("online member hosts transported via hub count as selectable compute", () => {
+  const hubTransported = wsHosts({
+    sync_policy: "synced",
+    hosts: [
+      { device_id: "dev-a", label: "laptop", role: "owner", self: true, online: true, via: "local", last_seen: 1, status: "online", leases: [] },
+      { device_id: "dev-member", label: "member box", role: "member", self: false, online: true, via: "hub", last_seen: 1, status: "online", leases: [] },
+      { device_id: "hub-device", label: "hub", role: "hub", self: false, online: true, via: "hub", last_seen: 1, status: "online", leases: [] },
+    ],
+  });
+  assert.equal(hostPickerVisible(hubTransported), true, "via=hub member transport must count as a second online compute host");
+  const rows = hostPickerRows(hubTransported);
+  assert.ok(rows.some((row) => row.deviceId === "dev-member"), "via=hub member missing from picker rows");
+  assert.equal(rows.some((row) => row.deviceId === "hub-device"), false, "synthesized hub infrastructure exposed as execution target");
+});
+
 
 test("hostReplicaGroups folds rows with the same authenticated uid into one replica group", () => {
   const rows = [

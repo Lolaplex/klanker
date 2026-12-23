@@ -3,7 +3,7 @@ import {
   Activity, BookOpen, Calendar, Globe, LayoutGrid, Map as MapIcon,
   Monitor, PenTool, Puzzle, Terminal, Mic, X,
 } from "lucide-react";
-import type { PluginHost, OverlayEntry, RibbonEntry, TabEntry } from "./host";
+import type { PluginHost, OverlayEntry, RibbonEntry } from "./host";
 import { nativeTabMount } from "./nativeMounts";
 import type { LoadedPlugin, PluginIcon } from "./types";
 
@@ -13,21 +13,21 @@ const SYMBOL_ICONS: Record<string, typeof Activity> = {
   terminal: Terminal, mic: Mic,
 };
 
-export function RibbonGlyph({ icon, assetBase }: { icon?: PluginIcon; assetBase?: string }) {
+export function RibbonGlyph({ icon, assetBase, className = "h-4 w-4" }: { icon?: PluginIcon; assetBase?: string; className?: string }) {
   if (icon?.kind === "image" && assetBase) {
-    return <img src={`${assetBase}/${icon.value.replace(/^\.\//, "")}`} alt="" className="h-4 w-4" />;
+    return <img src={`${assetBase}/${icon.value.replace(/^\.\//, "")}`} alt="" className={className} />;
   }
   if (icon?.kind === "svg" && assetBase) {
-    return <img src={`${assetBase}/${icon.value.replace(/^\.\//, "")}`} alt="" className="h-4 w-4" />;
+    return <img src={`${assetBase}/${icon.value.replace(/^\.\//, "")}`} alt="" className={className} />;
   }
   const Cmp = (icon?.kind === "symbol" && SYMBOL_ICONS[icon.value]) || Puzzle;
-  return <Cmp className="h-4 w-4" />;
+  return <Cmp className={className} />;
 }
 
-export function orderedRibbonEntries(entries: RibbonEntry[], order: string[]): RibbonEntry[] {
+export function orderedRibbonEntries<T extends RibbonEntry>(entries: T[], order: string[]): T[] {
   const byKey = new Map(entries.map((e) => [e.key, e]));
   return [
-    ...order.map((k) => byKey.get(k)).filter((e): e is RibbonEntry => Boolean(e)),
+    ...order.map((k) => byKey.get(k)).filter((e): e is T => Boolean(e)),
     ...entries.filter((e) => !order.includes(e.key)),
   ];
 }
@@ -38,48 +38,9 @@ export function ribbonAssetBase(entry: RibbonEntry, plugins: LoadedPlugin[]): st
 }
 
 /** MAIN-3: the right-edge PluginRibbon is retired as shell chrome. Plugin
- *  entries surface in the rail's Plugins panel (PluginGalleryPanel) and the
- *  mobile overflow sheet instead — same actions, same ordering helpers. */
-
-/** VSCode-style center tab strip: the fixed Chat tab plus open plugin
- *  tabs (workshop included — it is a plugin tab like any other). Only
- *  rendered while at least one plugin tab exists. */
-export function PluginTabStrip({
-  openTabs,
-  activePluginKey,
-  onSelect,
-  onClose,
-}: {
-  openTabs: TabEntry[];
-  activePluginKey: string | null;
-  onSelect: (view: "chat" | string) => void;
-  onClose: (key: string) => void;
-}) {
-  if (!openTabs.length) return null;
-  const tabCls = (active: boolean) =>
-    `flex h-8 items-center gap-1.5 border-r border-subtle px-3 font-mono text-[11px] transition-colors ${
-      active ? "bg-surface text-ink-primary" : "text-ink-dim hover:bg-surface-hover hover:text-ink-secondary"
-    }`;
-  return (
-    <div className="flex h-8 shrink-0 items-stretch overflow-x-auto border-b border-subtle bg-surface-raised" data-testid="plugin-tabstrip">
-      <button type="button" className={tabCls(!activePluginKey)} onClick={() => onSelect("chat")}>Chat</button>
-      {openTabs.map((t) => (
-        <div key={t.key} className={`${tabCls(activePluginKey === t.key)} group`} role="button" tabIndex={0}
-          onClick={() => onSelect(t.key)} onKeyDown={(ev) => ev.key === "Enter" && onSelect(t.key)}>
-          <span className="truncate">{t.title}</span>
-          <button
-            type="button"
-            aria-label={`Close ${t.title}`}
-            onClick={(ev) => { ev.stopPropagation(); onClose(t.key); }}
-            className="rounded p-0.5 opacity-0 transition-opacity hover:bg-surface-active group-hover:opacity-100"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
+ *  entries surface in the rail's Plugins/More panel (PluginGalleryPanel);
+ *  pinned entries additionally use the primary rail/mobile navigation
+ *  registry — same actions, same ordering helpers. */
 
 /** Mounts one plugin tab's render surface; owns the PluginScope lifetime.
  *  Tabs registered as native mounts render their React factory with the

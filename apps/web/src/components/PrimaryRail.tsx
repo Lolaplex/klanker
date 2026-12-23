@@ -1,6 +1,8 @@
 import React from "react";
 import { Archive, MessageSquare, Pencil, Puzzle, Rocket, Settings2, Share2, Users } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
+import type { NavEntry } from "../plugins/host";
+import { RibbonGlyph } from "../plugins/mounts";
 import type { WsBadge } from "../wsTree";
 import { WorkspaceSwitcherFooter } from "./WorkspaceSwitcherFooter";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
@@ -8,7 +10,8 @@ import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 /** Primary navigation surfaces. `herder` is the single user-plane Klanker
  *  stream; voice is deliberately absent because live voice is an overlay,
  *  never a competing surface. */
-export type PrimaryView = "herder" | "computer-use" | "missions" | "plugins" | "specialists";
+export type CorePrimaryView = "herder" | "computer-use" | "missions" | "plugins" | "specialists";
+export type PrimaryView = CorePrimaryView | `plugin:${string}`;
 
 interface PrimaryRailProps {
   active: PrimaryView;
@@ -23,10 +26,10 @@ interface PrimaryRailProps {
   /** Activity-driven animated sprite supplied by the shell. */
   mainClientMark?: (size: number, slot: "sidebar") => React.ReactNode;
   onCustomizeMainClient: () => void;
-  /** Live background work shown as the Klanker status dot. */
-  herderActive?: boolean;
   /** Active/blocked mission count badge on the rail entry. */
   activeMissionCount?: number;
+  /** Pinned plugin contribution entries, already filtered/ordered by the shell. */
+  pluginEntries?: NavEntry[];
   /** Workspace-context footer control state, forwarded to the switcher. */
   workspaces: WorkspaceRow[];
   activeWs: WorkspaceRow | null;
@@ -41,12 +44,21 @@ interface PrimaryRailProps {
   onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow, closeSwitcher?: () => void) => void;
 }
 
-const ENTRIES: { id: PrimaryView; label: string; icon: typeof MessageSquare }[] = [
+const CORE_ENTRIES: { id: CorePrimaryView; label: string; icon: typeof MessageSquare }[] = [
   { id: "herder", label: "Chat", icon: MessageSquare },
   { id: "missions", label: "Missions", icon: Rocket },
   { id: "specialists", label: "Specialists", icon: Users },
-  { id: "plugins", label: "Plugins", icon: Puzzle },
 ];
+
+const PLUGIN_MANAGER_ENTRY: { id: CorePrimaryView; label: string; icon: typeof MessageSquare } = {
+  id: "plugins",
+  label: "Plugins",
+  icon: Puzzle,
+};
+
+export function navEntryAssetBase(entry: Pick<NavEntry, "pluginId">): string | undefined {
+  return entry.pluginId.startsWith("builtin.") ? `/builtin/${entry.pluginId}` : undefined;
+}
 
 /** Classic collapsible Klanker sidebar with the MAIN-3 navigation content.
  *  Identity and collapse live in the topbar shell slot above this rail; the
@@ -56,6 +68,7 @@ export function PrimaryRail({
   onSelect,
   collapsed,
   activeMissionCount = 0,
+  pluginEntries = [],
   workspaces,
   activeWs,
   badgeOf,
@@ -121,6 +134,53 @@ export function PrimaryRail({
     openMenu(event, items);
   };
 
+  const renderNavItem = ({ id, label, icon, navEntry }: {
+    id: PrimaryView;
+    label: string;
+    icon?: typeof MessageSquare;
+    navEntry?: NavEntry;
+  }) => {
+    const Icon = icon;
+    const isActive = active === id;
+    const view = navEntry?.viewId ?? id;
+    return (
+      <button
+        key={navEntry?.key ?? id}
+        type="button"
+        role="listitem"
+        aria-label={label}
+        aria-current={isActive ? "page" : undefined}
+        title={label}
+        data-testid={navEntry ? `primary-rail-plugin-${navEntry.key}` : `primary-rail-${id}`}
+        data-nav-key={navEntry?.key}
+        onClick={() => onSelect(view)}
+        className={`relative flex min-h-9 items-center rounded-lg transition-colors ${collapsed ? "h-10 w-10 justify-center" : "w-full gap-2 px-2 text-left"} ${
+          isActive
+            ? "bg-surface-active text-ink-primary ring-1 ring-inset ring-subtle"
+            : "text-ink-dim hover:bg-surface-hover hover:text-ink-primary"
+        }`}
+      >
+        {navEntry ? (
+          <RibbonGlyph icon={navEntry.icon} className="h-4 w-4 shrink-0" assetBase={navEntryAssetBase(navEntry)} />
+        ) : Icon ? (
+          <Icon className="h-4 w-4 shrink-0" />
+        ) : null}
+        {!collapsed ? <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{label}</span> : null}
+        {id === "missions" && activeMissionCount > 0 ? (
+          <span
+            aria-label={`${activeMissionCount} active missions`}
+            data-testid="missions-active-count"
+            className={collapsed
+              ? "absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-accent px-1 text-center text-[9px] font-semibold leading-4 text-accent-ink"
+              : "min-w-4 rounded-full bg-accent px-1 text-center text-[9px] font-semibold leading-4 text-accent-ink"}
+          >
+            {activeMissionCount}
+          </span>
+        ) : null}
+      </button>
+    );
+  };
+
   return (
     <nav
       aria-label="Primary"
@@ -135,41 +195,13 @@ export function PrimaryRail({
       className="hidden md:flex shrink-0 flex-col overflow-hidden border-r border-subtle bg-main select-none"
     >
       <div className={`flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-2 ${collapsed ? "items-center px-0" : "px-2"}`} role="list">
-        {ENTRIES.map((entry) => {
-          const Icon = entry.icon;
-          const isActive = active === entry.id;
-          return (
-            <button
-              key={entry.id}
-              type="button"
-              role="listitem"
-              aria-label={entry.label}
-              aria-current={isActive ? "page" : undefined}
-              title={entry.label}
-              data-testid={`primary-rail-${entry.id}`}
-              onClick={() => onSelect(entry.id)}
-              className={`relative flex min-h-9 items-center rounded-lg transition-colors ${collapsed ? "h-10 w-10 justify-center" : "w-full gap-2 px-2 text-left"} ${
-                isActive
-                  ? "bg-surface-active text-ink-primary ring-1 ring-inset ring-subtle"
-                  : "text-ink-dim hover:bg-surface-hover hover:text-ink-primary"
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {!collapsed ? <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{entry.label}</span> : null}
-              {entry.id === "missions" && activeMissionCount > 0 ? (
-                <span
-                  aria-label={`${activeMissionCount} active missions`}
-                  data-testid="missions-active-count"
-                  className={collapsed
-                    ? "absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-accent px-1 text-center text-[9px] font-semibold leading-4 text-accent-ink"
-                    : "min-w-4 rounded-full bg-accent px-1 text-center text-[9px] font-semibold leading-4 text-accent-ink"}
-                >
-                  {activeMissionCount}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
+        {CORE_ENTRIES.map((entry) => renderNavItem({ ...entry }))}
+        {pluginEntries.map((entry) => renderNavItem({
+          id: entry.viewId,
+          label: entry.label,
+          navEntry: entry,
+        }))}
+        {renderNavItem({ ...PLUGIN_MANAGER_ENTRY })}
       </div>
       <div className="mt-auto flex w-full flex-col items-stretch" data-testid="primary-rail-footer">
         <WorkspaceSwitcherFooter

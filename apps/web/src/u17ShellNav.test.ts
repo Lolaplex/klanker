@@ -122,7 +122,7 @@ describe("MAIN-3B primary navigation", () => {
   };
 
   it("renders the labeled primary rail with direct surfaces and no duplicate Klanker identity", async () => {
-    const r = await renderInDom(React.createElement(PrimaryRail, { ...railProps, herderActive: true, activeMissionCount: 2 } as never));
+    const r = await renderInDom(React.createElement(PrimaryRail, { ...railProps, activeMissionCount: 2 } as never));
     try {
       const html = r.html();
       assert.ok(html.includes('data-testid="primary-rail"'), "primary rail missing");

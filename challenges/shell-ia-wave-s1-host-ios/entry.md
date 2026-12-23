@@ -4,8 +4,8 @@ area: cli
 needs: []
 accept: "cd apps/web && pnpm exec tsc --noEmit && node --import ./src/testing/register-tsx.mjs --experimental-strip-types --test src/hostPicker.test.ts src/mobileUx.test.tsx"
 surface: web
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: klanker@202673f
 ---
 

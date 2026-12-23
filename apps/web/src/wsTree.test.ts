@@ -112,6 +112,22 @@ describe("wsSyncBadge", () => {
     });
   });
 
+  it("canonicalizes duplicate spoke self aliases before counting synced hosts", () => {
+    const h = hosts({
+      self_device_id: "d-self",
+      hosts: [
+        { device_id: "d-self", label: "laptop", role: "owner", self: false, online: true, via: "channel", last_seen: 0, status: "", leases: [] },
+        { device_id: "host_alias_self", label: "laptop", role: "owner", self: true, online: true, via: "local", last_seen: 0, status: "", leases: [] },
+        { device_id: "d-peer", label: "peer", role: "member", self: false, online: true, via: "hub", last_seen: 0, status: "", leases: [] },
+      ],
+    });
+    assert.deepEqual(wsSyncBadge({ sync_policy: "synced" }, h), {
+      kind: "synced",
+      count: 2,
+      tooltip: "synced · 2 hosts",
+    });
+  });
+
   it("reads offline when the synced hub has no connected devices", () => {
     assert.deepEqual(
       wsSyncBadge({ sync_policy: "synced" }, hosts({ hub_offline: true })),

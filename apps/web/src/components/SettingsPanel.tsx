@@ -5,8 +5,22 @@ const NotificationSettings = lazy(() => import("./NotificationSettings").then((m
 const OnboardingWizard = lazy(() => import("./OnboardingWizard").then((m) => ({ default: m.OnboardingWizard })));
 const DevicesSyncTab = lazy(() => import("./DevicesSyncTab").then((m) => ({ default: m.DevicesSyncTab })));
 import { DesktopSettings, KlankerInstance, WorkspaceRow } from "../types/klanker";
-import { api, caps } from "../services/api";
+import { api, caps, MANAGEMENT_REQUEST_TIMEOUT_MS } from "../services/api";
 import { swrKey, useSWR, writeSWR } from "../services/swrCache";
+import {
+  devicesHostInfoKey,
+  devicesHubDevicesKey,
+  devicesHubLeasesKey,
+  devicesHubLinksKey,
+  devicesOwnerFleetKey,
+  devicesWorkspacesKey,
+  fetchSWR,
+  prefetchSWR,
+  profileMemberKey,
+  profileMemoryIndexKey,
+  profileUserKey,
+} from "../hooks/useSWR";
+import { providerCatalogKey, providerRowsKey } from "../services/sessionCache";
 import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type QuickAskConfig } from "../services/desktopApi";
 import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 import { readAlwaysShowTelemetry, writeAlwaysShowTelemetry } from "../telemetryPref";
@@ -49,6 +63,8 @@ interface SettingsPanelProps {
 export type SettingsTab = "providers" | "profile" | "host" | "devices" | "archive" | "notifications";
 
 type Tab = SettingsTab;
+
+const managementOptions = { timeoutMs: MANAGEMENT_REQUEST_TIMEOUT_MS };
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "providers", label: "AI Providers & Agents" },
@@ -109,6 +125,44 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const desktop = typeof window !== "undefined" && ("__TAURI__" in window || "__TAURI_INTERNALS__" in window);
   const deviceMgmtInstance = devicesInstance ?? instance ?? null;
   const deviceMgmtWorkspaces = deviceMgmtInstance && instance && deviceMgmtInstance.id === instance.id ? workspaces : undefined;
+
+  // Warm peer settings lanes as soon as the dialog opens. The calls share
+  // the same SWR keys as the tab components, so tab switches paint the warm
+  // memory snapshot synchronously while freshness revalidation stays in the
+  // background.
+  useEffect(() => {
+    if (!instance) return;
+    const userKey = profileUserKey(instance.id);
+    const userFetcher = () => api.fetchUserProfile(instance, "", managementOptions);
+    prefetchSWR(userKey, userFetcher, { ttlMs: 30_000, persist: "session" });
+    prefetchSWR(
+      profileMemoryIndexKey(instance.id),
+      async () => {
+        const user = await fetchSWR(userKey, userFetcher, { ttlMs: 30_000, persist: "session" });
+        return api.listUserMemory(instance, user.id, "", managementOptions);
+      },
+      { ttlMs: 30_000, persist: "session" },
+    );
+    const ws = (workspace || instance.workspace || "default").trim() || "default";
+    prefetchSWR(
+      profileMemberKey(instance.id, ws, "self"),
+      () => api.fetchMemberProfile(instance, ws, "self", managementOptions),
+      { ttlMs: 30_000, persist: "session" },
+    );
+    prefetchSWR(providerRowsKey(instance.id), () => api.listProviders(instance), { ttlMs: 60_000, persist: "session" });
+    prefetchSWR(providerCatalogKey(instance.id), () => api.listProviderAgents(instance), { ttlMs: 300_000, persist: "local" });
+
+    const devicesInst = deviceMgmtInstance;
+    if (!devicesInst) return;
+    prefetchSWR(devicesOwnerFleetKey(devicesInst.id), () => api.listOwnerDeviceFleet(devicesInst, managementOptions), { ttlMs: 15_000, persist: "session" });
+    prefetchSWR(devicesHubLinksKey(devicesInst.id), () => api.fetchHubLinksState(devicesInst, managementOptions), { ttlMs: 15_000, persist: "session" });
+    prefetchSWR(devicesHubDevicesKey(devicesInst.id), () => api.fetchHubDevices(devicesInst, managementOptions), { ttlMs: 15_000, persist: "session" });
+    prefetchSWR(devicesHubLeasesKey(devicesInst.id), () => api.fetchHubLeases(devicesInst, managementOptions), { ttlMs: 10_000, persist: "session" });
+    prefetchSWR(devicesHostInfoKey(devicesInst.id), () => api.fetchHostInfo(devicesInst, managementOptions), { ttlMs: 60_000, persist: "session" });
+    if (!deviceMgmtWorkspaces) {
+      prefetchSWR(devicesWorkspacesKey(devicesInst.id), () => api.listWorkspaces(devicesInst, managementOptions), { ttlMs: 60_000, persist: "session" });
+    }
+  }, [instance, deviceMgmtInstance, deviceMgmtWorkspaces, workspace]);
 
   // Desktop truth wins over the stored flag (user may have toggled the OS
   // setting outside the app). Hydrate once per open.

@@ -101,9 +101,40 @@ describe("syncReactivityEffect mapping (pure)", () => {
   });
 
   it("unrelated kinds map to null", () => {
-    assert.equal(syncReactivityEffect(ev("device.connected", "")), null);
     assert.equal(syncReactivityEffect(ev("approval.changed", "alpha")), null);
+    assert.equal(syncReactivityEffect(ev("inbox.changed", "alpha")), null);
     assert.equal(syncReactivityEffect(ev("", "alpha")), null);
+  });
+
+  it("device and hub events stale the devices domain without dropping rows", () => {
+    for (const kind of ["device.changed", "device.connected", "hub.changed", "hub.connected"]) {
+      const eff = syncReactivityEffect(ev(kind, "alpha"));
+      assert.ok(eff, `${kind} must map`);
+      assert.deepEqual(eff.domains, ["devices"]);
+      assert.equal(eff.refreshSessions, false);
+      assert.equal(eff.refreshWorkspaces, false);
+    }
+  });
+
+  it("provider/specialist/mission/job events stale their instant-view domains", () => {
+    assert.deepEqual(syncReactivityEffect(ev("provider.changed", "alpha"))?.domains, ["providers"]);
+    assert.deepEqual(syncReactivityEffect(ev("specialist.changed", "alpha"))?.domains, ["specialists"]);
+    assert.deepEqual(syncReactivityEffect(ev("mission.updated", "alpha"))?.domains, ["missions", "mission-jobs"]);
+    const job = syncReactivityEffect(ev("job.progress", "alpha"));
+    assert.ok(job);
+    assert.deepEqual(job.domains, ["missions", "mission-jobs"]);
+    assert.equal(job.refreshSessions, true);
+  });
+
+  it("store.changed uses entity/attr hints to stale mission, specialist, profile, device, and provider lanes", () => {
+    const eff = syncReactivityEffect(ev("store.changed", "alpha", {
+      source: "sync",
+      entities: ["mission:m1", "specialist:qa", "mem:u_1", "device:dev-1", "provider:openai"],
+    }));
+    assert.ok(eff);
+    for (const domain of ["sessions", "personas", "missions", "specialists", "profile", "devices", "providers"]) {
+      assert.ok(eff.domains.includes(domain), `${domain} missing from ${eff.domains.join(",")}`);
+    }
   });
 });
 

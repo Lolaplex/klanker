@@ -39,6 +39,10 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | onboarding-host-step-redesign | cli | — | web | open | D |
 | oplog-frame-signing | wire | pairing-challenge-response | any | landed | M |
 | pairing-challenge-response | wire | — | any | open | M |
+| perf-l1-pooled-http-client | relay | — | relay | landed | M |
+| perf-l1-sqlite-wal-pool | serve | — | daemon | landed | M |
+| perf-l1-swr-bootstrap | cli | — | web | landed | M |
+| perf-l1-warm-harness-worker | brain | — | daemon | landed | M |
 | persona-synced-lifecycle | serve | — | daemon | landed | M |
 | plugin-audio-booth | serve | plugin-web-shell-host | any | open | D |
 | plugin-board-live | serve | plugin-web-shell-host | any | open | D |
@@ -64,9 +68,9 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | sandboxed-desktop-stream | serve | — | web | open | D |
 | scrub-tombstone-metadata | cli | — | any | open | D |
 | share-remote-role-lookup | cli | — | cli | landed | D |
-| shell-ia-wave-s1-host-ios | cli | — | web | open | D |
-| shell-ia-wave-s2-attention-topbar | cli | shell-ia-wave-s1-host-ios | web | open | D |
-| shell-ia-wave-s3-pinnable-nav | cli | shell-ia-wave-s2-attention-topbar | web | open | D |
+| shell-ia-wave-s1-host-ios | cli | — | web | landed | M |
+| shell-ia-wave-s2-attention-topbar | cli | shell-ia-wave-s1-host-ios | web | landed | M |
+| shell-ia-wave-s3-pinnable-nav | cli | shell-ia-wave-s2-attention-topbar | web | landed | M |
 | store-oplog-scrub-redelivery-defects | wire | — | any | landed | M |
 | sync-content-blob-fetch | wire | store-oplog-scrub-redelivery-defects | any | landed | M |
 | sync-inbox-handoffs | serve | store-oplog-scrub-redelivery-defects | any | landed | M |
@@ -81,7 +85,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```a2a-persona-room, agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, onboarding-host-step-redesign, pairing-challenge-response, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, sandboxed-desktop-stream, scrub-tombstone-metadata, shell-ia-wave-s1-host-ios, sync-single-chat-truth
+```a2a-persona-room, agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, onboarding-host-step-redesign, pairing-challenge-response, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, sandboxed-desktop-stream, scrub-tombstone-metadata, sync-single-chat-truth
 ```
 
 <!-- board:end -->

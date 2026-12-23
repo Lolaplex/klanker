@@ -15,7 +15,16 @@ import {
   WorkspaceRow,
 } from "./types/klanker";
 import { api, apiRequest, caps, isMounted, notifyWhenUnfocused, serializePersonaRowsForStorage } from "./services/api";
-import { usePlugins, loadRibbonOrder, loadOverlayPos, saveOverlayPos } from "./plugins/usePlugins";
+import {
+  klankerDebugMode,
+  usePlugins,
+  loadPinnedPlugins,
+  loadRibbonOrder,
+  loadOverlayPos,
+  saveOverlayPos,
+  savePinnedPlugins,
+  saveRibbonOrder,
+} from "./plugins/usePlugins";
 import { wsSyncBadge } from "./wsTree";
 import { PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries } from "./plugins/mounts";
 import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
@@ -68,8 +77,7 @@ import { Kicker, TurnError, applyTurnTelemetry, runResumableTurn } from "./turnS
 import { MIN_RELAY } from "./relayCompat";
 import { AuthGate } from "./components/AuthGate";
 const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").then((m) => ({ default: m.WorkbenchRail })));
-const NotificationCenter = lazy(() => import("./components/NotificationCenter").then((m) => ({ default: m.NotificationCenter })));
-const NeedsYouPanel = lazy(() => import("./components/NeedsYouPanel").then((m) => ({ default: m.NeedsYouPanel })));
+const AttentionCenter = lazy(() => import("./components/AttentionCenter").then((m) => ({ default: m.AttentionCenter })));
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 const WorkspaceModal = lazy(() => import("./components/WorkspaceModal").then((m) => ({ default: m.WorkspaceModal })));
 const PersonaEditorModal = lazy(() => import("./components/PersonaEditorModal").then((m) => ({ default: m.PersonaEditorModal })));
@@ -511,15 +519,26 @@ export function App() {
   }, [activeInstance]);
 
   // --- plugin host: builtins + ws-installed plugins, contributions →
-  // ribbon (far-right strip), center tab strip, floating overlays -------
+  // gallery inventory, pinned navigation entries, and floating overlays ---
   const plugins = usePlugins(activeInstance, effectiveSelWs);
+  const shellDebugMode = klankerDebugMode();
   const [ribbonOrder, setRibbonOrder] = useState<string[]>([]);
+  const [pinnedPluginKeys, setPinnedPluginKeys] = useState<string[]>([]);
   const [activePluginTab, setActivePluginTab] = useState<string | null>(null);
   const [openOverlays, setOpenOverlays] = useState<string[]>([]);
   const [overlayPos, setOverlayPos] = useState<Record<string, { x: number; y: number }>>({});
   const orderedPluginRibbonEntries = useMemo(
     () => orderedRibbonEntries(plugins.ribbon, ribbonOrder),
     [plugins.ribbon, ribbonOrder]
+  );
+  const orderedPluginNavEntries = useMemo(
+    () => orderedRibbonEntries(plugins.nav, ribbonOrder),
+    [plugins.nav, ribbonOrder]
+  );
+  const pinnedPluginKeySet = useMemo(() => new Set(pinnedPluginKeys), [pinnedPluginKeys]);
+  const pinnedPluginEntries = useMemo(
+    () => orderedPluginNavEntries.filter((entry) => pinnedPluginKeySet.has(entry.key)),
+    [orderedPluginNavEntries, pinnedPluginKeySet]
   );
   const activeRibbonKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -537,10 +556,32 @@ export function App() {
   useEffect(() => {
     if (!activeInstance || !effectiveSelWs) return;
     setRibbonOrder(loadRibbonOrder(activeInstance.id, effectiveSelWs));
+    setPinnedPluginKeys(loadPinnedPlugins(activeInstance.id, effectiveSelWs));
     setOverlayPos(loadOverlayPos(activeInstance.id, effectiveSelWs));
     setActivePluginTab(null);
     setOpenOverlays([]);
   }, [activeInstance?.id, effectiveSelWs]);
+
+  const togglePluginPin = useCallback((entry: RibbonEntry, pinned: boolean) => {
+    if (!activeInstance || !effectiveSelWs) return;
+    const next = pinned
+      ? pinnedPluginKeys.filter((key) => key !== entry.key)
+      : [...pinnedPluginKeys.filter((key) => key !== entry.key), entry.key];
+    setPinnedPluginKeys(next);
+    savePinnedPlugins(activeInstance.id, effectiveSelWs, next);
+  }, [activeInstance, effectiveSelWs, pinnedPluginKeys]);
+
+  const reorderPluginEntry = useCallback((key: string, direction: -1 | 1) => {
+    if (!activeInstance || !effectiveSelWs) return;
+    const keys = orderedPluginRibbonEntries.map((entry) => entry.key);
+    const from = keys.indexOf(key);
+    const to = from + direction;
+    if (from < 0 || to < 0 || to >= keys.length) return;
+    const next = [...keys];
+    [next[from], next[to]] = [next[to], next[from]];
+    setRibbonOrder(next);
+    saveRibbonOrder(activeInstance.id, effectiveSelWs, next);
+  }, [activeInstance, effectiveSelWs, orderedPluginRibbonEntries]);
 
   const pluginTabMeta = activePluginTab
     ? plugins.tabs.find((t) => t.key === activePluginTab) ?? null
@@ -549,8 +590,8 @@ export function App() {
     ? plugins.plugins.find((p) => p.manifest.id === pluginTabMeta.pluginId) ?? null
     : null;
 
-  // builtin.workshop is a plugin tab like any other — open = append +
-  // activate; "back to chat" = deactivate (the strip's X closes it).
+  // builtin.workshop is a plugin tab like any other — open activates it and
+  // "back to chat" deactivates the center plugin surface.
   const workshopOpen = activePluginTab === WORKSHOP_TAB_KEY;
   const openWorkshopTab = () => {
     setActivePluginTab(WORKSHOP_TAB_KEY);
@@ -703,12 +744,46 @@ export function App() {
     setActivePluginTab(MEET_TAB_KEY);
   };
 
+  const togglePluginOverlay = useCallback((entry: RibbonEntry) => {
+    const id = entry.action.slice("overlay:".length);
+    const key = `${entry.pluginId}:${id}`;
+    const opened = !openOverlays.includes(key);
+    setOpenOverlays((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+    if (!overlayPos[key]) {
+      const next = { ...overlayPos, [key]: { x: 120 + openOverlays.length * 32, y: 120 + openOverlays.length * 32 } };
+      setOverlayPos(next);
+      if (activeInstance) saveOverlayPos(activeInstance.id, effectiveSelWs, next);
+    }
+    return opened;
+  }, [activeInstance, effectiveSelWs, openOverlays, overlayPos]);
+
   // MAIN-3 primary rail selection. Missions is a native plugin tab (lazy
   // Mission Control), so the rail entry routes through the same tab-opening
   // path the drawer/omnisearch use; the shell-native surfaces swap the
   // center panel directly. Selecting any rail entry leaves the plugin-tab
   // surface so the panel is actually visible.
   const selectPrimaryView = useCallback((view: PrimaryView) => {
+    if (view.startsWith("plugin:")) {
+      const contributionKey = view.slice("plugin:".length);
+      const entry = plugins.nav.find((candidate) => candidate.key === contributionKey);
+      if (!entry) {
+        setActivePluginTab(null);
+        setPrimaryView("plugins");
+        return;
+      }
+      if (entry.action.startsWith("tab:")) {
+        const tabId = entry.action.slice("tab:".length);
+        setActivePluginTab(`${entry.pluginId}:${tabId}`);
+        setPrimaryView(entry.viewId);
+        return;
+      }
+      if (entry.action.startsWith("overlay:")) {
+        const opened = togglePluginOverlay(entry);
+        setPrimaryView(opened ? entry.viewId : "herder");
+        return;
+      }
+      return;
+    }
     if (view === "missions") {
       openMissionsTab();
       return;
@@ -720,29 +795,33 @@ export function App() {
       return;
     }
     setPrimaryView(view);
-  }, [openMissionsTab, selectHerderMainStream]);
+  }, [openMissionsTab, plugins.nav, selectHerderMainStream, togglePluginOverlay]);
+
+  const activePinnedTabView = useMemo(() => {
+    if (!pluginTabMeta) return null;
+    const entry = pinnedPluginEntries.find((candidate) =>
+      candidate.pluginId === pluginTabMeta.pluginId && candidate.action === `tab:${pluginTabMeta.tabId}`
+    );
+    return entry?.viewId ?? null;
+  }, [pinnedPluginEntries, pluginTabMeta]);
 
   // Rail highlight: an active plugin tab means the operator is inside a
-  // plugin surface — missions gets its own highlight, every other tab
-  // counts as the Plugins surface.
+  // plugin surface — missions gets its own highlight, pinned contributions
+  // get their exact nav key, and every other tab counts as the Plugins
+  // manager surface. Overlay routes live in `primaryView` because overlays
+  // intentionally float above the underlying stream.
   const railActiveView: PrimaryView = activePluginTab
     ? activePluginTab === MISSIONS_TAB_KEY
       ? "missions"
-      : "plugins"
+      : activePinnedTabView ?? "plugins"
     : primaryView;
 
   const onRibbonAction = (e: RibbonEntry) => {
     const [kind, id] = e.action.split(":");
-    const key = `${e.pluginId}:${id}`;
     if (kind === "tab") {
-      setActivePluginTab(key);
+      setActivePluginTab(`${e.pluginId}:${id}`);
     } else if (kind === "overlay") {
-      setOpenOverlays((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
-      if (!overlayPos[key]) {
-        const next = { ...overlayPos, [key]: { x: 120 + openOverlays.length * 32, y: 120 + openOverlays.length * 32 } };
-        setOverlayPos(next);
-        if (activeInstance) saveOverlayPos(activeInstance.id, effectiveSelWs, next);
-      }
+      togglePluginOverlay(e);
     }
   };
 
@@ -2422,10 +2501,10 @@ export function App() {
       { id: "copy-md", section: "chat", label: "Copy chat as Markdown", keywords: "clipboard transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md", "copy") },
       { id: "copy-json", section: "chat", label: "Copy chat as JSON", keywords: "clipboard transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json", "copy") },
       { id: "stop-turn", section: "chat", label: "Stop current turn", shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
-      { id: "toggle-workshop", section: "shell", label: workshopOpen ? "Back to chat" : "Open workshop", shortcut: "⌘M", keywords: "map room floor", run: toggleWorkshop },
+      { id: "toggle-workshop", section: "shell", label: workshopOpen ? "Back to chat" : "Open workshop", keywords: "map room floor", run: toggleWorkshop },
       { id: "toggle-workbench", section: "shell", label: workbenchOpen ? "Hide workbench" : "Show workbench", shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
       { id: "toggle-theme", section: "shell", label: "Toggle dark / white theme", keywords: "light inverted mode", run: toggleTheme },
-      { id: "settings", section: "shell", label: "Open settings", run: () => openSettings() },
+      { id: "settings", section: "shell", label: "Open app settings", run: () => openSettings() },
       { id: "devices", section: "shell", label: "Open devices and presence", run: () => openSettings("devices") },
       { id: "shortcuts", section: "shell", label: "Keyboard shortcuts", shortcut: "?", run: () => setShortcutsOpen(true) },
     ];
@@ -2880,14 +2959,14 @@ export function App() {
       style={
         STANDALONE
           ? {
-              // Constant absolute/translateZ layer inside the 100vh body so the
-              // compositor layer is never recreated and both open and close
-              // height transitions glide between idleH and kbBox.height.
+              // Constant absolute layer inside the 100dvh body. No forced
+              // compositing transform here: on iOS the full-shell translateZ
+              // layer makes the safe-area edge resample with visible subpixel
+              // softness, while the opaque bg-main header owns the top inset.
               position: "absolute",
               height: `${kbBox ? kbBox.height : idleH}px`,
               top: 0,
               bottom: "auto",
-              transform: "translateZ(0)",
             }
           : {
               height: `${kbBox ? kbBox.height : idleH}px`,
@@ -2918,31 +2997,26 @@ export function App() {
           mainClientName={mainClient.name}
           mainClientActive={activeMissionCount > 0}
           onCustomizeMainClient={() => setMainClientEditorOpen(true)}
-          onOpenLiveVoice={() => setLiveVoiceOpen(true)}
           onOpenPalette={() => setPaletteOpen(true)}
           onToggleWorkbench={() => setWorkbenchOpen((v) => !v)}
           workbenchOpen={workbenchOpen}
-          onToggleWorkshop={toggleWorkshop}
-          workshopOpen={workshopOpen}
           pendingApprovals={approvals.pendingCount}
           personaMark={headerMark}
           notificationCenter={activeInstance ? (
             <Suspense fallback={null}>
-            <div className="flex items-center gap-1">
-            <NeedsYouPanel instance={activeInstance} />
-            <NotificationCenter
-              items={notifications.items}
-              unreadCount={notifications.unreadCount}
-              loading={notifications.loading}
-              error={notifications.error}
-              onMarkRead={(id, read) => notifications.markRead(id, read)}
-              onDismiss={(id) => notifications.dismiss(id)}
-              onMarkAllRead={() => notifications.markAllRead()}
-              onRefresh={() => notifications.refresh()}
-              onOpenSettings={() => openSettings("notifications")}
-              onNavigate={openNotificationTarget}
-            />
-            </div>
+              <AttentionCenter
+                instance={activeInstance}
+                items={notifications.items}
+                unreadCount={notifications.unreadCount}
+                loading={notifications.loading}
+                error={notifications.error}
+                onMarkRead={(id, read) => notifications.markRead(id, read)}
+                onDismiss={(id) => notifications.dismiss(id)}
+                onMarkAllRead={() => notifications.markAllRead()}
+                onRefresh={() => notifications.refresh()}
+                onOpenSettings={() => openSettings("notifications")}
+                onNavigate={openNotificationTarget}
+              />
             </Suspense>
           ) : undefined}
           exportMenu={{ disabled: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
@@ -2978,8 +3052,8 @@ export function App() {
           mainClientAvatar={mainClient.avatar}
           mainClientMark={mainClientMark}
           onCustomizeMainClient={() => setMainClientEditorOpen(true)}
-          herderActive={activeMissionCount > 0}
           activeMissionCount={activeMissionCount}
+          pluginEntries={pinnedPluginEntries}
           {...workspaceContextMenu}
         />
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
@@ -3023,7 +3097,7 @@ export function App() {
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
                   {plugins.host && activePlugin && pluginTabMeta ? (
                     <PluginTabSurface host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} nativeProps={pluginNativeProps[pluginTabMeta.key]} />
-                  ) : primaryView === "computer-use" ? (
+                  ) : primaryView === "computer-use" && shellDebugMode ? (
                     <Suspense fallback={null}>
                       <ComputerUsePanel
                         hosts={wsHosts ? hostPickerRows(wsHosts) : []}
@@ -3038,8 +3112,11 @@ export function App() {
                         order={ribbonOrder}
                         plugins={plugins.plugins}
                         activeKeys={activeRibbonKeys}
+                        pinnedKeys={pinnedPluginKeySet}
                         onAction={onRibbonAction}
-                        onOpenSurface={selectPrimaryView}
+                        onTogglePin={togglePluginPin}
+                        onReorder={reorderPluginEntry}
+                        onOpenSurface={shellDebugMode ? selectPrimaryView : undefined}
                       />
                     </Suspense>
                   ) : primaryView === "specialists" ? (
@@ -3094,17 +3171,6 @@ export function App() {
                       }
                     }}
                     onOpenProviderSettings={openSettings}
-                    host={
-                      wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned })
-                        ? {
-                            rows: hostPickerRows(wsHosts),
-                            binding: chatHostBinding,
-                            switching: hostSwitching,
-                            note: hostNote,
-                            onSwitch: (id) => void handleSwitchHost(id),
-                          }
-                        : null
-                    }
                     remoteApprovalLabel={remoteApprovalLabel}
                     sttConfigured={sttConfigured}
                     sttReason={sttReason}
@@ -3219,6 +3285,7 @@ export function App() {
         onSelect={selectPrimaryView}
         herderActive={activeMissionCount > 0}
         activeMissionCount={activeMissionCount}
+        pluginEntries={pinnedPluginEntries}
       />
 
       {liveVoiceOpen && (
@@ -3265,7 +3332,13 @@ export function App() {
               setOverlayPos(next);
               if (activeInstance) saveOverlayPos(activeInstance.id, effectiveSelWs, next);
             }}
-            onClose={() => setOpenOverlays((prev) => prev.filter((k) => k !== key))}
+            onClose={() => {
+              setOpenOverlays((prev) => prev.filter((k) => k !== key));
+              const navEntry = plugins.nav.find((candidate) =>
+                candidate.pluginId === entry.pluginId && candidate.action === `overlay:${entry.overlayId}`
+              );
+              if (navEntry && primaryView === navEntry.viewId) setPrimaryView("herder");
+            }}
           />
         );
       })}

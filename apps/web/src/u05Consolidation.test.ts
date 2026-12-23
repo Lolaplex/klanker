@@ -42,15 +42,15 @@ describe("Header topbar trim", () => {
     assert.ok(html.includes('data-testid="workspace-context-label"'), "passive workspace context missing");
     assert.ok(!html.includes('data-testid="workspace-context-pill"'), "legacy workspace context pill resurrected");
     assert.ok(html.includes("alpha"), "workspace context missing");
-    assert.ok(html.includes('aria-label="Settings"'), "settings button missing");
+    assert.ok(html.includes('aria-label="App settings"'), "app settings button missing");
   });
 
-  it("retires Store, Pair and read-aloud topbar buttons while live voice stays an overlay entry", () => {
+  it("retires Store, Pair, read-aloud and fake live-voice topbar buttons", () => {
     assert.ok(!html.includes(">Store<"), "store button must be retired");
     assert.ok(!html.includes(">Pair<"), "pair button must stay retired");
     assert.ok(!html.includes("Workspace store"), "store aria label must be gone");
     assert.ok(!html.includes("Voice read-aloud"), "legacy read-aloud aria label must be gone");
-    assert.ok(html.includes('aria-label="Open live voice"'), "live-voice overlay entry missing");
+    assert.ok(!html.includes('aria-label="Open live voice"'), "fake live-voice topbar entry must stay removed");
   });
 });
 

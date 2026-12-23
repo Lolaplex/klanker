@@ -708,8 +708,11 @@ class TestTurnStoreAndActorDid(unittest.TestCase):
 
         self.assertEqual(rc1, 0)
         self.assertEqual(rc2, 0)
-        self.assertEqual(Path(captured[0][0]), ws_a.store_db)
-        self.assertEqual(Path(captured[1][0]), ws_b.store_db)
+        # macOS exposes the system temporary tree as /var while the kernel and
+        # Path.resolve() use /private/var. The contract is the store file
+        # identity, not the spelling of a symlinked path prefix.
+        self.assertEqual(Path(captured[0][0]).resolve(), ws_a.store_db.resolve())
+        self.assertEqual(Path(captured[1][0]).resolve(), ws_b.store_db.resolve())
         self.assertNotEqual(captured[0][0], captured[1][0])
         self.assertEqual(captured[0][1], "did:key:z6Mkresearcher123")
         self.assertEqual(captured[1][1], "did:key:z6Mkhost123")

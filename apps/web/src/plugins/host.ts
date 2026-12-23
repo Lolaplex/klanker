@@ -43,6 +43,16 @@ export interface RibbonEntry {
   action: string; // "tab:<id>" | "overlay:<id>" | custom contribution action
 }
 
+export interface NavEntry extends RibbonEntry {
+  /** Stable primary-navigation route id. The `plugin:` namespace prevents
+   *  collisions with fixed core surfaces (chat/missions/specialists/plugins). */
+  viewId: `plugin:${string}`;
+}
+
+export function navEntryViewId(key: string): `plugin:${string}` {
+  return `plugin:${key}`;
+}
+
 export interface TabEntry {
   key: string;
   pluginId: string;
@@ -151,6 +161,17 @@ export class PluginHost {
       }
     }
     return out;
+  }
+
+  /** Primary-navigation contribution registry. This is deliberately derived
+   *  from the same contribution rows as the gallery inventory — one action,
+   *  one icon, one label — then narrowed to actions the shell can actually
+   *  navigate to. Pinned entries feed both desktop rail and mobile bottom
+   *  bar; unpinned entries remain available in the Plugins/More manager. */
+  navEntries(plugins: LoadedPlugin[]): NavEntry[] {
+    return this.ribbonEntries(plugins)
+      .filter((entry) => entry.action.startsWith("tab:") || entry.action.startsWith("overlay:"))
+      .map((entry) => ({ ...entry, viewId: navEntryViewId(entry.key) }));
   }
 
   tabs(plugins: LoadedPlugin[]): TabEntry[] {

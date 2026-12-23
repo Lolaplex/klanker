@@ -1,6 +1,6 @@
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 import React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -8,10 +8,18 @@ import { readFileSync } from "node:fs";
 import { Header, linkDegraded } from "./components/Header.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
+import { clearSWRCache } from "./services/swrCache.ts";
 
 // klanker#188 (W15-06) oracle: devices/pairing management moved out of the
 // header into Settings → Devices. The header keeps no ambient status —
 // only a degraded-only indicator that renders nothing while healthy.
+
+beforeEach(() => {
+  clearSWRCache();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  document.body.innerHTML = "";
+});
 
 const inst: KlankerInstance = {
   id: "local",

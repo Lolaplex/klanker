@@ -1,6 +1,6 @@
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
-import { describe, it, test } from "node:test";
+import { beforeEach, describe, it, test } from "node:test";
 import React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -18,6 +18,14 @@ import {
 import type { HubDevice, HubLinksState, KlankerInstance, UserPlaneProfile } from "./types/klanker.ts";
 import { UserProfileSettings } from "./components/UserProfileSettings.tsx";
 import { DevicesSyncTab } from "./components/DevicesSyncTab.tsx";
+import { clearSWRCache } from "./services/swrCache.ts";
+
+beforeEach(() => {
+  clearSWRCache();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  document.body.innerHTML = "";
+});
 
 function device(id: string, role: string, label = id): HubDevice {
   return {

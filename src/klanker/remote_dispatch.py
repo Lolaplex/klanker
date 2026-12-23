@@ -32,7 +32,13 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import http_pool
 from .outbound import outbound_headers
+
+
+def _urlopen_unary(req: urllib.request.Request, timeout: float):
+    """Non-streaming dispatch transport seam (pooled, urllib-patch aware)."""
+    return http_pool.urlopen_unary(req, timeout)
 
 log = logging.getLogger(__name__)
 
@@ -384,7 +390,7 @@ def _hub_lease_snapshot() -> list[dict]:
                     **outbound_headers(),
                 },
                 method="GET")
-            data = json.loads(urllib.request.urlopen(req, timeout=5).read() or b"{}")
+            data = json.loads(_urlopen_unary(req, 5).read() or b"{}")
             rows = data.get("leases") if isinstance(data, dict) else None
             if isinstance(rows, list):
                 rows_out.extend(r for r in rows if isinstance(r, dict))
@@ -1080,7 +1086,10 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
     resp = None
     error_body: bytes | None = None
     try:
-        resp = urllib.request.urlopen(req, timeout=600)
+        accept = str(headers.get("Accept") or "").lower()
+        streaming = "text/event-stream" in accept or upstream.startswith("/v1/runs/stream")
+        opener = urllib.request.urlopen if streaming else _urlopen_unary
+        resp = opener(req, timeout=600)
         status, ctype = resp.status, str(
             resp.headers.get("Content-Type") or "application/json")
     except urllib.error.HTTPError as exc:
@@ -1245,7 +1254,7 @@ def _forward_abi_spoke(row: dict, hub_id: str, host_id: str, envelope: dict, hop
         method="POST",
     )
     try:
-        resp = urllib.request.urlopen(req, timeout=120)
+        resp = _urlopen_unary(req, 120)
         raw = resp.read()
         resp.close()
         status = 200
@@ -1468,7 +1477,7 @@ def _hub_lease_call(action: str, ws: str, session: str, **extra) -> dict:
             method="POST")
         try:
             return json.loads(
-                urllib.request.urlopen(req, timeout=15).read())
+                _urlopen_unary(req, 15).read())
         except urllib.error.HTTPError as exc:
             try:
                 out = json.loads(exc.read() or b"{}")

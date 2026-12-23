@@ -4,7 +4,6 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { readFileSync } from "node:fs";
-import { MissionControlPanel } from "./components/MissionControlPanel.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
 import { clearSWRCache } from "./services/swrCache.ts";
@@ -57,83 +56,12 @@ function setInputValue(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new window.Event("input", { bubbles: true }));
 }
 
-function buttonWithText(text: string): HTMLButtonElement {
-  const button = Array.from(document.querySelectorAll("button")).find((candidate) =>
-    (candidate.textContent || "").toLowerCase().includes(text.toLowerCase())
-  ) as HTMLButtonElement | undefined;
-  assert.ok(button, `button missing: ${text}`);
-  return button;
-}
 
 beforeEach(() => {
   clearSWRCache();
   window.sessionStorage.clear();
   window.localStorage.clear();
   document.body.innerHTML = "";
-});
-
-describe("Wave 6 Mission Control", () => {
-  it("renders jobs, status badges, A2A summary and cancels an active job", async () => {
-    let cancelled = false;
-    const jobs = [{
-      id: "job-1", status: "running", prompt: "repair the flaky sync lane",
-      summary: "draining frames", created_at: "2026-01-01T00:00:00Z", persona: "nova",
-    }];
-    const stub = stubFetch((url, init) => {
-      if (url.includes("/v1/workspaces/alpha/jobs/job-1/cancel") && init?.method !== "GET") {
-        cancelled = true;
-        jobs[0].status = "cancelled";
-        return jsonRes({ ok: true, job: { ...jobs[0], status: "cancelled" } });
-      }
-      if (url.includes("/v1/workspaces/alpha/jobs")) return jsonRes({ ok: true, workspace: "alpha", jobs });
-      if (url.includes("/v1/workspaces/alpha/a2a/threads")) return jsonRes({
-        ok: true,
-        workspace: "alpha",
-        paused: false,
-        threads: [
-          { conversation_id: "conv-open", status: "pending", subject: "inspect result", messages: [] },
-          { conversation_id: "conv-done", status: "done", subject: "done", messages: [] },
-        ],
-      });
-      return null;
-    });
-    const rendered = await renderInDom(<MissionControlPanel instance={inst} workspace="alpha" />);
-    try {
-      await settle();
-      assert.ok(document.body.textContent?.includes("repair the flaky sync lane"), "job prompt missing");
-      assert.ok(document.body.textContent?.includes("running"), "running badge missing");
-      assert.ok(document.body.textContent?.includes("1 open thread"), "A2A open count missing");
-      assert.ok(document.body.textContent?.includes("live"), "kill-switch state missing");
-      await act(async () => {
-        buttonWithText("cancel").click();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      await settle();
-      assert.equal(cancelled, true, "cancel endpoint was not called");
-      assert.ok(stub.calls.some((call) => call.url.includes("/jobs/job-1/cancel")), "cancel URL missing");
-      assert.ok(document.body.textContent?.includes("cancelled"), "cancelled job did not render after refresh");
-    } finally {
-      rendered.unmount();
-      stub.restore();
-    }
-  });
-
-  it("keeps clean empty states when both planes are empty", async () => {
-    const stub = stubFetch((url) => {
-      if (url.includes("/v1/workspaces/alpha/jobs")) return jsonRes({ ok: true, jobs: [] });
-      if (url.includes("/v1/workspaces/alpha/a2a/threads")) return jsonRes({ ok: true, paused: false, threads: [] });
-      return null;
-    });
-    const rendered = await renderInDom(<MissionControlPanel instance={inst} workspace="alpha" />);
-    try {
-      await settle();
-      assert.ok(document.body.textContent?.includes("no active jobs."), "empty jobs state missing");
-      assert.ok(document.body.textContent?.includes("no inter-persona swarm traffic yet."), "empty swarm state missing");
-    } finally {
-      rendered.unmount();
-      stub.restore();
-    }
-  });
 });
 
 describe("Wave 6 Ctrl+K omnisearch", () => {

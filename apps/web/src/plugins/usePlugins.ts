@@ -1,12 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../services/api";
 import type { KlankerInstance } from "../types/klanker";
-import { BUILTIN_PLUGINS } from "./builtin";
+import { builtinPluginsForMode } from "./builtin";
 import { PluginHost } from "./host";
 import type { LoadedPlugin } from "./types";
 
 const LS_RIBBON_ORDER = "klanker.plugins.ribbonOrder";
+const LS_PINNED_PLUGINS = "klanker.plugins.pinned";
 const LS_OVERLAY_POS = "klanker.plugins.overlayPos";
+
+/** Developer chrome gate. Probe and other shell diagnostics stay available
+ *  for tests/operators who explicitly opt in, never in normal user chrome. */
+export function klankerDebugMode(): boolean {
+  try {
+    return localStorage.getItem("klanker.debug") === "1";
+  } catch {
+    return false;
+  }
+}
 
 export function loadRibbonOrder(instId: string, ws: string): string[] {
   try {
@@ -18,6 +29,30 @@ export function loadRibbonOrder(instId: string, ws: string): string[] {
 
 export function saveRibbonOrder(instId: string, ws: string, order: string[]): void {
   try { localStorage.setItem(`${LS_RIBBON_ORDER}.${instId}.${ws}`, JSON.stringify(order)); } catch {}
+}
+
+/** Pinned navigation contribution keys (`pluginId:contributionId`). Their
+ *  display order deliberately remains the shared ribbon order — pinning is a
+ *  set, `saveRibbonOrder` is the single ordering write path. */
+export function loadPinnedPlugins(instId: string, ws: string): string[] {
+  try {
+    const raw = localStorage.getItem(`${LS_PINNED_PLUGINS}.${instId}.${ws}`);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    if (!Array.isArray(parsed)) return [];
+    const out: string[] = [];
+    for (const key of parsed) {
+      if (typeof key === "string" && key && !out.includes(key)) out.push(key);
+    }
+    return out;
+  } catch { return []; }
+}
+
+export function savePinnedPlugins(instId: string, ws: string, keys: string[]): void {
+  const deduped: string[] = [];
+  for (const key of keys) {
+    if (typeof key === "string" && key && !deduped.includes(key)) deduped.push(key);
+  }
+  try { localStorage.setItem(`${LS_PINNED_PLUGINS}.${instId}.${ws}`, JSON.stringify(deduped)); } catch {}
 }
 
 export function loadOverlayPos(instId: string, ws: string): Record<string, { x: number; y: number }> {
@@ -46,14 +81,17 @@ export function usePlugins(inst: KlankerInstance | null, workspaceId: string) {
     return hostRef.current;
   }, [inst, workspaceId]);
 
+  const debugMode = klankerDebugMode();
+  const builtinPlugins = useMemo(() => builtinPluginsForMode(debugMode), [debugMode]);
+
   useEffect(() => {
     if (!host) { setPlugins([]); return; }
     let cancelled = false;
-    void host.load(BUILTIN_PLUGINS).then((rows) => {
+    void host.load(builtinPlugins).then((rows) => {
       if (!cancelled) setPlugins(rows);
     });
     return () => { cancelled = true; };
-  }, [host, reloadTick]);
+  }, [host, reloadTick, builtinPlugins]);
 
   // Hot reload off the plugin stream topic — install/enable/disable deltas
   // repull the table (baseline replace, never a client-side patch attempt).
@@ -67,9 +105,10 @@ export function usePlugins(inst: KlankerInstance | null, workspaceId: string) {
   }, [inst, workspaceId]);
 
   const contributions = useMemo(() => {
-    if (!host) return { ribbon: [], tabs: [], overlays: [] };
+    if (!host) return { ribbon: [], nav: [], tabs: [], overlays: [] };
     return {
       ribbon: host.ribbonEntries(plugins),
+      nav: host.navEntries(plugins),
       tabs: host.tabs(plugins),
       overlays: host.overlays(plugins),
     };

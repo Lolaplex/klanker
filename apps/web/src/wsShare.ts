@@ -140,12 +140,14 @@ export interface DeviceCheckRow {
   member: boolean;
 }
 
-/** Hub rows are synthesized infrastructure rows (role or via = "hub") —
- *  the hub is the automatic sync destination on a spoke, never a
- *  toggleable member device (klanker#187). */
+/** Hub rows are synthesized infrastructure rows (`role = "hub"`) — the hub
+ *  is the automatic sync destination on a spoke, never a toggleable member
+ *  device. `via = "hub"` is only transport provenance: real member compute
+ *  hosts may be reached through the hub and must not be classified as
+ *  infrastructure because of it. */
 export function isHubRow(row: { role?: string; via?: string } | null | undefined): boolean {
   if (!row) return false;
-  return String(row.role || "").toLowerCase() === "hub" || String(row.via || "").toLowerCase() === "hub";
+  return String(row.role || "").toLowerCase() === "hub";
 }
 
 /** Merge /v1/workspaces/<ws>/hosts members with /v1/hub/devices so the

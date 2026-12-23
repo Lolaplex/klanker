@@ -85,3 +85,10 @@ export const BUILTIN_PLUGINS: LoadedPlugin[] = [
     },
   },
 ];
+
+/** Builtin registry visible in normal user chrome. Probe is a developer
+ *  instrument, not a user-facing app; callers pass debug mode explicitly so
+ *  tests can enable it without weakening the default shell. */
+export function builtinPluginsForMode(debugMode: boolean): LoadedPlugin[] {
+  return BUILTIN_PLUGINS.filter((plugin) => debugMode || plugin.manifest.id !== "builtin.probe");
+}
