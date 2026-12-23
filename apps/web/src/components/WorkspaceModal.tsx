@@ -25,7 +25,7 @@ const TABS: { id: WorkspaceTab; label: string }[] = [
   { id: "skills", label: "Skills & Routines" },
   { id: "memory", label: "Memory" },
   { id: "jobs", label: "Jobs & Traces" },
-  { id: "inbox", label: "Inbox" },
+  { id: "inbox", label: "Activity / Agent Threads" },
 ];
 
 interface Props {

@@ -9,6 +9,7 @@ import { MobileTabBar } from "./components/MobileTabBar.tsx";
 import { DelegationChips } from "./components/DelegationChips.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { upsertDelegationChip, upsertJobChip, type DelegationChip } from "./services/delegationChips.ts";
+import type { NavEntry } from "./plugins/host.ts";
 import type { RelayEvent, WorkspaceRow } from "./types/klanker.ts";
 
 async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => void }> {
@@ -39,6 +40,26 @@ const WS: WorkspaceRow[] = [
   { id: "alpha", label: "Alpha" } as WorkspaceRow,
   { id: "beta", label: "Beta" } as WorkspaceRow,
 ];
+
+const PINNED_BOARD: NavEntry = {
+  key: "ws.board:board",
+  pluginId: "ws.board",
+  contributionId: "board",
+  label: "Board",
+  icon: { kind: "symbol", value: "layout-grid" },
+  action: "tab:board",
+  viewId: "plugin:ws.board:board",
+};
+
+const PINNED_MINI: NavEntry = {
+  key: "ws.board:mini",
+  pluginId: "ws.board",
+  contributionId: "mini",
+  label: "Mini board",
+  icon: { kind: "symbol", value: "activity" },
+  action: "overlay:mini",
+  viewId: "plugin:ws.board:mini",
+};
 
 function railProps(overrides: Record<string, unknown> = {}) {
   return {
@@ -86,7 +107,7 @@ describe("MAIN-3B unified primary rail", () => {
 
   it("routes direct view selection without a tab strip and keeps the mission count badge", async () => {
     const seen: string[] = [];
-    const r = await renderRail(railProps({ active: "missions", onSelect: (v: string) => seen.push(v), herderActive: true, activeMissionCount: 3 }));
+    const r = await renderRail(railProps({ active: "missions", onSelect: (v: string) => seen.push(v), activeMissionCount: 3 }));
     try {
       assert.equal((document.querySelector('[data-testid="primary-rail-missions"]') as HTMLElement).getAttribute("aria-current"), "page");
       assert.equal(document.querySelector('[data-testid="herder-active-dot"]'), null, "Klanker live status dot must stay in the topbar identity");
@@ -94,6 +115,32 @@ describe("MAIN-3B unified primary rail", () => {
       await click(document.querySelector('[data-testid="primary-rail-specialists"]') as HTMLElement);
       assert.deepEqual(seen, ["specialists"]);
       assert.equal(document.querySelector('[data-testid="plugin-tab-strip"]'), null, "VSCode-style tab strip rendered");
+    } finally { r.unmount(); }
+  });
+
+  it("renders pinned plugins between core surfaces and the Plugins manager with stable route dispatch", async () => {
+    const seen: string[] = [];
+    const r = await renderRail(railProps({
+      active: "plugin:ws.board:board" as PrimaryView,
+      onSelect: (v: string) => seen.push(v),
+      pluginEntries: [PINNED_BOARD],
+    }));
+    try {
+      const pinned = document.querySelector('[data-testid="primary-rail-plugin-ws.board:board"]') as HTMLButtonElement;
+      assert.ok(pinned, "pinned rail entry missing");
+      assert.equal(pinned.getAttribute("data-nav-key"), "ws.board:board");
+      assert.equal(pinned.getAttribute("aria-current"), "page", "active pinned route not highlighted");
+      const order = Array.from(document.querySelectorAll('[data-testid="primary-rail"] [role="listitem"]'))
+        .map((el) => el.getAttribute("data-testid"));
+      assert.deepEqual(order, [
+        "primary-rail-herder",
+        "primary-rail-missions",
+        "primary-rail-specialists",
+        "primary-rail-plugin-ws.board:board",
+        "primary-rail-plugins",
+      ]);
+      await click(pinned);
+      assert.deepEqual(seen, ["plugin:ws.board:board"]);
     } finally { r.unmount(); }
   });
 
@@ -124,6 +171,35 @@ describe("MAIN-3B mobile bottom navigation", () => {
       for (const label of ["Chat", "Missions", "Specialists", "More"]) assert.ok(text.includes(label), `mobile label ${label} missing`);
       assert.equal(bar.querySelector('[data-testid="mobile-tab-plugins"]')?.getAttribute("aria-label"), "More", "mobile plugins destination is not truthfully labelled More");
       assert.ok(bar.className.includes("md:hidden"), "tab bar must be mobile-only");
+    } finally { r.unmount(); }
+  });
+
+  it("keeps mobile navigation to five slots with at most one pinned favorite", async () => {
+    const seen: string[] = [];
+    const r = await renderInDom(React.createElement(MobileTabBar, {
+      active: "plugin:ws.board:board" as PrimaryView,
+      onSelect: (v: string) => seen.push(v),
+      pluginEntries: [PINNED_BOARD, PINNED_MINI],
+    }));
+    try {
+      const bar = document.querySelector('[data-testid="mobile-tabbar"]') as HTMLElement;
+      assert.equal(bar.querySelectorAll("button").length, 5, "mobile bottom bar must stay within five slots");
+      assert.ok(bar.className.includes("overflow-hidden"), "mobile bottom bar must never horizontally scroll");
+      const pinned = bar.querySelector('[data-testid="mobile-tab-plugin-ws.board:board"]') as HTMLButtonElement;
+      assert.ok(pinned, "first pinned favorite missing");
+      assert.equal(pinned.getAttribute("data-nav-key"), "ws.board:board");
+      assert.equal(pinned.getAttribute("aria-current"), "page");
+      assert.equal(bar.querySelector('[data-testid="mobile-tab-plugin-ws.board:mini"]'), null, "second pinned plugin crowded the finite mobile bar");
+      const order = Array.from(bar.querySelectorAll("button")).map((button) => button.getAttribute("data-testid"));
+      assert.deepEqual(order, [
+        "mobile-tab-herder",
+        "mobile-tab-missions",
+        "mobile-tab-specialists",
+        "mobile-tab-plugin-ws.board:board",
+        "mobile-tab-plugins",
+      ]);
+      await click(pinned);
+      assert.deepEqual(seen, ["plugin:ws.board:board"]);
     } finally { r.unmount(); }
   });
 
@@ -223,6 +299,25 @@ describe("MAIN-3C shell contract (App.tsx source)", () => {
     assert.ok(app.includes("onOpenLiveVoice={() => setLiveVoiceOpen(true)}"), "live-voice entry point missing");
   });
 
+  it("uses one attention bell and keeps developer surfaces behind the debug gate", () => {
+    assert.ok(app.includes("<AttentionCenter"), "unified AttentionCenter not mounted in header chrome");
+    assert.equal(app.includes("<NeedsYouPanel"), false, "split NeedsYou bell still mounted");
+    assert.equal(app.includes("<NotificationCenter"), false, "split notification bell still mounted");
+    assert.ok(app.includes('localStorage.getItem("klanker.debug") === "1"') || readFileSync("src/plugins/usePlugins.ts", "utf-8").includes('localStorage.getItem("klanker.debug") === "1"'), "debug localStorage gate missing");
+    assert.ok(app.includes('primaryView === "computer-use" && shellDebugMode'), "Computer Use surface is not debug-gated");
+    assert.ok(app.includes("onOpenSurface={shellDebugMode ? selectPrimaryView : undefined}"), "mobile Computer Use escape hatch is not debug-gated");
+  });
+
+  it("feeds pinned plugin entries into desktop rail, mobile bar and gallery controls", () => {
+    assert.ok(app.includes("loadPinnedPlugins"), "pinned plugin state is not loaded");
+    assert.ok(app.includes("savePinnedPlugins"), "pinned plugin state is not persisted");
+    assert.ok(app.includes("saveRibbonOrder"), "shared plugin ordering is not persisted");
+    assert.equal((app.match(/pluginEntries=\{pinnedPluginEntries\}/g) || []).length, 2, "pinned entries must feed both rail and mobile bar");
+    assert.ok(app.includes("pinnedKeys={pinnedPluginKeySet}"), "gallery does not receive pinned state");
+    assert.ok(app.includes("onTogglePin={togglePluginPin}"), "gallery pin control is not wired");
+    assert.ok(app.includes("onReorder={reorderPluginEntry}"), "gallery reorder control is not wired");
+  });
+
   it("loads, displays and lazily personalizes the singular Klanker", () => {
     assert.ok(app.includes("api.getMainClient(activeInstance)"), "main-client profile is not loaded");
     assert.ok(app.includes('const PersonaEditorModal = lazy(() => import("./components/PersonaEditorModal")'), "authentic Klanker customizer is not lazy");
@@ -238,7 +333,6 @@ describe("MAIN-3C shell contract (App.tsx source)", () => {
     for (const path of [
       "src/components/missions/MissionsOverview.tsx",
       "src/components/missions/MissionDetail.tsx",
-      "src/components/MissionControlPanel.tsx",
       "src/components/SpecialistsTab.tsx",
       "src/components/PluginGalleryPanel.tsx",
     ]) {

@@ -4,8 +4,8 @@ area: cli
 needs: [shell-ia-wave-s1-host-ios]
 accept: "cd apps/web && pnpm exec tsc --noEmit && node --import ./src/testing/register-tsx.mjs --experimental-strip-types --test src/mobileUx.test.tsx src/u17ShellNav.test.ts src/herderUiFinal.test.tsx"
 surface: web
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: klanker@202673f
 ---
 

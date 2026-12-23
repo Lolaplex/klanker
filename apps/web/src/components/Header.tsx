@@ -1,5 +1,5 @@
 import React from "react";
-import { AudioLines, ChevronDown, Copy, Download, Map, Minus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, Search, Settings, SlidersHorizontal, Square, WifiOff, X } from "lucide-react";
+import { ChevronDown, Copy, Download, Minus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, Search, Settings, SlidersHorizontal, Square, WifiOff, X } from "lucide-react";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { BottomSheet } from "./ui/BottomSheet";
 import type { HostBinding, HostRow } from "../hostPicker";
@@ -31,9 +31,6 @@ interface HeaderProps {
   onOpenPalette: () => void;
   onToggleWorkbench: () => void;
   workbenchOpen?: boolean;
-  /** Workshop map toggle (docs/plans/klanker-workshop.md) — the home room. */
-  onToggleWorkshop?: () => void;
-  workshopOpen?: boolean;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
   workspaceUnread?: number;
@@ -56,7 +53,6 @@ interface HeaderProps {
   mainClientName?: string;
   mainClientActive?: boolean;
   onCustomizeMainClient?: () => void;
-  onOpenLiveVoice?: () => void;
   /** Persona cube for the open chat. The shell owns the state. */
   personaMark?: React.ReactNode;
   /** Unified notification center trigger/popover. Kept distinct from the
@@ -167,15 +163,12 @@ const HeaderBase: React.FC<HeaderProps> = ({
   onOpenPalette,
   onToggleWorkbench,
   workbenchOpen = false,
-  onToggleWorkshop,
-  workshopOpen = false,
   sidebarCollapsed = false,
   onToggleSidebar,
   pendingApprovals = 0,
   mainClientName,
   mainClientActive = false,
   onCustomizeMainClient,
-  onOpenLiveVoice,
   controls,
   workspaceMenu,
   mobileHost = null,
@@ -413,16 +406,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
               )}
             </AdaptivePopover>
           ) : null}
-          <button
-            type="button"
-            onClick={onOpenLiveVoice}
-            aria-label="Open live voice"
-            title="Live voice"
-            data-testid="topbar-live-voice-desktop"
-            className={iconBtn}
-          >
-            <AudioLines className="h-3.5 w-3.5" />
-          </button>
           <button type="button" onClick={onOpenPalette} aria-label="Open command palette" title="Command palette (Ctrl/⌘ K)" className={iconBtn}>
             <Search className="h-3.5 w-3.5" />
             <kbd className="hidden lg:inline whitespace-nowrap font-mono text-[10px] text-ink-dim">{isMac ? "⌘K" : "Ctrl K"}</kbd>
@@ -440,16 +423,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
           )}
           <button
             type="button"
-            onClick={onToggleWorkshop}
-            aria-label="Toggle workshop map"
-            aria-pressed={workshopOpen}
-            title="Workshop (Ctrl/⌘ M)"
-            className={`${ghostBtn} ${workshopOpen ? "border-subtle bg-elevated text-ink-primary" : ""}`}
-          >
-            <Map className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
             onClick={onToggleWorkbench}
             aria-label="Toggle workbench"
             aria-pressed={workbenchOpen}
@@ -458,7 +431,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
           >
             <PanelRight className="h-3.5 w-3.5" />
           </button>
-          <button type="button" onClick={onOpenSettings} aria-label="Settings" title="Settings" className={ghostBtn}>
+          <button type="button" onClick={onOpenSettings} aria-label="App settings" title="App settings" className={ghostBtn}>
             <Settings className="h-3.5 w-3.5" />
           </button>
           {win && !tauriMac && (
@@ -490,13 +463,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
               testId="mobile-action-devices"
             />
           ) : null}
-          <SheetRow
-            icon={<AudioLines className="h-4 w-4" />}
-            label="Live voice"
-            detail="voice overlay for Klanker"
-            onClick={mobileAction(() => onOpenLiveVoice?.())}
-            testId="mobile-action-live-voice"
-          />
           <SheetRow
             icon={<Search className="h-4 w-4" />}
             label="Command palette / Search"
@@ -537,13 +503,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
             </div>
           ) : null}
           <SheetRow
-            icon={<Map className="h-4 w-4" />}
-            label="Workshop map"
-            detail={workshopOpen ? "currently open" : "rooms and workspaces"}
-            onClick={mobileAction(() => onToggleWorkshop?.())}
-            testId="mobile-action-workshop"
-          />
-          <SheetRow
             icon={<PanelRight className="h-4 w-4" />}
             label="Workbench"
             detail={workbenchOpen ? "currently open" : "changes, artifacts, traces"}
@@ -552,7 +511,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
           />
           <SheetRow
             icon={<Settings className="h-4 w-4" />}
-            label="Settings"
+            label="App settings"
             detail="providers, devices, notifications"
             onClick={mobileAction(onOpenSettings)}
             testId="mobile-action-settings"

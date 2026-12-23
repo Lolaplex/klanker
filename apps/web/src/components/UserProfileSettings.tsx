@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check } from "lucide-react";
 
 import { api, MANAGEMENT_REQUEST_TIMEOUT_MS } from "../services/api";
 import type { KlankerInstance, MemberProfileCard, UserMemoryFile, UserPlaneProfile, WorkspaceMemberProfile } from "../types/klanker";
 import { PasskeysCard } from "./PasskeysCard";
+import { peekSWR, profileMemberKey, profileMemoryIndexKey, profileUserKey, useSWR, writeSWR } from "../hooks/useSWR";
 
 interface UserProfileSettingsProps {
   instance: KlankerInstance;
@@ -25,85 +26,80 @@ function cleanProfile(profile: MemberProfileCard): MemberProfileCard {
   return out;
 }
 
+function preferredMemoryPath(rows: UserMemoryFile[]): string {
+  return rows.find((row) => row.path === "profile.md")?.path
+    || rows.find((row) => row.path === "USER.md")?.path
+    || rows[0]?.path
+    || "profile.md";
+}
+
+function profileSignature(profile: MemberProfileCard): string {
+  return JSON.stringify(cleanProfile(profile));
+}
+
 /** Account & Security settings: user-plane identity, workspace presence,
  *  private memory, and relay sign-in methods. Replication topology deliberately
  *  lives in Devices & Sync — this surface owns account content, not devices. */
 export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instance, workspace, workspaceLabel }) => {
-  const [user, setUser] = useState<UserPlaneProfile | null>(null);
-  const [files, setFiles] = useState<UserMemoryFile[]>([]);
-  const [filePath, setFilePath] = useState("profile.md");
+  const workspaceId = (workspace || instance.workspace || "default").trim() || "default";
+  const workspaceName = (workspaceLabel || workspaceId).trim() || workspaceId;
+  const userKey = profileUserKey(instance.id);
+  const memberKey = profileMemberKey(instance.id, workspaceId, "self");
+  const memoryKey = profileMemoryIndexKey(instance.id);
+  const cachedUser = peekSWR<UserPlaneProfile>(userKey);
+  const cachedMember = peekSWR<{ member: WorkspaceMemberProfile; profile: MemberProfileCard }>(memberKey);
+  const cachedFiles = peekSWR<UserMemoryFile[]>(memoryKey);
+  const userSwr = useSWR(userKey, () => api.fetchUserProfile(instance, "", managementOptions), { ttlMs: 30_000, persist: "session" });
+  const memberSwr = useSWR(memberKey, () => api.fetchMemberProfile(instance, workspaceId, "self", managementOptions), { ttlMs: 30_000, persist: "session" });
+  const user = userSwr.data ?? cachedUser ?? null;
+  const userId = user?.id || "";
+  const memorySwr = useSWR(memoryKey, () => api.listUserMemory(instance, userId, "", managementOptions), {
+    ttlMs: 30_000,
+    persist: "session",
+    enabled: !!userId,
+  });
+  const memberPayload = memberSwr.data ?? cachedMember ?? null;
+  const member = memberPayload?.member ?? null;
+  const files = memorySwr.data ?? cachedFiles ?? [];
+  const [filePath, setFilePath] = useState(() => preferredMemoryPath(cachedFiles ?? []));
   const [memoryDraft, setMemoryDraft] = useState("");
-  const [member, setMember] = useState<WorkspaceMemberProfile | null>(null);
-  const [profileDraft, setProfileDraft] = useState<MemberProfileCard>({});
-  const [loading, setLoading] = useState(true);
+  const [profileDraft, setProfileDraft] = useState<MemberProfileCard>(() => cachedMember?.profile || {});
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [profileBusy, setProfileBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [memberNote, setMemberNote] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
-  const [profileReloadKey, setProfileReloadKey] = useState(0);
-
-  const workspaceId = (workspace || instance.workspace || "default").trim() || "default";
-  const workspaceName = (workspaceLabel || workspaceId).trim() || workspaceId;
+  const memoryFileTouched = useRef(false);
+  const adoptedProfileRef = useRef(cachedMember ? profileSignature(cachedMember.profile || {}) : "");
 
   useEffect(() => {
+    if (!memberPayload) return;
+    const signature = profileSignature(memberPayload.profile || {});
+    if (adoptedProfileRef.current === signature) return;
+    adoptedProfileRef.current = signature;
+    setProfileDraft(memberPayload.profile || {});
+  }, [memberPayload]);
+
+  useEffect(() => {
+    const rows = memorySwr.data;
+    if (!rows || memoryFileTouched.current) return;
+    const preferred = preferredMemoryPath(rows);
+    setFilePath((current) => (rows.some((row) => row.path === current) ? current : preferred));
+  }, [memorySwr.data]);
+
+  useEffect(() => {
+    if (!userId || !filePath) return undefined;
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setMemberNote(null);
-    void (async () => {
-      const [userResult, memberResult] = await Promise.allSettled([
-        api.fetchUserProfile(instance, "", managementOptions),
-        api.fetchMemberProfile(instance, workspaceId, "self", managementOptions),
-      ]);
-      if (cancelled) return;
-
-      if (memberResult.status === "fulfilled") {
-        setMember(memberResult.value.member);
-        setProfileDraft(memberResult.value.profile || {});
-      } else {
-        setMember(null);
-        setMemberNote(memberResult.reason instanceof Error ? memberResult.reason.message : String(memberResult.reason));
-      }
-
-      if (userResult.status === "rejected") {
-        setError(userResult.reason instanceof Error ? userResult.reason.message : String(userResult.reason));
-        setLoading(false);
-        return;
-      }
-
-      const userRow = userResult.value;
-      setUser(userRow);
-
-      try {
-        let memoryError = "";
-        const rows = await api.listUserMemory(instance, userRow.id, "", managementOptions).catch((e) => {
-          memoryError = e instanceof Error ? e.message : String(e);
-          return [];
-        });
-        if (cancelled) return;
-        setFiles(rows);
-        const preferred = rows.find((row) => row.path === "profile.md")
-          || rows.find((row) => row.path === "USER.md")
-          || { path: "profile.md", bytes: 0 };
-        setFilePath(preferred.path);
-        if (preferred.bytes > 0 || rows.some((row) => row.path === preferred.path)) {
-          const content = await api.readUserMemory(instance, preferred.path, userRow.id, managementOptions).catch(() => "");
-          if (!cancelled) setMemoryDraft(content);
-        } else if (!cancelled) {
-          setMemoryDraft("");
-        }
-        if (memoryError && !cancelled) setError(`memory: ${memoryError}`);
-      } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
+    void api.readUserMemory(instance, filePath, userId, managementOptions)
+      .then((content) => {
+        if (!cancelled) setMemoryDraft(content);
+      })
+      .catch(() => {
+        if (!cancelled) setMemoryDraft("");
+      });
     return () => {
       cancelled = true;
     };
-  }, [instance, workspaceId, profileReloadKey]);
+  }, [instance, userId, filePath]);
 
   const knownPaths = useMemo(() => {
     const rows = new Map(files.map((row) => [row.path, row]));
@@ -111,16 +107,10 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
     return Array.from(rows.values()).sort((a, b) => a.path.localeCompare(b.path));
   }, [files, filePath]);
 
-  const selectMemoryFile = async (path: string) => {
+  const selectMemoryFile = (path: string) => {
+    memoryFileTouched.current = true;
     setFilePath(path);
     setSavedNote(null);
-    if (!user) return;
-    try {
-      const content = await api.readUserMemory(instance, path, user.id, managementOptions);
-      setMemoryDraft(content);
-    } catch {
-      setMemoryDraft("");
-    }
   };
 
   const saveMemory = async () => {
@@ -130,8 +120,11 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
     setSavedNote(null);
     try {
       await api.writeUserMemory(instance, filePath, memoryDraft, user.id);
-      const rows = await api.listUserMemory(instance, user.id, "", managementOptions).catch(() => files);
-      setFiles(rows);
+      const bytes = new TextEncoder().encode(memoryDraft).length;
+      const nextFiles = [...files.filter((row) => row.path !== filePath), { path: filePath, bytes }]
+        .sort((a, b) => a.path.localeCompare(b.path));
+      writeSWR(memoryKey, nextFiles, { persist: "session" });
+      void memorySwr.revalidate().catch(() => {});
       setSavedNote("memory saved");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -148,7 +141,8 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
     try {
       const saved = await api.saveMemberProfile(instance, workspaceId, member.id || "self", cleanProfile(profileDraft));
       setProfileDraft(saved);
-      setMember((cur) => (cur ? { ...cur, profile: saved } : cur));
+      writeSWR(memberKey, { member: { ...member, profile: saved }, profile: saved }, { persist: "session" });
+      void memberSwr.revalidate().catch(() => {});
       setSavedNote("member profile saved");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -157,16 +151,12 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
     }
   };
 
-  if (loading) {
-    return <p className="p-4 text-[10px] text-ink-dim">loading user profile…</p>;
-  }
-
-  if (!user && error) {
+  if (!user && userSwr.error) {
     return (
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4" data-testid="user-profile-settings">
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/50 bg-main px-3 py-2 text-[11px] text-danger" role="alert">
-          <span className="min-w-0 flex-1 break-words">{error}</span>
-          <button type="button" onClick={() => setProfileReloadKey((key) => key + 1)} className={buttonCls} data-testid="profile-retry-btn">
+          <span className="min-w-0 flex-1 break-words">{userSwr.error}</span>
+          <button type="button" onClick={() => void userSwr.revalidate().catch(() => {})} className={buttonCls} data-testid="profile-retry-btn">
             Retry
           </button>
         </div>
@@ -176,7 +166,11 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4" data-testid="user-profile-settings">
-      {error && <p className="rounded-md border border-danger/50 bg-main px-3 py-2 text-[11px] text-danger">{error}</p>}
+      {(error || userSwr.error || memorySwr.error) && (
+        <p className="rounded-md border border-danger/50 bg-main px-3 py-2 text-[11px] text-danger">
+          {[error, userSwr.error, memorySwr.error ? `memory: ${memorySwr.error}` : ""].filter(Boolean).join(" · ")}
+        </p>
+      )}
       {savedNote && <p className="text-[10px] text-ink-dim">{savedNote}</p>}
 
       <section className="border border-subtle rounded-md p-3 space-y-3" data-testid="account-user-plane">
@@ -202,6 +196,7 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
             </div>
           </div>
         </div>
+        {userSwr.isLoading && <p className="text-[10px] text-ink-dim">loading user profile…</p>}
         <p className="text-[10px] text-ink-dim">Replication topology is managed in Devices &amp; Sync.</p>
       </section>
 
@@ -246,7 +241,9 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
           </>
         ) : (
           <p className="text-[10px] text-ink-dim">
-            No member card is bound to this caller in workspace {workspaceName}.{memberNote ? ` (${memberNote})` : ""}
+            {memberSwr.isLoading
+              ? "loading member card…"
+              : <>No member card is bound to this caller in workspace {workspaceName}.{memberSwr.error ? ` (${memberSwr.error})` : ""}</>}
           </p>
         )}
       </section>

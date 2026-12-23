@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Copy, Laptop, Link2, Plus, RefreshCw, ShieldOff, Smartphone } from "lucide-react";
-import type { HostInfo, HubDevice, HubLease, HubLink, HubLinksState, KlankerInstance, UserPlaneProfile, WorkspaceRow } from "../types/klanker";
+import type { HubDevice, HubLink, KlankerInstance, UserPlaneProfile, WorkspaceRow } from "../types/klanker";
 import {
   api,
   caps,
   localRelayBaseUrl,
   MANAGEMENT_REQUEST_TIMEOUT_MS,
   type DevicePairResult,
+  type OwnerDeviceFleet,
   type OwnerDeviceRow,
 } from "../services/api";
 import { CopyButton } from "./CopyButton";
@@ -16,6 +17,18 @@ import { isLoopbackOrigin } from "../pairLink";
 import { deviceBadge, deviceLeases, deviceRoleBadge, deviceWsPills, linkBadge } from "../wsShare";
 import { surfaceBtnClass, surfaceBtnPrimaryClass, SurfaceEmpty, SurfaceSection } from "./SurfaceShell";
 import { ConnectDeviceModal } from "./ConnectDeviceModal";
+import {
+  devicesHostInfoKey,
+  devicesHubDevicesKey,
+  devicesHubLeasesKey,
+  devicesHubLinksKey,
+  devicesOwnerFleetKey,
+  devicesWorkspacesKey,
+  peekSWR,
+  profileUserKey,
+  useSWR,
+  writeSWR,
+} from "../hooks/useSWR";
 import {
   buildUserSyncPatch,
   cleanUserSyncHostIds,
@@ -34,81 +47,35 @@ function sameStringList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
+function userPolicySignature(user: UserPlaneProfile): string {
+  return `${user.sync_policy || "local"}:${cleanUserSyncHostIds(user.sync_hosts).join(",")}`;
+}
+
 /** User-plane replication policy. This belongs with the owner fleet because it
  *  chooses host devices; Account & Security only displays the resulting state. */
 function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
-  const [user, setUser] = useState<UserPlaneProfile | null>(null);
-  const [userError, setUserError] = useState<string | null>(null);
-  const [hubDevices, setHubDevices] = useState<HubDevice[]>([]);
-  const [hubDevicesLoaded, setHubDevicesLoaded] = useState(false);
-  const [hubDevicesError, setHubDevicesError] = useState<string | null>(null);
-  const [hubLinksState, setHubLinksState] = useState<HubLinksState | null>(null);
-  const [hubLinksError, setHubLinksError] = useState<string | null>(null);
+  const userKey = profileUserKey(instance.id);
+  const hubDevicesKey = devicesHubDevicesKey(instance.id);
+  const hubLinksKey = devicesHubLinksKey(instance.id);
+  const cachedUser = peekSWR<UserPlaneProfile>(userKey);
+  const userSwr = useSWR(userKey, () => api.fetchUserProfile(instance, "", managementOptions), { ttlMs: 30_000, persist: "session" });
+  const hubDevicesSwr = useSWR(hubDevicesKey, () => api.fetchHubDevices(instance, managementOptions), { ttlMs: 15_000, persist: "session" });
+  const hubLinksSwr = useSWR(hubLinksKey, () => api.fetchHubLinksState(instance, managementOptions), { ttlMs: 15_000, persist: "session" });
+  const user = userSwr.data ?? null;
+  const userError = userSwr.error || null;
+  const hubDevices = hubDevicesSwr.data ?? [];
+  const hubDevicesLoaded = hubDevicesSwr.hasData;
+  const hubDevicesError = hubDevicesSwr.error || null;
+  const hubLinksState = hubLinksSwr.data ?? null;
+  const hubLinksError = hubLinksSwr.error || null;
   const [hubLinksBusy, setHubLinksBusy] = useState(false);
-  const [syncEnabled, setSyncEnabled] = useState(false);
-  const [syncSelection, setSyncSelection] = useState<string[]>([]);
+  const [syncEnabled, setSyncEnabled] = useState(() => cachedUser?.sync_policy === "synced");
+  const [syncSelection, setSyncSelection] = useState<string[]>(() => cleanUserSyncHostIds(cachedUser?.sync_hosts));
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNote, setSyncNote] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [userReloadKey, setUserReloadKey] = useState(0);
-  const [hubReloadKey, setHubReloadKey] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setUserError(null);
-    void api.fetchUserProfile(instance, "", managementOptions)
-      .then((row) => {
-        if (cancelled) return;
-        setUser(row);
-        setSyncEnabled(row.sync_policy === "synced");
-        setSyncSelection(cleanUserSyncHostIds(row.sync_hosts));
-        setSyncError(null);
-        setSyncNote(null);
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setUser(null);
-        setUserError(messageOf(e));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [instance, userReloadKey]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setHubDevices([]);
-    setHubDevicesLoaded(false);
-    setHubDevicesError(null);
-    setHubLinksState(null);
-    setHubLinksError(null);
-    void (async () => {
-      const [devicesResult, linksResult] = await Promise.allSettled([
-        api.fetchHubDevices(instance, managementOptions),
-        api.fetchHubLinksState(instance, managementOptions),
-      ]);
-      if (cancelled) return;
-      if (devicesResult.status === "fulfilled") {
-        setHubDevices(devicesResult.value);
-        setHubDevicesLoaded(true);
-      } else {
-        setHubDevicesError(messageOf(devicesResult.reason));
-      }
-      if (linksResult.status === "fulfilled") {
-        setHubLinksState(linksResult.value);
-      } else {
-        setHubLinksError(messageOf(linksResult.reason));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [instance, hubReloadKey]);
+  const loading = userSwr.isLoading;
+  const adoptedUserPolicyRef = useRef(cachedUser ? userPolicySignature(cachedUser) : "");
 
   const savedSyncHosts = useMemo(() => cleanUserSyncHostIds(user?.sync_hosts), [user]);
   const hostRows = useMemo(
@@ -125,6 +92,14 @@ function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
       || !sameStringList(syncSelection, savedSyncHosts)
     ),
   );
+  useEffect(() => {
+    if (!user) return;
+    const signature = userPolicySignature(user);
+    if (adoptedUserPolicyRef.current === signature) return;
+    adoptedUserPolicyRef.current = signature;
+    setSyncEnabled(user.sync_policy === "synced");
+    setSyncSelection(cleanUserSyncHostIds(user.sync_hosts));
+  }, [user]);
   const syncValidation = useMemo(() => {
     if (!syncEnabled) return null;
     if (!hubDevicesLoaded) {
@@ -172,7 +147,7 @@ function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
     try {
       const patch = buildUserSyncPatch(syncEnabled, syncSelection);
       const saved = await api.updateUserProfile(instance, user.id, patch);
-      setUser(saved);
+      writeSWR(userKey, saved, { persist: "session" });
       setSyncEnabled(saved.sync_policy === "synced");
       setSyncSelection(cleanUserSyncHostIds(saved.sync_hosts));
       setSyncNote("user sync saved");
@@ -189,15 +164,12 @@ function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
     setSyncError(null);
     setSyncNote(null);
     try {
-      const state = await api.fetchHubLinksState(instance, managementOptions);
-      setHubLinksState(state);
-      setHubLinksError(null);
+      const state = await hubLinksSwr.revalidate();
       if (hubLinksExposeOwnerState(state) && !legacyOwnerLinkHubs(state).length) {
         setSyncNote("legacy hub links resolved");
       }
     } catch (e) {
       const message = messageOf(e);
-      setHubLinksError(message);
       setSyncError(`owner-link re-check failed: ${message}`);
     } finally {
       setHubLinksBusy(false);
@@ -248,7 +220,7 @@ function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
       {userError && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/50 px-2.5 py-2 text-[10px] text-danger" role="alert">
           <span className="min-w-0 flex-1 break-words">User sync policy unavailable: {userError}</span>
-          <button type="button" onClick={() => setUserReloadKey((key) => key + 1)} className={userSyncButtonCls} data-testid="user-sync-retry-btn">
+          <button type="button" onClick={() => void userSwr.revalidate().catch(() => {})} className={userSyncButtonCls} data-testid="user-sync-retry-btn">
             Retry
           </button>
         </div>
@@ -317,7 +289,7 @@ function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
             <span className="min-w-0 flex-1 break-words">
               Host device registry unavailable: {hubDevicesError}. Enabling sync is refused fail-closed.
             </span>
-            <button type="button" onClick={() => setHubReloadKey((key) => key + 1)} className={userSyncButtonCls} data-testid="user-sync-hosts-retry-btn">
+            <button type="button" onClick={() => { void hubDevicesSwr.revalidate().catch(() => {}); void hubLinksSwr.revalidate().catch(() => {}); }} className={userSyncButtonCls} data-testid="user-sync-hosts-retry-btn">
               Retry
             </button>
           </div>
@@ -475,15 +447,31 @@ export function DevicesSyncTab({
   workspaces?: WorkspaceRow[];
   onChanged?: () => void;
 }) {
-  const [uid, setUid] = useState("");
-  const [devices, setDevices] = useState<OwnerDeviceRow[]>([]);
-  const [workspaceRows, setWorkspaceRows] = useState<WorkspaceRow[]>(workspaces || []);
-  const [hubLinks, setHubLinks] = useState<HubLink[]>([]);
-  const [hubDevices, setHubDevices] = useState<HubDevice[]>([]);
-  const [hubLeases, setHubLeases] = useState<HubLease[]>([]);
-  const [hostInfo, setHostInfo] = useState<HostInfo | null>(null);
-  const [fleetLoaded, setFleetLoaded] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const ownerFleetKey = devicesOwnerFleetKey(instance.id);
+  const workspacesKey = devicesWorkspacesKey(instance.id);
+  const hubLinksKey = devicesHubLinksKey(instance.id);
+  const hubDevicesKey = devicesHubDevicesKey(instance.id);
+  const hubLeasesKey = devicesHubLeasesKey(instance.id);
+  const hostInfoKey = devicesHostInfoKey(instance.id);
+  const ownerFleetSwr = useSWR<OwnerDeviceFleet>(ownerFleetKey, () => api.listOwnerDeviceFleet(instance, managementOptions), { ttlMs: 15_000, persist: "session" });
+  const workspaceRowsSwr = useSWR(workspacesKey, () => api.listWorkspaces(instance, managementOptions), {
+    ttlMs: 60_000,
+    persist: "session",
+    enabled: !workspaces,
+  });
+  const hubLinksSwr = useSWR(hubLinksKey, () => api.fetchHubLinksState(instance, managementOptions), { ttlMs: 15_000, persist: "session" });
+  const hubDevicesSwr = useSWR(hubDevicesKey, () => api.fetchHubDevices(instance, managementOptions), { ttlMs: 15_000, persist: "session" });
+  const hubLeasesSwr = useSWR(hubLeasesKey, () => api.fetchHubLeases(instance, managementOptions), { ttlMs: 10_000, persist: "session" });
+  const hostInfoSwr = useSWR(hostInfoKey, () => api.fetchHostInfo(instance, managementOptions), { ttlMs: 60_000, persist: "session" });
+  const uid = ownerFleetSwr.data?.uid || "";
+  const devices = ownerFleetSwr.data?.devices ?? [];
+  const workspaceRows = workspaces ?? workspaceRowsSwr.data ?? [];
+  const hubLinks = hubLinksSwr.data?.links ?? [];
+  const hubDevices = hubDevicesSwr.data ?? [];
+  const hubLeases = hubLeasesSwr.data ?? [];
+  const hostInfo = hostInfoSwr.data ?? null;
+  const fleetLoaded = ownerFleetSwr.hasData;
+  const loading = ownerFleetSwr.isLoading;
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
   const [transportNote, setTransportNote] = useState("");
@@ -493,49 +481,26 @@ export function DevicesSyncTab({
   const [connectOpen, setConnectOpen] = useState(false);
 
   const refresh = useCallback(async () => {
-    setLoading(true);
     setNote("");
     setTransportNote("");
-    const workspacePromise: Promise<WorkspaceRow[] | null> = workspaces
-      ? Promise.resolve(null)
-      : api.listWorkspaces(instance, managementOptions);
-    const [fleetRes, workspaceRes, linksRes, hubDevicesRes, leasesRes, hostRes] = await Promise.allSettled([
-      api.listOwnerDeviceFleet(instance, managementOptions),
-      workspacePromise,
-      api.fetchHubLinksState(instance, managementOptions),
-      api.fetchHubDevices(instance, managementOptions),
-      api.fetchHubLeases(instance, managementOptions),
-      api.fetchHostInfo(instance, managementOptions),
-    ]);
-
-    if (fleetRes.status === "fulfilled") {
-      setUid(fleetRes.value.uid);
-      setDevices(fleetRes.value.devices);
-      setFleetLoaded(true);
-    } else {
-      setNote(messageOf(fleetRes.reason));
-    }
-
-    if (workspaceRes.status === "fulfilled" && workspaceRes.value) setWorkspaceRows(workspaceRes.value);
-    if (linksRes.status === "fulfilled") setHubLinks(linksRes.value.links);
-    if (hubDevicesRes.status === "fulfilled") setHubDevices(hubDevicesRes.value);
-    if (leasesRes.status === "fulfilled") setHubLeases(leasesRes.value);
-    if (hostRes.status === "fulfilled") setHostInfo(hostRes.value);
-
-    const sideErrors: string[] = [];
-    if (workspaceRes.status === "rejected") sideErrors.push(`workspaces: ${messageOf(workspaceRes.reason)}`);
-    if (linksRes.status === "rejected") sideErrors.push(`hub links: ${messageOf(linksRes.reason)}`);
-    if (hubDevicesRes.status === "rejected") sideErrors.push(`paired devices: ${messageOf(hubDevicesRes.reason)}`);
-    if (leasesRes.status === "rejected") sideErrors.push(`leases: ${messageOf(leasesRes.reason)}`);
-    if (hostRes.status === "rejected") sideErrors.push(`host info: ${messageOf(hostRes.reason)}`);
-    setTransportNote(sideErrors.join(" · "));
-    setLoading(false);
-  }, [instance, workspaces]);
-
-  useEffect(() => {
-    if (workspaces) setWorkspaceRows(workspaces);
-  }, [workspaces]);
-  useEffect(() => { void refresh(); }, [refresh]);
+    const jobs: Promise<unknown>[] = [
+      ownerFleetSwr.revalidate(),
+      hubLinksSwr.revalidate(),
+      hubDevicesSwr.revalidate(),
+      hubLeasesSwr.revalidate(),
+      hostInfoSwr.revalidate(),
+    ];
+    if (!workspaces) jobs.push(workspaceRowsSwr.revalidate());
+    await Promise.allSettled(jobs);
+  }, [
+    ownerFleetSwr.revalidate,
+    hubLinksSwr.revalidate,
+    hubDevicesSwr.revalidate,
+    hubLeasesSwr.revalidate,
+    hostInfoSwr.revalidate,
+    workspaceRowsSwr.revalidate,
+    workspaces,
+  ]);
 
   useEffect(() => {
     if (!pair || !pairDeadline) return;
@@ -646,7 +611,16 @@ export function DevicesSyncTab({
   const pairExpired = Boolean(pair && pairDeadline && pairSecondsLeft <= 0);
   const pairLoopback = Boolean(payload && isLoopbackOrigin(payload));
   const showLoopbackWarning = Boolean(pair && payload && (pair.loopback_only === true || pair.loopback_warning === true || pairLoopback));
-  const errorText = [note, transportNote].filter(Boolean).join(" · ");
+  const fetchErrors = [
+    ownerFleetSwr.error,
+    !workspaces && workspaceRowsSwr.error ? `workspaces: ${workspaceRowsSwr.error}` : "",
+    hubLinksSwr.error ? `hub links: ${hubLinksSwr.error}` : "",
+    hubDevicesSwr.error ? `paired devices: ${hubDevicesSwr.error}` : "",
+    hubLeasesSwr.error ? `leases: ${hubLeasesSwr.error}` : "",
+    hostInfoSwr.error ? `host info: ${hostInfoSwr.error}` : "",
+  ];
+  const errorText = [note, transportNote, ...fetchErrors].filter(Boolean).join(" · ");
+  const transportSettled = !hubLinksSwr.isLoading && !hubDevicesSwr.isLoading;
   const visibleTransportDevices = hubDevices.filter((device) => !(hostInfo?.host_id && device.host_id && device.host_id === hostInfo.host_id));
   const guestTransportDevices = visibleTransportDevices.filter((device) => String(device.role || "").toLowerCase() === "ws_member");
   const ownTransportDevices = visibleTransportDevices.filter((device) => String(device.role || "").toLowerCase() !== "ws_member");
@@ -915,7 +889,7 @@ export function DevicesSyncTab({
             {guestTransportDevices.map(renderTransportDevice)}
           </div>
         )}
-        {!loading && hubLinks.length === 0 && visibleTransportDevices.length === 0 && (
+        {transportSettled && hubLinks.length === 0 && visibleTransportDevices.length === 0 && (
           <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2.5 text-[10px] text-ink-dim">
             No outbound hub links or inbound transport devices are visible on this relay.
           </div>

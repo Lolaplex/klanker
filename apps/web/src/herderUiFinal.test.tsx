@@ -92,7 +92,7 @@ describe("HERDER-UI-FINAL oracle (a): MAIN-3B legacy chrome is gone", () => {
 
 describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary navigation", () => {
   it("renders direct surfaces, mission count and workspace footer without duplicate identity chrome", async () => {
-    const r = await renderRail(railProps({ herderActive: true, activeMissionCount: 2 }));
+    const r = await renderRail(railProps({ activeMissionCount: 2 }));
     try {
       const rail = document.querySelector('[data-testid="primary-rail"]') as HTMLElement;
       assert.ok(rail, "primary rail missing");

@@ -42,15 +42,20 @@ def _post(url: str, body: dict, token: str = "",
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), headers=headers,
         method="POST")
-    return json.loads(urllib.request.urlopen(req, timeout=15).read())
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read())
 
 
 def _wait_http(url: str, timeout: float = 25.0) -> bool:
     end = time.time() + timeout
     while time.time() < end:
         try:
-            urllib.request.urlopen(url, timeout=2).read()
+            with urllib.request.urlopen(url, timeout=2) as resp:
+                resp.read()
             return True
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            time.sleep(0.4)
         except Exception:  # noqa: BLE001
             time.sleep(0.4)
     return False

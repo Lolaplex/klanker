@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Puzzle } from "lucide-react";
+import { ArrowDown, ArrowUp, Pin, PinOff, Puzzle } from "lucide-react";
 import type { RibbonEntry } from "../plugins/host";
 import type { LoadedPlugin } from "../plugins/types";
 import { RibbonGlyph, orderedRibbonEntries, ribbonAssetBase } from "../plugins/mounts";
@@ -10,7 +10,14 @@ interface PluginGalleryPanelProps {
   order: string[];
   plugins: LoadedPlugin[];
   activeKeys?: ReadonlySet<string>;
+  /** Pinned contribution keys exposed in primary navigation. */
+  pinnedKeys?: ReadonlySet<string>;
   onAction: (entry: RibbonEntry) => void;
+  /** Pin/unpin a contribution. The shell owns persistence; the panel only
+   *  emits intent so tests can exercise the control without localStorage. */
+  onTogglePin?: (entry: RibbonEntry, pinned: boolean) => void;
+  /** Reorder in the shared ribbon/navigation ordering (`-1` up, `1` down). */
+  onReorder?: (key: string, direction: -1 | 1) => void;
   /** Mobile More-surface escape hatch for primary modalities outside the
    *  four bottom tabs. */
   onOpenSurface?: (view: "computer-use") => void;
@@ -37,7 +44,7 @@ function useMediaQuery(query: string): boolean {
 /** MAIN-3 Plugins surface — the plugin list that used to squat in the
  *  right-edge ribbon, now an on-demand panel behind the primary rail.
  *  Same entries, same actions (`tab:`/`overlay:`), same ordering. */
-export function PluginGalleryPanel({ entries, order, plugins, activeKeys, onAction, onOpenSurface }: PluginGalleryPanelProps) {
+export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinnedKeys, onAction, onTogglePin, onReorder, onOpenSurface }: PluginGalleryPanelProps) {
   const [query, setQuery] = useState("");
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const surfaceTitle = isDesktop ? "Plugins" : "More";
@@ -52,7 +59,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, onActi
     <div className="flex min-h-0 flex-1 flex-col" data-testid="plugin-gallery">
       <SurfaceShell
         title={surfaceTitle}
-        subtitle="workspace apps and plugin surfaces — tabs open next to the chat stream, overlays float above it"
+        subtitle="workspace apps and plugin surfaces — pin favorites into navigation, open overlays above the stream"
         ariaLabel={surfaceTitle}
         toolbar={
           <input
@@ -94,31 +101,84 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, onActi
             <ul className="flex flex-col gap-1.5" data-testid="plugin-gallery-list">
               {visible.map((entry) => {
                 const active = activeKeys?.has(entry.key);
+                const pinned = pinnedKeys?.has(entry.key) === true;
                 const isOverlay = entry.action.startsWith("overlay:");
+                const orderIndex = ordered.findIndex((candidate) => candidate.key === entry.key);
+                const canMoveUp = orderIndex > 0;
+                const canMoveDown = orderIndex >= 0 && orderIndex < ordered.length - 1;
                 return (
                   <li key={entry.key}>
-                    <button
-                      type="button"
-                      data-testid={`plugin-gallery-${entry.key}`}
-                      aria-pressed={active}
-                      onClick={() => onAction(entry)}
-                      className={`flex min-h-11 w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors ${
-                        active
-                          ? "border-strong bg-hover/60"
-                          : "border-subtle bg-surface/60 hover:border-strong hover:bg-hover/60"
-                      }`}
-                    >
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-main text-ink-secondary">
-                        <RibbonGlyph icon={entry.icon} assetBase={ribbonAssetBase(entry, plugins)} />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12px] font-medium text-ink-primary">{entry.label}</span>
-                        <span className="block truncate font-mono text-[10px] text-ink-dim">{entry.pluginId} · {isOverlay ? "overlay" : "tab"}</span>
-                      </span>
-                      {active ? (
-                        <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">open</span>
+                    <div className={`flex min-h-11 w-full items-center gap-2 rounded-lg border px-2 py-2 transition-colors ${
+                      active
+                        ? "border-strong bg-hover/60"
+                        : "border-subtle bg-surface/60 hover:border-strong hover:bg-hover/60"
+                    }`}>
+                      <button
+                        type="button"
+                        data-testid={`plugin-gallery-${entry.key}`}
+                        aria-pressed={active}
+                        onClick={() => onAction(entry)}
+                        className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-1 py-0.5 text-left"
+                      >
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-main text-ink-secondary">
+                          <RibbonGlyph icon={entry.icon} assetBase={ribbonAssetBase(entry, plugins)} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[12px] font-medium text-ink-primary">{entry.label}</span>
+                          <span className="block truncate font-mono text-[10px] text-ink-dim">
+                            {entry.pluginId} · {isOverlay ? "overlay" : "tab"}{pinned ? " · pinned" : ""}
+                          </span>
+                        </span>
+                        {active ? (
+                          <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">open</span>
+                        ) : null}
+                      </button>
+                      {onTogglePin || onReorder ? (
+                        <span role="group" className="flex shrink-0 items-center gap-1" aria-label={`${entry.label} navigation controls`}>
+                          {onReorder ? (
+                            <>
+                              <button
+                                type="button"
+                                data-testid={`plugin-move-up-${entry.key}`}
+                                aria-label={`Move ${entry.label} up`}
+                                disabled={!canMoveUp}
+                                onClick={() => onReorder(entry.key, -1)}
+                                className="flex h-7 w-7 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`plugin-move-down-${entry.key}`}
+                                aria-label={`Move ${entry.label} down`}
+                                disabled={!canMoveDown}
+                                onClick={() => onReorder(entry.key, 1)}
+                                className="flex h-7 w-7 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          ) : null}
+                          {onTogglePin ? (
+                            <button
+                              type="button"
+                              data-testid={`plugin-pin-${entry.key}`}
+                              aria-label={pinned ? `Unpin ${entry.label} from navigation` : `Pin ${entry.label} to navigation`}
+                              aria-pressed={pinned}
+                              onClick={() => onTogglePin(entry, pinned)}
+                              className={`flex h-7 items-center justify-center gap-1 rounded-md border px-1.5 transition-colors ${
+                                pinned
+                                  ? "border-strong bg-surface-active text-accent"
+                                  : "border-subtle text-ink-dim hover:bg-hover hover:text-ink-primary"
+                              }`}
+                            >
+                              {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                              <span className="text-[9px] font-medium uppercase tracking-wider">{pinned ? "Unpin" : "Pin"}</span>
+                            </button>
+                          ) : null}
+                        </span>
                       ) : null}
-                    </button>
+                    </div>
                   </li>
                 );
               })}

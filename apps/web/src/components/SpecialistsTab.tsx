@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Pencil, Plus, Power, PowerOff, RefreshCw, X } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
-import { api, type SpecialistScope, type SpecialistWriteFields } from "../services/api";
+import { api, type SpecialistRoster, type SpecialistScope, type SpecialistWriteFields } from "../services/api";
 import { listMissionJobs, type MissionJob } from "../services/missionControl";
-import { swrKey, useSWR } from "../services/swrCache";
+import { peekSWR, specialistRosterKey, swrKey, useSWR, writeSWR } from "../hooks/useSWR";
 import { personaVisibleLabel } from "../firstPersona";
 import { PersonaActivityAvatar } from "./PersonaActivityAvatar";
 import type { MainClientProfile } from "../mainClient";
@@ -140,6 +140,20 @@ function normalizeRows(rows: SpecialistRow[] | undefined, mainClient?: MainClien
   return (rows || [])
     .map((row) => ({ ...row, scope: row.scope === "personal" ? "personal" as const : "workspace" as const }))
     .filter((row) => !isMainKlankerRow(row, mainClient));
+}
+
+function upsertRosterRow(roster: SpecialistRoster | undefined, row: UiRow): SpecialistRoster {
+  const base = roster || { workspace: [], personal: [], all: [] };
+  const scoped = { ...row, scope: row.scope } as SpecialistRoster["all"][number];
+  const upsert = (rows: SpecialistRoster["all"], scope: SpecialistScope) => {
+    if (scope !== row.scope) return rows.filter((item) => !(item.id === row.id && item.scope === row.scope));
+    const found = rows.some((item) => item.id === row.id && item.scope === row.scope);
+    if (!found) return [...rows, scoped];
+    return rows.map((item) => (item.id === row.id && item.scope === row.scope ? { ...item, ...scoped } : item));
+  };
+  const workspace = upsert(base.workspace, "workspace");
+  const personal = upsert(base.personal, "personal");
+  return { workspace, personal, all: [...workspace, ...personal] };
 }
 
 function stringList(value: unknown): string[] {
@@ -348,9 +362,15 @@ export function SpecialistsTab({
    *  frame (the parent shell already provides header + rhythm). */
   embedded?: boolean;
 }) {
-  const [rows, setRows] = useState<UiRow[]>(() => normalizeRows(specialists, mainClient));
+  const rosterKey = instance ? specialistRosterKey(instance.id, workspace) : `specialists:no-instance:${workspace}`;
+  const rosterSwr = useSWR<SpecialistRoster>(
+    rosterKey,
+    () => instance ? api.listSpecialistsScoped(instance, workspace) : Promise.resolve({ workspace: [], personal: [], all: [] }),
+    { ttlMs: 60_000, persist: "session", enabled: !!instance && !!workspace && !specialists },
+  );
+  const [rows, setRows] = useState<UiRow[]>(() => normalizeRows(specialists || rosterSwr.data?.all, mainClient));
   const [note, setNote] = useState("");
-  const [loading, setLoading] = useState(false);
+  const loading = !specialists && rosterSwr.isLoading;
   const [busyId, setBusyId] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [createScope, setCreateScope] = useState<SpecialistScope>("workspace");
@@ -381,27 +401,30 @@ export function SpecialistsTab({
   }, [jobs, jobsSwr.data]);
   const activeWorkspaceLabel = resolveWorkspaceLabel(workspace, workspace, workspaceLabel, workspaceLabelOf);
 
+  const cacheRosterRow = useCallback((row: UiRow) => {
+    if (!instance || specialists) return;
+    const cached = rosterSwr.data || peekSWR<SpecialistRoster>(rosterKey);
+    writeSWR(rosterKey, upsertRosterRow(cached, row), { persist: "session" });
+  }, [instance, specialists, rosterSwr.data, rosterKey]);
+
   const refresh = useCallback(async () => {
     if (!instance || specialists) return;
-    setLoading(true);
     setNote("");
     try {
-      const roster = await api.listSpecialistsScoped(instance, workspace);
+      const roster = await rosterSwr.revalidate();
       setRows(normalizeRows(roster.all, mainClient));
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
     }
-  }, [instance, workspace, specialists, mainClient]);
+  }, [instance, specialists, rosterSwr.revalidate, mainClient]);
 
   useEffect(() => {
-    if (specialists) setRows(normalizeRows(specialists, mainClient));
-  }, [specialists, mainClient]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (specialists) {
+      setRows(normalizeRows(specialists, mainClient));
+      return;
+    }
+    if (rosterSwr.data) setRows(normalizeRows(rosterSwr.data.all, mainClient));
+  }, [specialists, rosterSwr.data, mainClient]);
 
   const copySpecialist = useCallback(async (payload: SpecialistDragPayload, targetScope: SpecialistScope) => {
     if (!instance || busyId || payload.scope === targetScope) return;
@@ -409,17 +432,19 @@ export function SpecialistsTab({
     setNote("");
     try {
       const created = await api.createSpecialist(instance, workspace, targetScope, specialistCopyFields(payload, targetScope));
+      const uiRow = { ...created, scope: targetScope } as UiRow;
       setRows((cur) => normalizeRows([
         ...cur.filter((row) => !(row.scope === targetScope && row.id === created.id)),
-        { ...created, scope: targetScope },
+        uiRow,
       ], mainClient));
+      cacheRosterRow(uiRow);
       if (!specialists) await refresh();
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
       setBusyId("");
     }
-  }, [instance, busyId, workspace, specialists, refresh, mainClient]);
+  }, [instance, busyId, workspace, specialists, refresh, mainClient, cacheRosterRow]);
 
   const startSpecialistDrag = useCallback((row: UiRow, e: React.DragEvent<HTMLElement>) => {
     const payload = specialistDragPayload(row);
@@ -491,13 +516,15 @@ export function SpecialistsTab({
     setNote("");
     try {
       await api.patchSpecialist(instance, workspace, row.scope, row.id, { accepts_messages: next });
-      setRows((cur) => cur.map((r) => (r.id === row.id && r.scope === row.scope ? { ...r, accepts_messages: next } : r)));
+      const updated = { ...row, accepts_messages: next, enabled: next };
+      setRows((cur) => cur.map((r) => (r.id === row.id && r.scope === row.scope ? { ...r, accepts_messages: next, enabled: next } : r)));
+      cacheRosterRow(updated);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
       setBusyId("");
     }
-  }, [busyId, instance, workspace, onToggleSpecialist]);
+  }, [busyId, instance, workspace, onToggleSpecialist, cacheRosterRow]);
 
   const workspaceRows = useMemo(() => rows.filter((row) => row.scope === "workspace"), [rows]);
   const personalRows = useMemo(() => rows.filter((row) => row.scope === "personal"), [rows]);
@@ -563,7 +590,9 @@ export function SpecialistsTab({
         notes: "",
         accepts_messages: true,
       });
-      setRows((cur) => normalizeRows([...cur, { ...row, scope: createScope }], mainClient));
+      const uiRow = { ...row, scope: createScope } as UiRow;
+      setRows((cur) => normalizeRows([...cur, uiRow], mainClient));
+      cacheRosterRow(uiRow);
       setCreateOpen(false);
       setCreateName("");
       setCreateSlug("");
@@ -572,7 +601,7 @@ export function SpecialistsTab({
     } finally {
       setCreating(false);
     }
-  }, [instance, creating, createSlug, createName, createScope, workspace, mainClient]);
+  }, [instance, creating, createSlug, createName, createScope, workspace, mainClient, cacheRosterRow]);
 
   const actionButtons = (
     <>
@@ -617,7 +646,7 @@ export function SpecialistsTab({
 
   const listContent = (
     <>
-      {note && <div className="rounded-lg border border-red-500 bg-surface/60 px-2.5 py-1.5 text-[11px] text-red-500" role="alert">{note}</div>}
+      {(note || (!specialists && rosterSwr.error)) && <div className="rounded-lg border border-red-500 bg-surface/60 px-2.5 py-1.5 text-[11px] text-red-500" role="alert">{note || rosterSwr.error}</div>}
       {loading && <div className="text-[11px] text-ink-dim">loading specialists…</div>}
 
       <SpecialistSection

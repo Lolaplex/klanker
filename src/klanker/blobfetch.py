@@ -30,6 +30,8 @@ from typing import Any, Iterator
 
 from klanker.kernel.blobs import BlobStore
 
+from . import http_pool
+
 log = logging.getLogger(__name__)
 # BlobStore is stateless apart from its per-root write locks, so one process
 # instance is required for those locks to mean anything.
@@ -648,6 +650,12 @@ def _compiled_workspace_devices(ws) -> frozenset[str]:
         return frozenset()
 
 
+
+def _urlopen_unary(req: urllib.request.Request, timeout: float):
+    """Unary blob transport seam preserving legacy urllib monkeypatches."""
+    return http_pool.urlopen_unary(req, timeout)
+
+
 def _read_http_error(exc: urllib.error.HTTPError, query: str) -> BlobFetchError:
     try:
         raw = exc.read(64 * 1024)
@@ -700,7 +708,7 @@ def _fetch_via_turn_relay(ws, query: str, timeout_sec: float) -> BlobResult | No
     url = f"{base}/v1/workspaces/{ws.id}/blobs/{query}"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     try:
-        resp = urllib.request.urlopen(req, timeout=max(5.0, float(timeout_sec)))
+        resp = _urlopen_unary(req, max(5.0, float(timeout_sec)))
     except urllib.error.HTTPError as exc:
         raise _read_http_error(exc, query) from exc
     except (urllib.error.URLError, OSError, TimeoutError, ValueError) as exc:
@@ -747,7 +755,7 @@ def _fetch_http_hub(ws, query: str, hub_id: str, row: dict,
             "X-Device-Id": device_id,
         })
     try:
-        resp = urllib.request.urlopen(req, timeout=max(5.0, float(timeout_sec)))
+        resp = _urlopen_unary(req, max(5.0, float(timeout_sec)))
     except urllib.error.HTTPError as exc:
         raise _read_http_error(exc, query) from exc
     except (urllib.error.URLError, OSError, TimeoutError, ValueError) as exc:

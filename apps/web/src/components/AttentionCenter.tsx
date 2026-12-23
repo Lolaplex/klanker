@@ -1,0 +1,106 @@
+import { useState } from "react";
+import { Bell } from "lucide-react";
+import type { KlankerInstance } from "../types/klanker";
+import { AdaptivePopover } from "./ui/AdaptivePopover";
+import { NeedsYouQueue, useNeedsYouQueue } from "./NeedsYouPanel";
+import { NotificationCenterBody, type NotificationCenterProps } from "./NotificationCenter";
+
+const bellBtn =
+  "relative inline-flex h-11 min-h-[44px] w-11 min-w-[44px] items-center justify-center gap-1 rounded-full border border-transparent bg-transparent text-[11px] font-mono text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:min-h-0 md:w-8 md:min-w-8 md:rounded-md md:border-subtle md:px-2 md:hover:border-strong";
+
+export interface AttentionCenterProps extends NotificationCenterProps {
+  instance: KlankerInstance;
+}
+
+/** One shell attention entry point: Action Required is the decision queue,
+ *  Activity is the passive notification feed. They share this single Bell so
+ *  the topbar carries one attention mental model instead of two adjacent
+ *  badge machines. */
+export function AttentionCenter({ instance, ...notifications }: AttentionCenterProps) {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<"action" | "activity">("action");
+  const queue = useNeedsYouQueue(instance);
+  const urgentCount = queue.openItems.length;
+  const unreadCount = notifications.unreadCount;
+  const totalCount = urgentCount + unreadCount;
+
+  const tabButton = (id: "action" | "activity", label: string, count: number, urgent = false) => (
+    <button
+      key={id}
+      type="button"
+      role="tab"
+      aria-selected={tab === id}
+      data-testid={`attention-tab-${id === "action" ? "action-required" : "activity"}`}
+      onClick={() => setTab(id)}
+      className={`flex min-h-11 flex-1 items-center justify-center gap-1.5 border-b-2 px-2 text-[10px] font-medium uppercase tracking-wider transition-colors md:min-h-9 ${
+        tab === id
+          ? "border-accent text-ink-primary"
+          : "border-transparent text-ink-muted hover:text-ink-primary"
+      }`}
+    >
+      <span className="truncate">{label}</span>
+      {count > 0 ? (
+        <span
+          data-testid={`attention-tab-${id}-count`}
+          className={`min-w-4 rounded-full px-1 text-center text-[9px] leading-3 ${
+            urgent ? "bg-warn text-accent-ink" : "bg-accent text-accent-ink"
+          }`}
+        >
+          {count > 99 ? "99+" : count}
+        </span>
+      ) : null}
+    </button>
+  );
+
+  return (
+    <AdaptivePopover
+      open={open}
+      onOpenChange={setOpen}
+      title="Attention"
+      widthClass="w-96 sm:w-[28rem]"
+      trigger={
+        <button type="button" aria-label="Attention center" data-testid="attention-bell" className={bellBtn}>
+          <Bell className="h-3.5 w-3.5" />
+          {totalCount > 0 ? (
+            <span
+              data-testid="attention-badge"
+              aria-label={`${totalCount} attention items`}
+              className="absolute right-0.5 top-0.5 min-w-4 rounded-full border border-strong bg-accent px-1 py-px text-center text-[9px] leading-3 text-accent-ink"
+            >
+              {totalCount > 99 ? "99+" : totalCount}
+            </span>
+          ) : null}
+          {urgentCount > 0 ? (
+            <span
+              data-testid="attention-urgent-count"
+              aria-label={`${urgentCount} items need you`}
+              className="absolute left-0.5 top-0.5 min-w-4 rounded-full border border-strong bg-warn px-1 py-px text-center text-[9px] leading-3 text-accent-ink"
+            >
+              {urgentCount > 99 ? "99+" : urgentCount}
+            </span>
+          ) : null}
+        </button>
+      }
+    >
+      {({ close }) => (
+        <div className="flex min-h-0 flex-col" data-testid="attention-center">
+          <div className="flex border-b border-subtle" role="tablist" aria-label="Attention sections">
+            {tabButton("action", "Action Required", urgentCount, true)}
+            {tabButton("activity", "Activity", unreadCount)}
+          </div>
+          {tab === "action" ? (
+            <div role="tabpanel" aria-label="Action Required" data-testid="attention-action-panel">
+              <NeedsYouQueue queue={queue} />
+            </div>
+          ) : (
+            <div role="tabpanel" aria-label="Activity" data-testid="attention-activity-panel">
+              <NotificationCenterBody {...notifications} closePopover={close} />
+            </div>
+          )}
+        </div>
+      )}
+    </AdaptivePopover>
+  );
+}
+
+export default AttentionCenter;

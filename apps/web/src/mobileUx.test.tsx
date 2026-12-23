@@ -5,9 +5,10 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { Header } from "./components/Header.tsx";
+import { AttentionCenter } from "./components/AttentionCenter.tsx";
 import { shouldUseBottomSheet } from "./components/ui/AdaptivePopover.tsx";
 import type { HostBinding, HostRow } from "./hostPicker.ts";
-import type { KlankerInstance, WorkspaceRow } from "./types/klanker.ts";
+import type { KlankerInstance, NotificationItem, WorkspaceRow } from "./types/klanker.ts";
 
 const inst = {
   id: "local",
@@ -25,6 +26,12 @@ async function click(el: Element) {
   await act(async () => {
     el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await new Promise((res) => setTimeout(res, 30));
+  });
+}
+
+async function settle(ms = 50) {
+  await act(async () => {
+    await new Promise((res) => setTimeout(res, ms));
   });
 }
 
@@ -80,7 +87,7 @@ describe("mobile native shell regression", () => {
         onOpenPalette: () => {},
         onToggleWorkbench: () => {},
         workspaceMenu: workspaceMenuProps(rows),
-        notificationCenter: React.createElement("button", { type: "button", "aria-label": "Notifications" }, "bell"),
+        notificationCenter: React.createElement("button", { type: "button", "aria-label": "Attention center" }, "attention"),
       })
     );
     try {
@@ -105,6 +112,73 @@ describe("mobile native shell regression", () => {
     }
   });
 
+  it("unifies action-required decisions and the activity feed behind one attention bell", async () => {
+    const notification: NotificationItem = {
+      id: "n1",
+      ts: 1,
+      created_at: new Date().toISOString(),
+      type: "system",
+      severity: "info",
+      title: "Relay updated",
+      body: "activity body",
+      url: "",
+      workspace: "alpha",
+      read: false,
+    };
+    const origFetch = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async (input: unknown) => {
+      const url = typeof input === "string" ? input : (input as { url: string }).url;
+      if (url.includes("/v1/needs-you")) {
+        return new Response(JSON.stringify({
+          ok: true,
+          items: [{
+            id: "ny1",
+            type: "approval",
+            title: "Approve release migration",
+            recommended_action: "inspect evidence, then approve",
+            status: "open",
+            workspace: "alpha",
+            created_at: new Date().toISOString(),
+          }],
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const r = await renderInDom(
+      <AttentionCenter
+        instance={inst}
+        items={[notification]}
+        unreadCount={1}
+        onMarkRead={() => {}}
+        onDismiss={() => {}}
+        onMarkAllRead={() => {}}
+        onOpenSettings={() => {}}
+      />
+    );
+    try {
+      await settle(80);
+      const bell = document.querySelector('[data-testid="attention-bell"]') as HTMLButtonElement;
+      assert.ok(bell, "unified attention bell missing");
+      assert.equal((document.querySelector('[data-testid="attention-badge"]')?.textContent || "").trim(), "2", "combined urgent+unread badge count wrong");
+      assert.equal((document.querySelector('[data-testid="attention-urgent-count"]')?.textContent || "").trim(), "1", "urgent NeedsYou count not highlighted");
+      await click(bell);
+      assert.ok(document.querySelector('[data-testid="attention-center"]'), "attention popover missing");
+      assert.ok(document.querySelector('[data-testid="attention-action-panel"]'), "Action Required default tab missing");
+      assert.ok(document.body.textContent?.includes("Approve release migration"), "NeedsYou item missing");
+      for (const action of ["approve", "reject", "snooze", "reply"]) {
+        assert.ok(document.querySelector(`[data-testid="needsyou-${action}-ny1"]`), `${action} action missing`);
+      }
+      await click(document.querySelector('[data-testid="attention-tab-activity"]') as Element);
+      assert.ok(document.querySelector('[data-testid="attention-activity-panel"]'), "Activity tab missing");
+      assert.ok(document.querySelector('[data-testid="notification-center"]'), "shared notification feed missing");
+      assert.ok(document.body.textContent?.includes("Relay updated"), "activity item missing");
+      assert.equal(document.querySelector('[data-testid="attention-action-panel"]'), null, "Action Required panel did not unmount");
+    } finally {
+      r.unmount();
+      (globalThis as { fetch: unknown }).fetch = origFetch;
+    }
+  });
+
   it("promotes host switching to a compact shared picker without crowding notifications or overflow", async () => {
     const switches: string[] = [];
     const rows: HostRow[] = [
@@ -122,10 +196,7 @@ describe("mobile native shell regression", () => {
       onOpenPalette: () => {},
       onToggleWorkbench: () => {},
     };
-    const notificationCenter = React.createElement(React.Fragment, null,
-      React.createElement("button", { type: "button", "aria-label": "Needs you", className: "h-11 w-11" }, "need"),
-      React.createElement("button", { type: "button", "aria-label": "Notifications", className: "h-11 w-11" }, "bell")
-    );
+    const notificationCenter = React.createElement("button", { type: "button", "aria-label": "Attention center", className: "h-11 w-11" }, "attention");
     const r = await renderInDom(
       React.createElement(Header, {
         ...headerProps,
@@ -143,7 +214,7 @@ describe("mobile native shell regression", () => {
       const html = r.html();
       assert.ok(html.includes("grid-cols-[minmax(0,1fr)_auto_44px_44px]"), "host-choice mobile grid missing");
       assert.equal(document.querySelector('[data-testid="topbar-live-voice"]'), null, "pinned mobile live-voice button must stay removed");
-      for (const label of ["Needs you", "Notifications", "Switch host", "More actions"]) {
+      for (const label of ["Attention center", "Switch host", "More actions"]) {
         const button = document.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
         assert.ok(button, `${label} button missing`);
         assert.equal(button.disabled, false, `${label} button is not clickable`);
@@ -151,7 +222,7 @@ describe("mobile native shell regression", () => {
       const cluster = document.querySelector('[data-testid="mobile-notification-cluster"]') as HTMLElement;
       assert.ok(cluster, "notification cluster missing");
       assert.equal(cluster.className.includes("w-11"), false, "notification cluster boxed into 44px");
-      assert.equal(cluster.querySelectorAll("button").length, 2, "two-button notification cluster missing");
+      assert.equal(cluster.querySelectorAll("button").length, 1, "unified one-button attention cluster missing");
 
       const trigger = document.querySelector('button[aria-label="Switch host"]') as HTMLButtonElement;
       await click(trigger);
@@ -170,7 +241,7 @@ describe("mobile native shell regression", () => {
 
       const more = document.querySelector('button[aria-label="More actions"]') as HTMLButtonElement;
       await click(more);
-      assert.equal(document.querySelectorAll('[data-testid="mobile-action-live-voice"]').length, 1, "overflow must contain exactly one Live voice row");
+      assert.equal(document.querySelector('[data-testid="mobile-action-live-voice"]'), null, "fake Live voice overflow row must stay removed");
       assert.equal(document.querySelector('[data-testid="mobile-plugin-section"]'), null, "plugin inventory must not render in the overflow sheet");
     } finally {
       r.unmount();
@@ -263,14 +334,14 @@ describe("mobile native shell regression", () => {
       "BottomSheet open={mobileMenuOpen}",
       "Command palette / Search",
       "Export chat",
-      "Workshop map",
       "Workbench",
-      "Settings",
+      "App settings",
     ]) assert.ok(header.includes(needle), `mobile overflow missing ${needle}`);
+    assert.equal(header.includes("Workshop map"), false, "redundant workshop overflow row resurrected");
     assert.equal(header.includes("mobile-action-host"), false, "host switching must live in the app-bar monitor button, not the overflow sheet");
     assert.equal(header.includes("mobile-plugin-section"), false, "plugin inventory must stay out of the mobile overflow sheet");
     assert.equal(header.includes("pluginEntries"), false, "mobile pluginEntries pipeline still present in Header");
-    assert.equal((header.match(/mobile-action-live-voice/g) || []).length, 1, "overflow must own exactly one Live voice row");
+    assert.equal(header.includes("mobile-action-live-voice"), false, "fake Live voice overflow row still present");
     assert.equal(header.includes('data-testid="topbar-live-voice"'), false, "pinned mobile live-voice trigger still present");
     const app = src("src/App.tsx");
     assert.equal(app.includes("mobilePluginEntries"), false, "mobile pluginEntries pipeline still present in App");
@@ -297,6 +368,16 @@ describe("mobile native shell regression", () => {
     assert.ok(dialog.includes("bg-black/75 backdrop-blur-[2px]"), "strong opaque scrim missing");
     assert.ok(src("src/components/SettingsPanel.tsx").includes("mobileFullScreen"), "SettingsPanel does not opt into mobile fullscreen");
     assert.ok(src("src/components/WorkspaceModal.tsx").includes("mobileFullScreen"), "WorkspaceModal does not opt into mobile fullscreen");
+    assert.ok(src("src/components/WorkspaceModal.tsx").includes("Activity / Agent Threads"), "operational inbox/A2A tab is not clearly separated from settings configuration");
+  });
+
+  it("keeps voice vocabulary honest: read-aloud speech controls, not a fake live-voice surface", () => {
+    const voice = src("src/components/VoicePanel.tsx");
+    assert.ok(voice.includes("Voice &amp; speech"), "VoicePanel is not labelled Voice & speech");
+    assert.ok(voice.includes("Read replies aloud"), "read-aloud label missing");
+    assert.equal(voice.includes("Live voice"), false, "Live voice vocabulary leaked into VoicePanel");
+    const header = src("src/components/Header.tsx");
+    assert.equal(header.includes("Live voice"), false, "Live voice chrome leaked into Header");
   });
 
   it("wires workspace labels into the native missions and specialists surfaces", () => {

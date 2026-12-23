@@ -150,20 +150,27 @@ def _read_store_raw(
     callers preserve the historical compile-closed behavior for malformed or
     absent replication state; strict callers get the underlying SQLite error
     so management routes can answer a typed busy/unavailable response.
+
+    Reads go through the process-wide query-only WAL pool.  The cached
+    snapshot key includes the entity/prefix selection and is republished only
+    when ``PRAGMA data_version`` plus the database/WAL file signatures are
+    unchanged across the read transaction, so local or peer replication writes
+    invalidate deterministically on the very next read.
     """
     path = Path(store_path)
-    types = _registry_types()
+    registry_types = _registry_types()
     if not path.is_file():
-        return types, {}
-    conn = None
-    try:
-        conn = _connect_store_readonly(path, timeout=timeout)
+        return registry_types, {}
+    entity_key = None if entities is None else tuple(sorted(str(item) for item in entities))
+    if entity_key == ():
+        return registry_types, {}
+
+    def load(conn) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+        types = _registry_types()
         types.update(_attr_types(conn))
         params: list[str] = []
         where = ""
         if entities is not None:
-            if not entities:
-                return types, {}
             where = "WHERE e IN (%s)" % ",".join("?" for _ in entities)
             params.extend(entities)
         elif prefix:
@@ -175,14 +182,21 @@ def _read_store_raw(
         ):
             rows.setdefault(str(entity), {})[str(attr)] = str(value)
         return types, rows
+
+    try:
+        from .store_pool import SNAPSHOTS
+
+        return SNAPSHOTS.get_or_load(
+            path,
+            ("ownership-raw", str(prefix), entity_key),
+            load,
+            timeout=timeout,
+        )
     except Exception as exc:
         if strict or sqlite_busy_error(exc):
             raise
         log.warning("ownership store read failed for %s prefix %s", path, prefix, exc_info=True)
-        return types, {}
-    finally:
-        if conn is not None:
-            conn.close()
+        return registry_types, {}
 
 
 def _diff_store_records(
@@ -233,7 +247,15 @@ def _ingest_ownership_datoms(
         )
         if res.refused:
             raise RuntimeError(f"ownership write refused: {res.refused} datoms")
-        return bool(res.applied)
+        applied = bool(res.applied)
+        if applied:
+            try:
+                from .store_pool import SNAPSHOTS
+
+                SNAPSHOTS.invalidate_path(path)
+            except Exception:  # noqa: BLE001 - data_version invalidation is the durable guard
+                pass
+        return applied
     finally:
         conn.close()
 
@@ -453,9 +475,31 @@ def read_user_devices(
     strict: bool = False,
     timeout: float = 0.25,
 ) -> list[dict]:
-    rows, _raw, _types = _read_user_device_state(
-        host, uid, strict=strict, timeout=timeout)
-    return rows
+    """Owner-device catalog rows through the normalized snapshot cache.
+
+    The outer cache stores exactly the hot management shape; datom decode and
+    normalization rerun only when SQLite's data_version/file fingerprint moves.
+    """
+    path = user_store_path(host, uid)
+    if not Path(path).is_file():
+        return []
+
+    def load(_conn) -> list[dict]:
+        rows, _raw, _types = _read_user_device_state(
+            host, uid, strict=strict, timeout=timeout)
+        return rows
+
+    try:
+        from .store_pool import SNAPSHOTS
+
+        return SNAPSHOTS.get_or_load(
+            path, ("user-devices-normalized", str(uid), bool(strict)), load, timeout=timeout)
+    except Exception as exc:
+        if strict or sqlite_busy_error(exc):
+            raise
+        rows, _raw, _types = _read_user_device_state(
+            host, uid, strict=strict, timeout=timeout)
+        return rows
 
 
 def _lifecycle_epoch(value=None, existing=None) -> int:
@@ -557,24 +601,37 @@ def restore_user_workspace(host_dir, uid: str, ws_id: str, *, node: str = "local
 
 
 def read_user_workspaces(host, uid: str) -> list[dict]:
-    rows = read_store_records(user_store_path(host, uid), f"user_ws:{uid}/")
-    out = []
-    for row in rows:
-        row = dict(row)
-        row["uid"] = uid
-        row["workspace_id"] = str(row.get("user_ws:workspace_id") or row["entity"].rsplit("/", 1)[-1])
-        row["role"] = str(row.get("user_ws:role") or "")
-        row["status"] = str(row.get("user_ws:status") or "active")
-        row["hub_url"] = str(row.get("user_ws:hub_url") or "")
-        row["grant_sig"] = str(row.get("user_ws:grant_sig") or "")
-        row["joined_at"] = str(row.get("user_ws:joined_at") or "")
-        row["deleted_at"] = str(row.get("user_ws:deleted_at") or "")
-        try:
-            row["lifecycle_epoch"] = int(row.get("user_ws:lifecycle_epoch") or 0)
-        except (TypeError, ValueError):
-            row["lifecycle_epoch"] = 0
-        out.append(row)
-    return sorted(out, key=lambda r: r["workspace_id"])
+    path = user_store_path(host, uid)
+    if not Path(path).is_file():
+        return []
+
+    def load(_conn) -> list[dict]:
+        rows = read_store_records(path, f"user_ws:{uid}/")
+        out = []
+        for row in rows:
+            row = dict(row)
+            row["uid"] = uid
+            row["workspace_id"] = str(row.get("user_ws:workspace_id") or row["entity"].rsplit("/", 1)[-1])
+            row["role"] = str(row.get("user_ws:role") or "")
+            row["status"] = str(row.get("user_ws:status") or "active")
+            row["hub_url"] = str(row.get("user_ws:hub_url") or "")
+            row["grant_sig"] = str(row.get("user_ws:grant_sig") or "")
+            row["joined_at"] = str(row.get("user_ws:joined_at") or "")
+            row["deleted_at"] = str(row.get("user_ws:deleted_at") or "")
+            try:
+                row["lifecycle_epoch"] = int(row.get("user_ws:lifecycle_epoch") or 0)
+            except (TypeError, ValueError):
+                row["lifecycle_epoch"] = 0
+            out.append(row)
+        return sorted(out, key=lambda r: r["workspace_id"])
+
+    try:
+        from .store_pool import SNAPSHOTS
+
+        return SNAPSHOTS.get_or_load(
+            path, ("user-workspaces-normalized", str(uid)), load, timeout=0.25)
+    except Exception:  # noqa: BLE001 - legacy catalog reads are fail-closed-empty, never route-fatal
+        return load(None)
 
 
 def upsert_workspace_member(ws, uid: str, *, node: str = "local", **row) -> bool:
@@ -597,18 +654,31 @@ def upsert_workspace_member(ws, uid: str, *, node: str = "local", **row) -> bool
 
 def read_workspace_members(ws) -> list[dict]:
     ws_id = str(getattr(ws, "id", "") or "").strip()
-    rows = read_store_records(Path(ws.dir) / "store.db", f"ws_member:{ws_id}/")
-    out = []
-    for row in rows:
-        row = dict(row)
-        row["uid"] = str(row.get("ws_member:uid") or row["entity"].rsplit("/", 1)[-1])
-        row["role"] = str(row.get("ws_member:role") or "")
-        row["status"] = str(row.get("ws_member:status") or "active")
-        row["granted_by"] = str(row.get("ws_member:granted_by") or "")
-        row["grant_sig"] = str(row.get("ws_member:grant_sig") or "")
-        row["updated_at"] = str(row.get("ws_member:updated_at") or "")
-        out.append(row)
-    return sorted(out, key=lambda r: r["uid"])
+    path = Path(ws.dir) / "store.db"
+    if not path.is_file():
+        return []
+
+    def load(_conn) -> list[dict]:
+        rows = read_store_records(path, f"ws_member:{ws_id}/")
+        out = []
+        for row in rows:
+            row = dict(row)
+            row["uid"] = str(row.get("ws_member:uid") or row["entity"].rsplit("/", 1)[-1])
+            row["role"] = str(row.get("ws_member:role") or "")
+            row["status"] = str(row.get("ws_member:status") or "active")
+            row["granted_by"] = str(row.get("ws_member:granted_by") or "")
+            row["grant_sig"] = str(row.get("ws_member:grant_sig") or "")
+            row["updated_at"] = str(row.get("ws_member:updated_at") or "")
+            out.append(row)
+        return sorted(out, key=lambda r: r["uid"])
+
+    try:
+        from .store_pool import SNAPSHOTS
+
+        return SNAPSHOTS.get_or_load(
+            path, ("workspace-members-normalized", str(ws_id)), load, timeout=0.25)
+    except Exception:  # noqa: BLE001 - member projection absence/compile failure is the historical empty set
+        return load(None)
 
 
 def device_sync_path(host) -> Path:

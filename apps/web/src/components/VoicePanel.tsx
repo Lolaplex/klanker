@@ -26,10 +26,10 @@ export function VoicePanel({
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="voice-panel">
       <div className="mx-auto flex w-full max-w-xl flex-col gap-4 px-4 py-6">
         <header>
-          <h1 className="text-sm font-semibold text-ink-primary">Voice</h1>
+          <h1 className="text-sm font-semibold text-ink-primary">Voice &amp; speech</h1>
           <p className="mt-1 text-[12px] leading-relaxed text-ink-dim">
-            Speak with the Herder main stream. Voice output reads assistant replies aloud;
-            speech-to-text depends on the relay's STT configuration.
+            Read assistant replies aloud or inspect speech-to-text readiness. Dictation
+            itself stays in the composer microphone control.
           </p>
         </header>
 
@@ -83,7 +83,7 @@ export function VoicePanel({
                 onClick={onOpenSettings}
                 className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-subtle px-3 font-mono text-[11px] text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary"
               >
-                <Settings className="h-3.5 w-3.5" /> Settings
+                <Settings className="h-3.5 w-3.5" /> App settings
               </button>
             ) : null}
           </div>

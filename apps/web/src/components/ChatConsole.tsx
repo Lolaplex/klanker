@@ -1,7 +1,6 @@
 import { Bot, Copy, GitFork, Info, Paperclip, RotateCcw, User, Volume2 } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { focusWithoutScroll, shouldSubmitOnEnter } from "../chatUi";
-import type { HostBinding, HostRow } from "../hostPicker";
 import { api } from "../services/api";
 import { sessionEventsKey } from "../services/sessionCache";
 import { injectSteer, speakText } from "../services/streamExtrasApi";
@@ -85,14 +84,6 @@ interface ChatConsoleProps {
   providersDisabled?: boolean;
   onRefreshProviders?: () => void;
   onOpenProviderSettings?: () => void;
-  /** Per-chat host picker state (klanker#152); null hides the chip. */
-  host?: {
-    rows: HostRow[];
-    binding: HostBinding;
-    switching: boolean;
-    note: string | null;
-    onSwitch: (deviceId: string) => void;
-  } | null;
   /** Label of the remote host whose turn paused for this approval —
    *  renders the remote banner variant inside the approval card. */
   remoteApprovalLabel?: string | null;

@@ -7,7 +7,7 @@
  * Pure functions only: no DOM, no fetch — runs under node --test.
  */
 import type { WorkspaceHosts, WorkspaceRow } from "./types/klanker.ts";
-import { friendlyHostName, hostRowMatches } from "./hostPicker.ts";
+import { canonicalWorkspaceHostRows, friendlyHostName, hostRowMatches } from "./hostPicker.ts";
 import { normalizeSyncPolicy } from "./wsShare.ts";
 
 /** One row per workspace id; later rows union over earlier ones (a synced
@@ -59,7 +59,7 @@ export function wsSyncBadge(
       tooltip: hosts.sync_error || "sync rejected by hub — workspace ID may collide",
     };
   }
-  const n = hosts?.hosts?.length ?? ws.sync_hosts?.length ?? 0;
+  const n = hosts ? canonicalWorkspaceHostRows(hosts).length : (ws.sync_hosts?.length ?? 0);
   return {
     kind: "synced",
     count: n,

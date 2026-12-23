@@ -86,6 +86,14 @@ export function originHostLabel(
   return friendlyHostName(id);
 }
 
+/** Execution-capable workspace host rows. `via` is transport provenance
+ *  (local/channel/hub), never a capability bit: a real member reached through
+ *  the hub remains selectable compute. Only the synthesized infrastructure
+ *  row carries `role: "hub"` and is excluded. */
+export function isComputeHostRow(row: Pick<WorkspaceHost, "role"> | null | undefined): boolean {
+  return String(row?.role || "member").trim().toLowerCase() !== "hub";
+}
+
 /** The host chip is execution information, not ambient presence chrome.
  *  It becomes interactive/prominent only when there is a real compute choice
  *  (two or more online compute hosts) or when a local repo/workdir pin makes
@@ -98,7 +106,7 @@ export function hostPickerVisible(
   const rows = canonicalWorkspaceHostRows(hosts);
   if (!rows.length) return false;
   if (opts.repoPinned) return true;
-  const onlineCompute = rows.filter((h) => !!h.online && h.role !== "hub" && h.via !== "hub");
+  const onlineCompute = rows.filter((h) => !!h.online && isComputeHostRow(h));
   return onlineCompute.length > 1;
 }
 
@@ -144,11 +152,12 @@ export function canonicalWorkspaceHostRows(payload: WorkspaceHosts | null | unde
   return [...rows.values()];
 }
 
-/** Picker rows: strictly the payload's member set (self included).
+/** Picker rows: the payload's execution-capable member set (self included);
+ *  synthesized hub infrastructure never appears as a chat execution target.
  *  Display order: self, then online members, then offline — alphabetical
  *  inside each tier. */
 export function hostPickerRows(payload: WorkspaceHosts | null | undefined): HostRow[] {
-  const hosts = canonicalWorkspaceHostRows(payload);
+  const hosts = canonicalWorkspaceHostRows(payload).filter(isComputeHostRow);
   const rows: HostRow[] = hosts.map((h: WorkspaceHost) => ({
     deviceId: h.device_id,
     label: friendlyHostName(h.device_id, h.label),

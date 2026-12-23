@@ -9,8 +9,8 @@ import assert from "node:assert/strict";
 const { validateManifest, renderKind, tierAllows } = await import("./plugins/types.ts");
 const { PluginHost, PluginScope, pluginAssetUrl } = await import("./plugins/host.ts");
 const { registerNativeTab, nativeTabMount } = await import("./plugins/nativeMounts.ts");
-const { BUILTIN_PLUGINS } = await import("./plugins/builtin.ts");
-const { loadRibbonOrder, saveRibbonOrder } = await import("./plugins/usePlugins.ts");
+const { BUILTIN_PLUGINS, builtinPluginsForMode } = await import("./plugins/builtin.ts");
+const { klankerDebugMode, loadPinnedPlugins, loadRibbonOrder, savePinnedPlugins, saveRibbonOrder } = await import("./plugins/usePlugins.ts");
 
 const WS_PLUGIN = {
   origin: "workspace" as const,
@@ -90,6 +90,32 @@ test("PluginHost contribution views: ribbon defaults + sidebarItems", () => {
   assert.equal(overlays[0]?.title, "Mini board");
 });
 
+test("navEntries derive stable plugin routes and keep only shell-navigable actions", () => {
+  const host = new PluginHost({} as any, "ws_1");
+  const customOnly = {
+    ...WS_PLUGIN,
+    manifest: {
+      ...WS_PLUGIN.manifest,
+      contributions: {
+        sidebarItems: [{ id: "custom", tooltip: "Custom command", action: "command:custom" }],
+        sidebarDefault: false,
+      },
+    },
+  };
+  const nav = host.navEntries([WS_PLUGIN, customOnly]);
+  const board = nav.find((entry) => entry.key === "ws.board:board");
+  assert.equal(board?.viewId, "plugin:ws.board:board");
+  assert.equal(board?.action, "tab:board");
+  assert.ok(nav.some((entry) => entry.key === "ws.board:mini" && entry.action === "overlay:mini"), "navigable overlay contribution missing");
+  assert.equal(nav.some((entry) => entry.key === "ws.board:custom"), false, "custom non-navigation action leaked into primary navigation registry");
+});
+
+test("builtin probe is debug-gated out of the normal registry", () => {
+  assert.equal(builtinPluginsForMode(false).some((plugin) => plugin.manifest.id === "builtin.probe"), false);
+  assert.equal(builtinPluginsForMode(true).some((plugin) => plugin.manifest.id === "builtin.probe"), true);
+  assert.ok(builtinPluginsForMode(false).some((plugin) => plugin.manifest.id === "builtin.workshop"), "normal builtin registry lost workshop");
+});
+
 test("ribbon opt-out: sidebarDefault false suppresses auto entries", () => {
   const host = new PluginHost({} as any, "ws_1");
   const quiet = {
@@ -148,4 +174,32 @@ test("ribbon order persistence round-trips through localStorage", () => {
   saveRibbonOrder("inst1", "ws1", ["a:1", "b:2"]);
   assert.deepEqual(loadRibbonOrder("inst1", "ws1"), ["a:1", "b:2"]);
   assert.deepEqual(loadRibbonOrder("inst1", "ws2"), []);
+});
+
+test("pinned plugin persistence round-trips deduped contribution keys per workspace", () => {
+  const store = new Map<string, string>();
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: () => {},
+  };
+  savePinnedPlugins("inst1", "ws1", ["ws.board:board", "ws.board:board", "builtin.meet:meet"]);
+  assert.deepEqual(loadPinnedPlugins("inst1", "ws1"), ["ws.board:board", "builtin.meet:meet"]);
+  assert.deepEqual(loadPinnedPlugins("inst1", "ws2"), []);
+  savePinnedPlugins("inst1", "ws1", []);
+  assert.deepEqual(loadPinnedPlugins("inst1", "ws1"), []);
+});
+
+test("klankerDebugMode reads only the explicit klanker.debug=1 operator opt-in", () => {
+  const store = new Map<string, string>();
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: (k: string) => { store.delete(k); },
+  };
+  assert.equal(klankerDebugMode(), false);
+  store.set("klanker.debug", "true");
+  assert.equal(klankerDebugMode(), false);
+  store.set("klanker.debug", "1");
+  assert.equal(klankerDebugMode(), true);
 });

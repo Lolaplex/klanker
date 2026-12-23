@@ -276,12 +276,14 @@ class DaemonTests(unittest.TestCase):
                 p2 = daemon.daemon_pid_path()
                 l2 = daemon.serve_log_path()
         self.assertNotEqual(s1, s2)
-        self.assertEqual(s1, h1 / "run" / "serve.json")
+        # Host path resolution canonicalizes macOS /var symlinks to /private/var;
+        # compare the resolved file identities rather than one spelling.
+        self.assertEqual(s1.resolve(), (h1 / "run" / "serve.json").resolve())
         self.assertEqual(p1, s1)
-        self.assertEqual(l1, h1 / "logs" / "serve.log")
-        self.assertEqual(s2, h2 / "run" / "serve.json")
+        self.assertEqual(l1.resolve(), (h1 / "logs" / "serve.log").resolve())
+        self.assertEqual(s2.resolve(), (h2 / "run" / "serve.json").resolve())
         self.assertEqual(p2, s2)
-        self.assertEqual(l2, h2 / "logs" / "serve.log")
+        self.assertEqual(l2.resolve(), (h2 / "logs" / "serve.log").resolve())
 
     def test_read_pid_precedence_and_legacy_fallbacks(self):
         """serve.json > <host>/run/serve.pid > ~/.klanker/daemon.pid."""

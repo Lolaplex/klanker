@@ -4,7 +4,7 @@ import type { KlankerInstance, ProviderRow } from "../types/klanker";
 import { api, type AgentAuthSession } from "../services/api";
 import { isDesktopRuntime, openExternalUrl } from "../services/desktopApi";
 import { dialogs } from "../services/dialogs";
-import { fetchSWR, invalidateSWR, mutateSWR, peekSWR, swrKey, useSWR } from "../services/swrCache";
+import { fetchSWR, invalidateSWR, mutateSWR, peekSWR, swrKey, useSWR } from "../hooks/useSWR";
 import { providerCatalogKey, providerRowsKey } from "../services/sessionCache";
 import {
   CURATED_PROVIDER_PRESETS,

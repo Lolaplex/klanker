@@ -4,8 +4,8 @@ area: cli
 needs: [shell-ia-wave-s2-attention-topbar]
 accept: "cd apps/web && pnpm exec tsc --noEmit && node --import ./src/testing/register-tsx.mjs --experimental-strip-types --test src/main3PrimaryRail.test.tsx src/pluginRibbonLayout.test.tsx src/plugins.test.ts"
 surface: web
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: klanker@202673f
 ---
 

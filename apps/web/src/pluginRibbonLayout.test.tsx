@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { PluginGalleryPanel } from "./components/PluginGalleryPanel.tsx";
 import { readFileSync } from "node:fs";
 import { PluginHost, type RibbonEntry } from "./plugins/host.ts";
-import { BUILTIN_PLUGINS } from "./plugins/builtin.ts";
+import { builtinPluginsForMode } from "./plugins/builtin.ts";
 
 const entries: RibbonEntry[] = [
   {
@@ -104,7 +104,20 @@ describe("plugin gallery/mobile layout", () => {
     }
   });
 
-  it("groups the mobile inventory into Surfaces and Installed plugins without a duplicate Specialists shortcut", async () => {
+  it("hides the Computer Use escape hatch unless the shell explicitly enables debug surfaces", async () => {
+    setDesktopMode(false);
+    const r = await renderInDom(
+      <PluginGalleryPanel entries={entries} order={[]} plugins={[]} onAction={() => {}} />
+    );
+    try {
+      assert.equal(document.querySelector('[data-testid="plugin-gallery-open-computer-use"]'), null, "Computer Use surfaced without the debug escape hatch");
+      assert.equal(document.querySelector('[data-testid="plugin-gallery-mobile-home"]'), null, "empty Surfaces section rendered without enabled surfaces");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("groups the mobile inventory into Surfaces and Installed plugins when the debug surface escape hatch is enabled", async () => {
     setDesktopMode(false);
     const opened: string[] = [];
     const r = await renderInDom(
@@ -139,7 +152,7 @@ describe("plugin gallery/mobile layout", () => {
       const list = document.querySelector('[data-testid="plugin-gallery-list"]') as HTMLElement;
       assert.ok(list, "gallery list missing");
       assert.deepEqual(
-        Array.from(list.querySelectorAll("li > button")).map((button) => button.getAttribute("data-testid")),
+        Array.from(list.querySelectorAll('li [data-testid^="plugin-gallery-"]')).map((button) => button.getAttribute("data-testid")),
         ['plugin-gallery-two:beta', 'plugin-gallery-one:alpha'],
         "ribbon order not preserved"
       );
@@ -155,6 +168,44 @@ describe("plugin gallery/mobile layout", () => {
         second.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
       });
       assert.deepEqual(actions.map((entry) => [entry.key, entry.action]), [["one:alpha", "tab:alpha"], ["two:beta", "overlay:beta"]]);
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("exposes pin state plus pin and reorder controls on each installed row", async () => {
+    const pins: [string, boolean][] = [];
+    const moves: [string, number][] = [];
+    const r = await renderInDom(
+      <PluginGalleryPanel
+        entries={entries}
+        order={["one:alpha", "two:beta"]}
+        plugins={[]}
+        pinnedKeys={new Set(["two:beta"])}
+        onAction={() => {}}
+        onTogglePin={(entry, pinned) => pins.push([entry.key, pinned])}
+        onReorder={(key, direction) => moves.push([key, direction])}
+      />
+    );
+    try {
+      const pinnedRow = document.querySelector('[data-testid="plugin-gallery-two:beta"]') as HTMLButtonElement;
+      assert.ok(pinnedRow.textContent?.includes("pinned"), "pinned row does not indicate navigation state");
+      const pinBeta = document.querySelector('[data-testid="plugin-pin-two:beta"]') as HTMLButtonElement;
+      const pinAlpha = document.querySelector('[data-testid="plugin-pin-one:alpha"]') as HTMLButtonElement;
+      assert.equal(pinBeta.getAttribute("aria-pressed"), "true", "pinned state not pressed");
+      assert.equal(pinAlpha.getAttribute("aria-pressed"), "false", "unpinned state incorrectly pressed");
+      const firstUp = document.querySelector('[data-testid="plugin-move-up-one:alpha"]') as HTMLButtonElement;
+      const secondUp = document.querySelector('[data-testid="plugin-move-up-two:beta"]') as HTMLButtonElement;
+      const secondDown = document.querySelector('[data-testid="plugin-move-down-two:beta"]') as HTMLButtonElement;
+      assert.equal(firstUp.disabled, true, "first row can move above the inventory");
+      assert.equal(secondDown.disabled, true, "last row can move below the inventory");
+      await act(async () => {
+        pinAlpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        pinBeta.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        secondUp.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+      assert.deepEqual(pins, [["one:alpha", false], ["two:beta", true]]);
+      assert.deepEqual(moves, [["two:beta", -1]]);
     } finally {
       r.unmount();
     }
@@ -176,13 +227,14 @@ describe("plugin gallery/mobile layout", () => {
     }
   });
 
-  it("omits duplicated builtin Missions while preserving real builtin entry behavior", async () => {
+  it("omits duplicated builtin Missions while preserving debug-enabled builtin entry behavior", async () => {
     const host = new PluginHost({} as never, "alpha");
-    const builtinEntries = host.ribbonEntries([...BUILTIN_PLUGINS]);
+    const debugBuiltins = builtinPluginsForMode(true);
+    const builtinEntries = host.ribbonEntries(debugBuiltins);
     assert.ok(!builtinEntries.some((entry) => entry.key === "builtin.missions:missions"), "builtin missions still exposed as a ribbon entry");
     const actions: RibbonEntry[] = [];
     const r = await renderInDom(
-      <PluginGalleryPanel entries={builtinEntries} order={[]} plugins={BUILTIN_PLUGINS} onAction={(entry) => actions.push(entry)} />
+      <PluginGalleryPanel entries={builtinEntries} order={[]} plugins={debugBuiltins} onAction={(entry) => actions.push(entry)} />
     );
     try {
       assert.equal(document.querySelector('[data-testid="plugin-gallery-builtin.missions:missions"]'), null, "Missions row duplicated in gallery");
