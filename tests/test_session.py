@@ -770,3 +770,25 @@ def test_main_cli_session_gate_prints_json(tmp_path, monkeypatch, capsys):
     out2 = _json.loads(capsys.readouterr().out)
     assert rc2 == 0
     assert out2["bound"] is True and out2["already_bound"] is True
+
+
+def test_session_gate_binds_when_git_not_installed(tmp_path, monkeypatch):
+    """Non-developer hosts without `git` on PATH must still bind sessions
+    instead of letting FileNotFoundError escape _git_ok into a decline."""
+    import klanker.session as session_mod
+
+    h = _gate_host(tmp_path, monkeypatch)
+    h.create("wgate")
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.setenv("AGENTS_WORKSPACE", "wgate")
+    monkeypatch.setenv("AGENTS_WORKDIR", str(workdir))
+
+    def _no_git(*_a, **_kw):
+        raise FileNotFoundError(2, "No such file or directory", "git")
+
+    monkeypatch.setattr(session_mod.subprocess, "run", _no_git)
+    res = session_mod.session_bind_gate("ses_nogit", "mcp.terminal.list")
+    assert res["bound"] is True
+    assert res["already_bound"] is False
+    assert res["workdir"] == ""
