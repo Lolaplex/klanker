@@ -363,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     # missing var runs their first host-local tool unbound (klanker#155).
     os.environ.setdefault(
         "AGENTS_SESSION_BIND_CMD",
-        f'"{sys.executable}" -m klanker _session-gate '
+        f'"{sys.executable}" -m klanker.session _session-gate '
         "{session} {tool}")
     # The harness specialist tool runs in a fresh subprocess and cannot
     # import klanker's canonical delegation lane. This argv-template seam

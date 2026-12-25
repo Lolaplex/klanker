@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import type { Options } from "react-markdown";
 import { assistantMarkdownRuntimeComponents, assistantMarkdownRuntimeOptions } from "../assistantMarkdownRuntime";
+import { normalizeAssistantMarkdown } from "../assistantMarkdown";
 import { containsMarkdownMath } from "../markdownMath";
 import { codeFenceText } from "../chatUi";
 import { CopyButton } from "./CopyButton";
@@ -85,7 +86,8 @@ export function loadMarkdownMath(): Promise<MathPlugins> {
 }
 
 export default function MarkdownRenderer({ text }: { text: string }) {
-  const needsMath = useMemo(() => containsMarkdownMath(text), [text]);
+  const cleanText = useMemo(() => normalizeAssistantMarkdown(text), [text]);
+  const needsMath = useMemo(() => containsMarkdownMath(cleanText), [cleanText]);
   const [math, setMath] = useState<MathPlugins | null>(null);
 
   useEffect(() => {
@@ -97,7 +99,7 @@ export default function MarkdownRenderer({ text }: { text: string }) {
     return () => { dead = true; };
   }, [needsMath]);
 
-  const hasCodeFence = useMemo(() => text.includes("```"), [text]);
+  const hasCodeFence = useMemo(() => cleanText.includes("```"), [cleanText]);
   const props: Options = useMemo(() => {
     const base = assistantMarkdownRuntimeOptions(hasCodeFence);
     return {
@@ -112,7 +114,7 @@ export default function MarkdownRenderer({ text }: { text: string }) {
   }, [math, needsMath, hasCodeFence]);
 
   if (needsMath && !math) {
-    return <div className="whitespace-pre-wrap">{text}</div>;
+    return <div className="whitespace-pre-wrap">{cleanText}</div>;
   }
-  return <Markdown {...props}>{text}</Markdown>;
+  return <Markdown {...props}>{cleanText}</Markdown>;
 }

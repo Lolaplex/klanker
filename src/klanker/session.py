@@ -711,8 +711,25 @@ def session_bind_gate(session_id: str, tool: str = "",
         bound_host = str(session_view(conn, session_id).get("host") or "").strip()
         if bound_host and bound_host != "local":
             if bound_host not in _own_device_ids(host):
-                # Bound to a DIFFERENT host — host-local tools must not
-                # run here; the caller misrouted the turn (klanker#155).
+                if _standalone_host():
+                    # Single-host desktop, no fleet peers: a foreign
+                    # bound_host can only be a STALE datom (e.g. synced
+                    # in from a since-revoked device or a reimaged box).
+                    # Self-heal by rebinding to this host's canonical id
+                    # instead of permanently declining every tool call.
+                    view = session_view(conn, session_id)
+                    bind_session(conn, session_id,
+                                 _canonical_device_id(host),
+                                 branch=str(view.get("branch") or ""),
+                                 repo=str(view.get("repo") or ""))
+                    out = {"bound": True,
+                           "workdir": _bound_workdir(conn, ws, session_id),
+                           "already_bound": False}
+                    _last_bind_result.update(out)
+                    return dict(out)
+                # Paired fleet: bound to a DIFFERENT live host — host-local
+                # tools must not run here; the caller misrouted the turn
+                # (klanker#155).
                 return _bind_declined(
                     f"session bound to {bound_host}")
             out = {"bound": True,
@@ -757,6 +774,22 @@ def session_bind_gate(session_id: str, tool: str = "",
 
 _last_bind_result: dict = {"bound": False, "workdir": "",
                          "already_bound": False}
+
+
+def _standalone_host() -> bool:
+    """True when this host has no fleet peers at all: no channel device
+    ids and no hub link rows. Anything unreadable is treated as paired
+    (fail closed — never self-heal a genuinely remote binding)."""
+    try:
+        if _own_channel_ids():
+            return False
+        from .remote_dispatch import _hub_rows
+
+        if _hub_rows():
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    return True
 
 
 def _canonical_device_id(host) -> str:
@@ -961,3 +994,31 @@ def cmd_session_gate(args) -> int:
         pass
     print(_json.dumps(out))
     return 0 if res.get("bound") else 2
+
+
+def _main_cli(argv) -> int:
+    """Lightweight ``python -m klanker.session`` entrypoint for the
+    harness bind hook (``AGENTS_SESSION_BIND_CMD``). Skips the heavy
+    ``klanker.__main__`` CLI import so subprocess binds finish fast on
+    Windows. Handles ``_session-gate <session> [tool]`` (the leading
+    ``_session-gate`` token is optional) and prints the W09 JSON
+    contract; exit 0 when bound, 2 when declined (fail closed)."""
+    args = [str(a) for a in argv if str(a).strip()]
+    if args and args[0] == "_session-gate":
+        args = args[1:]
+    if not args:
+        print(json.dumps({"bound": False, "workdir": "",
+                          "already_bound": False,
+                          "reason": "usage: _session-gate <session> [tool]"}))
+        return 2
+    _last_bind_result.update(
+        {"bound": False, "workdir": "", "already_bound": False})
+    res = session_bind_gate(args[0], args[1] if len(args) > 1 else "")
+    print(json.dumps(res))
+    return 0 if res.get("bound") else 2
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(_main_cli(sys.argv[1:]))

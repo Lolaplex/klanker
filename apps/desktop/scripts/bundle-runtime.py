@@ -220,12 +220,28 @@ def build_wheels(packages: list[str], suite_root: Path, wheels_dir: Path) -> Non
 
 
 def install_wheels(python_exe: Path, wheels_dir: Path, packages: list[str]) -> None:
-    """Install the lockstep packages into the bundled runtime. Non-suite
-    third-party deps still resolve from PyPI — the wheelhouse only pins
-    the suite itself to the lockstep checkouts."""
+    """Install the lockstep packages into the bundled runtime in two
+    phases: first resolve third-party deps (wheelhouse on the finder so
+    suite pins are visible), then `--no-deps --force-reinstall` the exact
+    local wheel files. A bare `pip install <names>` skips a wheel whose
+    version is already present (e.g. agents-store-0.0.1) and can prefer a
+    stale PyPI copy over the lockstep checkout — the force pass makes the
+    local bytes authoritative."""
     subprocess.run(
         [str(python_exe), "-m", "pip", "install", "--no-warn-script-location",
          "--find-links", str(wheels_dir), *packages],
+        check=True,
+    )
+    wheel_files: list[str] = []
+    for pkg in packages:
+        stem = pkg.replace("-", "_").lower()
+        matches = sorted(wheels_dir.glob(f"{stem}-*.whl"))
+        if not matches:
+            raise SystemExit(f"lockstep wheel missing for {pkg} in {wheels_dir}")
+        wheel_files.append(str(matches[-1]))
+    subprocess.run(
+        [str(python_exe), "-m", "pip", "install", "--no-deps", "--force-reinstall",
+         "--no-warn-script-location", *wheel_files],
         check=True,
     )
 

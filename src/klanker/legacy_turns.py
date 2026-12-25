@@ -404,7 +404,7 @@ def _terminal_payloads(entry: dict[str, Any], event: dict[str, Any]) -> list[dic
     return []
 
 
-def _finalize_kernel_run(run: str, entry: dict[str, Any]) -> None:
+def _finalize_kernel_run(run: str, entry: dict[str, Any], *, status: str = "done") -> None:
     import agents_relay.web as web
 
     with entry["cond"]:
@@ -425,6 +425,24 @@ def _finalize_kernel_run(run: str, entry: dict[str, Any]) -> None:
             web.run_done_hook(run, entry)
         except Exception:  # noqa: BLE001 - lease release never kills reap
             pass
+    supervisor = entry.get("supervisor")
+    if supervisor is not None:
+        journal = entry.get("journal")
+        last_seq = 0
+        if journal is not None:
+            try:
+                last_seq = journal.latest_seq(run)
+            except Exception:  # noqa: BLE001
+                last_seq = 0
+        try:
+            supervisor.mark_finished(
+                run,
+                status=status,
+                exit_code=(0 if status == "done" else 1),
+                last_seq=last_seq,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("run supervisor finish update failed for %s: %s", run, exc)
     web._schedule_reap(run, entry)
 
 
@@ -440,6 +458,7 @@ def _drive_kernel_chat_run(
 
     saw_output = False
     saw_terminal = False
+    saw_error = False
     submitted = bool(submit_response.get("ok"))
     try:
         web._publish(entry, {"type": "start", "run": run})
@@ -450,6 +469,7 @@ def _drive_kernel_chat_run(
             text = str(error.get("message") or "turn failed")
             web._publish(entry, {"type": "error", "text": text})
             saw_terminal = True
+            saw_error = True
         else:
             while True:
                 try:
@@ -475,6 +495,8 @@ def _drive_kernel_chat_run(
                             saw_output = True
                         if payload.get("type") in ("trailer", "error"):
                             saw_terminal = True
+                        if payload.get("type") == "error":
+                            saw_error = True
                         web._publish(entry, payload)
                     break
                 if event.get("event") != "delta":
@@ -489,17 +511,26 @@ def _drive_kernel_chat_run(
                     saw_output = True
                 if payload.get("type") in ("trailer", "error"):
                     saw_terminal = True
+                if payload.get("type") == "error":
+                    saw_error = True
                 web._publish(entry, payload)
         if submitted and not saw_terminal and not saw_output and not entry["cancel"].is_set():
             web._publish(entry, {"type": "error", "text": "turn ended before completing"})
     except Exception as exc:  # noqa: BLE001
         log.exception("kernel-backed web turn failed (run %s)", run)
+        saw_error = True
         web._publish(entry, {"type": "error", "text": str(exc) or exc.__class__.__name__})
     finally:
+        if entry["cancel"].is_set():
+            status = "canceled"
+        elif saw_error or (not saw_terminal and not saw_output):
+            status = "failed"
+        else:
+            status = "done"
         try:
             sub.close()
         finally:
-            _finalize_kernel_run(run, entry)
+            _finalize_kernel_run(run, entry, status=status)
 
 
 def chat_driver_factory(run: str, entry: dict[str, Any], params, config, handler) -> threading.Thread:

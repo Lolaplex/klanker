@@ -3,14 +3,14 @@ import { describe, it } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Markdown from "react-markdown";
-import { assistantMarkdownComponents, assistantMarkdownOptions } from "./assistantMarkdown.ts";
+import { assistantMarkdownComponents, assistantMarkdownOptions, normalizeAssistantMarkdown } from "./assistantMarkdown.ts";
 
 function render(markdown: string): string {
   return renderToStaticMarkup(
     React.createElement(Markdown, {
       ...assistantMarkdownOptions(),
       components: assistantMarkdownComponents(),
-      children: markdown,
+      children: normalizeAssistantMarkdown(markdown),
     })
   );
 }
@@ -70,5 +70,24 @@ describe("mermaid fence safety", () => {
     assert.equal(/<script\b/i.test(html), false);
     assert.match(html, /&lt;script&gt;/);
     assert.equal(/<svg\b/i.test(html), false);
+  });
+});
+
+describe("leaked timestamp tags", () => {
+  it("strips a <ts> tag prefix on the same line", () => {
+    const html = render("<ts>2026-12-25T16:15:22.000000Z</ts> Hi. Die Werkzeuge sind bereit.");
+    assert.equal(/<ts>/i.test(html), false);
+    assert.ok(html.includes("Hi. Die Werkzeuge sind bereit."), `text missing: ${html}`);
+  });
+
+  it("strips a <ts> tag on its own line", () => {
+    const html = render("<ts>2026-12-25T16:15:22.000000Z</ts>\nHello");
+    assert.equal(/<ts>/i.test(html), false);
+    assert.ok(html.includes("Hello"), `text missing: ${html}`);
+  });
+
+  it("keeps <ts> tags inside fenced code blocks intact", () => {
+    const html = render("```\n<ts>2026-12-25T16:15:22.000000Z</ts>\n```");
+    assert.ok(html.includes("&lt;ts&gt;") || html.includes("<ts>"), `tag stripped inside fence: ${html}`);
   });
 });
