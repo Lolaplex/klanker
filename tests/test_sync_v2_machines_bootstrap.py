@@ -120,10 +120,10 @@ def test_patch_device_rename_heals_machine_devices_and_hub_label(host_env, authe
 
     host = host_env
     host.ensure_owner_user()
-    mint_device("dev-main", label="klanker.lolax.dev", host_id="host-main", role="host")
+    mint_device("dev-main", label="vps.example.test", host_id="host-main", role="host")
     _write_hubs(host, {
         "host-main": {"hub_url": "https://vps.example.test", "device_id": "dev-upstream",
-                      "owner_link": True, "label": "klanker.lolax.dev"},
+                      "owner_link": True, "label": "vps.example.test"},
     })
 
     h = call(HttpDouble("/v1/devices/dev-main", body={"display_name": "VPS"}), "PATCH")
