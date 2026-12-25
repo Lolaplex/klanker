@@ -3,6 +3,7 @@ import { ChevronsUpDown, LayoutGrid, Plus } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import { AdaptivePopover, type AdaptivePopoverHelpers } from "./ui/AdaptivePopover";
 import { SyncBadge, SyncProgressPill, WorkspaceSwitcherMenu, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
+import { useI18n } from "../i18n";
 
 export { SyncBadge } from "./WorkspaceSwitcherMenu";
 export type { WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
@@ -33,6 +34,7 @@ export function WorkspaceSwitcherFooter({
   onWorkspaceDelete,
   onWorkspaceMenu,
 }: WorkspaceSwitcherFooterProps) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const footerRef = React.useRef<HTMLDivElement | null>(null);
   const soloGeneratedLocal = Boolean(
@@ -109,8 +111,8 @@ export function WorkspaceSwitcherFooter({
           trigger={
             <button
               type="button"
-              aria-label="Switch workspace"
-              title="Switch workspace"
+              aria-label={t("wsSwitch")}
+              title={t("wsSwitch")}
               className="flex h-8 w-8 items-center justify-center rounded-md border border-subtle bg-surface font-mono text-[11px] font-semibold text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary"
             >
               <LayoutGrid className="h-3.5 w-3.5" />
@@ -132,7 +134,7 @@ export function WorkspaceSwitcherFooter({
           onClick={() => activeWs && onWorkspaceSettings(activeWs.id)}
           className="min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-left font-mono text-[10px] text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50"
         >
-          Workspace settings
+          {t("wsSettings")}
         </button>
         <AdaptivePopover
           open={open}

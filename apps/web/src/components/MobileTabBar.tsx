@@ -2,6 +2,7 @@ import { Bot, Puzzle, Rocket, Users } from "lucide-react";
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
 import { navEntryAssetBase, type PrimaryView } from "./PrimaryRail";
+import { useI18n } from "../i18n";
 
 interface MobileTabBarProps {
   active: PrimaryView;
@@ -15,18 +16,6 @@ interface MobileTabBarProps {
   pluginEntries?: NavEntry[];
 }
 
-const CORE_TABS: { id: PrimaryView; label: string; icon: typeof Bot }[] = [
-  { id: "herder", label: "Chat", icon: Bot },
-  { id: "missions", label: "Missions", icon: Rocket },
-  { id: "specialists", label: "Specialists", icon: Users },
-];
-
-const MORE_TAB: { id: PrimaryView; label: string; icon: typeof Bot } = {
-  id: "plugins",
-  label: "More",
-  icon: Puzzle,
-};
-
 /** Mobile bottom navigation — the only primary navigation on small screens.
  *  Voice is deliberately absent: live voice opens as an overlay from the
  *  composer/topbar, never as a tab. Five slots maximum, never scrolling. */
@@ -37,7 +26,19 @@ export function MobileTabBar({
   activeMissionCount = 0,
   pluginEntries = [],
 }: MobileTabBarProps) {
+  const { t } = useI18n();
   const favorite = pluginEntries[0];
+  const coreTabs: { id: PrimaryView; key: "navChat" | "navMissions" | "navSpecialists"; label: string; icon: typeof Bot }[] = [
+    { id: "herder", key: "navChat", label: "Chat", icon: Bot },
+    { id: "missions", key: "navMissions", label: "Missions", icon: Rocket },
+    { id: "specialists", key: "navSpecialists", label: "Specialists", icon: Users },
+  ];
+  const moreTab: { id: PrimaryView; key: "navMore"; label: string; icon: typeof Bot } = {
+    id: "plugins",
+    key: "navMore",
+    label: "More",
+    icon: Puzzle,
+  };
 
   const renderTab = ({ id, label, icon, navEntry }: {
     id: PrimaryView;
@@ -88,9 +89,9 @@ export function MobileTabBar({
       className="flex md:hidden h-14 shrink-0 items-stretch overflow-hidden border-t border-subtle bg-main"
       style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
-      {CORE_TABS.map((tab) => renderTab({ ...tab }))}
+      {coreTabs.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
       {favorite ? renderTab({ id: favorite.viewId, label: favorite.label, navEntry: favorite }) : null}
-      {renderTab({ ...MORE_TAB })}
+      {renderTab({ id: moreTab.id, label: t(moreTab.key), icon: moreTab.icon })}
     </nav>
   );
 }

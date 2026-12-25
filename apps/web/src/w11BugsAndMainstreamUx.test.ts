@@ -567,7 +567,7 @@ describe("W11 ProvidersPanel bug fixes", () => {
     assert.ok(panel.includes("Restart local relay to refresh CLI detection"));
     assert.ok(panel.includes("probe: {probeText(agentProbe)}"));
     const settings = readFileSync("src/components/SettingsPanel.tsx", "utf8");
-    assert.ok(settings.includes("Restart local relay"));
+    assert.ok(settings.includes('t("restartLocalRelay")') || settings.includes("Restart local relay"));
     assert.ok(settings.includes("api.serveRestart(draft.hub_mode)"));
   });
 });

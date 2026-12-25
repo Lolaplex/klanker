@@ -6,6 +6,7 @@ import { RibbonGlyph } from "../plugins/mounts";
 import type { WsBadge } from "../wsTree";
 import { WorkspaceSwitcherFooter } from "./WorkspaceSwitcherFooter";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
+import { useI18n } from "../i18n";
 
 /** Primary navigation surfaces. `herder` is the single user-plane Klanker
  *  stream; voice is deliberately absent because live voice is an overlay,
@@ -45,15 +46,15 @@ interface PrimaryRailProps {
   onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow, closeSwitcher?: () => void) => void;
 }
 
-const CORE_ENTRIES: { id: CorePrimaryView; label: string; icon: typeof MessageSquare }[] = [
-  { id: "herder", label: "Chat", icon: MessageSquare },
-  { id: "missions", label: "Missions", icon: Rocket },
-  { id: "specialists", label: "Specialists", icon: Users },
+const CORE_ENTRIES: { id: CorePrimaryView; key: "navChat" | "navMissions" | "navSpecialists"; icon: typeof MessageSquare }[] = [
+  { id: "herder", key: "navChat", icon: MessageSquare },
+  { id: "missions", key: "navMissions", icon: Rocket },
+  { id: "specialists", key: "navSpecialists", icon: Users },
 ];
 
-const PLUGIN_MANAGER_ENTRY: { id: CorePrimaryView; label: string; icon: typeof MessageSquare } = {
+const PLUGIN_MANAGER_ENTRY: { id: CorePrimaryView; key: "navPlugins"; icon: typeof MessageSquare } = {
   id: "plugins",
-  label: "Plugins",
+  key: "navPlugins",
   icon: Puzzle,
 };
 
@@ -83,25 +84,26 @@ export function PrimaryRail({
   onWorkspaceDelete,
   onWorkspaceMenu,
 }: PrimaryRailProps) {
+  const { t } = useI18n();
   const { openMenu } = useContextMenu();
   const width = collapsed ? 52 : 224;
 
   const workspaceMenuItems = (w: WorkspaceRow): ContextMenuItem[] => [
     {
       id: "rename-workspace",
-      label: "Rename",
+      label: t("wsRename"),
       icon: <Pencil className="h-3.5 w-3.5" />,
       onSelect: () => (onWorkspaceRename ? onWorkspaceRename(w.id) : onWorkspaceSettings(w.id)),
     },
     {
       id: "workspace-settings",
-      label: "Workspace settings",
+      label: t("wsSettings"),
       icon: <Settings2 className="h-3.5 w-3.5" />,
       onSelect: () => onWorkspaceSettings(w.id),
     },
     {
       id: "share-invite",
-      label: "Share / Invite",
+      label: t("wsShareInvite"),
       icon: <Share2 className="h-3.5 w-3.5" />,
       disabled: !onWorkspaceShare,
       onSelect: () => onWorkspaceShare?.(w.id),
@@ -109,7 +111,7 @@ export function PrimaryRail({
     { id: "workspace-danger-separator", separator: true },
     {
       id: "delete-leave-workspace",
-      label: w.is_home ? "Delete / Leave (move Home first)" : "Delete / Leave",
+      label: w.is_home ? t("wsDeleteLeaveHome") : t("wsDeleteLeave"),
       icon: <Archive className="h-3.5 w-3.5" />,
       danger: true,
       disabled: !!w.is_home || !onWorkspaceDelete,
@@ -197,13 +199,13 @@ export function PrimaryRail({
       className="hidden md:flex shrink-0 flex-col overflow-hidden border-r border-subtle bg-main select-none"
     >
       <div className={`flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-2 ${collapsed ? "items-center px-0" : "px-2"}`} role="list">
-        {CORE_ENTRIES.map((entry) => renderNavItem({ ...entry }))}
+        {CORE_ENTRIES.map((entry) => renderNavItem({ id: entry.id, label: t(entry.key), icon: entry.icon }))}
         {pluginEntries.map((entry) => renderNavItem({
           id: entry.viewId,
           label: entry.label,
           navEntry: entry,
         }))}
-        {renderNavItem({ ...PLUGIN_MANAGER_ENTRY })}
+        {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
       </div>
       <div className="mt-auto flex w-full flex-col items-stretch" data-testid="primary-rail-footer">
         <WorkspaceSwitcherFooter

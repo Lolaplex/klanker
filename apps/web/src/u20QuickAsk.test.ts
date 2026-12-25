@@ -153,8 +153,8 @@ describe("U20 desktop quick-ask bridge contracts", () => {
 
   it("exposes quick-ask toggle and configurable hotkey in the Desktop settings section", () => {
     const settings = src("src/components/SettingsPanel.tsx");
-    assert.ok(settings.includes("Quick-Ask overlay"), "toggle label missing");
-    assert.ok(settings.includes("Global hotkey"), "hotkey control missing");
+    assert.ok(settings.includes('t("quickAskOverlay")') || settings.includes("Quick-Ask overlay"), "toggle label missing");
+    assert.ok(settings.includes('t("globalHotkey")') || settings.includes("Global hotkey"), "hotkey control missing");
     for (const preset of ["Alt+Space", "Ctrl+Shift+K", "Alt+K"]) {
       assert.ok(settings.includes(`"${preset}"`), `${preset} preset missing`);
     }
