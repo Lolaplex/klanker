@@ -1167,6 +1167,17 @@ class WsSync:
         except Exception:  # noqa: BLE001
             pass
         try:
+            from agents_workspace import Host
+            from .ownership import _read_hub_link_rows
+
+            row = _read_hub_link_rows(Host.from_env()).get(str(self.peer or ""))
+            if isinstance(row, dict):
+                hub_did = str(row.get("hub_did") or "").strip()
+                if hub_did.startswith("did:key:z"):
+                    out.add(hub_did)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             from .oplog_auth import device_secret_bytes
 
             _s, did = device_secret_bytes()

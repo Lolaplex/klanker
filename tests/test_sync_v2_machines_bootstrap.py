@@ -367,3 +367,59 @@ def test_devices_get_returns_canonical_rows_and_workspace_union(host_env, authed
                     "credential_ids", "capabilities", "status", "sync_mode",
                     "excluded_workspaces", "paired_at", "revoked_at"):
             assert key in row
+
+
+
+def test_cold_snapshot_trusts_paired_owner_hub_did_and_rejects_untrusted(host_env):
+    from klanker.usersync import UserSync
+    from klanker.wssync import WsSync
+
+    host = host_env
+    uid = host.ensure_owner_user().id
+    ws = host.create("snap-ws", label="Snap WS")
+    hub_did = "did:key:z6Mkg4SQwfw9R18WmW4DafgpHZvBqCRhJNYa73tF6QvVNC5a"
+    guest_hub_did = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"
+    _write_hubs(host, {
+        "hub-owner": {
+            "hub_url": "https://hub.example.test",
+            "device_id": "dev-spoke-1",
+            "owner_link": True,
+            "hub_did": hub_did,
+            "label": "VPS",
+        },
+        "hub-guest": {
+            "hub_url": "https://guest.example.test",
+            "device_id": "dev-spoke-2",
+            "owner_link": False,
+            "hub_did": guest_hub_did,
+            "label": "GuestHub",
+        },
+    })
+
+    us_owner = UserSync(uid, host.users_dir / uid, "node-a", "hub-owner", lambda *_a, **_kw: None)
+    us_guest = UserSync(uid, host.users_dir / uid, "node-a", "hub-guest", lambda *_a, **_kw: None)
+    ws_sync = WsSync(ws.id, ws.dir, "node-a", "hub-owner", lambda *_a, **_kw: None)
+    try:
+        assert hub_did in us_owner._snapshot_trusted_signers()
+        assert guest_hub_did not in us_guest._snapshot_trusted_signers()
+        assert hub_did in ws_sync._snapshot_trusted_signers()
+    finally:
+        for obj in (us_owner, us_guest, ws_sync):
+            if hasattr(obj, "close"):
+                obj.close()
+            elif hasattr(obj, "conn"):
+                obj.conn.close()
+
+
+def test_hub_role_persists_from_inbound_devices_without_live_runtime(host_env):
+    from agents_relay.devices import mint_device
+    from klanker.ownership import reconcile_user_machine_directory
+
+    host = host_env
+    host.ensure_owner_user()
+    mint_device("dev-spoke-x", label="Laptop", host_id="host-laptop", role="host")
+    rows = reconcile_user_machine_directory(host, strict=True)["rows"]
+    self_rows = [r for r in rows if r["host_id"] == host.host_id()]
+    assert len(self_rows) == 1
+    assert self_rows[0]["role"] == "hub"
+    assert self_rows[0]["is_hub"] is True

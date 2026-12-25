@@ -502,17 +502,9 @@ def _host_serves_inbound_hub(host=None) -> bool:
     alone is not topology evidence. Inbound non-loopback credentials are.
     """
     try:
-        from .wssync import _runtime
-
-        rt = _runtime()
-        if rt is None or getattr(rt, "_hub", None) is None:
-            return False
-    except Exception:  # noqa: BLE001 - no live runtime means host role
-        return False
-    try:
-        own = str((host.host_id() if host is not None else "") or "")
+        own = _own_host_id(host)
         for device_id, meta in _read_transport_registry(host).items():
-            if _is_loopback_transport_row(device_id, meta, own):
+            if _is_loopback_transport_row(host, device_id, meta):
                 continue
             if str(meta.get("host_id") or "") == own:
                 continue
@@ -1538,7 +1530,11 @@ def reconcile_user_machine_directory(
             local_cfg = cfg.get(first_cred) if isinstance(cfg.get(first_cred), dict) else {}
         row = {
             "display_name": display,
-            "role": ("hub" if host_id == own and _host_serves_inbound_hub(host) else "host"),
+            "role": (
+                "hub"
+                if host_id == own and _host_serves_inbound_hub(host)
+                else str(existing.get("role") or "host")
+            ),
             "os": _machine_host_os() if host_id == own else str(existing.get("os") or ""),
             "pubkey": pubkey,
             "credential_ids": credential_ids,
