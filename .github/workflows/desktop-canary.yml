@@ -52,8 +52,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p suite
-          for repo in agents-workspace agents-keys agents-store agents-memory \
-                      agents-traces agents-terminal agents-calendar agents-voice \
+          for repo in agents-workspace agents-keys agents-store agents-wire agents-memory \
+                      agents-traces agents-terminal agents-calendar agents-voice agents-ears \
                       agents-browser agents-sync agents-harness agents-relay; do
             url="https://github.com/Lolaplex/${repo}.git"
             if [ -n "${READ_REPO_TOKEN:-}" ]; then
