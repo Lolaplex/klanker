@@ -8,6 +8,7 @@ import { swrKey, useSWR } from "../../hooks/useSWR";
 import { clipText, groupMissions, missionStatusClass } from "./missionFormat";
 import { MissionDetail } from "./MissionDetail";
 import { SurfaceShell, SurfaceSection, surfaceBtnClass, surfaceInputClass } from "../SurfaceShell";
+import { t as tr, useI18n } from "../../i18n";
 
 type Props = {
   instance: KlankerInstance;
@@ -72,20 +73,20 @@ function MissionRow({
         <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary" title={meta.title}>
           {clipText(meta.title || mission.mission_id, 90)}
         </span>
-        {taskCount > 0 && <span className="shrink-0 text-[10px] text-ink-dim">{taskCount} task{taskCount === 1 ? "" : "s"}</span>}
+        {taskCount > 0 && <span className="shrink-0 text-[10px] text-ink-dim">{taskCount} {tr(taskCount === 1 ? "task" : "tasks")}</span>}
         {ws && (
           <span className="shrink-0 truncate rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-dim" title={ws} data-workspace-id={ws}>
             {wsLabel}
           </span>
         )}
-        {(meta.title_locked || meta.status_locked) && <Lock className="h-3 w-3 shrink-0 text-ink-dim" aria-label="locked" />}
+        {(meta.title_locked || meta.status_locked) && <Lock className="h-3 w-3 shrink-0 text-ink-dim" aria-label={tr("locked")} />}
         <span className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${missionStatusClass(meta.status)}`}>
-          {meta.status || "unknown"}
+          {tr(meta.status || "unknown")}
         </span>
       </span>
       {(mission.summary.next_action || mission.participants.length > 0) && (
         <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-ink-dim">
-          {mission.summary.next_action && <span className="min-w-0 flex-1 truncate">next: {mission.summary.next_action}</span>}
+          {mission.summary.next_action && <span className="min-w-0 flex-1 truncate">{tr("next:")} {mission.summary.next_action}</span>}
           {mission.participants.slice(0, 4).map((p) => (
             <span key={p} className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">{p}</span>
           ))}
@@ -134,6 +135,7 @@ export function MissionsOverview({
   workspaceLabel,
   workspaceLabelOf,
 }: Props) {
+  useI18n();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [allWorkspaces, setAllWorkspaces] = useState(false);
   const [query, setQuery] = useState("");
@@ -239,12 +241,12 @@ export function MissionsOverview({
 
   return (
     <SurfaceShell
-      title="Missions"
-      subtitle={allWorkspaces ? "all workspaces" : labelForWorkspace(workspace)}
-      ariaLabel="Missions overview"
+      title={tr("Missions")}
+      subtitle={allWorkspaces ? tr("all workspaces") : labelForWorkspace(workspace)}
+      ariaLabel={tr("Missions overview")}
       actions={
-        <button type="button" onClick={() => void refresh()} aria-label="Refresh missions" className={surfaceBtnClass}>
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh
+        <button type="button" onClick={() => void refresh()} aria-label={tr("Refresh missions")} className={surfaceBtnClass}>
+          <RefreshCw className="h-3.5 w-3.5" /> {tr("Refresh")}
         </button>
       }
       toolbar={
@@ -252,8 +254,8 @@ export function MissionsOverview({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="search missions…"
-            aria-label="Search missions"
+            placeholder={tr("search missions…")}
+            aria-label={tr("Search missions")}
             data-testid="mission-search"
             className={surfaceInputClass}
           />
@@ -268,9 +270,9 @@ export function MissionsOverview({
                 : "border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
             }`}
           >
-            All workspaces
+            {tr("All workspaces")}
           </button>
-          <span className="flex items-center gap-1" role="group" aria-label="Status filter">
+          <span className="flex items-center gap-1" role="group" aria-label={tr("Status filter")}>
             {STATUS_FILTERS.map((key) => (
               <button
                 key={key}
@@ -284,7 +286,7 @@ export function MissionsOverview({
                     : "border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
                 }`}
               >
-                {key}
+                {tr(key)}
               </button>
             ))}
           </span>
@@ -292,37 +294,37 @@ export function MissionsOverview({
       }
     >
       {error && <div className="rounded-lg border border-red-500 bg-surface/60 px-2.5 py-1.5 text-[11px] text-red-500" role="alert">{error}</div>}
-      {missionsSwr.isLoading && <div className="text-[11px] text-ink-dim">loading missions…</div>}
+      {missionsSwr.isLoading && <div className="text-[11px] text-ink-dim">{tr("loading missions…")}</div>}
 
       {(liveJobs.length > 0 || pendingThreads.length > 0) && (
-        <SurfaceSection label="Live Activity" count={liveJobs.length + pendingThreads.length} ariaLabel="Live activity">
+        <SurfaceSection label={tr("Live Activity")} count={liveJobs.length + pendingThreads.length} ariaLabel={tr("Live activity")}>
           <div className="flex flex-col gap-1.5" data-testid="missions-live-activity">
             {liveJobs.slice(0, 4).map((job) => (
               <div key={`live-job-${job.id}`} data-live-job={job.id} className="flex min-w-0 items-center gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2">
                 <span className="min-w-0 flex-1 truncate text-[11px] text-ink-secondary">{clipText(job.prompt || job.goal || job.id, 80)}</span>
-                <span className="shrink-0 text-[10px] uppercase text-ink-dim">{job.status}</span>
+                <span className="shrink-0 text-[10px] uppercase text-ink-dim">{tr(job.status || "unknown")}</span>
                 <button
                   type="button"
                   onClick={() => void cancelJob(job)}
                   disabled={!!busyJob}
-                  aria-label={`Cancel job ${job.id}`}
+                  aria-label={tr("Cancel job {id}", { id: job.id })}
                   className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-red-500 px-1.5 text-[10px] text-red-500 hover:bg-elevated disabled:opacity-50"
                 >
-                  <CircleSlash className="h-3 w-3" /> cancel
+                  <CircleSlash className="h-3 w-3" /> {tr("cancel")}
                 </button>
               </div>
             ))}
             {pendingThreads.slice(0, 3).map((thread) => (
               <div key={`live-thread-${thread.conversation_id}`} data-live-thread={thread.conversation_id} className="flex min-w-0 items-center gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2">
                 <span className="min-w-0 flex-1 truncate text-[11px] text-ink-secondary">{thread.subject || thread.conversation_id}</span>
-                <span className="shrink-0 text-[10px] uppercase text-ink-dim">{thread.status}</span>
+                <span className="shrink-0 text-[10px] uppercase text-ink-dim">{tr(thread.status || "unknown")}</span>
                 <button
                   type="button"
                   onClick={() => onOpenInbox?.(workspace)}
-                  aria-label={`Open inbox for thread ${thread.conversation_id}`}
+                  aria-label={tr("Open inbox for thread {id}", { id: thread.conversation_id })}
                   className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-subtle px-1.5 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary"
                 >
-                  open inbox <ArrowRight className="h-3 w-3" />
+                  {tr("open inbox")} <ArrowRight className="h-3 w-3" />
                 </button>
               </div>
             ))}
@@ -330,9 +332,9 @@ export function MissionsOverview({
         </SurfaceSection>
       )}
 
-      <MissionSection label="Active & Needs You" missions={[...groups.active, ...groups.blocked]} empty="no active missions or blocked work." onOpen={setSelected} labelForWorkspace={labelForWorkspace} />
-      <MissionSection label="Standing & Recurring" missions={groups.standing} empty="no standing or recurring missions." onOpen={setSelected} labelForWorkspace={labelForWorkspace} />
-      <MissionSection label="Completed / Archived" missions={groups.done} empty="no completed missions yet." onOpen={setSelected} labelForWorkspace={labelForWorkspace} />
+      <MissionSection label={tr("Active & Needs You")} missions={[...groups.active, ...groups.blocked]} empty={tr("no active missions or blocked work.")} onOpen={setSelected} labelForWorkspace={labelForWorkspace} />
+      <MissionSection label={tr("Standing & Recurring")} missions={groups.standing} empty={tr("no standing or recurring missions.")} onOpen={setSelected} labelForWorkspace={labelForWorkspace} />
+      <MissionSection label={tr("Completed / Archived")} missions={groups.done} empty={tr("no completed missions yet.")} onOpen={setSelected} labelForWorkspace={labelForWorkspace} />
 
     </SurfaceShell>
   );

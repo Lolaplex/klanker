@@ -2629,14 +2629,97 @@ def _operator_edge_allowed(h: Any, query: dict[str, str], surface: str) -> bool:
     """Shared auth edge for workspace operator convenience routes."""
     from agents_relay.http_adapter import _check_secret
 
-    if not _check_secret(h, h.relay_secret, query):
+    try:
+        if not _check_secret(h, h.relay_secret, query):
+            h.send_error(401, "unauthorized")
+            return False
+    except Exception as exc:  # noqa: BLE001
+        log.warning("operator edge auth failed for %s: %s", surface, exc)
         h.send_error(401, "unauthorized")
         return False
-    ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
+    try:
+        ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("operator edge auth context failed for %s: %s", surface, exc)
+        h.send_error(403, f"{surface} is operator-only")
+        return False
     if ctx.get("kind") == "device":
         h.send_error(403, f"{surface} is operator-only")
         return False
     return True
+
+
+def _write_controlled_error(h: Any, status: int, error: str, detail: str = "") -> None:
+    payload = {"ok": False, "error": error}
+    if detail:
+        payload["detail"] = detail
+    try:
+        h._write_json(payload, status)
+    except Exception:  # noqa: BLE001
+        try:
+            h.send_error(status, error)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _archive_failure(h: Any, surface: str, exc: Exception) -> None:
+    log.exception("%s unavailable: %s", surface, exc)
+    _write_controlled_error(h, 503, f"{surface} unavailable", str(exc))
+
+
+def _archive_workspace(ws_ref: str):
+    from agents_relay.workspaces import get_workspace
+    from agents_workspace import Host
+
+    host = Host.from_env()
+    if ws_ref == "default" and not host.workspace_exists(ws_ref):
+        rows = list(host.list_workspaces())
+        if not rows:
+            raise KeyError(ws_ref)
+        try:
+            selected = host.select_workspace()
+        except ValueError as exc:
+            raise KeyError(ws_ref) from exc
+        selected_id = str(getattr(selected, "id", "") or "")
+        for ws in rows:
+            if str(ws.id) == selected_id:
+                return ws
+        raise KeyError(ws_ref)
+    return get_workspace(ws_ref)
+
+
+def _archived_workspaces_route(h: Any, query: dict[str, str]) -> None:
+    if not _operator_edge_allowed(h, query, "workspace archive"):
+        return
+    try:
+        from agents_relay.workspaces import list_archived_workspaces
+
+        rows = list_archived_workspaces()
+        h._write_json({"ok": True, "workspaces": rows}, 200)
+    except Exception as exc:  # noqa: BLE001
+        _archive_failure(h, "workspace archive", exc)
+
+
+def _archived_personas_route(h: Any, ws_ref: str, query: dict[str, str]) -> None:
+    if not _operator_edge_allowed(h, query, "persona archive"):
+        return
+    try:
+        from agents_relay.turn import valid_id
+
+        if not valid_id(ws_ref):
+            h.send_error(400, f"invalid workspace id: {ws_ref!r}")
+            return
+        try:
+            ws = _archive_workspace(ws_ref)
+        except KeyError:
+            h.send_error(404, "unknown workspace")
+            return
+        from agents_relay.workspaces import list_archived_personas
+
+        rows = list_archived_personas(ws)
+        h._write_json({"ok": True, "personas": rows}, 200)
+    except Exception as exc:  # noqa: BLE001
+        _archive_failure(h, "persona archive", exc)
 
 
 def _workspace_route_parts(path: str, tail: str) -> str:
@@ -3542,6 +3625,15 @@ def _dispatch(h: Any, method: str) -> bool:
     if method == "POST" and path == "/v1/ws/invite" and _hub_rows():
         return _ws_invite_proxy_route(h)
     clean_path = path.rstrip("/")
+    if method == "GET" and clean_path == "/v1/workspaces/archived":
+        _archived_workspaces_route(h, query)
+        return True
+    archive_parts = clean_path.split("/")
+    if method == "GET" and len(archive_parts) == 6 \
+            and archive_parts[1] == "v1" and archive_parts[2] == "workspaces" \
+            and archive_parts[4] == "personas" and archive_parts[5] == "archived":
+        _archived_personas_route(h, urllib.parse.unquote(archive_parts[3]), query)
+        return True
     if method == "GET" and _workspace_route_parts(clean_path, "omnisearch"):
         _omnisearch_route(h, clean_path, query)
         return True
@@ -3750,7 +3842,12 @@ def _dispatch(h: Any, method: str) -> bool:
         if not _operator_edge_allowed(h, query, "mission/main-client"):
             return True
         if mission_parts[2] == "missions":
-            from . import mission_http
+            try:
+                from . import mission_http
+            except Exception as exc:  # noqa: BLE001
+                log.exception("mission surface import failed: %s", exc)
+                _write_controlled_error(h, 503, "mission surface unavailable", str(exc))
+                return True
 
             return mission_http.dispatch(h, method, path.rstrip("/"), query)
         from . import main_client_http

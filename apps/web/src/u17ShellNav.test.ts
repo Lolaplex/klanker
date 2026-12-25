@@ -96,9 +96,9 @@ describe("unified 44px shell header", () => {
     const src = readFileSync("src/components/Header.tsx", "utf-8");
     assert.ok(src.includes("bg-main"), "header must stay opaque — no transparent overlay over chat text");
     assert.ok(src.includes('grid-cols-[minmax(0,1fr)_auto_44px]'), "MAIN-3B mobile header grid missing");
-    assert.ok(src.includes('aria-label="Customize Klanker"'), "mobile Klanker identity missing");
+    assert.ok(src.includes('aria-label={tr("Customize Klanker")}'), "mobile Klanker identity missing");
     assert.equal(src.includes('aria-label="Open navigation"'), false, "legacy mobile navigation trigger resurrected");
-    assert.ok(src.includes('aria-label="More actions"'), "mobile overflow trigger missing");
+    assert.ok(src.includes('aria-label={tr("More actions")}'), "mobile overflow trigger missing");
     assert.ok(src.includes("min-h-[44px]"), "mobile tap targets must be 44px");
     const css = readFileSync("src/index.css", "utf-8");
     assert.ok(/header\s*\{[^}]*padding-top:\s*env\(safe-area-inset-top/.test(css), "header safe-area padding missing in index.css");

@@ -695,17 +695,21 @@ def session_bind_gate(session_id: str, tool: str = "",
     session_id = str(session_id or "").strip()
     if not session_id:
         return _bind_declined()
-    host = Host.from_env()
-    ws_id = os.environ.get("AGENTS_WORKSPACE", "").strip()
     try:
+        host = Host.from_env()
+        ws_id = os.environ.get("AGENTS_WORKSPACE", "").strip()
         ws = host.workspace(ws_id) if ws_id else host.select_workspace()
-    except Exception:  # noqa: BLE001
-        return _bind_declined()
+        if ws_id == "default" and not ws.dir.is_dir():
+            ws = host.select_workspace()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("session_bind_gate failed for %s: %s", session_id, exc)
+        return _bind_declined(str(exc))
     conn = None
     try:
+        ws.dir.mkdir(parents=True, exist_ok=True)
         conn = connect(ws.dir / "store.db", check_same_thread=False)
-        bound_host = str(session_view(conn, session_id).get("host") or "")
-        if bound_host:
+        bound_host = str(session_view(conn, session_id).get("host") or "").strip()
+        if bound_host and bound_host != "local":
             if bound_host not in _own_device_ids(host):
                 # Bound to a DIFFERENT host — host-local tools must not
                 # run here; the caller misrouted the turn (klanker#155).
@@ -743,8 +747,9 @@ def session_bind_gate(session_id: str, tool: str = "",
                "already_bound": False}
         _last_bind_result.update(out)
         return dict(out)
-    except Exception:  # noqa: BLE001
-        return _bind_declined()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("session_bind_gate failed for %s: %s", session_id, exc)
+        return _bind_declined(str(exc))
     finally:
         if conn is not None:
             conn.close()

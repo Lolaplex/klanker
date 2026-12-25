@@ -22,6 +22,7 @@ import { PowerComposer } from "./PowerComposer";
 import { ThinkingAccordion } from "./ThinkingAccordion";
 import { ToolTimeline, applyLiveTurnEvent, groupEventsByTurn, stepsFromSessionEvents, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
+import { t as tr, useI18n } from "../i18n";
 
 export interface OutAttachment {
   data: string;
@@ -157,6 +158,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   thinkingMark,
   visibleWindow = 80,
 }) => {
+  useI18n();
   const [files, setFiles] = useState<OutAttachment[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -524,7 +526,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
     <div className="relative flex-1 flex flex-col bg-main overflow-hidden font-mono text-xs">
       {pending && approvalQueue && approvalQueue.total > 1 && (
         <div className="border-b border-subtle bg-surface px-3 py-1 text-center text-[10px] uppercase tracking-wider text-ink-muted">
-          approval {approvalQueue.index} of {approvalQueue.total}
+          {tr("approval")} {approvalQueue.index} {tr("of")} {approvalQueue.total}
         </div>
       )}
       {pending && (
@@ -556,14 +558,14 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
             data-testid="show-earlier-messages"
             className="mx-auto block rounded-full border border-subtle bg-surface px-3 py-1.5 text-[10px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
           >
-            Show earlier messages ({hiddenCount} hidden)
+            {tr("Show earlier messages ({count} hidden)", { count: hiddenCount })}
           </button>
         ) : null}
         {steerEvents.length ? (
           <div className="flex flex-col gap-1" data-testid="steer-events">
             {steerEvents.map((s) => (
               <div key={s.id} className="flex items-start gap-2 rounded-md border border-subtle bg-surface px-2.5 py-1.5 text-[11px] text-ink-secondary">
-                <span className="shrink-0 pt-px text-[9px] uppercase tracking-wider text-ink-muted">steer</span>
+                <span className="shrink-0 pt-px text-[9px] uppercase tracking-wider text-ink-muted">{tr("steer")}</span>
                 <span className="min-w-0 whitespace-pre-wrap break-words">{s.text}</span>
               </div>
             ))}
@@ -576,9 +578,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
             <div className="w-12 h-12 border border-subtle rounded-full flex items-center justify-center mb-3">
               <Bot className="w-6 h-6 text-ink-muted" />
             </div>
-            <div className="text-ink-primary font-medium mb-1">Klanker is standby.</div>
+            <div className="text-ink-primary font-medium mb-1">{tr("Klanker is standby.")}</div>
             <p className="max-w-md text-[11px] text-ink-muted">
-              Send a message. The reply streams back here.
+              {tr("Send a message. The reply streams back here.")}
             </p>
           </div>
         ) : (
@@ -639,7 +641,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
               {thinkingMark ?? <Bot className="w-3 h-3 text-ink-primary" />}
               <span className="text-ink-primary font-semibold">{displaySpeaker}</span>
               <span>•</span>
-              <span className="animate-pulse text-ink-primary">thinking...</span>
+              <span className="animate-pulse text-ink-primary">{tr("thinking...")}</span>
             </div>
             <div className="bg-surface border border-subtle rounded-md p-3 text-ink-muted">
               <TurnStatusInline status={streamStatus} mark={thinkingMark} />
@@ -652,7 +654,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 
       {showJump ? (
         <button type="button" onClick={() => { stickRef.current = true; scrollToBottom(); setShowJump(false); }} className="absolute bottom-24 right-5 z-30 rounded-full border border-subtle bg-elevated px-3 py-1.5 text-[10px] text-ink-secondary shadow-lg hover:bg-hover hover:text-ink-primary">
-          jump to latest
+          {tr("jump to latest")}
         </button>
       ) : null}
       <PowerComposer
@@ -701,10 +703,11 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 export const ChatConsole = React.memo(ChatConsoleBase);
 
 export function TurnStatusInline({ status, mark }: { status?: string | null; mark?: React.ReactNode }) {
+  useI18n();
   return (
     <div className="flex min-w-0 items-center gap-2 text-[11px] text-ink-secondary" data-testid="turn-start-status">
       {mark ?? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ink-muted animate-pulse" />}
-      <span className="shrink-0 text-ink-muted">{status || "Thinking…"}</span>
+      <span className="shrink-0 text-ink-muted">{status || tr("Thinking…")}</span>
     </div>
   );
 }
@@ -833,10 +836,11 @@ export const MessageBubble = React.memo(function MessageBubble({
   onFork,
   metricsFallback,
 }: MessageBubbleProps) {
+  useI18n();
   chatBubbleRenderStats.renders += 1;
   const mine = message.role === "user";
   const speakerLabel = mine
-    ? (message.actor?.displayName || message.actor?.username || "USER")
+    ? (message.actor?.displayName || message.actor?.username || tr("USER"))
     : name;
   const [speaking, setSpeaking] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
@@ -870,17 +874,17 @@ export const MessageBubble = React.memo(function MessageBubble({
   };
   const openMessageMenu = (e: React.MouseEvent) => {
     const items: ContextMenuItem[] = [
-      { id: "copy-markdown", label: "Copy Markdown", icon: <Copy className="h-3.5 w-3.5" />, disabled: !message.content, onSelect: copyMarkdown },
-      { id: "fork-from-here", label: "Fork from here", icon: <GitFork className="h-3.5 w-3.5" />, disabled: !onFork, onSelect: () => onFork?.() },
-      { id: "regenerate", label: "Regenerate", icon: <RotateCcw className="h-3.5 w-3.5" />, disabled: !onRegenerate, onSelect: () => onRegenerate?.() },
-      { id: "read-aloud", label: "Read aloud", icon: <Volume2 className="h-3.5 w-3.5" />, disabled: !spokenText.trim(), onSelect: () => void speak() },
+      { id: "copy-markdown", label: tr("Copy Markdown"), icon: <Copy className="h-3.5 w-3.5" />, disabled: !message.content, onSelect: copyMarkdown },
+      { id: "fork-from-here", label: tr("Fork from here"), icon: <GitFork className="h-3.5 w-3.5" />, disabled: !onFork, onSelect: () => onFork?.() },
+      { id: "regenerate", label: tr("Regenerate"), icon: <RotateCcw className="h-3.5 w-3.5" />, disabled: !onRegenerate, onSelect: () => onRegenerate?.() },
+      { id: "read-aloud", label: tr("Read aloud"), icon: <Volume2 className="h-3.5 w-3.5" />, disabled: !spokenText.trim(), onSelect: () => void speak() },
     ];
     const metricsLabel = !mine ? formatMessageMetrics(message, metricsFallback) : null;
     if (telemetry) {
       items.push({ id: "sep-metrics", separator: true });
       items.push({
         id: "message-details",
-        label: `Message details${metricsLabel ? ` — ${metricsLabel}` : ""}`,
+        label: `${tr("Message details")}${metricsLabel ? ` — ${metricsLabel}` : ""}`,
         icon: <Info className="h-3.5 w-3.5" />,
         onSelect: () => setTelemetryOpen(true),
       });
@@ -909,7 +913,7 @@ export const MessageBubble = React.memo(function MessageBubble({
               {message.content ? (
                 <CopyButton
                   text={message.content}
-                  label="Copy message"
+                  label={tr("Copy message")}
                   borderless
                   className="!h-6 !w-6 text-ink-dim [@media(hover:none)]:!h-8 [@media(hover:none)]:!w-8"
                 />
@@ -918,8 +922,8 @@ export const MessageBubble = React.memo(function MessageBubble({
                 <button
                   type="button"
                   onClick={onRegenerate}
-                  title="Regenerate — resend the previous user message"
-                  aria-label="Regenerate response"
+                  title={tr("Regenerate — resend the previous user message")}
+                  aria-label={tr("Regenerate response")}
                   className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary [@media(hover:none)]:h-8 [@media(hover:none)]:w-8"
                 >
                   <RotateCcw className="w-3 h-3" />
@@ -929,8 +933,8 @@ export const MessageBubble = React.memo(function MessageBubble({
                 <button
                   type="button"
                   onClick={onFork}
-                  title="Fork from here"
-                  aria-label="Fork from here"
+                  title={tr("Fork from here")}
+                  aria-label={tr("Fork from here")}
                   className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary [@media(hover:none)]:h-8 [@media(hover:none)]:w-8"
                 >
                   <GitFork className="w-3 h-3" />
@@ -941,8 +945,8 @@ export const MessageBubble = React.memo(function MessageBubble({
                   type="button"
                   onClick={() => void speak()}
                   disabled={speaking}
-                  title="Speak message"
-                  aria-label="Speak message"
+                  title={tr("Speak message")}
+                  aria-label={tr("Speak message")}
                   className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary disabled:opacity-40 [@media(hover:none)]:h-8 [@media(hover:none)]:w-8"
                 >
                   <Volume2 className={`w-3 h-3 ${speaking ? "animate-pulse" : ""}`} />
@@ -952,8 +956,8 @@ export const MessageBubble = React.memo(function MessageBubble({
                 <button
                   type="button"
                   onClick={() => setTelemetryOpen((v) => !v)}
-                  title="Message details"
-                  aria-label="Message details"
+                  title={tr("Message details")}
+                  aria-label={tr("Message details")}
                   aria-expanded={telemetryOpen}
                   className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary [@media(hover:none)]:h-8 [@media(hover:none)]:w-8"
                 >
@@ -966,11 +970,11 @@ export const MessageBubble = React.memo(function MessageBubble({
                   className="absolute left-0 top-full z-40 mt-1 w-52 rounded-md border border-strong bg-elevated p-2.5 text-left shadow-lg"
                 >
                   <div className="mb-1.5 flex items-center justify-between">
-                    <span className="text-[9px] uppercase tracking-wider text-ink-muted">Message details</span>
+                    <span className="text-[9px] uppercase tracking-wider text-ink-muted">{tr("Message details")}</span>
                     <button
                       type="button"
                       onClick={() => setTelemetryOpen(false)}
-                      aria-label="Close message details"
+                      aria-label={tr("Close message details")}
                       className="inline-flex h-4 w-4 items-center justify-center rounded text-ink-dim hover:bg-hover hover:text-ink-primary"
                     >
                       ×
@@ -979,25 +983,25 @@ export const MessageBubble = React.memo(function MessageBubble({
                   <dl className="space-y-1 text-[10px]">
                     {telemetry.model ? (
                       <div className="flex items-baseline justify-between gap-2">
-                        <dt className="text-ink-muted">Model</dt>
+                        <dt className="text-ink-muted">{tr("Model")}</dt>
                         <dd className="truncate text-ink-primary" title={telemetry.model}>{telemetry.model}</dd>
                       </div>
                     ) : null}
                     {telemetry.elapsed_ms !== undefined ? (
                       <div className="flex items-baseline justify-between gap-2">
-                        <dt className="text-ink-muted">Duration</dt>
+                        <dt className="text-ink-muted">{tr("Duration")}</dt>
                         <dd className="text-ink-primary">{formatTelemetryDuration(telemetry.elapsed_ms)}</dd>
                       </div>
                     ) : null}
                     {(telemetry.tokens_in !== undefined || telemetry.tokens_out !== undefined) ? (
                       <div className="flex items-baseline justify-between gap-2">
-                        <dt className="text-ink-muted">Tokens</dt>
-                        <dd className="text-ink-primary">{telemetry.tokens_in ?? 0} in / {telemetry.tokens_out ?? 0} out</dd>
+                        <dt className="text-ink-muted">{tr("Tokens")}</dt>
+                        <dd className="text-ink-primary">{tr("{tokensIn} in / {tokensOut} out", { tokensIn: telemetry.tokens_in ?? 0, tokensOut: telemetry.tokens_out ?? 0 })}</dd>
                       </div>
                     ) : null}
                     {telemetry.cost_usd !== undefined && telemetry.cost_usd > 0 ? (
                       <div className="flex items-baseline justify-between gap-2">
-                        <dt className="text-ink-muted">Cost</dt>
+                        <dt className="text-ink-muted">{tr("Cost")}</dt>
                         <dd className="text-ink-primary">{formatTelemetryCost(telemetry.cost_usd)}</dd>
                       </div>
                     ) : null}
@@ -1042,7 +1046,7 @@ export const MessageBubble = React.memo(function MessageBubble({
             )
           ) : (
             <div className="whitespace-pre-wrap break-words font-sans text-[14px] leading-[1.65]">
-              {message.content || (thinking ? streamStatus || "Thinking…" : "")}
+              {message.content || (thinking ? streamStatus || tr("Thinking…") : "")}
             </div>
           )}
           {!mine && message.artifacts?.length ? (
@@ -1060,7 +1064,7 @@ export const MessageBubble = React.memo(function MessageBubble({
             {telemetry.model ? <span className="truncate" title={telemetry.model}>{telemetry.model}</span> : null}
             {telemetry.elapsed_ms !== undefined ? <span>{formatTelemetryDuration(telemetry.elapsed_ms)}</span> : null}
             {(telemetry.tokens_in !== undefined || telemetry.tokens_out !== undefined) ? (
-              <span>{telemetry.tokens_in ?? 0} in / {telemetry.tokens_out ?? 0} out</span>
+              <span>{tr("{tokensIn} in / {tokensOut} out", { tokensIn: telemetry.tokens_in ?? 0, tokensOut: telemetry.tokens_out ?? 0 })}</span>
             ) : null}
             {telemetry.cost_usd !== undefined && telemetry.cost_usd > 0 ? <span>{formatTelemetryCost(telemetry.cost_usd)}</span> : null}
           </div>
@@ -1070,7 +1074,7 @@ export const MessageBubble = React.memo(function MessageBubble({
             {message.reactions.map((reaction, index) => (
               <span
                 key={`${reaction.emoji}-${index}`}
-                title={reaction.actors?.length ? reaction.actors.join(", ") : "aggregate reaction count"}
+                title={reaction.actors?.length ? reaction.actors.join(", ") : tr("aggregate reaction count")}
                 className="inline-flex select-none items-center gap-1 rounded-full border border-subtle bg-surface px-1.5 py-px text-[10px] text-ink-secondary"
               >
                 <span>{reaction.emoji}</span>

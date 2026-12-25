@@ -638,3 +638,48 @@ def test_session_gate_without_repo_binds_local(tmp_path, monkeypatch):
         assert v["repo"] == "" and v["branch"] == ""
     finally:
         conn.close()
+
+
+def test_session_gate_default_alias_binds_minted_home(tmp_path, monkeypatch):
+    from klanker.session import session_bind_gate
+
+    h = _gate_host(tmp_path, monkeypatch)
+    home = h.create("")
+    assert home.id.startswith("ws_")
+    monkeypatch.setenv("AGENTS_WORKSPACE", "default")
+    monkeypatch.setenv("AGENTS_WORKDIR", str(tmp_path / "notarepo"))
+    (tmp_path / "notarepo").mkdir()
+
+    res = session_bind_gate("ses_default_alias", "mcp.terminal")
+    assert res["bound"] is True
+    assert res["already_bound"] is False
+    assert not (h.dir / "workspaces" / "default").exists()
+    conn = connect(home.dir / "store.db")
+    try:
+        assert session_view(conn, "ses_default_alias")["host"] == str(h.host_id())
+    finally:
+        conn.close()
+
+
+def test_session_gate_legacy_local_binding_rebinds(tmp_path, monkeypatch):
+    from klanker.session import session_bind_gate
+
+    h = _gate_host(tmp_path, monkeypatch)
+    ws = h.create("wgate")
+    conn = connect(ws.dir / "store.db", check_same_thread=False)
+    try:
+        bind_session(conn, "ses_legacy_local", "local")
+    finally:
+        conn.close()
+    monkeypatch.setenv("AGENTS_WORKSPACE", "wgate")
+    monkeypatch.setenv("AGENTS_WORKDIR", str(tmp_path / "notarepo"))
+    (tmp_path / "notarepo").mkdir()
+
+    res = session_bind_gate("ses_legacy_local", "mcp.terminal")
+    assert res["bound"] is True
+    assert res["already_bound"] is False
+    conn = connect(ws.dir / "store.db")
+    try:
+        assert session_view(conn, "ses_legacy_local")["host"] == str(h.host_id())
+    finally:
+        conn.close()

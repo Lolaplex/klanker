@@ -8,6 +8,7 @@ import { HostPicker } from "./HostPicker";
 import { SyncBadge, WorkspaceSwitcherMenu, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
+import { t as tr, useI18n } from "../i18n";
 
 interface HeaderProps {
   activeInstance: KlankerInstance | null;
@@ -176,6 +177,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
   notificationCenter,
   exportMenu,
 }) => {
+  useI18n();
   const win = tauriWindow();
   const tauriMac = isTauriMacDesktop();
   const run = (fn: (w: TauriWindow) => Promise<void>) => () => {
@@ -187,8 +189,8 @@ const HeaderBase: React.FC<HeaderProps> = ({
   // the workspace hub link are healthy (klanker#188 W15-06).
   const relayDown = linkDegraded(status);
   const degradedReasons: string[] = [];
-  if (relayDown) degradedReasons.push(status?.detail ? `${label}: ${status.detail}` : label);
-  if (hubOffline) degradedReasons.push("hub offline — synced members unreachable");
+  if (relayDown) degradedReasons.push(status?.detail ? `${tr(label)}: ${status.detail}` : tr(label));
+  if (hubOffline) degradedReasons.push(tr("hub offline — synced members unreachable"));
   const degraded = Boolean(activeInstance) && degradedReasons.length > 0;
   const [exportOpen, setExportOpen] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
@@ -210,14 +212,14 @@ const HeaderBase: React.FC<HeaderProps> = ({
   const identityMenuItems = (): ContextMenuItem[] => [
     {
       id: "customize-klanker",
-      label: "Customize Klanker",
+      label: tr("Customize Klanker"),
       icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
       disabled: !onCustomizeMainClient,
       onSelect: () => onCustomizeMainClient?.(),
     },
     {
       id: "toggle-sidebar",
-      label: sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar",
+      label: tr(sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"),
       icon: sidebarCollapsed ? <PanelLeftOpen className="h-3.5 w-3.5" /> : <PanelLeftClose className="h-3.5 w-3.5" />,
       disabled: !onToggleSidebar,
       onSelect: () => onToggleSidebar?.(),
@@ -231,7 +233,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
   }, { ms: 450 });
   const identityLongPress = bindIdentityLongPress(true);
   const identityActiveDot = mainClientActive ? (
-    <span aria-label="background work active" data-testid="herder-active-dot" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent" />
+    <span aria-label={tr("background work active")} data-testid="herder-active-dot" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent" />
   ) : null;
   const topbarSidebarWidth = sidebarCollapsed ? 52 : 224;
 
@@ -251,12 +253,12 @@ const HeaderBase: React.FC<HeaderProps> = ({
       <AdaptivePopover
         open={mobileWorkspaceOpen}
         onOpenChange={setMobileWorkspaceOpen}
-        title="Switch workspace"
+        title={tr("Switch workspace")}
         widthClass="w-64"
         trigger={
           <button
             type="button"
-            aria-label="Switch workspace"
+            aria-label={tr("Switch workspace")}
             data-testid="workspace-context-label"
             data-mobile-workspace-switcher="true"
             className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
@@ -286,7 +288,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
             onClick={onCustomizeMainClient}
             onContextMenu={(event) => openMenu(event, identityMenuItems())}
             {...identityLongPress}
-            aria-label="Customize Klanker"
+            aria-label={tr("Customize Klanker")}
             data-testid="main-client-topbar-identity"
             className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
           >
@@ -315,7 +317,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
           type="button"
           onClick={() => setMobileMenuOpen(true)}
           className={mobileIconBtn}
-          aria-label="More actions"
+          aria-label={tr("More actions")}
         >
           <MoreHorizontal className="h-5 w-5" />
         </button>
@@ -340,8 +342,8 @@ const HeaderBase: React.FC<HeaderProps> = ({
             onClick={() => onToggleSidebar?.()}
             onContextMenu={(event) => openMenu(event, identityMenuItems())}
             {...identityLongPress}
-            title={sidebarCollapsed ? "Expand sidebar (Ctrl/⌘ B)" : "Collapse sidebar (Ctrl/⌘ B)"}
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={tr(sidebarCollapsed ? "Expand sidebar (Ctrl/⌘ B)" : "Collapse sidebar (Ctrl/⌘ B)")}
+            aria-label={tr(sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar")}
             data-testid="sidebar-collapse-toggle"
             className="flex h-11 min-w-0 flex-1 items-center outline-none transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
           >
@@ -356,13 +358,13 @@ const HeaderBase: React.FC<HeaderProps> = ({
             ) : null}
           </button>
         </div>
-        <nav aria-label="Current context" className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden font-mono text-[11px]" data-tauri-drag-region>
-          {!activeInstance ? <span className="text-ink-dim">no relay connected</span> : null}
+        <nav aria-label={tr("Current context")} className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden font-mono text-[11px]" data-tauri-drag-region>
+          {!activeInstance ? <span className="text-ink-dim">{tr("no relay connected")}</span> : null}
         </nav>
 
         <div className="flex shrink-0 items-center gap-1">
           {pendingApprovals > 0 && (
-            <span className="rounded-full border border-strong bg-accent px-1.5 py-0.5 font-mono text-[9px] text-accent-ink" title="Pending approvals">
+            <span className="rounded-full border border-strong bg-accent px-1.5 py-0.5 font-mono text-[9px] text-accent-ink" title={tr("Pending approvals")}>
               {pendingApprovals}
             </span>
           )}
@@ -372,10 +374,10 @@ const HeaderBase: React.FC<HeaderProps> = ({
             <AdaptivePopover
               open={exportOpen}
               onOpenChange={setExportOpen}
-              title="Chat export"
+              title={tr("Chat export")}
               widthClass="w-56"
               trigger={
-                <button type="button" aria-label="Chat export menu" title="Export or copy chat" disabled={exportMenu.disabled} className={iconBtn}>
+                <button type="button" aria-label={tr("Chat export menu")} title={tr("Export or copy chat")} disabled={exportMenu.disabled} className={iconBtn}>
                   <MoreHorizontal className="h-3.5 w-3.5" />
                 </button>
               }
@@ -399,14 +401,14 @@ const HeaderBase: React.FC<HeaderProps> = ({
                       className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left font-mono text-[11px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
                     >
                       <Icon className="h-3.5 w-3.5" />
-                      {label}
+                      {tr(label)}
                     </button>
                   ))}
                 </div>
               )}
             </AdaptivePopover>
           ) : null}
-          <button type="button" onClick={onOpenPalette} aria-label="Open command palette" title="Command palette (Ctrl/⌘ K)" className={iconBtn}>
+          <button type="button" onClick={onOpenPalette} aria-label={tr("Open command palette")} title={tr("Command palette (Ctrl/⌘ K)")} className={iconBtn}>
             <Search className="h-3.5 w-3.5" />
             <kbd className="hidden lg:inline whitespace-nowrap font-mono text-[10px] text-ink-dim">{isMac ? "⌘K" : "Ctrl K"}</kbd>
           </button>
@@ -414,8 +416,8 @@ const HeaderBase: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onOpenDevices}
-              aria-label="Connection degraded"
-              title={`${degradedReasons.join(" · ")} — open Settings → Devices`}
+              aria-label={tr("Connection degraded")}
+              title={`${degradedReasons.join(" · ")} — ${tr("open Settings → Devices")}`}
               className={iconBtn}
             >
               <WifiOff className="h-3.5 w-3.5" />
@@ -424,26 +426,26 @@ const HeaderBase: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onToggleWorkbench}
-            aria-label="Toggle workbench"
+            aria-label={tr("Toggle workbench")}
             aria-pressed={workbenchOpen}
-            title="Workbench (Ctrl/⌘ J)"
+            title={tr("Workbench (Ctrl/⌘ J)")}
             className={`${ghostBtn} ${workbenchOpen ? "border-subtle bg-elevated text-ink-primary" : ""}`}
           >
             <PanelRight className="h-3.5 w-3.5" />
           </button>
-          <button type="button" onClick={onOpenSettings} aria-label="App settings" title="App settings" className={ghostBtn}>
+          <button type="button" onClick={onOpenSettings} aria-label={tr("App settings")} title={tr("App settings")} className={ghostBtn}>
             <Settings className="h-3.5 w-3.5" />
           </button>
           {win && !tauriMac && (
             <div className="hidden md:flex items-center">
               <div className="mx-1 h-4 w-px bg-hover" />
-              <button onClick={run((w) => w.minimize())} aria-label="Minimize" className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-elevated hover:text-ink-primary">
+              <button onClick={run((w) => w.minimize())} aria-label={tr("Minimize")} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-elevated hover:text-ink-primary">
                 <Minus className="h-3 w-3" />
               </button>
-              <button onClick={run((w) => w.toggleMaximize())} aria-label="Maximize" className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-elevated hover:text-ink-primary">
+              <button onClick={run((w) => w.toggleMaximize())} aria-label={tr("Maximize")} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-elevated hover:text-ink-primary">
                 <Square className="h-2.5 w-2.5" />
               </button>
-              <button onClick={run((w) => w.close())} aria-label="Close" className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-hover hover:text-ink-primary">
+              <button onClick={run((w) => w.close())} aria-label={tr("Close")} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-hover hover:text-ink-primary">
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -451,13 +453,13 @@ const HeaderBase: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      <BottomSheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen} title="More actions">
+      <BottomSheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen} title={tr("More actions")}>
         <div className="px-2 pb-2" data-testid="mobile-overflow-menu">
-          <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">More actions</div>
+          <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{tr("More actions")}</div>
           {degraded ? (
             <SheetRow
               icon={<WifiOff className="h-4 w-4" />}
-              label="Connection problem"
+              label={tr("Connection problem")}
               detail={degradedReasons.join(" · ")}
               onClick={mobileAction(() => onOpenDevices?.())}
               testId="mobile-action-devices"
@@ -465,8 +467,8 @@ const HeaderBase: React.FC<HeaderProps> = ({
           ) : null}
           <SheetRow
             icon={<Search className="h-4 w-4" />}
-            label="Command palette / Search"
-            detail="chats, actions, settings"
+            label={tr("Command palette / Search")}
+            detail={tr("chats, actions, settings")}
             onClick={mobileAction(onOpenPalette)}
             testId="mobile-action-search"
           />
@@ -474,8 +476,8 @@ const HeaderBase: React.FC<HeaderProps> = ({
             <div>
               <SheetRow
                 icon={<Download className="h-4 w-4" />}
-                label="Export chat"
-                detail="download or copy transcript"
+                label={tr("Export chat")}
+                detail={tr("download or copy transcript")}
                 expanded={mobileExportOpen}
                 onClick={() => setMobileExportOpen((v) => !v)}
                 testId="mobile-action-export"
@@ -495,7 +497,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
                       className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
                     >
                       <Icon className="h-3.5 w-3.5 shrink-0" />
-                      {rowLabel}
+                      {tr(rowLabel)}
                     </button>
                   ))}
                 </div>
@@ -504,15 +506,15 @@ const HeaderBase: React.FC<HeaderProps> = ({
           ) : null}
           <SheetRow
             icon={<PanelRight className="h-4 w-4" />}
-            label="Workbench"
-            detail={workbenchOpen ? "currently open" : "changes, artifacts, traces"}
+            label={tr("Workbench")}
+            detail={tr(workbenchOpen ? "currently open" : "changes, artifacts, traces")}
             onClick={mobileAction(onToggleWorkbench)}
             testId="mobile-action-workbench"
           />
           <SheetRow
             icon={<Settings className="h-4 w-4" />}
-            label="App settings"
-            detail="providers, devices, notifications"
+            label={tr("App settings")}
+            detail={tr("providers, devices, notifications")}
             onClick={mobileAction(onOpenSettings)}
             testId="mobile-action-settings"
           />

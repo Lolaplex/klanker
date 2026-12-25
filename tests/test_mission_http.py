@@ -187,3 +187,34 @@ def test_mission_updated_sse_on_mutation(ws, authed, conn):
     evt = [r for r in rows if r["kind"] == "mission.updated"][-1]
     assert evt["payload"]["mission_id"] == m1
     relay_events.reset_bus()
+
+
+def test_missions_default_alias_lists_single_home(ws, authed, conn):
+    m1 = _make_mission(conn, "alpha")
+    h = call(H("/v1/missions?workspace=default"), "GET")
+    assert h.error is None
+    rows = h.json_body[1]["missions"]
+    assert [r["mission_id"] for r in rows] == [m1]
+    assert rows[0]["workspace"] == "w1"
+
+
+def test_missions_host_failure_is_controlled(ws, authed, monkeypatch):
+    from klanker import mission_http
+
+    def broken_host():
+        raise RuntimeError("host bootstrap broken")
+
+    monkeypatch.setattr(mission_http, "_host", broken_host)
+    h = call(H("/v1/missions"), "GET")
+    assert h.error is not None
+    assert h.error[0] == 500
+    assert "mission route failed" in h.error[1]
+
+
+def test_missions_create_default_alias_uses_single_home(ws, authed):
+    h = call(H("/v1/missions", body={"workspace": "default", "title": "alpha"}), "POST")
+    assert h.error is None
+    status, payload = h.json_body
+    assert status == 201
+    assert payload["mission"]["workspace"] == "w1"
+    assert not (ws.host.dir / "workspaces" / "default").exists()

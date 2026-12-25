@@ -23,6 +23,7 @@ import {
 } from "../push";
 import { Switch } from "./ui/Switch";
 import { inputClass, labelClass } from "./ui/inputClass";
+import { t as tr, useI18n } from "../i18n";
 
 type ExternalMessenger = "telegram" | "discord";
 
@@ -96,6 +97,7 @@ export function NotificationSettings({
   workspace?: string;
   persona?: string;
 }) {
+  useI18n();
   const fallbackPrefs = useMemo(() => defaultNotificationPrefs(localTimezone()), []);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [channelStatus, setChannelStatus] = useState<
@@ -307,7 +309,7 @@ export function NotificationSettings({
       if (opts.clearToken) {
         setChannelFeedback((prev) => ({
           ...prev,
-          [platform]: { text: "Saved bot token removed from host vault." },
+          [platform]: { text: tr("Saved bot token removed from host vault.") },
         }));
       } else if (st?.configured) {
         setConfiguring("");
@@ -315,19 +317,19 @@ export function NotificationSettings({
           ...prev,
           [platform]: {
             text: st.restart_required
-              ? "Saved — outbound alerts are active now (restart serve for interactive bot replies)."
-              : "Saved and connected.",
+              ? tr("Saved — outbound alerts are active now (restart serve for interactive bot replies).")
+              : tr("Saved and connected."),
           },
         }));
       } else {
         const missing = !st?.token_configured
-          ? "bot token"
+          ? tr("bot token")
           : platform === "telegram"
-            ? "chat ID"
-            : "channel ID";
+            ? tr("chat ID")
+            : tr("channel ID");
         setChannelFeedback((prev) => ({
           ...prev,
-          [platform]: { text: `Saved, but still needs a ${missing} to deliver alerts.` },
+          [platform]: { text: tr("Saved, but still needs a {missing} to deliver alerts.", { missing }) },
         }));
       }
     } catch (e) {
@@ -349,12 +351,12 @@ export function NotificationSettings({
       if (out.result.status === "sent") {
         setChannelFeedback((prev) => ({
           ...prev,
-          [platform]: { text: "Test notification sent." },
+          [platform]: { text: tr("Test notification sent.") },
         }));
       } else {
         setChannelFeedback((prev) => ({
           ...prev,
-          [platform]: { text: out.result.error || `Test failed (${out.result.status}).`, error: true },
+          [platform]: { text: out.result.error || tr("Test failed ({status}).", { status: out.result.status }), error: true },
         }));
       }
     } catch (e) {
@@ -382,7 +384,7 @@ export function NotificationSettings({
   const togglePush = async (checked: boolean) => {
     if (!instance || pushBusy) return;
     if (pushBlockedReason) {
-      setPushNote(`Web Push off: ${pushBlockedReason}`);
+      setPushNote(tr("Web Push off: {reason}", { reason: pushBlockedReason }));
       setPushNoteError(true);
       return;
     }
@@ -395,22 +397,22 @@ export function NotificationSettings({
         setPushOn(false);
         setPushNote(
           dropped
-            ? "Web Push off — removed from this device and relay."
-            : "Web Push was already off on this device."
+            ? tr("Web Push off — removed from this device and relay.")
+            : tr("Web Push was already off on this device.")
         );
         return;
       }
       const result = await subscribePush(instance, workspace, persona);
       if (result.ok) {
         setPushOn(true);
-        setPushNote("Web Push is active on this browser — enabled notification categories reach this device while the app is closed.");
+        setPushNote(tr("Web Push is active on this browser — enabled notification categories reach this device while the app is closed."));
       } else {
         setPushOn(false);
-        setPushNote(`Web Push off: ${result.reason}`);
+        setPushNote(tr("Web Push off: {reason}", { reason: result.reason }));
         setPushNoteError(true);
       }
     } catch (e) {
-      setPushNote(`Web Push failed: ${e instanceof Error ? e.message : e}`);
+      setPushNote(tr("Web Push failed: {message}", { message: e instanceof Error ? e.message : String(e) }));
       setPushNoteError(true);
     } finally {
       setPushBusy(false);
@@ -418,91 +420,91 @@ export function NotificationSettings({
   };
 
   if (!instance) {
-    return <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>;
+    return <p className="p-4 text-[10px] text-ink-dim">{tr("no instance selected.")}</p>;
   }
 
   const systemChannelOn = desktop ? effectivePrefs.channels.desktop : effectivePrefs.channels.web_push;
 
   return (
     <div className="space-y-4" data-testid="notification-settings">
-      {prefsLoading && <p className="text-[10px] text-ink-dim">loading notification preferences…</p>}
+      {prefsLoading && <p className="text-[10px] text-ink-dim">{tr("loading notification preferences…")}</p>}
       {prefsUnsupported && (
         <p className="rounded-md border border-subtle px-2.5 py-2 text-[11px] text-ink-dim" data-testid="notification-prefs-unsupported">
-          Notification preferences are unavailable on this relay — older relay or workspace guest access.
+          {tr("Notification preferences are unavailable on this relay — older relay or workspace guest access.")}
         </p>
       )}
 
       <section className="space-y-2" data-testid="notification-app-card">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h3 className="text-[10px] uppercase tracking-wider text-ink-muted">Klanker Notifications</h3>
-            <p className="mt-0.5 text-[10px] text-ink-dim">One unified feed across your desktop app and browser.</p>
+            <h3 className="text-[10px] uppercase tracking-wider text-ink-muted">{tr("Klanker Notifications")}</h3>
+            <p className="mt-0.5 text-[10px] text-ink-dim">{tr("One unified feed across your desktop app and browser.")}</p>
           </div>
-          {prefsBusy && <span className="text-[10px] text-ink-dim">saving…</span>}
+          {prefsBusy && <span className="text-[10px] text-ink-dim">{tr("saving…")}</span>}
         </div>
         <div className="overflow-hidden rounded-xl border border-strong bg-surface divide-y divide-subtle">
           <label className="flex min-h-11 items-center justify-between gap-3 px-3 py-2.5 text-[11px] text-ink-secondary hover:text-ink-primary">
             <span className="min-w-0">
-              <span className="block text-[12px] font-medium text-ink-primary">In-App</span>
-              <span className="block text-[10px] text-ink-dim">Notification bell, unread badge, and focused toasts</span>
+              <span className="block text-[12px] font-medium text-ink-primary">{tr("In-App")}</span>
+              <span className="block text-[10px] text-ink-dim">{tr("Notification bell, unread badge, and focused toasts")}</span>
             </span>
             <Switch
               checked={effectivePrefs.channels.in_app}
               onCheckedChange={(checked) => updateChannel("in_app", checked)}
               disabled={prefsDisabled}
-              ariaLabel="In-App notification channel"
+              ariaLabel={tr("In-App notification channel")}
             />
           </label>
           <div className="px-3 py-2.5 space-y-2">
             <label className="flex min-h-9 items-center justify-between gap-3 text-[11px] text-ink-secondary hover:text-ink-primary">
               <span className="min-w-0">
-                <span className="block text-[12px] font-medium text-ink-primary">System Notifications</span>
+                <span className="block text-[12px] font-medium text-ink-primary">{tr("System Notifications")}</span>
                 <span className="block text-[10px] text-ink-dim">
                   {desktop
-                    ? "Native OS banners when Klanker is in the background"
-                    : "OS & browser alerts while Klanker is unfocused or closed"}
+                    ? tr("Native OS banners when Klanker is in the background")
+                    : tr("OS & browser alerts while Klanker is unfocused or closed")}
                 </span>
               </span>
               <Switch
                 checked={systemChannelOn}
                 onCheckedChange={(checked) => updateSystemChannel(checked)}
                 disabled={prefsDisabled}
-                ariaLabel="System notification channel"
+                ariaLabel={tr("System notification channel")}
               />
             </label>
             {desktop ? (
               <p className="text-[10px] text-ink-dim" data-testid="notification-tauri-note">
-                Desktop uses native OS notifications directly — browser Web Push isn't needed here.
+                {tr("Desktop uses native OS notifications directly — browser Web Push isn't needed here.")}
               </p>
             ) : (
               <div className="rounded-lg border border-subtle bg-main p-2.5 space-y-1.5" data-testid="notification-push-card">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-[11px] font-medium text-ink-primary">This browser (Web Push)</div>
+                    <div className="text-[11px] font-medium text-ink-primary">{tr("This browser (Web Push)")}</div>
                     <div className="text-[10px] text-ink-dim">
                       {pushOn
-                        ? "Active on this browser — alerts arrive even when the tab is closed."
-                        : "Off on this browser — enable to receive alerts while the app is closed."}
+                        ? tr("Active on this browser — alerts arrive even when the tab is closed.")
+                        : tr("Off on this browser — enable to receive alerts while the app is closed.")}
                     </div>
                   </div>
                   <Switch
                     checked={!!pushOn}
                     onCheckedChange={(checked) => void togglePush(checked)}
                     disabled={pushBusy || pushOn === null || !!pushBlockedReason}
-                    ariaLabel="Web Push on this device"
+                    ariaLabel={tr("Web Push on this device")}
                   />
                 </div>
                 {webPushRelayReason && (
                   <p className="text-[10px] text-ink-muted">{webPushRelayReason}</p>
                 )}
                 <p className="text-[10px] text-ink-dim" data-testid="notification-ios-hint">
-                  iOS Safari: add Klanker to your Home Screen first (iOS 16.4+), then open the installed app to enable Web Push.
+                  {tr("iOS Safari: add Klanker to your Home Screen first (iOS 16.4+), then open the installed app to enable Web Push.")}
                 </p>
                 {pushBlockedReason && (
                   <p className="text-[10px] text-danger">{pushBlockedReason}</p>
                 )}
                 {isIosNeedsHomeScreen() && (
-                  <p className="text-[10px] text-ink-muted">This device is not running as an installed Home Screen app yet.</p>
+                  <p className="text-[10px] text-ink-muted">{tr("This device is not running as an installed Home Screen app yet.")}</p>
                 )}
               </div>
             )}
@@ -513,8 +515,8 @@ export function NotificationSettings({
       <section className="space-y-2" data-testid="notification-messengers-card">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h3 className="text-[10px] uppercase tracking-wider text-ink-muted">External Messengers</h3>
-            <p className="mt-0.5 text-[10px] text-ink-dim">Optional bot delivery configured on {hostDisplay}.</p>
+            <h3 className="text-[10px] uppercase tracking-wider text-ink-muted">{tr("External Messengers")}</h3>
+            <p className="mt-0.5 text-[10px] text-ink-dim">{tr("Optional bot delivery configured on")} {hostDisplay}.</p>
           </div>
           <span className="rounded-md border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" data-testid="notification-host-chip">
             {hostDisplay}
@@ -537,11 +539,11 @@ export function NotificationSettings({
                       <span className="text-[12px] font-medium text-ink-primary">{m.label}</span>
                       {configured ? (
                         <span className="whitespace-nowrap shrink-0 rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">
-                          CONFIGURED
+                          {tr("CONFIGURED")}
                         </span>
                       ) : (
                         <span className="whitespace-nowrap shrink-0 rounded-md border border-strong px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">
-                          NOT CONFIGURED
+                          {tr("NOT CONFIGURED")}
                         </span>
                       )}
                       {st?.configured && st.target ? (
@@ -563,7 +565,7 @@ export function NotificationSettings({
                         className="inline-flex min-h-[40px] items-center gap-1 rounded-md border border-strong px-2 text-[10px] min-[480px]:h-8 min-[480px]:min-h-0 text-ink-secondary hover:text-ink-primary disabled:opacity-40"
                       >
                         {isTesting ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                        Test
+                        {tr("Test")}
                       </button>
                     ) : null}
                     <button
@@ -573,13 +575,13 @@ export function NotificationSettings({
                       className="inline-flex min-h-[40px] items-center gap-1 rounded-md border border-strong px-2 text-[10px] min-[480px]:h-8 min-[480px]:min-h-0 text-ink-secondary hover:text-ink-primary"
                     >
                       <Pencil className="h-3 w-3" />
-                      Configure
+                      {tr("Configure")}
                     </button>
                     <Switch
                       checked={enabled}
                       onCheckedChange={(checked) => toggleExternalChannel(m.id, checked)}
                       disabled={prefsDisabled || isBusy}
-                      ariaLabel={`${m.label} notification channel`}
+                      ariaLabel={tr("{label} notification channel", { label: m.label })}
                     />
                   </div>
                 </div>
@@ -587,7 +589,7 @@ export function NotificationSettings({
                   <div className="mt-2.5 space-y-2 rounded-lg border border-subtle bg-main p-2.5" data-testid={`inline-configure-channel-${m.id}`}>
                     <div className="grid gap-2 sm:grid-cols-2">
                       <label className="block space-y-1">
-                        <span className={labelClass}>Bot Token</span>
+                        <span className={labelClass}>{tr("Bot Token")}</span>
                         <input
                           type="password"
                           autoFocus
@@ -595,28 +597,28 @@ export function NotificationSettings({
                           onChange={(e) => setTokenInput(e.target.value)}
                           placeholder={
                             st?.token_configured
-                              ? `Saved (${st.token_source || "host"}) — leave blank to keep`
-                              : m.tokenPlaceholder
+                              ? tr("Saved ({source}) — leave blank to keep", { source: st.token_source || tr("host") })
+                              : tr(m.tokenPlaceholder)
                           }
-                          aria-label={`${m.label} bot token`}
+                          aria-label={tr("{label} bot token", { label: m.label })}
                           spellCheck={false}
                           className={inputClass}
                         />
                       </label>
                       <label className="block space-y-1">
-                        <span className={labelClass}>{m.targetLabel}</span>
+                        <span className={labelClass}>{tr(m.targetLabel)}</span>
                         <input
                           value={targetInput}
                           onChange={(e) => setTargetInput(e.target.value)}
-                          placeholder={m.targetPlaceholder}
-                          aria-label={`${m.label} ${m.targetLabel}`}
+                          placeholder={tr(m.targetPlaceholder)}
+                          aria-label={tr("{label} {targetLabel}", { label: m.label, targetLabel: tr(m.targetLabel) })}
                           spellCheck={false}
                           className={inputClass}
                         />
                       </label>
                     </div>
                     <p className="text-[9px] text-ink-dim">
-                      Stored in host vault on {hostDisplay}. {m.setupHint}
+                      {tr("Stored in host vault on")} {hostDisplay}. {tr(m.setupHint)}
                     </p>
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       <div>
@@ -627,7 +629,7 @@ export function NotificationSettings({
                             disabled={isBusy}
                             className="rounded-md px-2 py-1 text-[10px] text-ink-muted hover:text-danger disabled:opacity-40"
                           >
-                            Remove token
+                            {tr("Remove token")}
                           </button>
                         ) : null}
                       </div>
@@ -637,7 +639,7 @@ export function NotificationSettings({
                           onClick={() => setConfiguring("")}
                           className="rounded-md px-3 py-1.5 text-[10px] text-ink-muted hover:text-ink-primary"
                         >
-                          Cancel
+                          {tr("Cancel")}
                         </button>
                         <button
                           type="button"
@@ -645,7 +647,7 @@ export function NotificationSettings({
                           disabled={isBusy || (!tokenInput.trim() && !st?.token_configured && !targetInput.trim())}
                           className="rounded-md bg-accent px-3 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim"
                         >
-                          {isBusy ? "saving…" : "Save"}
+                          {isBusy ? tr("saving…") : tr("Save")}
                         </button>
                       </div>
                     </div>
@@ -658,17 +660,17 @@ export function NotificationSettings({
       </section>
 
       <details className="rounded-xl border border-subtle bg-surface p-3" data-testid="notification-categories-card">
-        <summary className="cursor-pointer select-none text-[10px] uppercase tracking-wider text-ink-muted">Event Categories</summary>
-        <p className="mt-1 text-[10px] text-ink-dim">Choose which event types trigger each channel.</p>
+        <summary className="cursor-pointer select-none text-[10px] uppercase tracking-wider text-ink-muted">{tr("Event Categories")}</summary>
+        <p className="mt-1 text-[10px] text-ink-dim">{tr("Choose which event types trigger each channel.")}</p>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[26rem] border-collapse text-left text-[10px]">
             <thead>
               <tr className="text-ink-dim">
-                <th className="py-1 pr-2 font-normal uppercase tracking-wider">Event</th>
-                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">In-App</th>
-                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">System</th>
-                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">Telegram</th>
-                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">Discord</th>
+                <th className="py-1 pr-2 font-normal uppercase tracking-wider">{tr("Event")}</th>
+                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">{tr("In-App")}</th>
+                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">{tr("System")}</th>
+                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">{tr("Telegram")}</th>
+                <th className="px-1 py-1 text-center font-normal uppercase tracking-wider">{tr("Discord")}</th>
               </tr>
             </thead>
             <tbody>
@@ -678,13 +680,13 @@ export function NotificationSettings({
                   : channelRow(effectivePrefs, type, "web_push");
                 return (
                   <tr key={type} className="border-t border-subtle" data-testid={`notification-type-${type}`}>
-                    <th className="py-1.5 pr-2 font-normal text-ink-secondary">{TYPE_LABEL[type] || type}</th>
+                    <th className="py-1.5 pr-2 font-normal text-ink-secondary">{tr(TYPE_LABEL[type] || type)}</th>
                     <td className="px-1 py-1.5 text-center">
                       <Switch
                         checked={channelRow(effectivePrefs, type, "in_app")}
                         onCheckedChange={(checked) => updateTypeChannel(type, "in_app", checked)}
                         disabled={prefsDisabled}
-                        ariaLabel={`${TYPE_LABEL[type] || type} on In-App`}
+                        ariaLabel={tr("{type} on In-App", { type: tr(TYPE_LABEL[type] || type) })}
                       />
                     </td>
                     <td className="px-1 py-1.5 text-center">
@@ -692,7 +694,7 @@ export function NotificationSettings({
                         checked={sysOn}
                         onCheckedChange={(checked) => updateTypeSystem(type, checked)}
                         disabled={prefsDisabled}
-                        ariaLabel={`${TYPE_LABEL[type] || type} on System`}
+                        ariaLabel={tr("{type} on System", { type: tr(TYPE_LABEL[type] || type) })}
                       />
                     </td>
                     <td className="px-1 py-1.5 text-center">
@@ -700,7 +702,7 @@ export function NotificationSettings({
                         checked={channelRow(effectivePrefs, type, "telegram")}
                         onCheckedChange={(checked) => updateTypeChannel(type, "telegram", checked)}
                         disabled={prefsDisabled}
-                        ariaLabel={`${TYPE_LABEL[type] || type} on Telegram`}
+                        ariaLabel={tr("{type} on Telegram", { type: tr(TYPE_LABEL[type] || type) })}
                       />
                     </td>
                     <td className="px-1 py-1.5 text-center">
@@ -708,7 +710,7 @@ export function NotificationSettings({
                         checked={channelRow(effectivePrefs, type, "discord")}
                         onCheckedChange={(checked) => updateTypeChannel(type, "discord", checked)}
                         disabled={prefsDisabled}
-                        ariaLabel={`${TYPE_LABEL[type] || type} on Discord`}
+                        ariaLabel={tr("{type} on Discord", { type: tr(TYPE_LABEL[type] || type) })}
                       />
                     </td>
                   </tr>
@@ -722,21 +724,21 @@ export function NotificationSettings({
       <section className="rounded-xl border border-subtle bg-surface p-3" data-testid="notification-quiet-card">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h3 className="text-[10px] uppercase tracking-wider text-ink-muted">Quiet Hours</h3>
+            <h3 className="text-[10px] uppercase tracking-wider text-ink-muted">{tr("Quiet Hours")}</h3>
             <p className="mt-1 text-[10px] text-ink-dim">
-              Silence non-urgent delivery outside your attention window{effectivePrefs.quiet_hours.timezone ? ` (${effectivePrefs.quiet_hours.timezone})` : ""}.
+              {tr("Silence non-urgent delivery outside your attention window")}{effectivePrefs.quiet_hours.timezone ? ` (${effectivePrefs.quiet_hours.timezone})` : ""}.
             </p>
           </div>
           <Switch
             checked={effectivePrefs.quiet_hours.enabled}
             onCheckedChange={(checked) => saveQuiet({ enabled: checked })}
             disabled={prefsDisabled}
-            ariaLabel="Quiet hours"
+            ariaLabel={tr("Quiet hours")}
           />
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <label className="flex flex-col gap-1">
-            <span className={labelClass}>Start</span>
+            <span className={labelClass}>{tr("Start")}</span>
             <input
               type="time"
               value={effectivePrefs.quiet_hours.start}
@@ -748,7 +750,7 @@ export function NotificationSettings({
             />
           </label>
           <label className="flex flex-col gap-1">
-            <span className={labelClass}>End</span>
+            <span className={labelClass}>{tr("End")}</span>
             <input
               type="time"
               value={effectivePrefs.quiet_hours.end}
@@ -761,12 +763,12 @@ export function NotificationSettings({
           </label>
         </div>
         <label className="mt-3 flex min-h-11 items-center justify-between gap-3 rounded-md border border-subtle bg-main px-3 py-2 text-[11px] text-ink-secondary md:min-h-9">
-          <span>Allow urgent &amp; approvals during quiet hours</span>
+          <span>{tr("Allow urgent & approvals during quiet hours")}</span>
           <Switch
             checked={effectivePrefs.quiet_hours.allow_urgent}
             onCheckedChange={(checked) => saveQuiet({ allow_urgent: checked })}
             disabled={prefsDisabled}
-            ariaLabel="Allow urgent and approvals during quiet hours"
+            ariaLabel={tr("Allow urgent and approvals during quiet hours")}
           />
         </label>
       </section>

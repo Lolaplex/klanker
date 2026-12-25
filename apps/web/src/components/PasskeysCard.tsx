@@ -17,6 +17,7 @@ import {
   type PasskeyTarget,
 } from "../services/passkeyApi";
 import { openExternalUrl } from "../services/desktopApi";
+import { t as tr, useI18n } from "../i18n";
 
 /** Passkey management card (klanker#335/#336): list registered passkeys,
  *  register a new one through navigator.credentials.create, remove with an
@@ -27,6 +28,7 @@ import { openExternalUrl } from "../services/desktopApi";
  *  unchanged). `origin` is optional embedding/test context; production callers
  *  normally omit it and the browser origin is used. */
 export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: string }> = ({ instance = null, origin = "" }) => {
+  useI18n();
   const [rows, setRows] = useState<PasskeyRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -70,17 +72,17 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: 
         publicKey: toCreationOptions(options),
       })) as PublicKeyCredential | null;
       if (!credential) {
-        setNote("passkey registration cancelled");
+        setNote(tr("passkey registration cancelled"));
         return;
       }
       const cleanLabel = label.trim();
       await passkeyRegisterVerify(serializeAttestation(credential, cleanLabel || undefined), instance);
       setLabel("");
-      setNote("passkey registered");
+      setNote(tr("passkey registered"));
       await refresh();
     } catch (e) {
       if (isPasskeyCancellation(e)) {
-        setNote("passkey registration cancelled");
+        setNote(tr("passkey registration cancelled"));
       } else {
         setError(passkeyErrorDiagnostic(e, { rpId, operation: "registration" }));
       }
@@ -97,7 +99,7 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: 
     try {
       await deletePasskey(credentialId, instance);
       setConfirmId(null);
-      setNote("passkey removed");
+      setNote(tr("passkey removed"));
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -115,58 +117,58 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: 
   if (authStatus?.did_auth_enabled === false) {
     return (
       <div className="border border-subtle rounded-md p-3" data-testid="passkeys-card">
-        <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Passkeys</div>
-        <p className="text-[10px] text-ink-dim">DID/Passkey auth is not enabled on this relay.</p>
+        <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{tr("Passkeys")}</div>
+        <p className="text-[10px] text-ink-dim">{tr("DID/Passkey auth is not enabled on this relay.")}</p>
       </div>
     );
   }
 
   return (
     <div className="border border-subtle rounded-md p-3" data-testid="passkeys-card">
-      <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Passkeys</div>
+      <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{tr("Passkeys")}</div>
       <p className="text-[10px] text-ink-dim mb-2">
-        Sign in to this relay without the web token. Passkeys never leave this host.
+        {tr("Sign in to this relay without the web token. Passkeys never leave this host.")}
       </p>
 
       {backendUnavailable && (
         <div className="mb-2 rounded-md border border-danger/50 bg-surface px-2.5 py-2" data-testid="passkeys-backend-unavailable">
-          <div className="text-[10px] font-medium text-danger">relay WebAuthn unavailable</div>
+          <div className="text-[10px] font-medium text-danger">{tr("relay WebAuthn unavailable")}</div>
           <p className="text-[10px] text-ink-dim mt-0.5">
-            {authStatus?.webauthn_error || "The relay reported that its passkey verifier is not available."}
+            {authStatus?.webauthn_error || tr("The relay reported that its passkey verifier is not available.")}
           </p>
         </div>
       )}
 
       {originIssue?.kind === "loopback-ip" && (
         <div className="mb-2 rounded-md border border-warn/50 bg-surface px-2.5 py-2" data-testid="passkey-origin-warning">
-          <div className="text-[10px] font-medium text-ink-primary">open enrollment through localhost</div>
+          <div className="text-[10px] font-medium text-ink-primary">{tr("open enrollment through localhost")}</div>
           <p className="text-[10px] text-ink-dim mt-0.5">
-            This page uses the raw IP origin <span className="text-ink-secondary">{originIssue.origin}</span>. Browsers cannot mint portable passkeys for an IP relying-party id.
+            {tr("This page uses the raw IP origin")} <span className="text-ink-secondary">{originIssue.origin}</span>. {tr("Browsers cannot mint portable passkeys for an IP relying-party id.")}
           </p>
           <a
             href={originIssue.localhostOrigin || "http://localhost"}
             data-testid="passkey-localhost-link"
             className="mt-1 inline-flex min-h-7 items-center rounded-md border border-subtle px-2 py-0.5 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary"
           >
-            open {originIssue.localhostOrigin || "localhost"}
+            {tr("open")} {originIssue.localhostOrigin || "localhost"}
           </a>
         </div>
       )}
 
       {originIssue?.kind === "raw-ip" && (
         <div className="mb-2 rounded-md border border-warn/50 bg-surface px-2.5 py-2" data-testid="passkey-origin-warning">
-          <div className="text-[10px] font-medium text-ink-primary">raw IP origins cannot enroll passkeys</div>
+          <div className="text-[10px] font-medium text-ink-primary">{tr("raw IP origins cannot enroll passkeys")}</div>
           <p className="text-[10px] text-ink-dim mt-0.5">
-            Use the relay's canonical hostname over HTTPS (or localhost on the same machine). Credentials minted against one IP alias are not portable to another host name.
+            {tr("Use the relay's canonical hostname over HTTPS (or localhost on the same machine). Credentials minted against one IP alias are not portable to another host name.")}
           </p>
         </div>
       )}
 
       {originIssue?.kind === "tauri" && (
         <div className="mb-2 rounded-md border border-warn/50 bg-surface px-2.5 py-2" data-testid="passkey-origin-warning">
-          <div className="text-[10px] font-medium text-ink-primary">enroll in the system browser</div>
+          <div className="text-[10px] font-medium text-ink-primary">{tr("enroll in the system browser")}</div>
           <p className="text-[10px] text-ink-dim mt-0.5">
-            The desktop webview origin <span className="text-ink-secondary">{originIssue.origin}</span> is not the relay's WebAuthn relying-party origin. Open the relay in your browser, enroll there, then return here.
+            {tr("The desktop webview origin")} <span className="text-ink-secondary">{originIssue.origin}</span> {tr("is not the relay's WebAuthn relying-party origin. Open the relay in your browser, enroll there, then return here.")}
           </p>
           <button
             type="button"
@@ -175,15 +177,15 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: 
             data-url={canonicalUrl}
             className="mt-1 inline-flex min-h-7 items-center rounded-md border border-subtle px-2 py-0.5 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary"
           >
-            open relay in system browser
+            {tr("open relay in system browser")}
           </button>
         </div>
       )}
 
       {rows === null ? (
-        <p className="text-[10px] text-ink-dim">loading…</p>
+        <p className="text-[10px] text-ink-dim">{tr("loading…")}</p>
       ) : rows.length === 0 && !error ? (
-        <p className="text-[10px] text-ink-dim" data-testid="passkeys-empty">no passkeys registered yet.</p>
+        <p className="text-[10px] text-ink-dim" data-testid="passkeys-empty">{tr("no passkeys registered yet.")}</p>
       ) : (
         <ul className="space-y-1 mb-2" data-testid="passkeys-list">
           {rows.map((row) => (
@@ -193,10 +195,10 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: 
               data-testid="passkey-row"
             >
               <div className="min-w-0 flex-1">
-                <div className="text-[11px] text-ink-primary truncate">{row.label || "passkey"}</div>
+                <div className="text-[11px] text-ink-primary truncate">{row.label || tr("passkey")}</div>
                 <div className="text-[10px] text-ink-dim">
-                  {row.created_at ? `added ${new Date(row.created_at * 1000).toLocaleDateString()}` : "added —"}
-                  {typeof row.sign_count === "number" ? ` · used ${row.sign_count}×` : ""}
+                  {row.created_at ? tr("added {date}", { date: new Date(row.created_at * 1000).toLocaleDateString() }) : tr("added —")}
+                  {typeof row.sign_count === "number" ? tr(" · used {count}×", { count: row.sign_count }) : ""}
                 </div>
               </div>
               {confirmId === row.credential_id ? (
@@ -208,7 +210,7 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: 
                     data-testid="passkey-confirm-remove"
                     className="inline-flex min-h-7 items-center px-2 py-0.5 border border-danger/50 rounded-md text-[10px] text-danger hover:border-strong disabled:opacity-50"
                   >
-                    confirm remove
+                    {tr("confirm remove")}
                   </button>
                   <button
                     type="button"
@@ -216,7 +218,7 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: 
                     onClick={() => setConfirmId(null)}
                     className="inline-flex min-h-7 items-center px-2 py-0.5 border border-subtle rounded-md text-[10px] text-ink-secondary hover:border-strong disabled:opacity-50"
                   >
-                    keep
+                    {tr("keep")}
                   </button>
                 </>
               ) : (
@@ -227,7 +229,7 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: 
                   data-testid="passkey-remove"
                   className="inline-flex min-h-7 items-center px-2 py-0.5 border border-subtle rounded-md text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary disabled:opacity-50"
                 >
-                  remove
+                  {tr("remove")}
                 </button>
               )}
             </li>
@@ -239,8 +241,8 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: 
           <input
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="label (e.g. laptop touch id)"
-            aria-label="new passkey label"
+            placeholder={tr("label (e.g. laptop touch id)")}
+            aria-label={tr("new passkey label")}
             className="min-w-0 flex-1 bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-[11px] text-ink-primary outline-none"
           />
           <button
@@ -250,12 +252,12 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: 
             data-testid="passkey-register"
             className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
           >
-            {busy ? "…" : "Register new passkey"}
+            {busy ? "…" : tr("Register new passkey")}
           </button>
         </div>
       ) : (
         <p className="text-[10px] text-ink-dim" data-testid="passkeys-webauthn-missing">
-          this browser does not support passkeys — registration unavailable.
+          {tr("this browser does not support passkeys — registration unavailable.")}
         </p>
       )}
       {error && <p className="text-[10px] text-danger mt-1" data-testid="passkeys-error">{error}</p>}

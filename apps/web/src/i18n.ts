@@ -37,11 +37,11 @@ export const enTranslations = {
   // Settings dialog & tabs
   settingsTitle: "SETTINGS",
   settingsSectionsAria: "settings sections",
-  tabProviders: "AI Providers & Agents",
-  tabProfile: "Account & Security",
-  tabDevices: "Devices & Sync",
-  tabHost: "This Host & Desktop",
-  tabNotifications: "Preferences & Notifications",
+  tabProviders: "AI & Agents",
+  tabProfile: "Account",
+  tabDevices: "Devices",
+  tabHost: "App",
+  tabNotifications: "General",
   tabArchive: "Archive",
 
   // Settings → Preferences & Notifications
@@ -121,9 +121,10 @@ export const enTranslations = {
   composerListening: "listening — click the mic again to finish",
 } as const;
 
-export type TranslationKey = keyof typeof enTranslations;
+export type TranslationKey = keyof typeof enTranslations | (string & {});
+type TranslationVars = Record<string, string | number>;
 
-let deCache: Record<TranslationKey, string> | null = null;
+let deCache: Partial<Record<TranslationKey, string>> | null = null;
 let dePromise: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
@@ -192,13 +193,25 @@ export function setLanguagePreference(pref: LanguageSetting): void {
   notify();
 }
 
+function translationArgs(
+  fallbackOrVars?: string | TranslationVars,
+  vars?: TranslationVars,
+): { fallback?: string; vars?: TranslationVars } {
+  return typeof fallbackOrVars === "string"
+    ? { fallback: fallbackOrVars, vars }
+    : { vars: fallbackOrVars };
+}
+
 export function formatTranslation(
   lang: SupportedLanguage,
   key: TranslationKey,
-  vars?: Record<string, string | number>,
+  fallbackOrVars?: string | TranslationVars,
+  maybeVars?: TranslationVars,
 ): string {
-  const table = lang === "de" && deCache ? deCache : enTranslations;
-  let text: string = table[key] ?? enTranslations[key] ?? key;
+  const { fallback, vars } = translationArgs(fallbackOrVars, maybeVars);
+  const defaultText = (enTranslations as Partial<Record<TranslationKey, string>>)[key] ?? fallback ?? key;
+  const translated = lang === "de" && deCache ? deCache[key] : undefined;
+  let text: string = translated ?? defaultText;
   if (vars) {
     for (const [k, v] of Object.entries(vars)) {
       text = text.replaceAll(`{${k}}`, String(v));
@@ -207,8 +220,12 @@ export function formatTranslation(
   return text;
 }
 
-export function t(key: TranslationKey, vars?: Record<string, string | number>): string {
-  return formatTranslation(activeLang(), key, vars);
+export function t(
+  key: TranslationKey,
+  fallbackOrVars?: string | TranslationVars,
+  vars?: TranslationVars,
+): string {
+  return formatTranslation(activeLang(), key, fallbackOrVars, vars);
 }
 
 /** React hook: live language preference + resolved locale + `t()`. */
@@ -217,7 +234,11 @@ export function useI18n(): {
   language: SupportedLanguage;
   locale: string;
   setPreference: (p: LanguageSetting) => void;
-  t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
+  t: (
+    key: TranslationKey,
+    fallbackOrVars?: string | TranslationVars,
+    vars?: TranslationVars,
+  ) => string;
 } {
   const [preference, setPref] = useState<LanguageSetting>(() => readLanguagePreference());
   const [language, setLang] = useState<SupportedLanguage>(() => resolveLanguage(readLanguagePreference()));
@@ -260,7 +281,8 @@ export function useI18n(): {
 
   const setPreference = useCallback((p: LanguageSetting) => setLanguagePreference(p), []);
   const translate = useCallback(
-    (key: TranslationKey, vars?: Record<string, string | number>) => formatTranslation(language, key, vars),
+    (key: TranslationKey, fallbackOrVars?: string | TranslationVars, vars?: TranslationVars) =>
+      formatTranslation(language, key, fallbackOrVars, vars),
     [language],
   );
   return { preference, language, locale: localeTag(language), setPreference, t: translate };

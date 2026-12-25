@@ -18,6 +18,7 @@ import {
 } from "../services/providerCatalog";
 import { providerDisplayName } from "../providerDisplay";
 import { inputClass } from "./ui/inputClass";
+import { t as tr, useI18n } from "../i18n";
 
 /** Compatibility export for the older settings tests. Settings show the
  * registry (including not-yet-keyed hosted providers); picker eligibility is
@@ -91,17 +92,17 @@ const presetById = new Map(CURATED_PROVIDER_PRESETS.map((preset) => [preset.id, 
 
 function pillFor(status: string): { label: string; cls: string } {
   const s = status.toLowerCase();
-  if (s === "ok" || s === "configured") return { label: s === "configured" ? "CONFIGURED" : s, cls: "border-success/50 text-success" };
+  if (s === "ok" || s === "configured") return { label: tr(s === "configured" ? "CONFIGURED" : s), cls: "border-success/50 text-success" };
   if (s === "not-configured" || s === "missing-key" || s === "missing-url") {
-    return { label: "NOT CONFIGURED", cls: "border-strong text-ink-muted" };
+    return { label: tr("NOT CONFIGURED"), cls: "border-strong text-ink-muted" };
   }
-  if (s === "auth") return { label: s, cls: "border-warn/50 text-warn" };
-  if (s === "error") return { label: s, cls: "border-danger/50 text-danger" };
-  return { label: status || "unknown", cls: "border-strong text-ink-muted" };
+  if (s === "auth") return { label: tr(s), cls: "border-warn/50 text-warn" };
+  if (s === "error") return { label: tr(s), cls: "border-danger/50 text-danger" };
+  return { label: tr(status || "unknown"), cls: "border-strong text-ink-muted" };
 }
 
 function probeText(info: ProbeInfo): string {
-  return `${info.status}${info.detail ? ` — ${info.detail}` : ""}${info.models?.length ? ` · ${info.models.length} model(s)` : ""}`;
+  return `${tr(info.status)}${info.detail ? ` — ${info.detail}` : ""}${info.models?.length ? ` · ${tr("{count} model(s)", { count: info.models.length })}` : ""}`;
 }
 
 function parseModelsInput(raw: string): string[] {
@@ -110,7 +111,7 @@ function parseModelsInput(raw: string): string[] {
 
 function modelCountLabel(count: number | undefined): string {
   if (!count) return "";
-  return `${count} ${count === 1 ? "model" : "models"}`;
+  return tr(count === 1 ? "{count} model" : "{count} models", { count });
 }
 
 function formatModelTimestamp(ts: number): string {
@@ -177,6 +178,7 @@ export function ProvidersPanel({
   instance: KlankerInstance;
   onChanged?: () => void;
 }) {
+  useI18n();
   const providersKey = providerRowsKey(instance.id);
   const catalogKey = providerCatalogKey(instance.id);
   const cachedProviders = peekSWR<ProviderListResult>(providersKey);
@@ -256,7 +258,7 @@ export function ProvidersPanel({
     setProbeOut((prev) => ({
       ...prev,
       [name]: out === null
-        ? { status: "unknown", detail: "probe unsupported on this relay" }
+        ? { status: "unknown", detail: tr("probe unsupported on this relay") }
         : { status: out.status || "unknown", detail: out.detail, models: out.models, modes: out.modes },
     }));
   };
@@ -836,43 +838,43 @@ export function ProvidersPanel({
   const renderInlineEditor = (row: ProviderRow, displayName: string) => (
     <div className="mt-3 space-y-2 rounded-lg border border-subtle bg-main p-2.5" data-testid="inline-provider-edit">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] uppercase tracking-wider text-ink-muted">edit {displayName}</span>
-        <button type="button" onClick={cancelEdit} aria-label="Close provider editor" className="text-ink-muted hover:text-ink-primary"><X className="h-3.5 w-3.5" /></button>
+        <span className="text-[10px] uppercase tracking-wider text-ink-muted">{tr("edit")} {displayName}</span>
+        <button type="button" onClick={cancelEdit} aria-label={tr("Close provider editor")} className="text-ink-muted hover:text-ink-primary"><X className="h-3.5 w-3.5" /></button>
       </div>
       <label className="block space-y-1">
-        <span className="text-[10px] uppercase tracking-wider text-ink-dim">Display name</span>
-        <input autoFocus value={editForm.label} onChange={(e) => setEditForm((f) => ({ ...f, label: e.target.value }))} placeholder={displayName} aria-label="Display name" spellCheck={false} className={inputClass} />
+        <span className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("Display name")}</span>
+        <input autoFocus value={editForm.label} onChange={(e) => setEditForm((f) => ({ ...f, label: e.target.value }))} placeholder={displayName} aria-label={tr("Display name")} spellCheck={false} className={inputClass} />
       </label>
       {editForm.kind === "acp-agent" ? (
         <label className="block space-y-1">
-          <span className="text-[10px] uppercase tracking-wider text-ink-dim">Spawn command</span>
-          <input value={editForm.command} onChange={(e) => setEditForm((f) => ({ ...f, command: e.target.value }))} placeholder='spawn command, e.g. "devin acp"' aria-label="Spawn command" spellCheck={false} className={inputClass} />
+          <span className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("Spawn command")}</span>
+          <input value={editForm.command} onChange={(e) => setEditForm((f) => ({ ...f, command: e.target.value }))} placeholder={tr("spawn command, e.g. \"devin acp\"")} aria-label={tr("Spawn command")} spellCheck={false} className={inputClass} />
         </label>
       ) : (
         <>
           <label className="block space-y-1">
-            <span className="text-[10px] uppercase tracking-wider text-ink-dim">Base URL</span>
-            <input value={editForm.url} onChange={(e) => setEditForm((f) => ({ ...f, url: e.target.value }))} placeholder="base url" aria-label="Base URL" spellCheck={false} className={inputClass} />
+            <span className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("Base URL")}</span>
+            <input value={editForm.url} onChange={(e) => setEditForm((f) => ({ ...f, url: e.target.value }))} placeholder={tr("base url")} aria-label={tr("Base URL")} spellCheck={false} className={inputClass} />
           </label>
           <div className="grid grid-cols-2 gap-2">
             <label className="block space-y-1">
-              <span className="text-[10px] uppercase tracking-wider text-ink-dim">Default model</span>
-              <input value={editForm.model} onChange={(e) => setEditForm((f) => ({ ...f, model: e.target.value }))} placeholder="default model" aria-label="Default model" spellCheck={false} className={inputClass} />
+              <span className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("Default model")}</span>
+              <input value={editForm.model} onChange={(e) => setEditForm((f) => ({ ...f, model: e.target.value }))} placeholder={tr("default model")} aria-label={tr("Default model")} spellCheck={false} className={inputClass} />
             </label>
             <label className="block space-y-1">
-              <span className="text-[10px] uppercase tracking-wider text-ink-dim">Key env var</span>
-              <input value={editForm.key_env} onChange={(e) => setEditForm((f) => ({ ...f, key_env: e.target.value }))} placeholder="key env var" aria-label="Key env var" spellCheck={false} className={inputClass} />
+              <span className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("Key env var")}</span>
+              <input value={editForm.key_env} onChange={(e) => setEditForm((f) => ({ ...f, key_env: e.target.value }))} placeholder={tr("key env var")} aria-label={tr("Key env var")} spellCheck={false} className={inputClass} />
             </label>
           </div>
           <label className="block space-y-1">
-            <span className="text-[10px] uppercase tracking-wider text-ink-dim">Models</span>
-            <textarea value={editForm.models} onChange={(e) => setEditForm((f) => ({ ...f, models: e.target.value }))} placeholder="model ids, comma or newline separated" aria-label="Models list" spellCheck={false} rows={3} className={`${inputClass} min-h-16 resize-y`} />
+            <span className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("Models")}</span>
+            <textarea value={editForm.models} onChange={(e) => setEditForm((f) => ({ ...f, models: e.target.value }))} placeholder={tr("model ids, comma or newline separated")} aria-label={tr("Models list")} spellCheck={false} rows={3} className={`${inputClass} min-h-16 resize-y`} />
           </label>
         </>
       )}
       <div className="flex items-center justify-end gap-2 pt-1">
-        <button type="button" onClick={cancelEdit} className="rounded-md px-3 py-1.5 text-[10px] text-ink-muted hover:text-ink-primary">Cancel</button>
-        <button type="button" onClick={() => void saveEdit(row)} disabled={busy || (editForm.kind === "acp-agent" ? !editForm.command.trim() : !editForm.url.trim())} className="rounded-md bg-accent px-3 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "saving…" : "Save"}</button>
+        <button type="button" onClick={cancelEdit} className="rounded-md px-3 py-1.5 text-[10px] text-ink-muted hover:text-ink-primary">{tr("Cancel")}</button>
+        <button type="button" onClick={() => void saveEdit(row)} disabled={busy || (editForm.kind === "acp-agent" ? !editForm.command.trim() : !editForm.url.trim())} className="rounded-md bg-accent px-3 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? tr("saving…") : tr("Save")}</button>
       </div>
     </div>
   );
@@ -897,15 +899,15 @@ export function ProvidersPanel({
                 if (e.key === "Enter") void saveHostedKey(row);
                 if (e.key === "Escape") closeConfigure();
               }}
-              placeholder={`${keyEnv} value`}
-              aria-label={`API key for ${row.name}`}
+              placeholder={tr("{keyEnv} value", { keyEnv })}
+              aria-label={tr("API key for {name}", { name: row.name })}
               spellCheck={false}
               className={inputClass}
             />
-            <button type="button" onClick={() => void saveHostedKey(row)} disabled={busy || !configureKeyValue.trim()} className="shrink-0 rounded-md bg-accent px-3 py-2 text-[10px] text-accent-ink disabled:opacity-40">Save</button>
+            <button type="button" onClick={() => void saveHostedKey(row)} disabled={busy || !configureKeyValue.trim()} className="shrink-0 rounded-md bg-accent px-3 py-2 text-[10px] text-accent-ink disabled:opacity-40">{tr("Save")}</button>
           </div>
           <div className="mt-1 text-[9px] text-ink-dim">
-            stored in host vault, env fallback {keyEnv}
+            {tr("stored in host vault, env fallback")} {keyEnv}
             {keyUrl ? (
               <>
                 {" · "}
@@ -921,7 +923,7 @@ export function ProvidersPanel({
                   }}
                   className="inline-flex items-center gap-0.5 underline decoration-subtle underline-offset-2 hover:text-ink-primary"
                 >
-                  get a key<ExternalLink className="h-2.5 w-2.5" />
+                  {tr("get a key")}<ExternalLink className="h-2.5 w-2.5" />
                 </a>
               </>
             ) : null}
@@ -937,8 +939,8 @@ export function ProvidersPanel({
               autoFocus
               value={configureForm.url}
               onChange={(e) => setConfigureForm((f) => ({ ...f, url: e.target.value }))}
-              placeholder="base URL ending in /v1"
-              aria-label="Configure base URL"
+              placeholder={tr("base URL ending in /v1")}
+              aria-label={tr("Configure base URL")}
               spellCheck={false}
               className={inputClass}
             />
@@ -947,17 +949,17 @@ export function ProvidersPanel({
                 type="password"
                 value={configureKeyValue}
                 onChange={(e) => setConfigureKeyValue(e.target.value)}
-                placeholder={`${keyEnv} (optional)`}
-                aria-label={`API key for ${row.name}`}
+                placeholder={tr("{keyEnv} (optional)", { keyEnv })}
+                aria-label={tr("API key for {name}", { name: row.name })}
                 spellCheck={false}
                 className={inputClass}
               />
             ) : null}
           </div>
-          {keyEnv ? <div className="text-[9px] text-ink-dim">optional key, stored in host vault</div> : null}
+          {keyEnv ? <div className="text-[9px] text-ink-dim">{tr("optional key, stored in host vault")}</div> : null}
           <div className="flex items-center justify-end gap-2">
-            <button type="button" onClick={closeConfigure} className="rounded-md px-3 py-1.5 text-[10px] text-ink-muted hover:text-ink-primary">Cancel</button>
-            <button type="button" onClick={() => void saveConfigure(row)} disabled={busy || !configureForm.url.trim()} className="rounded-md bg-accent px-3 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "saving…" : "Save"}</button>
+            <button type="button" onClick={closeConfigure} className="rounded-md px-3 py-1.5 text-[10px] text-ink-muted hover:text-ink-primary">{tr("Cancel")}</button>
+            <button type="button" onClick={() => void saveConfigure(row)} disabled={busy || !configureForm.url.trim()} className="rounded-md bg-accent px-3 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? tr("saving…") : tr("Save")}</button>
           </div>
         </div>
       );
@@ -965,27 +967,27 @@ export function ProvidersPanel({
     return (
       <div className="mt-2 space-y-2" data-testid={`inline-configure-custom-${row.name}`}>
         <div className="grid gap-2 sm:grid-cols-2">
-          <input autoFocus value={configureForm.label} onChange={(e) => setConfigureForm((f) => ({ ...f, label: e.target.value }))} placeholder={providerDisplayName(row)} aria-label="Configure display name" spellCheck={false} className={inputClass} />
-          <input value={configureForm.url} onChange={(e) => setConfigureForm((f) => ({ ...f, url: e.target.value }))} placeholder="base URL ending in /v1" aria-label="Configure base URL" spellCheck={false} className={inputClass} />
+          <input autoFocus value={configureForm.label} onChange={(e) => setConfigureForm((f) => ({ ...f, label: e.target.value }))} placeholder={providerDisplayName(row)} aria-label={tr("Configure display name")} spellCheck={false} className={inputClass} />
+          <input value={configureForm.url} onChange={(e) => setConfigureForm((f) => ({ ...f, url: e.target.value }))} placeholder={tr("base URL ending in /v1")} aria-label={tr("Configure base URL")} spellCheck={false} className={inputClass} />
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
-          <input value={configureForm.model} onChange={(e) => setConfigureForm((f) => ({ ...f, model: e.target.value }))} placeholder="default model (optional)" aria-label="Configure default model" spellCheck={false} className={inputClass} />
-          <input value={configureForm.key_env} onChange={(e) => setConfigureForm((f) => ({ ...f, key_env: e.target.value }))} placeholder="key env var (optional)" aria-label="Configure key env var" spellCheck={false} className={inputClass} />
+          <input value={configureForm.model} onChange={(e) => setConfigureForm((f) => ({ ...f, model: e.target.value }))} placeholder={tr("default model (optional)")} aria-label={tr("Configure default model")} spellCheck={false} className={inputClass} />
+          <input value={configureForm.key_env} onChange={(e) => setConfigureForm((f) => ({ ...f, key_env: e.target.value }))} placeholder={tr("key env var (optional)")} aria-label={tr("Configure key env var")} spellCheck={false} className={inputClass} />
         </div>
-        <input type="password" value={configureKeyValue} onChange={(e) => setConfigureKeyValue(e.target.value)} placeholder={configureForm.key_env.trim() ? `${configureForm.key_env.trim()} value (optional)` : "set a key env var first"} aria-label="Configure API key" spellCheck={false} disabled={!configureForm.key_env.trim()} className={`${inputClass} disabled:opacity-50`} />
-        {configureForm.key_env.trim() ? <div className="text-[9px] text-ink-dim">stored in host vault, env fallback {configureForm.key_env.trim()}</div> : null}
+        <input type="password" value={configureKeyValue} onChange={(e) => setConfigureKeyValue(e.target.value)} placeholder={configureForm.key_env.trim() ? tr("{keyEnv} value (optional)", { keyEnv: configureForm.key_env.trim() }) : tr("set a key env var first")} aria-label={tr("Configure API key")} spellCheck={false} disabled={!configureForm.key_env.trim()} className={`${inputClass} disabled:opacity-50`} />
+        {configureForm.key_env.trim() ? <div className="text-[9px] text-ink-dim">{tr("stored in host vault, env fallback")} {configureForm.key_env.trim()}</div> : null}
         <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
-          <input type="checkbox" checked={configureForm.auto_discover} onChange={(e) => setConfigureForm((f) => ({ ...f, auto_discover: e.target.checked }))} aria-label="Auto-discover models" className="h-3.5 w-3.5 accent-[rgb(var(--accent-rgb))]" />
-          Auto-discover models
+          <input type="checkbox" checked={configureForm.auto_discover} onChange={(e) => setConfigureForm((f) => ({ ...f, auto_discover: e.target.checked }))} aria-label={tr("Auto-discover models")} className="h-3.5 w-3.5 accent-[rgb(var(--accent-rgb))]" />
+          {tr("Auto-discover models")}
         </label>
         {!configureForm.auto_discover ? (
-          <textarea value={configureForm.models} onChange={(e) => setConfigureForm((f) => ({ ...f, models: e.target.value }))} placeholder="model ids, comma or newline separated" aria-label="Configure manual models" spellCheck={false} rows={3} className={`${inputClass} min-h-16 resize-y`} />
+          <textarea value={configureForm.models} onChange={(e) => setConfigureForm((f) => ({ ...f, models: e.target.value }))} placeholder={tr("model ids, comma or newline separated")} aria-label={tr("Configure manual models")} spellCheck={false} rows={3} className={`${inputClass} min-h-16 resize-y`} />
         ) : null}
-        {row.models_error ? <div className="rounded-md border border-danger/50 px-2 py-1.5 text-[10px] text-danger">Model discovery error: {row.models_error}</div> : null}
-        {row.models_ts ? <div className="text-[9px] text-ink-dim">Model cache: {formatModelTimestamp(row.models_ts)}</div> : null}
+        {row.models_error ? <div className="rounded-md border border-danger/50 px-2 py-1.5 text-[10px] text-danger">{tr("Model discovery error:")} {row.models_error}</div> : null}
+        {row.models_ts ? <div className="text-[9px] text-ink-dim">{tr("Model cache:")} {formatModelTimestamp(row.models_ts)}</div> : null}
         <div className="flex items-center justify-end gap-2">
-          <button type="button" onClick={closeConfigure} className="rounded-md px-3 py-1.5 text-[10px] text-ink-muted hover:text-ink-primary">Cancel</button>
-          <button type="button" onClick={() => void saveConfigure(row)} disabled={busy || !configureForm.url.trim()} className="rounded-md bg-accent px-3 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "saving…" : "Save"}</button>
+          <button type="button" onClick={closeConfigure} className="rounded-md px-3 py-1.5 text-[10px] text-ink-muted hover:text-ink-primary">{tr("Cancel")}</button>
+          <button type="button" onClick={() => void saveConfigure(row)} disabled={busy || !configureForm.url.trim()} className="rounded-md bg-accent px-3 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? tr("saving…") : tr("Save")}</button>
         </div>
       </div>
     );
@@ -1019,22 +1021,22 @@ export function ProvidersPanel({
             {!firstClass && displayName.toLowerCase() !== row.name.toLowerCase() ? <div className="mt-0.5 truncate text-[10px] font-mono text-ink-dim">{row.name}</div> : null}
             {!firstClass && (row.url || row.model) ? <div className="mt-1 truncate text-[10px] text-ink-dim" title={row.url || row.model || ""}>{row.url || row.model}</div> : null}
             {probed ? <div className="mt-1 text-[10px] text-ink-secondary">{probeText(probed)}</div> : row.error ? <div className="mt-1 text-[10px] text-danger">{row.error}</div> : null}
-            {showDiscoveryError ? <div className="mt-1 text-[10px] text-danger">Model discovery error: {row.models_error}</div> : null}
-            {fileOverlay ? <div className="mt-1 text-[9px] text-ink-dim">{reset ? "Reset deletes only the file overlay; the package default returns." : "File overlay — deleting it restores the package default."}</div> : null}
+            {showDiscoveryError ? <div className="mt-1 text-[10px] text-danger">{tr("Model discovery error:")} {row.models_error}</div> : null}
+            {fileOverlay ? <div className="mt-1 text-[9px] text-ink-dim">{tr(reset ? "Reset deletes only the file overlay; the package default returns." : "File overlay — deleting it restores the package default.")}</div> : null}
           </div>
           <div className="grid w-full shrink-0 grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end sm:gap-1.5">
-            <button type="button" onClick={() => void probe(row.name)} disabled={probeBusy === row.name} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary disabled:opacity-40">{probeBusy === row.name ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}Probe</button>
-            <button type="button" onClick={() => configure(row)} aria-expanded={expanded} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />Configure</button>
+            <button type="button" onClick={() => void probe(row.name)} disabled={probeBusy === row.name} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary disabled:opacity-40">{probeBusy === row.name ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}{tr("Probe")}</button>
+            <button type="button" onClick={() => configure(row)} aria-expanded={expanded} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />{tr("Configure")}</button>
             {row.source === "file" ? (
-              <button type="button" onClick={() => void drop(row)} title={fileOverlay ? "The package default returns" : undefined} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-danger"><Trash2 className="h-3 w-3" />{reset ? "Reset" : "Delete"}</button>
+              <button type="button" onClick={() => void drop(row)} title={fileOverlay ? tr("The package default returns") : undefined} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-danger"><Trash2 className="h-3 w-3" />{tr(reset ? "Reset" : "Delete")}</button>
             ) : (
-              <button type="button" onClick={() => void hideProvider(row)} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><EyeOff className="h-3 w-3" />Hide</button>
+              <button type="button" onClick={() => void hideProvider(row)} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><EyeOff className="h-3 w-3" />{tr("Hide")}</button>
             )}
           </div>
         </div>
         {legacyUpgradeCandidate(row) ? (
           <button type="button" onClick={() => void upgradeLegacyProvider(row)} disabled={busy} className="mt-3 w-full rounded-lg border border-accent/50 bg-elevated px-3 py-2 text-left text-[10px] text-ink-primary hover:border-accent disabled:opacity-50">
-            Upgrade this provider for model discovery
+            {tr("Upgrade this provider for model discovery")}
           </button>
         ) : null}
         {expanded ? renderInlineConfigure(row) : null}
@@ -1054,22 +1056,22 @@ export function ProvidersPanel({
         >
           <span className="min-w-0">
             <span className="block truncate text-[12px] font-medium text-ink-primary">{item.label}</span>
-            <span className="mt-1 block truncate text-[10px] text-ink-dim">{item.hint} · not exposed by this relay</span>
+            <span className="mt-1 block truncate text-[10px] text-ink-dim">{item.hint} {tr("· not exposed by this relay")}</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-strong px-2 py-1 text-[10px] text-ink-secondary">
-            <Plus className="h-3 w-3" />Add
+            <Plus className="h-3 w-3" />{tr("Add")}
           </span>
         </button>
         {open ? (
           <div className="mt-3 space-y-2 rounded-lg border border-accent/60 bg-elevated p-3" data-testid="curated-provider-setup">
-            <div className="flex items-center justify-between"><span className="text-[11px] text-ink-primary">Set up {item.label}</span><button type="button" onClick={() => setPreset(null)} className="text-ink-muted hover:text-ink-primary" aria-label="Close provider setup"><X className="h-3.5 w-3.5" /></button></div>
+            <div className="flex items-center justify-between"><span className="text-[11px] text-ink-primary">{tr("Set up")} {item.label}</span><button type="button" onClick={() => setPreset(null)} className="text-ink-muted hover:text-ink-primary" aria-label={tr("Close provider setup")}><X className="h-3.5 w-3.5" /></button></div>
             {item.keyRequired !== false && item.keyEnv ? (
-              <input type="password" value={presetKey} onChange={(e) => setPresetKey(e.target.value)} placeholder={`${item.keyEnv} API key`} aria-label={`${item.label} API key`} className={inputClass} />
+              <input type="password" value={presetKey} onChange={(e) => setPresetKey(e.target.value)} placeholder={tr("{keyEnv} API key", { keyEnv: item.keyEnv })} aria-label={tr("{label} API key", { label: item.label })} className={inputClass} />
             ) : (
-              <input value={presetUrl} onChange={(e) => setPresetUrl(e.target.value)} placeholder="server URL" aria-label={`${item.label} URL`} className={inputClass} />
+              <input value={presetUrl} onChange={(e) => setPresetUrl(e.target.value)} placeholder={tr("server URL")} aria-label={tr("{label} URL", { label: item.label })} className={inputClass} />
             )}
-            <input value={presetModel} onChange={(e) => setPresetModel(e.target.value)} placeholder="default model (optional)" aria-label={`${item.label} model`} className={inputClass} />
-            <button type="button" onClick={() => void enablePreset()} disabled={busy || (item.keyRequired !== false && !!item.keyEnv && !presetKey.trim()) || (item.keyRequired === false && !presetUrl.trim())} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "setting up…" : `Add ${item.label}`}</button>
+            <input value={presetModel} onChange={(e) => setPresetModel(e.target.value)} placeholder={tr("default model (optional)")} aria-label={tr("{label} model", { label: item.label })} className={inputClass} />
+            <button type="button" onClick={() => void enablePreset()} disabled={busy || (item.keyRequired !== false && !!item.keyEnv && !presetKey.trim()) || (item.keyRequired === false && !presetUrl.trim())} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? tr("setting up…") : tr("Add {label}", { label: item.label })}</button>
           </div>
         ) : null}
       </article>
@@ -1086,7 +1088,7 @@ export function ProvidersPanel({
         {browserFlow ? (
           <div className="space-y-2">
             {state.starting ? (
-              <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />starting sign-in…</div>
+              <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />{tr("starting sign-in…")}</div>
             ) : null}
             {!state.starting && !session && keyEnv ? (
               <button
@@ -1094,7 +1096,7 @@ export function ProvidersPanel({
                 onClick={() => void startBrowserAuth(agent)}
                 className="inline-flex items-center gap-1 rounded-md border border-accent/60 px-2 py-1 text-[10px] text-accent hover:bg-hover"
               >
-                <LogIn className="h-3 w-3" />Sign in with browser
+                <LogIn className="h-3 w-3" />{tr("Sign in with browser")}
               </button>
             ) : null}
             {session?.url ? (
@@ -1111,13 +1113,13 @@ export function ProvidersPanel({
                   }}
                   className="inline-flex items-center gap-1 rounded-md border border-accent/60 px-2 py-1 text-[10px] text-accent hover:bg-hover"
                 >
-                                  Open login page <ExternalLink className="h-3 w-3" />
+                                  {tr("Open login page")} <ExternalLink className="h-3 w-3" />
                 </a>
                 {session.user_code ? (
                   <button
                     type="button"
                     onClick={() => void navigator.clipboard?.writeText(session.user_code || "").catch(() => {})}
-                    title="copy code"
+                    title={tr("copy code")}
                     className="inline-flex items-center gap-1 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary hover:text-ink-primary"
                   >
                     {session.user_code}<Copy className="h-3 w-3" />
@@ -1134,20 +1136,20 @@ export function ProvidersPanel({
                     if (e.key === "Enter") void submitAgentAuthCode(agent);
                     if (e.key === "Escape") void closeAgentAuth(agent);
                   }}
-                  placeholder="Paste code from sign-in page"
-                  aria-label={`${agent.label} sign-in code`}
+                  placeholder={tr("Paste code from sign-in page")}
+                  aria-label={tr("{label} sign-in code", { label: agent.label })}
                   autoFocus
                   spellCheck={false}
                   className={inputClass}
                 />
-                <button type="button" onClick={() => void submitAgentAuthCode(agent)} disabled={!authCodeInput.trim()} className="shrink-0 rounded-md bg-accent px-2.5 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">Submit</button>
+                <button type="button" onClick={() => void submitAgentAuthCode(agent)} disabled={!authCodeInput.trim()} className="shrink-0 rounded-md bg-accent px-2.5 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{tr("Submit")}</button>
               </div>
             ) : null}
             {session && !session.needs_code && session.status === "awaiting_browser" ? (
-              <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />Waiting for browser sign-in…</div>
+              <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />{tr("Waiting for browser sign-in…")}</div>
             ) : null}
             {session?.status === "verifying" ? (
-              <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />verifying…</div>
+              <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />{tr("verifying…")}</div>
             ) : null}
             {state.error ? <div className="text-[10px] text-danger">{state.error}</div> : null}
             {session?.status === "error" && session.error ? <div className="text-[10px] text-danger">{session.error}</div> : null}
@@ -1155,7 +1157,7 @@ export function ProvidersPanel({
         ) : null}
         {keyEnv ? (
           <div className="space-y-1">
-            {browserFlow ? <div className="text-[9px] uppercase tracking-wider text-ink-dim">or</div> : null}
+            {browserFlow ? <div className="text-[9px] uppercase tracking-wider text-ink-dim">{tr("or")}</div> : null}
             <div className="flex items-center gap-1.5">
               <input
                 type="password"
@@ -1165,20 +1167,20 @@ export function ProvidersPanel({
                   if (e.key === "Enter") void saveAgentKey(agent);
                   if (e.key === "Escape") void closeAgentAuth(agent);
                 }}
-                placeholder={`Or paste ${keyEnv}`}
-                aria-label={`${agent.label} API key`}
+                placeholder={tr("Or paste {keyEnv}", { keyEnv })}
+                aria-label={tr("{label} API key", { label: agent.label })}
                 autoFocus={!browserFlow}
                 spellCheck={false}
                 className={inputClass}
               />
-              <button type="button" onClick={() => void saveAgentKey(agent)} disabled={state.keyBusy || !authKeyInput.trim()} className="shrink-0 rounded-md border border-strong px-2.5 py-1.5 text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-40">{state.keyBusy ? "saving…" : "Save"}</button>
+              <button type="button" onClick={() => void saveAgentKey(agent)} disabled={state.keyBusy || !authKeyInput.trim()} className="shrink-0 rounded-md border border-strong px-2.5 py-1.5 text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-40">{state.keyBusy ? tr("saving…") : tr("Save")}</button>
             </div>
             {state.keyError ? <div className="text-[10px] text-danger">{state.keyError}</div> : null}
-            <div className="text-[9px] text-ink-dim">stored in host vault</div>
+            <div className="text-[9px] text-ink-dim">{tr("stored in host vault")}</div>
           </div>
         ) : null}
         <div>
-          <button type="button" onClick={() => void closeAgentAuth(agent)} className="rounded-md border border-subtle px-2 py-1 text-[10px] text-ink-secondary hover:text-ink-primary">Cancel</button>
+          <button type="button" onClick={() => void closeAgentAuth(agent)} className="rounded-md border border-subtle px-2 py-1 text-[10px] text-ink-secondary hover:text-ink-primary">{tr("Cancel")}</button>
         </div>
       </div>
     );
@@ -1205,19 +1207,19 @@ export function ProvidersPanel({
             <div className="flex flex-wrap items-center gap-1.5">
               <Bot className="h-3.5 w-3.5 text-ink-muted" />
               <span className="truncate text-[12px] text-ink-primary">{agent.label}</span>
-              {agent.installed ? <span className="whitespace-nowrap shrink-0 rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success" title={agent.path || "installed"}>INSTALLED</span> : <span className="whitespace-nowrap shrink-0 rounded-md border border-strong px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">NOT INSTALLED</span>}
-              {configured ? <span className="whitespace-nowrap shrink-0 rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">ENABLED</span> : null}
-              {agent.installed && agent.authenticated === true ? <span className="whitespace-nowrap shrink-0 rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">SIGNED IN</span> : null}
-              {agent.installed && agent.authenticated === false ? <span className="whitespace-nowrap shrink-0 rounded-md border border-warn/50 px-1.5 py-0.5 text-[9px] uppercase text-warn">SIGN IN NEEDED</span> : null}
+              {agent.installed ? <span className="whitespace-nowrap shrink-0 rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success" title={agent.path || "installed"}>{tr("INSTALLED")}</span> : <span className="whitespace-nowrap shrink-0 rounded-md border border-strong px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">{tr("NOT INSTALLED")}</span>}
+              {configured ? <span className="whitespace-nowrap shrink-0 rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">{tr("ENABLED")}</span> : null}
+              {agent.installed && agent.authenticated === true ? <span className="whitespace-nowrap shrink-0 rounded-md border border-success/50 px-1.5 py-0.5 text-[9px] uppercase text-success">{tr("SIGNED IN")}</span> : null}
+              {agent.installed && agent.authenticated === false ? <span className="whitespace-nowrap shrink-0 rounded-md border border-warn/50 px-1.5 py-0.5 text-[9px] uppercase text-warn">{tr("SIGN IN NEEDED")}</span> : null}
               {countLabel ? <span className="whitespace-nowrap shrink-0 rounded-md border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{countLabel}</span> : null}
-              {agent.custom ? <span className="whitespace-nowrap shrink-0 rounded-md border border-subtle px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">custom</span> : null}
+              {agent.custom ? <span className="whitespace-nowrap shrink-0 rounded-md border border-subtle px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">{tr("custom")}</span> : null}
             </div>
-            <div className="mt-1 truncate font-mono text-[10px] text-ink-dim" title={agent.command}>{agent.command || "no spawn command configured"}</div>
-            <div className="mt-1 text-[10px] text-ink-dim">{agent.detectionUnavailable ? "Restart local relay to refresh CLI detection" : agent.hint}</div>
+            <div className="mt-1 truncate font-mono text-[10px] text-ink-dim" title={agent.command}>{agent.command || tr("no spawn command configured")}</div>
+            <div className="mt-1 text-[10px] text-ink-dim">{agent.detectionUnavailable ? tr("Restart local relay to refresh CLI detection") : agent.hint}</div>
             {installBlocked ? <div className="mt-1 text-[10px] text-ink-dim">{agent.installBlockedReason}</div> : null}
-            {installState?.status === "error" ? <div className="mt-1 text-[10px] text-danger">Install failed: {installState.error}</div> : null}
+            {installState?.status === "error" ? <div className="mt-1 text-[10px] text-danger">{tr("Install failed:")} {installState.error}</div> : null}
             {agent.error ? <div className="mt-1 text-[10px] text-danger">{agent.error}</div> : null}
-            {agentProbe && agentProbe.status !== "ok" ? <div className="mt-1 text-[10px] text-danger">probe: {probeText(agentProbe)}</div> : null}
+            {agentProbe && agentProbe.status !== "ok" ? <div className="mt-1 text-[10px] text-danger">{tr("probe:")} {probeText(agentProbe)}</div> : null}
             {!agent.error && !probeError && agentProbe?.detail ? <div className="mt-1 text-[10px] text-ink-secondary">{agentProbe.detail}</div> : null}
           </div>
           <div className="grid w-full shrink-0 grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end sm:gap-1.5">
@@ -1225,30 +1227,30 @@ export function ProvidersPanel({
               <>
                 {canInstall ? (
                   <button type="button" onClick={() => void installAgent(agent)} disabled={installing} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-accent px-3 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">
-                    {installing ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}{installing ? "Installing…" : "Install"}
+                    {installing ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}{installing ? tr("Installing…") : tr("Install")}
                   </button>
                 ) : null}
-                <button type="button" onClick={() => void probe(providerName)} disabled={probeBusy === providerName} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary disabled:opacity-40">{probeBusy === providerName ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}Probe</button>
+                <button type="button" onClick={() => void probe(providerName)} disabled={probeBusy === providerName} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary disabled:opacity-40">{probeBusy === providerName ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}{tr("Probe")}</button>
                 {canAuth ? (
-                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
+                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{tr(agent.authenticated === true ? "Re-auth" : "Sign in")}</button>
                 ) : null}
-                <button type="button" onClick={() => edit(row)} aria-expanded={editing === providerName} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />Edit</button>
-                <button type="button" onClick={() => void disableAgent(row)} disabled={agentBusy === providerName} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-danger disabled:opacity-40"><Trash2 className="h-3 w-3" />{agentBusy === providerName ? "disabling…" : "Disable"}</button>
+                <button type="button" onClick={() => edit(row)} aria-expanded={editing === providerName} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><Pencil className="h-3 w-3" />{tr("Edit")}</button>
+                <button type="button" onClick={() => void disableAgent(row)} disabled={agentBusy === providerName} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-danger disabled:opacity-40"><Trash2 className="h-3 w-3" />{agentBusy === providerName ? tr("disabling…") : tr("Disable")}</button>
               </>
             ) : canInstall ? (
               <>
                 <button type="button" onClick={() => void installAgent(agent)} disabled={installing} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-accent px-3 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">
-                  {installing ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}{installing ? "Installing…" : "Install"}
+                  {installing ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}{installing ? tr("Installing…") : tr("Install")}
                 </button>
                 {canAuth ? (
-                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
+                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{tr(agent.authenticated === true ? "Re-auth" : "Sign in")}</button>
                 ) : null}
               </>
             ) : (
               <>
-                <button type="button" onClick={() => void enableAgent(agent.id, agent.command)} disabled={agentBusy === agent.id || !agent.command.trim() || installBlocked} className="shrink-0 rounded-md bg-accent px-3 py-2 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{agentBusy === agent.id ? "enabling…" : "Enable"}</button>
+                <button type="button" onClick={() => void enableAgent(agent.id, agent.command)} disabled={agentBusy === agent.id || !agent.command.trim() || installBlocked} className="shrink-0 rounded-md bg-accent px-3 py-2 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{agentBusy === agent.id ? tr("enabling…") : tr("Enable")}</button>
                 {canAuth ? (
-                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{agent.authenticated === true ? "Re-auth" : "Sign in"}</button>
+                  <button type="button" onClick={() => void openAgentAuth(agent)} aria-expanded={authOpen === agent.id} className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-strong px-2 text-[10px] sm:h-8 sm:min-h-0 text-ink-secondary hover:text-ink-primary"><LogIn className="h-3 w-3" />{tr(agent.authenticated === true ? "Re-auth" : "Sign in")}</button>
                 ) : null}
               </>
             )}
@@ -1263,48 +1265,48 @@ export function ProvidersPanel({
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 pb-[max(1rem,var(--sab))] md:pb-4 space-y-5">
-      {stale ? <p className="rounded-md border border-subtle px-2.5 py-1.5 text-[10px] text-ink-dim">offline cache — last known provider rows for {instance.name || "this host"}</p> : null}
+      {stale ? <p className="rounded-md border border-subtle px-2.5 py-1.5 text-[10px] text-ink-dim">{tr("offline cache — last known provider rows for")} {instance.name || tr("this host")}</p> : null}
       {note ? <p className="rounded-md border border-danger/50 px-2.5 py-2 text-[11px] text-danger">{note}</p> : null}
 
-      <section className="space-y-4" aria-label="Model Providers">
+      <section className="space-y-4" aria-label={tr("Model Providers")}>
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-[10px] uppercase tracking-wider text-ink-muted">Model Providers</div>
-            <div className="mt-0.5 text-[10px] text-ink-dim">Klanker harness models and OpenAI-compatible endpoints</div>
+            <div className="text-[10px] uppercase tracking-wider text-ink-muted">{tr("Model Providers")}</div>
+            <div className="mt-0.5 text-[10px] text-ink-dim">{tr("Klanker harness models and OpenAI-compatible endpoints")}</div>
           </div>
           {hiddenCount > 0 ? (
             <button type="button" onClick={() => void restoreHidden()} disabled={busy} className="inline-flex h-7 items-center gap-1 rounded-md border border-subtle px-2 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary disabled:opacity-40">
-              <RotateCcw className="h-3 w-3" />Restore defaults ({hiddenCount})
+              <RotateCcw className="h-3 w-3" />{tr("Restore defaults ({count})", { count: hiddenCount })}
             </button>
           ) : null}
         </div>
         <div data-testid="model-provider-list" className="overflow-hidden rounded-xl border border-strong bg-surface divide-y divide-subtle">
           {providerListEntries.map((entry) => entry.type === "provider" ? renderModelProvider(entry.row) : renderPresetFallback(entry.preset))}
-          {providerListEntries.length === 0 ? <div className="px-3 py-4 text-center text-[11px] text-ink-dim">no visible model providers</div> : null}
+          {providerListEntries.length === 0 ? <div className="px-3 py-4 text-center text-[11px] text-ink-dim">{tr("no visible model providers")}</div> : null}
           {customProviderOpen ? (
             <div className="space-y-2 p-3" data-testid="custom-provider-form">
               <div className="grid gap-2 sm:grid-cols-2">
-                <input value={customProviderForm.name} onChange={(e) => setCustomProviderForm((f) => ({ ...f, name: e.target.value }))} placeholder="myprovider" aria-label="Custom provider name" spellCheck={false} className={inputClass} />
-                <input value={customProviderForm.label} onChange={(e) => setCustomProviderForm((f) => ({ ...f, label: e.target.value }))} placeholder="display name (optional)" aria-label="Custom provider label" spellCheck={false} className={inputClass} />
+                <input value={customProviderForm.name} onChange={(e) => setCustomProviderForm((f) => ({ ...f, name: e.target.value }))} placeholder={tr("myprovider")} aria-label={tr("Custom provider name")} spellCheck={false} className={inputClass} />
+                <input value={customProviderForm.label} onChange={(e) => setCustomProviderForm((f) => ({ ...f, label: e.target.value }))} placeholder={tr("display name (optional)")} aria-label={tr("Custom provider label")} spellCheck={false} className={inputClass} />
               </div>
               <div className="space-y-1">
-                <input value={customProviderForm.url} onChange={(e) => setCustomProviderForm((f) => ({ ...f, url: e.target.value }))} placeholder="https://host.example/v1" aria-label="Custom provider base URL" spellCheck={false} className={inputClass} />
-                <div className="text-[9px] text-ink-dim">base URL ending in /v1</div>
+                <input value={customProviderForm.url} onChange={(e) => setCustomProviderForm((f) => ({ ...f, url: e.target.value }))} placeholder={tr("https://host.example/v1")} aria-label={tr("Custom provider base URL")} spellCheck={false} className={inputClass} />
+                <div className="text-[9px] text-ink-dim">{tr("base URL ending in /v1")}</div>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
-                <input value={customProviderForm.key_env} onChange={(e) => setCustomProviderForm((f) => ({ ...f, key_env: e.target.value }))} placeholder="key env var (optional)" aria-label="Custom provider key env var" spellCheck={false} className={inputClass} />
-                <input type="password" value={customProviderForm.api_key} onChange={(e) => setCustomProviderForm((f) => ({ ...f, api_key: e.target.value }))} placeholder={customProviderForm.key_env.trim() ? "API key (optional)" : "set a key env var first"} aria-label="Custom provider API key" spellCheck={false} disabled={!customProviderForm.key_env.trim()} className={`${inputClass} disabled:opacity-50`} />
+                <input value={customProviderForm.key_env} onChange={(e) => setCustomProviderForm((f) => ({ ...f, key_env: e.target.value }))} placeholder={tr("key env var (optional)")} aria-label={tr("Custom provider key env var")} spellCheck={false} className={inputClass} />
+                <input type="password" value={customProviderForm.api_key} onChange={(e) => setCustomProviderForm((f) => ({ ...f, api_key: e.target.value }))} placeholder={customProviderForm.key_env.trim() ? tr("API key (optional)") : tr("set a key env var first")} aria-label={tr("Custom provider API key")} spellCheck={false} disabled={!customProviderForm.key_env.trim()} className={`${inputClass} disabled:opacity-50`} />
               </div>
               <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
-                <input type="checkbox" checked={customProviderForm.auto_discover} onChange={(e) => setCustomProviderForm((f) => ({ ...f, auto_discover: e.target.checked }))} aria-label="Auto-discover models" className="h-3.5 w-3.5 accent-[rgb(var(--accent-rgb))]" />
-                Auto-discover models
+                <input type="checkbox" checked={customProviderForm.auto_discover} onChange={(e) => setCustomProviderForm((f) => ({ ...f, auto_discover: e.target.checked }))} aria-label={tr("Auto-discover models")} className="h-3.5 w-3.5 accent-[rgb(var(--accent-rgb))]" />
+                {tr("Auto-discover models")}
               </label>
-              <input value={customProviderForm.model} onChange={(e) => setCustomProviderForm((f) => ({ ...f, model: e.target.value }))} placeholder="default model (optional)" aria-label="Custom provider default model" spellCheck={false} className={inputClass} />
+              <input value={customProviderForm.model} onChange={(e) => setCustomProviderForm((f) => ({ ...f, model: e.target.value }))} placeholder={tr("default model (optional)")} aria-label={tr("Custom provider default model")} spellCheck={false} className={inputClass} />
               {!customProviderForm.auto_discover ? (
-                <textarea value={customProviderForm.models} onChange={(e) => setCustomProviderForm((f) => ({ ...f, models: e.target.value }))} placeholder="manual model ids, comma or newline separated" aria-label="Custom provider manual models" spellCheck={false} rows={3} className={`${inputClass} min-h-16 resize-y`} />
+                <textarea value={customProviderForm.models} onChange={(e) => setCustomProviderForm((f) => ({ ...f, models: e.target.value }))} placeholder={tr("manual model ids, comma or newline separated")} aria-label={tr("Custom provider manual models")} spellCheck={false} rows={3} className={`${inputClass} min-h-16 resize-y`} />
               ) : null}
-              <div className="text-[9px] text-ink-dim">key stored in host vault, never in the manifest</div>
-              <button type="button" onClick={() => void submitCustomProvider()} disabled={busy || !customProviderForm.name.trim() || !customProviderForm.url.trim()} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "saving…" : "Add custom provider"}</button>
+              <div className="text-[9px] text-ink-dim">{tr("key stored in host vault, never in the manifest")}</div>
+              <button type="button" onClick={() => void submitCustomProvider()} disabled={busy || !customProviderForm.name.trim() || !customProviderForm.url.trim()} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? tr("saving…") : tr("Add custom provider")}</button>
             </div>
           ) : null}
           <button
@@ -1314,29 +1316,29 @@ export function ProvidersPanel({
             onClick={() => setCustomProviderOpen((v) => !v)}
             className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-[11px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
           >
-            <span>+ Custom OpenAI-compatible</span>
+            <span>{tr("+ Custom OpenAI-compatible")}</span>
             <ChevronDown className={`h-3.5 w-3.5 transition-transform ${customProviderOpen ? "rotate-180" : ""}`} />
           </button>
         </div>
       </section>
 
-      <section className="space-y-2" aria-label="Coding Agents · ACP">
+      <section className="space-y-2" aria-label={tr("Coding Agents · ACP")}>
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-ink-muted">Coding Agents · ACP</div>
-          <div className="mt-0.5 text-[10px] text-ink-dim">external coding agents; models stay agent-owned</div>
+          <div className="text-[10px] uppercase tracking-wider text-ink-muted">{tr("Coding Agents · ACP")}</div>
+          <div className="mt-0.5 text-[10px] text-ink-dim">{tr("external coding agents; models stay agent-owned")}</div>
         </div>
         {agents.map(renderCodingAgent)}
-        {agents.length === 0 ? <div className="text-[10px] text-ink-dim">no ACP agent catalog entries available</div> : null}
+        {agents.length === 0 ? <div className="text-[10px] text-ink-dim">{tr("no ACP agent catalog entries available")}</div> : null}
         <section className="rounded-xl border border-subtle bg-surface">
           <button type="button" onClick={() => setCustomAcpOpen((v) => !v)} className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[11px] text-ink-secondary hover:text-ink-primary">
-            <span>+ Custom ACP agent…</span><ChevronDown className={`h-3.5 w-3.5 transition-transform ${customAcpOpen ? "rotate-180" : ""}`} />
+            <span>{tr("+ Custom ACP agent…")}</span><ChevronDown className={`h-3.5 w-3.5 transition-transform ${customAcpOpen ? "rotate-180" : ""}`} />
           </button>
           {customAcpOpen ? (
             <div className="space-y-2 border-t border-subtle p-3">
-              <input value={customAcpForm.name} onChange={(e) => setCustomAcpForm((f) => ({ ...f, name: e.target.value }))} placeholder="acp.myagent" aria-label="Custom ACP agent name" spellCheck={false} className={inputClass} />
-              <input value={customAcpForm.label} onChange={(e) => setCustomAcpForm((f) => ({ ...f, label: e.target.value }))} placeholder="display name (optional)" aria-label="Custom ACP agent display name" spellCheck={false} className={inputClass} />
-              <input value={customAcpForm.command} onChange={(e) => setCustomAcpForm((f) => ({ ...f, command: e.target.value }))} placeholder='spawn command, e.g. "my-agent acp"' aria-label="Custom ACP agent command" spellCheck={false} className={inputClass} />
-              <button type="button" onClick={() => void submitCustomAcp()} disabled={busy || !customAcpForm.name.trim() || !customAcpForm.command.trim()} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? "saving…" : "Add custom ACP agent"}</button>
+              <input value={customAcpForm.name} onChange={(e) => setCustomAcpForm((f) => ({ ...f, name: e.target.value }))} placeholder={tr("acp.myagent")} aria-label={tr("Custom ACP agent name")} spellCheck={false} className={inputClass} />
+              <input value={customAcpForm.label} onChange={(e) => setCustomAcpForm((f) => ({ ...f, label: e.target.value }))} placeholder={tr("display name (optional)")} aria-label={tr("Custom ACP agent display name")} spellCheck={false} className={inputClass} />
+              <input value={customAcpForm.command} onChange={(e) => setCustomAcpForm((f) => ({ ...f, command: e.target.value }))} placeholder={tr("spawn command, e.g. \"my-agent acp\"")} aria-label={tr("Custom ACP agent command")} spellCheck={false} className={inputClass} />
+              <button type="button" onClick={() => void submitCustomAcp()} disabled={busy || !customAcpForm.name.trim() || !customAcpForm.command.trim()} className="w-full rounded-xl bg-accent px-4 py-2.5 text-[11px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{busy ? tr("saving…") : tr("Add custom ACP agent")}</button>
             </div>
           ) : null}
         </section>

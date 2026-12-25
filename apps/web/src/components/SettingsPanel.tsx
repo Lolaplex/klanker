@@ -308,6 +308,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         {tab === "host" && (
           <form onSubmit={save} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4">
             <UpdaterSection />
+            <div className="border border-subtle rounded-md p-3" data-testid="app-language-card">
+              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{t("languageTitle")}</div>
+              <LanguageSwitcher />
+              <p className="text-[10px] text-ink-dim mt-1">{t("languageBlurb")}</p>
+            </div>
             <div className="border border-subtle rounded-md p-3">
               <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{t("thisDeviceTitle")}</div>
               <label className="flex flex-col gap-1">

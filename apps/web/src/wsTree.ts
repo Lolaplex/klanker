@@ -9,6 +9,7 @@
 import type { SyncStatus, WorkspaceHosts, WorkspaceRow } from "./types/klanker.ts";
 import { friendlyHostName, hostRowMatches } from "./hostPicker.ts";
 import { normalizeSyncPolicy } from "./wsShare.ts";
+import { t as tr } from "./i18n.ts";
 
 /** One row per workspace id; later rows union over earlier ones (a synced
  *  copy carrying policy fields and a local stub merge into the richer row). */
@@ -54,29 +55,29 @@ export function wsSyncBadge(
 ): WsBadge {
   const state = workspaceSyncState(ws, hosts, syncStatus);
   if (state === "bootstrapping" || state === "syncing") {
-    return { kind: "syncing", count: 0, tooltip: "Syncing workspace…" };
+    return { kind: "syncing", count: 0, tooltip: tr("Syncing workspace…") };
   }
   if (hosts?.hub_offline || hosts?.sync_rejected || state === "offline" || state === "error") {
     return {
       kind: "offline",
       count: 0,
       tooltip: hosts?.sync_rejected
-        ? hosts.sync_error || "sync rejected by hub — workspace ID may collide"
+        ? hosts.sync_error || tr("sync rejected by hub — workspace ID may collide")
         : hosts?.hub_offline
-          ? "offline — no connected devices on the hub"
-          : syncStatus?.workspaces?.[ws.id]?.error || (state === "error" ? "workspace sync error" : "workspace sync is offline"),
+          ? tr("offline — no connected devices on the hub")
+          : syncStatus?.workspaces?.[ws.id]?.error || tr(state === "error" ? "workspace sync error" : "workspace sync is offline"),
     };
   }
 
   const policy = normalizeSyncPolicy(hosts?.sync_policy || ws.sync_policy);
   const explicitLocal = (hosts?.sync_policy || ws.sync_policy || "").toLowerCase() === "local";
   if (policy === "local" && explicitLocal) {
-    return { kind: "local", count: 0, tooltip: "Local only — stays on this device" };
+    return { kind: "local", count: 0, tooltip: tr("Local only — stays on this device") };
   }
 
   if (ws.shared_externally === true || hosts?.shared_externally === true) {
     const count = Math.max(0, Number(ws.shared_member_count ?? hosts?.shared_member_count ?? 0) || 0);
-    return { kind: "shared", count, tooltip: "Shared workspace" };
+    return { kind: "shared", count, tooltip: tr("Shared workspace") };
   }
 
   return { kind: "none", count: 0, tooltip: "" };
