@@ -593,6 +593,7 @@ pub(crate) fn enroll_device(
             "code": pair_token,
             "label": label,
             "client_host_id": client_host_id,
+            "local_ipc": true,
         }),
     )?;
     if redeemed.get("ok") != Some(&Value::Bool(true)) {
@@ -1089,10 +1090,41 @@ fn resolve_target(app: &tauri::AppHandle) -> Option<HostRpcTarget> {
     })
 }
 
+fn configured_host_label() -> Option<String> {
+    let host_dir = crate::desktop_host_dir().ok()?;
+    let raw = std::fs::read_to_string(host_dir.join("agents.json")).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    value
+        .get("host_label")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .map(str::to_string)
+}
+
+fn os_hostname() -> Option<String> {
+    if let Ok(value) = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")) {
+        let clean = value.trim();
+        if !clean.is_empty() {
+            return Some(clean.to_string());
+        }
+    }
+    let output = std::process::Command::new("hostname").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let clean = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
 fn device_label() -> String {
-    let hostname = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "desktop".into());
+    let hostname = configured_host_label()
+        .or_else(os_hostname)
+        .unwrap_or_else(|| "desktop".into());
     format!("klanker-desktop-{hostname}")
 }
 

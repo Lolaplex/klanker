@@ -77,6 +77,11 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | sync-rules-skills-modules | serve | store-oplog-scrub-redelivery-defects | any | landed | M |
 | sync-single-chat-truth | wire | — | web | open | D |
 | sync-tombstone-propagation | wire | — | any | landed | M |
+| sync-v2-atomic-admission | serve | sync-v2-canonical-machines | daemon | landed | M |
+| sync-v2-calm-ui-fleet | cli | sync-v2-canonical-machines, sync-v2-telemetry-state | web | landed | M |
+| sync-v2-canonical-machines | serve | — | daemon | landed | M |
+| sync-v2-snapshot-bootstrap | serve | — | daemon | landed | M |
+| sync-v2-telemetry-state | serve | sync-v2-snapshot-bootstrap | daemon | landed | M |
 | sync-workspace-metadata | wire | store-oplog-scrub-redelivery-defects | any | landed | M |
 | unified-session-history | serve | — | web | landed | D |
 | user-identity-convergence | wire | — | any | landed | D |

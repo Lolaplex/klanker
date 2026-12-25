@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, Copy, Laptop, Link2, Plus, RefreshCw, ShieldOff, Smartphone } from "lucide-react";
+import { AlertTriangle, Check, Copy, Laptop, Link2, Pencil, Plus, RefreshCw, ShieldOff, Smartphone } from "lucide-react";
 import type { HubDevice, HubLink, KlankerInstance, UserPlaneProfile, WorkspaceRow } from "../types/klanker";
 import {
   api,
@@ -29,6 +29,7 @@ import {
   useSWR,
   writeSWR,
 } from "../hooks/useSWR";
+import { useSyncStatus } from "../hooks/useSyncStatus";
 import {
   buildUserSyncPatch,
   cleanUserSyncHostIds,
@@ -36,6 +37,7 @@ import {
   legacyOwnerLinkHubs,
   unknownUserSyncHosts,
   userSyncHostChoices,
+  userSyncHostDevices,
 } from "../userSync";
 
 const managementOptions = { timeoutMs: MANAGEMENT_REQUEST_TIMEOUT_MS };
@@ -51,9 +53,21 @@ function userPolicySignature(user: UserPlaneProfile): string {
   return `${user.sync_policy || "local"}:${cleanUserSyncHostIds(user.sync_hosts).join(",")}`;
 }
 
-/** User-plane replication policy. This belongs with the owner fleet because it
- *  chooses host devices; Account & Security only displays the resulting state. */
-function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
+/** User-plane replication policy. In sync v2 the canonical owner fleet is
+ *  the default topology: one calm Synced/Local toggle, with explicit host
+ *  selection hidden unless the operator asks for an override or a legacy
+ *  stored id needs fail-closed repair. */
+function UserSyncPolicySection({
+  instance,
+  ownerDevices,
+  ownerFleetLoaded,
+  localHostLabel = "",
+}: {
+  instance: KlankerInstance;
+  ownerDevices: readonly OwnerDeviceRow[];
+  ownerFleetLoaded: boolean;
+  localHostLabel?: string;
+}) {
   const userKey = profileUserKey(instance.id);
   const hubDevicesKey = devicesHubDevicesKey(instance.id);
   const hubLinksKey = devicesHubLinksKey(instance.id);
@@ -67,31 +81,50 @@ function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
   const hubDevicesLoaded = hubDevicesSwr.hasData;
   const hubDevicesError = hubDevicesSwr.error || null;
   const hubLinksState = hubLinksSwr.data ?? null;
-  const hubLinksError = hubLinksSwr.error || null;
   const [hubLinksBusy, setHubLinksBusy] = useState(false);
   const [syncEnabled, setSyncEnabled] = useState(() => cachedUser?.sync_policy === "synced");
   const [syncSelection, setSyncSelection] = useState<string[]>(() => cleanUserSyncHostIds(cachedUser?.sync_hosts));
+  const [hostEditorOpen, setHostEditorOpen] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNote, setSyncNote] = useState<string | null>(null);
   const loading = userSwr.isLoading;
   const adoptedUserPolicyRef = useRef(cachedUser ? userPolicySignature(cachedUser) : "");
+  const fleetDefaultPendingRef = useRef(false);
 
   const savedSyncHosts = useMemo(() => cleanUserSyncHostIds(user?.sync_hosts), [user]);
+  const hostDevices = useMemo(
+    () => userSyncHostDevices(hubDevices, hubLinksState, ownerDevices, localHostLabel),
+    [hubDevices, hubLinksState, ownerDevices, localHostLabel],
+  );
+  const allHostIds = useMemo(() => hostDevices.map((device) => device.id), [hostDevices]);
   const hostRows = useMemo(
-    () => userSyncHostChoices(syncSelection, hubDevices, hubLinksState),
-    [syncSelection, hubDevices, hubLinksState],
+    () => userSyncHostChoices(syncSelection, hubDevices, hubLinksState, ownerDevices, localHostLabel),
+    [syncSelection, hubDevices, hubLinksState, ownerDevices, localHostLabel],
   );
   const legacyHubs = useMemo(() => legacyOwnerLinkHubs(hubLinksState), [hubLinksState]);
-  const ownerLinkEvidenceMissing = Boolean(
-    hubLinksState && hubLinksState.links.length > 0 && !hubLinksExposeOwnerState(hubLinksState),
+  const unknownHosts = useMemo(
+    () => unknownUserSyncHosts(syncSelection, hubDevices, hubLinksState, ownerDevices, localHostLabel),
+    [syncSelection, hubDevices, hubLinksState, ownerDevices, localHostLabel],
   );
+  const sameHostSet = (a: readonly string[], b: readonly string[]) => {
+    const aa = [...a].sort();
+    const bb = [...b].sort();
+    return aa.length === bb.length && aa.every((value, index) => value === bb[index]);
+  };
+  const explicitHostOverride = Boolean(
+    syncSelection.length > 0
+      && allHostIds.length > 0
+      && !sameHostSet(syncSelection, allHostIds)
+  ) || unknownHosts.length > 0;
+  const registryLoaded = hubDevicesLoaded || ownerFleetLoaded;
   const syncDirty = Boolean(
     user && (
       syncEnabled !== (user.sync_policy === "synced")
       || !sameStringList(syncSelection, savedSyncHosts)
     ),
   );
+
   useEffect(() => {
     if (!user) return;
     const signature = userPolicySignature(user);
@@ -100,33 +133,58 @@ function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
     setSyncEnabled(user.sync_policy === "synced");
     setSyncSelection(cleanUserSyncHostIds(user.sync_hosts));
   }, [user]);
+
+  useEffect(() => {
+    if (explicitHostOverride) setHostEditorOpen(true);
+  }, [explicitHostOverride]);
+
+  useEffect(() => {
+    if (!fleetDefaultPendingRef.current) return;
+    if (!syncEnabled || syncSelection.length > 0 || !allHostIds.length) return;
+    if (user?.sync_policy === "synced") return;
+    fleetDefaultPendingRef.current = false;
+    setSyncSelection(allHostIds);
+  }, [syncEnabled, syncSelection.length, allHostIds, user?.sync_policy]);
+
   const syncValidation = useMemo(() => {
     if (!syncEnabled) return null;
-    if (!hubDevicesLoaded) {
+    if (!registryLoaded) {
       return hubDevicesError
-        ? "Paired-host registry unavailable; enabling sync is disabled fail-closed."
-        : "Loading paired host devices…";
+        ? "Device registry unavailable; enabling sync is disabled fail-closed."
+        : "Loading owner devices…";
     }
     try {
       buildUserSyncPatch(true, syncSelection);
     } catch (e) {
       return messageOf(e);
     }
-    const unknown = unknownUserSyncHosts(syncSelection, hubDevices, hubLinksState);
-    if (unknown.length) {
-      return `Not paired host device${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ")}. Remove them before saving.`;
+    if (unknownHosts.length) {
+      return `Not paired host device${unknownHosts.length === 1 ? "" : "s"}: ${unknownHosts.join(", ")}. Remove them before saving.`;
     }
     return null;
-  }, [syncEnabled, hubDevicesLoaded, hubDevicesError, syncSelection, hubDevices, hubLinksState]);
+  }, [syncEnabled, registryLoaded, hubDevicesError, syncSelection, allHostIds, unknownHosts]);
 
   const resetSyncDraft = () => {
+    fleetDefaultPendingRef.current = false;
     setSyncEnabled(user?.sync_policy === "synced");
     setSyncSelection(cleanUserSyncHostIds(user?.sync_hosts));
     setSyncError(null);
     setSyncNote(null);
   };
 
+  const setSynced = (checked: boolean) => {
+    fleetDefaultPendingRef.current = checked;
+    setSyncEnabled(checked);
+    if (checked && syncSelection.length === 0 && allHostIds.length > 0) {
+      fleetDefaultPendingRef.current = false;
+      setSyncSelection(allHostIds);
+    }
+    setSyncError(null);
+    setSyncNote(null);
+  };
+
   const toggleSyncHost = (id: string, checked: boolean) => {
+    fleetDefaultPendingRef.current = false;
     setSyncSelection((cur) => {
       if (checked) return cleanUserSyncHostIds([...cur, id]);
       return cur.filter((item) => item !== id);
@@ -147,6 +205,7 @@ function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
     try {
       const patch = buildUserSyncPatch(syncEnabled, syncSelection);
       const saved = await api.updateUserProfile(instance, user.id, patch);
+      fleetDefaultPendingRef.current = false;
       writeSWR(userKey, saved, { persist: "session" });
       setSyncEnabled(saved.sync_policy === "synced");
       setSyncSelection(cleanUserSyncHostIds(saved.sync_hosts));
@@ -191,25 +250,20 @@ function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
   };
 
   return (
-    <section className="flex flex-col gap-3 rounded-lg border border-subtle bg-surface/60 p-3" data-testid="user-sync-settings" aria-label="User-plane replication">
+    <section className="flex flex-col gap-3 rounded-lg border border-subtle bg-surface/60 p-3" data-testid="user-sync-settings" aria-label="User-plane memory sync">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">user-plane replication</div>
-          <h4 className="mt-1 text-[12px] font-semibold text-ink-primary">User sync hosts</h4>
+          <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">user-plane memory sync</div>
+          <h4 className="mt-1 text-[12px] font-semibold text-ink-primary">Private memory</h4>
           <p className="mt-1 max-w-xl text-[10px] leading-relaxed text-ink-dim">
-            Private user memory syncs only to owner-fleet host devices. Workspace guests, ws_member credentials,
-            client devices, and unknown ids are refused fail-closed.
+            Synced privately across your owner fleet. Workspace guests never receive user-plane memory.
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2 pt-0.5">
-          <span className="text-[10px] uppercase tracking-wider text-ink-dim">{syncEnabled ? "synced" : "local"}</span>
+          <span className="text-[10px] uppercase tracking-wider text-ink-dim">{syncEnabled ? "Synced" : "Local"}</span>
           <Switch
             checked={syncEnabled}
-            onCheckedChange={(checked) => {
-              setSyncEnabled(checked);
-              setSyncError(null);
-              setSyncNote(null);
-            }}
+            onCheckedChange={setSynced}
             disabled={syncBusy || !user}
             ariaLabel="Enable user memory sync"
           />
@@ -232,98 +286,94 @@ function UserSyncPolicySection({ instance }: { instance: KlankerInstance }) {
         </p>
       )}
 
-      {(legacyHubs.length > 0 || hubLinksError || ownerLinkEvidenceMissing) && (
+      {legacyHubs.length > 0 && (
         <div className="flex items-start gap-2 rounded-md border border-amber-500/50 bg-main px-2.5 py-2" data-testid="owner-link-nudge">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
           <div className="min-w-0 flex-1 space-y-1.5">
-            {legacyHubs.length > 0 ? (
-              <>
-                <div className="text-[10px] uppercase tracking-wider text-amber-500">Legacy hub links need review</div>
-                <p className="text-[10px] leading-4 text-ink-secondary">
-                  {legacyHubs.length === 1 ? "One hub link predates" : `${legacyHubs.length} hub links predate`} the owner-link marker,
-                  so credential kind is ambiguous. It stays excluded from user sync until you explicitly repair it on this host —
-                  never mark a workspace-invite or guest link as owner. After repairing, re-check and select the device below if it
-                  should sync.
-                </p>
-                <div className="space-y-1">
-                  {legacyHubs.map((hub) => {
-                    const template = hubLinksState?.owner_link_nudge?.command || "klanker hub mark-owner <hub>";
-                    const command = template.split("<hub>").join(hub);
-                    return <code key={hub} className="block w-fit max-w-full overflow-x-auto rounded bg-elevated px-2 py-1 font-mono text-[10px] text-ink-primary">{command}</code>;
-                  })}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" onClick={() => void copyLegacyCommands()} className={userSyncButtonCls}>
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy repair command{legacyHubs.length === 1 ? "" : "s"}
-                  </button>
-                  <button type="button" onClick={() => void recheckOwnerLinks()} disabled={hubLinksBusy} className={userSyncButtonCls}>
-                    {hubLinksBusy ? "re-checking…" : "Re-check"}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="text-[10px] uppercase tracking-wider text-amber-500">Legacy-link state unavailable</div>
-                <p className="text-[10px] leading-4 text-ink-secondary">
-                  {hubLinksError
-                    ? `Could not read owner-link evidence: ${hubLinksError}`
-                    : "This relay does not expose owner-link metadata, so legacy hub links cannot be ruled out here."}
-                </p>
-                <div>
-                  <button type="button" onClick={() => void recheckOwnerLinks()} disabled={hubLinksBusy} className={userSyncButtonCls}>
-                    {hubLinksBusy ? "re-checking…" : "Re-check"}
-                  </button>
-                </div>
-              </>
-            )}
+            <div className="text-[10px] uppercase tracking-wider text-amber-500">Legacy hub links need review</div>
+            <p className="text-[10px] leading-4 text-ink-secondary">
+              {legacyHubs.length === 1 ? "One hub link predates" : `${legacyHubs.length} hub links predate`} the owner-link marker,
+              so credential kind is ambiguous. Repair it explicitly on this host — never mark a workspace-invite or guest link as owner.
+            </p>
+            <div className="space-y-1">
+              {legacyHubs.map((hub) => {
+                const template = hubLinksState?.owner_link_nudge?.command || "klanker hub mark-owner <hub>";
+                const command = template.split("<hub>").join(hub);
+                return <code key={hub} className="block w-fit max-w-full overflow-x-auto rounded bg-elevated px-2 py-1 font-mono text-[10px] text-ink-primary">{command}</code>;
+              })}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => void copyLegacyCommands()} className={userSyncButtonCls}>
+                <Copy className="h-3.5 w-3.5" />
+                Copy repair command{legacyHubs.length === 1 ? "" : "s"}
+              </button>
+              <button type="button" onClick={() => void recheckOwnerLinks()} disabled={hubLinksBusy} className={userSyncButtonCls}>
+                {hubLinksBusy ? "re-checking…" : "Re-check"}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      <div className="space-y-2">
-        <div className={userSyncLabelCls}>Sync hosts</div>
-        {!hubDevicesLoaded && !hubDevicesError && <p className="text-[10px] text-ink-dim">loading paired host devices…</p>}
-        {hubDevicesError && (
-          <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/50 px-2.5 py-2 text-[10px] text-danger" role="alert">
-            <span className="min-w-0 flex-1 break-words">
-              Host device registry unavailable: {hubDevicesError}. Enabling sync is refused fail-closed.
-            </span>
-            <button type="button" onClick={() => { void hubDevicesSwr.revalidate().catch(() => {}); void hubLinksSwr.revalidate().catch(() => {}); }} className={userSyncButtonCls} data-testid="user-sync-hosts-retry-btn">
-              Retry
-            </button>
+      {hostEditorOpen ? (
+        <div className="space-y-2" data-testid="user-sync-host-editor">
+          <div className="flex items-center justify-between gap-2">
+            <div className={userSyncLabelCls}>Host selection override</div>
+            {!explicitHostOverride && (
+              <button type="button" onClick={() => setHostEditorOpen(false)} className="text-[10px] text-ink-dim underline underline-offset-2 hover:text-ink-primary">
+                Use fleet default
+              </button>
+            )}
           </div>
-        )}
-        {hubDevicesLoaded && hostRows.length === 0 && (
-          <p className="text-[10px] text-ink-dim">
-            No paired host devices are known. Pair an owner-fleet host first; guest and client devices are never eligible.
-          </p>
-        )}
-        {hubDevicesLoaded && hostRows.length > 0 && (
-          <div className="space-y-1.5">
-            {hostRows.map((row) => (
-              <label key={row.id} className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-subtle bg-elevated px-2.5 py-1.5 hover:border-strong">
-                <input
-                  type="checkbox"
-                  checked={row.selected}
-                  disabled={syncBusy}
-                  onChange={(e) => toggleSyncHost(row.id, e.target.checked)}
-                  className="h-3.5 w-3.5 accent-white"
-                />
-                <span className="min-w-0 flex-1 truncate text-[11px] text-ink-primary">{row.label}</span>
-                <span className="max-w-40 truncate font-mono text-[9px] text-ink-dim">{row.id}</span>
-                {!row.knownHost && (
-                  <span className="shrink-0 rounded-full border border-amber-500/60 px-1.5 py-px text-[9px] uppercase tracking-wider text-amber-500">
-                    not a paired host
-                  </span>
-                )}
-              </label>
-            ))}
-          </div>
-        )}
-      </div>
+          {!registryLoaded && !hubDevicesError && <p className="text-[10px] text-ink-dim">loading owner devices…</p>}
+          {hubDevicesError && hostDevices.length === 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/50 px-2.5 py-2 text-[10px] text-danger" role="alert">
+              <span className="min-w-0 flex-1 break-words">
+                Host device registry unavailable: {hubDevicesError}. Enabling sync is refused fail-closed.
+              </span>
+              <button type="button" onClick={() => { void hubDevicesSwr.revalidate().catch(() => {}); void hubLinksSwr.revalidate().catch(() => {}); }} className={userSyncButtonCls} data-testid="user-sync-hosts-retry-btn">
+                Retry
+              </button>
+            </div>
+          )}
+          {registryLoaded && hostRows.length === 0 && (
+            <p className="text-[10px] text-ink-dim">
+              No owner-fleet host devices are known. Pair a device first; guest and client devices are never eligible.
+            </p>
+          )}
+          {hostRows.length > 0 && (
+            <div className="space-y-1.5">
+              {hostRows.map((row) => (
+                <label key={row.id} className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-subtle bg-elevated px-2.5 py-1.5 hover:border-strong">
+                  <input
+                    type="checkbox"
+                    checked={row.selected}
+                    disabled={syncBusy}
+                    onChange={(e) => toggleSyncHost(row.id, e.target.checked)}
+                    className="h-3.5 w-3.5 accent-white"
+                  />
+                  <span className="min-w-0 flex-1 truncate text-[11px] text-ink-primary">{row.label}</span>
+                  <span className="max-w-40 truncate font-mono text-[9px] text-ink-dim">{row.id}</span>
+                  {!row.knownHost && (
+                    <span className="shrink-0 rounded-full border border-amber-500/60 px-1.5 py-px text-[9px] uppercase tracking-wider text-amber-500">
+                      not a paired host
+                    </span>
+                  )}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-ink-dim">
+          <span>{allHostIds.length ? `Fleet default: all ${allHostIds.length} owner machine${allHostIds.length === 1 ? "" : "s"}.` : "Fleet topology loads with your devices."}</span>
+          <button type="button" onClick={() => setHostEditorOpen(true)} className="underline underline-offset-2 hover:text-ink-primary" data-testid="user-sync-host-override-btn">
+            Host selection
+          </button>
+        </div>
+      )}
 
-      {syncValidation && <p className="text-[10px] text-amber-500">{syncValidation}</p>}
+      {syncValidation && (syncDirty || hostEditorOpen) && <p className="text-[10px] text-amber-500">{syncValidation}</p>}
       {syncError && <p className="rounded-md border border-danger/50 bg-main px-2.5 py-2 text-[10px] text-danger">{syncError}</p>}
       {syncNote && <p className="text-[10px] text-ink-dim">{syncNote}</p>}
 
@@ -410,6 +460,60 @@ function expiryDeadlineMs(pair: DevicePairResult, mintedAt: number): number {
   return mintedAt + (Number.isFinite(ttl) ? Math.max(0, ttl) : 60) * 1000;
 }
 
+function deviceDisplayName(device: OwnerDeviceRow): string {
+  for (const candidate of [device.display_name, device.label, device.host_id, device.device_id]) {
+    const clean = (candidate || "").trim();
+    if (clean) return clean;
+  }
+  return "device";
+}
+
+function canonicalMachineKey(device: OwnerDeviceRow): string {
+  return (device.host_id || device.device_id || "").trim();
+}
+
+function machineRank(device: OwnerDeviceRow): number {
+  return (active(device) ? 8 : 0)
+    + (device.is_self ? 4 : 0)
+    + (device.is_hub || device.role === "hub" ? 2 : 0)
+    + (device.online ? 1 : 0);
+}
+
+/** `/v1/devices` is already canonical on new relays. This small merge only
+ *  protects the UI from transitional rows that name the same physical host
+ *  through multiple credentials; it never fabricates machines. */
+function canonicalMachineRows(rows: readonly OwnerDeviceRow[]): OwnerDeviceRow[] {
+  const byMachine = new Map<string, OwnerDeviceRow>();
+  for (const row of rows) {
+    const key = canonicalMachineKey(row) || row.device_id;
+    if (!key) continue;
+    const prev = byMachine.get(key);
+    if (!prev) {
+      byMachine.set(key, row);
+      continue;
+    }
+    const primary = machineRank(row) >= machineRank(prev) ? row : prev;
+    const secondary = primary === row ? prev : row;
+    const credentials = [...new Set([...(secondary.credential_ids || []), ...(primary.credential_ids || []), secondary.device_id, primary.device_id].filter(Boolean))];
+    byMachine.set(key, {
+      ...secondary,
+      ...primary,
+      label: primary.label || secondary.label,
+      display_name: primary.display_name || secondary.display_name,
+      is_hub: primary.is_hub === true || secondary.is_hub === true,
+      is_self: primary.is_self === true || secondary.is_self === true,
+      online: primary.online ?? secondary.online,
+      credential_ids: credentials,
+    });
+  }
+  return [...byMachine.values()];
+}
+
+function syncProgressRatio(synced: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.max(0, Math.min(1, synced / total));
+}
+
 function PairQr({ payload, expired = false }: { payload: string; expired?: boolean }) {
   const qr = useMemo(() => {
     if (!payload) return null;
@@ -463,7 +567,7 @@ export function DevicesSyncTab({
   const hubDevicesSwr = useSWR(hubDevicesKey, () => api.fetchHubDevices(instance, managementOptions), { ttlMs: 15_000, persist: "session" });
   const hubLeasesSwr = useSWR(hubLeasesKey, () => api.fetchHubLeases(instance, managementOptions), { ttlMs: 10_000, persist: "session" });
   const hostInfoSwr = useSWR(hostInfoKey, () => api.fetchHostInfo(instance, managementOptions), { ttlMs: 60_000, persist: "session" });
-  const uid = ownerFleetSwr.data?.uid || "";
+  const syncStatusSwr = useSyncStatus(instance);
   const devices = ownerFleetSwr.data?.devices ?? [];
   const workspaceRows = workspaces ?? workspaceRowsSwr.data ?? [];
   const hubLinks = hubLinksSwr.data?.links ?? [];
@@ -479,6 +583,8 @@ export function DevicesSyncTab({
   const [pairDeadline, setPairDeadline] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [connectOpen, setConnectOpen] = useState(false);
+  const [renameKey, setRenameKey] = useState("");
+  const [renameDraft, setRenameDraft] = useState("");
 
   const refresh = useCallback(async () => {
     setNote("");
@@ -489,6 +595,7 @@ export function DevicesSyncTab({
       hubDevicesSwr.revalidate(),
       hubLeasesSwr.revalidate(),
       hostInfoSwr.revalidate(),
+      syncStatusSwr.revalidate(),
     ];
     if (!workspaces) jobs.push(workspaceRowsSwr.revalidate());
     await Promise.allSettled(jobs);
@@ -498,6 +605,7 @@ export function DevicesSyncTab({
     hubDevicesSwr.revalidate,
     hubLeasesSwr.revalidate,
     hostInfoSwr.revalidate,
+    syncStatusSwr.revalidate,
     workspaceRowsSwr.revalidate,
     workspaces,
   ]);
@@ -535,7 +643,7 @@ export function DevicesSyncTab({
     setBusy(device.device_id);
     setNote("");
     try {
-      await api.patchOwnerDeviceSyncConfig(instance, device.device_id, patch, managementOptions);
+      await api.patchOwnerDevice(instance, device.host_id || device.device_id, patch, managementOptions);
       await refresh();
       onChanged?.();
     } catch (e) {
@@ -551,6 +659,65 @@ export function DevicesSyncTab({
     else current.delete(workspace);
     void patchDevice(device, { excluded_workspaces: [...current].sort() });
   }, [patchDevice]);
+
+  const beginRename = useCallback((device: OwnerDeviceRow) => {
+    setRenameKey(canonicalMachineKey(device) || device.device_id);
+    setRenameDraft(deviceDisplayName(device));
+    setNote("");
+  }, []);
+
+  const cancelRename = useCallback(() => {
+    setRenameKey("");
+    setRenameDraft("");
+  }, []);
+
+  const saveRename = useCallback(async (device: OwnerDeviceRow) => {
+    const key = canonicalMachineKey(device) || device.device_id;
+    const nextName = renameDraft.trim();
+    const currentName = deviceDisplayName(device);
+    if (!nextName) {
+      setNote("Device name cannot be empty.");
+      return;
+    }
+    if (nextName === currentName) {
+      cancelRename();
+      return;
+    }
+    const renameTarget = device.host_id || device.device_id;
+    const busyKey = `rename:${key}`;
+    if (busy) return;
+    setBusy(busyKey);
+    setNote("");
+    const before = ownerFleetSwr.data;
+    if (before) {
+      writeSWR<OwnerDeviceFleet>(ownerFleetKey, {
+        ...before,
+        devices: before.devices.map((row) => (
+          (canonicalMachineKey(row) || row.device_id) === key
+            ? { ...row, label: nextName, display_name: nextName }
+            : row
+        )),
+      }, { persist: "session" });
+    }
+    try {
+      await api.renameOwnerDevice(instance, renameTarget, nextName, managementOptions);
+    } catch (e) {
+      if (before) writeSWR(ownerFleetKey, before, { persist: "session" });
+      else await ownerFleetSwr.revalidate().catch(() => null);
+      setNote(messageOf(e));
+      setBusy("");
+      return;
+    }
+    cancelRename();
+    onChanged?.();
+    try {
+      await ownerFleetSwr.revalidate();
+    } catch (e) {
+      setNote(`Renamed, but refresh failed: ${messageOf(e)}`);
+    } finally {
+      setBusy("");
+    }
+  }, [busy, cancelRename, instance, ownerFleetKey, ownerFleetSwr, renameDraft, onChanged]);
 
   const revoke = useCallback(async (device: OwnerDeviceRow) => {
     if (busy) return;
@@ -602,8 +769,26 @@ export function DevicesSyncTab({
     }
   }, [busy, instance, refresh, onChanged]);
 
-  const activeDevices = devices.filter(active);
-  const revokedDevices = devices.filter((device) => !active(device));
+  const machineRows = useMemo(() => canonicalMachineRows(devices), [devices]);
+  const activeDevices = machineRows.filter(active);
+  const revokedDevices = machineRows.filter((device) => !active(device));
+  const workspaceOptions = useMemo(() => {
+    const byId = new Map<string, { id: string; label?: string }>();
+    for (const ws of ownerFleetSwr.data?.workspaces || []) {
+      if (ws?.id) byId.set(ws.id, { id: ws.id, label: ws.label });
+    }
+    for (const ws of workspaceRows) {
+      if (!ws?.id) continue;
+      const prev = byId.get(ws.id);
+      byId.set(ws.id, { ...prev, ...ws, label: ws.label || prev?.label });
+    }
+    return [...byId.values()];
+  }, [ownerFleetSwr.data?.workspaces, workspaceRows]);
+  const syncStatus = syncStatusSwr.data ?? null;
+  const syncPhase = String(syncStatus?.phase || "");
+  const syncTotal = Math.max(0, Number(syncStatus?.total_count || 0));
+  const syncDone = Math.max(0, Number(syncStatus?.synced_count || 0));
+  const syncBannerVisible = syncPhase === "bootstrapping" || syncPhase === "syncing" || syncPhase === "offline" || syncPhase === "error";
   const payload = pair ? pairPayload(pair, instance) : "";
   const pairLink = payload.includes("pair=") ? payload : "";
   const pairHost = hostOrigin(pairLink || payload);
@@ -627,30 +812,95 @@ export function DevicesSyncTab({
 
   const renderDevice = (device: OwnerDeviceRow) => {
     const revoked = !active(device);
+    const key = canonicalMachineKey(device) || device.device_id;
+    const name = deviceDisplayName(device);
     const metadataOnly = (device.sync_mode || "full") === "metadata-only";
     const excluded = new Set(device.excluded_workspaces || []);
+    const isSelf = device.is_self === true;
+    const isHub = device.is_hub === true || device.role === "hub";
+    const renaming = renameKey === key;
+    const renameBusy = busy === `rename:${key}`;
+    const platformText = `${device.platform || ""} ${device.os || ""}`.toLowerCase();
     return (
-      <article key={device.device_id} data-device-row={device.device_id} data-device-status={device.status || "active"} className="flex flex-col gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2.5">
+      <article key={key} data-device-row={device.device_id} data-machine-key={key} data-device-status={device.status || "active"} className="flex flex-col gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          {(device.platform || "").includes("phone") ? <Smartphone className="h-4 w-4 shrink-0 text-ink-dim" /> : <Laptop className="h-4 w-4 shrink-0 text-ink-dim" />}
-          <span
-            className={`h-1.5 w-1.5 shrink-0 rounded-full ${device.online === true ? "bg-accent" : device.online === false ? "bg-ink-dim" : "border border-strong bg-transparent"}`}
-            title={device.online === true ? "online" : device.online === false ? "offline" : "presence unknown"}
-            aria-label={device.online === true ? "online" : device.online === false ? "offline" : "presence unknown"}
-          />
+          {platformText.includes("phone") || platformText.includes("ios") || platformText.includes("android") ? <Smartphone className="h-4 w-4 shrink-0 text-ink-dim" /> : <Laptop className="h-4 w-4 shrink-0 text-ink-dim" />}
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[12px] text-ink-primary">{device.label || device.device_id}</div>
-            <div className="truncate font-mono text-[10px] text-ink-dim">{device.device_id}</div>
+            {renaming && !revoked ? (
+              <form
+                className="flex min-w-0 items-center gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveRename(device);
+                }}
+              >
+                <input
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      cancelRename();
+                    }
+                  }}
+                  autoFocus
+                  aria-label={`Device name for ${name}`}
+                  className="min-w-0 flex-1 rounded-md border border-subtle bg-elevated px-2 py-1 text-[12px] text-ink-primary outline-none focus:border-strong"
+                />
+                <button
+                  type="submit"
+                  disabled={renameBusy}
+                  aria-label={`Save device name ${name}`}
+                  className="inline-flex h-7 items-center rounded-md border border-subtle px-2 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary disabled:opacity-50"
+                >
+                  {renameBusy ? "saving…" : "Save"}
+                </button>
+                <button
+                  type="button"
+                  onClick={cancelRename}
+                  aria-label={`Cancel rename ${name}`}
+                  className="inline-flex h-7 items-center rounded-md px-1.5 text-[10px] text-ink-dim hover:text-ink-primary"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <div className="flex min-w-0 items-center gap-1.5">
+                <div className="min-w-0 flex-1 truncate text-[12px] text-ink-primary" data-testid={`device-name-${key}`}>{name}</div>
+                {!revoked && (
+                  <button
+                    type="button"
+                    onClick={() => beginRename(device)}
+                    aria-label={`Rename device ${name}`}
+                    title="Rename device"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
-          <span className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${revoked ? "border-danger text-danger" : "border-accent text-accent"}`}>
-            {device.status || "active"}
-          </span>
-          {!revoked && (
+          {isSelf && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-primary">This device</span>}
+          {isHub && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-primary">Hub</span>}
+          {typeof device.online === "boolean" && (
+            <span className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${device.online ? "border-subtle text-ink-primary" : "border-subtle text-ink-dim"}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${device.online ? "bg-accent" : "bg-ink-dim"}`} aria-hidden />
+              {device.online ? "Online" : "Offline"}
+            </span>
+          )}
+          {device.os && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim">{device.os}</span>}
+          {revoked && (
+            <span className="shrink-0 rounded-md border border-danger px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-danger">
+              revoked
+            </span>
+          )}
+          {!revoked && !isSelf && !isHub && (
             <button
               type="button"
               onClick={() => void revoke(device)}
               disabled={busy === device.device_id}
-              aria-label={`Revoke device ${device.label || device.device_id}`}
+              aria-label={`Revoke device ${name}`}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-danger px-2 text-[10px] text-danger hover:bg-elevated disabled:opacity-50"
             >
               <ShieldOff className="h-3 w-3" /> revoke
@@ -669,13 +919,13 @@ export function DevicesSyncTab({
                 checked={metadataOnly}
                 disabled={busy === device.device_id}
                 onCheckedChange={(on) => void patchDevice(device, { sync_mode: on ? "metadata-only" : "full" })}
-                ariaLabel={`Metadata-only sync for ${device.label || device.device_id}`}
+                ariaLabel={`Metadata-only sync for ${name}`}
               />
             </label>
-            {workspaceRows.length > 0 && (
+            {workspaceOptions.length > 0 && (
               <div className="flex flex-col gap-1 rounded-md border border-subtle px-2 py-1.5" data-testid={`device-workspaces-${device.device_id}`}>
                 <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">workspaces</div>
-                {workspaceRows.map((ws) => {
+                {workspaceOptions.map((ws) => {
                   const id = ws.id;
                   const isExcluded = excluded.has(id);
                   return (
@@ -688,7 +938,7 @@ export function DevicesSyncTab({
                           checked={isExcluded}
                           disabled={busy === device.device_id}
                           onChange={(e) => toggleWorkspace(device, id, e.target.checked)}
-                          aria-label={`Exclude ${ws.label || id} on ${device.label || device.device_id}`}
+                          aria-label={`Exclude ${ws.label || id} on ${name}`}
                         />
                       </span>
                     </label>
@@ -748,7 +998,7 @@ export function DevicesSyncTab({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-[13px] font-semibold text-ink-primary">Devices & Sync</h3>
-          <p className="text-[10px] text-ink-dim">Connected replicas of your authenticated user{uid ? ` (${uid})` : ""}.</p>
+          <p className="text-[10px] text-ink-dim">Machines that sync your private workspaces and memory.</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" onClick={() => void refresh()} aria-label="Refresh devices" className={surfaceBtnClass}>
@@ -772,6 +1022,41 @@ export function DevicesSyncTab({
         </div>
       )}
       {loading && <div className="text-[11px] text-ink-dim">loading devices…</div>}
+
+      {syncBannerVisible && (
+        <div
+          className={`flex flex-col gap-2 rounded-lg border px-3 py-2.5 ${syncPhase === "offline" || syncPhase === "error" ? "border-danger/60 bg-surface/60" : "border-subtle bg-surface/60"}`}
+          data-testid="sync-status-banner"
+          data-phase={syncPhase}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            {syncPhase === "offline" || syncPhase === "error" ? (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" aria-hidden />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-ink-dim" aria-hidden />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className={`text-[11px] ${syncPhase === "offline" || syncPhase === "error" ? "text-danger" : "text-ink-primary"}`}>
+                {syncPhase === "offline" && "Sync offline — changes stay local until the hub reconnects."}
+                {syncPhase === "error" && (syncStatus?.user_plane?.error || "Sync error — replication needs attention.")}
+                {(syncPhase === "bootstrapping" || syncPhase === "syncing") && (
+                  syncTotal > 0
+                    ? `Syncing ${Math.min(syncDone, syncTotal)} of ${syncTotal} workspaces…`
+                    : syncPhase === "bootstrapping" ? "Bootstrapping workspace sync…" : "Syncing workspaces…"
+                )}
+              </div>
+              {syncPhase !== "offline" && syncPhase !== "error" && syncStatus?.user_plane?.pending_ops ? (
+                <div className="text-[10px] text-ink-dim">{syncStatus.user_plane.pending_ops} user-plane ops pending</div>
+              ) : null}
+            </div>
+          </div>
+          {(syncPhase === "bootstrapping" || syncPhase === "syncing") && syncTotal > 0 && (
+            <div className="h-1 overflow-hidden rounded-full bg-hover" aria-hidden>
+              <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${Math.round(syncProgressRatio(syncDone, syncTotal) * 100)}%` }} />
+            </div>
+          )}
+        </div>
+      )}
 
       {pair && (
         <div className="flex flex-col gap-2 rounded-lg border border-accent bg-surface/70 p-3" data-testid="owner-device-pair-card" data-expired={pairExpired ? "true" : undefined}>
@@ -832,7 +1117,7 @@ export function DevicesSyncTab({
         </div>
       )}
 
-      <SurfaceSection label={`replicas of ${uid || "authenticated user"}`} count={activeDevices.length}>
+      <SurfaceSection label="Your devices" count={activeDevices.length} ariaLabel="Your devices">
         {activeDevices.length === 0 ? (
           fleetLoaded && !loading ? (
             <SurfaceEmpty icon={<Laptop className="h-5 w-5" />} title="No active devices" description="Pair another device to replicate your user plane." />
@@ -848,53 +1133,82 @@ export function DevicesSyncTab({
         </SurfaceSection>
       )}
 
-      <UserSyncPolicySection instance={instance} />
+      <UserSyncPolicySection instance={instance} ownerDevices={machineRows} ownerFleetLoaded={fleetLoaded} localHostLabel={hostInfo?.host_label || ""} />
 
-      <SurfaceSection label="hub links & transport devices" count={hubLinks.length + visibleTransportDevices.length} ariaLabel="Hub links and transport devices">
-        <p className="text-[10px] leading-relaxed text-ink-dim">
-          Outbound hub links and inbound transport credentials on this relay. Workspace guests stay separated from owner-fleet devices.
-        </p>
-        {hostInfo && (
-          <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2" data-testid="transport-this-host">
-            <span className="text-[11px] text-ink-primary">{hostInfo.host_label || hostInfo.host_id || instance.name}</span>
-            <span className="ml-2 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">this relay</span>
-            <div className="mt-0.5 truncate font-mono text-[10px] text-ink-dim">{hostInfo.host_id || "host id unavailable"}</div>
-          </div>
-        )}
-        {hubLinks.map((link) => (
-          <article key={`hub-link-${link.hub_id}`} data-hub-link-row={link.hub_id} className="flex flex-col gap-1 rounded-lg border border-subtle bg-surface/60 px-3 py-2.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary">{link.label || link.hub_id}</span>
-              <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${linkBadge(link) === "connected" ? "border-accent text-ink-primary" : "border-strong text-ink-muted"}`}>
-                {linkBadge(link)}
-              </span>
-              <span className="shrink-0 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">hub</span>
-              <button
-                type="button"
-                onClick={() => void disconnectLink(link)}
-                disabled={busy === `hub:${link.hub_id}`}
-                className="shrink-0 rounded-md border border-subtle px-2 py-0.5 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary disabled:opacity-50"
-                aria-label={`Disconnect ${link.label || link.hub_id}`}
-              >
-                Disconnect
-              </button>
-            </div>
-            <div className="truncate text-[10px] text-ink-dim">{link.hub_url} · as {link.device_id || "—"}</div>
-          </article>
-        ))}
-        {ownTransportDevices.map(renderTransportDevice)}
-        {guestTransportDevices.length > 0 && (
+      {guestTransportDevices.length > 0 && (
+        <SurfaceSection label="Workspace guests" count={guestTransportDevices.length} ariaLabel="Workspace guests">
           <div className="flex flex-col gap-2 rounded-lg border border-subtle bg-main/60 p-2" data-testid="transport-guest-devices">
-            <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">workspace guests — restricted access</div>
+            <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">other users — restricted access</div>
             {guestTransportDevices.map(renderTransportDevice)}
           </div>
-        )}
-        {transportSettled && hubLinks.length === 0 && visibleTransportDevices.length === 0 && (
-          <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2.5 text-[10px] text-ink-dim">
-            No outbound hub links or inbound transport devices are visible on this relay.
-          </div>
-        )}
-      </SurfaceSection>
+        </SurfaceSection>
+      )}
+
+      <details className="group rounded-lg border border-subtle bg-surface/40" data-testid="connection-diagnostics">
+        <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-[11px] text-ink-secondary hover:text-ink-primary">
+          <span>
+            <span className="block text-[10px] uppercase tracking-[0.12em] text-ink-dim">Connection & Diagnostics</span>
+            <span className="block text-[10px] text-ink-dim">hub links, transport credentials, raw ids</span>
+          </span>
+          <span className="text-ink-dim transition-transform group-open:rotate-180">⌄</span>
+        </summary>
+        <div className="flex flex-col gap-2 border-t border-subtle px-3 py-3">
+          {hostInfo && (
+            <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2" data-testid="transport-this-host">
+              <span className="text-[11px] text-ink-primary">{hostInfo.host_label || hostInfo.host_id || instance.name}</span>
+              <span className="ml-2 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">this relay</span>
+              <div className="mt-0.5 truncate font-mono text-[10px] text-ink-dim">{hostInfo.host_id || "host id unavailable"}</div>
+            </div>
+          )}
+
+          {machineRows.length > 0 && (
+            <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2" data-testid="canonical-machine-ids">
+              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">canonical machine ids</div>
+              {machineRows.map((device) => (
+                <div key={`ids-${canonicalMachineKey(device) || device.device_id}`} className="mt-1 truncate font-mono text-[10px] text-ink-dim">
+                  {deviceDisplayName(device)} · host {device.host_id || "—"} · device {device.device_id}
+                  {device.credential_ids?.length ? ` · credentials ${device.credential_ids.join(", ")}` : ""}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {hubLinks.map((link) => (
+            <article key={`hub-link-${link.hub_id}`} data-hub-link-row={link.hub_id} className="flex flex-col gap-1 rounded-lg border border-subtle bg-surface/60 px-3 py-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary">{link.label || link.hub_id}</span>
+                <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${linkBadge(link) === "connected" ? "border-accent text-ink-primary" : "border-strong text-ink-muted"}`}>
+                  {linkBadge(link)}
+                </span>
+                <span className="shrink-0 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">hub</span>
+                <button
+                  type="button"
+                  onClick={() => void disconnectLink(link)}
+                  disabled={busy === `hub:${link.hub_id}`}
+                  className="shrink-0 rounded-md border border-subtle px-2 py-0.5 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary disabled:opacity-50"
+                  aria-label={`Disconnect ${link.label || link.hub_id}`}
+                >
+                  Disconnect
+                </button>
+              </div>
+              <div className="truncate text-[10px] text-ink-dim">{link.hub_url} · as {link.device_id || "—"}</div>
+            </article>
+          ))}
+
+          {ownTransportDevices.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">inbound transport credentials</div>
+              {ownTransportDevices.map(renderTransportDevice)}
+            </div>
+          )}
+
+          {transportSettled && hubLinks.length === 0 && visibleTransportDevices.length === 0 && (
+            <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2.5 text-[10px] text-ink-dim">
+              No outbound hub links or inbound transport devices are visible on this relay.
+            </div>
+          )}
+        </div>
+      </details>
 
       {connectOpen && (
         <ConnectDeviceModal

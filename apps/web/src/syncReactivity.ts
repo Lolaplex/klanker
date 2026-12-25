@@ -120,6 +120,16 @@ export function syncReactivityEffect(ev: RelayEvent): SyncReactivityEffect | nul
       persona: typeof ev.payload?.persona === "string" ? ev.payload.persona : undefined,
     };
   }
+  if (kind === "sync.state") {
+    // Fleet sync phase transitioned (bootstrap/progress/offline/recovered).
+    // Revalidate the shared sync-status lane and repaint workspace badges.
+    return {
+      domains: ["sync"],
+      refreshWorkspaces: true,
+      refreshSessions: false,
+      workspace,
+    };
+  }
   if (kind === "store.changed") {
     // Synced msg:*/session:*/persona:* datoms landed in the local store.
     // Session rows re-pull; domain hints widen the cache invalidation to

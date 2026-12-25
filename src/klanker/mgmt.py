@@ -385,13 +385,26 @@ def spoke_hosts(ws_id: str) -> dict | None:
             for raw in ws_payload.get("hosts") or []:
                 if isinstance(raw, dict):
                     _merge_host_row(hosts, raw)
-        elif st == 403:
-            sync_rejected = True
-            sync_error = (
-                f"Hub rejected sync for workspace '{ws_id}' (403) — "
-                "its ID may collide with an existing local workspace on the hub."
-            )
-            hosts = [h for h in hosts if h.get("role") != "hub"]
+        elif st in (403, 409):
+            error_name = str((ws_payload or {}).get("error") or "") if isinstance(ws_payload, dict) else ""
+            collision = st == 409 or error_name in ("workspace_id_collision", "collision")
+            if collision:
+                sync_rejected = True
+                sync_error = (
+                    f"Hub reported a workspace ID collision for '{ws_id}'."
+                )
+                hosts = [h for h in hosts if h.get("role") != "hub"]
+            else:
+                # Fresh owner-fleet admission is control-plane atomic but the
+                # legacy workspace.json projection can still lag behind it.
+                # That convergence state is bootstrapping, not a share collision.
+                sync_error = ""
+                for rt in (_runtime(), _user_runtime()):
+                    if rt is not None:
+                        try:
+                            rt.notify()
+                        except Exception:  # noqa: BLE001
+                            pass
 
     self_row = None
     rest: list[dict] = []
@@ -423,13 +436,25 @@ def spoke_hosts(ws_id: str) -> dict | None:
         "self": True, "online": True, "via": "local",
         "status": "online"})
     pending_collisions = _public_pending_collisions(_runtime(), ws_id)
+    sync_state = "local" if sync_policy == "local" else "offline"
+    try:
+        rt = _runtime()
+        states = rt.workspace_states() if rt is not None else {}
+        sync_state = str((states.get(ws_id) or {}).get("state") or sync_state)
+    except Exception:  # noqa: BLE001 - live telemetry is additive
+        pass
+    if sync_policy != "local" and not sync_rejected and sync_state == "offline"             and _channel_connected(hub_id):
+        sync_state = "bootstrapping"
+    share_meta = _workspace_share_meta(host, ws) if ws_id else {"shared_externally": False, "shared_member_count": 0}
     out = {"ok": True, "workspace": ws_id, "sync_policy": sync_policy,
            "owner": owner, "default_host": default_host,
            "hub_offline": False, "self_device_id": own_device_id,
            "hosts": [self_row, *rest],
            "peers_synthesized": synthesized,
            "peers_degraded": peers_degraded,
-           "pending_collisions": pending_collisions}
+           "pending_collisions": pending_collisions,
+           "sync_state": sync_state,
+           **share_meta}
     if sync_rejected:
         out["sync_rejected"] = True
         out["sync_error"] = sync_error
@@ -2958,6 +2983,306 @@ def _remote_pair_url_parts(h: Any) -> tuple[str, dict[str, Any]]:
     return str(base).rstrip("/"), meta
 
 
+def _machine_online(machine: dict) -> bool:
+    """Best-effort live edge state for one canonical machine row."""
+    if machine.get("is_self"):
+        return True
+    credentials = {str(d) for d in (machine.get("credential_ids") or []) if d}
+    try:
+        from agents_relay import channel as _ch
+
+        hub = _ch.hub()
+        connected = {str(d) for d in (hub.connected_devices() or [])}
+        if credentials & connected:
+            return True
+    except Exception:  # noqa: BLE001 - relay hub absent in narrow unit tests
+        pass
+    host_id = str(machine.get("host_id") or "")
+    try:
+        rt = _runtime()
+        if rt is not None and host_id and rt.client_connected(host_id):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        user_rt = _user_runtime()
+        if user_rt is not None and host_id and user_rt.client_connected(host_id):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def _canonical_machine_rows(host, uid: str, *, strict: bool = True) -> list[dict]:
+    """Deduplicated canonical machine rows in the stable devices API shape."""
+    from .ownership import list_user_machines, read_device_sync
+
+    cfg = read_device_sync(host).get("devices", {})
+    own_host = str(host.host_id() or "")
+    rows = []
+    for machine in list_user_machines(host, uid, strict=strict):
+        host_id = str(machine.get("host_id") or "")
+        credentials = [str(d) for d in (machine.get("credential_ids") or []) if str(d)]
+        device_id = credentials[0] if credentials else host_id
+        display = str(machine.get("display_name") or host_id or device_id)
+        local_cfg = {}
+        for key in [host_id, *credentials]:
+            value = cfg.get(key)
+            if isinstance(value, dict):
+                local_cfg = value
+                break
+        role = str(machine.get("role") or "host")
+        row = {
+            "host_id": host_id,
+            "device_id": device_id,
+            "label": display,
+            "display_name": display,
+            "role": role,
+            "is_hub": role == "hub",
+            "is_self": bool(machine.get("is_self")) or host_id == own_host,
+            "os": str(machine.get("os") or ""),
+            "pubkey": str(machine.get("pubkey") or ""),
+            "credential_ids": credentials,
+            "capabilities": machine.get("capabilities") if isinstance(machine.get("capabilities"), (list, dict)) else [],
+            "status": str(machine.get("status") or "active"),
+            "sync_mode": str(local_cfg.get("sync_mode") or machine.get("sync_mode") or "full"),
+            "excluded_workspaces": list(local_cfg.get("excluded_workspaces")
+                                        or machine.get("excluded_workspaces") or []),
+            "paired_at": str(machine.get("paired_at") or ""),
+            "revoked_at": str(machine.get("revoked_at") or ""),
+            "transport_known": bool(credentials),
+        }
+        row["online"] = _machine_online(row)
+        rows.append(row)
+    rows.sort(key=lambda row: (not row["is_self"], str(row.get("display_name") or "").lower(),
+                               str(row.get("host_id") or "")))
+    return rows
+
+
+def _device_workspace_catalog(host, uid: str) -> list[dict]:
+    """Union of active replicated catalog entries and local workspaces."""
+    out: dict[str, dict] = {}
+    if uid:
+        try:
+            from .ownership import read_user_workspaces
+
+            for row in read_user_workspaces(host, uid):
+                ws_id = str(row.get("workspace_id") or "")
+                if ws_id and str(row.get("status") or "active") == "active" \
+                        and not row.get("deleted_at"):
+                    out[ws_id] = {"id": ws_id, "label": ws_id}
+        except Exception:  # noqa: BLE001 - local registry union below remains truthful
+            pass
+    try:
+        from agents_workspace import Workspace
+
+        for ws in Workspace.list_all():
+            ws_id = str(getattr(ws, "id", "") or "")
+            if ws_id:
+                out[ws_id] = {"id": ws_id,
+                              "label": str(getattr(ws, "label", "") or ws_id)}
+    except Exception:  # noqa: BLE001 - catalog read is additive
+        pass
+    return [out[key] for key in sorted(out)]
+
+
+def _canonical_device_row(host, uid: str, target: str) -> dict | None:
+    target = str(target or "").strip()
+    if not uid or not target:
+        return None
+    for row in _canonical_machine_rows(host, uid, strict=False):
+        if target in (row.get("host_id"), row.get("device_id")) \
+                or target in (row.get("credential_ids") or []):
+            return row
+    return None
+
+
+def _workspace_share_meta(host, ws) -> dict:
+    """External-share truth for one workspace row.
+
+    Owner-fleet replication is not external sharing. A workspace becomes
+    externally shared only when an active ws_member row belongs to a uid
+    other than the owner, or when live ws_member transport credentials are
+    part of the effective member set.
+    """
+    ws_id = str(getattr(ws, "id", "") or "")
+    if not ws_id:
+        return {"shared_externally": False, "shared_member_count": 0}
+    try:
+        from .ownership import (
+            owner_uid,
+            read_user_devices_with_machines,
+            read_workspace_members,
+        )
+
+        members = [dict(row) for row in read_workspace_members(ws)
+                   if str(row.get("status") or "active") == "active"]
+        owner_rows = [row for row in members if str(row.get("role") or "") == "owner"]
+        workspace_owner = str((owner_rows[0] if owner_rows else {}).get("uid") or "")
+        if not workspace_owner:
+            workspace_owner = owner_uid(host, create=False)
+        active_uids = {str(row.get("uid") or "") for row in members if str(row.get("uid") or "")}
+        if workspace_owner:
+            active_uids.add(workspace_owner)
+        external_uids = {uid for uid in active_uids
+                         if uid and uid != workspace_owner}
+        guest_transport = False
+        try:
+            from agents_relay.devices import load_devices
+
+            effective = {str(d) for d in (getattr(ws, "sync_hosts", None) or ()) if str(d)}
+            owner_credentials = {
+                str(row.get("device_id") or "")
+                for row in read_user_devices_with_machines(host, workspace_owner)
+                if str(row.get("device_id") or "")
+            } if workspace_owner else set()
+            registry = load_devices() or {}
+            for did in effective - owner_credentials:
+                meta = registry.get(did)
+                if isinstance(meta, dict) and str(meta.get("role") or "") == "ws_member":
+                    guest_transport = True
+                    break
+        except Exception:  # noqa: BLE001 - uid rows above are sufficient positive evidence
+            pass
+        shared = bool(external_uids or guest_transport)
+        if shared:
+            count = len(active_uids)
+            if guest_transport and workspace_owner and workspace_owner not in active_uids:
+                count += 1
+            count = max(1, count)
+        else:
+            count = len(active_uids) if active_uids else (1 if workspace_owner else 0)
+        return {"shared_externally": shared, "shared_member_count": count}
+    except Exception:  # noqa: BLE001 - unknown share shape stays private, not red
+        return {"shared_externally": False, "shared_member_count": 0}
+
+
+def _workspace_live_sync_state(ws_id: str, policy: str = "") -> str:
+    state = "local" if str(policy or "local") in ("", "local") else "offline"
+    try:
+        rt = _runtime()
+        if rt is not None:
+            row = (rt.workspace_states() or {}).get(str(ws_id)) or {}
+            state = str(row.get("state") or state)
+    except Exception:  # noqa: BLE001 - telemetry is additive
+        pass
+    return state
+
+
+def _annotate_workspace_row(host, row: dict) -> dict:
+    out = dict(row or {})
+    ws_id = str(out.get("id") or out.get("workspace") or "")
+    if not ws_id:
+        return out
+    try:
+        ws = host.workspace(ws_id)
+        out.update(_workspace_share_meta(host, ws))
+        out["sync_state"] = _workspace_live_sync_state(
+            ws_id, str(out.get("sync_policy") or getattr(ws, "sync_policy", "local") or "local"))
+    except Exception:  # noqa: BLE001 - replicated catalog rows may not exist locally
+        out.setdefault("shared_externally", False)
+        out.setdefault("shared_member_count", 0)
+        out["sync_state"] = _workspace_live_sync_state(
+            ws_id, str(out.get("sync_policy") or "local"))
+    return out
+
+
+def _sync_status_payload() -> dict:
+    """Compose the honest live sync state across user + workspace planes."""
+    ws_rt = _runtime()
+    user_rt = _user_runtime()
+    workspace_states = {}
+    if ws_rt is not None:
+        try:
+            workspace_states = ws_rt.workspace_states()
+        except Exception:  # noqa: BLE001 - telemetry degrades independently
+            workspace_states = {}
+    catalog_ids = set()
+    labels: dict[str, str] = {}
+    policies: dict[str, str] = {}
+    try:
+        from agents_workspace import Host, Workspace
+
+        host = Host.from_env()
+        for ws in Workspace.list_all():
+            ws_id = str(getattr(ws, "id", "") or "")
+            if not ws_id:
+                continue
+            catalog_ids.add(ws_id)
+            labels[ws_id] = str(getattr(ws, "label", "") or ws_id)
+            try:
+                policies[ws_id] = str(getattr(ws, "sync_policy", "local") or "local")
+            except Exception:  # noqa: BLE001
+                policies[ws_id] = "local"
+        try:
+            from .ownership import owner_uid, read_user_workspaces
+
+            uid = owner_uid(host, create=False)
+            for row in read_user_workspaces(host, uid) if uid else []:
+                ws_id = str(row.get("workspace_id") or "")
+                if ws_id and str(row.get("status") or "active") == "active" \
+                        and not row.get("deleted_at"):
+                    catalog_ids.add(ws_id)
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:  # noqa: BLE001 - no local registry still exposes active worker states
+        pass
+    catalog_ids.update(workspace_states)
+    workspaces: dict[str, dict] = {}
+    for ws_id in sorted(catalog_ids):
+        if ws_id in workspace_states:
+            row = dict(workspace_states[ws_id])
+        else:
+            policy = policies.get(ws_id, "")
+            state = "local" if policy in ("", "local") else "offline"
+            row = {"state": state, "pending_ops": 0,
+                   "last_synced_at": 0.0, "error": ""}
+        row["label"] = labels.get(ws_id, ws_id)
+        workspaces[ws_id] = row
+    if user_rt is not None:
+        try:
+            user_plane = user_rt.user_plane_state()
+        except Exception:  # noqa: BLE001
+            user_plane = {"state": "error", "pending_ops": 0,
+                          "last_synced_at": 0.0, "error": "user telemetry unavailable"}
+    else:
+        user_plane = {"state": "local", "pending_ops": 0,
+                      "last_synced_at": 0.0, "error": ""}
+    all_states = [str(row.get("state") or "local") for row in workspaces.values()]
+    all_states.append(str(user_plane.get("state") or "local"))
+    if "error" in all_states:
+        phase = "error"
+    elif "bootstrapping" in all_states:
+        phase = "bootstrapping"
+    elif "syncing" in all_states:
+        phase = "syncing"
+    elif "offline" in all_states:
+        phase = "offline"
+    elif all_states and all(state in ("synced", "local") for state in all_states) \
+            and any(state == "synced" for state in all_states):
+        phase = "synced"
+    else:
+        phase = "local"
+    hub_connected = False
+    for rt in (ws_rt, user_rt):
+        if rt is None:
+            continue
+        try:
+            hub_connected = hub_connected or bool(rt.hub_connected())
+        except Exception:  # noqa: BLE001
+            pass
+    return {
+        "ok": True,
+        "phase": phase,
+        "hub_connected": hub_connected,
+        "synced_count": sum(1 for row in workspaces.values()
+                            if row.get("state") == "synced"),
+        "total_count": len(workspaces),
+        "user_plane": user_plane,
+        "workspaces": workspaces,
+    }
+
+
 def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
     """OWN-2 owner-fleet device management endpoints."""
     clean = path.rstrip("/")
@@ -2974,6 +3299,8 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
         read_device_sync,
         read_user_devices,
         reconcile_user_device_directory,
+        reconcile_user_machine_directory,
+        rename_user_machine,
         reconcile_user_sync_hosts,
         revoke_device_transport_and_control,
         write_device_sync_row,
@@ -2982,28 +3309,16 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
     host = Host.from_env()
     uid = owner_uid(host, create=False)
     if method == "GET" and clean == "/v1/devices":
-        reconciled = reconcile_user_device_directory(host, strict=True) if uid else {"rows": []}
-        rows = reconciled.get("rows")
-        if rows is None:
-            rows = read_user_devices(host, uid, strict=True) if uid else []
-        cfg = read_device_sync(host).get("devices", {})
-        transport = paired_host_devices(host)
-        out = []
-        for row in rows:
-            did = str(row.get("device_id") or "")
-            local_cfg = cfg.get(did) if isinstance(cfg.get(did), dict) else {}
-            out.append({
-                "device_id": did,
-                "label": str(row.get("label") or did),
-                "status": str(row.get("status") or "active"),
-                "sync_mode": str(local_cfg.get("sync_mode") or row.get("sync_mode") or "full"),
-                "excluded_workspaces": list(local_cfg.get("excluded_workspaces")
-                                            or row.get("excluded_workspaces") or []),
-                "paired_at": str(row.get("paired_at") or ""),
-                "revoked_at": str(row.get("revoked_at") or ""),
-                "transport_known": did in transport,
-            })
-        h._write_json({"ok": True, "uid": uid, "devices": out}, 200)
+        if uid:
+            reconcile_user_machine_directory(host, strict=True)
+            reconcile_user_device_directory(host, strict=True)
+        out = _canonical_machine_rows(host, uid, strict=True) if uid else []
+        h._write_json({
+            "ok": True,
+            "uid": uid,
+            "devices": out,
+            "workspaces": _device_workspace_catalog(host, uid),
+        }, 200)
         return True
     if method == "POST" and clean == "/v1/devices/pair":
         body = h._read_json()
@@ -3048,6 +3363,75 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
             "sync_hosts": list(compiled.get("hosts") or []),
         }, 200)
         return True
+    if method == "PATCH" and len(parts) == 4 and parts[3] != "sync-config":
+        target_id = urllib.parse.unquote(parts[3])
+        body = h._read_json()
+        if body is None:
+            return True
+        if uid:
+            reconcile_user_machine_directory(host, strict=True)
+        machine_row = _canonical_device_row(host, uid, target_id)
+        if machine_row is None:
+            h.send_error(404, "unknown owner-fleet device")
+            return True
+        renamed = False
+        label = str(body.get("display_name") or body.get("label") or "").strip()
+        if label:
+            result = rename_user_machine(
+                host, uid, target_id, label, node=str(host.host_id()))
+            if not result.get("machine"):
+                h.send_error(404, "unknown owner-fleet device")
+                return True
+            renamed = True
+        config_changed = False
+        excluded = body.get("excluded_workspaces")
+        if excluded is None:
+            excluded = body.get("exclude")
+        if isinstance(excluded, str):
+            excluded = [part.strip() for part in excluded.split(",") if part.strip()]
+        try:
+            kwargs = {}
+            if "sync_mode" in body:
+                kwargs["sync_mode"] = str(body.get("sync_mode") or "")
+            if excluded is not None:
+                kwargs["excluded_workspaces"] = list(excluded or [])
+            if kwargs:
+                write_device_sync_row(host, target_id, **kwargs)
+                config_changed = True
+        except ValueError as exc:
+            h.send_error(400, str(exc))
+            return True
+        if not label and not kwargs:
+            h.send_error(400, "label/display_name or sync config is required")
+            return True
+        if config_changed or renamed:
+            rt = _runtime()
+            if rt is not None:
+                try:
+                    rt.notify()
+                except Exception:  # noqa: BLE001
+                    pass
+            user_rt = _user_runtime()
+            if user_rt is not None:
+                try:
+                    user_rt.notify()
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                from agents_relay import events as _events
+
+                _events.emit_event("devices.changed", {
+                    "source": "api", "device_id": machine_row.get("device_id"),
+                    "host_id": machine_row.get("host_id")})
+                if machine_row.get("is_self"):
+                    _events.emit_event("host.changed", {
+                        "source": "api", "host_id": machine_row.get("host_id")})
+            except Exception:  # noqa: BLE001 - event bus is additive
+                pass
+        row = _canonical_device_row(host, uid, target_id) or machine_row
+        h._write_json({"ok": True, "device": row, **row}, 200)
+        return True
+
     if method == "PATCH" and clean == "/v1/devices/sync-config":
         body = h._read_json()
         if body is None:
@@ -3183,6 +3567,180 @@ def _dispatch(h: Any, method: str) -> bool:
         from . import needsyou_http
 
         return needsyou_http.dispatch(h, method, path.rstrip("/"), query)
+    if method == "GET" and clean_path in ("/v1/sidebar", "/v1/workspaces"):
+        if not _check_secret(h, h.relay_secret, query):
+            h.send_error(401, "unauthorized")
+            return True
+        try:
+            from agents_relay import http_adapter as adapter
+            from agents_workspace import Host
+
+            host_obj = Host.from_env()
+            ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
+            refresh = adapter._refresh_requested(query)
+            if clean_path == "/v1/workspaces":
+                from agents_relay.workspaces import list_workspaces, workspace_row
+
+                key = adapter.cache_key(
+                    "workspaces-v2-annotations",
+                    adapter.host_dir_key(),
+                    adapter._cache_caller_scope(ctx),
+                )
+
+                def _load_workspaces():
+                    rows = [workspace_row(ws) for ws in list_workspaces()]
+                    rows = adapter._workspace_rows_for_caller(rows, ctx)
+                    return [_annotate_workspace_row(host_obj, row) for row in rows]
+
+                rows = adapter.relay_read_cache.get_or_load(
+                    key, 5.0, _load_workspaces, refresh=refresh)
+                h._write_json({"ok": True, "workspaces": rows}, 200)
+                return True
+            fn = getattr(h.server, "spoke_hosts_fn", None) or adapter.spoke_hosts_fn
+            key = adapter.cache_key(
+                "sidebar-v2-annotations",
+                adapter.host_dir_key(),
+                adapter._cache_caller_scope(ctx),
+                str(query.get("workspace") or ""),
+            )
+
+            def _load_sidebar():
+                status_code, payload = adapter._sidebar_payload(
+                    ctx, query, spoke_hosts_fn=fn)
+                if isinstance(payload, dict) and isinstance(payload.get("workspaces"), list):
+                    payload = dict(payload)
+                    payload["workspaces"] = [
+                        _annotate_workspace_row(host_obj, row)
+                        for row in payload.get("workspaces") or []
+                        if isinstance(row, dict)
+                    ]
+                return status_code, payload
+
+            status_code, payload = adapter.relay_read_cache.get_or_load(
+                key, 1.5, _load_sidebar, refresh=refresh)
+            h._write_json(payload, status_code)
+        except Exception as exc:
+            h.send_error(500, f"workspace annotation failed: {exc}")
+        return True
+    if method == "GET" and len(clean_path.split("/")) == 5 \
+            and clean_path.startswith("/v1/workspaces/") \
+            and clean_path.endswith("/hosts"):
+        if not _check_secret(h, h.relay_secret, query):
+            h.send_error(401, "unauthorized")
+            return True
+        ws_ref = urllib.parse.unquote(clean_path.split("/")[3])
+        try:
+            from agents_relay import http_adapter as adapter
+            from agents_relay.workspaces import get_workspace
+            from agents_workspace import Host
+
+            if not adapter.valid_id(ws_ref):
+                h.send_error(400, f"invalid workspace id: {ws_ref!r}")
+                return True
+            ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
+            if ctx.get("role") == "ws_member" and not adapter._ws_allowed(ctx, ws_ref):
+                h.send_error(403, "workspace not in allowlist")
+                return True
+            try:
+                ws = get_workspace(ws_ref)
+            except KeyError:
+                h.send_error(404, "unknown workspace")
+                return True
+            if ctx.get("kind") == "device":
+                did = str(ctx.get("device_id") or "")
+                try:
+                    admitted = bool(ws.allows_device(did))
+                except Exception:  # noqa: BLE001 - fail closed
+                    admitted = False
+                if not admitted:
+                    h.send_error(403, "device not admitted to workspace")
+                    return True
+            fn = getattr(h.server, "spoke_hosts_fn", None) or adapter.spoke_hosts_fn
+            payload = adapter._ws_hosts_payload(ws, ctx, spoke_hosts_fn=fn)
+            if isinstance(payload, dict):
+                payload = dict(payload)
+                host_obj = Host.from_env()
+                payload.update(_workspace_share_meta(host_obj, ws))
+                payload["sync_state"] = _workspace_live_sync_state(
+                    ws_ref, str(getattr(ws, "sync_policy", "local") or "local"))
+            h._write_json(payload, 200)
+        except Exception as exc:
+            h.send_error(500, f"workspace hosts unavailable: {exc}")
+        return True
+    if method == "GET" and len(clean_path.split("/")) == 4 \
+            and clean_path.startswith("/v1/workspaces/") \
+            and clean_path.rsplit("/", 1)[-1] != "archived":
+        if not _check_secret(h, h.relay_secret, query):
+            h.send_error(401, "unauthorized")
+            return True
+        ws_id = urllib.parse.unquote(clean_path.rsplit("/", 1)[-1])
+        try:
+            from agents_relay import http_adapter as adapter
+            from agents_relay.workspaces import get_workspace, workspace_row
+            from agents_workspace import Host
+
+            if not adapter.valid_id(ws_id):
+                h.send_error(400, f"invalid workspace id: {ws_id!r}")
+                return True
+            row = workspace_row(get_workspace(ws_id))
+            ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
+            rows = adapter._workspace_rows_for_caller([row], ctx)
+            if not rows:
+                h.send_error(403, "workspace not in allowlist")
+                return True
+            h._write_json({"ok": True, "workspace": _annotate_workspace_row(Host.from_env(), rows[0])}, 200)
+        except KeyError:
+            h.send_error(404, "unknown workspace")
+        except Exception as exc:
+            h.send_error(500, f"workspace annotation failed: {exc}")
+        return True
+    if method == "GET" and clean_path == "/v1/sync/status":
+        if not _operator_edge_allowed(h, query, "sync status"):
+            return True
+        h._write_json(_sync_status_payload(), 200)
+        return True
+    if method == "PATCH" and clean_path == "/v1/host":
+        if not _check_secret(h, h.relay_secret, query, allow_device=False):
+            h.send_error(401, "unauthorized")
+            return True
+        body = h._read_json()
+        if body is None:
+            return True
+        if not isinstance(body.get("label"), str):
+            h.send_error(400, "label string is required")
+            return True
+        try:
+            from agents_workspace import Host
+
+            from .ownership import owner_uid, rename_user_machine
+
+            host_obj = Host.from_env()
+            set_fn = getattr(host_obj, "set_host_label", None)
+            if not callable(set_fn):
+                h.send_error(501, "host_label unsupported by agents-workspace")
+                return True
+            clean = set_fn(body["label"])
+            hid = str(host_obj.host_id() or "")
+            uid = owner_uid(host_obj, create=False)
+            if uid:
+                rename_user_machine(host_obj, uid, hid, clean, node=hid)
+                user_rt = _user_runtime()
+                if user_rt is not None:
+                    user_rt.notify()
+        except ValueError as exc:
+            h.send_error(400, str(exc))
+            return True
+        except Exception as exc:
+            h.send_error(500, f"host label update failed: {exc}")
+            return True
+        try:
+            from agents_relay import events as _events
+
+            _events.emit_event("host.changed", {"host_id": hid, "host_label": clean})
+        except Exception:  # noqa: BLE001 - event bus is additive
+            pass
+        h._write_json({"ok": True, "host_id": hid, "host_label": clean}, 200)
+        return True
     if _devices_route(h, method, path.rstrip("/"), query):
         return True
     mission_parts = path.rstrip("/").split("/")
@@ -3318,5 +3876,11 @@ def install() -> bool:
         import agents_relay.http_adapter as adapter
     except ImportError:
         return False
+    try:
+        from .ownership import install_atomic_workspace_admission
+
+        install_atomic_workspace_admission()
+    except Exception:  # noqa: BLE001 - compile-closed legacy behavior remains
+        pass
     adapter.TurnHandler = handler_class(adapter.TurnHandler)
     return True

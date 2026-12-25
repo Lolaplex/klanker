@@ -27,6 +27,8 @@ import type {
   NotificationItem,
   NotificationPrefs,
   NotificationSettingsBundle,
+  OwnerDeviceFleet,
+  OwnerDeviceRow,
   PairCreateResult,
   PendingApproval,
   ProcessStatus,
@@ -41,6 +43,7 @@ import type {
   SessionHostSwitch,
   StoreListResult,
   StorePaneResult,
+  SyncStatus,
   TracePage,
   UserMemoryFile,
   UserPlaneProfile,
@@ -913,6 +916,9 @@ function mapWorkspaceHosts(workspace: string, raw: unknown, workspaceRow?: Works
     pending_collisions: Array.isArray(o.pending_collisions) ? o.pending_collisions as WorkspaceHosts["pending_collisions"] : undefined,
     sync_rejected: wbool(o.sync_rejected),
     sync_error: wstr(o.sync_error),
+    shared_externally: wbool(o.shared_externally),
+    shared_member_count: wnum(o.shared_member_count),
+    sync_state: wstr(o.sync_state),
   };
 }
 
@@ -981,27 +987,6 @@ export type SpecialistWriteFields = {
   avatar?: PersonaPicture | null;
 };
 
-export type OwnerDeviceRow = {
-  device_id: string;
-  label?: string;
-  platform?: string;
-  status?: string;
-  online?: boolean;
-  sync_mode?: string;
-  excluded_workspaces?: string[];
-  uid?: string;
-  last_seen?: string | number;
-  created_at?: string | number;
-  paired_at?: string | number;
-  revoked_at?: string | number;
-};
-
-export type OwnerDeviceFleet = {
-  uid: string;
-  devices: OwnerDeviceRow[];
-};
-
-
 function specialistWireFields(scope: SpecialistScope, fields: SpecialistWriteFields): SpecialistWriteFields {
   const wire: SpecialistWriteFields = { ...fields };
   if (scope !== "personal") return wire;
@@ -1015,6 +1000,8 @@ function specialistWireFields(scope: SpecialistScope, fields: SpecialistWriteFie
   }
   return wire;
 }
+
+export type { OwnerDeviceFleet, OwnerDeviceRow } from "../types/klanker";
 
 export type DevicePairResult = {
   code?: string;
@@ -1794,8 +1781,8 @@ export const api = {
   /** GET /v1/devices — authenticated owner's replicas grouped under the
    *  canonical user-plane uid. */
   async listOwnerDeviceFleet(inst: KlankerInstance, options: ApiRequestOptions = {}): Promise<OwnerDeviceFleet> {
-    const r = await req<{ uid?: string; devices?: OwnerDeviceRow[] }>(inst, "/v1/devices", { headers: headers(inst) }, options);
-    return { uid: (r.uid || "").trim(), devices: r.devices || [] };
+    const r = await req<{ uid?: string; devices?: OwnerDeviceRow[]; workspaces?: OwnerDeviceFleet["workspaces"] }>(inst, "/v1/devices", { headers: headers(inst) }, options);
+    return { uid: (r.uid || "").trim(), devices: r.devices || [], workspaces: r.workspaces || [] };
   },
 
   /** GET /v1/devices — authenticated owner's devices/replicas. */
@@ -1813,21 +1800,37 @@ export const api = {
     await req(inst, `/v1/devices/${encodeURIComponent(deviceId)}/revoke`, { method: "POST", headers: headers(inst) }, options);
   },
 
-  /** PATCH /v1/devices/sync-config — per-device user-plane sync policy.
-   *  `sync_mode` is device-wide; `excluded_workspaces` is the per-workspace
-   *  opt-out list. */
-  async patchOwnerDeviceSyncConfig(
+  /** PATCH /v1/devices/<id> — canonical owner-machine mutation. New relays
+   *  route either host_id or device_id; callers pass the most canonical id
+   *  they have. */
+  async patchOwnerDevice(
     inst: KlankerInstance,
     deviceId: string,
-    patch: { sync_mode?: string; excluded_workspaces?: string[] },
+    patch: { label?: string; display_name?: string; sync_mode?: string; excluded_workspaces?: string[] },
     options: ApiRequestOptions = {}
   ): Promise<OwnerDeviceRow | null> {
-    const r = await req<OwnerDeviceRow & { device_id?: string }>(inst, "/v1/devices/sync-config", {
+    const r = await req<OwnerDeviceRow & { ok?: boolean }>(inst, `/v1/devices/${encodeURIComponent(deviceId)}`, {
       method: "PATCH",
       headers: headers(inst, true),
-      body: JSON.stringify({ device_id: deviceId, ...patch }),
+      body: JSON.stringify(patch),
     }, options);
     return r && typeof r === "object" ? r : null;
+  },
+
+  /** Rename one canonical owner machine fleet-wide. */
+  async renameOwnerDevice(
+    inst: KlankerInstance,
+    deviceId: string,
+    name: string,
+    options: ApiRequestOptions = {}
+  ): Promise<OwnerDeviceRow | null> {
+    const label = name.trim();
+    return this.patchOwnerDevice(inst, deviceId, { label, display_name: label }, options);
+  },
+
+  /** GET /v1/sync/status — calm fleet sync phase plus per-workspace planes. */
+  async fetchSyncStatus(inst: KlankerInstance, options: ApiRequestOptions = {}): Promise<SyncStatus> {
+    return req<SyncStatus>(inst, "/v1/sync/status", { headers: headers(inst) }, options);
   },
 
   /** GET /v1/main-client — singular user-plane Main-Klanker profile. */
@@ -3907,6 +3910,9 @@ function mapWorkspaceRow(w: WireRow | string, fallbackId = ""): WorkspaceRow {
   if (o.effective_isolation !== undefined) row.effective_isolation = wstr(o.effective_isolation);
   if (o.effective_workdir_lock !== undefined) row.effective_workdir_lock = wbool(o.effective_workdir_lock);
   if (o.is_home !== undefined) row.is_home = wbool(o.is_home);
+  if (o.shared_externally !== undefined) row.shared_externally = wbool(o.shared_externally);
+  if (o.shared_member_count !== undefined) row.shared_member_count = wnum(o.shared_member_count);
+  if (o.sync_state !== undefined) row.sync_state = wstr(o.sync_state);
   return row;
 }
 

@@ -43,7 +43,6 @@ export const JoinWorkspaceModal: React.FC<JoinWorkspaceModalProps> = ({ open, on
       const res = await api.connectHub({
         url: target.origin,
         code: target.credential,
-        hub_label: target.origin.replace(/^https?:\/\//, ""),
       });
       if (!res.ok) throw new Error(res.error || "invite redeem failed");
       const ws = (res.ws || "").trim();

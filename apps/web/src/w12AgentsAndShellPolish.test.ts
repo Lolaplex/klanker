@@ -307,7 +307,10 @@ describe("W12D fixed dialogs and shell cleanup", () => {
       for (const cls of ["flex-1", "min-h-0", "overflow-y-auto", "overscroll-y-contain"]) {
         assert.ok(scroller.classList.contains(cls), `devices scroll container missing .${cls}`);
       }
-      assert.equal(scroller.querySelector("details"), null, "legacy advanced details drawer remains inside devices tab");
+      const diagnostics = scroller.querySelector('details[data-testid="connection-diagnostics"]') as HTMLDetailsElement;
+      assert.ok(diagnostics, "collapsed connection diagnostics drawer missing");
+      assert.equal(diagnostics.open, false, "diagnostics drawer must start collapsed");
+      assert.equal([...scroller.querySelectorAll("details")].filter((el) => el !== diagnostics).length, 0, "unexpected legacy details drawer remains inside devices tab");
     } finally {
       r.unmount();
       fx.restore();

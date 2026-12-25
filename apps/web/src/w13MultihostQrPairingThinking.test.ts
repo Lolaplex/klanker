@@ -98,7 +98,7 @@ describe("W13C pairing and hub-join UX", () => {
     assert.match(s, /mode !== "web" \|\| guarded/, "remote mode must not render the phone QR");
   });
 
-  it("connects outward through two clear fields, smart paste, recents, and automatic host label", () => {
+  it("connects outward through two clear fields, smart paste, recents, and an automatic local host label", () => {
     const s = src("src/components/ConnectDeviceModal.tsx");
     assert.match(s, /CONNECT DEVICE/);
     assert.match(s, /Connect to a device/);
@@ -107,7 +107,7 @@ describe("W13C pairing and hub-join UX", () => {
     assert.match(s, /klanker\.recentHubs/);
     assert.match(s, /parsePairInput\(raw\)/);
     assert.match(s, /Connecting as \{connectingAs\}/);
-    assert.match(s, /hub_label/);
+    assert.doesNotMatch(s, /hub_label:/, "outward device connect must not overwrite the remote machine name with its URL");
     assert.match(s, /Nearby Tailscale devices/);
   });
 

@@ -6,8 +6,8 @@
  * host renders exactly one top-level row no matter how many devices serve it.
  * Pure functions only: no DOM, no fetch — runs under node --test.
  */
-import type { WorkspaceHosts, WorkspaceRow } from "./types/klanker.ts";
-import { canonicalWorkspaceHostRows, friendlyHostName, hostRowMatches } from "./hostPicker.ts";
+import type { SyncStatus, WorkspaceHosts, WorkspaceRow } from "./types/klanker.ts";
+import { friendlyHostName, hostRowMatches } from "./hostPicker.ts";
 import { normalizeSyncPolicy } from "./wsShare.ts";
 
 /** One row per workspace id; later rows union over earlier ones (a synced
@@ -21,50 +21,65 @@ export function dedupeWorkspaces(rows: WorkspaceRow[]): WorkspaceRow[] {
   return [...byId.values()];
 }
 
-export type WsBadgeKind = "local" | "synced" | "hub" | "offline";
+export type WsBadgeKind = "none" | "shared" | "local" | "syncing" | "offline";
 
 export interface WsBadge {
   kind: WsBadgeKind;
-  /** Member count — only meaningful for `synced` (rendered next to the
-   *  icon); 0 everywhere else. */
+  /** External member count — only meaningful for `shared`; 0 everywhere else. */
   count: number;
-  /** Descriptive tooltip — the only place words live. The badge itself is
-   *  a compact icon so a wide `SYNCED N HOSTS` pill can never crush the
-   *  workspace title again (klanker#158 U03). */
+  /** Descriptive tooltip — the only place words live. */
   tooltip: string;
 }
 
-/** Sidebar sync badge per workspace (klanker#150, compact icons klanker#158):
- *  - `local`  — sync_policy local/absent, the ws never leaves this host (lock)
- *  - `synced` — synced policy + numeric member count from the live member
- *    set (hosts payload) or the row's sync_hosts allowlist
- *  - `offline`— synced but the hub has no connected devices
- *  Legacy `shared` normalizes to `synced`; missing/unknown policy reads
- *  local — fail-closed like the server. */
+function workspaceSyncState(
+  ws: Pick<WorkspaceRow, "id" | "sync_state">,
+  hosts: WorkspaceHosts | null | undefined,
+  syncStatus?: SyncStatus | null,
+): string {
+  return String(
+    ws.sync_state
+      || hosts?.sync_state
+      || syncStatus?.workspaces?.[ws.id]?.state
+      || ""
+  ).toLowerCase();
+}
+
+/** Calm sidebar sync badge. Personal multi-device replication is the
+ *  invisible default: only external sharing, explicit local opt-out, active
+ *  bootstrap/sync, or an honest degraded state earns a badge. */
 export function wsSyncBadge(
-  ws: Pick<WorkspaceRow, "sync_policy" | "sync_hosts">,
-  hosts: WorkspaceHosts | null | undefined
+  ws: Pick<WorkspaceRow, "id" | "sync_policy" | "sync_hosts" | "sync_state" | "shared_externally" | "shared_member_count">,
+  hosts: WorkspaceHosts | null | undefined,
+  syncStatus?: SyncStatus | null
 ): WsBadge {
-  const policy = normalizeSyncPolicy(hosts?.sync_policy || ws.sync_policy);
-  if (policy !== "synced") {
-    return { kind: "local", count: 0, tooltip: "local — never leaves this host" };
+  const state = workspaceSyncState(ws, hosts, syncStatus);
+  if (state === "bootstrapping" || state === "syncing") {
+    return { kind: "syncing", count: 0, tooltip: "Syncing workspace…" };
   }
-  if (hosts?.hub_offline) {
-    return { kind: "offline", count: 0, tooltip: "offline — no connected devices on the hub" };
-  }
-  if (hosts?.sync_rejected) {
+  if (hosts?.hub_offline || hosts?.sync_rejected || state === "offline" || state === "error") {
     return {
       kind: "offline",
       count: 0,
-      tooltip: hosts.sync_error || "sync rejected by hub — workspace ID may collide",
+      tooltip: hosts?.sync_rejected
+        ? hosts.sync_error || "sync rejected by hub — workspace ID may collide"
+        : hosts?.hub_offline
+          ? "offline — no connected devices on the hub"
+          : syncStatus?.workspaces?.[ws.id]?.error || (state === "error" ? "workspace sync error" : "workspace sync is offline"),
     };
   }
-  const n = hosts ? canonicalWorkspaceHostRows(hosts).length : (ws.sync_hosts?.length ?? 0);
-  return {
-    kind: "synced",
-    count: n,
-    tooltip: `synced · ${n} host${n === 1 ? "" : "s"}`,
-  };
+
+  const policy = normalizeSyncPolicy(hosts?.sync_policy || ws.sync_policy);
+  const explicitLocal = (hosts?.sync_policy || ws.sync_policy || "").toLowerCase() === "local";
+  if (policy === "local" && explicitLocal) {
+    return { kind: "local", count: 0, tooltip: "Local only — stays on this device" };
+  }
+
+  if (ws.shared_externally === true || hosts?.shared_externally === true) {
+    const count = Math.max(0, Number(ws.shared_member_count ?? hosts?.shared_member_count ?? 0) || 0);
+    return { kind: "shared", count, tooltip: "Shared workspace" };
+  }
+
+  return { kind: "none", count: 0, tooltip: "" };
 }
 
 /** Bound-host pill for a session row (klanker#150). A session is bound when

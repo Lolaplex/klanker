@@ -60,7 +60,7 @@ def test_devices_get_sqlite_busy_is_typed_503_with_bounded_latency(host_env, aut
 
     host = host_env
     owner = host.ensure_owner_user()
-    mint_device("dev-a", label="Device A", host_id=str(host.host_id()), role="host")
+    mint_device("dev-a", label="Device A", host_id="host-a", role="host")
     mint_device("dev-b", label="Device B", host_id=str(host.host_id()), role="host")
     upsert_user_device(host, owner.id, "dev-a", label="Device A")
 
@@ -258,7 +258,7 @@ def test_device_reconcile_batches_writes_and_unchanged_read_avoids_bootstrap(
     owner = host.ensure_owner_user()
     for idx in range(4):
         mint_device(f"dev-batch-{idx}", label=f"Device {idx}",
-                    host_id=str(host.host_id()), role="host")
+                    host_id=f"host-batch-{idx}", role="host")
 
     calls = []
     real_connect = ownership.connect

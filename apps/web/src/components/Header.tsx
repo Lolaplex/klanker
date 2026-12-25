@@ -262,7 +262,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
             className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
           >
             <span className="min-w-0 flex-1 truncate text-ink-secondary">{workspaceText}</span>
-            {activeWorkspaceBadge && activeWorkspaceBadge.kind !== "local" ? <SyncBadge badge={activeWorkspaceBadge} /> : null}
+            {activeWorkspaceBadge ? <SyncBadge badge={activeWorkspaceBadge} /> : null}
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-dim" aria-hidden="true" />
           </button>
         }

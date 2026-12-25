@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Check, Cloud, Globe, GripVertical, Home, Plus, Settings2, Share2, Users, WifiOff } from "lucide-react";
-import type { WorkspaceRow } from "../types/klanker";
+import { Check, GripVertical, Home, Lock, Plus, RefreshCw, Settings2, Share2, Users, WifiOff } from "lucide-react";
+import type { SyncStatus, WorkspaceRow } from "../types/klanker";
 import type { WsBadge, WsBadgeKind } from "../wsTree";
 import { isCoarsePointer } from "./ui/AdaptivePopover";
 import { dropEdge } from "../sidebarPrefs";
@@ -14,25 +14,57 @@ import {
 
 const badgeClass = (kind: WsBadgeKind): string => {
   const base = "shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px]";
-  if (kind === "hub") return `${base} text-ink-primary`;
-  if (kind === "synced") return `${base} text-ink-secondary`;
   if (kind === "offline") return `${base} text-red-400`;
+  if (kind === "shared") return `${base} text-ink-secondary`;
   return `${base} text-ink-dim`;
 };
 
 export const SyncBadge: React.FC<{ badge: WsBadge }> = ({ badge }) => {
-  if (badge.kind === "local") return null;
+  if (badge.kind === "none") return null;
   return (
-    <span className={badgeClass(badge.kind)} title={badge.tooltip} aria-label={badge.tooltip}>
-      {badge.kind === "synced" && <><Cloud className="w-2.5 h-2.5" />{badge.count > 0 && <span className="font-mono">{badge.count}</span>}</>}
-      {badge.kind === "hub" && <Globe className="w-2.5 h-2.5" />}
-      {badge.kind === "offline" && <WifiOff className="w-2.5 h-2.5" />}
+    <span className={badgeClass(badge.kind)} title={badge.tooltip} aria-label={badge.tooltip} data-sync-badge={badge.kind}>
+      {badge.kind === "syncing" && <RefreshCw className="h-2.5 w-2.5 animate-spin" />}
+      {badge.kind === "shared" && <><Users className="h-2.5 w-2.5" />{badge.count > 1 && <span className="font-mono">{badge.count}</span>}</>}
+      {badge.kind === "local" && <Lock className="h-2.5 w-2.5" />}
+      {badge.kind === "offline" && <WifiOff className="h-2.5 w-2.5" />}
+    </span>
+  );
+};
+
+export function syncProgressActive(syncStatus: SyncStatus | null | undefined): boolean {
+  if (!syncStatus) return false;
+  if (syncStatus.phase === "bootstrapping") return true;
+  if (syncStatus.phase !== "syncing") return false;
+  return syncStatus.total_count > 0 && syncStatus.synced_count < syncStatus.total_count;
+}
+
+export function syncProgressLabel(syncStatus: SyncStatus | null | undefined): string {
+  if (!syncStatus) return "";
+  const total = Math.max(0, Number(syncStatus.total_count || 0));
+  const synced = Math.max(0, Number(syncStatus.synced_count || 0));
+  if (total > 0 && synced < total) return `Syncing ${synced}/${total}…`;
+  return syncStatus.phase === "bootstrapping" ? "Bootstrapping sync…" : "Syncing…";
+}
+
+export const SyncProgressPill: React.FC<{ syncStatus: SyncStatus | null | undefined; className?: string }> = ({ syncStatus, className = "" }) => {
+  if (!syncProgressActive(syncStatus)) return null;
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border border-subtle bg-surface px-1.5 py-0.5 text-[9px] text-ink-dim ${className}`}
+      data-testid="sync-progress-pill"
+      aria-label={syncProgressLabel(syncStatus)}
+      title={syncProgressLabel(syncStatus)}
+    >
+      <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+      <span className="font-mono">{syncProgressLabel(syncStatus)}</span>
     </span>
   );
 };
 
 export interface WorkspaceContextMenuProps {
   workspaces: WorkspaceRow[];
+  /** Fleet-wide calm-sync projection; optional for older shell consumers. */
+  syncStatus?: SyncStatus | null;
   activeWs: WorkspaceRow | null;
   badgeOf: (ws: WorkspaceRow) => WsBadge;
   onSwitchWorkspace: (ws: string) => void;
@@ -81,6 +113,7 @@ function useSavedWorkspaceOrder(): [string[], (ids: string[]) => void] {
 export function WorkspaceSwitcherMenu({
   workspaces,
   activeWs,
+  syncStatus,
   badgeOf,
   onSwitchWorkspace,
   onNewWorkspace,
@@ -125,7 +158,10 @@ export function WorkspaceSwitcherMenu({
 
   return (
     <>
-      <div className="px-2 pt-2 pb-1 text-[10px] uppercase tracking-wider text-ink-dim">workspaces</div>
+      <div className="flex items-center justify-between gap-2 px-2 pt-2 pb-1">
+        <div className="text-[10px] uppercase tracking-wider text-ink-dim">workspaces</div>
+        <SyncProgressPill syncStatus={syncStatus} />
+      </div>
       <div className="max-h-64 overflow-y-auto pb-1" data-testid="workspace-switcher-list">
         {orderedWorkspaces.map((w) => {
           const label = w.label || w.id;
@@ -206,7 +242,7 @@ export function WorkspaceSwitcherMenu({
                   <Home className="h-2.5 w-2.5" />Home
                 </span>
               )}
-              {badge.kind !== "local" && <SyncBadge badge={badge} />}
+              <SyncBadge badge={badge} />
               <span className="inline-flex w-4 shrink-0 justify-center">{active && <Check className="h-3.5 w-3.5" />}</span>
             </button>
           );

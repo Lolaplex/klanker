@@ -100,6 +100,15 @@ describe("syncReactivityEffect mapping (pure)", () => {
     assert.equal(eff.refreshSessions, false);
   });
 
+  it("sync.state stales the shared sync-status lane and repaints workspace badges", () => {
+    const eff = syncReactivityEffect(ev("sync.state", "alpha", { phase: "bootstrapping", synced_count: 4, total_count: 7 }));
+    assert.ok(eff, "sync.state must map to a live sync-status effect");
+    assert.deepEqual(eff.domains, ["sync"]);
+    assert.equal(eff.refreshWorkspaces, true);
+    assert.equal(eff.refreshSessions, false);
+    assert.equal(eff.workspace, "alpha");
+  });
+
   it("unrelated kinds map to null", () => {
     assert.equal(syncReactivityEffect(ev("approval.changed", "alpha")), null);
     assert.equal(syncReactivityEffect(ev("inbox.changed", "alpha")), null);
@@ -197,6 +206,24 @@ describe("SWR invalidation mechanics behind the effect", () => {
     await new Promise((res) => setTimeout(res, 20));
     assert.equal(fetches, 1, "workspace list never revalidated after ws lifecycle change");
     assert.equal(archiveFetches, 1, "ArchivePanel lane never revalidated after ws lifecycle change");
+  });
+
+  it("sync.state marks the sync status cache stale without clearing its visible value", async () => {
+    const key = swrKey(inst.id, "_root", "sync:status");
+    writeSWR(key, { ok: true, phase: "synced", synced_count: 7, total_count: 7 }, { persist: "session" });
+    let fetches = 0;
+    const fetcher = async () => { fetches++; return { ok: true, phase: "bootstrapping", synced_count: 4, total_count: 7 }; };
+    await fetchSWR(key, fetcher, { ttlMs: 30_000 });
+    assert.equal(fetches, 0, "fresh sync status cache unexpectedly refetched");
+
+    const tree = recordingTree();
+    assert.equal(applySyncReactivity(ev("sync.state", "alpha", { phase: "bootstrapping" }), tree), true);
+    assert.equal(tree.workspaces, 1, "workspace badge lanes never repainted");
+    assert.ok(peekSWR(key), "sync state invalidation cleared the visible cached status");
+    const visible = await fetchSWR(key, fetcher, { ttlMs: 30_000 });
+    await new Promise((res) => setTimeout(res, 20));
+    assert.equal(fetches, 1, "sync status lane never revalidated after sync.state");
+    assert.ok(visible, "visible cached status missing during background revalidation");
   });
 
   it("session.changed refreshes session rows scoped to the payload persona", () => {

@@ -14,6 +14,7 @@ user plane simply remains local.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import inspect
 import json
 import logging
@@ -27,7 +28,7 @@ from agents_store.store import Store
 from agents_sync.opdist import BoundedSeen, PeerBook, deliver, receive
 
 from .msgsync import local_origin_prefixes
-from .wssync import TICK_SEC, _batch_scrubs, _device_role, _emit_local_event, _fleet_scrub_keys
+from .wssync import TICK_SEC, WAKE_DEBOUNCE_SEC, _batch_scrubs, _cold_snapshot_threshold, _device_role, _emit_local_event, _fleet_scrub_keys
 
 log = logging.getLogger(__name__)
 
@@ -184,8 +185,11 @@ class UserSync:
         # klanker#344: compaction-floor escape hatch — signed snapshot
         # instead of a wedged cursor. Default-on when keyed.
         try:
-            if "snapshot_builder" in inspect.signature(deliver).parameters                     and self._snapshot_sender_available():
+            params = inspect.signature(deliver).parameters
+            if "snapshot_builder" in params and self._snapshot_sender_available():
                 sign_kw["snapshot_builder"] = self._snapshot_builder
+            if "cold_snapshot_threshold" in params and "snapshot_builder" in sign_kw:
+                sign_kw["cold_snapshot_threshold"] = _cold_snapshot_threshold()
         except (TypeError, ValueError):  # pragma: no cover
             pass
         # klanker#250: optional E2E op-log sealing lane.
@@ -408,6 +412,13 @@ class UserSync:
         if str((payload or {}).get("user") or "") != self.uid:
             return
         self.book.ack(self.peer, int(payload.get("cursor") or 0))
+        try:
+            rt = _runtime()
+            if rt is not None:
+                rt.notify()
+                rt._observe_worker(self)
+        except Exception:  # noqa: BLE001 - ack bookkeeping is already durable
+            pass
 
     # -- receive side ---------------------------------------------------
 
@@ -494,6 +505,24 @@ class UserSync:
 
     def _materialize_hooks(self, envelopes: list) -> None:
         """Run the local materializers for replicated user-plane rows."""
+        if _batch_touches(envelopes, ("user_machine:", "user_device:")):
+            try:
+                from agents_workspace import Host
+
+                from .ownership import (
+                    apply_replicated_machine_labels,
+                    reconcile_user_machine_directory,
+                )
+
+                host = Host.from_env()
+                reconcile_user_machine_directory(host, node=self.local_node)
+                healed = apply_replicated_machine_labels(host, self.uid)
+                if healed.get("host") or healed.get("hubs") or healed.get("devices"):
+                    _emit_local_event(
+                        "devices.changed",
+                        {"source": "sync", "user": self.uid, "machine_labels": True})
+            except Exception:  # noqa: BLE001 - machine materialization retries on tick/redelivery
+                log.debug("user %s: machine directory materialize failed", self.uid, exc_info=True)
         if _batch_touches(envelopes, ("notif_pref:",)):
             try:
                 from agents_workspace import Host
@@ -972,10 +1001,11 @@ def sync_users() -> dict:
     try:
         from agents_workspace import Host
 
-        from .ownership import reconcile_user_device_directory, reconcile_user_sync_hosts
+        from .ownership import reconcile_user_device_directory, reconcile_user_machine_directory, reconcile_user_sync_hosts
 
         host = Host.from_env()
         try:
+            reconcile_user_machine_directory(host)
             device_state = reconcile_user_device_directory(host)
             device_rows = None if device_state.get("store_write_error") else list(device_state.get("rows") or [])
             reconcile_user_sync_hosts(host, device_rows=device_rows)
@@ -1018,10 +1048,18 @@ def _fanout_user_safe(workers, payload: dict, method: str) -> None:
 
 
 def _try_drain(worker: UserSync) -> None:
+    error = ""
     try:
         worker.drain()
     except Exception as exc:  # noqa: BLE001
+        error = str(exc)
         log.warning("user %s: drain failed: %s", worker.uid, exc)
+    try:
+        rt = _runtime()
+        if rt is not None:
+            rt._observe_worker(worker, error=error)
+    except Exception:  # noqa: BLE001 - telemetry never breaks sync
+        pass
 
 
 def _device_host(device_id: str) -> str:
@@ -1088,6 +1126,12 @@ class UserSyncRuntime:
         self._local_node: str | None = None
         self._thread: threading.Thread | None = None
         self._migrated: set[str] = set()
+        self._state_lock = threading.RLock()
+        self._worker_states: dict[int, dict] = {}
+        self._user_plane_state = {"state": "local", "pending_ops": 0,
+                                  "last_synced_at": 0.0, "error": ""}
+        self._state_last_emit = 0.0
+        self._state_emit_timer: threading.Timer | None = None
 
     def local_node(self) -> str:
         if self._local_node is None:
@@ -1098,6 +1142,136 @@ class UserSyncRuntime:
 
     def notify(self) -> None:
         self._dirty.set()
+
+    # -- live sync telemetry ---------------------------------------------
+
+    def _pending_ops_count(self, worker: UserSync) -> int:
+        try:
+            acked = int(worker.book.acked(worker.peer) or 0)
+            local = tuple(local_origin_prefixes(worker.local_node))
+            with worker._db:
+                rows = ops_since(
+                    worker.conn, acked, limit=1000,
+                    origin_only=bool(getattr(worker, "_origin_only", False)),
+                    local_origins=local)
+            exclude = tuple(local_origin_prefixes(getattr(worker, "peer_node", "") or ""))
+            count = 0
+            for op in rows:
+                origin = str(op.get("origin_actor") or "")
+                if origin and origin == str(worker.peer):
+                    continue
+                if exclude and any(origin.startswith(prefix) for prefix in exclude if prefix):
+                    continue
+                count += 1
+            return count
+        except Exception:  # noqa: BLE001 - unknown backlog is zero, not a crash
+            return 0
+
+    def _observe_worker(self, worker: UserSync, *, error: str = "") -> dict:
+        pending = self._pending_ops_count(worker)
+        try:
+            acked = int(worker.book.acked(worker.peer) or 0)
+        except Exception:  # noqa: BLE001
+            acked = 0
+        now = time.time()
+        if error:
+            state = "error"
+        elif acked <= 0 and pending > 0:
+            state = "bootstrapping"
+        elif pending > 0:
+            state = "syncing"
+        else:
+            state = "synced"
+        with self._state_lock:
+            prior = self._worker_states.get(id(worker)) or {}
+            prior_scope = dict(self._user_plane_state)
+            last_synced = float(prior.get("last_synced_at") or 0.0)
+            if state == "synced" and not last_synced:
+                last_synced = now
+            row = {"state": state, "pending_ops": pending,
+                   "last_synced_at": last_synced, "error": str(error or "")}
+            self._worker_states[id(worker)] = row
+            self._recompute_user_plane_locked()
+            scope = self._user_plane_state
+            changed = any(prior_scope.get(k) != scope.get(k)
+                          for k in ("state", "pending_ops", "error"))
+        if changed:
+            self._emit_state_transition()
+        return dict(row)
+
+    def _recompute_user_plane_locked(self) -> None:
+        rows = list(self._worker_states.values())
+        if not rows:
+            self._user_plane_state = {"state": "local", "pending_ops": 0,
+                                      "last_synced_at": 0.0, "error": ""}
+            return
+        states = {str(row.get("state") or "") for row in rows}
+        if "error" in states:
+            state = "error"
+        elif "bootstrapping" in states:
+            state = "bootstrapping"
+        elif "syncing" in states:
+            state = "syncing"
+        else:
+            state = "synced"
+        self._user_plane_state = {
+            "state": state,
+            "pending_ops": sum(int(row.get("pending_ops") or 0) for row in rows),
+            "last_synced_at": max(float(row.get("last_synced_at") or 0.0) for row in rows),
+            "error": next((str(row.get("error") or "") for row in rows if row.get("error")), ""),
+        }
+
+    def user_plane_state(self) -> dict:
+        with self._lock:
+            workers = [w for rows in self._client_workers.values() for w in rows]
+            workers.extend(self._hub_workers.values())
+        live = {id(w) for w in workers}
+        for worker in workers:
+            self._observe_worker(worker)
+        with self._state_lock:
+            for key in list(self._worker_states):
+                if key not in live:
+                    self._worker_states.pop(key, None)
+            self._recompute_user_plane_locked()
+            return dict(self._user_plane_state)
+
+    def hub_connected(self) -> bool:
+        with self._lock:
+            if self._hub is not None:
+                return True
+            clients = list(self._clients.values())
+        for client in clients:
+            try:
+                connected = getattr(client, "connected", None)
+                if callable(connected) and connected():
+                    return True
+                if connected is True or getattr(client, "device_id", ""):
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
+
+    def _emit_state_transition(self) -> None:
+        now = time.monotonic()
+        with self._state_lock:
+            due = now - self._state_last_emit >= 0.25
+            if due:
+                self._state_last_emit = now
+            elif self._state_emit_timer is None:
+                def _later():
+                    with self._state_lock:
+                        self._state_emit_timer = None
+                        self._state_last_emit = time.monotonic()
+                    _emit_local_event("sync.state", {"source": "sync", "scope": "user"})
+
+                timer = threading.Timer(0.25, _later)
+                timer.daemon = True
+                self._state_emit_timer = timer
+                timer.start()
+                return
+            else:
+                return
+        _emit_local_event("sync.state", {"source": "sync", "scope": "user"})
 
     def _book_for(self, user_dir) -> PeerBook:
         key = str(Path(user_dir).resolve())
@@ -1131,19 +1305,19 @@ class UserSyncRuntime:
         try:
             from agents_workspace import Host
 
-            from .ownership import read_user_devices, uid_v2_complete
+            from .ownership import read_user_devices_with_machines, uid_v2_complete
 
             host = Host.from_env()
-            rows = [row for row in read_user_devices(host, uid)
+            rows = [row for row in read_user_devices_with_machines(host, uid, transport_fallback=False)
                     if row.get("device_id") == device_id]
             if rows and any(row.get("status") == "revoked" for row in rows):
                 return False
-            if uid_v2_complete(host):
-                return bool(rows) and all(row.get("status") == "active" for row in rows)
-            # Pre-cutover compatibility: user_device rows are only a mirror;
-            # user.json sync_hosts remains the legacy authority until the
-            # migration marker makes the uid directory authoritative.
-            return bool(user.allows_device(device_id))
+            if not uid_v2_complete(host):
+                # Pre-cutover compatibility: machine/device rows are only a
+                # mirror. user.json sync_hosts remains the legacy authority
+                # until the migration marker makes the uid directory authoritative.
+                return bool(user.allows_device(device_id))
+            return bool(rows) and all(row.get("status") == "active" for row in rows)
         except Exception:  # noqa: BLE001
             return False
 
@@ -1387,10 +1561,10 @@ class UserSyncRuntime:
         try:
             from agents_workspace import Host
 
-            from .ownership import read_user_devices, uid_v2_complete
+            from .ownership import read_user_devices_with_machines, uid_v2_complete
 
             host = Host.from_env()
-            rows = read_user_devices(host, uid)
+            rows = read_user_devices_with_machines(host, uid, transport_fallback=False)
             if uid_v2_complete(host):
                 members = {row.get("device_id") for row in rows
                            if row.get("status") == "active" and row.get("device_id")}
@@ -1547,8 +1721,14 @@ class UserSyncRuntime:
         with self._lock:
             workers = [w for rows in self._client_workers.values() for w in rows]
             workers.extend(self._hub_workers.values())
-        for worker in workers:
-            _try_drain(worker)
+        if len(workers) > 1:
+            with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(4, len(workers)),
+                    thread_name_prefix="user-drain") as pool:
+                list(pool.map(_try_drain, workers))
+        else:
+            for worker in workers:
+                _try_drain(worker)
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -1557,7 +1737,7 @@ class UserSyncRuntime:
                 break
             if woke:
                 self._dirty.clear()
-                time.sleep(min(0.2, TICK_SEC))
+                time.sleep(min(WAKE_DEBOUNCE_SEC, TICK_SEC))
                 self._dirty.clear()
             try:
                 self.tick()

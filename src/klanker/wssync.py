@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import concurrent.futures
 import json
 import logging
 import os
@@ -40,6 +41,14 @@ log = logging.getLogger(__name__)
 
 TICK_SEC = max(1.0, float(
     os.environ.get("KLANKER_SYNC_TICK_SEC", "60") or 60))
+WAKE_DEBOUNCE_SEC = 0.05
+
+
+def _cold_snapshot_threshold() -> int:
+    try:
+        return max(0, int(os.environ.get("KLANKER_COLD_SNAPSHOT_THRESHOLD", "50")))
+    except (TypeError, ValueError):
+        return 50
 EVENT_BATCH_MAX_ROWS = 100
 EVENT_BATCH_MAX_BYTES = 256 * 1024
 FORWARD_LOG_NAME = "forward.jsonl"
@@ -1059,8 +1068,11 @@ class WsSync:
         # a nonzero floor, a keyed host sends a signed snapshot frame
         # instead of wedging. Default-on when this host holds a device key.
         try:
-            if "snapshot_builder" in inspect.signature(deliver).parameters                     and self._snapshot_sender_available():
+            params = inspect.signature(deliver).parameters
+            if "snapshot_builder" in params and self._snapshot_sender_available():
                 sign_kw["snapshot_builder"] = self._snapshot_builder
+            if "cold_snapshot_threshold" in params and "snapshot_builder" in sign_kw:
+                sign_kw["cold_snapshot_threshold"] = _cold_snapshot_threshold()
         except (TypeError, ValueError):  # pragma: no cover
             pass
         # klanker#250: optional E2E op-log sealing lane.
@@ -1317,6 +1329,13 @@ class WsSync:
             self._commit_event_ack(int(payload.get("cursor") or 0))
             return
         self.book.ack(self.peer, int(payload.get("cursor") or 0))
+        try:
+            rt = _runtime()
+            if rt is not None:
+                rt.notify(self.ws_id)
+                rt._observe_worker(self)
+        except Exception:  # noqa: BLE001 - ack bookkeeping is already durable
+            pass
 
     # -- typed first-party trace events ---------------------------------
 
@@ -2056,6 +2075,11 @@ class SyncRuntime:
         self._pending_adopts: dict[tuple[str, str], dict] = {}
         self._revoked_shares: dict[tuple[str, str], dict] = {}
         self._collisions: dict[tuple[str, str], dict] = {}
+        self._state_lock = threading.RLock()
+        self._worker_states: dict[tuple[str, int], dict] = {}
+        self._workspace_states: dict[str, dict] = {}
+        self._state_last_emit = 0.0
+        self._state_emit_timer: threading.Timer | None = None
         self._load_share_state()
 
     def local_node(self) -> str:
@@ -2361,6 +2385,153 @@ class SyncRuntime:
         Debounced by the tick loop: the event stays set until the next
         tick consumes it, so bursts collapse into one drain (<=200ms)."""
         self._dirty.set()
+
+    # -- live sync telemetry ---------------------------------------------
+
+    def _pending_ops_count(self, worker: WsSync) -> int:
+        try:
+            acked = int(worker.book.acked(worker.peer) or 0)
+            local = tuple(local_origin_prefixes(worker.local_node))
+            with worker._db:
+                rows = ops_since(
+                    worker.conn, acked, limit=1000,
+                    origin_only=bool(getattr(worker, "_origin_only", False)),
+                    local_origins=local)
+            exclude = tuple(local_origin_prefixes(getattr(worker, "peer_node", "") or ""))
+            count = 0
+            for op in rows:
+                origin = str(op.get("origin_actor") or "")
+                if origin and origin == str(worker.peer):
+                    continue
+                if exclude and any(origin.startswith(prefix) for prefix in exclude if prefix):
+                    continue
+                count += 1
+            return count
+        except Exception:  # noqa: BLE001 - unknown backlog is zero, not a crash
+            return 0
+
+    def _observe_worker(self, worker: WsSync, *, error: str = "") -> dict:
+        """Fold one worker observation into the thread-safe ws state map."""
+        pending = self._pending_ops_count(worker)
+        acked = 0
+        try:
+            acked = int(worker.book.acked(worker.peer) or 0)
+        except Exception:  # noqa: BLE001
+            pass
+        now = time.time()
+        if error:
+            state = "error"
+        elif acked <= 0 and pending > 0:
+            state = "bootstrapping"
+        elif pending > 0:
+            state = "syncing"
+        else:
+            state = "synced"
+        key = (str(worker.ws_id), id(worker))
+        with self._state_lock:
+            prior = self._worker_states.get(key) or {}
+            prior_scope = dict(self._workspace_states.get(str(worker.ws_id)) or {})
+            last_synced = float(prior.get("last_synced_at") or 0.0)
+            if state == "synced" and not last_synced:
+                last_synced = now
+            row = {"state": state, "pending_ops": pending,
+                   "last_synced_at": last_synced, "error": str(error or "")}
+            self._worker_states[key] = row
+            self._recompute_workspace_state_locked(str(worker.ws_id))
+            scope = self._workspace_states.get(str(worker.ws_id)) or {}
+            changed = any(prior_scope.get(k) != scope.get(k)
+                          for k in ("state", "pending_ops", "error"))
+        if changed:
+            self._emit_state_transition()
+        return dict(row)
+
+    def _recompute_workspace_state_locked(self, ws_id: str) -> None:
+        rows = [row for (wid, _obj), row in self._worker_states.items() if wid == ws_id]
+        if not rows:
+            self._workspace_states.pop(ws_id, None)
+            return
+        states = {str(row.get("state") or "") for row in rows}
+        if "error" in states:
+            state = "error"
+        elif "bootstrapping" in states:
+            state = "bootstrapping"
+        elif "syncing" in states:
+            state = "syncing"
+        else:
+            state = "synced"
+        merged = {
+            "state": state,
+            "pending_ops": sum(int(row.get("pending_ops") or 0) for row in rows),
+            "last_synced_at": max(float(row.get("last_synced_at") or 0.0) for row in rows),
+            "error": next((str(row.get("error") or "") for row in rows if row.get("error")), ""),
+        }
+        self._workspace_states[ws_id] = merged
+
+    def _prune_worker_states_locked(self, active: list[WsSync]) -> None:
+        live = {(str(w.ws_id), id(w)) for w in active}
+        stale = [key for key in self._worker_states if key not in live]
+        touched = {key[0] for key in stale}
+        for key in stale:
+            self._worker_states.pop(key, None)
+        for ws_id in touched:
+            self._recompute_workspace_state_locked(ws_id)
+
+    def workspace_states(self) -> dict[str, dict]:
+        """Live state rows keyed by workspace id for active sync workers."""
+        workers = self._workers()
+        for worker in workers:
+            self._observe_worker(worker)
+        with self._state_lock:
+            self._prune_worker_states_locked(workers)
+            return {ws: dict(row) for ws, row in self._workspace_states.items()}
+
+    def hub_connected(self) -> bool:
+        with self._lock:
+            if self._hub is not None:
+                return True
+            clients = list(self._clients.values())
+        for client in clients:
+            try:
+                connected = getattr(client, "connected", None)
+                if callable(connected) and connected():
+                    return True
+                if connected is True:
+                    return True
+                if getattr(client, "device_id", ""):
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
+
+    def _emit_state_transition(self) -> None:
+        """Debounced sync.state SSE fan-out; payloads are snapshots."""
+        now = time.monotonic()
+        with self._state_lock:
+            due = now - self._state_last_emit >= 0.25
+            if due:
+                self._state_last_emit = now
+            elif self._state_emit_timer is None:
+                def _later():
+                    with self._state_lock:
+                        self._state_emit_timer = None
+                        self._state_last_emit = time.monotonic()
+                    try:
+                        _emit_local_event("sync.state",
+                                          {"source": "sync", "scope": "workspace"})
+                    except Exception:  # noqa: BLE001
+                        pass
+
+                timer = threading.Timer(0.25, _later)
+                timer.daemon = True
+                self._state_emit_timer = timer
+                timer.start()
+                return
+            else:
+                return
+        try:
+            _emit_local_event("sync.state", {"source": "sync", "scope": "workspace"})
+        except Exception:  # noqa: BLE001
+            pass
 
     def publish_run_control(self, kind: str, *, workspace: str, session_id: str,
                             run_id: str, host_id: str) -> int:
@@ -3609,7 +3780,7 @@ class SyncRuntime:
             if woke:
                 # debounce: burst writes collapse into one drain (<=200ms)
                 self._dirty.clear()
-                time.sleep(min(0.2, TICK_SEC))
+                time.sleep(min(WAKE_DEBOUNCE_SEC, TICK_SEC))
                 self._dirty.clear()
             self.tick()
 
@@ -3635,16 +3806,15 @@ class SyncRuntime:
                 self._project_msgs(w)
             except Exception as exc:  # noqa: BLE001
                 log.warning("ws %s: msg projection failed: %s", w.ws_id, exc)
-        for w in workers:
-            try:
-                w.drain()
-            except Exception as exc:  # noqa: BLE001
-                log.warning("ws %s: drain failed: %s", w.ws_id, exc)
-        for w in workers:
-            try:
-                w.drain_events()
-            except Exception as exc:  # noqa: BLE001
-                log.warning("ws %s: trace-event drain failed: %s", w.ws_id, exc)
+        drain_workers = list(workers)
+        if len(drain_workers) > 1:
+            with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(4, len(drain_workers)),
+                    thread_name_prefix="ws-drain") as pool:
+                list(pool.map(_try_drain, drain_workers))
+        else:
+            for w in drain_workers:
+                _try_drain(w)
 
     def _reconcile_shares(self) -> None:
         """Diff the local ws registry against live sync state (klanker#145
@@ -4320,14 +4490,23 @@ def ws_grant_apply(device_id: str, ws_id: str, granted_by: str) -> None:
 
 
 def _try_drain(w: WsSync) -> None:
+    error = ""
     try:
         w.drain()
     except Exception as exc:  # noqa: BLE001
+        error = str(exc)
         log.warning("ws %s: drain failed: %s", w.ws_id, exc)
     try:
         w.drain_events()
     except Exception as exc:  # noqa: BLE001
+        error = error or str(exc)
         log.warning("ws %s: trace-event drain failed: %s", w.ws_id, exc)
+    try:
+        rt = _runtime()
+        if rt is not None:
+            rt._observe_worker(w, error=error)
+    except Exception:  # noqa: BLE001 - telemetry never breaks sync
+        pass
 
 
 def _fanout(workers, payload: dict, method: str) -> None:

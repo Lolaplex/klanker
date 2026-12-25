@@ -461,7 +461,18 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 )
 
                 wait_sec = user_split_lock_wait_sec()
-                if not wait_for_user_split_lock(host, timeout_sec=wait_sec):
+                try:
+                    from .ownership import uid_v2_complete
+
+                    split_already_complete = uid_v2_complete(host)
+                except Exception:  # noqa: BLE001 - unknown marker is not proof
+                    split_already_complete = False
+                if split_already_complete:
+                    # The durable uid-v2 completion marker means the expensive
+                    # lock wait is redundant on every ordinary restart. The
+                    # migration scan itself remains idempotent and still runs.
+                    umig = run_auto_user_split(host)
+                elif not wait_for_user_split_lock(host, timeout_sec=wait_sec):
                     migration_total_failure = True
                     log.error("user-split migration lock still held after "
                               "%.1fs — workspace/user sync disabled for "

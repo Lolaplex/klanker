@@ -1,6 +1,6 @@
 import React from "react";
 import { Archive, MessageSquare, Pencil, Puzzle, Rocket, Settings2, Share2, Users } from "lucide-react";
-import type { WorkspaceRow } from "../types/klanker";
+import type { SyncStatus, WorkspaceRow } from "../types/klanker";
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
 import type { WsBadge } from "../wsTree";
@@ -33,6 +33,7 @@ interface PrimaryRailProps {
   /** Workspace-context footer control state, forwarded to the switcher. */
   workspaces: WorkspaceRow[];
   activeWs: WorkspaceRow | null;
+  syncStatus?: SyncStatus | null;
   badgeOf: (ws: WorkspaceRow) => WsBadge;
   onSwitchWorkspace: (ws: string) => void;
   onNewWorkspace: () => void;
@@ -71,6 +72,7 @@ export function PrimaryRail({
   pluginEntries = [],
   workspaces,
   activeWs,
+  syncStatus,
   badgeOf,
   onSwitchWorkspace,
   onNewWorkspace,
@@ -207,6 +209,7 @@ export function PrimaryRail({
         <WorkspaceSwitcherFooter
           workspaces={workspaces}
           activeWs={activeWs}
+          syncStatus={syncStatus}
           badgeOf={badgeOf}
           iconMode={collapsed}
           onSwitchWorkspace={onSwitchWorkspace}

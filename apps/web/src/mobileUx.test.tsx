@@ -46,7 +46,7 @@ function workspaceMenuProps(rows: WorkspaceRow[], onSwitchWorkspace: (ws: string
   return {
     workspaces: rows,
     activeWs: rows[0] || null,
-    badgeOf: () => ({ kind: "synced" as const, count: 2, tooltip: "synced · 2 hosts" }),
+    badgeOf: () => ({ kind: "shared" as const, count: 2, tooltip: "Shared workspace" }),
     onSwitchWorkspace,
     onNewWorkspace: () => {},
     onJoinWorkspace: () => {},
@@ -289,7 +289,7 @@ describe("mobile native shell regression", () => {
       assert.equal(list.textContent?.includes("ws_0458a6092b45"), false, "workspace row leaked the raw id when a label exists");
       const activeRow = document.querySelector(`[data-workspace-id="${rows[0].id}"]`) as HTMLElement;
       assert.equal(activeRow.getAttribute("data-active"), "true", "active workspace check state missing");
-      assert.ok(document.querySelector('[aria-label="synced · 2 hosts"]'), "workspace sync badge missing");
+      assert.ok(document.querySelector('[aria-label="Shared workspace"]'), "workspace sync badge missing");
       for (const label of ["Workspace settings", "Share / Invite", "New workspace", "Join shared workspace"]) {
         assert.ok(document.body.textContent?.includes(label), `${label} action missing`);
       }

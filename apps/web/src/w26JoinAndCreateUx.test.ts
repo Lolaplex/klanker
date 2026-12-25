@@ -165,6 +165,7 @@ describe("W26 JoinWorkspaceModal", () => {
       const body = JSON.parse(String(post.init?.body || "{}"));
       assert.equal(body.url, "https://klanker.example.com");
       assert.equal(body.code, "abcd1234efgh");
+      assert.equal(body.hub_label, undefined, "invite redeem must not overwrite the remote machine name with its URL");
       assert.equal(joined, "shared-ws");
       assert.ok(r.html().includes("guest member"), "success copy missing");
     } finally {

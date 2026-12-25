@@ -107,7 +107,7 @@ describe("KlankerList compact badges", () => {
   const renderList = (wsHostsOf: (ws: string) => never) =>
     renderToStaticMarkup(
       React.createElement(KlankerList, {
-        workspaces: [{ id: "alpha", label: "Alpha", sync_policy: "synced", sync_hosts: ["a", "b"] } as never],
+        workspaces: [{ id: "alpha", label: "Alpha", sync_policy: "synced", sync_hosts: ["a", "b"], shared_externally: true, shared_member_count: 2 } as never],
         wsHostsOf,
         personasOf: () => [{ id: "default", name: "Nova" }],
         sessionRowsOf: () => [{ chatId: "c1", session: "s1", label: "shell work", pending: false }],
@@ -127,7 +127,7 @@ describe("KlankerList compact badges", () => {
       } as never)
     );
 
-  it("renders no multi-word SYNCED N HOSTS pill text in the row", () => {
+  it("renders only a compact shared-workspace badge — never a cloud host count", () => {
     const hosts = {
       workspace: "alpha",
       sync_policy: "synced",
@@ -140,10 +140,11 @@ describe("KlankerList compact badges", () => {
       ],
     };
     const html = renderList(() => hosts as never);
-    assert.ok(!/synced 2 hosts/i.test(html.replace(/synced · 2 hosts/, "")), "multi-word pill visible in markup");
-    // Compact count digit next to the cloud icon; words live in title only.
-    assert.ok(html.includes("synced · 2 hosts"), "tooltip missing");
+    assert.ok(!/synced\s*[·:]?\s*2\s*hosts/i.test(html), "personal sync host-count clutter visible in markup");
+    assert.ok(!html.includes("☁"), "cloud count icon rendered for a workspace row");
+    assert.ok(html.includes("Shared workspace"), "shared badge tooltip missing");
     assert.ok(!html.includes(">SYNCED<") && !html.includes(">synced<"), "uppercase pill text rendered");
+    assert.ok(html.includes('data-sync-badge="shared"'), "compact shared badge missing");
   });
 
   it("resizable sidebar css-var width and no inline hover action overlays on any row", () => {
