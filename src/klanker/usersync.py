@@ -287,6 +287,17 @@ class UserSync:
         except Exception:  # noqa: BLE001
             pass
         try:
+            from agents_workspace import Host
+            from .ownership import _read_hub_link_rows
+
+            row = _read_hub_link_rows(Host.from_env()).get(str(self.peer or ""))
+            if isinstance(row, dict) and bool(row.get("owner_link")):
+                hub_did = str(row.get("hub_did") or "").strip()
+                if hub_did.startswith("did:key:z"):
+                    out.add(hub_did)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             from .oplog_auth import device_secret_bytes
 
             _s, did = device_secret_bytes()
@@ -324,6 +335,25 @@ class UserSync:
         except Exception:  # noqa: BLE001 - projections re-render next tick
             log.warning("user %s: post-snapshot materialization failed",
                         self.uid, exc_info=True)
+        try:
+            from agents_workspace import Host
+            from .ownership import (
+                apply_replicated_machine_labels,
+                reconcile_user_machine_directory,
+            )
+
+            _host = Host.from_env()
+            reconcile_user_machine_directory(_host, node=self.node_id)
+            apply_replicated_machine_labels(_host, self.uid)
+        except Exception:  # noqa: BLE001 - label heal retries on next reconcile
+            log.debug("user %s: post-snapshot machine label heal skipped",
+                      self.uid, exc_info=True)
+        try:
+            rt = _runtime()
+            if rt is not None:
+                rt._observe_worker(self)
+        except Exception:  # noqa: BLE001
+            pass
         _emit_local_event(
             "sync.snapshot_installed",
             {"scope": "user", "user": self.uid, "peer": self.peer,
