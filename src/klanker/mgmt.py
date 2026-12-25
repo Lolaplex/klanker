@@ -3725,8 +3725,9 @@ def _dispatch(h: Any, method: str) -> bool:
             if uid:
                 rename_user_machine(host_obj, uid, hid, clean, node=hid)
                 user_rt = _user_runtime()
-                if user_rt is not None:
-                    user_rt.notify()
+                notify = getattr(user_rt, "notify", None)
+                if callable(notify):
+                    notify()
         except ValueError as exc:
             h.send_error(400, str(exc))
             return True
