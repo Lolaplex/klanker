@@ -5,7 +5,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { WorkspaceSwitcherFooter } from "./components/WorkspaceSwitcherFooter.tsx";
 import { WORKSPACE_ORDER_STORAGE_KEY } from "./lib/workspaceOrder.ts";
-import type { WorkspaceRow } from "./types/klanker.ts";
+import type { SyncStatus, WorkspaceRow } from "./types/klanker.ts";
 
 async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => void }> {
   const host = document.createElement("div");
@@ -191,13 +191,86 @@ describe("WorkspaceSwitcherFooter ordering", () => {
         value: () => ({ x: 0, y: 0, top: 0, left: 0, right: 272, bottom: 48, width: 272, height: 48, toJSON: () => ({}) }),
       });
       await openSwitcher();
-      assert.equal(document.documentElement.style.getPropertyValue("--klanker-workspace-switcher-width"), "272px");
+      assert.equal(document.documentElement.style.getPropertyValue("--klanker-workspace-switcher-width"), "256px");
+      assert.ok(footer.className.includes("px-2"), "expanded footer lost symmetrical 8px horizontal padding");
       const row = document.querySelector('[data-workspace-row="true"]') as HTMLElement;
       assert.ok(row, "popover row missing");
       let popup = row.parentElement;
       while (popup && !popup.className.includes("klanker-menu-enter")) popup = popup.parentElement;
       assert.ok(popup, "popover panel missing");
       assert.ok(popup.className.includes("w-[var(--klanker-workspace-switcher-width,15rem)]"), `width variable class missing: ${popup.className}`);
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("clamps the measured desktop popover width to 180px", async () => {
+    const rows = [ws("alpha"), ws("beta")];
+    const r = await renderFooter(rows, rows[0]);
+    try {
+      const footer = document.querySelector('[data-testid="workspace-switcher-footer"]') as HTMLElement;
+      assert.ok(footer, "footer missing");
+      Object.defineProperty(footer, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ x: 0, y: 0, top: 0, left: 0, right: 176, bottom: 48, width: 176, height: 48, toJSON: () => ({}) }),
+      });
+      await openSwitcher();
+      assert.equal(document.documentElement.style.getPropertyValue("--klanker-workspace-switcher-width"), "180px");
+    } finally {
+      r.unmount();
+    }
+  });
+});
+
+describe("WorkspaceSwitcherFooter row layout", () => {
+  it("keeps the drag grip as a hover overlay instead of a permanent text gutter", async () => {
+    const rows = [ws("alpha", "Alpha"), ws("beta", "Beta")];
+    const r = await renderFooter(rows, rows[0]);
+    try {
+      await openSwitcher();
+      const row = document.querySelector('[data-workspace-id="alpha"]') as HTMLElement;
+      assert.ok(row, "workspace row missing");
+      assert.ok(row.className.includes("pl-3.5"), `workspace row lost consistent horizontal padding: ${row.className}`);
+      const grip = row.querySelector("svg.lucide-grip-vertical");
+      assert.ok(grip, "grip icon missing");
+      const gripWrap = grip.parentElement as HTMLElement;
+      assert.ok(gripWrap.className.includes("absolute"), "grip is still part of row layout");
+      assert.ok(gripWrap.className.includes("left-0.5"), "grip is not pinned to the row edge");
+      assert.ok(gripWrap.className.includes("opacity-0"), "grip is visible without hover");
+      assert.ok(gripWrap.className.includes("group-hover/ws:opacity-60"), "grip hover reveal missing");
+      assert.equal(gripWrap.className.includes("w-3"), false, "grip wrapper still reserves layout width");
+    } finally {
+      r.unmount();
+    }
+  });
+});
+
+describe("WorkspaceSwitcherFooter sync pill placement", () => {
+  it("keeps the menu progress pill in icon mode because the icon trigger has no pill", async () => {
+    const rows = [ws("alpha", "Alpha"), ws("beta", "Beta")];
+    const syncStatus: SyncStatus = {
+      ok: true,
+      phase: "syncing",
+      hub_connected: true,
+      synced_count: 4,
+      total_count: 7,
+    } as SyncStatus;
+    const r = await renderInDom(React.createElement(WorkspaceSwitcherFooter, {
+      workspaces: rows,
+      activeWs: rows[0],
+      syncStatus,
+      badgeOf: () => ({ kind: "local" as const, count: 0, tooltip: "" }),
+      iconMode: true,
+      onSwitchWorkspace: () => {},
+      onNewWorkspace: () => {},
+      onWorkspaceSettings: () => {},
+    }));
+    try {
+      await openSwitcher();
+      const trigger = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
+      assert.ok(trigger, "icon switcher trigger missing");
+      assert.equal(trigger.querySelector('[data-testid="sync-progress-pill"]'), null, "icon trigger unexpectedly rendered a pill");
+      assert.equal(document.querySelectorAll('[data-testid="sync-progress-pill"]').length, 1, "icon-mode menu lost its single progress pill");
     } finally {
       r.unmount();
     }

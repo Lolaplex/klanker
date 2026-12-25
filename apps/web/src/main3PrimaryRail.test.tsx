@@ -271,6 +271,49 @@ describe("MAIN-3 inline delegation chips", () => {
       assert.ok(document.querySelector('[data-inspect-dispatch="job-1"]'), "inspect action missing");
     } finally { r.unmount(); }
   });
+
+  it("ignores standalone main-klanker job lifecycle events in the chat stream", () => {
+    const job = (kind: string): RelayEvent => ({
+      id: 3,
+      kind,
+      workspace: "alpha",
+      ts: 12,
+      payload: { job_id: "plain-turn-1", run_id: "plain-turn-1", title: "ordinary chat answer", step_summary: "answering in chat", status: "running" },
+    });
+    let rows: DelegationChip[] = [];
+    rows = upsertJobChip(rows, job("job.started"));
+    rows = upsertJobChip(rows, job("job.progress"));
+    rows = upsertJobChip(rows, job("job.done"));
+    assert.deepEqual(rows, []);
+  });
+
+  it("folds specialist-only job events as delegated work", () => {
+    const rows = upsertJobChip([], {
+      id: 4,
+      kind: "job.started",
+      workspace: "alpha",
+      ts: 13,
+      payload: { job_id: "job-specialist-only", specialist_id: "nova", title: "outsourced report", status: "running" },
+    });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].specialist, "nova");
+    assert.equal(rows[0].jobId, "job-specialist-only");
+  });
+
+  it("lets job updates fold into an already tracked delegation without restating identity", () => {
+    let rows = upsertDelegationChip([], ev("delegation.started"));
+    rows = upsertJobChip(rows, {
+      id: 5,
+      kind: "job.progress",
+      workspace: "alpha",
+      ts: 14,
+      payload: { job_id: "t1", step_summary: "specialist still working", status: "running" },
+    });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].specialist, "Buchhaltung");
+    assert.equal(rows[0].missionId, "m1");
+    assert.equal(rows[0].stepSummary, "specialist still working");
+  });
 });
 
 describe("MAIN-3C shell contract (App.tsx source)", () => {

@@ -4,7 +4,7 @@ import type { ArchivedPersonaRow, ArchivedWorkspaceRow, KlankerInstance } from "
 import { api } from "../services/api";
 import { swrKey, useSWR } from "../services/swrCache";
 import { dialogs } from "../services/dialogs";
-import { originHostLabel } from "../hostPicker";
+import { friendlyHostName, originHostLabel } from "../hostPicker";
 import { t as tr, useI18n } from "../i18n";
 
 export interface ArchivePanelProps {
@@ -96,11 +96,21 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
     () => api.fetchHostInfo(),
     { ttlMs: 30_000, persist: "session" }
   );
-  const labelForOrigin = (originHostId: string): string => originHostLabel(originHostId, {
-    selfHostId: hostInfoSwr.data?.host_id,
-    selfLabel: hostInfoSwr.data?.host_label,
-    hosts: hostsSwr.data,
-  });
+  const labelForOrigin = (originHostId: string, backendLabel?: string): string => {
+    const id = (originHostId || "").trim();
+    const resolved = originHostLabel(id, {
+      selfHostId: hostInfoSwr.data?.host_id,
+      selfLabel: hostInfoSwr.data?.host_label,
+      hosts: hostsSwr.data,
+    });
+    // originHostLabel falls back to the shortened-id form when neither the
+    // own host nor the hosts map resolve — prefer the backend-resolved
+    // machine label over that fallback.
+    if (resolved !== friendlyHostName(id)) return resolved;
+    const label = (backendLabel || "").trim();
+    if (label && label !== id) return label;
+    return resolved;
+  };
   const [busyId, setBusyId] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const data = archiveSwr.data;
@@ -228,7 +238,7 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
                     </div>
                     <div className="text-ink-dim text-[10px] truncate">
                       {tr("archived")} {formatArchivedAt(ws.archived_at)}
-                      {ws.origin_host_id ? tr(" · created on {host}", { host: labelForOrigin(ws.origin_host_id) }) : ""}
+                      {ws.origin_host_id ? tr(" · created on {host}", { host: labelForOrigin(ws.origin_host_id, ws.origin_host_label) }) : ""}
                     </div>
                   </div>
                 );

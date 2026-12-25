@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from pathlib import Path
+import threading
+import time
 
 from agents_store import connect
 
@@ -205,3 +207,67 @@ def test_synced_archive_refuses_to_move_when_lifecycle_write_fails(tmp_path, mon
         assert host.workspace_exists("wsx") is True
         assert host.list_archived_workspaces() == []
         assert ws.dir.exists()
+
+
+def test_delete_with_lifecycle_does_not_block_on_slow_worker_drain(tmp_path, monkeypatch):
+    host = _host(tmp_path, monkeypatch)
+    _create_pair(host)
+
+    drain_started = threading.Event()
+
+    class SlowWorker:
+        ws_id = "wsx"
+
+        def drain(self):
+            drain_started.set()
+            time.sleep(1.5)
+            return 0
+
+        def drain_events(self):
+            return 0
+
+    class FakeRuntime:
+        def __init__(self):
+            self._lock = threading.RLock()
+            self._hub_workers = {("wsx", "peer"): SlowWorker()}
+            self._client_workers = {}
+
+        def retire_workspace_workers(self, ws_id):
+            return 1
+
+    import klanker.wssync as wssync
+
+    runtime = FakeRuntime()
+    monkeypatch.setattr(wssync, "_runtime", lambda: runtime)
+
+    with _lifecycle_hooks():
+        start = time.monotonic()
+        host.delete("wsx")
+        elapsed = time.monotonic() - start
+
+    assert elapsed < 0.3
+    assert drain_started.wait(0.5)
+
+
+def test_quiesce_workspace_workers_is_bounded_when_retire_waits(monkeypatch):
+    import klanker.ws_lifecycle as lifecycle
+    import klanker.wssync as wssync
+
+    retire_started = threading.Event()
+    release_retire = threading.Event()
+
+    class BlockingRuntime:
+        def retire_workspace_workers(self, ws_id):
+            retire_started.set()
+            release_retire.wait(2.0)
+            return 1
+
+    monkeypatch.setattr(wssync, "_runtime", lambda: BlockingRuntime())
+
+    start = time.monotonic()
+    lifecycle._quiesce_workspace_workers("wsx")
+    elapsed = time.monotonic() - start
+
+    assert elapsed < 0.5
+    assert retire_started.wait(0.5)
+    release_retire.set()

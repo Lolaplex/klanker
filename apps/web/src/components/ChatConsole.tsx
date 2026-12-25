@@ -548,9 +548,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
           setShowJump(!stickRef.current);
           if (el.scrollTop < 48 && hiddenCount > 0) expandEarlier();
         }}
-        className="flex-1 overflow-y-auto overscroll-y-contain p-4 space-y-4 select-text"
+        className="flex-1 overflow-y-auto overscroll-y-contain p-4 space-y-6 select-text"
       >
-        <div className={messages.length === 0 ? "mx-auto flex min-h-full w-full max-w-3xl flex-col space-y-4" : "mx-auto w-full max-w-3xl space-y-4"}>
+        <div className={messages.length === 0 ? "mx-auto flex min-h-full w-full max-w-3xl flex-col space-y-6" : "mx-auto w-full max-w-3xl space-y-6"}>
         {hiddenCount > 0 ? (
           <button
             type="button"
@@ -643,7 +643,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
               <span>•</span>
               <span className="animate-pulse text-ink-primary">{tr("thinking...")}</span>
             </div>
-            <div className="bg-surface border border-subtle rounded-md p-3 text-ink-muted">
+            <div className="w-full rounded-xl border border-strong/50 border-l-2 border-l-ink-primary/70 bg-surface px-4 py-3.5 text-ink-muted">
               <TurnStatusInline status={streamStatus} mark={thinkingMark} />
             </div>
           </div>
@@ -893,8 +893,8 @@ export const MessageBubble = React.memo(function MessageBubble({
   };
   return (
     <div data-testid="chat-message" data-message-id={message.id} onContextMenu={openMessageMenu} className={`group flex w-full ${mine ? "justify-end" : "justify-start"}`}>
-      <div className={`flex min-w-0 flex-col ${mine ? "max-w-[85%] items-end" : "w-full max-w-full items-start"}`}>
-        <div className="mb-1 flex select-none items-center space-x-1.5 px-1 text-[10px] text-ink-dim">
+      <div className={`flex min-w-0 flex-col ${mine ? "max-w-[78%] items-end" : "w-full max-w-full items-start"}`}>
+        <div className={`mb-1 flex select-none items-center space-x-1.5 px-1 ${mine ? "text-[10px] text-ink-dim" : "text-[11px] text-ink-secondary"}`}>
           {mine ? (
             <>
               <span>{speakerLabel}</span>
@@ -1012,10 +1012,10 @@ export const MessageBubble = React.memo(function MessageBubble({
           ) : null}
         </div>
         <div
-          className={`min-w-0 max-w-full rounded-md border p-3 leading-relaxed select-text ${
+          className={`min-w-0 leading-relaxed select-text ${
             mine
-              ? "border-subtle bg-elevated text-ink-primary"
-              : `${message.error ? "border-danger/50" : "border-subtle"} bg-surface text-ink-primary`
+              ? "max-w-full rounded-2xl border border-subtle bg-elevated px-3.5 py-2.5 text-ink-primary"
+              : `w-full rounded-xl border ${message.error ? "border-danger/50" : "border-strong/50"} border-l-2 border-l-ink-primary/70 bg-surface px-4 py-3.5 text-ink-primary`
           }`}
         >
           {message.attachments?.length ? (

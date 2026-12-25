@@ -206,8 +206,10 @@ export const WorkspaceModal: React.FC<Props> = ({
     if (wsRow?.label) return wsRow.label;
     const deviceRow = hubDevices.find((row) => row.host_id === originHostId || row.id === originHostId);
     if (deviceRow?.label) return deviceRow.label;
+    const backendLabel = (workspace.origin_host_label || "").trim();
+    if (backendLabel && backendLabel !== originHostId) return backendLabel;
     return friendlyHostName(originHostId);
-  }, [originHostId, hostInfo, wsHosts, hubDevices]);
+  }, [originHostId, hostInfo, wsHosts, hubDevices, workspace.origin_host_label]);
   const owner = wsHosts?.owner || "";
   /** The hub is infrastructure, not a peer — peer rows are the toggleable
    *  member devices besides the hub and this device itself. */

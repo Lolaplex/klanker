@@ -103,7 +103,7 @@ import { useInstances } from "./hooks/useInstances";
 import { usePersistChats } from "./hooks/usePersistChats";
 import { useRelayEvents } from "./hooks/useRelayEvents";
 import { useSyncStatus } from "./hooks/useSyncStatus";
-import { useSidebarTree } from "./hooks/useSidebarTree";
+import { applySavedWorkspaceRow, useSidebarTree } from "./hooks/useSidebarTree";
 import { useChatSync } from "./hooks/useChatSync";
 import { useApprovals } from "./hooks/useApprovals";
 import { useNotifications, type NotificationToast } from "./hooks/useNotifications";
@@ -3451,9 +3451,7 @@ export function App() {
               else newChat(ws, persona);
             }}
             onSaved={(row) => {
-              tree.setWorkspaces((tree.workspaces || []).map((w) => (
-                w.id === row.id ? { ...w, ...row } : row.is_home ? { ...w, is_home: false } : w
-              )));
+              tree.setWorkspaces(applySavedWorkspaceRow(tree.workspaces || [], row));
               // Policy/default_host may have changed — refresh the hosts
               // payload instead of waiting for workspace.changed.
               tree.refreshHosts(row.id);

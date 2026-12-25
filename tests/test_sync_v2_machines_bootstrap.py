@@ -423,3 +423,179 @@ def test_hub_role_persists_from_inbound_devices_without_live_runtime(host_env):
     assert len(self_rows) == 1
     assert self_rows[0]["role"] == "hub"
     assert self_rows[0]["is_hub"] is True
+
+
+def test_sync_status_excludes_archived_and_local_from_progress(host_env, authed, monkeypatch):
+    """klanker sync fraction: archived + local-only workspaces never count."""
+    host = host_env
+    host.ensure_owner_user()
+    host.create("localws")  # default sync_policy=local
+    host.create("syncedws", sync_policy="synced", sync_hosts=[])
+    host.create("gone", sync_policy="synced", sync_hosts=[])
+    # Entry/home resolution guards deletion; move home away from "gone".
+    host.set_home_workspace("syncedws")
+    host.delete("gone")  # soft delete -> workspaces/.trash archive
+    assert not host.workspace_exists("gone")
+    archived = host.list_archived_workspaces()
+    assert any(str(row.get("id") or "") == "gone" for row in archived)
+
+    states = {
+        # The archived worker keeps draining lifecycle datoms (klanker#268);
+        # its mid-sync state must not drag the fleet phase off "synced".
+        "gone": {"state": "syncing", "pending_ops": 3, "last_synced_at": 0.0, "error": ""},
+        "syncedws": {"state": "synced", "pending_ops": 0, "last_synced_at": 1.0, "error": ""},
+    }
+
+    class FakeWsRt:
+        def workspace_states(self):
+            return {key: dict(row) for key, row in states.items()}
+
+        def hub_connected(self):
+            return True
+
+    monkeypatch.setattr(mgmt, "_runtime", lambda: FakeWsRt())
+    monkeypatch.setattr(mgmt, "_user_runtime", lambda: None)
+
+    payload = mgmt._sync_status_payload()
+    assert payload["ok"] is True
+    # Only the one synced-policy live workspace is a fleet member.
+    assert payload["total_count"] == 1
+    assert payload["synced_count"] == 1
+    assert payload["phase"] == "synced"
+    # Rows stay visible — exclusion is a counting rule, not a hiding rule.
+    assert "gone" in payload["workspaces"]
+    assert payload["workspaces"]["gone"]["archived"] is True
+    assert payload["workspaces"]["gone"]["state"] == "syncing"
+    assert "localws" in payload["workspaces"]
+    assert payload["workspaces"]["localws"]["archived"] is False
+    assert payload["workspaces"]["localws"]["sync_policy"] == "local"
+
+
+def test_sync_status_local_workspace_does_not_drag_phase_offline(host_env, authed, monkeypatch):
+    """A local-policy workspace has no worker; it must not read as offline fleet debt."""
+    host = host_env
+    host.ensure_owner_user()
+    host.create("localws")
+    host.create("syncedws", sync_policy="synced", sync_hosts=[])
+
+    class FakeWsRt:
+        def workspace_states(self):
+            return {"syncedws": {"state": "synced", "pending_ops": 0,
+                                 "last_synced_at": 1.0, "error": ""}}
+
+        def hub_connected(self):
+            return True
+
+    monkeypatch.setattr(mgmt, "_runtime", lambda: FakeWsRt())
+    monkeypatch.setattr(mgmt, "_user_runtime", lambda: None)
+
+    payload = mgmt._sync_status_payload()
+    assert payload["phase"] == "synced"
+    assert payload["total_count"] == 1
+    assert payload["workspaces"]["localws"]["state"] == "local"
+
+
+def test_home_switch_invalidates_workspace_and_sidebar_caches(host_env, authed):
+    """POST .../home must invalidate read caches so an immediate refetch is fresh."""
+    host = host_env
+    host.ensure_owner_user()
+    host.create("alpha")
+    host.create("beta")
+    host.set_home_workspace("alpha")
+
+    first = call(HttpDouble("/v1/workspaces"), "GET")
+    assert first.error is None
+    _status, body = first.json_body
+    rows = {row["id"]: row for row in body["workspaces"]}
+    assert rows["alpha"]["is_home"] is True
+    assert rows["beta"]["is_home"] is False
+
+    post = call(HttpDouble("/v1/klanker/workspaces/beta/home"), "POST")
+    assert post.error is None, post.error
+    status, payload = post.json_body
+    assert status == 200
+    assert payload["home_workspace"] == "beta"
+
+    # No ?refresh=1: a stale cache would still show alpha as home here.
+    second = call(HttpDouble("/v1/workspaces"), "GET")
+    assert second.error is None
+    _status, body = second.json_body
+    rows = {row["id"]: row for row in body["workspaces"]}
+    assert rows["beta"]["is_home"] is True
+    assert rows["alpha"]["is_home"] is False
+
+
+def test_home_switch_rejects_device_callers(host_env, authed):
+    host = host_env
+    host.ensure_owner_user()
+    host.create("alpha")
+    host.create("beta")
+    host.set_home_workspace("alpha")
+
+    device_h = HttpDouble("/v1/klanker/workspaces/beta/home", ctx={"kind": "device"})
+    call(device_h, "POST")
+    assert device_h.error is not None
+    assert device_h.error[0] == 403
+
+
+def test_workspace_annotation_overlays_catalog_origin_and_machine_label(host_env, monkeypatch):
+    from klanker import ownership
+    from klanker.ownership import upsert_user_machine
+
+    host = host_env
+    owner = host.ensure_owner_user()
+    ws = host.create("originws", sync_policy="synced", sync_hosts=[])
+    upsert_user_machine(host, owner.id, "host-origin", display_name="Origin Box")
+
+    def fake_read_user_workspaces(_host, _uid):
+        return [{
+            "workspace_id": "originws",
+            "origin_host_id": "host-origin",
+            "status": "active",
+            "deleted_at": "",
+        }]
+
+    monkeypatch.setattr(ownership, "read_user_workspaces", fake_read_user_workspaces)
+
+    row = mgmt._annotate_workspace_row(host, {
+        "id": ws.id,
+        "sync_policy": "synced",
+        "origin_host_id": str(host.host_id()),
+    })
+
+    assert row["origin_host_id"] == "host-origin"
+    assert row["origin_host_label"] == "Origin Box"
+
+
+def test_sync_status_scopes_user_plane_and_synced_fleet_stays_synced(host_env, monkeypatch):
+    host = host_env
+    owner = host.ensure_owner_user()
+    host.create("syncedws", sync_policy="synced", sync_hosts=[])
+    calls = []
+
+    class FakeWsRt:
+        def workspace_states(self):
+            return {"syncedws": {"state": "synced", "pending_ops": 0,
+                                 "last_synced_at": 1.0, "error": ""}}
+
+        def hub_connected(self):
+            return True
+
+    class FakeUserRt:
+        def user_plane_state(self, **kwargs):
+            calls.append(kwargs)
+            return {"state": "bootstrapping", "pending_ops": 0,
+                    "last_synced_at": 0.0, "error": ""}
+
+        def hub_connected(self):
+            return True
+
+    monkeypatch.setattr(mgmt, "_runtime", lambda: FakeWsRt())
+    monkeypatch.setattr(mgmt, "_user_runtime", lambda: FakeUserRt())
+
+    payload = mgmt._sync_status_payload()
+
+    assert calls == [{"owner_uid": owner.id}]
+    assert payload["synced_count"] == 1
+    assert payload["total_count"] == 1
+    assert payload["phase"] == "synced"

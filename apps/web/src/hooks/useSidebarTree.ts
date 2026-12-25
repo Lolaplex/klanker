@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ChatMessage,
   KlankerInstance,
@@ -65,6 +65,13 @@ function markSidebarEndpointUnsupported(inst: KlankerInstance): void {
   }
 }
 
+export function applySavedWorkspaceRow(rows: WorkspaceRow[], saved: WorkspaceRow): WorkspaceRow[] {
+  const exclusiveHome = saved.is_home === true;
+  return rows.map((row) => (
+    row.id === saved.id ? { ...row, ...saved } : exclusiveHome ? { ...row, is_home: false } : row
+  ));
+}
+
 /**
  * Sidebar workspace/persona/session tree for the primary endpoint (local
  * `klanker serve` / browser origin — it fronts every local+synced+shared
@@ -116,7 +123,7 @@ export function useSidebarTree(args: {
   prefetchSession: (ws: string, persona: string, session: string) => void;
 } {
   const { activeInstance, status, chats, setSelWs, setWsNote, evCache, onResetApprovals, sseHealthy = false, selWs = "" } = args;
-  const [workspaces, setWorkspaces] = useState<WorkspaceRow[]>([]);
+  const [workspaces, setWorkspaceRowsState] = useState<WorkspaceRow[]>([]);
   const [workspacesLoaded, setWorkspacesLoaded] = useState(false);
   const [wsHosts, setWsHosts] = useState<Record<string, WorkspaceHosts>>({});
   const [treePersonas, setTreePersonas] = useState<Record<string, PersonaRow[]>>({});
@@ -158,6 +165,15 @@ export function useSidebarTree(args: {
   const sseHealthyRef = useRef(sseHealthy);
   sseHealthyRef.current = sseHealthy;
   const instId = activeInstance?.id;
+  const instIdRef = useRef(instId);
+  instIdRef.current = instId;
+
+  const setWorkspaces = useCallback((rows: WorkspaceRow[]) => {
+    setWorkspaceRowsState(rows);
+    const currentInstId = instIdRef.current;
+    if (!currentInstId) return;
+    writeSWR(swrKey(currentInstId, "_root", "workspaces"), rows, { persist: "local" });
+  }, []);
 
   const subscribeCache = <T,>(key: string, apply: (rows: T) => void) => {
     if (!sessionSubscriptions.current.has(key)) {
@@ -270,7 +286,7 @@ export function useSidebarTree(args: {
     if (!requested && selWsRef.current && activeWs !== selWsRef.current) return null;
     const workspacesKey = swrKey(inst.id, "_root", "workspaces");
     writeSWR(workspacesKey, rows, { persist: "local" });
-    setWorkspaces(rows);
+    setWorkspaceRowsState(rows);
     setWorkspacesLoaded(true);
     setSelWs((cur) => cur || activeWs || rows[0]?.id || "");
     if (!activeWs) return null;
@@ -385,7 +401,7 @@ export function useSidebarTree(args: {
     setWsNote(null);
     const inst = activeInstance;
     if (!inst) {
-      setWorkspaces([]);
+      setWorkspaceRowsState([]);
       setWorkspacesLoaded(false);
       return;
     }
@@ -395,10 +411,10 @@ export function useSidebarTree(args: {
     const workspacesKey = swrKey(inst.id, "_root", "workspaces");
     const prime = peekSWR<WorkspaceRow[]>(workspacesKey);
     if (prime) {
-      setWorkspaces(prime);
+      setWorkspaceRowsState(prime);
       setSelWs((cur) => cur || prime[0]?.id || "");
     } else {
-      setWorkspaces([]);
+      setWorkspaceRowsState([]);
     }
     setWorkspacesLoaded(false);
     if (status?.state !== "running") return;
@@ -407,7 +423,7 @@ export function useSidebarTree(args: {
       try {
         const applyRows = (rows: WorkspaceRow[]) => {
           if (stop) return;
-          setWorkspaces(rows);
+          setWorkspaceRowsState(rows);
           setSelWs((cur) => cur || rows[0]?.id || "");
         };
         subscribeCache<WorkspaceRow[]>(workspacesKey, applyRows);
@@ -746,7 +762,7 @@ export function useSidebarTree(args: {
     if (!inst || status?.state !== "running") return;
     const workspacesKey = swrKey(inst.id, "_root", "workspaces");
     subscribeCache<WorkspaceRow[]>(workspacesKey, (rows) => {
-      setWorkspaces(rows);
+      setWorkspaceRowsState(rows);
       setSelWs((cur) => cur || rows[0]?.id || "");
     });
     void (async () => {
@@ -763,7 +779,7 @@ export function useSidebarTree(args: {
       }
       await fetchSWR(workspacesKey, async () => dedupeWorkspaces(await api.listWorkspaces(inst)), { ttlMs: 30_000, persist: "local" })
         .then((rows) => {
-          setWorkspaces(rows);
+          setWorkspaceRowsState(rows);
           setSelWs((cur) => cur || rows[0]?.id || "");
           const preferredWs = selWsRef.current || rows[0]?.id || "";
           if (preferredWs) {

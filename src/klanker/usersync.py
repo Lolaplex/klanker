@@ -1229,12 +1229,11 @@ class UserSyncRuntime:
             self._emit_state_transition()
         return dict(row)
 
-    def _recompute_user_plane_locked(self) -> None:
-        rows = list(self._worker_states.values())
+    @staticmethod
+    def _compute_plane_state(rows: list) -> dict:
         if not rows:
-            self._user_plane_state = {"state": "local", "pending_ops": 0,
-                                      "last_synced_at": 0.0, "error": ""}
-            return
+            return {"state": "local", "pending_ops": 0,
+                    "last_synced_at": 0.0, "error": ""}
         states = {str(row.get("state") or "") for row in rows}
         if "error" in states:
             state = "error"
@@ -1244,14 +1243,18 @@ class UserSyncRuntime:
             state = "syncing"
         else:
             state = "synced"
-        self._user_plane_state = {
+        return {
             "state": state,
             "pending_ops": sum(int(row.get("pending_ops") or 0) for row in rows),
             "last_synced_at": max(float(row.get("last_synced_at") or 0.0) for row in rows),
             "error": next((str(row.get("error") or "") for row in rows if row.get("error")), ""),
         }
 
-    def user_plane_state(self) -> dict:
+    def _recompute_user_plane_locked(self) -> None:
+        self._user_plane_state = self._compute_plane_state(
+            list(self._worker_states.values()))
+
+    def user_plane_state(self, *, owner_uid: str = "") -> dict:
         with self._lock:
             workers = [w for rows in self._client_workers.values() for w in rows]
             workers.extend(self._hub_workers.values())
@@ -1263,7 +1266,21 @@ class UserSyncRuntime:
                 if key not in live:
                     self._worker_states.pop(key, None)
             self._recompute_user_plane_locked()
-            return dict(self._user_plane_state)
+            unscoped = dict(self._user_plane_state)
+        owner_uid = str(owner_uid or "")
+        if not owner_uid:
+            return unscoped
+        if not workers:
+            return unscoped
+        matching = [w for w in workers
+                    if str(getattr(w, "uid", "") or "") == owner_uid]
+        if not matching:
+            return {"state": "local", "pending_ops": 0,
+                    "last_synced_at": 0.0, "error": ""}
+        with self._state_lock:
+            rows = [self._worker_states[id(w)] for w in matching
+                    if id(w) in self._worker_states]
+            return self._compute_plane_state(rows)
 
     def hub_connected(self) -> bool:
         with self._lock:

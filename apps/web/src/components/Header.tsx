@@ -63,7 +63,13 @@ interface HeaderProps {
   exportMenu?: { disabled?: boolean; onExport: (format: "md" | "json", action: "download" | "copy") => void };
 }
 
-type TauriWindow = { minimize(): Promise<void>; toggleMaximize(): Promise<void>; close(): Promise<void> };
+type TauriWindow = {
+  minimize(): Promise<void>;
+  toggleMaximize(): Promise<void>;
+  close(): Promise<void>;
+  isFullscreen?: () => Promise<boolean>;
+  onResized?: (cb: () => void) => Promise<() => void>;
+};
 
 function tauriWindow(): TauriWindow | null {
   const w = window as unknown as { __TAURI__?: { window?: { getCurrentWindow?: () => TauriWindow } } };
@@ -178,8 +184,38 @@ const HeaderBase: React.FC<HeaderProps> = ({
   exportMenu,
 }) => {
   useI18n();
-  const win = tauriWindow();
+  const win = React.useMemo(() => tauriWindow(), []);
   const tauriMac = isTauriMacDesktop();
+  const [macFullscreen, setMacFullscreen] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!tauriMac) {
+      setMacFullscreen(false);
+      return;
+    }
+    let active = true;
+    let unlistenResized: (() => void) | undefined;
+    const queryFullscreen = () => {
+      if (!win?.isFullscreen) return;
+      void win.isFullscreen().then((fullscreen) => {
+        if (active) setMacFullscreen(fullscreen);
+      }).catch(() => undefined);
+    };
+    queryFullscreen();
+    window.addEventListener("resize", queryFullscreen);
+    if (win?.onResized) {
+      void win.onResized(queryFullscreen).then((unlisten) => {
+        if (active) unlistenResized = unlisten;
+        else unlisten();
+      }).catch(() => undefined);
+    }
+    return () => {
+      active = false;
+      window.removeEventListener("resize", queryFullscreen);
+      unlistenResized?.();
+    };
+  }, [tauriMac, win]);
+
   const run = (fn: (w: TauriWindow) => Promise<void>) => () => {
     if (win) void fn(win).catch(() => undefined);
   };
@@ -235,7 +271,9 @@ const HeaderBase: React.FC<HeaderProps> = ({
   const identityActiveDot = mainClientActive ? (
     <span aria-label={tr("background work active")} data-testid="herder-active-dot" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent" />
   ) : null;
-  const topbarSidebarWidth = sidebarCollapsed ? 52 : 224;
+  const macTrafficInset = tauriMac && !macFullscreen;
+  const topbarSidebarWidth = sidebarCollapsed ? (macTrafficInset ? 128 : 52) : 224;
+  const topbarIdentityBorder = sidebarCollapsed && macTrafficInset ? "" : "border-r border-subtle";
 
   const activeWorkspaceBadge = workspaceMenu?.activeWs ? workspaceMenu.badgeOf(workspaceMenu.activeWs) : null;
   const renderWorkspaceContext = () => {
@@ -279,7 +317,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
       {/* Mobile native app bar: menu, context title, notifications, host
        *  switch (when a choice exists), overflow. */}
       <div
-        className={`grid h-14 ${showMobileHost ? "grid-cols-[minmax(0,1fr)_auto_44px_44px]" : "grid-cols-[minmax(0,1fr)_auto_44px]"} items-center gap-1 ${tauriMac ? "pl-[76px] pr-2" : "px-2"} md:hidden`}
+        className={`grid h-14 ${showMobileHost ? "grid-cols-[minmax(0,1fr)_auto_44px_44px]" : "grid-cols-[minmax(0,1fr)_auto_44px]"} items-center gap-1 ${macTrafficInset ? "pl-[76px] pr-2" : "px-2"} md:hidden`}
         data-tauri-drag-region
       >
         <div className="flex min-w-0 items-center gap-1">
@@ -326,16 +364,17 @@ const HeaderBase: React.FC<HeaderProps> = ({
       {/* Dense desktop command row (>=768px). Breadcrumb sits left so the
        *  workspace anchor stays visible when the controls squeeze the row —
        *  it truncates tail-first instead of colliding with pinned actions. */}
-      <div className={`hidden h-11 items-center gap-2 ${tauriMac ? "pl-[76px]" : "pl-0"} pr-2 md:flex`} data-tauri-drag-region data-testid="desktop-command-row">
+      <div className="hidden h-11 items-center gap-2 pl-0 pr-2 md:flex" data-tauri-drag-region data-testid="desktop-command-row">
         <div
           data-testid="topbar-identity-slot"
+          data-tauri-drag-region
           style={{
             width: topbarSidebarWidth,
             minWidth: topbarSidebarWidth,
             maxWidth: topbarSidebarWidth,
-            transition: "width 0.34s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.34s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.34s cubic-bezier(0.22, 1, 0.36, 1)",
+            transition: "width 0.34s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.34s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.34s cubic-bezier(0.22, 1, 0.36, 1), padding-left 0.34s cubic-bezier(0.22, 1, 0.36, 1)",
           }}
-          className="flex h-11 shrink-0 items-stretch border-r border-subtle bg-main"
+          className={`box-border flex h-11 shrink-0 items-stretch ${topbarIdentityBorder} bg-main ${macTrafficInset ? "pl-[76px]" : "pl-0"}`}
         >
           <button
             type="button"

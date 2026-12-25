@@ -46,6 +46,45 @@ function setInputValue(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function installTauriWindow(platform: string, initialFullscreen: boolean) {
+  const platformDescriptor = Object.getOwnPropertyDescriptor(navigator, "platform");
+  let fullscreen = initialFullscreen;
+  const resizeCallbacks = new Set<() => void>();
+  const currentWindow = {
+    minimize: async () => {},
+    toggleMaximize: async () => {},
+    close: async () => {},
+    isFullscreen: async () => fullscreen,
+    onResized: async (cb: () => void) => {
+      resizeCallbacks.add(cb);
+      return () => resizeCallbacks.delete(cb);
+    },
+  };
+  Object.defineProperty(navigator, "platform", { value: platform, configurable: true });
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+  Object.defineProperty(window, "__TAURI__", {
+    value: { window: { getCurrentWindow: () => currentWindow } },
+    configurable: true,
+  });
+  return {
+    setFullscreen(value: boolean) {
+      fullscreen = value;
+    },
+    emitResize() {
+      for (const cb of [...resizeCallbacks]) cb();
+      window.dispatchEvent(new Event("resize"));
+    },
+    restore() {
+      if (platformDescriptor) Object.defineProperty(navigator, "platform", platformDescriptor);
+      else delete (navigator as unknown as { platform?: string }).platform;
+      delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+    },
+  };
+}
+
+const flushTauriState = async () => act(async () => new Promise((res) => setTimeout(res, 0)));
+
 describe("unified 44px shell header", () => {
   it("renders exactly one h-11 header row with left Klanker identity, palette and workbench commands", async () => {
     const r = await renderInDom(
@@ -102,6 +141,98 @@ describe("unified 44px shell header", () => {
     assert.ok(src.includes("min-h-[44px]"), "mobile tap targets must be 44px");
     const css = readFileSync("src/index.css", "utf-8");
     assert.ok(/header\s*\{[^}]*padding-top:\s*env\(safe-area-inset-top/.test(css), "header safe-area padding missing in index.css");
+  });
+});
+
+describe("macOS traffic-light identity geometry", () => {
+  const headerProps = (over: Record<string, unknown> = {}) => ({
+    activeInstance: inst,
+    selWs: "alpha",
+    onOpenSettings: () => {},
+    onOpenPalette: () => {},
+    onToggleWorkbench: () => {},
+    ...over,
+  });
+
+  const identitySlot = () => {
+    const row = document.querySelector('[data-testid="desktop-command-row"]') as HTMLElement | null;
+    const slot = document.querySelector('[data-testid="topbar-identity-slot"]') as HTMLElement | null;
+    assert.ok(row, "desktop command row missing");
+    assert.ok(slot, "topbar identity slot missing");
+    return { row, slot };
+  };
+
+  it("keeps macOS windowed expanded geometry at 224px with the 76px inset inside the slot", async () => {
+    const tauri = installTauriWindow("MacIntel", false);
+    const r = await renderInDom(React.createElement(Header, headerProps() as never));
+    try {
+      await flushTauriState();
+      const { row, slot } = identitySlot();
+      assert.ok(row.classList.contains("pl-0"), "desktop row no longer starts flush with the rail");
+      assert.ok(!row.classList.contains("pl-[76px]"), "traffic-light inset still pads the whole desktop row");
+      assert.equal(slot.style.width, "224px", "expanded identity slot does not mirror the 224px rail");
+      assert.equal(slot.style.minWidth, "224px", "expanded identity slot min-width drifted");
+      assert.ok(slot.classList.contains("pl-[76px]"), "windowed macOS traffic-light inset missing inside the slot");
+      assert.ok(slot.classList.contains("border-r"), "expanded identity divider missing at x=224");
+      assert.ok(slot.hasAttribute("data-tauri-drag-region"), "traffic-light inset is not part of the drag region");
+    } finally {
+      r.unmount();
+      tauri.restore();
+    }
+  });
+
+  it("uses a 128px collapsed macOS windowed slot and omits the misaligned right divider", async () => {
+    const tauri = installTauriWindow("MacIntel", false);
+    const r = await renderInDom(React.createElement(Header, headerProps({ sidebarCollapsed: true, onToggleSidebar: () => {} }) as never));
+    try {
+      await flushTauriState();
+      const { slot } = identitySlot();
+      assert.equal(slot.style.width, "128px", "collapsed windowed macOS slot must reserve 76px plus the 52px button lane");
+      assert.ok(slot.classList.contains("pl-[76px]"), "collapsed windowed macOS inset missing");
+      assert.ok(!slot.classList.contains("border-r"), "misaligned collapsed macOS divider stub rendered");
+    } finally {
+      r.unmount();
+      tauri.restore();
+    }
+  });
+
+  it("removes the macOS inset in fullscreen and re-applies it after a resize back to windowed", async () => {
+    const tauri = installTauriWindow("MacIntel", true);
+    const r = await renderInDom(React.createElement(Header, headerProps() as never));
+    try {
+      await flushTauriState();
+      const { slot } = identitySlot();
+      assert.ok(!slot.classList.contains("pl-[76px]"), "fullscreen macOS still reserves traffic-light space");
+      assert.equal(slot.style.width, "224px", "fullscreen expanded identity slot does not mirror the rail");
+      assert.ok(slot.classList.contains("border-r"), "fullscreen expanded identity divider missing");
+
+      tauri.setFullscreen(false);
+      await act(async () => {
+        tauri.emitResize();
+        await Promise.resolve();
+      });
+      await flushTauriState();
+      assert.ok(slot.classList.contains("pl-[76px]"), "resize back to windowed macOS did not re-apply the inset");
+    } finally {
+      r.unmount();
+      tauri.restore();
+    }
+  });
+
+  it("keeps Windows/Linux collapsed geometry unchanged at 52px with fallback controls", async () => {
+    const tauri = installTauriWindow("Win32", false);
+    const r = await renderInDom(React.createElement(Header, headerProps({ sidebarCollapsed: true, onToggleSidebar: () => {} }) as never));
+    try {
+      await flushTauriState();
+      const { slot } = identitySlot();
+      assert.equal(slot.style.width, "52px", "Windows/Linux collapsed identity slot changed away from the rail width");
+      assert.ok(!slot.classList.contains("pl-[76px]"), "macOS inset leaked into Windows/Linux");
+      assert.ok(slot.classList.contains("border-r"), "Windows/Linux collapsed divider missing at x=52");
+      assert.ok(document.querySelector('button[aria-label="Minimize"]'), "fallback minimize control missing on Windows/Linux");
+    } finally {
+      r.unmount();
+      tauri.restore();
+    }
   });
 });
 
@@ -172,7 +303,7 @@ describe("MAIN-3B primary navigation", () => {
     assert.ok(rail.includes("collapsed ? 52 : 224"), "dynamic 52/224 rail width missing");
     assert.equal(rail.includes("openEntryMenu"), false, "one-action rail entry context menu resurrected");
     const header = readFileSync("src/components/Header.tsx", "utf-8");
-    assert.ok(header.includes("sidebarCollapsed ? 52 : 224"), "topbar identity width does not mirror the rail width — divider offset regression");
+    assert.ok(header.includes("sidebarCollapsed ? (macTrafficInset ? 128 : 52) : 224"), "topbar identity width does not mirror the rail width — divider offset regression");
     assert.ok(header.includes("useLongPress"), "topbar identity long-press menu missing");
     assert.ok(header.includes("onContextMenu"), "topbar identity right-click menu missing");
   });

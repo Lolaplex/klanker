@@ -5,9 +5,10 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { DevicesSyncTab } from "./components/DevicesSyncTab.tsx";
 import { WorkspaceSwitcherFooter } from "./components/WorkspaceSwitcherFooter.tsx";
-import { syncProgressActive } from "./components/WorkspaceSwitcherMenu.tsx";
+import { SyncProgressPill, syncProgressActive } from "./components/WorkspaceSwitcherMenu.tsx";
 import { wsSyncBadge } from "./wsTree.ts";
-import { clearSWRCache } from "./services/swrCache.ts";
+import { clearSWRCache, peekSWR, swrKey, writeSWR } from "./services/swrCache.ts";
+import { applySavedWorkspaceRow, useSidebarTree } from "./hooks/useSidebarTree.ts";
 import type { KlankerInstance, SyncStatus, WorkspaceRow } from "./types/klanker.ts";
 
 const inst = {
@@ -83,6 +84,65 @@ describe("sync v2 calm workspace badges", () => {
     assert.equal(syncProgressActive({ ...base, phase: "synced" }), false, "synced phase did not disappear automatically");
   });
 
+  it("stays quiet when bootstrapping already has every countable workspace synced", () => {
+    assert.equal(
+      syncProgressActive({ ok: true, hub_connected: true, phase: "bootstrapping", synced_count: 5, total_count: 5 }),
+      false,
+      "bootstrapping with 5/5 synced still rendered progress"
+    );
+  });
+
+  it("renders a bootstrapping pill only when real bootstrapping is in progress", () => {
+    assert.equal(
+      syncProgressActive({ ok: true, hub_connected: true, phase: "bootstrapping", synced_count: 0, total_count: 0 }),
+      true,
+      "fresh bootstrapping with zero counted workspaces did not render progress"
+    );
+    assert.equal(
+      syncProgressActive({ ok: true, hub_connected: true, phase: "bootstrapping", synced_count: 2, total_count: 5 }),
+      true,
+      "partial bootstrapping did not render progress"
+    );
+  });
+
+  it("renders no pill for fully synced bootstrapping but a non-spinning issue pill for error", async () => {
+    const synced: SyncStatus = { ok: true, hub_connected: true, phase: "bootstrapping", synced_count: 5, total_count: 5 } as SyncStatus;
+    const r = await renderInDom(<SyncProgressPill syncStatus={synced} />);
+    try {
+      assert.equal(document.querySelector('[data-testid="sync-progress-pill"]'), null, "pill rendered while all workspaces already synced");
+    } finally {
+      r.unmount();
+    }
+
+    const broken = { ok: false, hub_connected: false, phase: "error", synced_count: 0, total_count: 0, user_plane: { state: "error", error: "hub auth failed" } } as unknown as SyncStatus;
+    const r2 = await renderInDom(<SyncProgressPill syncStatus={broken} />);
+    try {
+      const pill = document.querySelector('[data-testid="sync-progress-pill"]') as HTMLElement;
+      assert.ok(pill, "error pill missing");
+      assert.ok((pill.textContent || "").includes("Sync issue"), "error pill did not surface the sync issue");
+      assert.equal(pill.querySelector(".animate-spin"), null, "error pill must not spin");
+      assert.ok((pill.getAttribute("title") || "").includes("hub auth failed"), "error detail missing from title");
+    } finally {
+      r2.unmount();
+    }
+  });
+
+  it("never wraps the pill onto two lines", async () => {
+    const syncing = { ok: true, hub_connected: true, phase: "syncing", synced_count: 4, total_count: 7 } as SyncStatus;
+    const r = await renderInDom(<SyncProgressPill syncStatus={syncing} />);
+    try {
+      const pill = document.querySelector('[data-testid="sync-progress-pill"]') as HTMLElement;
+      assert.ok(pill, "sync pill missing");
+      assert.ok((pill.className || "").includes("whitespace-nowrap"), "outer pill missing whitespace-nowrap");
+      const labelSpan = pill.querySelector("span.font-mono") as HTMLElement;
+      assert.ok(labelSpan, "inner label span missing");
+      assert.ok((labelSpan.className || "").includes("whitespace-nowrap"), "inner label missing whitespace-nowrap");
+      assert.ok((labelSpan.className || "").includes("truncate"), "inner label missing truncate");
+    } finally {
+      r.unmount();
+    }
+  });
+
   const rows = [
     { id: "own", label: "Own replicated", sync_policy: "synced", sync_hosts: ["dev-a", "dev-b"] },
     { id: "shared", label: "Shared externally", sync_policy: "synced", shared_externally: true, shared_member_count: 3 },
@@ -117,10 +177,12 @@ describe("sync v2 calm workspace badges", () => {
     try {
       assert.equal(document.querySelector('[data-sync-badge]'), null, "active own replicated workspace rendered a badge in the trigger");
       assert.ok(document.querySelector('[data-testid="sync-progress-pill"]'), "live sync progress pill missing from switcher trigger");
+      assert.equal(document.querySelectorAll('[data-testid="sync-progress-pill"]').length, 1, "closed footer rendered duplicate progress pills");
       assert.ok((document.body.textContent || "").includes("Syncing 4/7…"), "sync progress count missing");
 
       const trigger = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
       await click(trigger);
+      assert.equal(document.querySelectorAll('[data-testid="sync-progress-pill"]').length, 1, "open expanded footer duplicated the progress pill in the menu");
       const ownRow = document.querySelector('[data-workspace-id="own"]') as HTMLElement;
       const sharedRow = document.querySelector('[data-workspace-id="shared"]') as HTMLElement;
       const bootRow = document.querySelector('[data-workspace-id="boot"]') as HTMLElement;
@@ -131,6 +193,91 @@ describe("sync v2 calm workspace badges", () => {
       assert.ok(bootRow.querySelector(".animate-spin"), "bootstrapping row missing subtle spinner");
       assert.equal(bootRow.querySelector(".text-red-400"), null, "bootstrapping row was rendered as red offline");
       assert.ok(!(document.body.textContent || "").includes("☁"), "cloud glyph clutter rendered");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("shows exactly one sync spinner in the footer trigger while progress is active", async () => {
+    const syncStatus: SyncStatus = {
+      ok: true,
+      phase: "syncing",
+      hub_connected: true,
+      synced_count: 4,
+      total_count: 7,
+      workspaces: {
+        own: { state: "synced" },
+        shared: { state: "synced" },
+        boot: { state: "bootstrapping" },
+      },
+    };
+    const r = await renderInDom(
+      <WorkspaceSwitcherFooter
+        workspaces={rows}
+        activeWs={rows[2]}
+        syncStatus={syncStatus}
+        badgeOf={(ws) => wsSyncBadge(ws, null, syncStatus)}
+        iconMode={false}
+        onSwitchWorkspace={() => {}}
+        onNewWorkspace={() => {}}
+        onWorkspaceSettings={() => {}}
+      />
+    );
+    try {
+      const trigger = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
+      assert.ok(trigger, "workspace switcher trigger missing");
+      assert.ok(trigger.querySelector('[data-testid="sync-progress-pill"]'), "live sync progress pill missing from trigger");
+      assert.equal(trigger.querySelector('[data-sync-badge]'), null, "standalone workspace spinner duplicated the progress pill");
+      assert.equal(trigger.querySelectorAll(".animate-spin").length, 1, "trigger did not render exactly one sync spinner");
+    } finally {
+      r.unmount();
+    }
+  });
+});
+
+describe("optimistic workspace home assignment", () => {
+  it("keeps exactly one home row in memory and in the workspace SWR cache", async () => {
+    const initialRows = [
+      { id: "alpha", label: "Alpha", is_home: true },
+      { id: "beta", label: "Beta", is_home: false },
+      { id: "gamma", label: "Gamma", is_home: true },
+    ] as WorkspaceRow[];
+    writeSWR(swrKey(inst.id, "_root", "workspaces"), initialRows, { persist: "local" });
+
+    const Harness = () => {
+      const [selWs, setSelWs] = React.useState("");
+      const evCache = React.useRef(new Map());
+      const tree = useSidebarTree({
+        activeInstance: inst,
+        status: null,
+        chats: {},
+        setSelWs,
+        setWsNote: () => {},
+        evCache,
+        onResetApprovals: () => {},
+        selWs,
+      });
+      const makeBetaHome = () => {
+        const beta = tree.workspaces.find((row) => row.id === "beta");
+        if (!beta) return;
+        tree.setWorkspaces(applySavedWorkspaceRow(tree.workspaces, { ...beta, is_home: true }));
+      };
+      return (
+        <>
+          <div data-testid="home-projection">{tree.workspaces.map((row) => `${row.id}:${row.is_home ? "1" : "0"}`).join(",")}</div>
+          <button type="button" onClick={makeBetaHome}>make beta home</button>
+        </>
+      );
+    };
+
+    const r = await renderInDom(<Harness />);
+    try {
+      await settle(40);
+      assert.equal(document.querySelector('[data-testid="home-projection"]')?.textContent, "alpha:1,beta:0,gamma:1", "primed workspace rows missing");
+      await click(document.querySelector('button') as Element);
+      assert.equal(document.querySelector('[data-testid="home-projection"]')?.textContent, "alpha:0,beta:1,gamma:0", "in-memory rows did not make home exclusive");
+      const cached = peekSWR<WorkspaceRow[]>(swrKey(inst.id, "_root", "workspaces")) || [];
+      assert.deepEqual(cached.map((row) => [row.id, row.is_home === true]), [["alpha", false], ["beta", true], ["gamma", false]], "workspace SWR cache retained a stale home row");
     } finally {
       r.unmount();
     }

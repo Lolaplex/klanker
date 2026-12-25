@@ -1063,8 +1063,12 @@ def upsert_user_workspace(host, uid: str, workspace_id: str, *, node: str = "loc
         # touch role/hub fields, but they never reopen a lifecycle tombstone;
         # only the explicit restore path may do that.
         status = existing_status
+    existing_origin = str(existing.get("origin_host_id")
+                          or existing.get("user_ws:origin_host_id") or "").strip()
+    incoming_origin = str(row.get("origin_host_id") or "").strip()
     attrs = {
         "user_ws:workspace_id": workspace_id,
+        "user_ws:origin_host_id": existing_origin or incoming_origin,
         "user_ws:role": str(_value("role", "owner") or "owner"),
         "user_ws:hub_url": str(_value("hub_url", "") or ""),
         "user_ws:grant_sig": str(_value("grant_sig", "") or ""),
@@ -1142,6 +1146,7 @@ def read_user_workspaces(host, uid: str) -> list[dict]:
             row["grant_sig"] = str(row.get("user_ws:grant_sig") or "")
             row["joined_at"] = str(row.get("user_ws:joined_at") or "")
             row["deleted_at"] = str(row.get("user_ws:deleted_at") or "")
+            row["origin_host_id"] = str(row.get("user_ws:origin_host_id") or "")
             try:
                 row["lifecycle_epoch"] = int(row.get("user_ws:lifecycle_epoch") or 0)
             except (TypeError, ValueError):
@@ -2182,7 +2187,9 @@ def enroll_local_workspaces(host=None, *, node: str = "local") -> dict:
             role = str((member_row or {}).get("role") or "")
             if not role:
                 role = "owner" if _workspace_owned_by_local_user(host, ws, uid) else "member"
-            if upsert_user_workspace(host, uid, str(ws.id), node=node, role=role):
+            origin_host_id = str(getattr(ws, "origin_host_id", "") or _own_host_id(host))
+            if upsert_user_workspace(host, uid, str(ws.id), node=node, role=role,
+                                     origin_host_id=origin_host_id):
                 changed = True
             enrolled.append(str(ws.id))
         except Exception as exc:  # noqa: BLE001
@@ -2391,6 +2398,109 @@ def _archived_rows_for_workspace(host, ws_id: str) -> list[dict]:
     return [row for row in rows if str(row.get("id") or "") == str(ws_id)]
 
 
+def repair_self_stamped_origin(host, ws_id: str, authoritative_origin: str) -> bool:
+    """Repair a synced workspace whose local origin was self-stamped.
+
+    The first non-empty origin is immutable for ordinary writes.  This helper
+    is the explicit reconciliation exception for the legacy race where a
+    replica materialized a workspace before the authoritative catalog origin
+    arrived and then stamped itself as the origin.
+    """
+    authoritative_origin = str(authoritative_origin or "").strip()
+    own = _own_host_id(host)
+    if not authoritative_origin or authoritative_origin == own:
+        return False
+    try:
+        ws = host.workspace(str(ws_id))
+    except Exception:  # noqa: BLE001 - absent/broken workspace has nothing to repair
+        return False
+    current = str(getattr(ws, "origin_host_id", "") or "").strip()
+    policy = str(getattr(ws, "sync_policy", "local") or "local").strip().lower()
+    if policy == "local" or (current and current != own):
+        return False
+    try:
+        update = getattr(host, "update_workspace", None)
+        if not callable(update):
+            raise ValueError("origin_host_id is immutable")
+        update(str(ws_id), origin_host_id=authoritative_origin)
+    except ValueError as exc:
+        if "origin_host_id is immutable" not in str(exc):
+            raise
+        workspace_file = getattr(ws, "workspace_file", None)
+        if workspace_file is None:
+            base = getattr(ws, "path", None) or getattr(ws, "dir", None)
+            if callable(base):
+                base = base()
+            if not base:
+                return False
+            workspace_file = Path(base) / "workspace.json"
+        meta = _read_json(Path(workspace_file))
+        if not meta:
+            return False
+        meta["origin_host_id"] = authoritative_origin
+        _atomic_json_write(Path(workspace_file), meta)
+    return True
+
+
+def _has_unrestored_local_tombstone(host, uid: str, ws_id: str, catalog_epoch) -> bool:
+    """True when local catalog history condemns this id at/after a stale active row.
+
+    Lifecycle epochs are the semantic ordering for deletion/restoration; HLC
+    ordering alone can let an older active row arrive after a newer tombstone.
+    The local append-only datom history is therefore consulted before passive
+    materialization.  A tombstone blocks until reconstructed ACTIVE state with
+    a strictly higher lifecycle epoch proves an explicit restore.
+    """
+    try:
+        catalog_epoch = int(catalog_epoch or 0)
+    except (TypeError, ValueError):
+        catalog_epoch = 0
+    path = user_store_path(host, uid)
+    if not Path(path).is_file():
+        return False
+    entity = user_ws_entity(uid, ws_id)
+    conn = _connect_store_readonly(Path(path), timeout=0.25)
+    try:
+        rows = conn.execute(
+            "SELECT tx, a, v, added, ord FROM datom"
+            " WHERE e = ? AND a IN ('user_ws:status', 'user_ws:lifecycle_epoch')"
+            " ORDER BY ord, tx",
+            (entity,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    txs: dict[tuple[str, int], dict[str, list[tuple[bool, str]]]] = {}
+    for tx, attr, value, added, ord_key in rows:
+        key = (str(ord_key or ""), int(tx or 0))
+        txs.setdefault(key, {}).setdefault(str(attr), []).append((bool(added), str(value or "")))
+
+    status = ""
+    epoch = 0
+    active_epochs: list[int] = []
+    tombstone_epochs: list[int] = []
+    for key in sorted(txs):
+        attrs = txs[key]
+        if "user_ws:status" in attrs:
+            assertions = [value for added, value in attrs["user_ws:status"] if added]
+            status = assertions[-1] if assertions else ""
+        if "user_ws:lifecycle_epoch" in attrs:
+            assertions = [value for added, value in attrs["user_ws:lifecycle_epoch"] if added]
+            try:
+                epoch = int(assertions[-1]) if assertions else 0
+            except (TypeError, ValueError):
+                epoch = 0
+        if status in ("archived", "deleted"):
+            tombstone_epochs.append(epoch)
+        elif status == "active":
+            active_epochs.append(epoch)
+    return any(
+        tombstone_epoch >= catalog_epoch
+        and not any(active_epoch > tombstone_epoch for active_epoch in active_epochs)
+        for tombstone_epoch in tombstone_epochs
+    )
+
+
 def _apply_user_workspace_lifecycle(host, ws_id: str, status: str) -> bool:
     """Quiesce one local copy already condemned by the user catalog.
 
@@ -2469,12 +2579,24 @@ def reconcile_user_wide_state(host=None, *, node: str = "local") -> dict:
     stats["changed"] = bool(sync_hosts.get("changed")) or stats["changed"]
 
     cataloged = sorted(catalog_workspace_ids(host, uid))
+    catalog_by_id = {str(row.get("workspace_id") or ""): dict(row)
+                     for row in catalog_rows if str(row.get("workspace_id") or "")}
     stats["cataloged"] = cataloged
     for ws_id in cataloged:
         try:
+            catalog_row = catalog_by_id.get(ws_id) or {}
+            catalog_origin = str(catalog_row.get("origin_host_id") or "").strip()
+            catalog_epoch = catalog_row.get("lifecycle_epoch") or 0
             if not host.workspace_exists(ws_id):
-                host.create(ws_id, label=ws_id, sync_policy="synced", sync_hosts=[])
+                if _has_unrestored_local_tombstone(host, uid, ws_id, catalog_epoch):
+                    continue
+                create_kwargs = {"label": ws_id, "sync_policy": "synced", "sync_hosts": []}
+                if catalog_origin:
+                    create_kwargs["origin_host_id"] = catalog_origin
+                host.create(ws_id, **create_kwargs)
                 stats["created"].append(ws_id)
+                stats["changed"] = True
+            elif catalog_origin and repair_self_stamped_origin(host, ws_id, catalog_origin):
                 stats["changed"] = True
             ws = host.workspace(ws_id)
             effective = compile_workspace_devices(host, ws)
