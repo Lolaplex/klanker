@@ -381,7 +381,7 @@ def test_spoke_hosts_flags_sync_rejected_on_workspace_hosts_403(host, monkeypatc
         execution={"owner": "dev-me"},
     )
 
-    def fake_http(url, **_kw):
+    def fake_http_bootstrapping(url, **_kw):
         if url.endswith("/v1/hub/peers"):
             return 200, {"peers": [
                 {"device_id": "dev-me", "label": "devbox",
@@ -390,11 +390,26 @@ def test_spoke_hosts_flags_sync_rejected_on_workspace_hosts_403(host, monkeypatc
             return 403, {"error": "forbidden"}
         return 500, {}
 
-    monkeypatch.setattr(mgmt, "_http_json", fake_http)
+    monkeypatch.setattr(mgmt, "_http_json", fake_http_bootstrapping)
+    boot_out = mgmt.spoke_hosts("default")
+    assert boot_out is not None
+    assert not boot_out.get("sync_rejected")
+    assert boot_out.get("sync_state") == "bootstrapping"
+
+    def fake_http_collision(url, **_kw):
+        if url.endswith("/v1/hub/peers"):
+            return 200, {"peers": [
+                {"device_id": "dev-me", "label": "devbox",
+                 "role": "host", "online": True}]}
+        if url.endswith("/v1/workspaces/default/hosts"):
+            return 409, {"error": "workspace_id_collision"}
+        return 500, {}
+
+    monkeypatch.setattr(mgmt, "_http_json", fake_http_collision)
     out = mgmt.spoke_hosts("default")
     assert out is not None
     assert out.get("sync_rejected") is True
-    assert "collide" in str(out.get("sync_error") or "").lower()
+    assert "collision" in str(out.get("sync_error") or "").lower()
     roles = [r.get("role") for r in out["hosts"]]
     assert "hub" not in roles
 

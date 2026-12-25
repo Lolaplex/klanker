@@ -333,7 +333,8 @@ describe("User sync editor in Devices & Sync", () => {
       assert.ok(html.includes("klanker hub mark-owner hub-legacy"), "copyable repair command missing");
       assert.ok(html.includes("Copy repair command"), "copy action missing");
       assert.ok(html.includes("host laptop"), "host candidate missing");
-      assert.ok(html.includes("owner linked laptop"), "owner-marked link device missing");
+      assert.ok(html.includes("this host"), "owner-marked link device did not use the real local host label");
+      assert.ok(!html.includes("This device via"), "synthetic owner-link label leaked");
       assert.ok(!html.includes("ws member handheld"), "ws_member device was offered as a user-sync host");
       assert.ok(!html.includes("browser client"), "client device was offered as a user-sync host");
       assert.ok(html.includes("dev-stale"), "stored unknown id must remain visible");
@@ -389,7 +390,7 @@ describe("User sync editor in Devices & Sync", () => {
     }
   });
 
-  it("saves an explicit synced policy only after the operator enables sync and selects a host", async () => {
+  it("saves the fleet-default synced policy after one calm toggle, with host selection behind an explicit override", async () => {
     const fx = stubProfileFetch(
       { id: "u_1", sync_policy: "local", sync_hosts: [] },
       [device("dev-host", "host", "host laptop")],
@@ -403,13 +404,17 @@ describe("User sync editor in Devices & Sync", () => {
     try {
       const toggle = document.querySelector('[data-testid="user-sync-settings"] [role="switch"]') as HTMLElement;
       assert.ok(toggle, "sync switch missing");
+      assert.equal(document.querySelector('[data-testid="user-sync-host-editor"]'), null, "duplicate host checkbox table rendered in the calm default");
       await act(async () => toggle.click());
+      await flushProfile();
+      const override = document.querySelector('[data-testid="user-sync-host-override-btn"]') as HTMLButtonElement;
+      assert.ok(override, "explicit host-selection override missing");
+      await act(async () => override.click());
       await flushProfile();
       const row = [...document.querySelectorAll("label")].find((el) => el.textContent?.includes("host laptop"));
       const box = row?.querySelector('input[type="checkbox"]') as HTMLInputElement;
-      assert.ok(box, "host checkbox missing");
-      await act(async () => box.click());
-      await flushProfile();
+      assert.ok(box, "host checkbox missing behind explicit override");
+      assert.equal(box.checked, true, "calm fleet default did not preselect the owner host");
       const save = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Save sync policy")) as HTMLButtonElement;
       assert.ok(save, "save button missing");
       assert.equal(save.disabled, false, "valid host selection should be saveable");

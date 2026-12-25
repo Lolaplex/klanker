@@ -20,6 +20,23 @@ from agents_store.domains import (
     USER_KEY_ATTRS,
 )
 
+
+USER_MACHINE_ATTRS = {
+    "user_machine:host_id": ("text", "one"),
+    "user_machine:display_name": ("text", "one"),
+    "user_machine:role": ("text", "one"),
+    "user_machine:os": ("text", "one"),
+    "user_machine:pubkey": ("text", "one"),
+    "user_machine:credential_ids": ("json", "one"),
+    "user_machine:capabilities": ("json", "one"),
+    "user_machine:status": ("text", "one"),
+    "user_machine:sync_mode": ("text", "one"),
+    "user_machine:excluded_workspaces": ("json", "one"),
+    "user_machine:paired_at": ("instant", "one"),
+    "user_machine:revoked_at": ("instant", "one"),
+    "user_machine:updated_at": ("instant", "one"),
+}
+
 MAIN_CLIENT_ATTRS = {
     "main_client:name": ("text", "one"),
     "main_client:avatar": ("text", "one"),
@@ -33,6 +50,7 @@ MAIN_CLIENT_ATTRS = {
 # up yet. They still live in the shared ensure_domains path so hub and
 # spokes accept exactly the same replicated datoms.
 KLANKER_ATTRS = {
+    **USER_MACHINE_ATTRS,
     "msg:event_id": ("text", "one"),
     "user_ws:deleted_at": ("text", "one"),
     "user_ws:lifecycle_epoch": ("int", "one"),

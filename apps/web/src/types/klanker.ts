@@ -354,6 +354,11 @@ export interface WorkspaceRow {
   effective_isolation?: string;
   effective_workdir_lock?: boolean;
   is_home?: boolean;
+  /** True only when other users share this workspace. Own multi-device
+   *  replication is personal sync and must stay visually quiet. */
+  shared_externally?: boolean;
+  shared_member_count?: number;
+  sync_state?: "bootstrapping" | "syncing" | "synced" | "offline" | "local" | "error" | string;
 }
 
 export interface ArchivedWorkspaceRow {
@@ -764,6 +769,11 @@ export interface WorkspaceHosts {
   /** Spoke-side: hub explicitly returned 403 for this workspace (e.g. ID collision). */
   sync_rejected?: boolean;
   sync_error?: string;
+  /** True only when members outside the authenticated owner's user plane
+   *  share the workspace. Own replicas never set this bit. */
+  shared_externally?: boolean;
+  shared_member_count?: number;
+  sync_state?: "bootstrapping" | "syncing" | "synced" | "offline" | "local" | "error" | string;
 }
 
 export interface WorkspaceHost {
@@ -804,6 +814,60 @@ export interface SessionHostSwitch {
   failover?: string;
   error?: string;
   status?: number;
+}
+
+export type SyncPhase = "bootstrapping" | "syncing" | "synced" | "offline" | "local" | "error" | string;
+
+export interface SyncPlaneStatus {
+  state: string;
+  pending_ops?: number;
+  last_synced_at?: number;
+  error?: string;
+}
+
+/** GET /v1/sync/status — fleet-wide calm-sync projection. */
+export interface SyncStatus {
+  ok: boolean;
+  phase: SyncPhase;
+  hub_connected: boolean;
+  synced_count: number;
+  total_count: number;
+  user_plane?: SyncPlaneStatus;
+  workspaces?: Record<string, SyncPlaneStatus>;
+}
+
+/** Canonical authenticated-owner machine row served by GET /v1/devices. */
+export interface OwnerDeviceRow {
+  device_id: string;
+  host_id?: string;
+  label?: string;
+  display_name?: string;
+  role?: "hub" | "host" | "client" | string;
+  is_hub?: boolean;
+  is_self?: boolean;
+  online?: boolean;
+  os?: string;
+  credential_ids?: string[];
+  status?: "active" | "revoked" | string;
+  sync_mode?: "full" | "metadata-only" | string;
+  excluded_workspaces?: string[];
+  platform?: string;
+  uid?: string;
+  last_seen?: string | number;
+  created_at?: string | number;
+  paired_at?: string | number;
+  revoked_at?: string | number;
+}
+
+export interface OwnerDeviceWorkspaceRef {
+  id: string;
+  label?: string;
+}
+
+export interface OwnerDeviceFleet {
+  uid: string;
+  devices: OwnerDeviceRow[];
+  workspaces?: OwnerDeviceWorkspaceRef[];
 }
 
 /** Signed inter-persona A2A endpoint (`agents-wire` canonical endpoint). */

@@ -27,6 +27,7 @@ from .store_domains import ALL_ATTRS, ensure_domains
 log = logging.getLogger(__name__)
 
 USER_DEVICE_PREFIX = "user_device:"
+USER_MACHINE_PREFIX = "user_machine:"
 USER_WS_PREFIX = "user_ws:"
 WS_MEMBER_PREFIX = "ws_member:"
 USER_SPECIALIST_PREFIX = "user_specialist:"
@@ -441,6 +442,537 @@ def _normalize_user_device_rows(rows: list[dict], uid: str) -> list[dict]:
     return sorted(out, key=lambda r: r["device_id"])
 
 
+# -- canonical machine directory (sync-v2) -------------------------------
+
+def user_machine_entity(uid: str, host_id: str) -> str:
+    return f"user_machine:{uid}/{host_id}"
+
+
+def _list_value(value) -> list:
+    if isinstance(value, list):
+        return list(value)
+    if isinstance(value, tuple):
+        return list(value)
+    return []
+
+
+def _machine_host_os() -> str:
+    import platform
+
+    name = platform.system().strip().lower()
+    if name == "darwin":
+        return "macos"
+    if name.startswith("win"):
+        return "windows"
+    if name == "linux":
+        return "linux"
+    return name or "linux"
+
+
+def _local_device_did() -> str:
+    try:
+        from .oplog_auth import device_secret_bytes
+
+        _secret, did = device_secret_bytes()
+        return str(did or "")
+    except Exception:  # noqa: BLE001 - keyless hosts carry no pubkey fact
+        return ""
+
+
+def _own_host_id(host) -> str:
+    try:
+        return str(host.host_id() or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _own_host_label(host) -> str:
+    try:
+        fn = getattr(host, "host_label", None)
+        label = str(fn() if callable(fn) else "").strip()
+    except Exception:  # noqa: BLE001
+        label = ""
+    return label or _own_host_id(host) or "this-host"
+
+
+def _host_serves_inbound_hub(host=None) -> bool:
+    """True when this relay actually terminates inbound fleet/guest channels.
+
+    Every klanker serve constructs the relay hub object, so the runtime object
+    alone is not topology evidence. Inbound non-loopback credentials are.
+    """
+    try:
+        from .wssync import _runtime
+
+        rt = _runtime()
+        if rt is None or getattr(rt, "_hub", None) is None:
+            return False
+    except Exception:  # noqa: BLE001 - no live runtime means host role
+        return False
+    try:
+        own = str((host.host_id() if host is not None else "") or "")
+        for device_id, meta in _read_transport_registry(host).items():
+            if _is_loopback_transport_row(device_id, meta, own):
+                continue
+            if str(meta.get("host_id") or "") == own:
+                continue
+            if str(meta.get("role") or "") in ("host", "ws_member", "client"):
+                return True
+    except Exception:  # noqa: BLE001 - absent registry is not hub proof
+        pass
+    return False
+
+
+def _devices_json_path(host) -> Path:
+    return Path(host.clients) / "devices.json"
+
+
+def _hubs_json_path(host) -> Path:
+    return Path(host.clients) / "hubs.json"
+
+
+def _read_transport_registry(host) -> dict[str, dict]:
+    """Raw devices.json rows, including fields tolerant relay reads omit."""
+    data = _read_json(_devices_json_path(host))
+    rows = data.get("devices") if isinstance(data.get("devices"), dict) else {}
+    return {str(k): dict(v) for k, v in rows.items() if isinstance(v, dict)}
+
+
+def _read_hub_link_rows(host) -> dict[str, dict]:
+    data = _read_json(_hubs_json_path(host))
+    rows = data.get("hubs") if isinstance(data.get("hubs"), dict) else {}
+    return {str(k): dict(v) for k, v in rows.items() if isinstance(v, dict)}
+
+
+def _owner_link_rows(host) -> dict[str, dict]:
+    try:
+        from .usersync import owner_link_state
+    except Exception:  # noqa: BLE001 - no relay sync layer means no owner proof
+        return {}
+    return {
+        hub_id: row for hub_id, row in _read_hub_link_rows(host).items()
+        if owner_link_state(row) == "owner"
+    }
+
+
+def _is_loopback_transport_row(host, device_id: str, meta: Mapping[str, Any]) -> bool:
+    own = _own_host_id(host)
+    host_id = str((meta or {}).get("host_id") or "").strip()
+    label = str((meta or {}).get("label") or "")
+    return bool(
+        meta.get("local_ipc") is True
+        or (own and host_id and host_id == own)
+        or (own and host_id == own and label.startswith("klanker-desktop-"))
+    )
+
+
+def _owner_machine_credentials(host) -> dict[str, dict[str, dict]]:
+    """physical host_id -> transport credential rows for the owner fleet.
+
+    Registry ``host`` rows prove machines paired inbound to this hub. Owner-
+    marked outbound hub links prove THIS machine's credential on the remote
+    hub. Loopback IPC rows remain credentials of this physical machine, but
+    are never separate fleet replicas.
+    """
+    own = _own_host_id(host)
+    out: dict[str, dict[str, dict]] = {}
+    for did, meta in _read_transport_registry(host).items():
+        if str(meta.get("role") or "host") != "host":
+            continue
+        host_id = str(meta.get("host_id") or "").strip()
+        if not host_id:
+            # Pre-host_id registry rows are one-machine-one-credential legacy
+            # rows. They still resolve deterministically by credential id.
+            host_id = str(did)
+        row = dict(meta)
+        row["device_id"] = str(did)
+        row["local_ipc"] = bool(meta.get("local_ipc") is True or (own and host_id == own))
+        out.setdefault(host_id, {})[str(did)] = row
+    for _hub_id, link in _owner_link_rows(host).items():
+        did = str(link.get("device_id") or "").strip()
+        if not did or not own:
+            continue
+        row = dict(link)
+        row.update({
+            "device_id": did,
+            "host_id": own,
+            "role": "host",
+            "owner_link": True,
+            "label": _own_host_label(host),
+            "local_ipc": False,
+        })
+        # A local registry row for the same id can be the desktop's loopback
+        # IPC credential. Preserve that fact while keeping one credential.
+        existing = out.setdefault(own, {}).get(did)
+        if existing is not None:
+            merged = dict(existing)
+            merged.update({k: v for k, v in row.items() if v not in ("", None, [], {})})
+            merged["local_ipc"] = bool(existing.get("local_ipc"))
+            out[own][did] = merged
+        else:
+            out[own][did] = row
+    return out
+
+
+def _machine_display_fallback(host_id: str) -> str:
+    clean = str(host_id or "").strip()
+    if not clean:
+        return "Machine"
+    if clean.startswith("host_"):
+        return f"Machine {clean[5:11]}"
+    return f"Machine {clean[:8]}"
+
+
+def _user_machine_attrs(host_id: str, existing: Mapping[str, Any], row: Mapping[str, Any], *, now: str) -> dict:
+    def _value(key: str, default):
+        if key in row:
+            return row[key]
+        if key in existing:
+            return existing.get(key)
+        return default
+
+    credentials = []
+    for item in _list_value(_value("credential_ids", [])):
+        item = str(item or "").strip()
+        if item and item not in credentials:
+            credentials.append(item)
+    capabilities = _value("capabilities", [])
+    if not isinstance(capabilities, (list, dict)):
+        capabilities = []
+    excluded = _value("excluded_workspaces", [])
+    if not isinstance(excluded, list):
+        excluded = []
+    display = str(_value("display_name", "") or "").strip()
+    if not display:
+        display = str(_value("label", "") or "").strip()
+    if not display:
+        display = _machine_display_fallback(host_id)
+    role = str(_value("role", "host") or "host")
+    if role not in ("hub", "host", "client"):
+        role = "host"
+    os_name = str(_value("os", "") or "")
+    if os_name not in ("macos", "windows", "linux"):
+        # Remote legacy rows carry no OS proof. Empty is honest unknown; the
+        # peer's canonical self-row heals it on replication. Self rows pass an
+        # explicit local OS and never take this branch.
+        os_name = ""
+    sync_mode = str(_value("sync_mode", "full") or "full")
+    if sync_mode not in ("full", "metadata-only"):
+        # Legacy user_device had an ``excluded`` spelling. Canonical machine
+        # rows encode that policy as metadata-only plus explicit exclusions.
+        sync_mode = "metadata-only" if sync_mode == "excluded" else "full"
+    status = str(_value("status", "active") or "active")
+    if status not in ("active", "revoked"):
+        status = "revoked"
+    paired_at = str(_value("paired_at", now) or now)
+    return {
+        "user_machine:host_id": str(host_id),
+        "user_machine:display_name": display,
+        "user_machine:role": role,
+        "user_machine:os": os_name,
+        "user_machine:pubkey": str(_value("pubkey", "") or ""),
+        "user_machine:credential_ids": sorted(credentials),
+        "user_machine:capabilities": capabilities,
+        "user_machine:status": status,
+        "user_machine:sync_mode": sync_mode,
+        "user_machine:excluded_workspaces": sorted({str(ws).strip() for ws in excluded if str(ws).strip()}),
+        "user_machine:paired_at": paired_at,
+        "user_machine:revoked_at": _value("revoked_at", None) or None,
+        "user_machine:updated_at": str(_value("updated_at", now) or now),
+    }
+
+
+def _normalize_user_machine_rows(rows: list[dict], uid: str) -> list[dict]:
+    out = []
+    for row in rows:
+        row = dict(row)
+        entity = str(row.get("entity") or "")
+        row["uid"] = uid
+        row["host_id"] = str(row.get("user_machine:host_id") or entity.rsplit("/", 1)[-1])
+        row["display_name"] = str(row.get("user_machine:display_name") or _machine_display_fallback(row["host_id"]))
+        row["label"] = row["display_name"]
+        row["role"] = str(row.get("user_machine:role") or "host")
+        row["is_hub"] = row["role"] == "hub"
+        row["os"] = str(row.get("user_machine:os") or "")
+        row["pubkey"] = str(row.get("user_machine:pubkey") or "")
+        credentials = row.get("user_machine:credential_ids")
+        row["credential_ids"] = [str(x) for x in credentials if str(x)] if isinstance(credentials, list) else []
+        row["capabilities"] = row.get("user_machine:capabilities") if isinstance(row.get("user_machine:capabilities"), (list, dict)) else []
+        row["status"] = str(row.get("user_machine:status") or "active")
+        row["sync_mode"] = str(row.get("user_machine:sync_mode") or "full")
+        excluded = row.get("user_machine:excluded_workspaces")
+        row["excluded_workspaces"] = list(excluded) if isinstance(excluded, list) else []
+        row["paired_at"] = str(row.get("user_machine:paired_at") or "")
+        row["revoked_at"] = str(row.get("user_machine:revoked_at") or "")
+        row["updated_at"] = str(row.get("user_machine:updated_at") or "")
+        row["device_id"] = row["credential_ids"][0] if row["credential_ids"] else row["host_id"]
+        out.append(row)
+    return sorted(out, key=lambda r: (r["display_name"].lower(), r["host_id"]))
+
+
+def _read_user_machine_state(
+    host,
+    uid: str,
+    *,
+    strict: bool = False,
+    timeout: float = 0.25,
+) -> tuple[list[dict], dict[str, dict[str, str]], dict[str, str]]:
+    prefix = f"user_machine:{uid}/"
+    types, raw = _read_store_raw(
+        user_store_path(host, uid), prefix=prefix, strict=strict, timeout=timeout)
+    return _normalize_user_machine_rows(_decode_store_rows(raw, types), uid), raw, types
+
+
+def read_user_machines(
+    host,
+    uid: str,
+    *,
+    strict: bool = False,
+    timeout: float = 0.25,
+) -> list[dict]:
+    path = user_store_path(host, uid)
+    if not Path(path).is_file():
+        return []
+
+    def load(_conn) -> list[dict]:
+        rows, _raw, _types = _read_user_machine_state(
+            host, uid, strict=strict, timeout=timeout)
+        return rows
+
+    try:
+        from .store_pool import SNAPSHOTS
+
+        return SNAPSHOTS.get_or_load(
+            path, ("user-machines-normalized", str(uid)), load, timeout=timeout)
+    except Exception:  # noqa: BLE001 - control-plane reads stay fail-closed empty unless strict
+        if strict:
+            raise
+        return []
+
+
+def upsert_user_machine(host, uid: str, host_id: str, *, node: str = "local", **row) -> bool:
+    host_id = str(host_id or "").strip()
+    uid = str(uid or "").strip()
+    if not uid or not host_id or "/" in host_id:
+        raise ValueError("uid and a slash-free host_id are required")
+    existing_rows = [old for old in read_user_machines(host, uid)
+                     if old.get("host_id") == host_id]
+    existing = dict(existing_rows[0]) if existing_rows else {}
+    attrs = _user_machine_attrs(host_id, existing, row, now=utc_now())
+    return upsert_store_record(
+        user_store_path(host, uid), user_machine_entity(uid, host_id), attrs, node=node
+    )
+
+
+def merge_user_machine(host, uid: str, host_id: str, *, node: str = "local", **patch) -> bool:
+    rows = [row for row in read_user_machines(host, uid) if row.get("host_id") == host_id]
+    base = dict(rows[0]) if rows else {"host_id": host_id}
+    for key in ("display_name", "role", "os", "pubkey", "credential_ids",
+                "capabilities", "status", "sync_mode", "excluded_workspaces",
+                "paired_at", "revoked_at"):
+        if key in patch:
+            base[key] = patch[key]
+    for internal in ("uid", "host_id", "entity", "label", "is_hub", "device_id", "updated_at"):
+        base.pop(internal, None)
+    base["updated_at"] = utc_now()
+    return upsert_user_machine(host, uid, host_id, node=node, **base)
+
+
+def _machine_label_ord(host, uid: str, host_id: str) -> str:
+    """HLC ord of the current display_name datom; empty when unknown."""
+    path = user_store_path(host, uid)
+    if not Path(path).is_file():
+        return ""
+    try:
+        conn = _connect_store_readonly(path)
+        try:
+            entity = user_machine_entity(uid, host_id)
+            row = conn.execute(
+                "SELECT MAX(ord) FROM datom WHERE e = ? AND a = ?",
+                (entity, "user_machine:display_name"),
+            ).fetchone()
+            return str(row[0] or "") if row else ""
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - no ordering evidence means legacy apply behavior
+        return ""
+
+
+def _host_config_path(host) -> Path:
+    path = getattr(host, "agents_json", None)
+    if path is not None:
+        return Path(path)
+    return Path(host.dir) / "agents.json"
+
+
+def _read_host_config(host) -> dict:
+    return _read_json(_host_config_path(host))
+
+
+def _write_host_config(host, data: Mapping) -> None:
+    _atomic_json_write(_host_config_path(host), dict(data))
+
+
+def _mark_host_label_ord(host, ord_value: str) -> None:
+    if not ord_value:
+        return
+    try:
+        data = _read_host_config(host)
+        data["host_label_sync_ord"] = str(ord_value)
+        _write_host_config(host, data)
+    except Exception:  # noqa: BLE001 - label truth already applied; marker retry is harmless
+        pass
+
+
+def update_device_labels_by_host(host, host_id: str, display_name: str) -> list[str]:
+    """Heal every local devices.json credential row for one physical host."""
+    host_id = str(host_id or "").strip()
+    display_name = str(display_name or "").strip()
+    if not host_id or not display_name:
+        return []
+    path = _devices_json_path(host)
+    data = _read_json(path)
+    rows = data.get("devices") if isinstance(data.get("devices"), dict) else {}
+    changed: list[str] = []
+    for did, meta in rows.items():
+        if not isinstance(meta, dict) or str(meta.get("host_id") or "") != host_id:
+            continue
+        if str(meta.get("label") or "") == display_name:
+            continue
+        meta["label"] = display_name
+        changed.append(str(did))
+    if changed:
+        data["devices"] = rows
+        _atomic_json_write(path, data)
+    return changed
+
+
+def update_hub_label(host, host_id: str, display_name: str) -> list[str]:
+    """Heal local hubs.json labels for a replicated machine rename."""
+    host_id = str(host_id or "").strip()
+    display_name = str(display_name or "").strip()
+    if not host_id or not display_name:
+        return []
+    path = _hubs_json_path(host)
+    data = _read_json(path)
+    rows = data.get("hubs") if isinstance(data.get("hubs"), dict) else {}
+    changed: list[str] = []
+    for hub_id, row in rows.items():
+        if not isinstance(row, dict):
+            continue
+        row_host = str(row.get("host_id") or row.get("hub_host_id") or hub_id)
+        if row_host != host_id and str(hub_id) != host_id:
+            continue
+        before = str(row.get("label") or row.get("hub_label") or "")
+        if before == display_name:
+            continue
+        row["label"] = display_name
+        row["hub_label"] = display_name
+        row.setdefault("host_id", host_id)
+        changed.append(str(hub_id))
+    if changed:
+        data["hubs"] = rows
+        _atomic_json_write(path, data)
+    return changed
+
+
+def apply_replicated_machine_labels(host, uid: str) -> dict:
+    """Apply fleet-canonical machine names to local label projections.
+
+    The user_machine datoms are authoritative. Local files remain projections:
+    agents.json for this host, hubs.json for upstream hub labels, and
+    devices.json for paired inbound credentials. Writes are idempotent and
+    deliberately skip empty names.
+    """
+    out = {"host": False, "hubs": [], "devices": [], "machines": 0}
+    try:
+        machines = read_user_machines(host, uid, strict=False)
+    except Exception:  # noqa: BLE001
+        machines = []
+    out["machines"] = len(machines)
+    own = _own_host_id(host)
+    for machine in machines:
+        host_id = str(machine.get("host_id") or "")
+        display = str(machine.get("display_name") or "").strip()
+        if not host_id or not display or str(machine.get("status") or "active") == "revoked":
+            continue
+        if own and host_id == own:
+            try:
+                current = _own_host_label(host)
+                cfg = _read_host_config(host)
+                applied_ord = str(cfg.get("host_label_sync_ord") or "")
+                datom_ord = _machine_label_ord(host, uid, host_id)
+                newer = not applied_ord or (datom_ord and datom_ord >= applied_ord)
+                if current != display and newer:
+                    set_fn = getattr(host, "set_host_label", None)
+                    if callable(set_fn):
+                        set_fn(display)
+                        _mark_host_label_ord(host, datom_ord)
+                        out["host"] = True
+            except Exception:  # noqa: BLE001 - other projections still heal
+                log.warning("self machine label heal failed for %s", host_id, exc_info=True)
+        try:
+            out["hubs"].extend(update_hub_label(host, host_id, display))
+        except Exception:  # noqa: BLE001
+            log.warning("hub label heal failed for %s", host_id, exc_info=True)
+        try:
+            out["devices"].extend(update_device_labels_by_host(host, host_id, display))
+        except Exception:  # noqa: BLE001
+            log.warning("device label heal failed for %s", host_id, exc_info=True)
+    out["hubs"] = sorted(set(out["hubs"]))
+    out["devices"] = sorted(set(out["devices"]))
+    return out
+
+
+def _wake_user_sync() -> None:
+    try:
+        from .usersync import _runtime
+
+        rt = _runtime()
+        if rt is not None and hasattr(rt, "notify"):
+            rt.notify()
+    except Exception:  # noqa: BLE001 - the datom is durable; next tick still converges
+        pass
+
+
+def _emit_machine_events(host_id: str, label: str) -> None:
+    try:
+        from agents_relay import events as _events
+
+        payload = {"host_id": host_id, "display_name": label, "label": label}
+        _events.emit_event("devices.changed", dict(payload), workspace="")
+        _events.emit_event("host.changed", dict(payload, host_label=label), workspace="")
+    except Exception:  # noqa: BLE001 - no relay bus in tests/CLI
+        pass
+
+
+def rename_user_machine(host, uid: str, target_id: str, new_label: str, *, node: str = "local") -> dict:
+    """Rename one canonical machine by host_id OR any mapped credential id."""
+    uid = str(uid or "").strip()
+    target = str(target_id or "").strip()
+    label = str(new_label or "").strip()
+    if not uid or not target:
+        raise ValueError("uid and target machine id are required")
+    if not label:
+        raise ValueError("machine label must be non-empty")
+    reconcile_user_machine_directory(host, node=node, strict=False)
+    machines = read_user_machines(host, uid, strict=False)
+    row = next((m for m in machines if str(m.get("host_id") or "") == target), None)
+    if row is None:
+        row = next((m for m in machines if target in (m.get("credential_ids") or [])), None)
+    if row is None:
+        raise ValueError(f"unknown owner-fleet machine: {target}")
+    host_id = str(row.get("host_id") or "")
+    changed = merge_user_machine(host, uid, host_id, node=node, display_name=label)
+    healed = apply_replicated_machine_labels(host, uid)
+    _wake_user_sync()
+    _emit_machine_events(host_id, label)
+    machine = next((m for m in read_user_machines(host, uid, strict=False)
+                    if str(m.get("host_id") or "") == host_id), dict(row))
+    return {"ok": True, "changed": bool(changed), "machine": machine,
+            "host_id": host_id, "display_name": label, "healed": healed}
+
+
 def _decode_store_rows(
     raw_rows: Mapping[str, Mapping[str, str]],
     types: Mapping[str, str],
@@ -712,20 +1244,40 @@ def write_device_sync_row(host, device_id: str, *, sync_mode: str = "", excluded
     else:
         excluded = sorted({str(ws).strip() for ws in excluded_workspaces if str(ws).strip()})
     uid = owner_uid(host, create=False)
+    machine = None
+    machine_credentials: list[str] = []
+    if uid:
+        try:
+            machine = next((m for m in list_user_machines(host, uid)
+                            if str(m.get("host_id") or "") == device_id
+                            or device_id in (m.get("credential_ids") or [])), None)
+        except Exception:  # noqa: BLE001 - unknown machines fall through to legacy proof
+            machine = None
+        if machine is not None:
+            machine_credentials = list(machine.get("credential_ids") or [])
     control_known = bool(uid) and any(
         row.get("device_id") == device_id
         for row in read_user_devices(host, uid))
-    if device_id not in paired_host_devices(host) and not control_known:
+    if device_id not in paired_host_devices(host) and not control_known and machine is None:
         raise ValueError(f"unknown owner-fleet device: {device_id}")
     row["sync_mode"] = mode
     row["excluded_workspaces"] = excluded
     row["updated_at"] = utc_now()
-    data["devices"][device_id] = row
+    config_key = device_id
+    if machine is not None and machine_credentials:
+        config_key = machine_credentials[0]
+    data["devices"][config_key] = row
     _atomic_json_write(device_sync_path(host), data)
     if uid:
-        merge_user_device(
-            host, uid, device_id,
-            sync_mode=mode, excluded_workspaces=excluded)
+        if machine is not None:
+            merge_user_machine(
+                host, uid, str(machine.get("host_id") or device_id),
+                sync_mode=("metadata-only" if mode == "excluded" else mode),
+                excluded_workspaces=excluded)
+        if device_id in machine_credentials or machine is None:
+            merge_user_device(
+                host, uid, device_id,
+                sync_mode=mode, excluded_workspaces=excluded)
     return dict(row)
 
 
@@ -749,23 +1301,355 @@ def owner_link_device_ids(host) -> tuple[list[str], list[str]]:
 
 
 def paired_host_devices(host) -> dict[str, dict]:
-    """Known owner-fleet transport devices, keyed by channel device id."""
-    out: dict[str, dict] = {}
-    try:
-        from agents_relay.devices import load_devices
+    """Owner-fleet transport credentials keyed by channel device id.
 
-        for device_id, meta in (load_devices() or {}).items():
-            if not isinstance(meta, dict) or str(meta.get("role") or "") != "host":
+    Desktop loopback IPC credentials are internal to their physical machine,
+    never separate replicas. They are therefore excluded here even though the
+    canonical ``user_machine`` row still maps them in ``credential_ids``.
+    Owner-marked outbound hub links are this host's credentials on the remote
+    hub and carry the real host label — never the raw hex device id fallback
+    that used to pollute fleet pickers.
+    """
+    out: dict[str, dict] = {}
+    own_host = _own_host_id(host)
+    registry = _read_transport_registry(host)
+    owner_ids, _legacy = owner_link_device_ids(host)
+    owner_set = set(owner_ids)
+    for device_id, meta in registry.items():
+        if str(meta.get("role") or "") != "host":
+            continue
+        did = str(device_id).strip()
+        if not did:
+            continue
+        if _is_loopback_transport_row(host, did, meta) and did not in owner_set:
+            continue
+        row = dict(meta)
+        row.setdefault("host_id", str(meta.get("host_id") or ""))
+        if not row.get("label") or row.get("label") == did:
+            row["label"] = _own_host_label(host) if row.get("host_id") == own_host else _machine_display_fallback(str(row.get("host_id") or did))
+        out[did] = row
+    for did in owner_ids:
+        if did in out:
+            out[did].setdefault("host_id", own_host)
+            out[did]["label"] = _own_host_label(host)
+            out[did]["owner_link"] = True
+            continue
+        meta = registry.get(did) or {}
+        if _is_loopback_transport_row(host, did, meta):
+            # The credential still authenticates this machine upstream; it is
+            # simply not evidence of another machine replica.
+            continue
+        out.setdefault(did, {
+            "label": _own_host_label(host),
+            "host_id": own_host,
+            "role": "host",
+            "owner_link": True,
+        })
+    return dict(sorted(out.items()))
+
+
+def _host_id_from_fleet_keys(host, device_id: str) -> str:
+    """Resolve a legacy credential through any replicated fleet key directory."""
+    device_id = str(device_id or "").strip()
+    if not device_id:
+        return ""
+    try:
+        for ws in host.list_workspaces():
+            store = Path(ws.dir) / "store.db"
+            if not store.is_file():
                 continue
-            did = str(device_id).strip()
-            if did:
-                out[did] = dict(meta)
+            try:
+                rows = read_store_records(store, "fleet_key:")
+            except Exception:  # noqa: BLE001 - one bad ws is no proof either way
+                continue
+            for row in rows:
+                if str(row.get("fleet_key:device_id") or "") != device_id:
+                    continue
+                host_id = str(row.get("fleet_key:host_id") or "").strip()
+                if host_id:
+                    return host_id
     except Exception:  # noqa: BLE001
         pass
-    own, _legacy = owner_link_device_ids(host)
-    for did in own:
-        out.setdefault(did, {"label": did})
-    return dict(sorted(out.items()))
+    return ""
+
+
+def _resolve_legacy_device_host_id(host, device_id: str, machines: list[dict]) -> str:
+    """Best fail-closed host resolution for one legacy user_device row."""
+    did = str(device_id or "").strip()
+    if not did:
+        return ""
+    for machine in machines or []:
+        if did in (machine.get("credential_ids") or []):
+            return str(machine.get("host_id") or "")
+    own = _own_host_id(host)
+    registry = _read_transport_registry(host)
+    meta = registry.get(did) or {}
+    host_id = str(meta.get("host_id") or "").strip()
+    if host_id:
+        return host_id
+    if did in set(owner_link_device_ids(host)[0]):
+        return own
+    for _hub_id, link in _owner_link_rows(host).items():
+        if str(link.get("device_id") or "") == did:
+            return own
+    host_id = _host_id_from_fleet_keys(host, did)
+    if host_id:
+        return host_id
+    # Pre-host-id user_device rows were one-machine-one-credential rows.
+    return did
+
+
+def list_user_machines(host, uid: str, *, strict: bool = False) -> list[dict]:
+    """Canonical machine directory with legacy user_device rows folded in.
+
+    Rolling upgrades are mixed by design: an old peer may only write
+    ``user_device:<uid>/<dev>``. Those rows resolve to their physical
+    ``host_id`` through devices.json, owner hub links, fleet key directories,
+    or the legacy one-credential-one-machine fallback — and never duplicate a
+    canonical machine already carrying that credential.
+    """
+    machines = [dict(row) for row in read_user_machines(host, uid, strict=strict)]
+    by_host = {str(row.get("host_id") or ""): row for row in machines}
+    try:
+        legacy_rows = read_user_devices(host, uid, strict=strict)
+    except Exception:
+        if strict:
+            raise
+        legacy_rows = []
+    for legacy in legacy_rows:
+        did = str(legacy.get("device_id") or "").strip()
+        if not did:
+            continue
+        host_id = _resolve_legacy_device_host_id(host, did, machines)
+        if not host_id:
+            continue
+        row = by_host.get(host_id)
+        if row is not None:
+            creds = list(row.get("credential_ids") or [])
+            if did not in creds:
+                creds.append(did)
+                row["credential_ids"] = sorted(creds)
+                if not row.get("device_id") or row.get("device_id") == row.get("host_id"):
+                    row["device_id"] = did
+            # Legacy revocation is negative evidence even before the peer
+            # learns the canonical machine schema.
+            if str(legacy.get("status") or "") == "revoked":
+                row["status"] = "revoked"
+                row["revoked_at"] = str(legacy.get("revoked_at") or row.get("revoked_at") or "")
+            continue
+        label = str(legacy.get("label") or "").strip()
+        if not label or label == did:
+            label = _machine_display_fallback(host_id)
+        row = {
+            "entity": user_machine_entity(uid, host_id),
+            "uid": uid,
+            "host_id": host_id,
+            "display_name": label,
+            "label": label,
+            "role": "host",
+            "is_hub": False,
+            "os": "",
+            "pubkey": str(legacy.get("pubkey") or ""),
+            "credential_ids": [did],
+            "capabilities": list(legacy.get("capabilities") or []),
+            "status": str(legacy.get("status") or "active"),
+            "sync_mode": str(legacy.get("sync_mode") or "full"),
+            "excluded_workspaces": list(legacy.get("excluded_workspaces") or []),
+            "paired_at": str(legacy.get("paired_at") or ""),
+            "revoked_at": str(legacy.get("revoked_at") or ""),
+            "updated_at": "",
+            "device_id": did,
+            "legacy_folded": True,
+        }
+        by_host[host_id] = row
+        machines.append(row)
+    own = _own_host_id(host)
+    for row in machines:
+        row["is_self"] = bool(own and row.get("host_id") == own)
+    return sorted(machines, key=lambda r: (
+        not bool(r.get("is_self")), str(r.get("display_name") or "").lower(), str(r.get("host_id") or "")))
+
+
+def reconcile_user_machine_directory(
+    host=None,
+    *,
+    node: str = "local",
+    strict: bool = False,
+) -> dict:
+    """Mirror transport/self evidence into canonical ``user_machine:*`` rows.
+
+    Runs idempotently on boot, ownership reconcile, and the devices management
+    surface. It self-registers hub and spoke hosts alike, folds legacy
+    user_device rows, and deduplicates desktop loopback IPC credentials into
+    their physical machine instead of presenting a second replica.
+    """
+    if host is None:
+        from agents_workspace import Host
+
+        host = Host.from_env()
+    uid = owner_uid(host, create=False)
+    if not uid:
+        return {"uid": "", "changed": False, "machines": [], "rows": []}
+    now = utc_now()
+    own = _own_host_id(host)
+    existing_rows, raw, types = _read_user_machine_state(host, uid, strict=strict)
+    existing_by_host = {str(row.get("host_id") or ""): row for row in existing_rows}
+    groups = _owner_machine_credentials(host)
+    if own:
+        groups.setdefault(own, {})
+    cfg = read_device_sync(host).get("devices", {})
+    records: dict[str, dict] = {}
+    merged_by_host = dict(existing_by_host)
+    for host_id, credentials in sorted(groups.items()):
+        if not host_id:
+            continue
+        existing = existing_by_host.get(host_id) or {}
+        cred_rows = list((credentials or {}).values())
+        credential_ids = sorted(str(row.get("device_id") or "") for row in cred_rows if str(row.get("device_id") or ""))
+        # Preserve replicated credential mappings, then union local transport
+        # evidence. This is what lets a rolling peer recognize older rows.
+        for did in (existing.get("credential_ids") or []):
+            if did and did not in credential_ids:
+                credential_ids.append(did)
+        credential_ids = sorted(set(credential_ids))
+        labels = [str(row.get("label") or "").strip() for row in cred_rows
+                  if str(row.get("label") or "").strip()
+                  and str(row.get("label") or "").strip() != str(row.get("device_id") or "")]
+        existing_display = str(existing.get("display_name") or "").strip()
+        fallback_display = _machine_display_fallback(host_id)
+        fresh_display = _own_host_label(host) if host_id == own else (labels[0] if labels else "")
+        # Replicated display_name is fleet-authoritative. Local host/device
+        # labels only seed a new machine or repair an auto-generated fallback;
+        # they must never overwrite a fleet rename on the next reconcile.
+        display = fresh_display if (not existing_display or existing_display == fallback_display) else ""
+        pubkey = _local_device_did() if host_id == own else ""
+        capabilities: list = []
+        for row in cred_rows:
+            if not pubkey:
+                pubkey = str(row.get("pubkey_did") or row.get("pubkey") or "")
+            caps = row.get("capabilities")
+            if isinstance(caps, list):
+                for cap in caps:
+                    if cap not in capabilities:
+                        capabilities.append(cap)
+        first_cred = credential_ids[0] if credential_ids else ""
+        local_cfg = cfg.get(host_id) if isinstance(cfg.get(host_id), dict) else {}
+        if not local_cfg and first_cred:
+            local_cfg = cfg.get(first_cred) if isinstance(cfg.get(first_cred), dict) else {}
+        row = {
+            "display_name": display,
+            "role": ("hub" if host_id == own and _host_serves_inbound_hub(host) else "host"),
+            "os": _machine_host_os() if host_id == own else str(existing.get("os") or ""),
+            "pubkey": pubkey,
+            "credential_ids": credential_ids,
+            "capabilities": capabilities,
+            "sync_mode": str(local_cfg.get("sync_mode") or existing.get("sync_mode") or "full"),
+            "excluded_workspaces": list(local_cfg.get("excluded_workspaces") or existing.get("excluded_workspaces") or []),
+        }
+        if not display:
+            row.pop("display_name", None)
+        if not row.get("os"):
+            row.pop("os", None)
+        if not row.get("pubkey"):
+            row.pop("pubkey", None)
+        attrs = _user_machine_attrs(host_id, existing, row, now=now)
+        entity = user_machine_entity(uid, host_id)
+        records[entity] = attrs
+        logical = {"entity": entity, **attrs}
+        merged_by_host[host_id] = _normalize_user_machine_rows([logical], uid)[0]
+
+    # Fold legacy user_device rows. Rows for same-host desktop loopback IPC
+    # collapse into the self machine and therefore disappear from fleet display
+    # without losing credential mapping or revocation evidence.
+    try:
+        legacy_rows = read_user_devices(host, uid, strict=strict)
+    except Exception:
+        if strict:
+            raise
+        legacy_rows = []
+    folded_legacy = 0
+    current_rows = list(merged_by_host.values())
+    for legacy in legacy_rows:
+        did = str(legacy.get("device_id") or "").strip()
+        if not did:
+            continue
+        host_id = _resolve_legacy_device_host_id(host, did, current_rows)
+        if not host_id:
+            continue
+        existing = merged_by_host.get(host_id)
+        if existing is None:
+            label = str(legacy.get("label") or "")
+            if not label or label == did:
+                label = _machine_display_fallback(host_id)
+            row = {
+                "display_name": label,
+                "role": "host",
+                "os": "",
+                "pubkey": str(legacy.get("pubkey") or ""),
+                "credential_ids": [did],
+                "capabilities": legacy.get("capabilities") if isinstance(legacy.get("capabilities"), (list, dict)) else [],
+                "status": str(legacy.get("status") or "active"),
+                "sync_mode": str(legacy.get("sync_mode") or "full"),
+                "excluded_workspaces": list(legacy.get("excluded_workspaces") or []),
+                "paired_at": str(legacy.get("paired_at") or now),
+                "revoked_at": legacy.get("revoked_at") or None,
+            }
+            existing = _normalize_user_machine_rows([
+                {"entity": user_machine_entity(uid, host_id),
+                 **_user_machine_attrs(host_id, {}, row, now=now)}
+            ], uid)[0]
+            merged_by_host[host_id] = existing
+            current_rows.append(existing)
+            folded_legacy += 1
+        else:
+            creds = list(existing.get("credential_ids") or [])
+            changed_machine = False
+            if did not in creds:
+                creds.append(did)
+                existing["credential_ids"] = sorted(creds)
+                changed_machine = True
+            if str(legacy.get("status") or "") == "revoked" and existing.get("status") != "revoked":
+                existing["status"] = "revoked"
+                existing["revoked_at"] = str(legacy.get("revoked_at") or now)
+                changed_machine = True
+            if changed_machine:
+                folded_legacy += 1
+            # Persist the union/revocation into the canonical entity.
+            row = dict(existing)
+            attrs = _user_machine_attrs(host_id, existing, row, now=now)
+            records[user_machine_entity(uid, host_id)] = attrs
+            continue
+        attrs = _user_machine_attrs(host_id, {}, {
+            "display_name": existing.get("display_name"),
+            "role": existing.get("role"),
+            "os": existing.get("os"),
+            "pubkey": existing.get("pubkey"),
+            "credential_ids": existing.get("credential_ids"),
+            "capabilities": existing.get("capabilities"),
+            "status": existing.get("status"),
+            "sync_mode": existing.get("sync_mode"),
+            "excluded_workspaces": existing.get("excluded_workspaces"),
+            "paired_at": existing.get("paired_at"),
+            "revoked_at": existing.get("revoked_at"),
+        }, now=now)
+        records[user_machine_entity(uid, host_id)] = attrs
+
+    write_error = ""
+    try:
+        changed = upsert_store_records(
+            user_store_path(host, uid), records, node=node,
+            write_timeout=0.5, _current=raw, _types=types)
+    except Exception as exc:
+        if strict:
+            raise
+        write_error = str(exc)
+        log.warning("user %s: user_machine mirror batch failed", uid, exc_info=True)
+        changed = False
+    healed = apply_replicated_machine_labels(host, uid)
+    rows = list_user_machines(host, uid, strict=strict)
+    return {"uid": uid, "changed": bool(changed), "machines": sorted(by for by in merged_by_host),
+            "rows": rows, "folded_legacy": folded_legacy,
+            "store_write_error": write_error, "healed": healed}
 
 
 def enforce_revoked_transport_devices(
@@ -909,12 +1793,25 @@ def revoke_user_device_everywhere(host, device_id: str, *, node: str = "local") 
         try:
             rows = [row for row in read_user_devices(host, uid)
                     if row.get("device_id") == device_id]
-            if not rows:
-                continue
-            changed = merge_user_device(
-                host, uid, device_id, status="revoked", revoked_at=utc_now(),
-                node=node) or changed
-            touched.append(uid)
+            matched = bool(rows)
+            if rows:
+                changed = merge_user_device(
+                    host, uid, device_id, status="revoked", revoked_at=utc_now(),
+                    node=node) or changed
+            try:
+                machines = [m for m in list_user_machines(host, uid)
+                            if device_id in (m.get("credential_ids") or [])
+                            or str(m.get("host_id") or "") == device_id]
+                matched = matched or bool(machines)
+                for machine in machines:
+                    changed = merge_user_machine(
+                        host, uid, str(machine.get("host_id") or ""),
+                        status="revoked", revoked_at=utc_now(), node=node) or changed
+            except Exception as exc:  # noqa: BLE001 - legacy control row is already closed
+                log.warning("user %s: machine %s revoke projection failed: %s",
+                            uid, device_id, exc)
+            if matched:
+                touched.append(uid)
         except Exception as exc:  # noqa: BLE001 - one bad plane must not reopen the rest
             log.warning("user %s: device %s revoke projection failed: %s",
                         uid, device_id, exc)
@@ -981,7 +1878,7 @@ def user_store_only_derivable_control_plane(user) -> bool:
             conn.close()
     except Exception:  # noqa: BLE001 - unreadable state is never fresh
         return False
-    derivable = ("user_device:", "user_ws:")
+    derivable = ("user_device:", "user_machine:", "user_ws:")
     # The boot migration seeds exactly one uncustomized main-client file and
     # then projects it.  Those default rows are derivable in the same sense as
     # the ownership catalog rows; created_at is only the local seed timestamp.
@@ -1078,6 +1975,157 @@ def install_device_revoke_compat() -> None:
     devices.revoke_device = wrapped
 
 
+def read_user_devices_with_machines(
+    host,
+    uid: str,
+    *,
+    strict: bool = False,
+    transport_fallback: bool | None = None,
+) -> list[dict]:
+    """Effective device rows compiled from canonical machines + legacy rows.
+
+    ``user_machine`` is authoritative when present. Legacy ``user_device``
+    rows remain input for rolling upgrades. On the owner plane the local
+    host-role transport registry is also immediate positive evidence, so a
+    freshly paired machine is admitted atomically before the next 60s legacy
+    JSON projection pass. Revocation/exclusion always wins over positive
+    fallback evidence.
+    """
+    uid = str(uid or "").strip()
+    if transport_fallback is None:
+        transport_fallback = bool(uid and uid == owner_uid(host, create=False))
+    legacy_rows = []
+    try:
+        legacy_rows = read_user_devices(host, uid, strict=strict)
+    except Exception:
+        if strict:
+            raise
+    try:
+        machine_rows = list_user_machines(host, uid, strict=strict)
+    except Exception:
+        if strict:
+            raise
+        machine_rows = []
+    merged: dict[str, dict] = {}
+    for row in legacy_rows:
+        did = str(row.get("device_id") or "").strip()
+        if did:
+            merged[did] = dict(row)
+    machine_by_credential: dict[str, dict] = {}
+    machine_by_host: dict[str, dict] = {}
+    for machine in machine_rows:
+        machine_by_host[str(machine.get("host_id") or "")] = machine
+        for did in (machine.get("credential_ids") or []):
+            machine_by_credential[str(did)] = machine
+        if not machine.get("credential_ids") and machine.get("host_id"):
+            machine_by_credential[str(machine.get("host_id"))] = machine
+    for did, machine in machine_by_credential.items():
+        if not did:
+            continue
+        base = dict(merged.get(did) or {})
+        base.update({
+            "uid": uid,
+            "device_id": did,
+            "pubkey": str(machine.get("pubkey") or base.get("pubkey") or ""),
+            "label": str(machine.get("display_name") or base.get("label") or did),
+            "capabilities": machine.get("capabilities") if isinstance(machine.get("capabilities"), (list, dict)) else base.get("capabilities", []),
+            "status": str(machine.get("status") or base.get("status") or "active"),
+            "sync_mode": str(machine.get("sync_mode") or base.get("sync_mode") or "full"),
+            "excluded_workspaces": list(machine.get("excluded_workspaces") or base.get("excluded_workspaces") or []),
+            "paired_at": str(machine.get("paired_at") or base.get("paired_at") or ""),
+            "revoked_at": str(machine.get("revoked_at") or base.get("revoked_at") or ""),
+            "host_id": str(machine.get("host_id") or ""),
+            "machine": True,
+        })
+        merged[did] = base
+    if transport_fallback:
+        cfg = read_device_sync(host).get("devices", {})
+        for _host_id, credentials in _owner_machine_credentials(host).items():
+            for did, meta in credentials.items():
+                did = str(did or "").strip()
+                if not did:
+                    continue
+                machine = machine_by_credential.get(did)
+                if machine is not None and str(machine.get("status") or "") == "revoked":
+                    continue
+                local_cfg = cfg.get(did) if isinstance(cfg.get(did), dict) else {}
+                row = dict(merged.get(did) or {})
+                row.update({
+                    "uid": uid,
+                    "device_id": did,
+                    "pubkey": str(meta.get("pubkey_did") or meta.get("pubkey") or row.get("pubkey") or ""),
+                    "label": str((machine or {}).get("display_name") or meta.get("label") or row.get("label") or did),
+                    "capabilities": meta.get("capabilities") if isinstance(meta.get("capabilities"), (list, dict)) else row.get("capabilities", []),
+                    "status": str(row.get("status") or "active"),
+                    "sync_mode": str(local_cfg.get("sync_mode") or row.get("sync_mode") or (machine or {}).get("sync_mode") or "full"),
+                    "excluded_workspaces": list(local_cfg.get("excluded_workspaces") or row.get("excluded_workspaces") or (machine or {}).get("excluded_workspaces") or []),
+                    "host_id": str(meta.get("host_id") or (machine or {}).get("host_id") or ""),
+                    "transport_known": True,
+                })
+                # Negative replicated evidence is stronger than local positive
+                # pairing evidence; a tombstoned row never reopens.
+                if row.get("status") != "revoked":
+                    row["status"] = "active"
+                merged[did] = row
+    return sorted((dict(row) for row in merged.values()),
+                  key=lambda row: str(row.get("device_id") or ""))
+
+
+def install_atomic_workspace_admission() -> bool:
+    """Patch Workspace.allows_device onto the uid EffectiveDeviceSet seam.
+
+    agents-workspace's legacy method reads only the one-release JSON
+    projection. Pairing/replication writes the uid control plane first, so
+    waiting for that projection caused a transient 403 on a freshly paired
+    owner machine. This wrapper keeps the legacy result, then evaluates the
+    same fail-closed compiler used by hub op ingest. It never widens local
+    workspaces and never overrides revoked/excluded rows.
+    """
+    try:
+        from agents_workspace import Host, Workspace
+    except Exception:  # noqa: BLE001 - workspace package absent in narrow unit tests
+        return False
+    original = Workspace.allows_device
+    if getattr(original, "_klanker_atomic_admission", False):
+        return True
+
+    def allows_device(self, device_id: str) -> bool:
+        try:
+            if bool(original(self, device_id)):
+                return True
+        except Exception:  # noqa: BLE001 - fall through to strict compiler
+            pass
+        device_id = str(device_id or "").strip()
+        if not device_id:
+            return False
+        try:
+            syncable = getattr(self, "is_syncable", None)
+            if callable(syncable) and not syncable():
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+        try:
+            host = getattr(self, "host", None) or Host.from_env()
+            return device_id in compile_workspace_devices(host, self, strict=False)
+        except Exception:  # noqa: BLE001 - compile uncertainty is denial
+            return False
+
+    allows_device._klanker_atomic_admission = True  # type: ignore[attr-defined]
+    allows_device._klanker_original = original  # type: ignore[attr-defined]
+    Workspace.allows_device = allows_device
+    return True
+
+
+def owner_fleet_device_row(host, uid: str, device_id: str) -> dict | None:
+    """One effective owner-fleet credential row, or None when unknown."""
+    device_id = str(device_id or "").strip()
+    if not uid or not device_id:
+        return None
+    rows = [row for row in read_user_devices_with_machines(host, uid)
+            if str(row.get("device_id") or "") == device_id]
+    return dict(rows[0]) if rows else None
+
+
 def reconcile_user_sync_hosts(host=None, *, node: str = "local", force: bool = False,
                              device_rows: list[dict] | None = None) -> dict:
     """Compile ``user.json.sync_hosts`` from active ``user_device:*`` rows.
@@ -1096,7 +2144,8 @@ def reconcile_user_sync_hosts(host=None, *, node: str = "local", force: bool = F
         return {"changed": False, "hosts": [], "reason": "no-owner-user"}
     user = host.user(uid)
     existing = {str(d).strip() for d in (user.sync_hosts or ()) if str(d).strip()}
-    devices = device_rows if device_rows is not None else read_user_devices(host, uid)
+    devices = device_rows if device_rows is not None else read_user_devices_with_machines(
+        host, uid, transport_fallback=uid_v2_complete(host))
     if not devices:
         return {"changed": False, "hosts": sorted(existing), "reason": "no-user-device-rows"}
     revoked = {r["device_id"] for r in devices if r.get("status") == "revoked"}
@@ -1282,7 +2331,7 @@ def compile_workspace_devices(host, ws, *, strict: bool = True) -> frozenset[str
             "status": "active",
         })
     uids = {str(row.get("uid") or "") for row in members if str(row.get("uid") or "")}
-    devices_by_uid = {member_uid: read_user_devices(host, member_uid) for member_uid in sorted(uids)}
+    devices_by_uid = {member_uid: read_user_devices_with_machines(host, member_uid) for member_uid in sorted(uids)}
     legacy_hosts = frozenset(str(d) for d in (getattr(ws, "sync_hosts", None) or ()) if str(d))
     control_plane_present = bool(persisted_members) or any(devices_by_uid.values())
     if not control_plane_present and not uid_v2_complete(host):
@@ -1391,6 +2440,9 @@ def reconcile_user_wide_state(host=None, *, node: str = "local") -> dict:
     stats["uid"] = uid
     if not uid:
         return stats
+    machine_stats = reconcile_user_machine_directory(host, node=node)
+    stats["machines"] = list(machine_stats.get("machines") or [])
+    stats["changed"] = bool(machine_stats.get("changed")) or stats["changed"]
     dev = reconcile_user_device_directory(host, node=node)
     stats["devices"] = list(dev.get("devices") or [])
     stats["changed"] = bool(dev.get("changed")) or stats["changed"]
@@ -1457,6 +2509,7 @@ def migrate_uid_v2_control_plane(host=None, *, node: str = "local") -> dict:
     if not uid:
         out["error"] = "no-owner-user"
         return out
+    reconcile_user_machine_directory(host, node=node)
     reconcile_user_device_directory(host, node=node)
     enroll_local_workspaces(host, node=node)
     reconcile_user_sync_hosts(host, node=node, force=True)

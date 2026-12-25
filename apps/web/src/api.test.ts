@@ -523,6 +523,54 @@ test("management requests honor their explicit timeout instead of hanging foreve
   }
 });
 
+test("sync v2 owner-device and calm-status endpoints use the canonical wire contract", async () => {
+  const inst = remoteInst("http://r");
+  const { calls, restore } = stubFetch(async (url, init) => {
+    if (url === "http://r/v1/devices" && !init?.method) {
+      return jsonRes({
+        ok: true,
+        uid: "u_owner",
+        workspaces: [{ id: "alpha", label: "Alpha" }],
+        devices: [{ device_id: "dev-mac", host_id: "host-mac", label: "MacBook", display_name: "MacBook", is_self: true, online: true, status: "active" }],
+      });
+    }
+    if (url === "http://r/v1/devices/host-mac" && init?.method === "PATCH") {
+      return jsonRes({ ok: true, device_id: "dev-mac", host_id: "host-mac", label: "Fleet Mac", display_name: "Fleet Mac" });
+    }
+    if (url === "http://r/v1/sync/status") {
+      return jsonRes({ ok: true, phase: "syncing", hub_connected: true, synced_count: 4, total_count: 7, workspaces: { alpha: { state: "bootstrapping" } } });
+    }
+    if (url === "http://r/v1/workspaces") {
+      return jsonRes({ workspaces: [{ id: "alpha", label: "Alpha", sync_policy: "synced", shared_externally: true, shared_member_count: 3, sync_state: "syncing" }] });
+    }
+    return jsonRes({}, 404);
+  });
+  try {
+    const fleet = await api.listOwnerDeviceFleet(inst);
+    assert.equal(fleet.uid, "u_owner");
+    assert.equal(fleet.workspaces?.[0]?.id, "alpha");
+    assert.equal(fleet.devices[0].host_id, "host-mac");
+
+    await api.patchOwnerDevice(inst, "host-mac", { sync_mode: "metadata-only", excluded_workspaces: ["alpha"] });
+    await api.renameOwnerDevice(inst, "host-mac", "Fleet Mac");
+    const patches = calls.filter((c) => c.url === "http://r/v1/devices/host-mac" && c.init?.method === "PATCH");
+    assert.equal(patches.length, 2, "canonical owner-machine PATCHes missing");
+    assert.deepEqual(JSON.parse(String(patches[0].init?.body)), { sync_mode: "metadata-only", excluded_workspaces: ["alpha"] });
+    assert.deepEqual(JSON.parse(String(patches[1].init?.body)), { label: "Fleet Mac", display_name: "Fleet Mac" });
+
+    const status = await api.fetchSyncStatus(inst);
+    assert.equal(status.phase, "syncing");
+    assert.equal(status.workspaces?.alpha?.state, "bootstrapping");
+
+    const rows = await api.listWorkspaces(inst);
+    assert.equal(rows[0].shared_externally, true);
+    assert.equal(rows[0].shared_member_count, 3);
+    assert.equal(rows[0].sync_state, "syncing");
+  } finally {
+    restore();
+  }
+});
+
 test("model pick API carries user/options and preserves resolution provenance", async () => {
   reset();
   const inst = remoteInst("http://r");

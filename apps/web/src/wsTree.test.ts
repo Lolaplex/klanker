@@ -64,88 +64,83 @@ describe("dedupeWorkspaces", () => {
 });
 
 describe("wsSyncBadge", () => {
-  it("reads local when policy is local or absent (fail-closed)", () => {
-    assert.deepEqual(wsSyncBadge({}, null), {
-      kind: "local",
+  const status = (state: string, error?: string) => ({
+    ok: true,
+    phase: "synced",
+    hub_connected: true,
+    synced_count: 1,
+    total_count: 1,
+    workspaces: { wsA: { state, error } },
+  });
+
+  it("keeps ordinary own replicated workspaces invisible", () => {
+    assert.deepEqual(wsSyncBadge({ id: "wsA" }, null), { kind: "none", count: 0, tooltip: "" });
+    assert.deepEqual(wsSyncBadge({ id: "wsA", sync_policy: "synced", sync_hosts: ["dev_1", "dev_2"] }, hosts()), {
+      kind: "none",
       count: 0,
-      tooltip: "local — never leaves this host",
+      tooltip: "",
     });
-    assert.deepEqual(wsSyncBadge({ sync_policy: "local" }, hosts({ sync_policy: "local" })), {
-      kind: "local",
+    assert.deepEqual(wsSyncBadge({ id: "wsA", sync_policy: "shared", sync_hosts: ["d1", "d2"] }, null), {
+      kind: "none",
       count: 0,
-      tooltip: "local — never leaves this host",
+      tooltip: "",
     });
   });
 
-  it("reports offline warning instead of fake cloud count when hub rejects sync", () => {
-    const out = wsSyncBadge(
-      { sync_policy: "synced", sync_hosts: ["dev_self"] },
+  it("shows a compact lock only for an explicit local-only opt-out", () => {
+    assert.deepEqual(wsSyncBadge({ id: "wsA", sync_policy: "local" }, hosts({ sync_policy: "local" })), {
+      kind: "local",
+      count: 0,
+      tooltip: "Local only — stays on this device",
+    });
+  });
+
+  it("uses a calm syncing badge for bootstrap/sync states, never offline red", () => {
+    for (const state of ["bootstrapping", "syncing"]) {
+      assert.deepEqual(wsSyncBadge({ id: "wsA", sync_policy: "synced" }, hosts(), status(state)), {
+        kind: "syncing",
+        count: 0,
+        tooltip: "Syncing workspace…",
+      });
+      assert.deepEqual(wsSyncBadge({ id: "wsA", sync_policy: "synced", sync_state: state }, hosts()), {
+        kind: "syncing",
+        count: 0,
+        tooltip: "Syncing workspace…",
+      });
+    }
+  });
+
+  it("reports honest offline/rejected/error states", () => {
+    const rejected = wsSyncBadge(
+      { id: "wsA", sync_policy: "synced", sync_hosts: ["dev_self"] },
       hosts({ sync_rejected: true, sync_error: "ID collides on hub" })
     );
-    assert.equal(out.kind, "offline");
-    assert.equal(out.count, 0);
-    assert.ok(out.tooltip.includes("ID collides on hub"));
-  });
-
-  it("counts member hosts for synced and normalizes legacy shared rows", () => {
-    const h = hosts({
-      hosts: [
-        { device_id: "d1", label: "a", role: "owner", self: true, online: true, via: "", last_seen: 0, status: "", leases: [] },
-        { device_id: "d2", label: "b", role: "member", self: false, online: true, via: "", last_seen: 0, status: "", leases: [] },
-      ],
-    });
-    assert.deepEqual(wsSyncBadge({ sync_policy: "synced" }, h), {
-      kind: "synced",
-      count: 2,
-      tooltip: "synced · 2 hosts",
-    });
-    assert.deepEqual(wsSyncBadge({ sync_policy: "shared" }, hosts({ sync_policy: "shared", hosts: h.hosts })), {
-      kind: "synced",
-      count: 2,
-      tooltip: "synced · 2 hosts",
-    });
-    // No hosts payload → the ws row's policy and allowlist drive the badge.
-    assert.deepEqual(wsSyncBadge({ sync_policy: "shared", sync_hosts: ["d1", "d2"] }, null), {
-      kind: "synced",
-      count: 2,
-      tooltip: "synced · 2 hosts",
-    });
-  });
-
-  it("canonicalizes duplicate spoke self aliases before counting synced hosts", () => {
-    const h = hosts({
-      self_device_id: "d-self",
-      hosts: [
-        { device_id: "d-self", label: "laptop", role: "owner", self: false, online: true, via: "channel", last_seen: 0, status: "", leases: [] },
-        { device_id: "host_alias_self", label: "laptop", role: "owner", self: true, online: true, via: "local", last_seen: 0, status: "", leases: [] },
-        { device_id: "d-peer", label: "peer", role: "member", self: false, online: true, via: "hub", last_seen: 0, status: "", leases: [] },
-      ],
-    });
-    assert.deepEqual(wsSyncBadge({ sync_policy: "synced" }, h), {
-      kind: "synced",
-      count: 2,
-      tooltip: "synced · 2 hosts",
-    });
-  });
-
-  it("reads offline when the synced hub has no connected devices", () => {
+    assert.equal(rejected.kind, "offline");
+    assert.ok(rejected.tooltip.includes("ID collides on hub"));
     assert.deepEqual(
-      wsSyncBadge({ sync_policy: "synced" }, hosts({ hub_offline: true })),
+      wsSyncBadge({ id: "wsA", sync_policy: "synced" }, hosts({ hub_offline: true })),
       { kind: "offline", count: 0, tooltip: "offline — no connected devices on the hub" }
+    );
+    assert.deepEqual(
+      wsSyncBadge({ id: "wsA", sync_policy: "synced" }, hosts(), status("error", "write denied")),
+      { kind: "offline", count: 0, tooltip: "write denied" }
+    );
+  });
+
+  it("uses the people badge only when shared with other users", () => {
+    assert.deepEqual(
+      wsSyncBadge({ id: "wsA", sync_policy: "synced", shared_externally: true, shared_member_count: 3 }, hosts()),
+      { kind: "shared", count: 3, tooltip: "Shared workspace" }
+    );
+    assert.deepEqual(
+      wsSyncBadge({ id: "wsA", sync_policy: "synced" }, hosts({ shared_externally: true, shared_member_count: 2 })),
+      { kind: "shared", count: 2, tooltip: "Shared workspace" }
     );
   });
 
   it("never emits a multi-word badge label — count + tooltip only (klanker#158)", () => {
-    // The U03 regression: a `SYNCED 2 HOSTS` text pill crushed the ws title
-    // to 0px. The compact contract is numeric count + tooltip words.
-    const h = hosts({
-      hosts: [
-        { device_id: "d1", label: "a", role: "owner", self: true, online: true, via: "", last_seen: 0, status: "", leases: [] },
-        { device_id: "d2", label: "b", role: "member", self: false, online: true, via: "", last_seen: 0, status: "", leases: [] },
-      ],
-    });
-    for (const ws of [{}, { sync_policy: "local" }, { sync_policy: "synced" }, { sync_policy: "shared" }]) {
-      const badge = wsSyncBadge(ws, h);
+    for (const ws of [{ id: "wsA" }, { id: "wsA", sync_policy: "local" }, { id: "wsA", sync_policy: "synced" }, { id: "wsA", sync_policy: "shared" }]) {
+      const badge = wsSyncBadge(ws, hosts());
       assert.equal(typeof badge.count, "number");
       assert.equal(typeof badge.tooltip, "string");
       assert.ok(!("label" in badge), "badge must not carry a renderable text label");

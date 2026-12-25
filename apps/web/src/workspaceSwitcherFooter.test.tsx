@@ -97,7 +97,7 @@ describe("WorkspaceSwitcherFooter shared menu contract", () => {
     const r = await renderInDom(React.createElement(WorkspaceSwitcherFooter, {
       workspaces: rows,
       activeWs: rows[0],
-      badgeOf: () => ({ kind: "synced" as const, count: 2, tooltip: "synced · 2 hosts" }),
+      badgeOf: () => ({ kind: "shared" as const, count: 2, tooltip: "Shared workspace" }),
       iconMode: false,
       onSwitchWorkspace: (id) => switched.push(id),
       onNewWorkspace: () => {},
@@ -112,7 +112,7 @@ describe("WorkspaceSwitcherFooter shared menu contract", () => {
       assert.ok(list.textContent?.includes("mainpc"), "workspace label missing");
       assert.equal(list.textContent?.includes("ws_0458a6092b45"), false, "raw workspace id rendered despite a label");
       assert.equal(document.querySelector(`[data-workspace-id="${rows[0].id}"]`)?.getAttribute("data-active"), "true", "active row state missing");
-      assert.ok(document.querySelector('[aria-label="synced · 2 hosts"]'), "sync badge missing");
+      assert.ok(document.querySelector('[aria-label="Shared workspace"]'), "shared workspace badge missing");
       for (const label of ["Workspace settings", "Share / Invite", "New workspace", "Join shared workspace"]) {
         assert.ok(document.body.textContent?.includes(label), `${label} missing`);
       }

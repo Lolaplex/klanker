@@ -309,7 +309,6 @@ const ConnectToDeviceForm: React.FC<{ onClose: () => void; onConnected?: () => v
         url: origin,
         code: credential,
         label,
-        hub_label: cleanHubInput(origin),
       });
       if (!res.ok) throw new Error(res.error || "device connect failed");
       writeRecentHub(origin);

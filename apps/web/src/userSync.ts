@@ -1,4 +1,4 @@
-import type { HubDevice, HubLinksState, UserSyncPatch } from "./types/klanker";
+import type { HubDevice, HubLinksState, OwnerDeviceRow, UserSyncPatch } from "./types/klanker";
 
 /** Device-id grammar shared with the workspace sync_hosts write contract.
  *  The registry lookup is the real trust decision; this only catches malformed
@@ -39,7 +39,7 @@ function isHostDevice(device: HubDevice): boolean {
  *  represented as host-shaped rows so a spoke can keep its own upload id in
  *  sync_hosts even though that id lives in the remote hub's registry, not the
  *  local `/v1/hub/devices` registry. Legacy rows are never included. */
-export function ownerLinkHostDevices(state: HubLinksState | null | undefined): HubDevice[] {
+export function ownerLinkHostDevices(state: HubLinksState | null | undefined, localHostLabel = ""): HubDevice[] {
   const out: HubDevice[] = [];
   const seen = new Set<string>();
   for (const link of state?.links || []) {
@@ -48,7 +48,7 @@ export function ownerLinkHostDevices(state: HubLinksState | null | undefined): H
     seen.add(id);
     out.push({
       id,
-      label: `This device via ${link.label || link.hub_id || "hub"}`,
+      label: (localHostLabel || "This device").trim(),
       host_id: link.hub_id,
       role: "host",
       created_at: link.connected_at || 0,
@@ -60,15 +60,53 @@ export function ownerLinkHostDevices(state: HubLinksState | null | undefined): H
   return out;
 }
 
+function ownerDeviceActive(device: OwnerDeviceRow): boolean {
+  return String(device.status || "active").toLowerCase() !== "revoked";
+}
+
+/** Canonical `/v1/devices` owner machines are the primary user-plane host
+ *  evidence in sync v2. Client-shaped rows are the only explicit exclusion;
+ *  older rows without a role still count because `/v1/devices` is already
+ *  owner-fleet proof. */
+export function canonicalUserSyncHostDevices(ownerDevices: readonly OwnerDeviceRow[] | undefined): HubDevice[] {
+  const out: HubDevice[] = [];
+  const seen = new Set<string>();
+  for (const device of ownerDevices || []) {
+    const id = (device.device_id || "").trim();
+    const role = String(device.role || "host").toLowerCase();
+    if (!ownerDeviceActive(device) || !USER_SYNC_DEVICE_ID_RE.test(id) || seen.has(id)) continue;
+    if (role === "client" || role === "ws_member") continue;
+    seen.add(id);
+    out.push({
+      id,
+      label: (device.display_name || device.label || device.host_id || id).trim(),
+      host_id: device.host_id || "",
+      role: role === "hub" ? "host" : role || "host",
+      created_at: Number(device.created_at || device.paired_at || 0) || 0,
+      last_seen: Number(device.last_seen || 0) || 0,
+      has_token: false,
+      connected: device.online === true,
+    });
+  }
+  return out;
+}
+
 /** Registry-backed host candidates. ws_member/client rows and unknown-shaped
  *  ids are excluded here so the UI cannot offer them as user-plane hosts. */
 export function userSyncHostDevices(
   devices: readonly HubDevice[],
   linkState?: HubLinksState | null,
+  ownerDevices?: readonly OwnerDeviceRow[],
+  localHostLabel = "",
 ): HubDevice[] {
-  const merged: HubDevice[] = [...devices];
-  const known = new Set(devices.map((d) => d.id));
-  for (const device of ownerLinkHostDevices(linkState)) {
+  const merged: HubDevice[] = [];
+  const known = new Set<string>();
+  for (const device of [...canonicalUserSyncHostDevices(ownerDevices), ...devices]) {
+    if (known.has(device.id)) continue;
+    known.add(device.id);
+    merged.push(device);
+  }
+  for (const device of ownerLinkHostDevices(linkState, localHostLabel)) {
     if (known.has(device.id)) continue;
     known.add(device.id);
     merged.push(device);
@@ -90,10 +128,12 @@ export function userSyncHostChoices(
   currentHosts: readonly string[] | undefined,
   devices: readonly HubDevice[],
   linkState?: HubLinksState | null,
+  ownerDevices?: readonly OwnerDeviceRow[],
+  localHostLabel = "",
 ): UserSyncHostChoice[] {
   const current = cleanUserSyncHostIds(currentHosts);
   const selected = new Set(current);
-  const hosts = userSyncHostDevices(devices, linkState);
+  const hosts = userSyncHostDevices(devices, linkState, ownerDevices, localHostLabel);
   const known = new Set(hosts.map((d) => d.id));
   const rows: UserSyncHostChoice[] = hosts.map((d) => ({
     id: d.id,
@@ -114,8 +154,10 @@ export function unknownUserSyncHosts(
   selectedHosts: readonly string[] | undefined,
   devices: readonly HubDevice[],
   linkState?: HubLinksState | null,
+  ownerDevices?: readonly OwnerDeviceRow[],
+  localHostLabel = "",
 ): string[] {
-  const hostIds = new Set(userSyncHostDevices(devices, linkState).map((d) => d.id));
+  const hostIds = new Set(userSyncHostDevices(devices, linkState, ownerDevices, localHostLabel).map((d) => d.id));
   return cleanUserSyncHostIds(selectedHosts).filter((id) => !hostIds.has(id));
 }
 

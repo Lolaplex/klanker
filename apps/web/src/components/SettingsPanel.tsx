@@ -19,6 +19,7 @@ import {
   profileMemberKey,
   profileMemoryIndexKey,
   profileUserKey,
+  syncStatusKey,
 } from "../hooks/useSWR";
 import { providerCatalogKey, providerRowsKey } from "../services/sessionCache";
 import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type QuickAskConfig } from "../services/desktopApi";
@@ -159,6 +160,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     prefetchSWR(devicesHubDevicesKey(devicesInst.id), () => api.fetchHubDevices(devicesInst, managementOptions), { ttlMs: 15_000, persist: "session" });
     prefetchSWR(devicesHubLeasesKey(devicesInst.id), () => api.fetchHubLeases(devicesInst, managementOptions), { ttlMs: 10_000, persist: "session" });
     prefetchSWR(devicesHostInfoKey(devicesInst.id), () => api.fetchHostInfo(devicesInst, managementOptions), { ttlMs: 60_000, persist: "session" });
+    prefetchSWR(syncStatusKey(devicesInst.id), () => api.fetchSyncStatus(devicesInst, managementOptions), { ttlMs: 10_000, persist: "session" });
     if (!deviceMgmtWorkspaces) {
       prefetchSWR(devicesWorkspacesKey(devicesInst.id), () => api.listWorkspaces(devicesInst, managementOptions), { ttlMs: 60_000, persist: "session" });
     }

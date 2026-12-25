@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useState } from "react";
 import { ChevronsUpDown, LayoutGrid, Plus } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import { AdaptivePopover, type AdaptivePopoverHelpers } from "./ui/AdaptivePopover";
-import { SyncBadge, WorkspaceSwitcherMenu, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
+import { SyncBadge, SyncProgressPill, WorkspaceSwitcherMenu, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
 
 export { SyncBadge } from "./WorkspaceSwitcherMenu";
 export type { WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
@@ -21,6 +21,7 @@ const measuredWidthClass = "w-[var(--klanker-workspace-switcher-width,15rem)]";
 export function WorkspaceSwitcherFooter({
   workspaces,
   activeWs,
+  syncStatus,
   badgeOf,
   iconMode,
   onSwitchWorkspace,
@@ -67,6 +68,7 @@ export function WorkspaceSwitcherFooter({
     <WorkspaceSwitcherMenu
       workspaces={workspaces}
       activeWs={activeWs}
+      syncStatus={syncStatus}
       badgeOf={badgeOf}
       onSwitchWorkspace={onSwitchWorkspace}
       onNewWorkspace={onNewWorkspace}
@@ -171,7 +173,8 @@ export function WorkspaceSwitcherFooter({
             className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
           >
             <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-primary">{wsLabel}</span>
-            {activeBadge && activeBadge.kind !== "local" && <SyncBadge badge={activeBadge} />}
+            {activeBadge && <SyncBadge badge={activeBadge} />}
+            <SyncProgressPill syncStatus={syncStatus} className="max-w-[7rem] overflow-hidden" />
             <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
           </button>
         }

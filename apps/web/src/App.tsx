@@ -102,6 +102,7 @@ import { useKeyboardViewport } from "./hooks/useKeyboardViewport";
 import { useInstances } from "./hooks/useInstances";
 import { usePersistChats } from "./hooks/usePersistChats";
 import { useRelayEvents } from "./hooks/useRelayEvents";
+import { useSyncStatus } from "./hooks/useSyncStatus";
 import { useSidebarTree } from "./hooks/useSidebarTree";
 import { useChatSync } from "./hooks/useChatSync";
 import { useApprovals } from "./hooks/useApprovals";
@@ -494,6 +495,7 @@ export function App() {
     sseHealthy,
     selWs,
   });
+  const syncStatus = useSyncStatus(activeInstance).data ?? null;
 
   const firstWorkspaceId = tree.workspaces[0]?.id || "";
   const effectiveSelWs = selWs || firstWorkspaceId;
@@ -1428,7 +1430,7 @@ export function App() {
           invalidateSWR(swrKey(activeInstance.id, ws, "mission-count"));
           invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
         }
-      } else if (ev.kind === "workspace.changed" || ev.kind === "session.changed" || ev.kind === "store.changed") {
+      } else if (ev.kind === "workspace.changed" || ev.kind === "session.changed" || ev.kind === "store.changed" || ev.kind === "sync.state") {
         // Sync reactivity (klanker#184): a store.changed echoes synced
         // datoms (messages/sessions/personas) landing in the local store —
         // stale the cache lanes and re-pull session rows instead of
@@ -2898,7 +2900,8 @@ export function App() {
   const workspaceContextMenu: WorkspaceContextMenuProps = {
     workspaces: navWorkspaces as WorkspaceRow[],
     activeWs: tree.workspaces.find((w) => w.id === selWs) ?? null,
-    badgeOf: (w) => wsSyncBadge(w, tree.wsHostsOf(w.id)),
+    syncStatus,
+    badgeOf: (w) => wsSyncBadge(w, tree.wsHostsOf(w.id), syncStatus),
     onSwitchWorkspace: (ws: string) => {
       // Context switch only: files/plugins/terminals/missions follow the
       // workspace, the Main-Klanker stream stays exactly where it was.

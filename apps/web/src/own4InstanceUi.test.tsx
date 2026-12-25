@@ -341,7 +341,7 @@ describe("OWN-4 dual-scope specialists", () => {
 });
 
 describe("OWN-4 devices and sync settings", () => {
-  it("lists uid replicas, pairs, revokes, and patches sync config", async () => {
+  it("lists canonical machines, pairs, revokes, and patches sync config", async () => {
     const devices = [{
       device_id: "dev-laptop",
       label: "Laptop",
@@ -355,7 +355,7 @@ describe("OWN-4 devices and sync settings", () => {
       if (url.endsWith("/v1/workspaces")) return jsonRes({ ok: true, workspaces: [{ id: "alpha", label: "Alpha" }] });
       if (url.endsWith("/v1/devices/pair")) return jsonRes({ ok: true, code: "ABCD-EFGH", pair_url: "/#kind=remote&pair=tok", expires_in: 60 }, 201);
       if (url.endsWith("/v1/devices/dev-laptop/revoke")) return jsonRes({ ok: true, status: "revoked" });
-      if (url.endsWith("/v1/devices/sync-config")) return jsonRes({ ok: true, device_id: "dev-laptop", sync_mode: "metadata-only", excluded_workspaces: ["alpha"] });
+      if (url.endsWith("/v1/devices/dev-laptop") && init?.method === "PATCH") return jsonRes({ ok: true, device_id: "dev-laptop", sync_mode: "metadata-only", excluded_workspaces: ["alpha"] });
       return null;
     });
     const confirmOrig = window.confirm;
@@ -363,7 +363,7 @@ describe("OWN-4 devices and sync settings", () => {
     const r = await renderInDom(<DevicesSyncTab instance={inst} workspaces={[{ id: "alpha", label: "Alpha" } as WorkspaceRow]} />);
     try {
       await settle();
-      assert.ok((document.body.textContent || "").includes("u_owner"), "uid grouping missing");
+      assert.ok(!(document.body.textContent || "").includes("u_owner"), "raw uid jargon leaked into the canonical devices surface");
       assert.ok(document.querySelector("[data-device-row='dev-laptop']"), "device row missing");
 
       await click(document.querySelector("[data-testid='pair-device-btn']") as Element);
@@ -374,14 +374,14 @@ describe("OWN-4 devices and sync settings", () => {
       const metadata = document.querySelector("[aria-label='Metadata-only sync for Laptop']") as HTMLElement;
       await click(metadata);
       await settle(30);
-      const syncPatch = stub.calls.find((c) => c.url.endsWith("/v1/devices/sync-config") && c.init?.method === "PATCH");
-      assert.ok(syncPatch, "sync-config PATCH missing");
+      const syncPatch = stub.calls.find((c) => c.url.endsWith("/v1/devices/dev-laptop") && c.init?.method === "PATCH");
+      assert.ok(syncPatch, "canonical device PATCH missing");
       assert.equal(JSON.parse(String(syncPatch.init?.body || "{}")).sync_mode, "metadata-only");
 
       const exclude = document.querySelector("[aria-label='Exclude Alpha on Laptop']") as HTMLInputElement;
       await click(exclude);
       await settle(30);
-      const patches = stub.calls.filter((c) => c.url.endsWith("/v1/devices/sync-config") && c.init?.method === "PATCH");
+      const patches = stub.calls.filter((c) => c.url.endsWith("/v1/devices/dev-laptop") && c.init?.method === "PATCH");
       assert.ok(patches.some((c) => String(c.init?.body).includes('\"excluded_workspaces\":[\"alpha\"]')), "workspace exclusion patch missing");
 
       await click(document.querySelector("[aria-label='Revoke device Laptop']") as Element);

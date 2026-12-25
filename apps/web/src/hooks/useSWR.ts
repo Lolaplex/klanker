@@ -51,6 +51,10 @@ export function devicesOwnerFleetKey(instanceId: string): string {
   return swrKey(instanceId, "_root", "devices:owner-fleet");
 }
 
+export function syncStatusKey(instanceId: string): string {
+  return swrKey(instanceId, "_root", "sync:status");
+}
+
 export function devicesWorkspacesKey(instanceId: string): string {
   return swrKey(instanceId, "_root", "devices:workspaces");
 }
