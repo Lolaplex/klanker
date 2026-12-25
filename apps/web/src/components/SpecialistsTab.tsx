@@ -10,6 +10,7 @@ import type { MainClientProfile } from "../mainClient";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { SurfaceShell, SurfaceSection, surfaceBtnClass, surfaceBtnPrimaryClass, surfaceInputClass } from "./SurfaceShell";
+import { t as tr, useI18n } from "../i18n";
 
 export interface SpecialistRow {
   id: string;
@@ -214,6 +215,7 @@ function SpecialistListRowView({
   onDragStart: (row: UiRow, e: React.DragEvent<HTMLElement>) => void;
   onDragEnd: () => void;
 }) {
+  useI18n();
   const active = row.accepts_messages !== false;
   const jobLive = liveJob(activeJob);
   const capabilities = capabilityLabels(row);
@@ -260,24 +262,24 @@ function SpecialistListRowView({
         )}
       </span>
       <span className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${active ? "border-accent text-accent" : "border-strong text-ink-dim"}`} data-specialist-status={row.id}>
-        {active ? (jobLive ? "working" : "a2a live") : "disabled"}
+        {tr(active ? (jobLive ? "working" : "a2a live") : "disabled")}
       </span>
       <button
         type="button"
         onClick={() => onToggle(row)}
         disabled={busy}
-        aria-label={`${active ? "Disable" : "Enable"} specialist ${personaVisibleLabel(row)}`}
+        aria-label={tr(active ? "Disable specialist {name}" : "Enable specialist {name}", { name: personaVisibleLabel(row) })}
         aria-pressed={active}
         data-specialist-toggle={row.id}
         className={`inline-flex h-6 items-center rounded-md border px-1.5 font-mono text-[10px] disabled:opacity-50 ${active ? "border-accent text-accent" : "border-strong text-ink-dim hover:text-ink-primary"}`}
       >
-        {active ? "active" : "off"}
+        {tr(active ? "active" : "off")}
       </button>
       {onEdit && (
         <button
           type="button"
           onClick={() => onEdit(row.id, row.scope)}
-          aria-label={`Edit specialist ${personaVisibleLabel(row)}`}
+          aria-label={tr("Edit specialist {name}", { name: personaVisibleLabel(row) })}
           className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary"
         >
           <Pencil className="h-3 w-3" />
@@ -362,6 +364,7 @@ export function SpecialistsTab({
    *  frame (the parent shell already provides header + rhythm). */
   embedded?: boolean;
 }) {
+  useI18n();
   const rosterKey = instance ? specialistRosterKey(instance.id, workspace) : `specialists:no-instance:${workspace}`;
   const rosterSwr = useSWR<SpecialistRoster>(
     rosterKey,
@@ -534,14 +537,14 @@ export function SpecialistsTab({
     return [
       {
         id: "edit-specialist",
-        label: "Edit specialist",
+        label: tr("Edit specialist"),
         icon: <Pencil className="h-3.5 w-3.5" />,
         disabled: !onEditSpecialist,
         onSelect: () => onEditSpecialist?.(row.id, row.scope),
       },
       {
         id: "copy-specialist-scope",
-        label: row.scope === "workspace" ? "Copy to Personal Specialists" : "Copy to Workspace Specialists",
+        label: tr(row.scope === "workspace" ? "Copy to Personal Specialists" : "Copy to Workspace Specialists"),
         icon: <Copy className="h-3.5 w-3.5" />,
         disabled: !instance,
         onSelect: () => void copySpecialist(specialistDragPayload(row), row.scope === "workspace" ? "personal" : "workspace"),
@@ -549,7 +552,7 @@ export function SpecialistsTab({
       { id: "specialist-state-separator", separator: true },
       {
         id: "toggle-specialist",
-        label: active ? "Disable specialist" : "Enable specialist",
+        label: tr(active ? "Disable specialist" : "Enable specialist"),
         icon: active ? <PowerOff className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />,
         onSelect: () => void toggle(row),
       },
@@ -577,7 +580,7 @@ export function SpecialistsTab({
     if (!instance || creating) return;
     const id = (createSlug || slugify(createName)).trim();
     if (!id) {
-      setNote("specialist id is required");
+      setNote(tr("specialist id is required"));
       return;
     }
     setCreating(true);
@@ -609,11 +612,11 @@ export function SpecialistsTab({
         <button
           type="button"
           onClick={() => void refresh()}
-          aria-label="Refresh specialists"
+          aria-label={tr("Refresh specialists")}
           className={embedded ? "inline-flex h-7 w-7 items-center justify-center rounded-md border border-subtle text-ink-muted transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary" : surfaceBtnClass}
         >
           <RefreshCw className="h-3 w-3" />
-          {!embedded && <span>Refresh</span>}
+          {!embedded && <span>{tr("Refresh")}</span>}
         </button>
       )}
       <button
@@ -622,7 +625,7 @@ export function SpecialistsTab({
         data-testid="new-specialist-btn"
         className={embedded ? "inline-flex h-7 items-center gap-1 rounded-md border border-subtle px-2 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary" : surfaceBtnPrimaryClass}
       >
-        <Plus className="h-3 w-3" /> New Specialist
+        <Plus className="h-3 w-3" /> {tr("New Specialist")}
       </button>
     </>
   );
@@ -647,12 +650,12 @@ export function SpecialistsTab({
   const listContent = (
     <>
       {(note || (!specialists && rosterSwr.error)) && <div className="rounded-lg border border-red-500 bg-surface/60 px-2.5 py-1.5 text-[11px] text-red-500" role="alert">{note || rosterSwr.error}</div>}
-      {loading && <div className="text-[11px] text-ink-dim">loading specialists…</div>}
+      {loading && <div className="text-[11px] text-ink-dim">{tr("loading specialists…")}</div>}
 
       <SpecialistSection
-        label="workspace specialists"
+        label={tr("workspace specialists")}
         rows={workspaceRows}
-        empty={`No specialists in ${activeWorkspaceLabel || "this workspace"} yet.`}
+        empty={tr("No specialists in {workspace} yet.", { workspace: activeWorkspaceLabel || tr("this workspace") })}
         dropScope="workspace"
         dropActive={dropScope === "workspace"}
         onDropScopeDragOver={dropScopeDragOver}
@@ -662,9 +665,9 @@ export function SpecialistsTab({
         {renderRow}
       </SpecialistSection>
       <SpecialistSection
-        label="personal specialists"
+        label={tr("personal specialists")}
         rows={personalRows}
-        empty="No personal specialists yet."
+        empty={tr("No personal specialists yet.")}
         dropScope="personal"
         dropActive={dropScope === "personal"}
         onDropScopeDragOver={dropScopeDragOver}
@@ -675,37 +678,37 @@ export function SpecialistsTab({
       </SpecialistSection>
 
       {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true" aria-label="Create specialist">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true" aria-label={tr("Create specialist")}>
           <form
             className="flex w-full max-w-sm flex-col gap-3 rounded-xl border border-subtle bg-main p-4 font-mono shadow-2xl"
             onSubmit={(e) => { e.preventDefault(); void createSpecialist(); }}
           >
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[12px] font-semibold text-ink-primary">New specialist</h2>
-              <button type="button" onClick={() => setCreateOpen(false)} aria-label="Close create specialist" className="text-ink-dim hover:text-ink-primary"><X className="h-4 w-4" /></button>
+              <h2 className="text-[12px] font-semibold text-ink-primary">{tr("New specialist")}</h2>
+              <button type="button" onClick={() => setCreateOpen(false)} aria-label={tr("Close create specialist")} className="text-ink-dim hover:text-ink-primary"><X className="h-4 w-4" /></button>
             </div>
             <fieldset className="flex flex-col gap-1">
-              <legend className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">scope</legend>
+              <legend className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("scope")}</legend>
               <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
                 <input type="radio" name="specialist-scope" value="workspace" checked={createScope === "workspace"} onChange={() => setCreateScope("workspace")} />
-                Workspace — only {activeWorkspaceLabel || "this workspace"}
+                {tr("Workspace — only")} {activeWorkspaceLabel || tr("this workspace")}
               </label>
               <label className="flex items-center gap-2 text-[11px] text-ink-secondary">
                 <input type="radio" name="specialist-scope" value="personal" checked={createScope === "personal"} onChange={() => setCreateScope("personal")} />
-                Personal — available in every workspace
+                {tr("Personal — available in every workspace")}
               </label>
             </fieldset>
             <label className="flex flex-col gap-1">
-              <span className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">name</span>
-              <input value={createName} onChange={(e) => { setCreateName(e.target.value); if (!createSlug) setCreateSlug(""); }} className={surfaceInputClass} aria-label="Specialist name" placeholder="Buchhaltung" />
+              <span className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("name")}</span>
+              <input value={createName} onChange={(e) => { setCreateName(e.target.value); if (!createSlug) setCreateSlug(""); }} className={surfaceInputClass} aria-label={tr("Specialist name")} placeholder={tr("Buchhaltung")} />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">id</span>
-              <input value={createSlug} onChange={(e) => setCreateSlug(slugify(e.target.value))} className={surfaceInputClass} aria-label="Specialist id" placeholder={slugify(createName) || "buchhaltung"} />
+              <span className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("id")}</span>
+              <input value={createSlug} onChange={(e) => setCreateSlug(slugify(e.target.value))} className={surfaceInputClass} aria-label={tr("Specialist id")} placeholder={slugify(createName) || "buchhaltung"} />
             </label>
             <div className="flex items-center justify-end gap-2">
-              <button type="button" onClick={() => setCreateOpen(false)} className={surfaceBtnClass}>Cancel</button>
-              <button type="submit" disabled={creating} className={surfaceBtnPrimaryClass}>{creating ? "Creating…" : "Create"}</button>
+              <button type="button" onClick={() => setCreateOpen(false)} className={surfaceBtnClass}>{tr("Cancel")}</button>
+              <button type="submit" disabled={creating} className={surfaceBtnPrimaryClass}>{creating ? tr("Creating…") : tr("Create")}</button>
             </div>
           </form>
         </div>
@@ -715,9 +718,9 @@ export function SpecialistsTab({
 
   if (embedded) {
     return (
-      <section className="flex flex-col gap-2" aria-label="Specialists" data-testid="specialists-tab">
+      <section className="flex flex-col gap-2" aria-label={tr("Specialists")} data-testid="specialists-tab">
         <div className="flex items-center justify-between gap-2">
-          <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-ink-dim">specialists</div>
+          <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-ink-dim">{tr("specialists")}</div>
           <div className="flex items-center gap-1.5">{actionButtons}</div>
         </div>
         {listContent}
@@ -728,9 +731,9 @@ export function SpecialistsTab({
   return (
     <div data-testid="specialists-tab" className="flex min-h-0 flex-1 flex-col">
       <SurfaceShell
-        title="Specialists"
-        subtitle="workspace roles plus personal cross-workspace specialists"
-        ariaLabel="Specialists"
+        title={tr("Specialists")}
+        subtitle={tr("workspace roles plus personal cross-workspace specialists")}
+        ariaLabel={tr("Specialists")}
         actions={actionButtons}
       >
         {listContent}

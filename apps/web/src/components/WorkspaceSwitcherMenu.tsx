@@ -11,6 +11,7 @@ import {
   resolveWorkspaceOrder,
   saveWorkspaceOrder,
 } from "../lib/workspaceOrder";
+import { t as tr, useI18n } from "../i18n";
 
 const badgeClass = (kind: WsBadgeKind): string => {
   const base = "shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px]";
@@ -20,6 +21,7 @@ const badgeClass = (kind: WsBadgeKind): string => {
 };
 
 export const SyncBadge: React.FC<{ badge: WsBadge }> = ({ badge }) => {
+  useI18n();
   if (badge.kind === "none") return null;
   return (
     <span className={badgeClass(badge.kind)} title={badge.tooltip} aria-label={badge.tooltip} data-sync-badge={badge.kind}>
@@ -42,11 +44,12 @@ export function syncProgressLabel(syncStatus: SyncStatus | null | undefined): st
   if (!syncStatus) return "";
   const total = Math.max(0, Number(syncStatus.total_count || 0));
   const synced = Math.max(0, Number(syncStatus.synced_count || 0));
-  if (total > 0 && synced < total) return `Syncing ${synced}/${total}…`;
-  return syncStatus.phase === "bootstrapping" ? "Bootstrapping sync…" : "Syncing…";
+  if (total > 0 && synced < total) return tr("Syncing {synced}/{total}…", { synced, total });
+  return syncStatus.phase === "bootstrapping" ? tr("Bootstrapping sync…") : tr("Syncing…");
 }
 
 export const SyncProgressPill: React.FC<{ syncStatus: SyncStatus | null | undefined; className?: string }> = ({ syncStatus, className = "" }) => {
+  useI18n();
   if (!syncProgressActive(syncStatus)) return null;
   return (
     <span
@@ -124,6 +127,7 @@ export function WorkspaceSwitcherMenu({
   onClose,
   touch = false,
 }: WorkspaceSwitcherMenuProps) {
+  useI18n();
   const [savedOrder, persistOrder] = useSavedWorkspaceOrder();
   const [draggingId, setDraggingId] = useState("");
   const [dropIndicator, setDropIndicator] = useState<{ id: string; edge: "top" | "bottom" } | null>(null);
@@ -159,7 +163,7 @@ export function WorkspaceSwitcherMenu({
   return (
     <>
       <div className="flex items-center justify-between gap-2 px-2 pt-2 pb-1">
-        <div className="text-[10px] uppercase tracking-wider text-ink-dim">workspaces</div>
+        <div className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("workspaces")}</div>
         <SyncProgressPill syncStatus={syncStatus} />
       </div>
       <div className="max-h-64 overflow-y-auto pb-1" data-testid="workspace-switcher-list">
@@ -229,7 +233,7 @@ export function WorkspaceSwitcherMenu({
                 close();
                 onSwitchWorkspace(w.id);
               }}
-              aria-label={`Switch to workspace ${label}`}
+              aria-label={tr("Switch to workspace {label}", { label })}
               className={`group/ws relative flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong ${active ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"} ${draggingId === w.id ? "opacity-40" : ""}`}
             >
               {edge && dropLine(edge)}
@@ -238,8 +242,8 @@ export function WorkspaceSwitcherMenu({
               </span>
               <span className="min-w-0 flex-1 truncate">{label}</span>
               {w.is_home && (
-                <span className="shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px] text-ink-secondary" title="Home workspace" aria-label="Home workspace" data-testid="workspace-home-badge">
-                  <Home className="h-2.5 w-2.5" />Home
+                <span className="shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px] text-ink-secondary" title={tr("Home workspace")} aria-label={tr("Home workspace")} data-testid="workspace-home-badge">
+                  <Home className="h-2.5 w-2.5" />{tr("Home")}
                 </span>
               )}
               <SyncBadge badge={badge} />
@@ -247,7 +251,7 @@ export function WorkspaceSwitcherMenu({
             </button>
           );
         })}
-        {orderedWorkspaces.length === 0 && <div className="px-2 py-3 text-ink-dim">no workspaces yet</div>}
+        {orderedWorkspaces.length === 0 && <div className="px-2 py-3 text-ink-dim">{tr("no workspaces yet")}</div>}
       </div>
       <div className="mt-1 border-t border-subtle py-1">
         <button
@@ -259,7 +263,7 @@ export function WorkspaceSwitcherMenu({
           }}
           className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50`}
         >
-          <Settings2 className="h-3.5 w-3.5" /> Workspace settings
+          <Settings2 className="h-3.5 w-3.5" /> {tr("Workspace settings")}
         </button>
         {onWorkspaceShare && (
           <button
@@ -271,7 +275,7 @@ export function WorkspaceSwitcherMenu({
             }}
             className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50`}
           >
-            <Share2 className="h-3.5 w-3.5" /> Share / Invite
+            <Share2 className="h-3.5 w-3.5" /> {tr("Share / Invite")}
           </button>
         )}
         <button
@@ -282,7 +286,7 @@ export function WorkspaceSwitcherMenu({
           }}
           className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary`}
         >
-          <Plus className="h-3.5 w-3.5" /> New workspace
+          <Plus className="h-3.5 w-3.5" /> {tr("New workspace")}
         </button>
         {onJoinWorkspace && (
           <button
@@ -293,7 +297,7 @@ export function WorkspaceSwitcherMenu({
             }}
             className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary`}
           >
-            <Users className="h-3.5 w-3.5" /> Join shared workspace
+            <Users className="h-3.5 w-3.5" /> {tr("Join shared workspace")}
           </button>
         )}
       </div>

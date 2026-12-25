@@ -1,6 +1,7 @@
 import React from "react";
 import { ArrowUpRight, Check, FolderPlus, Inbox, ShieldAlert, Sparkles } from "lucide-react";
 import { KlankerMark } from "./KlankerMark";
+import { t as tr, useI18n } from "../i18n";
 
 interface StarterChip {
   title: string;
@@ -84,6 +85,7 @@ export function OnboardingEmpty({
   onNewWorkspace: () => void;
   onOpenInbox?: () => void;
 }) {
+  useI18n();
   if (loading && !hasWorkspace) {
     return (
       <div
@@ -93,8 +95,8 @@ export function OnboardingEmpty({
         <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-subtle bg-surface">
           <KlankerMark size={38} />
         </div>
-        <h2 className="text-base font-semibold text-ink-primary">Starting Klanker…</h2>
-        <p className="text-[11px] text-ink-dim">Connecting local host…</p>
+        <h2 className="text-base font-semibold text-ink-primary">{tr("Starting Klanker…")}</h2>
+        <p className="text-[11px] text-ink-dim">{tr("Connecting local host…")}</p>
       </div>
     );
   }
@@ -106,9 +108,9 @@ export function OnboardingEmpty({
           <KlankerMark size={38} />
         </div>
         <div className="flex flex-col gap-1.5">
-          <h2 className="text-lg font-semibold text-ink-primary">Create your first workspace</h2>
+          <h2 className="text-lg font-semibold text-ink-primary">{tr("Create your first workspace")}</h2>
           <p className="text-xs leading-relaxed text-ink-secondary">
-            Workspaces hold your Klankers, chats, memory, and connected folders.
+            {tr("Workspaces hold your Klankers, chats, memory, and connected folders.")}
           </p>
         </div>
         <button
@@ -116,7 +118,7 @@ export function OnboardingEmpty({
           onClick={onNewWorkspace}
           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-strong bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 md:min-h-9"
         >
-          <FolderPlus className="h-3.5 w-3.5" /> Create workspace
+          <FolderPlus className="h-3.5 w-3.5" /> {tr("Create workspace")}
         </button>
       </div>
     );
@@ -152,7 +154,7 @@ export function OnboardingEmpty({
             {pendingApprovals > 0 && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-strong bg-surface px-2.5 py-1 text-[10px] text-ink-primary">
                 <ShieldAlert className="h-3 w-3 shrink-0" />
-                {pendingApprovals === 1 ? "1 approval waiting" : `${pendingApprovals} approvals waiting`}
+                {tr(pendingApprovals === 1 ? "1 approval waiting" : "{count} approvals waiting", { count: pendingApprovals })}
               </span>
             )}
             {openHandoffs > 0 && (
@@ -163,12 +165,12 @@ export function OnboardingEmpty({
                   className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-subtle bg-surface px-2.5 py-1 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary"
                 >
                   <Inbox className="h-3 w-3 shrink-0" />
-                  {openHandoffs === 1 ? "1 open handoff" : `${openHandoffs} open handoffs`}
+                  {tr(openHandoffs === 1 ? "1 open handoff" : "{count} open handoffs", { count: openHandoffs })}
                 </button>
               ) : (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface px-2.5 py-1 text-[10px] text-ink-secondary">
                   <Check className="h-3 w-3 shrink-0" />
-                  {openHandoffs === 1 ? "1 open handoff" : `${openHandoffs} open handoffs`}
+                  {tr(openHandoffs === 1 ? "1 open handoff" : "{count} open handoffs", { count: openHandoffs })}
                 </span>
               )
             )}
@@ -181,16 +183,16 @@ export function OnboardingEmpty({
           <button
             key={s.title}
             type="button"
-            onClick={() => onPrompt(s.prompt)}
+            onClick={() => onPrompt(tr(s.prompt))}
             className="group flex min-h-14 items-start justify-between gap-2.5 rounded-xl border border-subtle bg-surface p-3.5 text-left transition-colors hover:border-strong hover:bg-hover"
           >
             <div className="flex min-w-0 flex-col gap-1">
               <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink-primary">
                 <Sparkles className="h-3 w-3 shrink-0 text-ink-dim transition-colors group-hover:text-ink-primary" />
-                <span className="truncate">{s.title}</span>
+                <span className="truncate">{tr(s.title)}</span>
               </span>
               <span className="line-clamp-2 text-[10px] leading-relaxed text-ink-dim group-hover:text-ink-secondary">
-                {s.hint}
+                {tr(s.hint)}
               </span>
             </div>
             <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-dim opacity-0 transition-opacity group-hover:opacity-100" />

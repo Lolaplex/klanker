@@ -5,6 +5,7 @@ import { api, MANAGEMENT_REQUEST_TIMEOUT_MS } from "../services/api";
 import type { KlankerInstance, MemberProfileCard, UserMemoryFile, UserPlaneProfile, WorkspaceMemberProfile } from "../types/klanker";
 import { PasskeysCard } from "./PasskeysCard";
 import { peekSWR, profileMemberKey, profileMemoryIndexKey, profileUserKey, useSWR, writeSWR } from "../hooks/useSWR";
+import { t as tr, useI18n } from "../i18n";
 
 interface UserProfileSettingsProps {
   instance: KlankerInstance;
@@ -41,6 +42,7 @@ function profileSignature(profile: MemberProfileCard): string {
  *  private memory, and relay sign-in methods. Replication topology deliberately
  *  lives in Devices & Sync — this surface owns account content, not devices. */
 export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instance, workspace, workspaceLabel }) => {
+  useI18n();
   const workspaceId = (workspace || instance.workspace || "default").trim() || "default";
   const workspaceName = (workspaceLabel || workspaceId).trim() || workspaceId;
   const userKey = profileUserKey(instance.id);
@@ -125,7 +127,7 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
         .sort((a, b) => a.path.localeCompare(b.path));
       writeSWR(memoryKey, nextFiles, { persist: "session" });
       void memorySwr.revalidate().catch(() => {});
-      setSavedNote("memory saved");
+      setSavedNote(tr("memory saved"));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -143,7 +145,7 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
       setProfileDraft(saved);
       writeSWR(memberKey, { member: { ...member, profile: saved }, profile: saved }, { persist: "session" });
       void memberSwr.revalidate().catch(() => {});
-      setSavedNote("member profile saved");
+      setSavedNote(tr("member profile saved"));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -157,7 +159,7 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/50 bg-main px-3 py-2 text-[11px] text-danger" role="alert">
           <span className="min-w-0 flex-1 break-words">{userSwr.error}</span>
           <button type="button" onClick={() => void userSwr.revalidate().catch(() => {})} className={buttonCls} data-testid="profile-retry-btn">
-            Retry
+            {tr("Retry")}
           </button>
         </div>
       </div>
@@ -168,66 +170,66 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4" data-testid="user-profile-settings">
       {(error || userSwr.error || memorySwr.error) && (
         <p className="rounded-md border border-danger/50 bg-main px-3 py-2 text-[11px] text-danger">
-          {[error, userSwr.error, memorySwr.error ? `memory: ${memorySwr.error}` : ""].filter(Boolean).join(" · ")}
+          {[error, userSwr.error, memorySwr.error ? `${tr("memory")}: ${memorySwr.error}` : ""].filter(Boolean).join(" · ")}
         </p>
       )}
       {savedNote && <p className="text-[10px] text-ink-dim">{savedNote}</p>}
 
       <section className="border border-subtle rounded-md p-3 space-y-3" data-testid="account-user-plane">
         <div>
-          <div className="text-[10px] text-ink-muted uppercase tracking-wider">User plane identity</div>
+          <div className="text-[10px] text-ink-muted uppercase tracking-wider">{tr("User plane identity")}</div>
           <p className="mt-1 text-[10px] text-ink-dim">
-            Private memory follows this user across solo workspaces. Shared workspaces never read it.
+            {tr("Private memory follows this user across solo workspaces. Shared workspaces never read it.")}
           </p>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <div>
-            <div className={labelCls}>User label</div>
-            <div className="mt-1 text-[11px] text-ink-primary">{user?.display_name || user?.id || "unknown"}</div>
+            <div className={labelCls}>{tr("User label")}</div>
+            <div className="mt-1 text-[11px] text-ink-primary">{user?.display_name || user?.id || tr("unknown")}</div>
           </div>
           <div>
-            <div className={labelCls}>uid</div>
+            <div className={labelCls}>{tr("uid")}</div>
             <div className="mt-1 break-all font-mono text-[10px] text-ink-secondary">{user?.id || "—"}</div>
           </div>
           <div>
-            <div className={labelCls}>Sync state</div>
+            <div className={labelCls}>{tr("Sync state")}</div>
             <div className="mt-1 text-[11px] text-ink-secondary">
-              {user?.sync_policy || "local"}{user?.sync_hosts?.length ? ` · ${user.sync_hosts.length} host${user.sync_hosts.length === 1 ? "" : "s"}` : ""}
+              {tr(user?.sync_policy || "local")}{user?.sync_hosts?.length ? ` · ${user.sync_hosts.length} ${tr(user.sync_hosts.length === 1 ? "host" : "hosts")}` : ""}
             </div>
           </div>
         </div>
-        {userSwr.isLoading && <p className="text-[10px] text-ink-dim">loading user profile…</p>}
-        <p className="text-[10px] text-ink-dim">Replication topology is managed in Devices &amp; Sync.</p>
+        {userSwr.isLoading && <p className="text-[10px] text-ink-dim">{tr("loading user profile…")}</p>}
+        <p className="text-[10px] text-ink-dim">{tr("Replication topology is managed in Devices & Sync.")}</p>
       </section>
 
       <section className="border border-subtle rounded-md p-3 space-y-3" data-testid="workspace-member-card">
         <div>
-          <div className="text-[10px] text-ink-muted uppercase tracking-wider">Workspace member card — {workspaceName}</div>
+          <div className="text-[10px] text-ink-muted uppercase tracking-wider">{tr("Workspace member card")} — {workspaceName}</div>
           <p className="mt-1 text-[10px] text-ink-dim">
-            Bounded speaker metadata for the active workspace {workspaceName}{workspaceName !== workspaceId ? ` (${workspaceId})` : ""}. This is visible to collaborators; private memory is not.
+            {tr("Bounded speaker metadata for the active workspace")} {workspaceName}{workspaceName !== workspaceId ? ` (${workspaceId})` : ""}. {tr("This is visible to collaborators; private memory is not.")}
           </p>
         </div>
         {member ? (
           <>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1">
-                <span className={labelCls}>Display name</span>
+                <span className={labelCls}>{tr("Display name")}</span>
                 <input value={profileDraft.display_name || ""} onChange={(e) => setProfileDraft({ ...profileDraft, display_name: e.target.value })} className={inputCls} />
               </label>
               <label className="flex flex-col gap-1">
-                <span className={labelCls}>Language</span>
-                <input value={profileDraft.language || ""} onChange={(e) => setProfileDraft({ ...profileDraft, language: e.target.value })} placeholder="en" className={inputCls} />
+                <span className={labelCls}>{tr("Language")}</span>
+                <input value={profileDraft.language || ""} onChange={(e) => setProfileDraft({ ...profileDraft, language: e.target.value })} placeholder={tr("en")} className={inputCls} />
               </label>
               <label className="flex flex-col gap-1">
-                <span className={labelCls}>Tone</span>
+                <span className={labelCls}>{tr("Tone")}</span>
                 <select value={profileDraft.tone || "normal"} onChange={(e) => setProfileDraft({ ...profileDraft, tone: e.target.value })} className={inputCls}>
-                  <option value="normal">normal</option>
-                  <option value="concise">concise</option>
-                  <option value="terse">terse</option>
+                  <option value="normal">{tr("normal")}</option>
+                  <option value="concise">{tr("concise")}</option>
+                  <option value="terse">{tr("terse")}</option>
                 </select>
               </label>
               <label className="flex flex-col gap-1">
-                <span className={labelCls}>Style note</span>
+                <span className={labelCls}>{tr("Style note")}</span>
                 <input value={profileDraft.style_note || ""} onChange={(e) => setProfileDraft({ ...profileDraft, style_note: e.target.value })} className={inputCls} />
               </label>
             </div>
@@ -235,23 +237,23 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
               <span className="break-all font-mono text-[10px] text-ink-dim">{member.id}</span>
               <button type="button" onClick={() => void saveProfile()} disabled={profileBusy} className={buttonCls}>
                 <Check className="h-3.5 w-3.5" />
-                {profileBusy ? "saving…" : "Save member card"}
+                {profileBusy ? tr("saving…") : tr("Save member card")}
               </button>
             </div>
           </>
         ) : (
           <p className="text-[10px] text-ink-dim">
             {memberSwr.isLoading
-              ? "loading member card…"
-              : <>No member card is bound to this caller in workspace {workspaceName}.{memberSwr.error ? ` (${memberSwr.error})` : ""}</>}
+              ? tr("loading member card…")
+              : <>{tr("No member card is bound to this caller in workspace")} {workspaceName}.{memberSwr.error ? ` (${memberSwr.error})` : ""}</>}
           </p>
         )}
       </section>
 
-      <section className="space-y-2" data-testid="sign-in-passkeys-section" aria-label="Sign-in and Passkeys">
+      <section className="space-y-2" data-testid="sign-in-passkeys-section" aria-label={tr("Sign-in and Passkeys")}>
         <div>
-          <div className="text-[10px] text-ink-muted uppercase tracking-wider">Sign-in &amp; Passkeys</div>
-          <p className="mt-1 text-[10px] text-ink-dim">Passkeys authenticate this user on the relay; they are account security, not host hardware settings.</p>
+          <div className="text-[10px] text-ink-muted uppercase tracking-wider">{tr("Sign-in & Passkeys")}</div>
+          <p className="mt-1 text-[10px] text-ink-dim">{tr("Passkeys authenticate this user on the relay; they are account security, not host hardware settings.")}</p>
         </div>
         <PasskeysCard instance={instance ?? null} />
       </section>
@@ -259,13 +261,13 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
       <section className="border border-subtle rounded-md p-3 space-y-3" data-testid="private-memory-section">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-[10px] text-ink-muted uppercase tracking-wider">Private memory</div>
-            <p className="mt-1 text-[10px] text-ink-dim">Canonical files under the user store, projected into the user sync log when syncing is enabled.</p>
+            <div className="text-[10px] text-ink-muted uppercase tracking-wider">{tr("Private memory")}</div>
+            <p className="mt-1 text-[10px] text-ink-dim">{tr("Canonical files under the user store, projected into the user sync log when syncing is enabled.")}</p>
           </div>
           <select
             value={filePath}
             onChange={(e) => void selectMemoryFile(e.target.value)}
-            aria-label="User memory file"
+            aria-label={tr("User memory file")}
             className="max-w-44 bg-elevated border border-subtle rounded-md px-2 py-1 text-[10px] text-ink-primary outline-none"
           >
             {knownPaths.map((row) => <option key={row.path} value={row.path}>{row.path}</option>)}
@@ -276,13 +278,13 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
           onChange={(e) => setMemoryDraft(e.target.value)}
           rows={12}
           spellCheck={false}
-          aria-label="User memory content"
+          aria-label={tr("User memory content")}
           className="min-h-48 w-full resize-y rounded-md border border-subtle bg-elevated px-3 py-2 font-mono text-[11px] leading-5 text-ink-primary outline-none hover:border-strong focus:border-strong"
         />
         <div className="flex justify-end">
           <button type="button" onClick={() => void saveMemory()} disabled={memoryBusy || !user} className={buttonCls}>
             <Check className="h-3.5 w-3.5" />
-            {memoryBusy ? "saving…" : "Save memory"}
+            {memoryBusy ? tr("saving…") : tr("Save memory")}
           </button>
         </div>
       </section>

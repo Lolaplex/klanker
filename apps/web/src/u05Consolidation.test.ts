@@ -123,14 +123,14 @@ describe("SettingsPanel consolidation", () => {
     }
   });
 
-  it("exposes the consolidated ownership tabs with AI Providers & Agents first", async () => {
+  it("exposes the consolidated ownership tabs with AI & Agents first", async () => {
     const r = await renderSettings();
     try {
       const html = r.html();
-      assert.ok(html.includes("AI Providers &amp; Agents") || html.includes("AI Providers & Agents"), "providers tab missing");
-      assert.ok(html.includes("Account &amp; Security") || html.includes("Account & Security"), "account tab missing");
-      assert.ok(html.includes("This Host &amp; Desktop") || html.includes("This Host & Desktop"), "host tab missing");
-      assert.ok(html.includes("Preferences &amp; Notifications") || html.includes("Preferences & Notifications"), "preferences/notifications tab missing");
+      assert.ok(html.includes("AI Providers &amp; Agents") || html.includes("AI &amp; Agents"), "providers tab missing");
+      assert.ok(html.includes("Account &amp; Security") || html.includes("Account"), "account tab missing");
+      assert.ok(html.includes("This Host &amp; Desktop") || html.includes("App"), "host tab missing");
+      assert.ok(html.includes("Preferences &amp; Notifications") || html.includes("General"), "preferences/notifications tab missing");
     } finally {
       r.unmount();
     }

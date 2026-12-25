@@ -168,7 +168,7 @@ test("legacy owner-link nudge is advisory metadata and old relays stay distingui
   assert.equal(hubLinksExposeOwnerState(noNudge), true);
 });
 
-// --- Devices & Sync surface: the pure fail-closed rules above are wired
+// --- Devices surface: the pure fail-closed rules above are wired
 // into the replication operator UI without silent mutation or hidden ws_member choices.
 
 const profileInst = {
@@ -271,7 +271,7 @@ async function renderDevicesSyncSettings(): Promise<{ html: () => string; unmoun
   };
 }
 
-describe("User sync editor in Devices & Sync", () => {
+describe("User sync editor in Devices", () => {
   it("shows a retryable profile-load error on 503 instead of spinning forever", async () => {
     let userDown = true;
     const orig = globalThis.fetch;

@@ -39,6 +39,7 @@ import {
   userSyncHostChoices,
   userSyncHostDevices,
 } from "../userSync";
+import { t as tr, useI18n } from "../i18n";
 
 const managementOptions = { timeoutMs: MANAGEMENT_REQUEST_TIMEOUT_MS };
 
@@ -68,6 +69,7 @@ function UserSyncPolicySection({
   ownerFleetLoaded: boolean;
   localHostLabel?: string;
 }) {
+  const { language } = useI18n();
   const userKey = profileUserKey(instance.id);
   const hubDevicesKey = devicesHubDevicesKey(instance.id);
   const hubLinksKey = devicesHubLinksKey(instance.id);
@@ -150,8 +152,8 @@ function UserSyncPolicySection({
     if (!syncEnabled) return null;
     if (!registryLoaded) {
       return hubDevicesError
-        ? "Device registry unavailable; enabling sync is disabled fail-closed."
-        : "Loading owner devices…";
+        ? tr("Device registry unavailable; enabling sync is disabled fail-closed.")
+        : tr("Loading owner devices…");
     }
     try {
       buildUserSyncPatch(true, syncSelection);
@@ -159,10 +161,15 @@ function UserSyncPolicySection({
       return messageOf(e);
     }
     if (unknownHosts.length) {
-      return `Not paired host device${unknownHosts.length === 1 ? "" : "s"}: ${unknownHosts.join(", ")}. Remove them before saving.`;
+      return tr(
+        unknownHosts.length === 1
+          ? "Not paired host device: {hosts}. Remove it before saving."
+          : "Not paired host devices: {hosts}. Remove them before saving.",
+        { hosts: unknownHosts.join(", ") },
+      );
     }
     return null;
-  }, [syncEnabled, registryLoaded, hubDevicesError, syncSelection, allHostIds, unknownHosts]);
+  }, [syncEnabled, registryLoaded, hubDevicesError, syncSelection, allHostIds, unknownHosts, language]);
 
   const resetSyncDraft = () => {
     fleetDefaultPendingRef.current = false;
@@ -209,7 +216,7 @@ function UserSyncPolicySection({
       writeSWR(userKey, saved, { persist: "session" });
       setSyncEnabled(saved.sync_policy === "synced");
       setSyncSelection(cleanUserSyncHostIds(saved.sync_hosts));
-      setSyncNote("user sync saved");
+      setSyncNote(tr("user sync saved"));
     } catch (e) {
       setSyncError(messageOf(e));
     } finally {
@@ -225,11 +232,11 @@ function UserSyncPolicySection({
     try {
       const state = await hubLinksSwr.revalidate();
       if (hubLinksExposeOwnerState(state) && !legacyOwnerLinkHubs(state).length) {
-        setSyncNote("legacy hub links resolved");
+        setSyncNote(tr("legacy hub links resolved"));
       }
     } catch (e) {
       const message = messageOf(e);
-      setSyncError(`owner-link re-check failed: ${message}`);
+      setSyncError(tr("owner-link re-check failed: {message}", { message }));
     } finally {
       setHubLinksBusy(false);
     }
@@ -242,47 +249,47 @@ function UserSyncPolicySection({
     try {
       await navigator.clipboard.writeText(commands.join("\n"));
       setSyncError(null);
-      setSyncNote(commands.length === 1 ? "repair command copied" : "repair commands copied");
+      setSyncNote(tr(commands.length === 1 ? "repair command copied" : "repair commands copied"));
     } catch {
       setSyncNote(null);
-      setSyncError("Clipboard unavailable — copy the repair command manually.");
+      setSyncError(tr("Clipboard unavailable — copy the repair command manually."));
     }
   };
 
   return (
-    <section className="flex flex-col gap-3 rounded-lg border border-subtle bg-surface/60 p-3" data-testid="user-sync-settings" aria-label="User-plane memory sync">
+    <section className="flex flex-col gap-3 rounded-lg border border-subtle bg-surface/60 p-3" data-testid="user-sync-settings" aria-label={tr("User-plane memory sync")}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">user-plane memory sync</div>
-          <h4 className="mt-1 text-[12px] font-semibold text-ink-primary">Private memory</h4>
+          <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("user-plane memory sync")}</div>
+          <h4 className="mt-1 text-[12px] font-semibold text-ink-primary">{tr("Private memory")}</h4>
           <p className="mt-1 max-w-xl text-[10px] leading-relaxed text-ink-dim">
-            Synced privately across your owner fleet. Workspace guests never receive user-plane memory.
+            {tr("Synced privately across your owner fleet. Workspace guests never receive user-plane memory.")}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2 pt-0.5">
-          <span className="text-[10px] uppercase tracking-wider text-ink-dim">{syncEnabled ? "Synced" : "Local"}</span>
+          <span className="text-[10px] uppercase tracking-wider text-ink-dim">{tr(syncEnabled ? "Synced" : "Local")}</span>
           <Switch
             checked={syncEnabled}
             onCheckedChange={setSynced}
             disabled={syncBusy || !user}
-            ariaLabel="Enable user memory sync"
+            ariaLabel={tr("Enable user memory sync")}
           />
         </div>
       </div>
 
-      {loading && <p className="text-[10px] text-ink-dim">loading user sync policy…</p>}
+      {loading && <p className="text-[10px] text-ink-dim">{tr("loading user sync policy…")}</p>}
       {userError && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/50 px-2.5 py-2 text-[10px] text-danger" role="alert">
-          <span className="min-w-0 flex-1 break-words">User sync policy unavailable: {userError}</span>
+          <span className="min-w-0 flex-1 break-words">{tr("User sync policy unavailable:")} {userError}</span>
           <button type="button" onClick={() => void userSwr.revalidate().catch(() => {})} className={userSyncButtonCls} data-testid="user-sync-retry-btn">
-            Retry
+            {tr("Retry")}
           </button>
         </div>
       )}
 
       {user?.policy_error && (
         <p className="rounded-md border border-amber-500/50 px-2.5 py-2 text-[10px] text-amber-500">
-          Stored sync policy is malformed. Saving this editor rewrites it explicitly; nothing is repaired implicitly.
+          {tr("Stored sync policy is malformed. Saving this editor rewrites it explicitly; nothing is repaired implicitly.")}
         </p>
       )}
 
@@ -290,10 +297,9 @@ function UserSyncPolicySection({
         <div className="flex items-start gap-2 rounded-md border border-amber-500/50 bg-main px-2.5 py-2" data-testid="owner-link-nudge">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
           <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="text-[10px] uppercase tracking-wider text-amber-500">Legacy hub links need review</div>
+            <div className="text-[10px] uppercase tracking-wider text-amber-500">{tr("Legacy hub links need review")}</div>
             <p className="text-[10px] leading-4 text-ink-secondary">
-              {legacyHubs.length === 1 ? "One hub link predates" : `${legacyHubs.length} hub links predate`} the owner-link marker,
-              so credential kind is ambiguous. Repair it explicitly on this host — never mark a workspace-invite or guest link as owner.
+              {tr(legacyHubs.length === 1 ? "One hub link predates the owner-link marker, so credential kind is ambiguous. Repair it explicitly on this host — never mark a workspace-invite or guest link as owner." : "{count} hub links predate the owner-link marker, so credential kind is ambiguous. Repair them explicitly on this host — never mark a workspace-invite or guest link as owner.", { count: legacyHubs.length })}
             </p>
             <div className="space-y-1">
               {legacyHubs.map((hub) => {
@@ -305,10 +311,10 @@ function UserSyncPolicySection({
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={() => void copyLegacyCommands()} className={userSyncButtonCls}>
                 <Copy className="h-3.5 w-3.5" />
-                Copy repair command{legacyHubs.length === 1 ? "" : "s"}
+                {tr(legacyHubs.length === 1 ? "Copy repair command" : "Copy repair commands")}
               </button>
               <button type="button" onClick={() => void recheckOwnerLinks()} disabled={hubLinksBusy} className={userSyncButtonCls}>
-                {hubLinksBusy ? "re-checking…" : "Re-check"}
+                {hubLinksBusy ? tr("re-checking…") : tr("Re-check")}
               </button>
             </div>
           </div>
@@ -318,27 +324,27 @@ function UserSyncPolicySection({
       {hostEditorOpen ? (
         <div className="space-y-2" data-testid="user-sync-host-editor">
           <div className="flex items-center justify-between gap-2">
-            <div className={userSyncLabelCls}>Host selection override</div>
+            <div className={userSyncLabelCls}>{tr("Host selection override")}</div>
             {!explicitHostOverride && (
               <button type="button" onClick={() => setHostEditorOpen(false)} className="text-[10px] text-ink-dim underline underline-offset-2 hover:text-ink-primary">
-                Use fleet default
+                {tr("Use fleet default")}
               </button>
             )}
           </div>
-          {!registryLoaded && !hubDevicesError && <p className="text-[10px] text-ink-dim">loading owner devices…</p>}
+          {!registryLoaded && !hubDevicesError && <p className="text-[10px] text-ink-dim">{tr("loading owner devices…")}</p>}
           {hubDevicesError && hostDevices.length === 0 && (
             <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/50 px-2.5 py-2 text-[10px] text-danger" role="alert">
               <span className="min-w-0 flex-1 break-words">
-                Host device registry unavailable: {hubDevicesError}. Enabling sync is refused fail-closed.
+                {tr("Host device registry unavailable:")} {hubDevicesError}{tr(". Enabling sync is refused fail-closed.")}
               </span>
               <button type="button" onClick={() => { void hubDevicesSwr.revalidate().catch(() => {}); void hubLinksSwr.revalidate().catch(() => {}); }} className={userSyncButtonCls} data-testid="user-sync-hosts-retry-btn">
-                Retry
+                {tr("Retry")}
               </button>
             </div>
           )}
           {registryLoaded && hostRows.length === 0 && (
             <p className="text-[10px] text-ink-dim">
-              No owner-fleet host devices are known. Pair a device first; guest and client devices are never eligible.
+              {tr("No owner-fleet host devices are known. Pair a device first; guest and client devices are never eligible.")}
             </p>
           )}
           {hostRows.length > 0 && (
@@ -356,7 +362,7 @@ function UserSyncPolicySection({
                   <span className="max-w-40 truncate font-mono text-[9px] text-ink-dim">{row.id}</span>
                   {!row.knownHost && (
                     <span className="shrink-0 rounded-full border border-amber-500/60 px-1.5 py-px text-[9px] uppercase tracking-wider text-amber-500">
-                      not a paired host
+                      {tr("not a paired host")}
                     </span>
                   )}
                 </label>
@@ -366,9 +372,9 @@ function UserSyncPolicySection({
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-ink-dim">
-          <span>{allHostIds.length ? `Fleet default: all ${allHostIds.length} owner machine${allHostIds.length === 1 ? "" : "s"}.` : "Fleet topology loads with your devices."}</span>
+          <span>{allHostIds.length ? tr(allHostIds.length === 1 ? "Fleet default: all {count} owner machine." : "Fleet default: all {count} owner machines.", { count: allHostIds.length }) : tr("Fleet topology loads with your devices.")}</span>
           <button type="button" onClick={() => setHostEditorOpen(true)} className="underline underline-offset-2 hover:text-ink-primary" data-testid="user-sync-host-override-btn">
-            Host selection
+            {tr("Host selection")}
           </button>
         </div>
       )}
@@ -379,15 +385,15 @@ function UserSyncPolicySection({
 
       <div className="flex items-center justify-between gap-2">
         <p className="text-[10px] text-ink-dim">
-          Current: {user?.sync_policy || "local"}{savedSyncHosts.length ? ` · ${savedSyncHosts.length} host${savedSyncHosts.length === 1 ? "" : "s"}` : ""}
+          {tr("Current:")} {tr(user?.sync_policy || "local")}{savedSyncHosts.length ? ` · ${savedSyncHosts.length} ${tr(savedSyncHosts.length === 1 ? "host" : "hosts")}` : ""}
         </p>
         <div className="flex items-center gap-2">
           <button type="button" onClick={resetSyncDraft} disabled={!syncDirty || syncBusy} className={userSyncButtonCls}>
-            Reset
+            {tr("Reset")}
           </button>
           <button type="button" onClick={() => void saveSync()} disabled={!syncDirty || syncBusy || Boolean(syncValidation)} className={userSyncButtonCls}>
             <Check className="h-3.5 w-3.5" />
-            {syncBusy ? "saving…" : "Save sync policy"}
+            {syncBusy ? tr("saving…") : tr("Save sync policy")}
           </button>
         </div>
       </div>
@@ -465,7 +471,7 @@ function deviceDisplayName(device: OwnerDeviceRow): string {
     const clean = (candidate || "").trim();
     if (clean) return clean;
   }
-  return "device";
+  return tr("device");
 }
 
 function canonicalMachineKey(device: OwnerDeviceRow): string {
@@ -532,7 +538,7 @@ function PairQr({ payload, expired = false }: { payload: string; expired?: boole
       data-testid="owner-device-pair-qr"
       data-expired={expired ? "true" : undefined}
     >
-      <svg width="112" height="112" viewBox={`0 0 ${qr.total} ${qr.total}`} role="img" aria-label={expired ? "Expired device pairing QR code" : "Device pairing QR code"}>
+      <svg width="112" height="112" viewBox={`0 0 ${qr.total} ${qr.total}`} role="img" aria-label={tr(expired ? "Expired device pairing QR code" : "Device pairing QR code")}>
         <rect width={qr.total} height={qr.total} fill="#ffffff" />
         <path d={qr.d} fill="#000000" />
       </svg>
@@ -551,6 +557,7 @@ export function DevicesSyncTab({
   workspaces?: WorkspaceRow[];
   onChanged?: () => void;
 }) {
+  useI18n();
   const ownerFleetKey = devicesOwnerFleetKey(instance.id);
   const workspacesKey = devicesWorkspacesKey(instance.id);
   const hubLinksKey = devicesHubLinksKey(instance.id);
@@ -676,7 +683,7 @@ export function DevicesSyncTab({
     const nextName = renameDraft.trim();
     const currentName = deviceDisplayName(device);
     if (!nextName) {
-      setNote("Device name cannot be empty.");
+      setNote(tr("Device name cannot be empty."));
       return;
     }
     if (nextName === currentName) {
@@ -844,24 +851,24 @@ export function DevicesSyncTab({
                     }
                   }}
                   autoFocus
-                  aria-label={`Device name for ${name}`}
+                  aria-label={tr("Device name for {name}", { name })}
                   className="min-w-0 flex-1 rounded-md border border-subtle bg-elevated px-2 py-1 text-[12px] text-ink-primary outline-none focus:border-strong"
                 />
                 <button
                   type="submit"
                   disabled={renameBusy}
-                  aria-label={`Save device name ${name}`}
+                  aria-label={tr("Save device name {name}", { name })}
                   className="inline-flex h-7 items-center rounded-md border border-subtle px-2 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary disabled:opacity-50"
                 >
-                  {renameBusy ? "saving…" : "Save"}
+                  {renameBusy ? tr("saving…") : tr("Save")}
                 </button>
                 <button
                   type="button"
                   onClick={cancelRename}
-                  aria-label={`Cancel rename ${name}`}
+                  aria-label={tr("Cancel rename {name}", { name })}
                   className="inline-flex h-7 items-center rounded-md px-1.5 text-[10px] text-ink-dim hover:text-ink-primary"
                 >
-                  Cancel
+                  {tr("Cancel")}
                 </button>
               </form>
             ) : (
@@ -871,8 +878,8 @@ export function DevicesSyncTab({
                   <button
                     type="button"
                     onClick={() => beginRename(device)}
-                    aria-label={`Rename device ${name}`}
-                    title="Rename device"
+                    aria-label={tr("Rename device {name}", { name })}
+                    title={tr("Rename device")}
                     className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary"
                   >
                     <Pencil className="h-3 w-3" />
@@ -881,18 +888,18 @@ export function DevicesSyncTab({
               </div>
             )}
           </div>
-          {isSelf && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-primary">This device</span>}
-          {isHub && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-primary">Hub</span>}
+          {isSelf && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-primary">{tr("This device")}</span>}
+          {isHub && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-primary">{tr("Hub")}</span>}
           {typeof device.online === "boolean" && (
             <span className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${device.online ? "border-subtle text-ink-primary" : "border-subtle text-ink-dim"}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${device.online ? "bg-accent" : "bg-ink-dim"}`} aria-hidden />
-              {device.online ? "Online" : "Offline"}
+              {tr(device.online ? "Online" : "Offline")}
             </span>
           )}
           {device.os && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim">{device.os}</span>}
           {revoked && (
             <span className="shrink-0 rounded-md border border-danger px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-danger">
-              revoked
+              {tr("revoked")}
             </span>
           )}
           {!revoked && !isSelf && !isHub && (
@@ -900,10 +907,10 @@ export function DevicesSyncTab({
               type="button"
               onClick={() => void revoke(device)}
               disabled={busy === device.device_id}
-              aria-label={`Revoke device ${name}`}
+              aria-label={tr("Revoke device {name}", { name })}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-danger px-2 text-[10px] text-danger hover:bg-elevated disabled:opacity-50"
             >
-              <ShieldOff className="h-3 w-3" /> revoke
+              <ShieldOff className="h-3 w-3" /> {tr("revoke")}
             </button>
           )}
         </div>
@@ -912,19 +919,19 @@ export function DevicesSyncTab({
           <>
             <label className="flex items-center justify-between gap-3 rounded-md border border-subtle px-2 py-1.5 text-[11px] text-ink-secondary">
               <span>
-                <span className="block">Metadata-only sync</span>
-                <span className="block text-[10px] text-ink-dim">Workspace memory and file contents stay off this device.</span>
+                <span className="block">{tr("Metadata-only sync")}</span>
+                <span className="block text-[10px] text-ink-dim">{tr("Workspace memory and file contents stay off this device.")}</span>
               </span>
               <Switch
                 checked={metadataOnly}
                 disabled={busy === device.device_id}
                 onCheckedChange={(on) => void patchDevice(device, { sync_mode: on ? "metadata-only" : "full" })}
-                ariaLabel={`Metadata-only sync for ${name}`}
+                ariaLabel={tr("Metadata-only sync for {name}", { name })}
               />
             </label>
             {workspaceOptions.length > 0 && (
               <div className="flex flex-col gap-1 rounded-md border border-subtle px-2 py-1.5" data-testid={`device-workspaces-${device.device_id}`}>
-                <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">workspaces</div>
+                <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("workspaces")}</div>
                 {workspaceOptions.map((ws) => {
                   const id = ws.id;
                   const isExcluded = excluded.has(id);
@@ -932,13 +939,13 @@ export function DevicesSyncTab({
                     <label key={id} className="flex min-h-7 items-center justify-between gap-2 text-[11px] text-ink-secondary">
                       <span className="min-w-0 truncate">{ws.label || id}</span>
                       <span className="inline-flex items-center gap-2 text-[10px] text-ink-dim">
-                        Exclude on this device
+                        {tr("Exclude on this device")}
                         <input
                           type="checkbox"
                           checked={isExcluded}
                           disabled={busy === device.device_id}
                           onChange={(e) => toggleWorkspace(device, id, e.target.checked)}
-                          aria-label={`Exclude ${ws.label || id} on ${name}`}
+                          aria-label={tr("Exclude {workspace} on {name}", { workspace: ws.label || id, name })}
                         />
                       </span>
                     </label>
@@ -961,19 +968,19 @@ export function DevicesSyncTab({
         <div className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary">{device.label || device.id}</span>
           <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${deviceBadge(device) === "online" ? "border-accent text-ink-primary" : "border-strong text-ink-muted"}`}>
-            {deviceBadge(device)}
+            {tr(deviceBadge(device))}
           </span>
           <span className="shrink-0 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">
-            {deviceRoleBadge(device.role)}
+            {tr(deviceRoleBadge(device.role))}
           </span>
           <button
             type="button"
             onClick={() => void revokeTransportDevice(device)}
             disabled={busy === key}
             className="shrink-0 rounded-md border border-danger px-2 py-0.5 text-[10px] text-danger hover:bg-elevated disabled:opacity-50"
-            aria-label={`Revoke transport device ${device.label || device.id}`}
+            aria-label={tr("Revoke transport device {name}", { name: device.label || device.id })}
           >
-            Revoke
+            {tr("Revoke")}
           </button>
         </div>
         <div className="truncate text-[10px] text-ink-dim">{device.id}{device.host_id ? ` · ${device.host_id}` : ""}</div>
@@ -986,7 +993,7 @@ export function DevicesSyncTab({
         )}
         {held.map((lease) => (
           <div key={`${lease.ws}:${lease.session}`} className="truncate text-[10px] text-ink-muted">
-            lease {lease.ws}:{lease.session} · run {lease.run_id || "—"} · {Math.max(0, Math.round(lease.expires_in))}s
+            {tr("lease")} {lease.ws}:{lease.session} {tr("· run")} {lease.run_id || "—"} · {Math.max(0, Math.round(lease.expires_in))}s
           </div>
         ))}
       </article>
@@ -997,18 +1004,18 @@ export function DevicesSyncTab({
     <div className="flex flex-col gap-4 p-4" data-testid="devices-sync-tab">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-[13px] font-semibold text-ink-primary">Devices & Sync</h3>
-          <p className="text-[10px] text-ink-dim">Machines that sync your private workspaces and memory.</p>
+          <h3 className="text-[13px] font-semibold text-ink-primary">{tr("Devices & Sync")}</h3>
+          <p className="text-[10px] text-ink-dim">{tr("Machines that sync your private workspaces and memory.")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" onClick={() => void refresh()} aria-label="Refresh devices" className={surfaceBtnClass}>
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          <button type="button" onClick={() => void refresh()} aria-label={tr("Refresh devices")} className={surfaceBtnClass}>
+            <RefreshCw className="h-3.5 w-3.5" /> {tr("Refresh")}
           </button>
           <button type="button" onClick={() => void mintPair()} disabled={busy === "pair"} data-testid="pair-device-btn" className={surfaceBtnPrimaryClass}>
-            <Plus className="h-3.5 w-3.5" /> Add Device
+            <Plus className="h-3.5 w-3.5" /> {tr("Add Device")}
           </button>
           <button type="button" onClick={() => setConnectOpen(true)} data-testid="connect-device-btn" className={surfaceBtnPrimaryClass}>
-            <Link2 className="h-3.5 w-3.5" /> Connect Device
+            <Link2 className="h-3.5 w-3.5" /> {tr("Connect Device")}
           </button>
         </div>
       </div>
@@ -1017,11 +1024,11 @@ export function DevicesSyncTab({
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-danger bg-surface/60 px-2.5 py-1.5 text-[11px] text-danger" role="alert">
           <span className="min-w-0 flex-1 break-words">{errorText}</span>
           <button type="button" onClick={() => void refresh()} data-testid="devices-retry-btn" className="rounded-md border border-danger px-2 py-1 text-[10px] text-danger hover:bg-elevated">
-            Retry
+            {tr("Retry")}
           </button>
         </div>
       )}
-      {loading && <div className="text-[11px] text-ink-dim">loading devices…</div>}
+      {loading && <div className="text-[11px] text-ink-dim">{tr("loading devices…")}</div>}
 
       {syncBannerVisible && (
         <div
@@ -1037,16 +1044,16 @@ export function DevicesSyncTab({
             )}
             <div className="min-w-0 flex-1">
               <div className={`text-[11px] ${syncPhase === "offline" || syncPhase === "error" ? "text-danger" : "text-ink-primary"}`}>
-                {syncPhase === "offline" && "Sync offline — changes stay local until the hub reconnects."}
-                {syncPhase === "error" && (syncStatus?.user_plane?.error || "Sync error — replication needs attention.")}
+                {syncPhase === "offline" && tr("Sync offline — changes stay local until the hub reconnects.")}
+                {syncPhase === "error" && (syncStatus?.user_plane?.error || tr("Sync error — replication needs attention."))}
                 {(syncPhase === "bootstrapping" || syncPhase === "syncing") && (
                   syncTotal > 0
-                    ? `Syncing ${Math.min(syncDone, syncTotal)} of ${syncTotal} workspaces…`
-                    : syncPhase === "bootstrapping" ? "Bootstrapping workspace sync…" : "Syncing workspaces…"
+                    ? tr("Syncing {done} of {total} workspaces…", { done: Math.min(syncDone, syncTotal), total: syncTotal })
+                    : syncPhase === "bootstrapping" ? tr("Bootstrapping workspace sync…") : tr("Syncing workspaces…")
                 )}
               </div>
               {syncPhase !== "offline" && syncPhase !== "error" && syncStatus?.user_plane?.pending_ops ? (
-                <div className="text-[10px] text-ink-dim">{syncStatus.user_plane.pending_ops} user-plane ops pending</div>
+                <div className="text-[10px] text-ink-dim">{syncStatus.user_plane.pending_ops} {tr("user-plane ops pending")}</div>
               ) : null}
             </div>
           </div>
@@ -1061,40 +1068,38 @@ export function DevicesSyncTab({
       {pair && (
         <div className="flex flex-col gap-2 rounded-lg border border-accent bg-surface/70 p-3" data-testid="owner-device-pair-card" data-expired={pairExpired ? "true" : undefined}>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-ink-secondary">Pair code</span>
+            <span className="text-[11px] text-ink-secondary">{tr("Pair code")}</span>
             <code className="rounded-md border border-subtle px-2 py-1 text-[15px] tracking-[0.2em] text-ink-primary">{pair.code || pair.pair_code || "—"}</code>
-            {(pair.code || pair.pair_code) && <CopyButton text={pair.code || pair.pair_code || ""} label="Copy pair code" borderless />}
+            {(pair.code || pair.pair_code) && <CopyButton text={pair.code || pair.pair_code || ""} label={tr("Copy pair code")} borderless />}
             <span className={`text-[10px] ${pairExpired ? "text-danger" : "text-ink-dim"}`} data-testid="owner-device-expiry">
-              {pairExpired ? "expired" : `expires in ${pairSecondsLeft}s`}
+              {pairExpired ? tr("expired") : tr("expires in {seconds}s", { seconds: pairSecondsLeft })}
             </span>
-            <button type="button" onClick={() => { setPair(null); setPairDeadline(0); }} className="ml-auto text-[10px] text-ink-dim hover:text-ink-primary">hide</button>
+            <button type="button" onClick={() => { setPair(null); setPairDeadline(0); }} className="ml-auto text-[10px] text-ink-dim hover:text-ink-primary">{tr("hide")}</button>
           </div>
 
           {showLoopbackWarning && (
             <div className="flex flex-col gap-2 rounded-md border border-strong bg-elevated px-3 py-2.5" data-testid="owner-pair-loopback-warning">
               <div className="flex items-center gap-2 text-[11px] font-semibold text-ink-primary">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-ink-secondary" />
-                Local-only pairing link
+                {tr("Local-only pairing link")}
               </div>
               <p className="text-[10px] leading-relaxed text-ink-secondary">
-                This host is bound to localhost only, so another device cannot scan or open this link until Hub mode,
-                a LAN bind, Tailscale, or a public relay URL is enabled. You can still copy the short code for a local
-                connection, or connect this device outward to a reachable hub.
+                {tr("This host is bound to localhost only, so another device cannot scan or open this link until Hub mode, a LAN bind, Tailscale, or a public relay URL is enabled. You can still copy the short code for a local connection, or connect this device outward to a reachable hub.")}
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" onClick={() => setConnectOpen(true)} className="rounded-md border border-strong px-2 py-1 text-[10px] text-ink-secondary hover:text-ink-primary">
-                  Connect Device
+                  {tr("Connect Device")}
                 </button>
-                {pairHost && <CopyButton text={pairHost} label="Copy host URL" borderless />}
+                {pairHost && <CopyButton text={pairHost} label={tr("Copy host URL")} borderless />}
               </div>
             </div>
           )}
 
           {pairHost && (
             <div className="flex items-center gap-2 rounded-md border border-subtle bg-elevated px-2.5 py-1.5">
-              <span className="shrink-0 text-[10px] uppercase tracking-wider text-ink-dim">Host</span>
+              <span className="shrink-0 text-[10px] uppercase tracking-wider text-ink-dim">{tr("Host")}</span>
               <code className="min-w-0 flex-1 truncate text-[10px] text-ink-secondary">{pairHost}</code>
-              <CopyButton text={pairHost} label="Copy host URL" borderless />
+              <CopyButton text={pairHost} label={tr("Copy host URL")} borderless />
             </div>
           )}
 
@@ -1102,25 +1107,25 @@ export function DevicesSyncTab({
           {payload && (
             <div className="flex items-center gap-2 rounded-md border border-subtle bg-elevated px-2.5 py-1.5">
               <div className="min-w-0 flex-1 break-all font-mono text-[10px] text-ink-dim" data-testid="owner-device-qr-payload">{payload}</div>
-              <CopyButton text={payload} label="Copy pair link" borderless />
+              <CopyButton text={payload} label={tr("Copy pair link")} borderless />
             </div>
           )}
-          {pair.loopback_substituted === true && <p className="text-[10px] text-ink-muted">Reachable network address selected automatically</p>}
+          {pair.loopback_substituted === true && <p className="text-[10px] text-ink-muted">{tr("Reachable network address selected automatically")}</p>}
           {pairExpired && (
             <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger px-2.5 py-2">
-              <span className="min-w-0 flex-1 text-[10px] text-danger">This single-use code expired. Generate a fresh code before pairing.</span>
+              <span className="min-w-0 flex-1 text-[10px] text-danger">{tr("This single-use code expired. Generate a fresh code before pairing.")}</span>
               <button type="button" onClick={() => void mintPair()} disabled={busy === "pair"} data-testid="regenerate-pair-btn" className={surfaceBtnPrimaryClass}>
-                Generate new code
+                {tr("Generate new code")}
               </button>
             </div>
           )}
         </div>
       )}
 
-      <SurfaceSection label="Your devices" count={activeDevices.length} ariaLabel="Your devices">
+      <SurfaceSection label={tr("Your devices")} count={activeDevices.length} ariaLabel={tr("Your devices")}>
         {activeDevices.length === 0 ? (
           fleetLoaded && !loading ? (
-            <SurfaceEmpty icon={<Laptop className="h-5 w-5" />} title="No active devices" description="Pair another device to replicate your user plane." />
+            <SurfaceEmpty icon={<Laptop className="h-5 w-5" />} title={tr("No active devices")} description={tr("Pair another device to replicate your user plane.")} />
           ) : null
         ) : (
           <div className="flex flex-col gap-2">{activeDevices.map(renderDevice)}</div>
@@ -1128,7 +1133,7 @@ export function DevicesSyncTab({
       </SurfaceSection>
 
       {revokedDevices.length > 0 && (
-        <SurfaceSection label="revoked devices" count={revokedDevices.length}>
+        <SurfaceSection label={tr("revoked devices")} count={revokedDevices.length}>
           <div className="flex flex-col gap-2">{revokedDevices.map(renderDevice)}</div>
         </SurfaceSection>
       )}
@@ -1136,9 +1141,9 @@ export function DevicesSyncTab({
       <UserSyncPolicySection instance={instance} ownerDevices={machineRows} ownerFleetLoaded={fleetLoaded} localHostLabel={hostInfo?.host_label || ""} />
 
       {guestTransportDevices.length > 0 && (
-        <SurfaceSection label="Workspace guests" count={guestTransportDevices.length} ariaLabel="Workspace guests">
+        <SurfaceSection label={tr("Workspace guests")} count={guestTransportDevices.length} ariaLabel={tr("Workspace guests")}>
           <div className="flex flex-col gap-2 rounded-lg border border-subtle bg-main/60 p-2" data-testid="transport-guest-devices">
-            <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">other users — restricted access</div>
+            <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("other users — restricted access")}</div>
             {guestTransportDevices.map(renderTransportDevice)}
           </div>
         </SurfaceSection>
@@ -1147,8 +1152,8 @@ export function DevicesSyncTab({
       <details className="group rounded-lg border border-subtle bg-surface/40" data-testid="connection-diagnostics">
         <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-[11px] text-ink-secondary hover:text-ink-primary">
           <span>
-            <span className="block text-[10px] uppercase tracking-[0.12em] text-ink-dim">Connection & Diagnostics</span>
-            <span className="block text-[10px] text-ink-dim">hub links, transport credentials, raw ids</span>
+            <span className="block text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("Connection & Diagnostics")}</span>
+            <span className="block text-[10px] text-ink-dim">{tr("hub links, transport credentials, raw ids")}</span>
           </span>
           <span className="text-ink-dim transition-transform group-open:rotate-180">⌄</span>
         </summary>
@@ -1156,18 +1161,18 @@ export function DevicesSyncTab({
           {hostInfo && (
             <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2" data-testid="transport-this-host">
               <span className="text-[11px] text-ink-primary">{hostInfo.host_label || hostInfo.host_id || instance.name}</span>
-              <span className="ml-2 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">this relay</span>
-              <div className="mt-0.5 truncate font-mono text-[10px] text-ink-dim">{hostInfo.host_id || "host id unavailable"}</div>
+              <span className="ml-2 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">{tr("this relay")}</span>
+              <div className="mt-0.5 truncate font-mono text-[10px] text-ink-dim">{hostInfo.host_id || tr("host id unavailable")}</div>
             </div>
           )}
 
           {machineRows.length > 0 && (
             <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2" data-testid="canonical-machine-ids">
-              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">canonical machine ids</div>
+              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("canonical machine ids")}</div>
               {machineRows.map((device) => (
                 <div key={`ids-${canonicalMachineKey(device) || device.device_id}`} className="mt-1 truncate font-mono text-[10px] text-ink-dim">
-                  {deviceDisplayName(device)} · host {device.host_id || "—"} · device {device.device_id}
-                  {device.credential_ids?.length ? ` · credentials ${device.credential_ids.join(", ")}` : ""}
+                  {deviceDisplayName(device)} {tr("· host")} {device.host_id || "—"} {tr("· device")} {device.device_id}
+                  {device.credential_ids?.length ? tr(" · credentials {credentials}", { credentials: device.credential_ids.join(", ") }) : ""}
                 </div>
               ))}
             </div>
@@ -1178,33 +1183,33 @@ export function DevicesSyncTab({
               <div className="flex min-w-0 items-center gap-2">
                 <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary">{link.label || link.hub_id}</span>
                 <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${linkBadge(link) === "connected" ? "border-accent text-ink-primary" : "border-strong text-ink-muted"}`}>
-                  {linkBadge(link)}
+                  {tr(linkBadge(link))}
                 </span>
-                <span className="shrink-0 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">hub</span>
+                <span className="shrink-0 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">{tr("hub")}</span>
                 <button
                   type="button"
                   onClick={() => void disconnectLink(link)}
                   disabled={busy === `hub:${link.hub_id}`}
                   className="shrink-0 rounded-md border border-subtle px-2 py-0.5 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary disabled:opacity-50"
-                  aria-label={`Disconnect ${link.label || link.hub_id}`}
+                  aria-label={tr("Disconnect {name}", { name: link.label || link.hub_id })}
                 >
-                  Disconnect
+                  {tr("Disconnect")}
                 </button>
               </div>
-              <div className="truncate text-[10px] text-ink-dim">{link.hub_url} · as {link.device_id || "—"}</div>
+              <div className="truncate text-[10px] text-ink-dim">{link.hub_url} {tr("· as")} {link.device_id || "—"}</div>
             </article>
           ))}
 
           {ownTransportDevices.length > 0 && (
             <div className="flex flex-col gap-2">
-              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">inbound transport credentials</div>
+              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("inbound transport credentials")}</div>
               {ownTransportDevices.map(renderTransportDevice)}
             </div>
           )}
 
           {transportSettled && hubLinks.length === 0 && visibleTransportDevices.length === 0 && (
             <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2.5 text-[10px] text-ink-dim">
-              No outbound hub links or inbound transport devices are visible on this relay.
+              {tr("No outbound hub links or inbound transport devices are visible on this relay.")}
             </div>
           )}
         </div>

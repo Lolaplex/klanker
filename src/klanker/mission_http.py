@@ -19,6 +19,7 @@ supplied identity claim is ever trusted.
 """
 from __future__ import annotations
 
+import logging
 import urllib.parse
 from typing import Any
 
@@ -27,6 +28,8 @@ from agents_store.db import connect
 
 from .mission_distiller import emit_current_mission_changed
 from .store_domains import ensure_domains
+
+log = logging.getLogger(__name__)
 
 
 def _parts(path: str) -> list[str]:
@@ -45,6 +48,7 @@ def _host():
 
 
 def _open_store(ws):
+    ws.dir.mkdir(parents=True, exist_ok=True)
     conn = connect(ws.dir / "store.db", check_same_thread=False)
     ensure_domains(conn)
     return conn
@@ -56,7 +60,17 @@ def _workspaces(host, wanted: str = "") -> list:
     except Exception:  # noqa: BLE001 - enumeration failure is an empty set
         return []
     wanted = str(wanted or "").strip()
-    return [ws for ws in rows if not wanted or str(ws.id) == wanted]
+    if not wanted:
+        return rows
+    matches = [ws for ws in rows if str(ws.id) == wanted]
+    if matches or wanted != "default" or not rows:
+        return matches
+    try:
+        selected = host.select_workspace()
+    except Exception:  # noqa: BLE001
+        return []
+    selected_id = str(getattr(selected, "id", "") or "")
+    return [ws for ws in rows if str(ws.id) == selected_id]
 
 
 def _with_workspace(ws, mission: dict) -> dict:
@@ -300,8 +314,7 @@ def _post_action(h: Any, mission_id: str, action: str) -> None:
         conn.close()
 
 
-def dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
-    """Handle ``/v1/missions*``; caller pre-filters by :func:`route_match`."""
+def _dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
     parts = _parts(path)
     if len(parts) == 3:
         if method == "GET":
@@ -328,3 +341,16 @@ def dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
         return True
     h.send_error(404, "unknown mission route")
     return True
+
+
+def dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
+    """Handle ``/v1/missions*``; caller pre-filters by :func:`route_match`."""
+    try:
+        return _dispatch(h, method, path, query)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("mission route failed for %s %s: %s", method, path, exc)
+        try:
+            h.send_error(500, f"mission route failed: {exc}")
+        except Exception:  # noqa: BLE001
+            pass
+        return True

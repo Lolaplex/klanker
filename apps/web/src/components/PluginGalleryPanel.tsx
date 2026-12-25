@@ -4,6 +4,7 @@ import type { RibbonEntry } from "../plugins/host";
 import type { LoadedPlugin } from "../plugins/types";
 import { RibbonGlyph, orderedRibbonEntries, ribbonAssetBase } from "../plugins/mounts";
 import { SurfaceShell, SurfaceSection, SurfaceEmpty, surfaceInputClass } from "./SurfaceShell";
+import { t as tr, useI18n } from "../i18n";
 
 interface PluginGalleryPanelProps {
   entries: RibbonEntry[];
@@ -45,9 +46,10 @@ function useMediaQuery(query: string): boolean {
  *  right-edge ribbon, now an on-demand panel behind the primary rail.
  *  Same entries, same actions (`tab:`/`overlay:`), same ordering. */
 export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinnedKeys, onAction, onTogglePin, onReorder, onOpenSurface }: PluginGalleryPanelProps) {
+  useI18n();
   const [query, setQuery] = useState("");
   const isDesktop = useMediaQuery("(min-width: 768px)");
-  const surfaceTitle = isDesktop ? "Plugins" : "More";
+  const surfaceTitle = tr(isDesktop ? "Plugins" : "More");
   const ordered = useMemo(() => orderedRibbonEntries(entries, order), [entries, order]);
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -59,14 +61,14 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
     <div className="flex min-h-0 flex-1 flex-col" data-testid="plugin-gallery">
       <SurfaceShell
         title={surfaceTitle}
-        subtitle="workspace apps and plugin surfaces — pin favorites into navigation, open overlays above the stream"
+        subtitle={tr("workspace apps and plugin surfaces — pin favorites into navigation, open overlays above the stream")}
         ariaLabel={surfaceTitle}
         toolbar={
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="search plugins…"
-            aria-label="Search plugins"
+            placeholder={tr("search plugins…")}
+            aria-label={tr("Search plugins")}
             data-testid="plugin-gallery-search"
             className={surfaceInputClass}
           />
@@ -74,7 +76,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
       >
         {onOpenSurface ? (
           <div className="md:hidden" data-testid="plugin-gallery-mobile-home">
-            <SurfaceSection label="Surfaces" count={1}>
+            <SurfaceSection label={tr("Surfaces")} count={1}>
               <div className="grid grid-cols-1 gap-1.5" data-testid="plugin-gallery-more-surfaces">
                 <button
                   type="button"
@@ -82,19 +84,19 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
                   onClick={() => onOpenSurface("computer-use")}
                   className="min-h-11 rounded-lg border border-subtle bg-surface/60 px-3 py-2 text-left text-[12px] font-medium text-ink-primary transition-colors hover:border-strong hover:bg-hover/60"
                 >
-                  Computer Use
-                  <span className="block text-[10px] font-normal text-ink-dim">screen · eyes · hands</span>
+                  {tr("Computer Use")}
+                  <span className="block text-[10px] font-normal text-ink-dim">{tr("screen · eyes · hands")}</span>
                 </button>
               </div>
             </SurfaceSection>
           </div>
         ) : null}
-        <SurfaceSection label="Installed plugins" count={visible.length}>
+        <SurfaceSection label={tr("Installed plugins")} count={visible.length}>
           {visible.length === 0 ? (
             <SurfaceEmpty
               icon={<Puzzle className="h-5 w-5" />}
-              title={ordered.length === 0 ? "No plugins installed" : "No matching plugins"}
-              description={ordered.length === 0 ? "No plugins installed for this workspace yet." : "Try a different search term."}
+              title={tr(ordered.length === 0 ? "No plugins installed" : "No matching plugins")}
+              description={tr(ordered.length === 0 ? "No plugins installed for this workspace yet." : "Try a different search term.")}
               testId="plugin-gallery-empty"
             />
           ) : (
@@ -126,21 +128,21 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[12px] font-medium text-ink-primary">{entry.label}</span>
                           <span className="block truncate font-mono text-[10px] text-ink-dim">
-                            {entry.pluginId} · {isOverlay ? "overlay" : "tab"}{pinned ? " · pinned" : ""}
+                            {entry.pluginId} · {tr(isOverlay ? "overlay" : "tab")}{pinned ? ` · ${tr("pinned")}` : ""}
                           </span>
                         </span>
                         {active ? (
-                          <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">open</span>
+                          <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">{tr("open")}</span>
                         ) : null}
                       </button>
                       {onTogglePin || onReorder ? (
-                        <span role="group" className="flex shrink-0 items-center gap-1" aria-label={`${entry.label} navigation controls`}>
+                        <span role="group" className="flex shrink-0 items-center gap-1" aria-label={tr("{label} navigation controls", { label: entry.label })}>
                           {onReorder ? (
                             <>
                               <button
                                 type="button"
                                 data-testid={`plugin-move-up-${entry.key}`}
-                                aria-label={`Move ${entry.label} up`}
+                                aria-label={tr("Move {label} up", { label: entry.label })}
                                 disabled={!canMoveUp}
                                 onClick={() => onReorder(entry.key, -1)}
                                 className="flex h-7 w-7 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
@@ -150,7 +152,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
                               <button
                                 type="button"
                                 data-testid={`plugin-move-down-${entry.key}`}
-                                aria-label={`Move ${entry.label} down`}
+                                aria-label={tr("Move {label} down", { label: entry.label })}
                                 disabled={!canMoveDown}
                                 onClick={() => onReorder(entry.key, 1)}
                                 className="flex h-7 w-7 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
@@ -163,7 +165,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
                             <button
                               type="button"
                               data-testid={`plugin-pin-${entry.key}`}
-                              aria-label={pinned ? `Unpin ${entry.label} from navigation` : `Pin ${entry.label} to navigation`}
+                              aria-label={tr(pinned ? "Unpin {label} from navigation" : "Pin {label} to navigation", { label: entry.label })}
                               aria-pressed={pinned}
                               onClick={() => onTogglePin(entry, pinned)}
                               className={`flex h-7 items-center justify-center gap-1 rounded-md border px-1.5 transition-colors ${
@@ -173,7 +175,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
                               }`}
                             >
                               {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-                              <span className="text-[9px] font-medium uppercase tracking-wider">{pinned ? "Unpin" : "Pin"}</span>
+                              <span className="text-[9px] font-medium uppercase tracking-wider">{tr(pinned ? "Unpin" : "Pin")}</span>
                             </button>
                           ) : null}
                         </span>

@@ -346,8 +346,8 @@ describe("MAIN-3C shell contract (App.tsx source)", () => {
     const gallery = readFileSync("src/components/PluginGalleryPanel.tsx", "utf-8");
     assert.ok(gallery.includes('"(min-width: 768px)"'), "responsive More/Plugins media query missing");
     assert.ok(gallery.includes('isDesktop ? "Plugins" : "More"'), "truthful responsive surface title missing");
-    assert.ok(gallery.includes('label="Surfaces"'), "mobile Surfaces section missing");
-    assert.ok(gallery.includes('label="Installed plugins"'), "installed-plugin inventory section missing");
+    assert.ok(gallery.includes('label={tr("Surfaces")}'), "mobile Surfaces section missing");
+    assert.ok(gallery.includes('label={tr("Installed plugins")}'), "installed-plugin inventory section missing");
     assert.ok(!gallery.includes("plugin-gallery-open-specialists"), "duplicate Specialists shortcut still rendered");
     const builtins = readFileSync("src/plugins/builtin.ts", "utf-8");
     const missionsBlock = /id: "builtin\.missions"[\s\S]*?row: \{ id: "builtin\.meet"/.exec(builtins)?.[0] || "";

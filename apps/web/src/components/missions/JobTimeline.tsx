@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, CircleSlash, Clock3, Eye, FileText, Wrench } from "lucide-react";
 import type { MissionJob, MissionJobTurn } from "../../services/missionControl";
 import { clipText, missionTimeText } from "./missionFormat";
+import { t as tr, useI18n } from "../../i18n";
 
 const LIVE = new Set(["queued", "running", "waiting", "waiting_input", "blocked"]);
 const TERMINAL = new Set(["done", "failed", "canceled", "cancelled", "orphaned"]);
@@ -19,7 +20,7 @@ function jobTitle(job: MissionJob): string {
 }
 
 function turnTitle(turn: MissionJobTurn, index: number): string {
-  return String(turn.title || turn.kind || turn.text || `turn ${index + 1}`);
+  return String(turn.title || turn.kind || turn.text || tr("turn {index}", { index: index + 1 }));
 }
 
 function turnBody(turn: MissionJobTurn): string {
@@ -31,11 +32,11 @@ function stepsOf(turn: MissionJobTurn): Record<string, unknown>[] {
 }
 
 function stepText(step: Record<string, unknown>): string {
-  return String(step.title || step.text || step.summary || step.tool || step.kind || step.name || "step");
+  return String(step.title || step.text || step.summary || step.tool || step.kind || step.name || tr("step"));
 }
 
 function artifactLabel(row: Record<string, unknown>): string {
-  return String(row.name || row.title || row.path || row.ref || row.id || "artifact");
+  return String(row.name || row.title || row.path || row.ref || row.id || tr("artifact"));
 }
 
 export function jobLanes(jobs: MissionJob[]): { live: MissionJob[]; recurring: MissionJob[]; history: MissionJob[] } {
@@ -68,7 +69,7 @@ function TurnRow({ turn, index }: { turn: MissionJobTurn; index: number }) {
         className="flex min-w-0 w-full items-center gap-1.5 text-left"
       >
         {open ? <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" /> : <ChevronRight className="h-3 w-3 shrink-0 text-ink-dim" />}
-        <span className="shrink-0 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-dim">{turn.status || turn.kind || `turn ${index + 1}`}</span>
+        <span className="shrink-0 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-dim">{tr(turn.status || turn.kind || "turn {index}", turn.status || turn.kind ? undefined : { index: index + 1 })}</span>
         <span className="min-w-0 flex-1 truncate text-[11px] text-ink-primary">{clipText(turnTitle(turn, index), 110)}</span>
         {turn.ts ? <span className="shrink-0 text-[9px] text-ink-dim">{missionTimeText(turn.ts)}</span> : null}
       </button>
@@ -84,10 +85,10 @@ function TurnRow({ turn, index }: { turn: MissionJobTurn; index: number }) {
                 {step.error ? <div className="text-[9px] text-red-500">{String(step.error)}</div> : null}
                 {step.result_preview || step.preview ? <div className="truncate text-[9px] text-ink-dim">{String(step.result_preview || step.preview)}</div> : null}
               </div>
-              {step.status ? <span className="shrink-0 text-[9px] uppercase text-ink-dim">{String(step.status)}</span> : null}
+              {step.status ? <span className="shrink-0 text-[9px] uppercase text-ink-dim">{tr(String(step.status))}</span> : null}
             </div>
           ))}
-          {!body && steps.length === 0 && !turn.error && <div className="text-[10px] text-ink-dim">turn recorded without detailed steps.</div>}
+          {!body && steps.length === 0 && !turn.error && <div className="text-[10px] text-ink-dim">{tr("turn recorded without detailed steps.")}</div>}
         </div>
       )}
     </div>
@@ -119,23 +120,23 @@ function JobRow({
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          aria-label={`Toggle job ${job.id}`}
+          aria-label={tr("Toggle job {id}", { id: job.id })}
           data-job-toggle={job.id}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
           {open ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-dim" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-dim" />}
-          <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${statusClass(job.status)}`}>{job.status || "unknown"}</span>
+          <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${statusClass(job.status)}`}>{tr(job.status || "unknown")}</span>
           <span className="min-w-0 flex-1 truncate text-[11px] text-ink-primary" title={jobTitle(job)}>{clipText(jobTitle(job), 110)}</span>
         </button>
         {specialist && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{specialist}</span>}
-        {job.trigger_id && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" title={job.trigger_id}><Clock3 className="mr-0.5 inline h-2.5 w-2.5" />trigger</span>}
+        {job.trigger_id && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" title={job.trigger_id}><Clock3 className="mr-0.5 inline h-2.5 w-2.5" />{tr("trigger")}</span>}
         {onInspect && (
-          <button type="button" onClick={() => onInspect(job)} aria-label={`Inspect job ${job.id}`} data-inspect-job={job.id} className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-muted hover:text-ink-primary">
+          <button type="button" onClick={() => onInspect(job)} aria-label={tr("Inspect job {id}", { id: job.id })} data-inspect-job={job.id} className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-muted hover:text-ink-primary">
             <Eye className="h-3.5 w-3.5" />
           </button>
         )}
         {active && onCancel && (
-          <button type="button" onClick={() => onCancel(job)} disabled={cancelling} aria-label={`Cancel job ${job.id}`} data-cancel-job={job.id} className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-red-500 hover:text-red-400 disabled:opacity-50">
+          <button type="button" onClick={() => onCancel(job)} disabled={cancelling} aria-label={tr("Cancel job {id}", { id: job.id })} data-cancel-job={job.id} className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-red-500 hover:text-red-400 disabled:opacity-50">
             <CircleSlash className="h-3.5 w-3.5" />
           </button>
         )}
@@ -146,7 +147,7 @@ function JobRow({
       {open && (
         <div className="flex flex-col gap-1.5 border-t border-subtle px-2.5 py-2" data-job-detail={job.id}>
           {job.prompt && job.prompt !== jobTitle(job) && (
-            <div className="text-[10px] text-ink-secondary"><span className="uppercase tracking-wider text-ink-dim">brief: </span>{job.prompt}</div>
+            <div className="text-[10px] text-ink-secondary"><span className="uppercase tracking-wider text-ink-dim">{tr("brief:")} </span>{job.prompt}</div>
           )}
           {job.error && <div className="flex items-start gap-1 rounded border border-red-500 px-1.5 py-1 text-[10px] text-red-500"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />{job.error}</div>}
           {turns.length > 0 ? (
@@ -155,7 +156,7 @@ function JobRow({
             </div>
           ) : (
             <div className="rounded-md border border-subtle bg-surface px-2 py-1.5 text-[10px] text-ink-dim" data-job-turns-empty={job.id}>
-              no turn entries recorded yet{job.step_summary ? ` — latest step: ${job.step_summary}` : "."}
+              {tr("no turn entries recorded yet")}{job.step_summary ? tr(" — latest step: {step}", { step: job.step_summary }) : "."}
             </div>
           )}
           {artifacts.length > 0 && (
@@ -176,13 +177,14 @@ function JobRow({
   );
 }
 
-function Lane({ label, jobs, empty, onInspect, onCancel, busyJob }: {
+function Lane({ label, jobs, empty, onInspect, onCancel, busyJob, defaultOpenFirst = false }: {
   label: string;
   jobs: MissionJob[];
   empty: string;
   onInspect?: (job: MissionJob) => void;
   onCancel?: (job: MissionJob) => void;
   busyJob?: string;
+  defaultOpenFirst?: boolean;
 }) {
   return (
     <section className="flex flex-col gap-1" aria-label={label} data-job-lane={label}>
@@ -194,7 +196,7 @@ function Lane({ label, jobs, empty, onInspect, onCancel, busyJob }: {
       ) : (
         <div className="flex flex-col gap-1.5">
           {jobs.map((job, index) => (
-            <JobRow key={`${label}-${job.id}`} job={job} defaultOpen={label === "Live & Blocked" && index === 0} onInspect={onInspect} onCancel={onCancel} cancelling={busyJob === job.id} />
+            <JobRow key={`${label}-${job.id}`} job={job} defaultOpen={defaultOpenFirst && index === 0} onInspect={onInspect} onCancel={onCancel} cancelling={busyJob === job.id} />
           ))}
         </div>
       )}
@@ -215,13 +217,15 @@ export function JobTimeline({
   onInspect?: (job: MissionJob) => void;
   onCancel?: (job: MissionJob) => void;
   busyJob?: string;
+  defaultOpenFirst?: boolean;
 }) {
+  useI18n();
   const lanes = useMemo(() => jobLanes(jobs), [jobs]);
   return (
     <div className="flex flex-col gap-3" data-testid="mission-job-timeline">
-      <Lane label="Live & Blocked" jobs={lanes.live} empty="no live or blocked jobs." onInspect={onInspect} onCancel={onCancel} busyJob={busyJob} />
-      <Lane label="Recurring Triggers" jobs={lanes.recurring} empty="no recurring trigger jobs." onInspect={onInspect} onCancel={onCancel} busyJob={busyJob} />
-      <Lane label="History" jobs={lanes.history} empty="no job history yet." onInspect={onInspect} onCancel={onCancel} busyJob={busyJob} />
+      <Lane label={tr("Live & Blocked")} jobs={lanes.live} defaultOpenFirst empty={tr("no live or blocked jobs.")} onInspect={onInspect} onCancel={onCancel} busyJob={busyJob} />
+      <Lane label={tr("Recurring Triggers")} jobs={lanes.recurring} empty={tr("no recurring trigger jobs.")} onInspect={onInspect} onCancel={onCancel} busyJob={busyJob} />
+      <Lane label={tr("History")} jobs={lanes.history} empty={tr("no job history yet.")} onInspect={onInspect} onCancel={onCancel} busyJob={busyJob} />
     </div>
   );
 }
