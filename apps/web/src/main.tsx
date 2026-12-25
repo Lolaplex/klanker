@@ -7,6 +7,7 @@ import { migrateLegacyTurnMode } from "./services/turnMode";
 import { ThemeRoot } from "./ThemeRoot";
 import { ContextMenuProvider } from "./components/ui/ContextMenu";
 import { bootstrapTheme } from "./theme";
+import { bootstrapLanguage } from "./i18n";
 import { closeSplash } from "./services/desktopApi";
 import "./index.css";
 
@@ -15,6 +16,7 @@ const QuickAskApp = React.lazy(() => import("./components/QuickAskApp").then((m)
 // Apply the persisted/system theme before first paint — no dark flash in
 // light mode, no light flash in dark mode.
 bootstrapTheme();
+bootstrapLanguage();
 
 // One-time workspace-first storage migration (klanker#150): legacy
 // `klanker.chats.<inst> …` buckets, `klanker.sel.*` selection and

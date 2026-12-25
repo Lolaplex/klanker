@@ -201,9 +201,9 @@ describe("U18 power composer contracts", () => {
     assert.ok(cc.includes("jump to latest"));
     assert.ok(cc.includes("klanker:fork-session"), "fork must be an App-owned CustomEvent intent");
     assert.ok(cc.includes("injectSteer"), "steer API call must be owned by ChatConsole");
-    assert.ok(pc.includes('aria-label="Steer turn"'));
-    assert.ok(pc.includes('aria-label="Send message"'));
-    assert.ok(pc.includes('aria-label="Stop current turn"'));
+    assert.ok(pc.includes('aria-label={t("composerSteer")}') || pc.includes('aria-label="Steer turn"'));
+    assert.ok(pc.includes('aria-label={t("composerSendAria")}') || pc.includes('aria-label="Send message"'));
+    assert.ok(pc.includes('aria-label={t("composerStopAria")}') || pc.includes('aria-label="Stop current turn"'));
     assert.ok(pc.includes("AgentModePicker"), "klanker#258: agent mode is the icon-only dropdown control");
     assert.ok(!pc.includes('ariaLabel="ACP mode"'), "klanker#257: the ACP pill-row selects are gone");
     assert.ok(readFileSync("src/components/AgentModePicker.tsx", "utf-8").includes('data-testid="agent-mode-trigger"'), "icon-only mode trigger missing");

@@ -24,6 +24,8 @@ import {
 import { providerCatalogKey, providerRowsKey } from "../services/sessionCache";
 import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type QuickAskConfig } from "../services/desktopApi";
 import { ThemeSwitcher } from "./ui/ThemeSwitcher";
+import { LanguageSwitcher } from "./ui/LanguageSwitcher";
+import { useI18n } from "../i18n";
 import { readAlwaysShowTelemetry, writeAlwaysShowTelemetry } from "../telemetryPref";
 import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
@@ -67,15 +69,6 @@ type Tab = SettingsTab;
 
 const managementOptions = { timeoutMs: MANAGEMENT_REQUEST_TIMEOUT_MS };
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: "providers", label: "AI Providers & Agents" },
-  { id: "profile", label: "Account & Security" },
-  { id: "devices", label: "Devices & Sync" },
-  { id: "host", label: "This Host & Desktop" },
-  { id: "notifications", label: "Preferences & Notifications" },
-  { id: "archive", label: "Archive" },
-];
-
 /** Settings organized by object ownership: providers/agents, account security,
  *  devices/replication, this host/desktop, preferences/notifications, archive.
  *  Device transport/hub visibility lives directly in the primary Devices tab. */
@@ -99,6 +92,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onProvidersChanged,
   onMainClientNamed,
 }) => {
+  const { t } = useI18n();
   const [tab, setTab] = useState<Tab>(initialTab ?? "providers");
   // A deep-link landing while the dialog is already open (palette → "Open
   // devices and presence") never remounts — follow the prop instead.
@@ -270,27 +264,36 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     }
     try {
       await onSave({ ...draft, workspace: draft.workspace.trim() });
-      setSaveNote("saved — close when you're done");
+      setSaveNote(t("savedClose"));
     } catch (e) {
       setHostNote(e instanceof Error ? e.message : String(e));
       return;
     }
   };
 
+  const translatedTabs: { value: Tab; label: string }[] = [
+    { value: "providers", label: t("tabProviders") },
+    { value: "profile", label: t("tabProfile") },
+    { value: "devices", label: t("tabDevices") },
+    { value: "host", label: t("tabHost") },
+    { value: "notifications", label: t("tabNotifications") },
+    { value: "archive", label: t("tabArchive") },
+  ];
+
   return (
-    <Dialog open onClose={onClose} title="SETTINGS" wide fixedHeight mobileFullScreen>
+    <Dialog open onClose={onClose} title={t("settingsTitle")} wide fixedHeight mobileFullScreen>
         <Tabs
           value={tab}
           onValueChange={(v) => setTab(v as typeof tab)}
-          ariaLabel="settings sections"
-          tabs={TABS.map((t) => ({ value: t.id, label: t.label }))}
+          ariaLabel={t("settingsSectionsAria")}
+          tabs={translatedTabs}
         />
 
         {tab === "providers" && (
           instance ? (
             <ProvidersPanel instance={instance} onChanged={onProvidersChanged} />
           ) : (
-            <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
+            <p className="p-4 text-[10px] text-ink-dim">{t("noInstanceSelected")}</p>
           )
         )}
 
@@ -298,7 +301,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           instance ? (
             <UserProfileSettings instance={instance} workspace={workspace} workspaceLabel={workspaceLabel} />
           ) : (
-            <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
+            <p className="p-4 text-[10px] text-ink-dim">{t("noInstanceSelected")}</p>
           )
         )}
 
@@ -306,13 +309,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <form onSubmit={save} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4">
             <UpdaterSection />
             <div className="border border-subtle rounded-md p-3">
-              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">This device</div>
+              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{t("thisDeviceTitle")}</div>
               <label className="flex flex-col gap-1">
-                <span className="text-[10px] uppercase tracking-wider text-ink-dim">Host name</span>
+                <span className="text-[10px] uppercase tracking-wider text-ink-dim">{t("hostNameLabel")}</span>
                 <input
                   value={hostLabelDraft}
                   onChange={(e) => setHostLabelDraft(e.target.value)}
-                  placeholder="how paired devices see this machine"
+                  placeholder={t("hostNamePlaceholder")}
                   className="w-full bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-ink-primary outline-none"
                 />
               </label>
@@ -320,33 +323,33 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
 
             <details open className="border border-subtle rounded-md p-3" data-testid="settings-desktop-advanced">
-              <summary className="text-[10px] text-ink-muted uppercase tracking-wider cursor-pointer select-none">Desktop &amp; advanced</summary>
+              <summary className="text-[10px] text-ink-muted uppercase tracking-wider cursor-pointer select-none">{t("desktopAdvancedSummary")}</summary>
               <div className="pt-3 space-y-4">
             {onRestartStart && (
               <div>
-                <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Start</div>
+                <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{t("startTitle")}</div>
                 <button
                   type="button"
                   onClick={() => onRestartStart()}
                   className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary transition-colors hover:border-strong hover:bg-elevated hover:text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                 >
-                  Show the start steps again
+                  {t("showStartSteps")}
                 </button>
-                <p className="text-[10px] text-ink-dim mt-1">This shows the start steps from the first page.</p>
+                <p className="text-[10px] text-ink-dim mt-1">{t("showStartStepsBlurb")}</p>
               </div>
             )}
 
             <div>
-              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Capability setup</div>
+              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{t("capabilitySetupTitle")}</div>
               <button
                 type="button"
                 onClick={() => setWizardOpen(true)}
                 data-testid="open-capability-wizard"
                 className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary transition-colors hover:border-strong hover:bg-elevated hover:text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
               >
-                Open the capability setup wizard
+                {t("openCapabilityWizard")}
               </button>
-              <p className="text-[10px] text-ink-dim mt-1">Main-Klanker naming and the capability checklist — same flow as first contact.</p>
+              <p className="text-[10px] text-ink-dim mt-1">{t("openCapabilityWizardBlurb")}</p>
               {wizardOpen && (
                 <Suspense fallback={null}>
                   <OnboardingWizard open={wizardOpen} instance={instance} onClose={() => setWizardOpen(false)} onLaunch={(state) => { onMainClientNamed?.(state.herderName); setWizardOpen(false); }} />
@@ -356,19 +359,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
             {desktop && (
               <div>
-                <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">Desktop</div>
+                <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{t("desktopTitle")}</div>
                 <div className="space-y-1">
                   <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
-                    <Switch checked={draft.autostart} onCheckedChange={(v) => setDraft({ ...draft, autostart: v })} ariaLabel="Launch klanker on login" />
-                    Launch klanker on login
+                    <Switch checked={draft.autostart} onCheckedChange={(v) => setDraft({ ...draft, autostart: v })} ariaLabel={t("launchOnLogin")} />
+                    {t("launchOnLogin")}
                   </label>
                   <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
-                    <Switch checked={!!draft.hub_mode} onCheckedChange={(v) => setDraft({ ...draft, hub_mode: v })} ariaLabel="Hub mode — serve on LAN" />
-                    Hub mode — serve on LAN (0.0.0.0)
+                    <Switch checked={!!draft.hub_mode} onCheckedChange={(v) => setDraft({ ...draft, hub_mode: v })} ariaLabel={t("hubModeLabel")} />
+                    {t("hubModeLabel")}
                   </label>
                   <p className="text-[10px] text-ink-dim">
-                    On: the local serve binds 0.0.0.0 so tailnet/LAN peers can reach the hub. Off: 127.0.0.1 only.
-                    Applies to the next spawn/restart.
+                    {t("hubModeBlurb")}
                   </p>
                   {(desktop || caps.spawn) ? (
                     <div className="pt-1 flex flex-wrap items-center gap-2">
@@ -378,7 +380,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         disabled={relayRestartBusy || relayStopBusy}
                         className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
                       >
-                        {relayRestartBusy ? "restarting…" : "Restart local relay"}
+                        {relayRestartBusy ? t("restarting") : t("restartLocalRelay")}
                       </button>
                       <button
                         type="button"
@@ -387,7 +389,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         disabled={relayStopBusy || relayRestartBusy}
                         className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
                       >
-                        {relayStopBusy ? "stopping…" : "Stop serve"}
+                        {relayStopBusy ? t("stopping") : t("stopServe")}
                       </button>
                       {relayRestartNote ? <p className="w-full pt-1 text-[10px] text-ink-dim">{relayRestartNote}</p> : null}
                       {relayStopNote ? <p className="w-full pt-1 text-[10px] text-ink-dim">{relayStopNote}</p> : null}
@@ -399,13 +401,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     <Switch
                       checked={quickAsk.enabled}
                       onCheckedChange={(v) => void saveQuickAsk(v, quickAsk.shortcut)}
-                      ariaLabel="Quick-Ask overlay"
+                      ariaLabel={t("quickAskOverlay")}
                       disabled={quickAskBusy}
                     />
-                    Quick-Ask overlay
+                    {t("quickAskOverlay")}
                   </label>
                   <div className="space-y-1">
-                    <div className="text-[10px] uppercase tracking-wider text-ink-dim">Global hotkey</div>
+                    <div className="text-[10px] uppercase tracking-wider text-ink-dim">{t("globalHotkey")}</div>
                     <div className="flex items-center gap-2">
                       <input
                         ref={quickAskShortcutInputRef}
@@ -427,11 +429,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         onClick={() => void saveQuickAsk()}
                         className="inline-flex min-h-8 items-center px-2.5 py-1 bg-surface border border-subtle rounded-md text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated disabled:opacity-50"
                       >
-                        {quickAskBusy ? "saving…" : "apply"}
+                        {quickAskBusy ? t("saving") : t("apply")}
                       </button>
                       {quickAskActive && (
                         <span data-testid="quick-ask-hotkey-active" className="text-[10px] text-ink-dim">
-                          Active
+                          {t("active")}
                         </span>
                       )}
                     </div>
@@ -457,7 +459,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </div>
                     {quickAskConflict && (
                       <div className="rounded-md border border-danger/50 bg-main px-2.5 py-2" data-testid="quick-ask-hotkey-conflict">
-                        <div className="text-[10px] uppercase tracking-wider text-danger">Hotkey not active</div>
+                        <div className="text-[10px] uppercase tracking-wider text-danger">{t("hotkeyNotActive")}</div>
                         <p className="mt-1 text-[10px] text-danger">
                           {quickAsk.shortcut} could not be registered: {quickAskConflictReason}
                         </p>
@@ -466,13 +468,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                           onClick={focusQuickAskShortcut}
                           className="mt-2 inline-flex min-h-7 items-center rounded-md border border-danger/50 bg-surface px-2.5 py-1 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated"
                         >
-                          Change shortcut
+                          {t("changeShortcut")}
                         </button>
                       </div>
                     )}
                     {quickAskError && <p className="text-[10px] text-danger">{quickAskError}</p>}
                     <p className="text-[10px] text-ink-dim">
-                      Live-registers without restart. When Quick-Ask is off, the same hotkey raises the main window composer.
+                      {t("quickAskBlurb")}
                     </p>
                   </div>
                 </div>
@@ -484,11 +486,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <div className="flex items-center justify-end space-x-2">
               {saveNote && <span className="text-[10px] text-ink-dim">{saveNote}</span>}
               <button type="button" onClick={onClose} className="inline-flex min-h-9 items-center px-3 py-1.5 text-ink-muted hover:text-ink-primary">
-                Cancel
+                {t("cancel")}
               </button>
               <button type="submit" className="inline-flex min-h-9 items-center gap-1 px-4 py-1.5 bg-accent hover:bg-accent-hover text-accent-ink font-semibold rounded-md">
                 <Check className="w-3.5 h-3.5" />
-                Save
+                {t("save")}
               </button>
             </div>
           </form>
@@ -497,12 +499,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         {tab === "devices" && (
           deviceMgmtInstance ? (
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain" data-testid="settings-devices-scroll">
-              <Suspense fallback={<p className="p-4 text-[10px] text-ink-dim">loading devices…</p>}>
+              <Suspense fallback={<p className="p-4 text-[10px] text-ink-dim">{t("loadingDevices")}</p>}>
                 <DevicesSyncTab instance={deviceMgmtInstance} workspaces={deviceMgmtWorkspaces} onChanged={onDevicesChanged} />
               </Suspense>
             </div>
           ) : (
-            <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
+            <p className="p-4 text-[10px] text-ink-dim">{t("noInstanceSelected")}</p>
           )
         )}
 
@@ -516,7 +518,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               onPersonaRestored={onPersonaRestored}
             />
           ) : (
-            <p className="p-4 text-[10px] text-ink-dim">no instance selected.</p>
+            <p className="p-4 text-[10px] text-ink-dim">{t("noInstanceSelected")}</p>
           )
         )}
 
@@ -524,14 +526,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4" data-testid="settings-notifications-scroll">
             <section className="border border-subtle rounded-md p-3 space-y-3" data-testid="settings-preferences">
               <div>
-                <div className="text-[10px] text-ink-muted uppercase tracking-wider">Preferences</div>
-                <p className="mt-1 text-[10px] text-ink-dim">Client-only appearance and chat display choices. These do not change the host or replication topology.</p>
+                <div className="text-[10px] text-ink-muted uppercase tracking-wider">{t("preferencesTitle")}</div>
+                <p className="mt-1 text-[10px] text-ink-dim">{t("preferencesBlurb")}</p>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">Theme</div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">{t("languageTitle")}</div>
+                <LanguageSwitcher />
+                <p className="text-[10px] text-ink-dim mt-1">
+                  {t("languageBlurb")}
+                </p>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">{t("themeTitle")}</div>
                 <ThemeSwitcher />
                 <p className="text-[10px] text-ink-dim mt-1">
-                  Dark is the klanker default — White inverts the same monochrome slots, System follows the OS.
+                  {t("themeBlurb")}
                 </p>
               </div>
               <div>
@@ -542,28 +551,28 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       writeAlwaysShowTelemetry(v);
                       setAlwaysTelemetry(v);
                     }}
-                    ariaLabel="Always show message telemetry"
+                    ariaLabel={t("alwaysTelemetryLabel")}
                   />
-                  Always show message telemetry
+                  {t("alwaysTelemetryLabel")}
                 </label>
                 <p className="text-[10px] text-ink-dim mt-1">
-                  Off: model, duration, tokens and cost hide behind the ⓘ hover action and the right-click menu.
+                  {t("alwaysTelemetryBlurb")}
                 </p>
               </div>
               {onToggleVoice && (
                 <div>
                   <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
-                    <Switch checked={!!voiceEnabled} onCheckedChange={() => onToggleVoice()} ariaLabel="Browser read-aloud" />
-                    Browser read-aloud (experimental)
+                    <Switch checked={!!voiceEnabled} onCheckedChange={() => onToggleVoice()} ariaLabel={t("browserReadAloudLabel")} />
+                    {t("browserReadAloudLabel")}
                   </label>
                 </div>
               )}
             </section>
 
-            <section className="space-y-2" data-testid="settings-notifications-section" aria-label="Notifications">
+            <section className="space-y-2" data-testid="settings-notifications-section" aria-label={t("notificationsTitle")}>
               <div>
-                <div className="text-[10px] text-ink-muted uppercase tracking-wider">Notifications</div>
-                <p className="mt-1 text-[10px] text-ink-dim">Delivery channels, event categories, and quiet hours.</p>
+                <div className="text-[10px] text-ink-muted uppercase tracking-wider">{t("notificationsTitle")}</div>
+                <p className="mt-1 text-[10px] text-ink-dim">{t("notificationsBlurb")}</p>
               </div>
               <Suspense fallback={null}>
                 <NotificationSettings instance={instance} workspace={workspace} persona={persona} />

@@ -1,0 +1,274 @@
+import { useCallback, useEffect, useState } from "react";
+
+/** Display language preference (Dumbo-compatible): "auto" follows the OS/browser
+ *  locale (`de*` -> German, everything else -> English), "en" and "de" force a
+ *  locale. Persisted to localStorage["klanker.language"] and applied to
+ *  `<html lang>`. Non-English dictionaries are lazy-loaded so the main entry
+ *  bundle stays within budget. */
+
+export type SupportedLanguage = "en" | "de";
+export type LanguageSetting = "auto" | "en" | "de";
+
+const LS_KEY = "klanker.language";
+
+export const enTranslations = {
+  // Common
+  save: "Save",
+  saving: "saving…",
+  savedClose: "saved — close when you're done",
+  cancel: "Cancel",
+  apply: "apply",
+  active: "Active",
+  noInstanceSelected: "no instance selected.",
+
+  // Primary navigation
+  navChat: "Chat",
+  navMissions: "Missions",
+  navSpecialists: "Specialists",
+  navPlugins: "Plugins",
+  navMore: "More",
+  wsRename: "Rename",
+  wsSettings: "Workspace settings",
+  wsShareInvite: "Share / Invite",
+  wsDeleteLeave: "Delete / Leave",
+  wsDeleteLeaveHome: "Delete / Leave (move Home first)",
+  wsSwitch: "Switch workspace",
+
+  // Settings dialog & tabs
+  settingsTitle: "SETTINGS",
+  settingsSectionsAria: "settings sections",
+  tabProviders: "AI Providers & Agents",
+  tabProfile: "Account & Security",
+  tabDevices: "Devices & Sync",
+  tabHost: "This Host & Desktop",
+  tabNotifications: "Preferences & Notifications",
+  tabArchive: "Archive",
+
+  // Settings → Preferences & Notifications
+  preferencesTitle: "Preferences",
+  preferencesBlurb: "Client-only appearance and chat display choices. These do not change the host or replication topology.",
+  themeTitle: "Theme",
+  themeDark: "Dark",
+  themeLight: "White",
+  themeSystem: "System",
+  themeBlurb: "Dark is the klanker default — White inverts the same monochrome slots, System follows the OS.",
+  languageTitle: "Language",
+  languageAuto: "System (Auto)",
+  languageEn: "English",
+  languageDe: "Deutsch",
+  languageBlurb: "Display language for chat, navigation, and settings.",
+  alwaysTelemetryLabel: "Always show message telemetry",
+  alwaysTelemetryBlurb: "Off: model, duration, tokens and cost hide behind the ⓘ hover action and the right-click menu.",
+  browserReadAloudLabel: "Browser read-aloud (experimental)",
+  notificationsTitle: "Notifications",
+  notificationsBlurb: "Delivery channels, event categories, and quiet hours.",
+
+  // Settings → Host & Desktop
+  thisDeviceTitle: "This device",
+  hostNameLabel: "Host name",
+  hostNamePlaceholder: "how paired devices see this machine",
+  desktopAdvancedSummary: "Desktop & advanced",
+  startTitle: "Start",
+  showStartSteps: "Show the start steps again",
+  showStartStepsBlurb: "This shows the start steps from the first page.",
+  capabilitySetupTitle: "Capability setup",
+  openCapabilityWizard: "Open the capability setup wizard",
+  openCapabilityWizardBlurb: "Main-Klanker naming and the capability checklist — same flow as first contact.",
+  desktopTitle: "Desktop",
+  launchOnLogin: "Launch klanker on login",
+  hubModeLabel: "Hub mode — serve on LAN (0.0.0.0)",
+  hubModeBlurb: "On: the local serve binds 0.0.0.0 so tailnet/LAN peers can reach the hub. Off: 127.0.0.1 only. Applies to the next spawn/restart.",
+  restartLocalRelay: "Restart local relay",
+  restarting: "restarting…",
+  stopServe: "Stop serve",
+  stopping: "stopping…",
+  quickAskOverlay: "Quick-Ask overlay",
+  globalHotkey: "Global hotkey",
+  hotkeyNotActive: "Hotkey not active",
+  changeShortcut: "Change shortcut",
+  quickAskBlurb: "Live-registers without restart. When Quick-Ask is off, the same hotkey raises the main window composer.",
+  loadingDevices: "loading devices…",
+
+  // Updater
+  updatesTitle: "Updates",
+  updateChecking: "Checking…",
+  updateInstalling: "Installing…",
+  updateFailed: "Update failed",
+  updateDevBuild: "dev build — updates come from local rebuilds, not a channel",
+  updateUpToDate: "Up to date",
+  updateNotChecked: "Not checked yet",
+  updateCheckBtn: "Check for updates",
+  updateInstallBtn: "Install & Restart",
+  updateBannerBtn: "Update & Restart",
+  updateAvailableAria: "Update available",
+  updateDismissAria: "Dismiss update notification",
+  updateCurrentPrefix: "current",
+  updateVersionAvailable: "Version v{version} available",
+  updateKlankerAvailable: "Klanker v{version} available",
+
+  // Composer
+  composerPlaceholder: "Message {speaker}...",
+  composerSend: "Send",
+  composerSendAria: "Send message",
+  composerStop: "Stop (Ctrl/⌘ .)",
+  composerStopAria: "Stop current turn",
+  composerSteer: "Steer turn",
+  composerAttach: "Attach files",
+  composerLiveVoice: "Live voice",
+  composerLiveVoiceAria: "Open live voice",
+  composerVoiceInput: "Voice input",
+  composerStopDictation: "Stop — finish dictation",
+  composerListening: "listening — click the mic again to finish",
+} as const;
+
+export type TranslationKey = keyof typeof enTranslations;
+
+let deCache: Record<TranslationKey, string> | null = null;
+let dePromise: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  listeners.forEach((fn) => fn());
+}
+
+export function ensureLanguageLoaded(lang: SupportedLanguage): Promise<void> {
+  if (lang !== "de" || deCache) return Promise.resolve();
+  if (!dePromise) {
+    dePromise = import("./i18n-de")
+      .then((mod) => {
+        deCache = mod.deTranslations;
+        notify();
+      })
+      .catch(() => {
+        dePromise = null;
+      });
+  }
+  return dePromise;
+}
+
+export function getSystemLanguage(): SupportedLanguage {
+  try {
+    if (typeof navigator !== "undefined" && navigator.language?.toLowerCase().startsWith("de")) {
+      return "de";
+    }
+  } catch {}
+  return "en";
+}
+
+export function readLanguagePreference(): LanguageSetting {
+  try {
+    const v = localStorage.getItem(LS_KEY);
+    if (v === "auto" || v === "en" || v === "de") return v;
+  } catch {}
+  return "auto";
+}
+
+export function resolveLanguage(pref: LanguageSetting): SupportedLanguage {
+  return pref === "auto" ? getSystemLanguage() : pref;
+}
+
+export function activeLang(): SupportedLanguage {
+  return resolveLanguage(readLanguagePreference());
+}
+
+export function localeTag(lang: SupportedLanguage = activeLang()): string {
+  return lang === "de" ? "de-DE" : "en-US";
+}
+
+export function applyResolvedLanguage(lang: SupportedLanguage): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.lang = lang;
+}
+
+export function setLanguagePreference(pref: LanguageSetting): void {
+  try {
+    localStorage.setItem(LS_KEY, pref);
+  } catch {}
+  const resolved = resolveLanguage(pref);
+  applyResolvedLanguage(resolved);
+  if (resolved === "de" && !deCache) {
+    void ensureLanguageLoaded("de");
+  }
+  notify();
+}
+
+export function formatTranslation(
+  lang: SupportedLanguage,
+  key: TranslationKey,
+  vars?: Record<string, string | number>,
+): string {
+  const table = lang === "de" && deCache ? deCache : enTranslations;
+  let text: string = table[key] ?? enTranslations[key] ?? key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      text = text.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return text;
+}
+
+export function t(key: TranslationKey, vars?: Record<string, string | number>): string {
+  return formatTranslation(activeLang(), key, vars);
+}
+
+/** React hook: live language preference + resolved locale + `t()`. */
+export function useI18n(): {
+  preference: LanguageSetting;
+  language: SupportedLanguage;
+  locale: string;
+  setPreference: (p: LanguageSetting) => void;
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
+} {
+  const [preference, setPref] = useState<LanguageSetting>(() => readLanguagePreference());
+  const [language, setLang] = useState<SupportedLanguage>(() => resolveLanguage(readLanguagePreference()));
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    const sync = () => {
+      const p = readLanguagePreference();
+      const resolved = resolveLanguage(p);
+      setPref(p);
+      setLang(resolved);
+      if (resolved === "de" && !deCache) void ensureLanguageLoaded("de");
+      setTick((n) => n + 1);
+    };
+    listeners.add(sync);
+    if (language === "de" && !deCache) void ensureLanguageLoaded("de");
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === LS_KEY) sync();
+    };
+    const onLangChange = () => {
+      if (readLanguagePreference() === "auto") {
+        const next = getSystemLanguage();
+        applyResolvedLanguage(next);
+        if (next === "de" && !deCache) void ensureLanguageLoaded("de");
+        sync();
+      }
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("storage", onStorage);
+      window.addEventListener("languagechange", onLangChange);
+    }
+    return () => {
+      listeners.delete(sync);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("storage", onStorage);
+        window.removeEventListener("languagechange", onLangChange);
+      }
+    };
+  }, [language]);
+
+  const setPreference = useCallback((p: LanguageSetting) => setLanguagePreference(p), []);
+  const translate = useCallback(
+    (key: TranslationKey, vars?: Record<string, string | number>) => formatTranslation(language, key, vars),
+    [language],
+  );
+  return { preference, language, locale: localeTag(language), setPreference, t: translate };
+}
+
+/** Bootstrap before React mounts so `<html lang>` is accurate on first paint. */
+export function bootstrapLanguage(): void {
+  const lang = resolveLanguage(readLanguagePreference());
+  applyResolvedLanguage(lang);
+  if (lang === "de") void ensureLanguageLoaded("de");
+}

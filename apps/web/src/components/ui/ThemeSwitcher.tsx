@@ -1,10 +1,11 @@
 import { Moon, Sun, MonitorCog } from "lucide-react";
 import { useThemeMode, type ThemeModePreference } from "../../theme";
+import { useI18n } from "../../i18n";
 
-const OPTIONS: { value: ThemeModePreference; label: string; Icon: typeof Moon }[] = [
-  { value: "dark", label: "Dark", Icon: Moon },
-  { value: "light", label: "White", Icon: Sun },
-  { value: "system", label: "System", Icon: MonitorCog },
+const OPTIONS: { value: ThemeModePreference; key: "themeDark" | "themeLight" | "themeSystem"; Icon: typeof Moon }[] = [
+  { value: "dark", key: "themeDark", Icon: Moon },
+  { value: "light", key: "themeLight", Icon: Sun },
+  { value: "system", key: "themeSystem", Icon: MonitorCog },
 ];
 
 /**
@@ -14,14 +15,16 @@ const OPTIONS: { value: ThemeModePreference; label: string; Icon: typeof Moon }[
  */
 export function ThemeSwitcher({ compact = false }: { compact?: boolean }) {
   const { preference, setPreference } = useThemeMode();
+  const { t } = useI18n();
   return (
     <div
       role="radiogroup"
-      aria-label="Theme"
+      aria-label={t("themeTitle")}
       className="inline-flex items-center gap-0.5 bg-transparent border border-subtle rounded-md p-0.5"
     >
-      {OPTIONS.map(({ value, label, Icon }) => {
+      {OPTIONS.map(({ value, key, Icon }) => {
         const active = preference === value;
+        const label = t(key);
         return (
           <button
             key={value}
