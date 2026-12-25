@@ -2657,7 +2657,7 @@ def _operator_edge_allowed(h: Any, query: dict[str, str], surface: str) -> bool:
 
 
 def _write_controlled_error(h: Any, status: int, error: str, detail: str = "") -> None:
-    payload = {"ok": False, "error": error}
+    payload = {"ok": False, "error": f"{error}: {detail}" if detail else error}
     if detail:
         payload["detail"] = detail
     try:
@@ -2831,14 +2831,26 @@ def _public_supervised_job(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _supervised_workspace_jobs(ws) -> list[dict[str, Any]]:
+def _is_plain_interactive_row(row: dict[str, Any]) -> bool:
+    return (
+        str(row.get("mode") or "interactive").lower() == "interactive"
+        and not row.get("mission_id")
+        and not row.get("specialist_id")
+        and not row.get("trigger_id")
+    )
+
+
+def _supervised_workspace_jobs(ws, *, include_interactive: bool = False) -> list[dict[str, Any]]:
     try:
         from agents_relay.run_supervisor import RunSupervisor
 
         supervisor = RunSupervisor(ws.relay_state / "runs")
-        return [_public_supervised_job(row) for row in supervisor.list_runs(ws_id=ws.id)]
+        rows = [_public_supervised_job(row) for row in supervisor.list_runs(ws_id=ws.id)]
     except Exception:  # noqa: BLE001 - legacy compatibility rows still surface below
         return []
+    if include_interactive:
+        return rows
+    return [row for row in rows if not _is_plain_interactive_row(row)]
 
 
 def _workspace_job_store(ws):
@@ -2923,7 +2935,9 @@ def _workspace_jobs_route(h: Any, method: str, path: str, query: dict[str, str])
         h.send_error(404, "unknown workspace")
         return
     if method == "GET" and len(parts) == 5:
-        rows = _supervised_workspace_jobs(ws)
+        rows = _supervised_workspace_jobs(
+            ws, include_interactive=(str(query.get("include_interactive") or "") == "1")
+        )
         seen = {str(row.get("job_id") or row.get("run_id") or row.get("id") or "") for row in rows}
         try:
             from agents_relay.coding_jobs import list_jobs

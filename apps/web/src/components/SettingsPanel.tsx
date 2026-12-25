@@ -272,11 +272,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   };
 
   const translatedTabs: { value: Tab; label: string }[] = [
-    { value: "providers", label: t("tabProviders") },
+    { value: "notifications", label: t("tabNotifications") },
+    { value: "host", label: t("tabHost") },
     { value: "profile", label: t("tabProfile") },
     { value: "devices", label: t("tabDevices") },
-    { value: "host", label: t("tabHost") },
-    { value: "notifications", label: t("tabNotifications") },
+    { value: "providers", label: t("tabProviders") },
     { value: "archive", label: t("tabArchive") },
   ];
 

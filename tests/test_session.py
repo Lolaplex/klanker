@@ -683,3 +683,90 @@ def test_session_gate_legacy_local_binding_rebinds(tmp_path, monkeypatch):
         assert session_view(conn, "ses_legacy_local")["host"] == str(h.host_id())
     finally:
         conn.close()
+
+
+def test_session_gate_standalone_self_heals_stale_binding(tmp_path,
+                                                          monkeypatch):
+    """Standalone single-host install: a foreign bound_host datom is
+    stale by definition (no fleet peers exist) — the gate rebinds to
+    this host instead of declining every tool call."""
+    from klanker.session import session_bind_gate
+
+    h = _gate_host(tmp_path, monkeypatch)
+    ws = h.create("wgate")
+    conn = connect(ws.dir / "store.db", check_same_thread=False)
+    try:
+        bind_session(conn, "ses_stale", "dev-ghost",
+                     branch="klanker/s-ses_stale", repo="repo")
+    finally:
+        conn.close()
+    monkeypatch.setenv("AGENTS_WORKSPACE", "wgate")
+    monkeypatch.setenv("AGENTS_WORKDIR", str(tmp_path / "notarepo"))
+    (tmp_path / "notarepo").mkdir()
+
+    res = session_bind_gate("ses_stale", "mcp.terminal.list")
+    assert res["bound"] is True
+    assert res["already_bound"] is False
+    conn = connect(ws.dir / "store.db")
+    try:
+        v = session_view(conn, "ses_stale")
+        assert v["host"] == str(h.host_id())
+        # branch/repo survive the rebind
+        assert v["branch"] == "klanker/s-ses_stale"
+        assert v["repo"] == "repo"
+    finally:
+        conn.close()
+
+
+def test_session_gate_paired_fleet_still_declines_foreign(tmp_path,
+                                                          monkeypatch):
+    """Multi-host paired host: a foreign bound_host is a live peer's
+    binding — declining must survive the self-heal path."""
+    from klanker.session import session_bind_gate
+
+    h = _gate_host(tmp_path, monkeypatch)
+    ws = h.create("wgate")
+    (h.dir / "clients").mkdir(parents=True, exist_ok=True)
+    (h.dir / "clients" / "hubs.json").write_text(
+        '{"hubs": {"h1": {"device_id": "dev-self",'
+        ' "hub_url": "http://hub"}}}', encoding="utf-8")
+    conn = connect(ws.dir / "store.db", check_same_thread=False)
+    try:
+        bind_session(conn, "ses_foreign", "dev-other")
+    finally:
+        conn.close()
+    monkeypatch.setenv("AGENTS_WORKSPACE", "wgate")
+    monkeypatch.setenv("AGENTS_WORKDIR", str(tmp_path / "notarepo"))
+    (tmp_path / "notarepo").mkdir()
+
+    res = session_bind_gate("ses_foreign", "mcp.terminal.list")
+    assert res["bound"] is False
+    assert res["already_bound"] is False
+    conn = connect(ws.dir / "store.db")
+    try:
+        assert session_view(conn, "ses_foreign")["host"] == "dev-other"
+    finally:
+        conn.close()
+
+
+def test_main_cli_session_gate_prints_json(tmp_path, monkeypatch, capsys):
+    import json as _json
+
+    from klanker.session import _main_cli
+
+    h = _gate_host(tmp_path, monkeypatch)
+    h.create("wgate")
+    monkeypatch.setenv("AGENTS_WORKSPACE", "wgate")
+    monkeypatch.setenv("AGENTS_WORKDIR", str(tmp_path / "notarepo"))
+    (tmp_path / "notarepo").mkdir()
+
+    rc = _main_cli(["_session-gate", "ses_x", "mcp.terminal.list"])
+    out = _json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert out["bound"] is True
+    assert out["already_bound"] is False
+    # leading token optional
+    rc2 = _main_cli(["ses_x", "mcp.terminal.list"])
+    out2 = _json.loads(capsys.readouterr().out)
+    assert rc2 == 0
+    assert out2["bound"] is True and out2["already_bound"] is True

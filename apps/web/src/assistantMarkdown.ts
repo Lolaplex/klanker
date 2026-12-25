@@ -6,6 +6,33 @@ import rehypeKatex from "rehype-katex";
 import rehypePrismPlus from "rehype-prism-plus/common";
 import { safeUrl, visibleImageSrc } from "./chatUi.ts";
 
+const LEAKED_TS_TAG = /^\s*<ts>\d{4}-\d{2}-\d{2}T[^<\s]+<\/ts>[ \t]*\r?/;
+
+export function stripLeakedTimestampTags(text: string): string {
+  const lines = text.split("\n");
+  let inFence = false;
+  const out: string[] = [];
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      out.push(line);
+      continue;
+    }
+    if (!inFence && LEAKED_TS_TAG.test(line)) {
+      const stripped = line.replace(LEAKED_TS_TAG, "");
+      if (stripped.trim() === "") continue;
+      out.push(stripped);
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
+export function normalizeAssistantMarkdown(text: string): string {
+  return stripLeakedTimestampTags(text);
+}
+
 let cachedOptions: Pick<Options, "remarkPlugins" | "rehypePlugins" | "urlTransform"> | null = null;
 
 export function assistantMarkdownOptions(): Pick<Options, "remarkPlugins" | "rehypePlugins" | "urlTransform"> {

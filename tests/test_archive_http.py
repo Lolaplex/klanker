@@ -70,7 +70,7 @@ def test_archived_workspace_listing_failure_is_controlled(tmp_path, monkeypatch,
     assert h.error is None
     assert h.status == 503
     assert h.json_body["ok"] is False
-    assert h.json_body["error"] == "workspace archive unavailable"
+    assert h.json_body["error"] == "workspace archive unavailable: trash scan broken"
     assert "trash scan broken" in h.json_body["detail"]
 
 
@@ -86,7 +86,7 @@ def test_archived_persona_listing_failure_is_controlled(tmp_path, monkeypatch, a
     assert h.error is None
     assert h.status == 503
     assert h.json_body["ok"] is False
-    assert h.json_body["error"] == "persona archive unavailable"
+    assert h.json_body["error"] == "persona archive unavailable: persona projection broken"
     assert "persona projection broken" in h.json_body["detail"]
 
 

@@ -51,6 +51,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Windows runners default to autocrlf=true — cloned suite repos
+          # would carry CRLF bytes, corrupting exact-byte artifacts like
+          # agents-store's kernel-proposal.json. Pin LF before any clone.
+          git config --global core.autocrlf false
           mkdir -p suite
           for repo in agents-workspace agents-keys agents-store agents-wire agents-memory \
                       agents-traces agents-terminal agents-calendar agents-voice agents-ears \
@@ -129,6 +133,12 @@ jobs:
             --target "${TARGET_TRIPLE}" \
             --suite-root "$GITHUB_WORKSPACE/suite"
 
+      - name: Smoke-test bundled Windows runtime
+        shell: bash
+        run: |
+          klanker/apps/desktop/src-tauri/resources/runtime/python/python.exe -c \
+            "import klanker.mgmt, klanker.mission_http, klanker.session, agents_store.mission_store, agents_store.registry; assert agents_store.registry.kernel_proposal_sha256() == agents_store.registry.KERNEL_PROPOSAL_SHA256; print('BUNDLED RUNTIME SMOKE OK')"
+
       - name: Stamp canary version + updater endpoint
         working-directory: klanker/apps/desktop
         shell: bash
@@ -159,6 +169,53 @@ jobs:
           git tag -f canary HEAD
           git push -f origin canary
 
+
+      - name: Prune stale canary release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          RELEASE=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/tags/canary" 2>/dev/null || echo "")
+          if [ -z "$RELEASE" ]; then
+            echo "No existing canary release; nothing to prune."
+            exit 0
+          fi
+          RELEASE_ID=$(echo "$RELEASE" | python3 -c "import sys, json; print(json.load(sys.stdin)['id'])")
+          python3 - "$RELEASE_ID" <<'PYEOF'
+          import json, os, re, subprocess, sys
+          release_id = sys.argv[1]
+          raw = subprocess.run(
+              ["gh", "api", "--paginate", f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/{release_id}/assets"],
+              capture_output=True, text=True, check=True,
+          ).stdout
+          # --paginate concatenates JSON arrays; decode them all
+          dec = json.JSONDecoder()
+          assets, idx = [], 0
+          raw = raw.strip()
+          while idx < len(raw):
+              obj, end = dec.raw_decode(raw, idx)
+              assets.extend(obj if isinstance(obj, list) else [obj])
+              idx = end
+              while idx < len(raw) and raw[idx] in " \n\r":
+                  idx += 1
+          def buildnum(name):
+              m = re.match(r"Klanker_0\.3\.0-(\d+)_", name)
+              return int(m.group(1)) if m else -1
+          nonlatest = [a for a in assets if a["name"] != "latest.json"]
+          newest = max((buildnum(a["name"]) for a in nonlatest), default=-1)
+          for a in assets:
+              keep = (buildnum(a["name"]) == newest and newest >= 0 and a["name"] != "latest.json")
+              if keep:
+                  print(f"keeping {a['name']}")
+                  continue
+              print(f"deleting {a['name']}")
+              subprocess.run(["gh", "api", "-X", "DELETE",
+                              f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/assets/{a['id']}"],
+                             check=True)
+          PYEOF
+          echo "Prune complete."
+
       - name: Build and publish canary
         uses: tauri-apps/tauri-action@v0
         env:
@@ -175,6 +232,76 @@ jobs:
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
           args: --config src-tauri/tauri.canary.conf.json
+
+      - name: Verify and ensure canary latest.json
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cat > /tmp/check_latest.py <<'PYEOF'
+          import json, sys
+          try:
+              with open("/tmp/canary-latest.json") as f:
+                  data = json.load(f)
+          except Exception as e:
+              print(f"latest.json unreadable: {e}")
+              sys.exit(1)
+          expected = sys.argv[1]
+          if data.get("version") != expected:
+              print(f"version mismatch: {data.get('version')!r} != {expected!r}")
+              sys.exit(1)
+          plat = data.get("platforms", {}).get("windows-x86_64", {})
+          if not plat.get("signature") or not plat.get("url"):
+              print("windows-x86_64 platform missing signature/url")
+              sys.exit(1)
+          print(f"latest.json OK: version {expected}")
+          PYEOF
+
+          EXPECTED="0.3.0-${GITHUB_RUN_NUMBER}"
+          ok=0
+          if gh release download canary -p latest.json -O /tmp/canary-latest.json --clobber 2>/dev/null; then
+            if python3 /tmp/check_latest.py "$EXPECTED"; then
+              ok=1
+            fi
+          else
+            echo "latest.json missing from canary release"
+          fi
+
+          if [ "$ok" -ne 1 ]; then
+            echo "Reconstructing latest.json deterministically"
+            SIG_FILE="klanker/apps/desktop/src-tauri/target/release/bundle/nsis/Klanker_${EXPECTED}_x64-setup.exe.sig"
+            if [ ! -f "$SIG_FILE" ]; then
+              echo "::error::signature file $SIG_FILE not found"
+              exit 1
+            fi
+            python3 - "$SIG_FILE" "$EXPECTED" <<'PYEOF'
+          import json, sys, os, datetime
+          sig = open(sys.argv[1]).read().strip()
+          expected = sys.argv[2]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          url = f"https://github.com/{repo}/releases/download/canary/Klanker_{expected}_x64-setup.exe"
+          data = {
+              "version": expected,
+              "notes": "",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": {
+                  "windows-x86_64": {"signature": sig, "url": url},
+                  "windows-x86_64-nsis": {"signature": sig, "url": url},
+              },
+          }
+          with open("/tmp/canary-latest.json", "w") as f:
+              json.dump(data, f, indent=2)
+          print("reconstructed latest.json")
+          PYEOF
+            gh release upload canary /tmp/canary-latest.json --clobber
+            gh release download canary -p latest.json -O /tmp/canary-latest.json --clobber
+            if ! python3 /tmp/check_latest.py "$EXPECTED"; then
+              echo "::error::latest.json still invalid after reconstruction"
+              exit 1
+            fi
+          fi
+          echo "latest.json verified at ${EXPECTED}"
 
   notify-failure:
     name: Notify Publish Failure
