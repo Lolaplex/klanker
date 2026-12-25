@@ -239,15 +239,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          cat > /tmp/check_latest.py <<'PYEOF'
+          mkdir -p canary-verify
+          LATEST_JSON="canary-verify/latest.json"
+          CHECK_SCRIPT="canary-verify/check_latest.py"
+          cat > "$CHECK_SCRIPT" <<'PYEOF'
           import json, sys
+          path, expected = sys.argv[1], sys.argv[2]
           try:
-              with open("/tmp/canary-latest.json") as f:
+              with open(path, encoding="utf-8") as f:
                   data = json.load(f)
           except Exception as e:
               print(f"latest.json unreadable: {e}")
               sys.exit(1)
-          expected = sys.argv[1]
           if data.get("version") != expected:
               print(f"version mismatch: {data.get('version')!r} != {expected!r}")
               sys.exit(1)
@@ -260,8 +263,8 @@ jobs:
 
           EXPECTED="0.3.0-${GITHUB_RUN_NUMBER}"
           ok=0
-          if gh release download canary -p latest.json -O /tmp/canary-latest.json --clobber 2>/dev/null; then
-            if python3 /tmp/check_latest.py "$EXPECTED"; then
+          if gh release download canary -R "$GITHUB_REPOSITORY" -p latest.json -O "$LATEST_JSON" --clobber; then
+            if python3 "$CHECK_SCRIPT" "$LATEST_JSON" "$EXPECTED"; then
               ok=1
             fi
           else
@@ -275,32 +278,34 @@ jobs:
               echo "::error::signature file $SIG_FILE not found"
               exit 1
             fi
-            python3 - "$SIG_FILE" "$EXPECTED" <<'PYEOF'
+            python3 - "$SIG_FILE" "$EXPECTED" "$LATEST_JSON" <<'PYEOF'
           import json, sys, os, datetime
-          sig = open(sys.argv[1]).read().strip()
+          sig = open(sys.argv[1], encoding="utf-8").read().strip()
           expected = sys.argv[2]
+          out_path = sys.argv[3]
           repo = os.environ["GITHUB_REPOSITORY"]
           url = f"https://github.com/{repo}/releases/download/canary/Klanker_{expected}_x64-setup.exe"
           data = {
               "version": expected,
-              "notes": "",
+              "notes": "Rolling canary build off `dev`.\nStable releases ship on `v*.*.*` tags.",
               "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "platforms": {
                   "windows-x86_64": {"signature": sig, "url": url},
                   "windows-x86_64-nsis": {"signature": sig, "url": url},
               },
           }
-          with open("/tmp/canary-latest.json", "w") as f:
+          with open(out_path, "w", encoding="utf-8") as f:
               json.dump(data, f, indent=2)
           print("reconstructed latest.json")
           PYEOF
-            gh release upload canary /tmp/canary-latest.json --clobber
-            gh release download canary -p latest.json -O /tmp/canary-latest.json --clobber
-            if ! python3 /tmp/check_latest.py "$EXPECTED"; then
+            gh release upload canary "$LATEST_JSON" -R "$GITHUB_REPOSITORY" --clobber
+            gh release download canary -R "$GITHUB_REPOSITORY" -p latest.json -O "$LATEST_JSON" --clobber
+            if ! python3 "$CHECK_SCRIPT" "$LATEST_JSON" "$EXPECTED"; then
               echo "::error::latest.json still invalid after reconstruction"
               exit 1
             fi
           fi
+          rm -rf canary-verify
           echo "latest.json verified at ${EXPECTED}"
 
   notify-failure:
