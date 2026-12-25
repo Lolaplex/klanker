@@ -125,6 +125,18 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     }
   });
 
+  it("keeps the settings tab strip horizontally scrollable without a visible WebKit scrollbar", () => {
+    const css = src("src/index.css");
+    const tabs = src("src/components/ui/Tabs.tsx");
+    const settings = src("src/components/SettingsPanel.tsx");
+    assert.ok(/\.no-scrollbar\s*\{[^}]*-ms-overflow-style:\s*none;[^}]*scrollbar-width:\s*none;/.test(css), "standard no-scrollbar contract incomplete");
+    assert.ok(/\.no-scrollbar::-webkit-scrollbar\s*\{[^}]*display:\s*none;[^}]*width:\s*0;[^}]*height:\s*0;[^}]*background:\s*transparent;/.test(css), "WebKit scrollbar is not fully collapsed");
+    assert.ok(tabs.includes("overflow-x-auto"), "tab strip lost horizontal scrolling");
+    assert.ok(tabs.includes("no-scrollbar"), "tab strip does not opt into hidden scrollbars");
+    assert.ok(tabs.includes("min-w-0 max-w-full"), "tab strip is not constrained inside the dialog width");
+    assert.ok(settings.includes("<Tabs"), "settings does not render the shared tab strip");
+  });
+
   it("renders the primary two-sided pairing and device-management surface after tab click", async () => {
     const fx = stubFetch(hubPayloads);
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
@@ -327,19 +339,34 @@ describe("Header degraded-only indicator (klanker#188 W15-06)", () => {
     }
   });
 
-  it("reserves the macOS traffic-light inset and hides fallback window controls in macOS Tauri", async () => {
+  it("reserves the macOS traffic-light inset inside the identity slot and hides fallback window controls in macOS Tauri", async () => {
     const platformDescriptor = Object.getOwnPropertyDescriptor(navigator, "platform");
     Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
     Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
     Object.defineProperty(window, "__TAURI__", {
-      value: { window: { getCurrentWindow: () => ({ minimize: async () => {}, toggleMaximize: async () => {}, close: async () => {} }) } },
+      value: {
+        window: {
+          getCurrentWindow: () => ({
+            minimize: async () => {},
+            toggleMaximize: async () => {},
+            close: async () => {},
+            isFullscreen: async () => false,
+          }),
+        },
+      },
       configurable: true,
     });
     const r = await renderInDom(React.createElement(Header, headerProps() as never));
     try {
       const row = document.querySelector('[data-testid="desktop-command-row"]') as HTMLElement;
+      const slot = document.querySelector('[data-testid="topbar-identity-slot"]') as HTMLElement;
       assert.ok(row, "desktop command row missing");
-      assert.ok(row.classList.contains("pl-[76px]"), "macOS traffic-light inset missing");
+      assert.ok(slot, "topbar identity slot missing");
+      assert.ok(!row.classList.contains("pl-[76px]"), "traffic-light inset still pads the whole desktop row");
+      assert.ok(row.classList.contains("pl-0"), "desktop row must start flush with the primary rail");
+      assert.ok(slot.classList.contains("pl-[76px]"), "macOS traffic-light inset missing inside the identity slot");
+      assert.equal(slot.style.width, "224px", "expanded identity slot no longer mirrors the 224px primary rail");
+      assert.ok(slot.classList.contains("border-r"), "expanded identity slot lost its flush right divider");
       assert.equal(document.querySelector('button[aria-label="Minimize"]'), null, "fallback minimize control rendered on macOS");
       assert.equal(document.querySelector('button[aria-label="Close"]'), null, "fallback close control rendered on macOS");
     } finally {
@@ -362,8 +389,13 @@ describe("Header degraded-only indicator (klanker#188 W15-06)", () => {
     const r = await renderInDom(React.createElement(Header, headerProps() as never));
     try {
       const row = document.querySelector('[data-testid="desktop-command-row"]') as HTMLElement;
+      const slot = document.querySelector('[data-testid="topbar-identity-slot"]') as HTMLElement;
       assert.ok(row, "desktop command row missing");
+      assert.ok(slot, "topbar identity slot missing");
       assert.ok(!row.classList.contains("pl-[76px]"), "macOS inset leaked into Windows/Linux");
+      assert.ok(!slot.classList.contains("pl-[76px]"), "slot-level macOS inset leaked into Windows/Linux");
+      assert.equal(slot.style.width, "224px", "Windows/Linux expanded identity slot changed away from the rail width");
+      assert.ok(slot.classList.contains("border-r"), "Windows/Linux identity slot lost its right divider");
       assert.ok(document.querySelector('button[aria-label="Minimize"]'), "fallback minimize control missing on Windows/Linux");
     } finally {
       r.unmount();

@@ -28,8 +28,8 @@ export function Tabs({
   }, [value]);
 
   return (
-    <BaseTabs.Root value={value} onValueChange={(v) => onValueChange(v as string)}>
-      <BaseTabs.List ref={listRef} aria-label={ariaLabel} className="flex items-center justify-start gap-1 border-b border-subtle px-1 overflow-x-auto overflow-y-hidden no-scrollbar scroll-px-4">
+    <BaseTabs.Root value={value} onValueChange={(v) => onValueChange(v as string)} className="min-w-0 max-w-full">
+      <BaseTabs.List ref={listRef} aria-label={ariaLabel} className="flex min-w-0 max-w-full items-center justify-start gap-1 border-b border-subtle px-1 overflow-x-auto overflow-y-hidden no-scrollbar scroll-px-4">
         {tabs.map((t) => (
           <BaseTabs.Tab
             key={t.value}

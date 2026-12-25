@@ -335,6 +335,7 @@ export interface WorkspaceRow {
   id: string;
   label?: string;
   origin_host_id?: string;
+  origin_host_label?: string;
   workdir?: string;
   workdir_lock?: boolean;
   browser_profile?: string;
@@ -366,6 +367,7 @@ export interface ArchivedWorkspaceRow {
   id: string;
   label: string;
   origin_host_id?: string;
+  origin_host_label?: string;
   archived_at: string;
 }
 

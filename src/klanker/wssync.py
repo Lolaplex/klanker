@@ -722,12 +722,59 @@ def _create_workspace(host, ws_id: str, label: str, origin: str,
 
 
 def _stamp_origin(host, ws_id: str, ws, origin: str):
-    """Best-effort provenance backfill; an existing stamp is immutable."""
-    if not origin or _origin_host_id(ws):
+    """Best-effort provenance backfill; an existing stamp is immutable.
+
+    Self-stamp repair: a remotely synced workspace that was wrongly
+    stamped with this host's own id on materialization (origin on the
+    wire is a different host) is healed to the wire origin — via the
+    host updater when it accepts the write, otherwise by an atomic
+    workspace.json patch.
+    """
+    if not origin:
+        return ws
+    stamped = _origin_host_id(ws)
+    if not stamped:
+        try:
+            return host.update_workspace(ws_id, origin_host_id=origin)
+        except (TypeError, ValueError):
+            return ws
+    try:
+        host_id = str(host.host_id() or "")
+    except Exception:  # noqa: BLE001 - unresolvable host id never heals
+        host_id = ""
+    policy = str(getattr(ws, "sync_policy", "local") or "local")
+    if not host_id or stamped != host_id or origin == host_id \
+            or policy == "local":
         return ws
     try:
         return host.update_workspace(ws_id, origin_host_id=origin)
-    except (TypeError, ValueError):
+    except TypeError:
+        return ws
+    except ValueError:
+        pass  # immutable updater — heal the metadata file atomically
+    path = getattr(ws, "meta_path", None) or getattr(ws, "workspace_file", None)
+    if not path:
+        root = getattr(ws, "path", None) or getattr(ws, "dir", None)
+        if not root:
+            return ws
+        path = Path(root) / "workspace.json"
+    path = Path(path)
+    meta = _read_json(path)
+    if not meta or str(meta.get("origin_host_id") or "") != stamped:
+        return ws  # file disagrees with the cached object — refuse to guess
+    meta["origin_host_id"] = origin
+    try:
+        try:
+            from agents_workspace.workspace import _atomic_json_write
+
+            _atomic_json_write(path, meta)
+        except ImportError:
+            _write_json_atomic(path, meta)
+    except Exception:  # noqa: BLE001 - heal is best-effort, never fatal
+        return ws
+    try:
+        return host.workspace(ws_id)
+    except Exception:  # noqa: BLE001 - heal landed on disk either way
         return ws
 
 
@@ -4456,7 +4503,8 @@ def ws_invite_auth(device_id: str, ws_id: str) -> bool:
         return False
 
 
-def ws_grant_apply(device_id: str, ws_id: str, granted_by: str) -> None:
+def ws_grant_apply(device_id: str, ws_id: str, granted_by: str,
+                   *, origin: str = "", payload: dict | None = None) -> None:
     """Redeemed ws invite on the hub (klanker#145): provision the ws if
     unseen, add new device + inviter to the member set, keep/record
     ownership — and close the multi-party privacy boundary.
@@ -4465,12 +4513,23 @@ def ws_grant_apply(device_id: str, ws_id: str, granted_by: str) -> None:
     replication, so the durable policy is ``shared`` (never merely
     ``synced``) and members.json gains auditable owner/guest rows.  The
     share reconcile loop announces the diff including the shared policy.
+
+    When the invite payload carries ``origin_host_id`` the defensive
+    provisioning of an unseen ws preserves that provenance instead of
+    materializing an unstamped (or self-stamped) workspace.
     """
     from agents_workspace import Host
 
     host = Host.from_env()
     if not host.workspace_exists(ws_id):
-        host.create(ws_id)
+        create_origin = str(origin or "").strip()
+        if not create_origin and isinstance(payload, Mapping):
+            create_origin = str(
+                payload.get("origin_host_id") or "").strip()
+        if create_origin:
+            _create_workspace(host, ws_id, ws_id, create_origin)
+        else:
+            host.create(ws_id)
     ws = host.workspace(ws_id)
     members = set(getattr(ws, "sync_hosts", None) or ())
     # "__admin__" is the cookie-auth caller id — a grantee marker, never

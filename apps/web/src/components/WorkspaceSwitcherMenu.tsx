@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Check, GripVertical, Home, Lock, Plus, RefreshCw, Settings2, Share2, Users, WifiOff } from "lucide-react";
+import { AlertCircle, Check, GripVertical, Home, Lock, Plus, RefreshCw, Settings2, Share2, Users, WifiOff } from "lucide-react";
 import type { SyncStatus, WorkspaceRow } from "../types/klanker";
 import type { WsBadge, WsBadgeKind } from "../wsTree";
 import { isCoarsePointer } from "./ui/AdaptivePopover";
@@ -35,31 +35,50 @@ export const SyncBadge: React.FC<{ badge: WsBadge }> = ({ badge }) => {
 
 export function syncProgressActive(syncStatus: SyncStatus | null | undefined): boolean {
   if (!syncStatus) return false;
-  if (syncStatus.phase === "bootstrapping") return true;
-  if (syncStatus.phase !== "syncing") return false;
-  return syncStatus.total_count > 0 && syncStatus.synced_count < syncStatus.total_count;
+  if (syncStatus.phase === "error") return true;
+  const total = Math.max(0, Number(syncStatus.total_count || 0));
+  const synced = Math.max(0, Number(syncStatus.synced_count || 0));
+  const pending = Math.max(0, Number(syncStatus.user_plane?.pending_ops || 0));
+  if (syncStatus.phase === "offline") return total > 0 && synced < total;
+  if (syncStatus.phase === "bootstrapping") {
+    if (total > 0 && synced >= total) return false;
+    return Boolean(syncStatus.hub_connected) && (total === 0 || synced < total);
+  }
+  if (syncStatus.phase === "syncing") {
+    return (total > 0 && synced < total) || (Boolean(syncStatus.hub_connected) && pending > 0);
+  }
+  return false;
 }
 
 export function syncProgressLabel(syncStatus: SyncStatus | null | undefined): string {
   if (!syncStatus) return "";
+  if (syncStatus.phase === "error") return tr("Sync issue");
+  if (syncStatus.phase === "offline") return tr("Sync offline");
   const total = Math.max(0, Number(syncStatus.total_count || 0));
   const synced = Math.max(0, Number(syncStatus.synced_count || 0));
   if (total > 0 && synced < total) return tr("Syncing {synced}/{total}…", { synced, total });
-  return syncStatus.phase === "bootstrapping" ? tr("Bootstrapping sync…") : tr("Syncing…");
+  return tr("Syncing…");
 }
 
 export const SyncProgressPill: React.FC<{ syncStatus: SyncStatus | null | undefined; className?: string }> = ({ syncStatus, className = "" }) => {
   useI18n();
   if (!syncProgressActive(syncStatus)) return null;
+  const label = syncProgressLabel(syncStatus);
+  const phase = syncStatus?.phase;
+  const errDetail = syncStatus?.user_plane?.error;
+  const tone = phase === "error" ? "text-red-400 border-red-400/40" : phase === "offline" ? "text-amber-400/90" : "text-ink-dim";
+  const title = phase === "error" && errDetail ? `${label} — ${errDetail}` : label;
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded-full border border-subtle bg-surface px-1.5 py-0.5 text-[9px] text-ink-dim ${className}`}
+      className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-subtle bg-surface px-1.5 py-0.5 text-[9px] ${tone} ${className}`}
       data-testid="sync-progress-pill"
-      aria-label={syncProgressLabel(syncStatus)}
-      title={syncProgressLabel(syncStatus)}
+      aria-label={label}
+      title={title}
     >
-      <RefreshCw className="h-2.5 w-2.5 animate-spin" />
-      <span className="font-mono">{syncProgressLabel(syncStatus)}</span>
+      {phase === "error" && <AlertCircle className="h-2.5 w-2.5 shrink-0" />}
+      {phase === "offline" && <WifiOff className="h-2.5 w-2.5 shrink-0" />}
+      {phase !== "error" && phase !== "offline" && <RefreshCw className="h-2.5 w-2.5 shrink-0 animate-spin" />}
+      <span className="font-mono truncate whitespace-nowrap">{label}</span>
     </span>
   );
 };
@@ -84,6 +103,7 @@ export interface WorkspaceSwitcherMenuProps extends WorkspaceContextMenuProps {
   /** Bottom-sheet presentation gets 44px rows; desktop popovers stay dense. */
   touch?: boolean;
   onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow, closeSwitcher?: () => void) => void;
+  showSyncPill?: boolean;
 }
 
 const WORKSPACE_ORDER_EVENT = "klanker:workspace-order-changed";
@@ -126,6 +146,7 @@ export function WorkspaceSwitcherMenu({
   onWorkspaceMenu,
   onClose,
   touch = false,
+  showSyncPill = true,
 }: WorkspaceSwitcherMenuProps) {
   useI18n();
   const [savedOrder, persistOrder] = useSavedWorkspaceOrder();
@@ -162,9 +183,9 @@ export function WorkspaceSwitcherMenu({
 
   return (
     <>
-      <div className="flex items-center justify-between gap-2 px-2 pt-2 pb-1">
+      <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1">
         <div className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("workspaces")}</div>
-        <SyncProgressPill syncStatus={syncStatus} />
+        {showSyncPill && <SyncProgressPill syncStatus={syncStatus} />}
       </div>
       <div className="max-h-64 overflow-y-auto pb-1" data-testid="workspace-switcher-list">
         {orderedWorkspaces.map((w) => {
@@ -234,11 +255,11 @@ export function WorkspaceSwitcherMenu({
                 onSwitchWorkspace(w.id);
               }}
               aria-label={tr("Switch to workspace {label}", { label })}
-              className={`group/ws relative flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong ${active ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"} ${draggingId === w.id ? "opacity-40" : ""}`}
+              className={`group/ws relative flex ${rowMinHeight} w-full items-center gap-2 pl-3.5 pr-2.5 py-1.5 text-left font-mono text-[11px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong ${active ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"} ${draggingId === w.id ? "opacity-40" : ""}`}
             >
               {edge && dropLine(edge)}
-              <span className="inline-flex w-3 shrink-0 justify-center text-ink-dim opacity-0 transition-opacity group-hover/ws:opacity-70 group-focus-within/ws:opacity-70" aria-hidden>
-                <GripVertical className="h-3 w-3" />
+              <span className="pointer-events-none absolute left-0.5 top-1/2 inline-flex -translate-y-1/2 text-ink-dim opacity-0 transition-opacity group-hover/ws:opacity-60 group-focus-within/ws:opacity-60" aria-hidden>
+                <GripVertical className="h-2.5 w-2.5" />
               </span>
               <span className="min-w-0 flex-1 truncate">{label}</span>
               {w.is_home && (
@@ -251,7 +272,7 @@ export function WorkspaceSwitcherMenu({
             </button>
           );
         })}
-        {orderedWorkspaces.length === 0 && <div className="px-2 py-3 text-ink-dim">{tr("no workspaces yet")}</div>}
+        {orderedWorkspaces.length === 0 && <div className="px-3 py-3 text-ink-dim">{tr("no workspaces yet")}</div>}
       </div>
       <div className="mt-1 border-t border-subtle py-1">
         <button
@@ -261,7 +282,7 @@ export function WorkspaceSwitcherMenu({
             close();
             if (activeWs) onWorkspaceSettings(activeWs.id);
           }}
-          className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50`}
+          className={`flex ${rowMinHeight} w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50`}
         >
           <Settings2 className="h-3.5 w-3.5" /> {tr("Workspace settings")}
         </button>
@@ -273,7 +294,7 @@ export function WorkspaceSwitcherMenu({
               close();
               if (activeWs) onWorkspaceShare(activeWs.id);
             }}
-            className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50`}
+            className={`flex ${rowMinHeight} w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50`}
           >
             <Share2 className="h-3.5 w-3.5" /> {tr("Share / Invite")}
           </button>
@@ -284,7 +305,7 @@ export function WorkspaceSwitcherMenu({
             close();
             onNewWorkspace();
           }}
-          className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary`}
+          className={`flex ${rowMinHeight} w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary`}
         >
           <Plus className="h-3.5 w-3.5" /> {tr("New workspace")}
         </button>
@@ -295,7 +316,7 @@ export function WorkspaceSwitcherMenu({
               close();
               onJoinWorkspace();
             }}
-            className={`flex ${rowMinHeight} w-full items-center gap-2 px-2 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary`}
+            className={`flex ${rowMinHeight} w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary`}
           >
             <Users className="h-3.5 w-3.5" /> {tr("Join shared workspace")}
           </button>

@@ -226,21 +226,48 @@ def _read_meta(ws_dir: Path) -> dict:
         return {}
 
 
+_QUIESCE_JOIN_TIMEOUT_SEC = 0.2
+
+
 def _quiesce_workspace_workers(ws_id: str) -> None:
     """Close live sync workers for one workspace before its directory moves.
 
     Windows cannot move a directory whose store.db is held open. Closing the
     workers is safe because sync desired-state reconciliation recreates them
-    at the active or archived path on the next tick.
+    at the active or archived path on the next tick. Worker close can wait on
+    a drain already holding the worker DB lock, so the close signal runs on a
+    daemon thread and the lifecycle path waits only briefly for it.
     """
     try:
         from .wssync import _runtime
 
         rt = _runtime()
-        if rt is not None:
-            rt.retire_workspace_workers(ws_id)
+        retire = getattr(rt, "retire_workspace_workers", None) if rt is not None else None
+        if not callable(retire):
+            return
     except Exception:  # noqa: BLE001 - physical lifecycle stays authoritative
         log.debug("workspace lifecycle worker quiesce skipped", exc_info=True)
+        return
+
+    def _retire() -> None:
+        try:
+            retire(str(ws_id))
+        except Exception:  # noqa: BLE001 - physical lifecycle stays authoritative
+            log.debug("workspace lifecycle worker retire failed", exc_info=True)
+
+    try:
+        thread = threading.Thread(
+            target=_retire,
+            name=f"klanker-lifecycle-quiesce-{ws_id}",
+            daemon=True,
+        )
+        thread.start()
+    except Exception:  # noqa: BLE001 - thread creation must never block lifecycle
+        log.debug("workspace lifecycle worker quiesce could not start", exc_info=True)
+        return
+    thread.join(_QUIESCE_JOIN_TIMEOUT_SEC)
+    if thread.is_alive():
+        log.debug("ws %s: worker quiesce still closing after bounded wait", ws_id)
 
 
 def _drain_workspace_workers(ws_id: str) -> None:
@@ -255,15 +282,44 @@ def _drain_workspace_workers(ws_id: str) -> None:
         rt = _runtime()
         if rt is None:
             return
-        workers = []
-        with rt._lock:  # runtime-internal drain hook; no frame mutation
-            workers.extend(w for key, w in rt._hub_workers.items() if key[0] == ws_id)
-            for rows in rt._client_workers.values():
-                workers.extend(w for w in rows if w.ws_id == ws_id)
+        hub_workers = getattr(rt, "_hub_workers", {}) or {}
+        client_workers = getattr(rt, "_client_workers", {}) or {}
+        lock = getattr(rt, "_lock", None)
+
+        def _snapshot():
+            workers = []
+            workers.extend(
+                w for key, w in list(hub_workers.items())
+                if isinstance(key, tuple) and key and key[0] == ws_id)
+            for rows in list(client_workers.values()):
+                workers.extend(w for w in list(rows or ()) if getattr(w, "ws_id", None) == ws_id)
+            return workers
+
+        if lock is not None:
+            with lock:  # runtime-internal drain hook; no frame mutation
+                workers = _snapshot()
+        else:
+            workers = _snapshot()
         for worker in workers:
             _try_drain(worker)
     except Exception:  # noqa: BLE001 - lifecycle write already landed
         log.debug("workspace lifecycle drain skipped", exc_info=True)
+
+
+def _schedule_drain_workspace_workers(ws_id: str):
+    """Start the best-effort lifecycle drain without blocking HTTP lifecycle hooks."""
+    try:
+        thread = threading.Thread(
+            target=_drain_workspace_workers,
+            args=(ws_id,),
+            name=f"klanker-lifecycle-drain-{ws_id}",
+            daemon=True,
+        )
+        thread.start()
+        return thread
+    except Exception:  # noqa: BLE001 - lifecycle write already landed
+        log.debug("workspace lifecycle drain could not start", exc_info=True)
+        return None
 
 
 def _synced_or_shared(meta: dict) -> bool:
@@ -295,7 +351,7 @@ def _write_transition_truth(host, root: Path, ws_id: str, meta: dict, *,
         node=node,
     )
     _write_user_catalog_state(host, ws_id, state, node=node)
-    _drain_workspace_workers(ws_id)
+    _schedule_drain_workspace_workers(ws_id)
 
 
 def _write_transition_best_effort(host, root: Path, ws_id: str, meta: dict, *,

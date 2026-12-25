@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useState } from "react";
 import { ChevronsUpDown, LayoutGrid, Plus } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import { AdaptivePopover, type AdaptivePopoverHelpers } from "./ui/AdaptivePopover";
-import { SyncBadge, SyncProgressPill, WorkspaceSwitcherMenu, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
+import { SyncBadge, SyncProgressPill, WorkspaceSwitcherMenu, syncProgressActive, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
 import { useI18n } from "../i18n";
 
 export { SyncBadge } from "./WorkspaceSwitcherMenu";
@@ -47,13 +47,15 @@ export function WorkspaceSwitcherFooter({
   const fullChrome = workspaces.length > 1 || Boolean(activeWs && activeWs.id !== "default" && !soloGeneratedLocal);
   const wsLabel = activeWs?.label || activeWs?.id || "workspace";
   const activeBadge = activeWs ? badgeOf(activeWs) : null;
+  const progressVisible = syncProgressActive(syncStatus);
+  const triggerBadge = activeBadge && !(progressVisible && activeBadge.kind === "syncing") ? activeBadge : null;
 
   useLayoutEffect(() => {
     if (!open || iconMode || typeof document === "undefined") return;
     const syncWidth = () => {
       const width = footerRef.current?.getBoundingClientRect().width || 0;
       if (width > 0) {
-        document.documentElement.style.setProperty(WIDTH_VAR, `${Math.round(width)}px`);
+        document.documentElement.style.setProperty(WIDTH_VAR, `${Math.max(180, Math.round(width - 16))}px`);
       }
     };
     syncWidth();
@@ -82,6 +84,7 @@ export function WorkspaceSwitcherFooter({
       onWorkspaceMenu={onWorkspaceMenu}
       onClose={close}
       touch={isSheet}
+      showSyncPill={iconMode || !fullChrome || isSheet}
     />
   );
 
@@ -160,7 +163,7 @@ export function WorkspaceSwitcherFooter({
   }
 
   return (
-    <div ref={footerRef} className="flex h-12 w-full shrink-0 items-stretch border-t border-subtle py-1.5" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
+    <div ref={footerRef} className="flex h-12 w-full shrink-0 items-stretch border-t border-subtle px-2 py-1.5" onContextMenu={contextMenu} data-testid="workspace-switcher-footer">
       <AdaptivePopover
         open={open}
         onOpenChange={setOpen}
@@ -175,7 +178,7 @@ export function WorkspaceSwitcherFooter({
             className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
           >
             <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-primary">{wsLabel}</span>
-            {activeBadge && <SyncBadge badge={activeBadge} />}
+            {triggerBadge && <SyncBadge badge={triggerBadge} />}
             <SyncProgressPill syncStatus={syncStatus} className="max-w-[7rem] overflow-hidden" />
             <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
           </button>

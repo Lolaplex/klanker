@@ -103,7 +103,9 @@ describe("U20 editorial prose typography", () => {
     assert.ok(html.includes("font-sans text-[14px] leading-[1.65]"), "user prose misses editorial classes");
 
     const src = readFileSync("src/components/ChatConsole.tsx", "utf-8");
-    assert.ok(src.includes('mine ? "max-w-[85%] items-end" : "w-full max-w-full items-start"'), "assistant width did not expand to the stream");
+    assert.ok(src.includes('mine ? "max-w-[78%] items-end" : "w-full max-w-full items-start"'), "user prompts did not narrow into compact anchors");
+    assert.ok(src.includes("rounded-2xl border border-subtle bg-elevated px-3.5 py-2.5"), "compact user prompt pill styling missing");
+    assert.ok(src.includes("border-strong/50") && src.includes("border-l-ink-primary/70") && src.includes("px-4 py-3.5"), "prominent assistant answer block styling missing");
     assert.ok(src.includes("md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"), "hover action reveal missing");
     for (const label of ["Copy message", "Regenerate response", "Fork from here", "Speak message"]) {
       assert.ok(src.includes(label), `${label} action missing`);

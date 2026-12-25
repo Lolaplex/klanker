@@ -53,6 +53,44 @@ pub(crate) fn startup_trace_mark(mark: &str, bit: u8) {
     eprintln!("[startup-trace] {} +{}ms", mark, elapsed.as_millis());
 }
 
+/// Windows 10 (build < 22000) paints a permanent DWM accent border on
+/// undecorated shadowed windows; Windows 11+ does not. Pure so unit tests
+/// run on every target.
+fn windows_needs_shadow_disabled(build: u32) -> bool {
+    build > 0 && build < 22000
+}
+
+#[cfg(target_os = "windows")]
+fn windows_build_number() -> Option<u32> {
+    #[repr(C)]
+    struct OsVersionInfoW {
+        dw_os_version_info_size: u32,
+        dw_major_version: u32,
+        dw_minor_version: u32,
+        dw_build_number: u32,
+        dw_platform_id: u32,
+        sz_csd_version: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(lpVersionInformation: *mut OsVersionInfoW) -> i32;
+    }
+    let mut info = OsVersionInfoW {
+        dw_os_version_info_size: std::mem::size_of::<OsVersionInfoW>() as u32,
+        dw_major_version: 0,
+        dw_minor_version: 0,
+        dw_build_number: 0,
+        dw_platform_id: 0,
+        sz_csd_version: [0u16; 128],
+    };
+    let status = unsafe { RtlGetVersion(&mut info) };
+    if status == 0 {
+        Some(info.dw_build_number)
+    } else {
+        None
+    }
+}
+
 fn startup_trace_url(mut url: tauri::Url) -> tauri::Url {
     if !matches!(url.scheme(), "http" | "https" | "tauri") {
         return url;
@@ -287,6 +325,15 @@ pub fn run() {
                     let _ = main_win.set_shadow(true);
                 }
             }
+            #[cfg(target_os = "windows")]
+            {
+                use tauri::Manager;
+                if windows_build_number().is_some_and(windows_needs_shadow_disabled) {
+                    if let Some(main_win) = app.get_webview_window(tray::MAIN_LABEL) {
+                        let _ = main_win.set_shadow(false);
+                    }
+                }
+            }
             if let Ok(hd) = desktop_host_dir() {
                 secrets::migrate_legacy_openrouter_key(&hd);
             }
@@ -407,7 +454,7 @@ mod platform_config_tests {
 
 #[cfg(test)]
 mod startup_trace_tests {
-    use super::startup_trace_url;
+    use super::{startup_trace_url, windows_needs_shadow_disabled};
 
     #[test]
     fn startup_trace_query_is_added_without_dropping_existing_query() {
@@ -429,5 +476,13 @@ mod startup_trace_tests {
     fn startup_trace_query_never_rewrites_non_web_schemes() {
         let url = tauri::Url::parse("about:blank").unwrap();
         assert_eq!(startup_trace_url(url.clone()), url);
+    }
+
+    #[test]
+    fn windows_needs_shadow_disabled_boundary() {
+        assert!(windows_needs_shadow_disabled(19045));
+        assert!(!windows_needs_shadow_disabled(22000));
+        assert!(!windows_needs_shadow_disabled(22631));
+        assert!(!windows_needs_shadow_disabled(0));
     }
 }

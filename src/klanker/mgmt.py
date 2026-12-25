@@ -1925,6 +1925,13 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
             from agents_relay.workspaces import set_workspace_home
 
             row = set_workspace_home(ws_id)
+            # set_workspace_home already invalidates the relay read cache
+            # in-process; repeat it here so this route never depends on
+            # relay-internal ordering — an immediate sidebar/workspaces
+            # refetch must never read stale is_home on the old workspace.
+            from agents_relay.workspaces import invalidate_workspace_read_cache
+
+            invalidate_workspace_read_cache()
             row["is_home"] = True
             h._write_json({"ok": True, "workspace": row, "home_workspace": ws_id}, 200)
         except KeyError:
@@ -3252,6 +3259,49 @@ def _workspace_live_sync_state(ws_id: str, policy: str = "") -> str:
     return state
 
 
+def _resolve_origin_host_label(host, origin_host_id: str, owner_uid_val: str = "") -> str:
+    origin_host_id = str(origin_host_id or "").strip()
+    if not origin_host_id:
+        return ""
+    try:
+        own_host_id = str(host.host_id() or "").strip()
+    except Exception:  # noqa: BLE001 - host identity is best-effort here
+        own_host_id = ""
+    if origin_host_id == own_host_id:
+        try:
+            host_label = getattr(host, "host_label", None)
+            label = str(host_label() if callable(host_label) else host_label or "").strip()
+        except Exception:  # noqa: BLE001 - fall back to the stable id
+            label = ""
+        return label or origin_host_id
+    owner_uid_val = str(owner_uid_val or "").strip()
+    if not owner_uid_val:
+        return ""
+    try:
+        from . import ownership
+
+        read_machines = getattr(ownership, "read_user_machines", None)
+        if callable(read_machines):
+            for machine in read_machines(host, owner_uid_val) or []:
+                if str(machine.get("host_id") or "").strip() == origin_host_id:
+                    label = str(machine.get("display_name") or machine.get("label") or "").strip()
+                    if label:
+                        return label
+        read_devices = getattr(ownership, "read_user_devices_with_machines", None)
+        if callable(read_devices):
+            for device in read_devices(host, owner_uid_val) or []:
+                if origin_host_id in {
+                    str(device.get("host_id") or "").strip(),
+                    str(device.get("device_id") or "").strip(),
+                }:
+                    label = str(device.get("label") or device.get("host_label") or "").strip()
+                    if label:
+                        return label
+    except Exception:  # noqa: BLE001 - labels are additive; clients keep their fallback
+        pass
+    return ""
+
+
 def _annotate_workspace_row(host, row: dict) -> dict:
     out = dict(row or {})
     ws_id = str(out.get("id") or out.get("workspace") or "")
@@ -3267,6 +3317,35 @@ def _annotate_workspace_row(host, row: dict) -> dict:
         out.setdefault("shared_member_count", 0)
         out["sync_state"] = _workspace_live_sync_state(
             ws_id, str(out.get("sync_policy") or "local"))
+    uid = ""
+    try:
+        from .ownership import owner_uid, read_user_workspaces
+
+        uid = owner_uid(host, create=False)
+        catalog_origin = ""
+        for catalog_row in read_user_workspaces(host, uid) if uid else []:
+            if str(catalog_row.get("workspace_id") or "") == ws_id:
+                catalog_origin = str(catalog_row.get("origin_host_id") or "").strip()
+                break
+        if catalog_origin:
+            try:
+                self_host_id = str(host.host_id() or "").strip()
+            except Exception:  # noqa: BLE001
+                self_host_id = ""
+            current_origin = str(out.get("origin_host_id") or "").strip()
+            sync_policy = str(out.get("sync_policy") or "").strip()
+            if not current_origin or (
+                    current_origin == self_host_id
+                    and catalog_origin != self_host_id
+                    and sync_policy != "local"):
+                out["origin_host_id"] = catalog_origin
+    except Exception:  # noqa: BLE001 - owner catalog overlay is best-effort
+        pass
+    origin_host_id = str(out.get("origin_host_id") or "").strip()
+    if origin_host_id:
+        origin_host_label = _resolve_origin_host_label(host, origin_host_id, uid)
+        if origin_host_label:
+            out["origin_host_label"] = origin_host_label
     return out
 
 
@@ -3283,6 +3362,8 @@ def _sync_status_payload() -> dict:
     catalog_ids = set()
     labels: dict[str, str] = {}
     policies: dict[str, str] = {}
+    archived_ids: set[str] = set()
+    uid = ""
     try:
         from agents_workspace import Host, Workspace
 
@@ -3297,6 +3378,13 @@ def _sync_status_payload() -> dict:
                 policies[ws_id] = str(getattr(ws, "sync_policy", "local") or "local")
             except Exception:  # noqa: BLE001
                 policies[ws_id] = "local"
+        try:
+            for archived_row in host.list_archived_workspaces():
+                archived_id = str(archived_row.get("id") or "")
+                if archived_id:
+                    archived_ids.add(archived_id)
+        except Exception:  # noqa: BLE001 - no trash still means no archived rows
+            pass
         try:
             from .ownership import owner_uid, read_user_workspaces
 
@@ -3321,18 +3409,56 @@ def _sync_status_payload() -> dict:
             row = {"state": state, "pending_ops": 0,
                    "last_synced_at": 0.0, "error": ""}
         row["label"] = labels.get(ws_id, ws_id)
+        row["sync_policy"] = policies.get(ws_id, "")
+        row["archived"] = ws_id in archived_ids
         workspaces[ws_id] = row
+    # Archived workspaces (their workers keep draining lifecycle datoms,
+    # klanker#268) and local-only workspaces are not sync-fleet members:
+    # they stay visible in the rows but never enter the progress fraction
+    # or the fleet phase — a local-only workspace has nothing to sync and
+    # an archived one is frozen by definition.
+    countable = {
+        ws_id: row for ws_id, row in workspaces.items()
+        if ws_id not in archived_ids
+        and str(policies.get(ws_id) or row.get("sync_policy") or "") != "local"
+    }
     if user_rt is not None:
         try:
-            user_plane = user_rt.user_plane_state()
+            if uid:
+                try:
+                    user_plane = user_rt.user_plane_state(owner_uid=uid)
+                except TypeError:
+                    user_plane = user_rt.user_plane_state()
+            else:
+                user_plane = user_rt.user_plane_state()
         except Exception:  # noqa: BLE001
             user_plane = {"state": "error", "pending_ops": 0,
                           "last_synced_at": 0.0, "error": "user telemetry unavailable"}
     else:
         user_plane = {"state": "local", "pending_ops": 0,
                       "last_synced_at": 0.0, "error": ""}
-    all_states = [str(row.get("state") or "local") for row in workspaces.values()]
-    all_states.append(str(user_plane.get("state") or "local"))
+    hub_connected = False
+    for rt in (ws_rt, user_rt):
+        if rt is None:
+            continue
+        try:
+            hub_connected = hub_connected or bool(rt.hub_connected())
+        except Exception:  # noqa: BLE001
+            pass
+    synced_count = sum(1 for row in countable.values()
+                       if row.get("state") == "synced")
+    total_count = len(countable)
+    user_plane_state = str(user_plane.get("state") or "local")
+    try:
+        user_pending_ops = int(user_plane.get("pending_ops") or 0)
+    except (TypeError, ValueError):
+        user_pending_ops = 0
+    if (total_count > 0 and synced_count == total_count
+            and user_plane_state == "bootstrapping"
+            and (user_pending_ops == 0 or not hub_connected)):
+        user_plane_state = "offline" if not hub_connected else "synced"
+    all_states = [str(row.get("state") or "local") for row in countable.values()]
+    all_states.append(user_plane_state)
     if "error" in all_states:
         phase = "error"
     elif "bootstrapping" in all_states:
@@ -3346,21 +3472,12 @@ def _sync_status_payload() -> dict:
         phase = "synced"
     else:
         phase = "local"
-    hub_connected = False
-    for rt in (ws_rt, user_rt):
-        if rt is None:
-            continue
-        try:
-            hub_connected = hub_connected or bool(rt.hub_connected())
-        except Exception:  # noqa: BLE001
-            pass
     return {
         "ok": True,
         "phase": phase,
         "hub_connected": hub_connected,
-        "synced_count": sum(1 for row in workspaces.values()
-                            if row.get("state") == "synced"),
-        "total_count": len(workspaces),
+        "synced_count": synced_count,
+        "total_count": total_count,
         "user_plane": user_plane,
         "workspaces": workspaces,
     }
@@ -3673,8 +3790,14 @@ def _dispatch(h: Any, method: str) -> bool:
             if clean_path == "/v1/workspaces":
                 from agents_relay.workspaces import list_workspaces, workspace_row
 
+                # The first key element must stay the relay's own
+                # "workspaces" namespace: relay mutations invalidate by
+                # exact-prefix tuple match, and a divergent namespace
+                # ("workspaces-v2-annotations") survived every invalidation
+                # and served stale is_home/share rows for the full TTL.
                 key = adapter.cache_key(
-                    "workspaces-v2-annotations",
+                    "workspaces",
+                    "v2-annotations",
                     adapter.host_dir_key(),
                     adapter._cache_caller_scope(ctx),
                 )
@@ -3689,8 +3812,11 @@ def _dispatch(h: Any, method: str) -> bool:
                 h._write_json({"ok": True, "workspaces": rows}, 200)
                 return True
             fn = getattr(h.server, "spoke_hosts_fn", None) or adapter.spoke_hosts_fn
+            # Same prefix contract as workspaces above: "sidebar" first so
+            # the relay's invalidate("sidebar") prefix match covers it.
             key = adapter.cache_key(
-                "sidebar-v2-annotations",
+                "sidebar",
+                "v2-annotations",
                 adapter.host_dir_key(),
                 adapter._cache_caller_scope(ctx),
                 str(query.get("workspace") or ""),

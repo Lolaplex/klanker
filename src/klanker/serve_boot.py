@@ -24,6 +24,71 @@ log = logging.getLogger("klanker")
 USER_SPLIT_LOCK_WAIT_SEC = 60.0
 
 
+def control_plane_unpin_keys() -> tuple[str, ...]:
+    """Workspace-pinning env keys the long-lived serve process must not keep.
+
+    ``klanker serve`` is ambient control plane for the whole host, not a turn
+    inside one workspace. Leaving the boot entry workspace pinned in
+    ``os.environ`` (a) made the relay DELETE guard 409 that workspace forever —
+    even after the user moved Home elsewhere — and (b) leaked the entry
+    workspace's domain dirs into every workspace-less fallback resolution.
+    Turns, bg jobs and routines construct their per-workspace env through
+    ``hardened_workspace_env``; ambient resolution must follow the mutable
+    home/default workspace instead. Host-level keys (``AGENTS_HOST_DIR``,
+    ``AGENTS_USERS_FILE``, key/did infrastructure) stay.
+    """
+    static = (
+        "AGENTS_WORKSPACE",
+        "AGENTS_WORKSPACE_ID",
+        "AGENTS_WORKSPACE_ROOT",
+        "AGENTS_WORKDIR",
+        "AGENTS_WORKSPACE_DIR",
+        "AGENTS_WORKDIR_LOCK",
+        "AGENTS_WORKDIR_ALLOW",
+        "AGENTS_WORKSPACE_ALLOW",
+        "AGENTS_USER",
+        "AGENTS_USER_DIR",
+        "AGENTS_PERSONA",
+        "AGENTS_BROWSER_HOME",
+        "AGENTS_BROWSER_PROFILE",
+        "AGENTS_BROWSER_PROFILE_NAME",
+        "AGENTS_BROWSER_SESSION",
+        "AGENTS_MCP_CONFIG_FILE",
+        "AGENTS_MCP_CONFIG",
+        "AGENTS_MCP_CACHE_FILE",
+        "AGENTS_MCP_CACHE",
+        "AGENTS_SYNC_CONFIG_FILE",
+        "AGENTS_SYNC_CONFIG",
+        "AGENTS_STORE_DB",
+        "AGENTS_HOME",
+    )
+    try:
+        from agents_workspace.workspace import DOMAIN_ENV, DOMAIN_ENV_ALIASES
+
+        domains = tuple(DOMAIN_ENV.values()) + tuple(DOMAIN_ENV_ALIASES.values())
+    except Exception:  # noqa: BLE001 - import shape is stable; fail back to the static core
+        domains = ()
+    out: list[str] = []
+    for key in static + domains:
+        if key not in out:
+            out.append(key)
+    return tuple(out)
+
+
+def unpin_control_plane_workspace_env(env: dict | None = None) -> list[str]:
+    """Pop every workspace-pinning key from ``env`` (default ``os.environ``).
+
+    Returns the keys actually removed so boot can log the unpinning.
+    """
+    target = os.environ if env is None else env
+    removed: list[str] = []
+    for key in control_plane_unpin_keys():
+        if key in target:
+            target.pop(key, None)
+            removed.append(key)
+    return removed
+
+
 def user_split_lock_wait_sec() -> float:
     """Bounded boot wait for a migration already in progress.
 
@@ -266,6 +331,16 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
         if key not in serve_env:
             os.environ.pop(key, None)
     os.environ.update(serve_env)
+    # The boot entry workspace must not stay pinned in the long-lived
+    # control-plane environment: the relay DELETE guard keys off
+    # AGENTS_WORKSPACE and would 409 that workspace forever, even after the
+    # user moved Home elsewhere. The boot entry ws is still resolved above
+    # for bootstrap (overlay install, migration gating); every runtime
+    # workspace resolution now follows the mutable home/default workspace,
+    # and turns/bg/routines carry their own hardened per-workspace env.
+    unpinned = unpin_control_plane_workspace_env()
+    if unpinned:
+        log.debug("serve control plane unpinned workspace env: %s", ",".join(unpinned))
 
     telegram_on = telegram_would_poll(no_telegram=no_telegram)
     apply_approval_env(telegram=telegram_on)

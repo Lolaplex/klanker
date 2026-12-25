@@ -85,12 +85,17 @@ export function upsertJobChip(rows: DelegationChip[], ev: RelayEvent, maxRows = 
   const jobId = text(ev.payload.job_id || ev.payload.run_id || ev.payload.run);
   if (!jobId) return rows;
   const workspace = text(ev.workspace || ev.payload.ws_id || ev.payload.workspace);
-  const missionId = text(ev.payload.mission_id);
-  const specialist = text(ev.payload.specialist_id || ev.payload.specialist || ev.payload.persona) || "specialist";
   const key = `job\u0000${workspace}\u0000${jobId}`;
+  const idx = rows.findIndex((row) => row.key === key || (jobId && row.jobId === jobId));
+  const existing = idx >= 0 ? rows[idx] : undefined;
+  const eventMissionId = text(ev.payload.mission_id);
+  const eventSpecialist = text(ev.payload.specialist_id || ev.payload.specialist);
+  if (!existing && !eventMissionId && !eventSpecialist) return rows;
+  const missionId = eventMissionId || existing?.missionId || "";
+  const specialist = eventSpecialist || existing?.specialist || text(ev.payload.persona) || "specialist";
   const status = text(ev.payload.status) || (ev.kind === "job.done" ? "done" : ev.kind === "job.failed" ? "failed" : ev.kind === "job.blocked" ? "blocked" : "running");
-  const summary = text(ev.payload.step_summary || ev.payload.summary);
-  const title = text(ev.payload.title) || summary || jobId;
+  const summary = text(ev.payload.step_summary || ev.payload.summary) || existing?.summary || "";
+  const title = text(ev.payload.title) || summary || existing?.title || jobId;
   const nextRow: DelegationChip = {
     key,
     kind: ev.kind,
@@ -109,7 +114,6 @@ export function upsertJobChip(rows: DelegationChip[], ev: RelayEvent, maxRows = 
     updatedAt: num(ev.payload.updated_at),
     needsYouId: text(ev.payload.needsyou_id || ev.payload.item_id),
   };
-  const idx = rows.findIndex((row) => row.key === key || (jobId && row.jobId === jobId));
   const next = idx >= 0
     ? rows.map((row, i) => (i === idx ? { ...row, ...nextRow } : row))
     : [...rows, nextRow];
