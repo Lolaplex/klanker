@@ -152,7 +152,7 @@ def _git_ok(repo: Path, *args: str, timeout: float = GIT_TIMEOUT_SEC) -> bool:
     try:
         _git(repo, *args, timeout=timeout)
         return True
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
         return False
 
 
