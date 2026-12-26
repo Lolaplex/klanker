@@ -1,3 +1,4 @@
+import { t as tr } from "./i18n";
 import {
   Brain,
   CircleDot,
@@ -51,9 +52,33 @@ const MODE_HINT_RULES: [test: RegExp, hint: string][] = [
 export function acpModeHint(mode: string): string {
   const normalized = mode.toLowerCase().replace(/[^a-z]/g, "");
   for (const [test, hint] of MODE_HINT_RULES) {
-    if (test.test(normalized)) return hint;
+    if (test.test(normalized)) return tr(hint);
   }
-  return "session mode";
+  return tr("session mode");
+}
+
+
+/** Display label for one mode id: canonical mode names translate through the
+ *  active locale; unknown custom modes render verbatim so agents inventing
+ *  their own ids never lose the exact wire name. */
+export function acpModeLabel(mode: string): string {
+  const normalized = mode.toLowerCase().replace(/_/g, "-");
+  switch (normalized) {
+    case "ask":
+      return tr("Ask");
+    case "plan":
+      return tr("Plan");
+    case "auto":
+      return tr("Auto");
+    case "bypass":
+      return tr("Bypass");
+    case "code":
+      return tr("Code");
+    case "accept-edits":
+      return tr("Accept edits");
+    default:
+      return mode;
+  }
 }
 
 /** Compact badge label for a non-standard execution speed on the model pill

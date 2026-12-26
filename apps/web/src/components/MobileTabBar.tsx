@@ -1,11 +1,16 @@
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
+import { MessageSquare, PanelLeft, Plus } from "lucide-react";
 import { CORE_ENTRIES, PLUGIN_MANAGER_ENTRY, navEntryAssetBase, type PrimaryView } from "./PrimaryRail";
-import { useI18n } from "../i18n";
+import { t as tr, useI18n } from "../i18n";
+import type { ShellMode } from "../shellMode";
 
 interface MobileTabBarProps {
   active: PrimaryView;
   onSelect: (view: PrimaryView) => void;
+  shellMode?: ShellMode;
+  onOpenChatsSheet?: () => void;
+  onNewChat?: () => void;
   /** Live background work shown as the Chat status dot. */
   herderActive?: boolean;
   /** Active/blocked mission count badge. */
@@ -21,6 +26,9 @@ interface MobileTabBarProps {
 export function MobileTabBar({
   active,
   onSelect,
+  shellMode,
+  onOpenChatsSheet,
+  onNewChat,
   herderActive = false,
   activeMissionCount = 0,
   pluginEntries = [],
@@ -70,6 +78,11 @@ export function MobileTabBar({
     );
   };
 
+  const chatSlotClass = (isActive: boolean) =>
+    `relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors ${
+      isActive ? "text-ink-primary" : "text-ink-dim hover:text-ink-secondary"
+    }`;
+
   return (
     <nav
       aria-label="Primary"
@@ -78,9 +91,58 @@ export function MobileTabBar({
       style={{ paddingBottom: "var(--sab, env(safe-area-inset-bottom, 0px))" }}
     >
       <div className="flex h-14 w-full items-stretch">
-        {CORE_ENTRIES.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
-        {favorite ? renderTab({ id: favorite.viewId, label: favorite.label, navEntry: favorite }) : null}
-        {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navMore"), icon: PLUGIN_MANAGER_ENTRY.icon })}
+        {shellMode === "chat" ? (
+          <>
+            <button
+              type="button"
+              data-testid="mobile-tab-chats"
+              aria-label={tr("Chats")}
+              onClick={() => onOpenChatsSheet?.()}
+              className={chatSlotClass(false)}
+            >
+              <span className="relative inline-flex">
+                <PanelLeft className="h-5 w-5" />
+              </span>
+              <span className="max-w-full truncate text-[9px] font-medium leading-none">{tr("Chats")}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="mobile-tab-herder"
+              aria-label={tr("Chat")}
+              aria-current={active === "herder" ? "page" : undefined}
+              onClick={() => onSelect("herder")}
+              className={chatSlotClass(active === "herder")}
+            >
+              <span className="relative inline-flex">
+                <MessageSquare className="h-5 w-5" />
+                {active === "herder" && herderActive ? (
+                  <span aria-label="background work active" data-testid="mobile-herder-active-dot" className="absolute -right-1 -top-0.5 h-1.5 w-1.5 rounded-full bg-accent" />
+                ) : null}
+              </span>
+              <span className="max-w-full truncate text-[9px] font-medium leading-none">{tr("Chat")}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="mobile-tab-new-chat"
+              aria-label={tr("New chat")}
+              onClick={() => { onNewChat?.(); onSelect("herder"); }}
+              className={chatSlotClass(false)}
+            >
+              <span className="relative inline-flex">
+                <Plus className="h-5 w-5" />
+              </span>
+              <span className="max-w-full truncate text-[9px] font-medium leading-none">{`+ ${tr("New")}`}</span>
+            </button>
+            {favorite ? renderTab({ id: favorite.viewId, label: favorite.label, navEntry: favorite }) : null}
+            {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navMore"), icon: PLUGIN_MANAGER_ENTRY.icon })}
+          </>
+        ) : (
+          <>
+            {CORE_ENTRIES.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
+            {favorite ? renderTab({ id: favorite.viewId, label: favorite.label, navEntry: favorite }) : null}
+            {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navMore"), icon: PLUGIN_MANAGER_ENTRY.icon })}
+          </>
+        )}
       </div>
     </nav>
   );

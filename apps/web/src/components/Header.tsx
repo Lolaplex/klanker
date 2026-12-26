@@ -4,7 +4,7 @@ import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { BottomSheet } from "./ui/BottomSheet";
 import type { HostBinding, HostRow } from "../hostPicker";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
-import { HostPicker } from "./HostPicker";
+const HostPicker = React.lazy(() => import("./HostPicker").then((m) => ({ default: m.HostPicker })));
 import { WorkspaceSwitcherMenu, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
@@ -64,6 +64,9 @@ interface HeaderProps {
   exportMenu?: { disabled?: boolean; chatEmpty?: boolean; onExport: (format: "md" | "diagnostic", action: "download" | "copy") => void };
   shellMode?: ShellMode;
   onChangeShellMode?: (mode: ShellMode) => void;
+  /** When provided, the mobile topbar workspace trigger opens the unified
+   *  workspaces & chats sheet instead of the local workspace switcher. */
+  onOpenMobileWorkspaces?: () => void;
 }
 
 type TauriWindow = {
@@ -196,6 +199,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
   exportMenu,
   shellMode,
   onChangeShellMode,
+  onOpenMobileWorkspaces,
 }) => {
   useI18n();
   const win = React.useMemo(() => tauriWindow(), []);
@@ -331,6 +335,21 @@ const HeaderBase: React.FC<HeaderProps> = ({
         </span>
       );
     }
+    if (onOpenMobileWorkspaces) {
+      return (
+        <button
+          type="button"
+          onClick={onOpenMobileWorkspaces}
+          aria-label={tr("Switch workspace")}
+          data-testid="workspace-context-label"
+          data-mobile-workspace-switcher="true"
+          className="inline-flex min-h-[36px] max-w-[160px] items-center gap-1 rounded-md px-1.5 py-1 text-left text-[12px] font-medium transition-colors hover:bg-hover"
+        >
+          <span className="min-w-0 truncate text-ink-secondary">{workspaceText}</span>
+          <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" aria-hidden="true" />
+        </button>
+      );
+    }
     return (
       <AdaptivePopover
         open={mobileWorkspaceOpen}
@@ -395,14 +414,16 @@ const HeaderBase: React.FC<HeaderProps> = ({
         </div>
         {showMobileHost && mobileHost ? (
           <div className="flex h-11 w-11 shrink-0 items-center justify-center">
-            <HostPicker
-              rows={mobileHost.rows}
-              binding={mobileHost.binding}
-              switching={mobileHost.switching}
-              note={mobileHost.note}
-              onSwitch={mobileHost.onSwitch}
-              compact
-            />
+            <React.Suspense fallback={null}>
+              <HostPicker
+                rows={mobileHost.rows}
+                binding={mobileHost.binding}
+                switching={mobileHost.switching}
+                note={mobileHost.note}
+                onSwitch={mobileHost.onSwitch}
+                compact
+              />
+            </React.Suspense>
           </div>
         ) : null}
         <button

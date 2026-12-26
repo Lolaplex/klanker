@@ -22,6 +22,8 @@ import logging
 import os
 import re
 import time
+import gc
+import stat
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -2987,6 +2989,109 @@ def _archive_workspace(ws_ref: str):
     return get_workspace(ws_ref)
 
 
+def _make_tree_writable(root: Path) -> None:
+    """Best-effort: add the owner-write bit on every entry under ``root``.
+
+    Windows ``shutil.move``/``rmtree`` fail with WinError 5 on read-only
+    files (e.g. ufilesync ``projection/`` entries written with
+    ``_atomic_write_readonly``).  Never raises — individual chmod
+    failures are ignored because the delete retry path is the real gate.
+    """
+
+    def _chmod(p: Path) -> None:
+        try:
+            st = os.stat(p)
+        except OSError:
+            return
+        if not st.st_mode & stat.S_IWRITE:
+            try:
+                os.chmod(p, st.st_mode | stat.S_IWRITE)
+            except OSError:
+                pass
+
+    _chmod(root)
+    try:
+        walker = os.walk(root)
+        for dirpath, dirnames, filenames in walker:
+            for name in dirnames + filenames:
+                _chmod(Path(dirpath) / name)
+    except OSError:
+        pass
+
+
+def _delete_workspace_route(h: Any, ws_id: str, query: dict[str, str]) -> None:
+    """DELETE /v1/workspaces/<ws_id> with Windows read-only/lock resilience.
+
+    The relay adapter only catches ``ValueError`` around ``Host.delete`` —
+    a read-only projection file or a transient SQLite lock surfaces as an
+    uncaught ``PermissionError`` 500.  This route strips read-only bits
+    first, retries through transient locks, and degrades persistent ones
+    to a controlled 409.
+    """
+    if not _operator_edge_allowed(h, query, "workspace delete"):
+        return
+    from agents_relay.turn import valid_id
+    from agents_workspace import Host
+
+    if not valid_id(ws_id):
+        _write_controlled_error(h, 400, f"invalid workspace id: {ws_id!r}")
+        return
+    if str(os.environ.get("AGENTS_WORKSPACE") or "").strip() == ws_id:
+        _write_controlled_error(
+            h, 409,
+            f"cannot delete the selected workspace {ws_id!r} "
+            "(unset AGENTS_WORKSPACE first)")
+        return
+    hard = str(query.get("hard") or "") == "1"
+    try:
+        host = Host.from_env()
+        ws_root = host._workspaces_dir() / ws_id
+        if ws_root.exists():
+            _make_tree_writable(ws_root)
+        out = None
+        attempts = 3
+        for attempt in range(attempts):
+            gc.collect()
+            try:
+                out = host.delete(ws_id, hard=hard)
+                break
+            except PermissionError:
+                if attempt + 1 >= attempts:
+                    raise
+                time.sleep(0.15)
+                gc.collect()
+    except ValueError as exc:
+        msg = str(exc)
+        code = (409 if ("selected workspace" in msg
+                        or "home workspace" in msg) else 400)
+        _write_controlled_error(h, code, msg)
+        return
+    except (PermissionError, OSError) as exc:
+        log.warning("workspace delete blocked by open file handles: %s", exc)
+        _write_controlled_error(
+            h, 409,
+            "workspace files are currently in use — close open files or "
+            "terminals and retry", str(exc))
+        return
+    try:
+        from agents_relay.http_adapter import (
+            _emit_relay_event, _invalidate_workspace_reads)
+
+        try:
+            _invalidate_workspace_reads()
+        except Exception:  # noqa: BLE001 - cache invalidation is additive
+            pass
+        try:
+            _emit_relay_event(
+                "workspace.changed",
+                {"action": "delete", "workspace": ws_id}, workspace=ws_id)
+        except Exception:  # noqa: BLE001 - event bus is additive
+            pass
+    except Exception:  # noqa: BLE001 - event bus is additive
+        pass
+    h._write_json({"ok": True, "workspace": ws_id, "archived": str(out)}, 200)
+
+
 def _archived_workspaces_route(h: Any, query: dict[str, str]) -> None:
     if not _operator_edge_allowed(h, query, "workspace archive"):
         return
@@ -4092,6 +4197,12 @@ def _dispatch(h: Any, method: str) -> bool:
     if method == "POST" and path == "/v1/ws/invite" and _hub_rows():
         return _ws_invite_proxy_route(h)
     clean_path = path.rstrip("/")
+    ws_del_parts = clean_path.split("/")
+    if method == "DELETE" and len(ws_del_parts) == 4 \
+            and ws_del_parts[1] == "v1" and ws_del_parts[2] == "workspaces" \
+            and ws_del_parts[3] and ws_del_parts[3] != "archived":
+        _delete_workspace_route(h, urllib.parse.unquote(ws_del_parts[3]), query)
+        return True
     if method == "GET" and clean_path == "/v1/workspaces/archived":
         _archived_workspaces_route(h, query)
         return True

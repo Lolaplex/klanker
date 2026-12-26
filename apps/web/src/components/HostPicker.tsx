@@ -2,6 +2,7 @@ import { Fragment, useState } from "react";
 import { Check, ChevronDown, Monitor } from "lucide-react";
 import type { HostBinding, HostRow } from "../hostPicker";
 import { bindingText, hostReplicaGroups } from "../hostPicker";
+import { t as tr, useI18n } from "../i18n";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 
 /**
@@ -32,6 +33,7 @@ export function HostPicker({
   /** Composer-strip presentation: sleek pill matching the composer chrome. */
   placement?: "header" | "composer";
 }) {
+  useI18n();
   const [open, setOpen] = useState(false);
 
   const locked = binding.kind === "locked" || switching;
@@ -40,8 +42,8 @@ export function HostPicker({
     <button
       type="button"
       disabled={locked}
-      title={locked ? `${text} — switch after the run ends` : `chat host — ${text}`}
-      aria-label={`Chat host — ${text}`}
+      title={locked ? tr("{text} — switch after the run ends", { text }) : tr("Chat host — {text}", { text })}
+      aria-label={tr("Chat host — {text}", { text })}
       aria-busy={switching}
       data-testid="composer-host-picker-trigger"
       className={`h-7 max-w-[148px] inline-flex items-center gap-1.5 rounded-full border border-transparent px-2 text-[11px] font-mono outline-none transition-colors ${
@@ -60,15 +62,15 @@ export function HostPicker({
       />
       <Monitor className="w-3 h-3 shrink-0" aria-hidden="true" />
       <span className="truncate">
-        {switching ? "switching…" : binding.label || "host"}
+        {switching ? tr("switching…") : binding.label || tr("host")}
       </span>
       <ChevronDown className="w-3 h-3 shrink-0 opacity-60" aria-hidden="true" />
     </button>
   ) : compact ? (
     <button
       type="button"
-      title={locked ? `${text} — switch after the run ends` : `chat host — ${text}`}
-      aria-label="Switch host"
+      title={locked ? tr("{text} — switch after the run ends", { text }) : tr("Chat host — {text}", { text })}
+      aria-label={tr("Switch host")}
       aria-busy={switching}
       data-testid="compact-host-picker-trigger"
       className="relative inline-flex h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 items-center justify-center rounded-full text-ink-secondary outline-none transition-colors hover:bg-hover hover:text-ink-primary focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong"
@@ -83,8 +85,8 @@ export function HostPicker({
     <button
       type="button"
       disabled={locked}
-      title={locked ? `${text} — switch after the run ends` : `chat host — ${text}`}
-      aria-label={`Chat host — ${text}`}
+      title={locked ? tr("{text} — switch after the run ends", { text }) : tr("Chat host — {text}", { text })}
+      aria-label={tr("Chat host — {text}", { text })}
       aria-busy={switching}
       className={`h-8 rounded-md border bg-transparent px-2.5 text-[11px] font-mono outline-none max-w-[180px] truncate inline-flex items-center gap-1.5 transition-colors ${
         locked
@@ -102,7 +104,7 @@ export function HostPicker({
       />
       <Monitor className="w-3 h-3 shrink-0" aria-hidden="true" />
       <span className="truncate">
-        {switching ? "switching…" : binding.label || "host"}
+        {switching ? tr("switching…") : binding.label || tr("host")}
       </span>
     </button>
   );
@@ -116,19 +118,19 @@ export function HostPicker({
           setOpen(v);
         }}
         widthClass="w-64"
-        title="Switch host"
+        title={tr("Switch host")}
         trigger={trigger}
       >
         <div data-testid={compact ? "mobile-host-menu" : undefined}>
           <div className="px-2 pt-2 pb-1 text-[10px] uppercase tracking-wider text-ink-muted">
-            chat host · {text}
+            {tr("chat host")} · {text}
           </div>
           <div className="max-h-64 overflow-y-auto pb-1">
             {hostReplicaGroups(rows).map((group) => (
               <Fragment key={group.key}>
                 {group.uid && group.rows.length > 1 ? (
                   <div className="px-2 pb-0.5 pt-1 text-[9px] uppercase tracking-wider text-ink-dim" data-testid={`host-replica-group-${group.uid}`}>
-                    replicas · {group.uid}
+                    {tr("replicas")} · {group.uid}
                   </div>
                 ) : null}
                 {group.rows.map((r) => {
@@ -142,7 +144,7 @@ export function HostPicker({
                         setOpen(false);
                         onSwitch(r.deviceId);
                       }}
-                      aria-label={`Switch host to ${r.label}`}
+                      aria-label={tr("Switch host to {label}", { label: r.label })}
                       className={`w-full flex items-center gap-2 ${compact ? "min-h-[44px] px-3 py-2" : "min-h-9 px-2 py-1.5"} text-left ${
                         selected
                           ? "bg-elevated text-ink-primary"
@@ -162,8 +164,8 @@ export function HostPicker({
                       />
                       <span className="truncate flex-1">{r.label}</span>
                       <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
-                        {r.self ? "self" : !r.online ? "offline" : r.role}
-                        {r.leased ? " · run" : ""}
+                        {r.self ? tr("this device") : r.online ? tr(r.role) : tr("offline")}
+                        {r.leased ? ` · ${tr("running")}` : ""}
                       </span>
                     </button>
                   );
@@ -171,7 +173,7 @@ export function HostPicker({
               </Fragment>
             ))}
             {rows.length === 0 && (
-              <div className="px-2 py-3 text-ink-dim">no member hosts</div>
+              <div className="px-2 py-3 text-ink-dim">{tr("no member hosts")}</div>
             )}
           </div>
           {note && (

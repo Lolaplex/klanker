@@ -97,17 +97,16 @@ export function isComputeHostRow(row: Pick<WorkspaceHost, "role"> | null | undef
 }
 
 /** The host chip is execution information, not ambient presence chrome.
- *  It becomes interactive/prominent only when there is a real compute choice
- *  (two or more online compute hosts) or when a local repo/workdir pin makes
- *  the execution host materially important even with a single host. */
+ *  Hidden whenever there is 0 or 1 configured compute host — solo-device
+ *  users never see multi-device host switcher chrome, even when a local
+ *  repo/workdir is attached (there is nothing to switch to). Visible as
+ *  soon as 2+ compute hosts exist, whether online or offline. */
 export function hostPickerVisible(
   hosts: WorkspaceHosts | null | undefined,
-  opts: { repoPinned?: boolean } = {}
+  _opts: { repoPinned?: boolean } = {}
 ): boolean {
   if (!hosts) return false;
   const rows = canonicalWorkspaceHostRows(hosts).filter(isComputeHostRow);
-  if (!rows.length) return false;
-  if (opts.repoPinned) return true;
   return rows.length > 1;
 }
 
