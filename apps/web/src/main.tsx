@@ -8,6 +8,7 @@ import { ThemeRoot } from "./ThemeRoot";
 import { ContextMenuProvider } from "./components/ui/ContextMenu";
 import { bootstrapTheme } from "./theme";
 import { bootstrapLanguage } from "./i18n";
+import { bootstrapUiScale } from "./uiScale";
 import { closeSplash } from "./services/desktopApi";
 import "./index.css";
 
@@ -17,6 +18,7 @@ const QuickAskApp = React.lazy(() => import("./components/QuickAskApp").then((m)
 // light mode, no light flash in dark mode.
 bootstrapTheme();
 bootstrapLanguage();
+bootstrapUiScale();
 
 // One-time workspace-first storage migration (klanker#150): legacy
 // `klanker.chats.<inst> …` buckets, `klanker.sel.*` selection and
