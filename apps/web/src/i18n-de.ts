@@ -985,4 +985,10 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   ...deOnboardingTranslations,
   ...deShellTranslations,
   ...deTopicsTranslations,
+  "Workspace archived": "Bereich archiviert",
+  "Local only — pair another device to enable sync": "Nur lokal — kopple ein weiteres Gerät, um Sync zu aktivieren",
+  "INPUT": "EINGABE",
+  "CONFIRM": "BESTÄTIGEN",
+  "Archive workspace \"{name}\"? You can restore or permanently delete it in Settings → Archive.": "Bereich „{name}“ archivieren? Du kannst ihn in Einstellungen → Archiv wiederherstellen oder dauerhaft löschen.",
+
 };

@@ -1,8 +1,10 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import { currentDialog, resolveDialog, subscribeDialogs } from "../services/dialogs";
 import { Dialog } from "./ui/Dialog";
+import { t as tr, useI18n } from "../i18n";
 
 export const DialogHost: React.FC = () => {
+  useI18n();
   const pending = useSyncExternalStore(subscribeDialogs, currentDialog, () => null);
   const [value, setValue] = useState("");
 
@@ -17,7 +19,7 @@ export const DialogHost: React.FC = () => {
   // ui/Dialog owns Esc-close, focus trap and the backdrop (klanker#170
   // U16) — the host only renders the dynamic confirm/prompt body.
   return (
-    <Dialog open={!!pending} onClose={cancel} title={req?.kind === "prompt" ? "INPUT" : "CONFIRM"}>
+    <Dialog open={!!pending} onClose={cancel} title={req?.kind === "prompt" ? tr("INPUT") : tr("CONFIRM")}>
       {req && (
         <form
           className="p-4 space-y-4"
@@ -43,7 +45,7 @@ export const DialogHost: React.FC = () => {
               onClick={cancel}
               className="px-3 py-2 rounded-md border border-strong text-ink-secondary hover:text-ink-primary transition-colors"
             >
-              {req.cancelLabel || "Cancel"}
+              {req.cancelLabel || tr("Cancel")}
             </button>
             <button
               type="submit"

@@ -448,7 +448,15 @@ export function DevicesSyncTab({
   const opsDone = Math.max(0, Number(syncStatus?.ops_done || 0));
   const opsPending = Math.max(0, Number(syncStatus?.ops_pending ?? syncStatus?.user_plane?.pending_ops ?? 0));
   const hasSyncTarget = (syncStatus?.total_count || 0) > 0 || (syncStatus?.user_plane?.pending_ops || 0) > 0 || (syncStatus?.ops_pending || 0) > 0;
-  const syncBannerVisible = syncPhase === "bootstrapping" || syncPhase === "syncing" || syncPhase === "stalled" || syncPhase === "error" || (syncPhase === "offline" && hasSyncTarget);
+  // Never-configured single-device setups must stay calm: no red/amber sync
+  // alarms, no pending-ops warnings — just a neutral local-only line.
+  const localOnly = syncPhase === "local" || (activeDevices.length <= 1 && hubLinks.length === 0);
+  const transportError = Boolean((syncStatus?.user_plane?.error || "").trim());
+  // A stalled phase without a transport error is a quiet info line, not an alarm.
+  const stalledAlert = syncPhase === "stalled" && transportError;
+  const syncBannerVisible = localOnly
+    ? true
+    : syncPhase === "bootstrapping" || syncPhase === "syncing" || syncPhase === "stalled" || syncPhase === "error" || (syncPhase === "offline" && hasSyncTarget);
   const payload = pair ? pairPayload(pair, instance) : "";
   const pairLink = payload.includes("pair=") ? payload : "";
   const pairHost = hostOrigin(pairLink || payload);
@@ -696,22 +704,33 @@ export function DevicesSyncTab({
       )}
       {loading && <div className="text-[11px] text-ink-dim">{tr("loading devices…")}</div>}
 
-      {syncBannerVisible && (
+      {syncBannerVisible && localOnly && (
         <div
-          className={`flex flex-col gap-2 rounded-lg border px-3 py-2.5 ${syncPhase === "offline" || syncPhase === "error" ? "border-danger/60 bg-surface/60" : syncPhase === "stalled" ? "border-amber-500/50 bg-surface/60" : "border-subtle bg-surface/60"}`}
+          className="flex items-center gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2.5"
+          data-testid="sync-status-banner"
+          data-phase={syncPhase || "local"}
+        >
+          <div className="min-w-0 flex-1 text-[11px] text-ink-dim">{tr("Local only — pair another device to enable sync")}</div>
+        </div>
+      )}
+      {syncBannerVisible && !localOnly && (
+        <div
+          className={`flex flex-col gap-2 rounded-lg border px-3 py-2.5 ${syncPhase === "offline" || syncPhase === "error" ? "border-danger/60 bg-surface/60" : stalledAlert ? "border-amber-500/50 bg-surface/60" : "border-subtle bg-surface/60"}`}
           data-testid="sync-status-banner"
           data-phase={syncPhase}
         >
           <div className="flex min-w-0 items-center gap-2">
             {syncPhase === "offline" || syncPhase === "error" ? (
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" aria-hidden />
-            ) : syncPhase === "stalled" ? (
+            ) : stalledAlert ? (
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
+            ) : syncPhase === "stalled" ? (
+              <RefreshCw className="h-3.5 w-3.5 shrink-0 text-ink-dim" aria-hidden />
             ) : (
               <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-ink-dim" aria-hidden />
             )}
             <div className="min-w-0 flex-1">
-              <div className={`text-[11px] ${syncPhase === "offline" || syncPhase === "error" ? "text-danger" : syncPhase === "stalled" ? "text-amber-500" : "text-ink-primary"}`}>
+              <div className={`text-[11px] ${syncPhase === "offline" || syncPhase === "error" ? "text-danger" : stalledAlert ? "text-amber-500" : syncPhase === "stalled" ? "text-ink-dim" : "text-ink-primary"}`}>
                 {syncPhase === "offline" && tr("Sync offline — changes stay local until the hub reconnects.")}
                 {syncPhase === "error" && (syncStatus?.user_plane?.error || tr("Sync error — replication needs attention."))}
                 {syncPhase === "stalled" && (syncStatus?.user_plane?.error || tr("Sync stalled — waiting for acknowledgement"))}
