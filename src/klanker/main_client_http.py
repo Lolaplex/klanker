@@ -195,7 +195,21 @@ def _write_specialist(h: Any, *, slug: str = "", patch: bool = False,
     data = {k: v for k, v in body.items()
             if k not in ("scope", "workspace", "slug")}
     data["id"] = slug
-    data["role"] = "specialist"
+    raw_role = str(body.get("role") or "").strip()
+    data["role"] = raw_role or "specialist"
+    import json as _json
+
+    from .surface import USER_SURFACE, validate_write
+
+    issues = validate_write(f"specialists/{slug}.json", _json.dumps(data), USER_SURFACE)
+    errors = [i for i in issues if i.severity == "error"]
+    if errors:
+        h._write_json(
+            {"ok": False, "error": errors[0].message,
+             "issues": [i.to_dict() for i in issues]},
+            422,
+        )
+        return
     try:
         if scope == "personal":
             uid = _personal_uid(host)

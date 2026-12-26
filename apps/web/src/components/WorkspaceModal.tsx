@@ -17,6 +17,7 @@ import { useI18n } from "../i18n";
 import { Tabs } from "./ui/Tabs";
 import { Switch } from "./ui/Switch";
 
+const WorkspaceHealthCard = React.lazy(() => import("./WorkspaceHealthCard").then((m) => ({ default: m.WorkspaceHealthCard })));
 
 export type WorkspaceTab = "general" | "sharing" | "skills" | "memory" | "jobs" | "inbox";
 
@@ -429,6 +430,10 @@ export const WorkspaceModal: React.FC<Props> = ({
                   </p>
                 )}
               </section>
+
+              <React.Suspense fallback={null}>
+                <WorkspaceHealthCard instance={instance} workspace={workspace.id} />
+              </React.Suspense>
 
               <details className="border border-subtle rounded-md p-3 flex flex-col gap-3" data-testid="general-advanced">
                 <summary className="text-[10px] uppercase tracking-wider text-ink-muted cursor-pointer select-none">{t("Advanced")}</summary>

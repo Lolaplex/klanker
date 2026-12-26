@@ -75,7 +75,7 @@ def test_device_tokens_denied_on_all_new_u14_routes(authed_ws):
         ("POST", "/v1/klanker/sessions/fork", {"source_session": "ses_1"}),
         ("POST", "/v1/klanker/bg/bg_12345678/kill", {}),
         ("PUT", "/v1/klanker/memory/file", {"path": "note.md", "content": "hi"}),
-        ("PUT", "/v1/klanker/skills/demo", {"content": "# Demo\n"}),
+        ("PUT", "/v1/klanker/skills/demo", {"content": "---\nname: demo\ndescription: Demo skill for workbench route tests.\n---\n# Demo\n"}),
     ]
     for role in ("client", "ws_member"):
         ctx = {"kind": "device", "role": role, "device_id": "dev_1", "allowlist": frozenset(["default"])}
@@ -255,7 +255,7 @@ def test_memory_put_skills_get_put_and_traversal_refusal(authed_ws):
     mgmt._dispatch(h_bad_mem, "PUT")
     assert h_bad_mem.error is not None and h_bad_mem.error[0] == 403
 
-    h_put_sk = _Handler("/v1/klanker/skills/my-skill", body={"workspace": "default", "content": "# My Skill\nbody"})
+    h_put_sk = _Handler("/v1/klanker/skills/my-skill", body={"workspace": "default", "content": "---\nname: my-skill\ndescription: Sample skill used for workbench write tests.\n---\n# My Skill\nbody"})
     mgmt._dispatch(h_put_sk, "PUT")
     assert h_put_sk.status == 200
 
