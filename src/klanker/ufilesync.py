@@ -109,11 +109,13 @@ class UfileDomain(NamedTuple):
     direct_only: bool = False
     suffixes: tuple[str, ...] = ()
     exclude_names: frozenset[str] = frozenset()
+    max_depth: int | None = None
 
 
 WORKSPACE_FILE_DOMAINS = (
     UfileDomain("rules"),
     UfileDomain("skills"),
+    UfileDomain("topics", suffixes=(".md",), max_depth=3),
     UfileDomain(
         "schedules",
         direct_only=True,
@@ -186,6 +188,8 @@ def _spec_accepts(spec: UfileDomain, rel: str) -> bool:
     posix = PurePosixPath(rel)
     if spec.direct_only and len(posix.parts) != 1:
         return False
+    if spec.max_depth is not None and (len(posix.parts) - 1) > spec.max_depth:
+        return False
     if spec.suffixes and posix.suffix.lower() not in spec.suffixes:
         return False
     if posix.name.lower() in spec.exclude_names:
@@ -226,6 +230,9 @@ def _scan_domain_files(root: Path, spec: UfileDomain) -> Iterable[Path]:
             continue
         if rel_dir == ".":
             rel_dir = ""
+        depth = 0 if not rel_dir else len(PurePosixPath(rel_dir).parts)
+        if spec.max_depth is not None and depth >= spec.max_depth:
+            dirnames[:] = []
         kept = []
         for name in dirnames:
             child = base / name

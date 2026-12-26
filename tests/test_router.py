@@ -125,7 +125,7 @@ def test_populated_workspace_renders_all_sections(host_env):
     assert "Specialists:" in body
     assert "- reviewer: Reviews code carefully." in body
     assert "Second line" not in body
-    assert "Active missions:" in body
+    assert "Active topics:" in body
     assert "- Ship the router [active]" in body
     assert "- Waiting mission [waiting]" in body
     assert "Done mission" not in body
@@ -255,7 +255,7 @@ def test_no_store_db_means_no_missions_and_no_creation(tmp_path):
     _write_skill(ws, "alpha", GOOD_SKILL)
     assert not (Path(ws.dir) / "store.db").exists()
     body = render_workspace_router(ws)
-    assert "Active missions:" not in body
+    assert "Active topics:" not in body
     assert not (Path(ws.dir) / "store.db").exists()
 
 
@@ -387,3 +387,78 @@ def test_prompt_block_resolves_workspace_from_env(host_env, monkeypatch):
     block = router_prompt_block()
     assert "<workspace_router>" in block
     assert "- alpha — Alpha skill for router tests." in block
+
+
+# ---------------------------------------------------------------------------
+# staged topics
+
+
+def _scaffold(ws, topic_id: str, *, title: str = "") -> Path:
+    from klanker.staged_topics import scaffold_staged_topic
+
+    res = scaffold_staged_topic(Path(ws.dir), topic_id, title=title)
+    assert res.ok, f"scaffold failed: {res.issues}"
+    return Path(ws.dir) / "topics" / topic_id
+
+
+def _write_check(wsdir: Path, topic_id: str, stage: str, body: str) -> None:
+    (wsdir / "topics" / topic_id / stage / "check.md").write_text(body, encoding="utf-8")
+
+
+def test_active_staged_topic_renders_stage_and_needs_you(host_env):
+    _host, ws = host_env
+    _write_skill(ws, "alpha", GOOD_SKILL)
+    topic_dir = _scaffold(ws, "topic-alpha", title="Alpha topic")
+    (topic_dir / "01_research" / "check.md").write_text("pass\n", encoding="utf-8")
+    (topic_dir / "02_build" / "check.md").write_text("fail: missing schema\n", encoding="utf-8")
+
+    body = render_workspace_router(ws)
+    assert "Active topics:" in body
+    assert "Alpha topic" in body
+    assert "needs_you" in body
+    assert "missing schema" in body
+    assert "02_build" in body
+
+
+def test_done_staged_topic_omitted(host_env):
+    _host, ws = host_env
+    _write_skill(ws, "alpha", GOOD_SKILL)
+    topic_dir = _scaffold(ws, "topic-done", title="Finished topic")
+    for stage in ("01_research", "02_build", "03_verify"):
+        (topic_dir / stage / "check.md").write_text("pass\n", encoding="utf-8")
+
+    body = render_workspace_router(ws)
+    assert "Finished topic" not in body
+
+
+def test_staged_topic_deduplicates_store_mission(host_env):
+    _host, ws = host_env
+    _write_skill(ws, "alpha", GOOD_SKILL)
+    mission_id = _create_mission(ws, "Legacy mission title", status="active")
+    topic_dir = _scaffold(ws, mission_id, title="Staged mission")
+    (topic_dir / "01_research" / "check.md").write_text("pass\n", encoding="utf-8")
+
+    body = render_workspace_router(ws)
+    assert "Staged mission" in body
+    # the shadowed store mission title must not appear as a duplicate entry
+    assert "Legacy mission title" not in body
+    topic_lines = [line for line in body.splitlines() if "Staged mission" in line]
+    assert len(topic_lines) == 1
+    assert "stage" in topic_lines[0]
+
+
+def test_fingerprint_changes_on_check_transition(host_env):
+    _host, ws = host_env
+    _write_skill(ws, "alpha", GOOD_SKILL)
+    topic_dir = _scaffold(ws, "topic-fp", title="Fingerprint topic")
+    stage_dir = topic_dir / "01_research"
+
+    fp_pending = router_cache_fingerprint(ws)
+    (stage_dir / "check.md").write_text("pass\n", encoding="utf-8")
+    fp_pass = router_cache_fingerprint(ws)
+    assert fp_pending != fp_pass
+
+    (stage_dir / "check.md").write_text("fail: broken output\n", encoding="utf-8")
+    fp_fail = router_cache_fingerprint(ws)
+    assert fp_fail != fp_pending
+    assert fp_fail != fp_pass

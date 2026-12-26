@@ -13,7 +13,9 @@ from klanker.surface import (
     USER_SURFACE,
     WORKSPACE_SURFACE,
     _HARD_RULES_MAX_CHARS,
+    apply_patch,
     check_surface,
+    parse_check_md,
     parse_skill_frontmatter,
     quarantined_paths,
     read_surface,
@@ -21,7 +23,7 @@ from klanker.surface import (
     validate_surface,
     validate_write,
 )
-from klanker.ufilesync import USER_FILE_DOMAINS, WORKSPACE_FILE_DOMAINS
+from klanker.ufilesync import USER_FILE_DOMAINS, WORKSPACE_FILE_DOMAINS, _scan_domain_files
 
 
 def write(path: Path, text: str) -> None:
@@ -236,3 +238,183 @@ def test_blocked_symlink_is_error_not_content(tmp_path):
     assert "skills/linked.md" not in tree.entries
     issues = validate_surface(tree, WORKSPACE_SURFACE)
     assert any(issue.code == "blocked_link" and issue.severity == "error" for issue in issues)
+
+
+def topic_context() -> str:
+    return "## Inputs\n\nx\n\n## Process\n\nx\n\n## Outputs\n\nx\n\n## Check\n\nx\n"
+
+
+def topics_spec():
+    return next(dom for dom in WORKSPACE_FILE_DOMAINS if dom.name == "topics")
+
+
+def test_topics_domain_is_workspace_only_and_md_depth_limited(tmp_path):
+    spec = topics_spec()
+    assert spec.suffixes == (".md",)
+    assert spec.max_depth == 3
+    assert all(dom.name != "topics" for dom in USER_FILE_DOMAINS)
+
+    accepted = tmp_path / "topics" / "alpha" / "01_capture" / "nested" / "note.md"
+    too_deep = tmp_path / "topics" / "alpha" / "01_capture" / "nested" / "deeper" / "note.md"
+    write(accepted, "accepted")
+    write(too_deep, "too deep")
+    scanned = {
+        path.relative_to(tmp_path / "topics").as_posix()
+        for path in _scan_domain_files(tmp_path / "topics", spec)
+    }
+    assert "alpha/01_capture/nested/note.md" in scanned
+    assert "alpha/01_capture/nested/deeper/note.md" not in scanned
+
+    valid_path = "topics/alpha/01_capture/nested/note.md"
+    assert not [
+        issue for issue in validate_write(valid_path, "plain", WORKSPACE_SURFACE)
+        if issue.code == "unsupported_domain_path"
+    ]
+    assert validate_write(
+        "topics/alpha/01_capture/nested/deeper/note.md", "plain", WORKSPACE_SURFACE
+    )[0].code == "unsupported_domain_path"
+    assert validate_write(
+        "topics/alpha/01_capture/note.txt", "plain", WORKSPACE_SURFACE
+    )[0].code == "unsupported_domain_path"
+
+
+def test_topic_context_required_sections_pass_and_fail(tmp_path):
+    rel = "topics/alpha/01_capture/CONTEXT.md"
+    write(tmp_path / rel, topic_context())
+    assert not [
+        issue for issue in validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE)
+        if issue.code == "topic_context_missing_sections"
+    ]
+
+    write(tmp_path / rel, "## Inputs\n\n## Process\n")
+    issues = validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE)
+    missing = [issue for issue in issues if issue.code == "topic_context_missing_sections"]
+    assert len(missing) == 1
+    assert "outputs" in missing[0].message
+    assert "check" in missing[0].message
+
+    write(tmp_path / rel, "## Inputs:\n\n## Process ##\n\n## Outputs\n\n## Check\n")
+    assert not [
+        issue for issue in validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE)
+        if issue.code == "topic_context_missing_sections"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("pass\n", ("pass", "")),
+        ("\n  PASS  \n", ("pass", "")),
+        ("fail: oracle mismatch\n", ("fail", "oracle mismatch")),
+        ("FAIL:   oracle mismatch  \n", ("fail", "oracle mismatch")),
+        ("", ("invalid", "check.md is empty")),
+        ("fail:\n", ("invalid", "fail: requires a non-empty reason")),
+        ("unknown\n", ("invalid", "check.md must be 'pass' or 'fail: <reason>'")),
+    ],
+)
+def test_parse_check_md_formats(text, expected):
+    assert parse_check_md(text) == expected
+
+
+def test_topic_check_validation_and_stage_names(tmp_path):
+    rel = "topics/alpha/01_capture/check.md"
+    write(tmp_path / rel, "pass\n")
+    assert not [
+        issue for issue in validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE)
+        if issue.code == "topic_check_invalid"
+    ]
+
+    write(tmp_path / rel, "fail: measured mismatch\n")
+    assert not [
+        issue for issue in validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE)
+        if issue.code == "topic_check_invalid"
+    ]
+
+    write(tmp_path / rel, "sometimes\n")
+    assert "topic_check_invalid" in codes(
+        validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE))
+
+    write(tmp_path / "topics" / "alpha" / "badstage" / "check.md", "pass\n")
+    assert "topic_invalid_stage_name" in codes(
+        validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE))
+
+    write(tmp_path / "topics" / "root.md", "pass\n")
+    assert "topic_invalid_path" in codes(
+        validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE))
+
+
+def test_apply_patch_omitted_entries_are_inherited(tmp_path):
+    write(tmp_path / "skills" / "alpha" / "SKILL.md", good_skill())
+    before = read_surface(tmp_path, WORKSPACE_SURFACE)
+    assert "skills/alpha/SKILL.md" in before.entries
+
+    result = apply_patch(
+        tmp_path,
+        WORKSPACE_SURFACE,
+        {"topics/alpha/01_capture/CONTEXT.md": topic_context()},
+    )
+
+    assert result.ok is True
+    assert result.applied == ("topics/alpha/01_capture/CONTEXT.md",)
+    assert (tmp_path / "skills" / "alpha" / "SKILL.md").read_text(encoding="utf-8") == good_skill()
+    after = read_surface(tmp_path, WORKSPACE_SURFACE)
+    assert "skills/alpha/SKILL.md" in after.entries
+    assert result.hash_after == surface_hash(after)
+    assert result.hash_before != result.hash_after
+
+
+def test_apply_patch_none_deletes_file(tmp_path):
+    write(tmp_path / "rules" / "HARD.md", "- one\n")
+    assert (tmp_path / "rules" / "HARD.md").exists()
+
+    result = apply_patch(tmp_path, WORKSPACE_SURFACE, {"rules/HARD.md": None})
+
+    assert result.ok is True
+    assert result.deleted == ("rules/HARD.md",)
+    assert not (tmp_path / "rules" / "HARD.md").exists()
+    assert "rules/HARD.md" not in read_surface(tmp_path, WORKSPACE_SURFACE).entries
+
+
+def test_apply_patch_dry_run_writes_nothing(tmp_path):
+    result = apply_patch(
+        tmp_path,
+        WORKSPACE_SURFACE,
+        {"topics/alpha/01_capture/CONTEXT.md": topic_context()},
+        dry_run=True,
+    )
+
+    assert result.ok is True
+    assert result.applied == ("topics/alpha/01_capture/CONTEXT.md",)
+    assert result.hash_before != result.hash_after
+    assert not (tmp_path / "topics" / "alpha" / "01_capture" / "CONTEXT.md").exists()
+
+
+def test_apply_patch_privacy_wall_rejection_writes_nothing(tmp_path):
+    result = apply_patch(tmp_path, WORKSPACE_SURFACE, {"user/notes.md": "private"})
+
+    assert result.ok is False
+    assert "privacy_wall_violation" in codes(result.issues)
+    assert result.applied == ()
+    assert result.hash_after == result.hash_before
+    assert not (tmp_path / "user").exists()
+
+
+def test_apply_patch_invalid_file_rolls_back_entire_batch(tmp_path):
+    valid_rel = "topics/alpha/01_capture/CONTEXT.md"
+    invalid_rel = "topics/alpha/01_capture/check.md"
+    result = apply_patch(
+        tmp_path,
+        WORKSPACE_SURFACE,
+        {
+            valid_rel: topic_context(),
+            invalid_rel: "not-a-valid-check\n",
+        },
+    )
+
+    assert result.ok is False
+    assert "topic_check_invalid" in codes(result.issues)
+    assert result.applied == ()
+    assert result.deleted == ()
+    assert result.hash_after == result.hash_before
+    assert not (tmp_path / valid_rel).exists()
+    assert not (tmp_path / invalid_rel).exists()
