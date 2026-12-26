@@ -8,6 +8,8 @@ anchors:
   - klanker:src/klanker/surface.py:validate_surface
   - klanker:src/klanker/surface.py:validate_write
   - klanker:src/klanker/config_sense.py:surface_report
+  - klanker:src/klanker/router.py:render_workspace_router
+  - klanker:src/klanker/router.py:router_prompt_block
 ---
 # Workspace Surface
 
@@ -32,6 +34,15 @@ The surface is the declarative contract for which files and directories belong t
 - A contract mismatch is an error or warning in the report — never a client-side workaround that papers over the boundary.
 - Surface validation is read-only; it never mutates the root it inspects.
 - Missing or malformed surface files fail closed within the report, not open.
+
+## Workspace Router
+
+The Workspace Router is a computed, unsynced orientation block: a short (≤ 60 lines) digest of the workspace's live layout — personas, inbox, memory, sessions, artifacts — rendered on demand by `render_workspace_router` in `src/klanker/router.py`. It is never written into workspace files and never enters the op log or sync fan-out; it exists only inside prompts and cache keys.
+
+- `router_prompt_block(ws)` is the one shared injection function. Both the full prompt path (`src/klanker/prompt.py` `build_system_prompt`) and the fast-turn path (`src/klanker/fast_turn.py` `_build_fast_system_prompt`) call it behind a fail-open guard: if rendering fails, the prompt ships without the block, never broken.
+- `system_prompt_cache_key` folds in `router_enabled` and `router_hash` (`router_cache_fingerprint`), so any change in the computed router input invalidates the cached prompt instead of serving a stale map.
+- Rollback: `KLANKER_ROUTER=0` disables injection entirely (`router_enabled()` false).
+- Inspection: `klanker workspace router [--workspace ID] [--json]` prints the computed block or its JSON payload for a workspace without running a turn.
 
 ## What Breaks If Changed
 

@@ -177,8 +177,20 @@ def _probe_user_memory_empty(workspace_dir: Path | None) -> bool | None:
         return None
 
 
-def build_system_prompt(caps: HostCapabilities) -> str:
+def build_system_prompt(caps: HostCapabilities, workspace: Workspace | None = None) -> str:
     """Render Klanker's adaptive system prompt based on probed host feelers."""
+    ws = workspace
+    if ws is None:
+        try:
+            ws = Workspace.from_env()
+        except (OSError, ValueError):
+            ws = None
+    try:
+        from .router import router_prompt_block
+
+        router_block = router_prompt_block(ws) if ws is not None else ""
+    except Exception:  # noqa: BLE001 - router block is additive; never break the prompt
+        router_block = ""
     installed = [mod for mod, present in caps.suite_modules.items() if present]
     missing = [mod for mod, present in caps.suite_modules.items() if not present]
 
@@ -263,6 +275,9 @@ def build_system_prompt(caps: HostCapabilities) -> str:
     lines.extend(evidence_policy_lines())
     lines.extend(coding_block(workspace_path()))
     lines.extend(genui_prompt_addendum())
+    if router_block:
+        lines.append("")
+        lines.append(router_block)
 
     return "\n".join(lines).strip()
 
@@ -394,6 +409,14 @@ def system_prompt_cache_key(workspace: Workspace) -> dict[str, object]:
     """Inputs that make a rendered per-workspace system prompt stale."""
     work = _cache_workspace_path(workspace)
     memory_empty, memory_files = _user_memory_cache_state(workspace.dir)
+    try:
+        from .router import router_cache_fingerprint, router_enabled
+
+        router_on = router_enabled()
+        router_hash = router_cache_fingerprint(workspace)
+    except Exception:  # noqa: BLE001 - cache key must never crash
+        router_on = False
+        router_hash = ""
     return {
         "klanker_version": __version__,
         "python_executable": sys.executable,
@@ -404,6 +427,8 @@ def system_prompt_cache_key(workspace: Workspace) -> dict[str, object]:
         "deploy_webhook": os.environ.get("KLANKER_DEPLOY_WEBHOOK", ""),
         "user_memory_empty": memory_empty,
         "user_memory_files": memory_files,
+        "router_enabled": router_on,
+        "router_hash": router_hash,
     }
 
 
@@ -466,7 +491,7 @@ def save_system_prompt(
     run_dir = ws.host.run
     run_dir.mkdir(parents=True, exist_ok=True)
     prompt_file, meta_file = _prompt_paths(ws)
-    prompt_text = build_system_prompt(caps)
+    prompt_text = build_system_prompt(caps, workspace=ws)
     _atomic_write_text(prompt_file, prompt_text)
     _atomic_write_text(
         meta_file,
