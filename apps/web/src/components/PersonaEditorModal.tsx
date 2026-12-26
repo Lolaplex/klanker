@@ -165,7 +165,7 @@ export const PersonaEditorModal: React.FC<Props> = ({
   };
 
   return (
-    <Dialog open onClose={onClose} title={userPlane ? "Customize Klanker" : <>Klanker · {persona}</>}>
+    <Dialog open mobileFullScreen onClose={onClose} title={userPlane ? "Customize Klanker" : <>Klanker · {persona}</>}>
         <div className="p-4 flex flex-col gap-3 overflow-y-auto" data-testid="klanker-customizer-modal">
           {!loaded && !note && <p className="text-[10px] text-ink-dim">loading manifest…</p>}
           <label className="flex flex-col gap-1">

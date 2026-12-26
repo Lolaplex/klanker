@@ -233,7 +233,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
           : "Start";
 
   return (
-    <Dialog open onClose={() => onClose?.()} title={title} maxWidth="max-w-3xl">
+    <Dialog open mobileFullScreen onClose={() => onClose?.()} title={title} maxWidth="max-w-3xl">
       <div
         className="flex min-h-[22rem] min-w-0 flex-1 overflow-hidden font-mono text-xs text-ink-primary"
         data-start-frame="true"

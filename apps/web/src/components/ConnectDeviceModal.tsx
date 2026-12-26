@@ -549,7 +549,7 @@ export const ConnectDeviceModal: React.FC<ConnectDeviceModalProps> = ({
   );
 
   return (
-    <Dialog open onClose={onClose} title="CONNECT DEVICE">
+    <Dialog open mobileFullScreen onClose={onClose} title="CONNECT DEVICE">
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4">
         <div className="grid grid-cols-2 gap-1 p-1 bg-elevated border border-strong rounded-md" role="group" aria-label="Device connection mode">
           {tabBtn("connect", "Connect to a device")}

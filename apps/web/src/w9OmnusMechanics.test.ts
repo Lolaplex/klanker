@@ -325,8 +325,8 @@ describe("W9A header declutter", () => {
       })
     ));
     try {
-      const identity = document.querySelector('[data-testid="main-client-topbar-identity"]') as HTMLElement;
-      assert.ok(identity, "Klanker identity missing");
+      const identity = document.querySelector('[data-testid="sidebar-collapse-toggle"]') as HTMLElement;
+      assert.ok(identity, "desktop Klanker identity missing");
       await act(async () => {
         contextClick(identity);
       });

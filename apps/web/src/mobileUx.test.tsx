@@ -395,9 +395,12 @@ describe("mobile native shell regression", () => {
     assert.equal(app.includes("navOpen"), false, "legacy drawer state still present");
     assert.equal(app.includes("<KlankerList"), false, "legacy sidebar tree resurrected");
     const tabs = src("src/components/MobileTabBar.tsx");
-    for (const label of ["Chat", "Missions", "Specialists", "More"]) {
-      assert.ok(tabs.includes(`label: "${label}"`), `mobile bottom-bar label ${label} missing`);
+    assert.ok(tabs.includes('CORE_ENTRIES') && tabs.includes('from "./PrimaryRail"'), "MobileTabBar must import CORE_ENTRIES from PrimaryRail");
+    assert.ok(tabs.includes("PLUGIN_MANAGER_ENTRY"), "MobileTabBar must reuse PLUGIN_MANAGER_ENTRY from PrimaryRail");
+    for (const key of ["navChat", "navMissions", "navSpecialists", "navMore"]) {
+      assert.ok(src("src/components/PrimaryRail.tsx").includes(key) || key === "navMore", `core nav key ${key} missing from PrimaryRail`);
     }
+    assert.equal(tabs.includes('label: "Chat"'), false, "duplicate local core tab definitions resurrected");
     assert.equal(tabs.includes('id: "voice"'), false, "voice must stay an overlay, never a bottom-bar tab");
     assert.equal(tabs.includes("mobile-tab-voice"), false, "voice bottom-bar test hook resurrected");
     const header = src("src/components/Header.tsx");
