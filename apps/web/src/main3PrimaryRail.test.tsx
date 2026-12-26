@@ -168,7 +168,7 @@ describe("MAIN-3B mobile bottom navigation", () => {
       assert.equal(bar.querySelector('[data-testid="mobile-tab-voice"]'), null, "voice must not be a mobile tab");
       assert.equal(bar.querySelector('[data-testid="mobile-tab-nav"]'), null, "drawer/menu tab present");
       const text = bar.textContent || "";
-      for (const label of ["Chat", "Missions", "Specialists", "More"]) assert.ok(text.includes(label), `mobile label ${label} missing`);
+      for (const label of ["Chat", "Topics", "Specialists", "More"]) assert.ok(text.includes(label), `mobile label ${label} missing`);
       assert.equal(bar.querySelector('[data-testid="mobile-tab-plugins"]')?.getAttribute("aria-label"), "More", "mobile plugins destination is not truthfully labelled More");
       assert.ok(bar.className.includes("md:hidden"), "tab bar must be mobile-only");
     } finally { r.unmount(); }

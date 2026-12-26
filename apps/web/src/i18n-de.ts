@@ -4,6 +4,7 @@ import { deStreamTranslations } from "./i18n-de-stream";
 import { deWorkspaceTranslations } from "./i18n-de-workspace";
 import { deOnboardingTranslations } from "./i18n-de-onboarding";
 import { deShellTranslations } from "./i18n-de-shell";
+import { deTopicsTranslations } from "./i18n-de-topics";
 
 export const deTranslations: Partial<Record<TranslationKey, string>> = {
   // Common
@@ -17,7 +18,7 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
 
   // Primary navigation
   navChat: "Chat",
-  navMissions: "Missionen",
+  navMissions: "Themen",
   navSpecialists: "Spezialisten",
   navPlugins: "Plugins",
   navMore: "Mehr",
@@ -860,4 +861,5 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   ...deWorkspaceTranslations,
   ...deOnboardingTranslations,
   ...deShellTranslations,
+  ...deTopicsTranslations,
 };

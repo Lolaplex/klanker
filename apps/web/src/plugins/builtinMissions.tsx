@@ -14,6 +14,9 @@ type MissionProps = {
   onNewSpecialist?: () => void;
   focusMissionId?: string | null;
   onMissionFocusConsumed?: () => void;
+  sessions?: import("../components/KlankerList").SessionRow[];
+  onOpenSession?: (sessionId: string, missionId?: string, missionTitle?: string) => void;
+  onOpenTopicChat?: (missionId: string, primarySession?: string) => void;
 };
 
 /** Host-native curated Missions tab (MISSION-3). The overview stays behind
@@ -21,7 +24,7 @@ type MissionProps = {
  *  legacy Mission Control jobs/swarm surface lives on as its inner tab. */
 registerNativeTab("builtin.missions", "missions", (props) => (
   <Suspense fallback={
-    <div className="flex flex-1 items-center justify-center font-mono text-xs text-ink-dim">loading missions…</div>
+    <div className="flex flex-1 items-center justify-center font-mono text-xs text-ink-dim">loading topics…</div>
   }>
     <MissionsOverview {...(props as unknown as MissionProps)} />
   </Suspense>

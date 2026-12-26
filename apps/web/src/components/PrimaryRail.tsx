@@ -48,7 +48,7 @@ export interface PrimaryRailProps {
   onNewChat?: () => void;
   onRenameSession?: (row: SessionRow, title: string) => void;
   onDeleteSession?: (row: SessionRow) => void;
-  topicMissions?: { mission_id: string; title: string; status: string; primary_session?: string; active?: boolean }[];
+  topicMissions?: { mission_id: string; title: string; status: string; primary_session?: string; active?: boolean; running_jobs?: number }[];
   onOpenTopicMission?: (missionId: string, primarySession?: string) => void;
   /** Workspace-context footer control state, forwarded to the switcher. */
   workspaces: WorkspaceRow[];
@@ -291,31 +291,32 @@ export function PrimaryRail({
 
   const orchestratorEntries = (
     <>
-      {CORE_ENTRIES.map((entry) => renderNavItem({
-        id: entry.id,
-        label: entry.id === "herder" && onChangeShellMode ? t("Orchestrator") : t(entry.key),
-        icon: entry.icon,
-      }))}
+      {CORE_ENTRIES.map((entry) => (
+        <React.Fragment key={entry.id}>
+          {renderNavItem({
+            id: entry.id,
+            label: entry.id === "herder" && onChangeShellMode ? t("Orchestrator") : t(entry.key),
+            icon: entry.icon,
+          })}
+          {entry.id === "missions" && !collapsed && onOpenTopicMission ? (
+            <div className="ml-3 border-l border-subtle pl-2" data-testid="orchestrator-topics-slot">
+              <Suspense fallback={null}>
+                <OrchestratorTopicsList
+                  missions={topicMissions}
+                  activeSession={activeSession}
+                  onOpenTopicMission={onOpenTopicMission}
+                />
+              </Suspense>
+            </div>
+          ) : null}
+        </React.Fragment>
+      ))}
       {pluginEntries.map((entry) => renderNavItem({
         id: entry.viewId,
         label: entry.label,
         navEntry: entry,
       }))}
       {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
-      {!collapsed && onOpenTopicMission ? (
-        <div className="mt-1 border-t border-subtle pt-1" data-testid="orchestrator-topics-slot">
-          <Suspense fallback={null}>
-            <OrchestratorTopicsList
-              missions={topicMissions}
-              sessions={sessions}
-              activeSession={activeSession}
-              onOpenTopicMission={onOpenTopicMission}
-              onSelectSession={(row) => onSelectSession?.(row)}
-              onNewChat={onNewChat}
-            />
-          </Suspense>
-        </div>
-      ) : null}
     </>
   );
 
@@ -329,6 +330,7 @@ export function PrimaryRail({
         disabled: !onNewChat,
       })}
       {renderNavItem({ id: "herder", label: t("navChat"), icon: MessageSquare })}
+      {pluginEntries.map((entry) => renderNavItem({ id: entry.viewId, label: entry.label, navEntry: entry }))}
       {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
     </>
   ) : (
@@ -363,7 +365,8 @@ export function PrimaryRail({
         {effectiveMode === "chat" ? chatEntries : orchestratorEntries}
       </div>
       {effectiveMode === "chat" && !collapsed ? (
-        <div className="shrink-0 border-t border-subtle px-2 py-2" data-testid="chat-mode-plugins-slot">
+        <div className="flex shrink-0 flex-col gap-1 border-t border-subtle px-2 py-2" data-testid="chat-mode-plugins-slot">
+          {pluginEntries.map((entry) => renderNavItem({ id: entry.viewId, label: entry.label, navEntry: entry }))}
           {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
         </div>
       ) : null}

@@ -56,6 +56,7 @@ export interface Mission {
   participants: string[];
   milestones: MissionMilestone[];
   links: MissionLink[];
+  primary_session?: string;
 }
 
 export interface MissionPatch {
@@ -126,7 +127,21 @@ export function normalizeMission(row: Record<string, unknown>): Mission {
     links: (Array.isArray(row.links) ? row.links : [])
       .map(normalizeLink)
       .filter((l): l is MissionLink => l !== null),
+    primary_session: typeof row.primary_session === "string" && row.primary_session.trim() ? row.primary_session.trim() : undefined,
   };
+}
+
+export function missionSessionIds(mission: Pick<Mission, "primary_session" | "links">): string[] {
+  const out: string[] = [];
+  const push = (value: string | undefined) => {
+    const id = (value || "").trim();
+    if (id && !out.includes(id)) out.push(id);
+  };
+  push(mission.primary_session);
+  for (const link of mission.links || []) {
+    if (["thread", "session"].includes((link.kind || "").toLowerCase())) push(link.ref);
+  }
+  return out;
 }
 
 export async function listMissions(inst: KlankerInstance, opts: { status?: string; workspace?: string } = {}): Promise<Mission[]> {

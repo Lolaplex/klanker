@@ -23,7 +23,7 @@ export const enTranslations = {
 
   // Primary navigation
   navChat: "Chat",
-  navMissions: "Missions",
+  navMissions: "Topics",
   navSpecialists: "Specialists",
   navPlugins: "Plugins",
   navMore: "More",

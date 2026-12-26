@@ -3475,12 +3475,16 @@ def _sync_status_payload() -> dict:
     all_states.append(user_plane_state)
     if "error" in all_states:
         phase = "error"
+    elif "stalled" in all_states:
+        phase = "stalled"
     elif "bootstrapping" in all_states:
         phase = "bootstrapping"
     elif "syncing" in all_states:
         phase = "syncing"
     elif "offline" in all_states:
         phase = "offline"
+    elif "waiting" in all_states:
+        phase = "waiting"
     elif all_states and all(state in ("synced", "local") for state in all_states) \
             and any(state == "synced" for state in all_states):
         phase = "synced"

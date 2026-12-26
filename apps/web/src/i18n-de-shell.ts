@@ -9,6 +9,8 @@ export const deShellTranslations: Record<string, string> = {
   Topics: "Themen",
   "All chats": "Alle Chats",
   "No active topics yet": "Noch keine aktiven Themen",
+  "Sync stalled": "Sync hängt",
+  "Sync stalled — waiting for acknowledgement": "Sync hängt — wartet auf Bestätigung",
   "Switch mode: Chat / Orchestrator": "Modus wechseln: Chat / Orchestrator",
   Rename: "Umbenennen",
   Delete: "Löschen",

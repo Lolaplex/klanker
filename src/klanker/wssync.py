@@ -43,6 +43,21 @@ TICK_SEC = max(1.0, float(
     os.environ.get("KLANKER_SYNC_TICK_SEC", "60") or 60))
 WAKE_DEBOUNCE_SEC = 0.05
 
+STALL_SEC = max(5.0, float(os.environ.get("KLANKER_SYNC_STALL_SEC", "45") or 45))
+
+
+def _client_stream_connected(client) -> bool | None:
+    if client is None or bool(getattr(client, "revoked", False)):
+        return False
+    if hasattr(client, "stream_connected"):
+        return bool(getattr(client, "stream_connected", False))
+    connected = getattr(client, "connected", None)
+    if callable(connected):
+        return bool(connected())
+    if isinstance(connected, bool):
+        return connected
+    return None
+
 
 def _cold_snapshot_threshold() -> int:
     try:
@@ -2450,15 +2465,22 @@ class SyncRuntime:
         try:
             acked = int(worker.book.acked(worker.peer) or 0)
             local = tuple(local_origin_prefixes(worker.local_node))
+            node_id = str(getattr(worker, "node_id", "") or "")
+            local_with_node = local if (not node_id or node_id in local) else local + (node_id,)
+            peer_node = str(getattr(worker, "peer_node", "") or "")
+            exclude = tuple(local_origin_prefixes(peer_node)) if (peer_node and peer_node != worker.local_node) else ()
+            origin_only = bool(getattr(worker, "_origin_only", False))
             with worker._db:
                 rows = ops_since(
                     worker.conn, acked, limit=1000,
-                    origin_only=bool(getattr(worker, "_origin_only", False)),
-                    local_origins=local)
-            exclude = tuple(local_origin_prefixes(getattr(worker, "peer_node", "") or ""))
+                    origin_only=origin_only,
+                    local_origins=local_with_node)
             count = 0
             for op in rows:
                 origin = str(op.get("origin_actor") or "")
+                if origin_only and origin and origin != node_id and not any(
+                        origin.startswith(prefix) for prefix in local_with_node if prefix):
+                    continue
                 if origin and origin == str(worker.peer):
                     continue
                 if exclude and any(origin.startswith(prefix) for prefix in exclude if prefix):
@@ -2468,6 +2490,24 @@ class SyncRuntime:
         except Exception:  # noqa: BLE001 - unknown backlog is zero, not a crash
             return 0
 
+    def _worker_peer_status(self, worker) -> tuple[str, bool | None]:
+        with self._lock:
+            for (_scope_id, dev), w in self._hub_workers.items():
+                if w is worker:
+                    if self._hub is None:
+                        return ("hub", False)
+                    fn = getattr(self._hub, "connected_devices", None)
+                    if callable(fn):
+                        return ("hub", str(dev) in set(fn()))
+                    return ("hub", None)
+            for hub_id, rows in self._client_workers.items():
+                if any(w is worker for w in rows):
+                    if hub_id in getattr(self, "_dead_hubs", ()):
+                        return ("spoke", False)
+                    client = self._clients.get(hub_id)
+                    return ("spoke", _client_stream_connected(client))
+        return ("unknown", None)
+
     def _observe_worker(self, worker: WsSync, *, error: str = "") -> dict:
         """Fold one worker observation into the thread-safe ws state map."""
         pending = self._pending_ops_count(worker)
@@ -2476,24 +2516,39 @@ class SyncRuntime:
             acked = int(worker.book.acked(worker.peer) or 0)
         except Exception:  # noqa: BLE001
             pass
+        role, peer_connected = self._worker_peer_status(worker)
         now = time.time()
-        if error:
-            state = "error"
-        elif acked <= 0 and pending > 0:
-            state = "bootstrapping"
-        elif pending > 0:
-            state = "syncing"
-        else:
-            state = "synced"
         key = (str(worker.ws_id), id(worker))
         with self._state_lock:
             prior = self._worker_states.get(key) or {}
             prior_scope = dict(self._workspace_states.get(str(worker.ws_id)) or {})
+            prev_acked = int(prior.get("last_acked", -1))
+            prev_pending = int(prior.get("pending_ops", 0))
+            last_progress_at = float(prior.get("last_progress_at") or 0.0)
+            if pending == 0:
+                last_progress_at = now
+            elif prev_pending == 0 or acked > prev_acked or last_progress_at <= 0:
+                last_progress_at = now
+            eff_error = str(error or "")
+            if eff_error:
+                state = "error"
+            elif pending == 0:
+                state = "offline" if (role == "spoke" and peer_connected is False) else "synced"
+            elif peer_connected is False:
+                state = "offline" if role == "spoke" else "waiting"
+            elif peer_connected is True and (now - last_progress_at) >= STALL_SEC:
+                state = "stalled"
+                eff_error = f"sync stalled ({pending} pending ops unacknowledged)"
+            elif acked <= 0:
+                state = "bootstrapping"
+            else:
+                state = "syncing"
             last_synced = float(prior.get("last_synced_at") or 0.0)
-            if state == "synced" and not last_synced:
+            if state == "synced" and (prior.get("state") != "synced" or not last_synced):
                 last_synced = now
             row = {"state": state, "pending_ops": pending,
-                   "last_synced_at": last_synced, "error": str(error or "")}
+                   "last_synced_at": last_synced, "error": eff_error,
+                   "last_acked": acked, "last_progress_at": last_progress_at}
             self._worker_states[key] = row
             self._recompute_workspace_state_locked(str(worker.ws_id))
             scope = self._workspace_states.get(str(worker.ws_id)) or {}
@@ -2509,12 +2564,10 @@ class SyncRuntime:
             self._workspace_states.pop(ws_id, None)
             return
         states = {str(row.get("state") or "") for row in rows}
-        if "error" in states:
-            state = "error"
-        elif "bootstrapping" in states:
-            state = "bootstrapping"
-        elif "syncing" in states:
-            state = "syncing"
+        for candidate in ("error", "stalled", "bootstrapping", "syncing", "offline", "waiting", "synced"):
+            if candidate in states:
+                state = candidate
+                break
         else:
             state = "synced"
         merged = {
@@ -2550,12 +2603,10 @@ class SyncRuntime:
             clients = list(self._clients.values())
         for client in clients:
             try:
-                connected = getattr(client, "connected", None)
-                if callable(connected) and connected():
+                stream_state = _client_stream_connected(client)
+                if stream_state is True:
                     return True
-                if connected is True:
-                    return True
-                if getattr(client, "device_id", ""):
+                if stream_state is None and getattr(client, "device_id", ""):
                     return True
             except Exception:  # noqa: BLE001
                 continue
@@ -4561,11 +4612,14 @@ def ws_grant_apply(device_id: str, ws_id: str, granted_by: str,
 
 def _try_drain(w: WsSync) -> None:
     error = ""
+    rc = None
     try:
-        w.drain()
+        rc = w.drain()
     except Exception as exc:  # noqa: BLE001
         error = str(exc)
         log.warning("ws %s: drain failed: %s", w.ws_id, exc)
+    if rc == -1 and not error:
+        error = "sync halted behind compaction floor (snapshot required)"
     try:
         w.drain_events()
     except Exception as exc:  # noqa: BLE001
