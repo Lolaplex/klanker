@@ -57,10 +57,22 @@ export function wsSyncBadge(
   if (state === "bootstrapping" || state === "syncing") {
     return { kind: "syncing", count: 0, tooltip: tr("Syncing workspace…") };
   }
-  if (state === "stalled") {
+  if (syncStatus?.phase === "local") {
+    // Sync was never configured on this single-device setup: offline/stalled/
+    // error/hub_offline states are noise, not signal. Only external sharing
+    // still earns a badge.
+    const memberCount = Math.max(0, Number(ws.shared_member_count ?? hosts?.shared_member_count ?? 0) || 0);
+    if (ws.shared_externally === true || hosts?.shared_externally === true || memberCount > 1) {
+      return { kind: "shared", count: memberCount, tooltip: tr("Shared workspace") };
+    }
+    return { kind: "none", count: 0, tooltip: "" };
+  }
+  const hasOnlineRemotePeer = (hosts?.hosts || []).some((h) => !h.self && h.online);
+  const suppressDegraded = state === "stalled" && syncStatus?.phase !== "error" && !hasOnlineRemotePeer;
+  if (state === "stalled" && !suppressDegraded) {
     return { kind: "stalled", count: 0, tooltip: syncStatus?.workspaces?.[ws.id]?.error || tr("Sync stalled — waiting for acknowledgement") };
   }
-  if (hosts?.hub_offline || hosts?.sync_rejected || state === "offline" || state === "error") {
+  if (!suppressDegraded && (hosts?.hub_offline || hosts?.sync_rejected || state === "offline" || state === "error")) {
     return {
       kind: "offline",
       count: 0,

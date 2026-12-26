@@ -38,18 +38,13 @@ export const SyncBadge: React.FC<{ badge: WsBadge }> = ({ badge }) => {
 export function syncProgressActive(syncStatus: SyncStatus | null | undefined): boolean {
   if (!syncStatus) return false;
   if (syncStatus.phase === "error") return true;
-  if (syncStatus.phase === "stalled") return true;
-  if (syncStatus.phase === "waiting") return false;
-  const total = Math.max(0, Number(syncStatus.total_count || 0));
-  const synced = Math.max(0, Number(syncStatus.synced_count || 0));
-  const pending = Math.max(0, Number(syncStatus.user_plane?.pending_ops || 0));
-  if (syncStatus.phase === "offline") return total > 0 && synced < total;
-  if (syncStatus.phase === "bootstrapping") {
-    if (total > 0 && synced >= total) return false;
-    return Boolean(syncStatus.hub_connected) && (total === 0 || synced < total);
-  }
-  if (syncStatus.phase === "syncing") {
-    return (total > 0 && synced < total) || (Boolean(syncStatus.hub_connected) && pending > 0);
+  // Only an honest active transfer earns the pill. local/synced/waiting/
+  // offline/stalled-with-nothing-moving stay calm — never a noisy spinner.
+  if (syncStatus.phase === "syncing" || syncStatus.phase === "bootstrapping") {
+    const total = Math.max(0, Number(syncStatus.total_count || 0));
+    const synced = Math.max(0, Number(syncStatus.synced_count || 0));
+    if (total > 0) return synced < total || Number(syncStatus.ops_total ?? 0) > 0;
+    return syncStatus.phase === "bootstrapping" || Number(syncStatus.ops_total ?? 0) > 0;
   }
   return false;
 }

@@ -3089,7 +3089,7 @@ export function App() {
       pushToast("Move Home to another workspace first before deleting", "info");
       return;
     }
-    if (!inst0 || !(await dialogs.confirm(`Archive workspace "${wsLabel}"? You can restore or permanently delete it in Settings → Archive.`, { danger: true }))) return;
+    if (!inst0 || !(await dialogs.confirm(tr('Archive workspace "{name}"? You can restore or permanently delete it in Settings → Archive.', { name: wsLabel }), { danger: true }))) return;
     void api
       .deleteWorkspace(inst0, ws)
       .then(() => api.listWorkspaces(inst0))
@@ -3101,6 +3101,7 @@ export function App() {
           return next;
         });
         if (selWs === ws) setSelWs(rows[0]?.id ?? "");
+        pushToast(tr("Workspace archived"), "info");
       })
       .catch((e) => {
         setWsNote(`workspace: ${e instanceof Error ? e.message : e}`);
@@ -3900,7 +3901,7 @@ export function App() {
               tree.refreshHosts(row.id);
             }}
             onClose={() => setWsModal(null)}
-            onDeleteWorkspace={(wsId) => { setWsModal(null); void handleArchiveWorkspace(wsId); }}
+            onDeleteWorkspace={(wsId) => { setWsModal(null); window.setTimeout(() => void handleArchiveWorkspace(wsId), 0); }}
             onNamePersona={(workspaceId, suggestedName) => openPersonaNameStep(workspaceId, suggestedName)}
           />
         </Suspense>

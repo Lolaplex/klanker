@@ -3866,6 +3866,45 @@ def _sync_status_payload() -> dict:
         user_pending_ops = int(user_plane.get("pending_ops") or 0)
     except (TypeError, ValueError):
         user_pending_ops = 0
+    # Solo-device silence: with no hub links, no live hub connection and at
+    # most one non-revoked owner device there is no sync peer at all, so
+    # nothing can ever be offline, stalled or in error — stale runtime
+    # telemetry is meaningless and sync reads as fully "local".
+    try:
+        has_hubs = bool(_hub_rows())
+    except Exception:  # noqa: BLE001
+        has_hubs = False
+    has_other_devices = False
+    if uid:
+        try:
+            from agents_workspace import Host as _Host
+
+            machine_rows = _canonical_machine_rows(_Host.from_env(), uid, strict=False)
+            has_other_devices = sum(
+                1 for machine in machine_rows if not machine.get("revoked_at")
+            ) > 1
+        except Exception:  # noqa: BLE001
+            has_other_devices = False
+    has_synced_policy = any(
+        str(policy or "") not in ("", "local") for policy in policies.values()
+    )
+    has_sync_configured = (hub_connected or has_hubs or has_other_devices
+                           or has_synced_policy)
+    if not has_sync_configured:
+        live_states = {"synced", "syncing", "bootstrapping"}
+        ws_quiet = all(
+            str(row.get("state") or "local") not in live_states
+            for row in countable.values()
+        )
+        if ws_quiet and user_plane_state not in ("synced", "syncing"):
+            user_plane = {"state": "local", "pending_ops": 0,
+                          "last_synced_at": 0.0, "error": ""}
+            user_plane_state = "local"
+            user_pending_ops = 0
+            for row in workspaces.values():
+                if str(row.get("state") or "") in ("offline", "waiting", "stalled", "error"):
+                    row["state"] = "local"
+                    row["error"] = ""
     if (total_count == 0 and user_pending_ops == 0
             and user_plane_state in ("offline", "bootstrapping", "waiting")):
         user_plane_state = "local"
