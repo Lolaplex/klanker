@@ -991,4 +991,10 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "CONFIRM": "BESTÄTIGEN",
   "Archive workspace \"{name}\"? You can restore or permanently delete it in Settings → Archive.": "Bereich „{name}“ archivieren? Du kannst ihn in Einstellungen → Archiv wiederherstellen oder dauerhaft löschen.",
 
+  "Execution device": "Ausführungsgerät",
+  "Join": "Beitreten",
+  "Manage workspaces, sharing, and folder access.": "Bereiche, Freigaben und Ordnerzugriffe verwalten.",
+  "Target workspace: {label}": "Zielbereich: {label}",
+  "Select": "Auswählen",
+
 };

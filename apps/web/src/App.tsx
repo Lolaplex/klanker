@@ -93,6 +93,9 @@ const OrchestratorTargetChip = lazy(() =>
 const OrchestratorCommandOrgan = lazy(() =>
   import("./components/OrchestratorCommandOrgan").then((mod) => ({ default: mod.OrchestratorCommandOrgan })),
 );
+const OrchestratorWorkspacesView = lazy(() =>
+  import("./components/OrchestratorWorkspacesView").then((mod) => ({ default: mod.OrchestratorWorkspacesView })),
+);
 const MobileWorkspacesChatsSheet = lazy(() =>
   import("./components/MobileWorkspacesChatsSheet").then((mod) => ({ default: mod.MobileWorkspacesChatsSheet })),
 );
@@ -119,7 +122,6 @@ import { useChatSync } from "./hooks/useChatSync";
 import { useApprovals } from "./hooks/useApprovals";
 import { useNotifications, type NotificationToast } from "./hooks/useNotifications";
 import { useRelayCompat } from "./hooks/useRelayCompat";
-const HostPicker = lazy(() => import("./components/HostPicker").then((m) => ({ default: m.HostPicker })));
 import type { PaletteItem } from "./components/CommandPalette";
 import { isEditableTarget } from "./lib/editableTarget";
 import { ToastStack, type ToastItem } from "./components/ToastStack";
@@ -2858,20 +2860,13 @@ export function App() {
     setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
   };
   const wsBadgeOf = (w: WorkspaceRow) => wsSyncBadge(w, tree.wsHostsOf(w.id), syncStatus);
-  const hostPickerControl = activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? (
-    <div className="hidden md:inline-flex">
-      <Suspense fallback={null}>
-        <HostPicker
-          placement="composer"
-          rows={hostPickerRows(wsHosts)}
-          binding={chatHostBinding}
-          switching={hostSwitching}
-          note={hostNote}
-          onSwitch={(id) => void handleSwitchHost(id)}
-        />
-      </Suspense>
-    </div>
-  ) : undefined;
+  const modelPickerHostSelector = activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? {
+    rows: hostPickerRows(wsHosts),
+    binding: chatHostBinding,
+    switching: hostSwitching,
+    note: hostNote,
+    onSwitch: (id: string) => void handleSwitchHost(id),
+  } : null;
   const orchestratorChip = shellMode === "orchestrator" && tree.workspaces.length > 1 && selectedWsRow ? (
     <Suspense fallback={null}>
       <OrchestratorTargetChip
@@ -2882,12 +2877,7 @@ export function App() {
       />
     </Suspense>
   ) : undefined;
-  const composerHostControl = hostPickerControl && orchestratorChip ? (
-    <div className="inline-flex items-center gap-1">
-      {orchestratorChip}
-      {hostPickerControl}
-    </div>
-  ) : hostPickerControl ?? orchestratorChip;
+  const composerHostControl = orchestratorChip;
   const selectedPersonaRow = tree.personasOf(selWs)?.find((p) => p.id === selPersona);
   const personaLabel = personaVisibleLabel(selectedPersonaRow, selPersona);
   const pendingName = namingPersona && namingPersona.workspaceId === selWs ? namingPersona : null;
@@ -3394,14 +3384,7 @@ export function App() {
             </Suspense>
           ) : undefined}
           exportMenu={{ disabled: !activeInstance && messages.length === 0, chatEmpty: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
-          mobileHost={activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? {
-            rows: hostPickerRows(wsHosts),
-            binding: chatHostBinding,
-            switching: hostSwitching,
-            repoPinned: workspaceRepoPinned,
-            note: hostNote,
-            onSwitch: (id) => void handleSwitchHost(id),
-          } : null}
+          mobileHost={null}
           controls={undefined}
         />
 
@@ -3502,6 +3485,20 @@ export function App() {
                         onOpenSurface={shellDebugMode ? selectPrimaryView : undefined}
                       />
                     </Suspense>
+                  ) : primaryView === "workspaces" ? (
+                    <Suspense fallback={null}>
+                      <OrchestratorWorkspacesView
+                        workspaces={tree.workspaces}
+                        activeWsId={effectiveSelWs}
+                        badgeOf={wsBadgeOf}
+                        onSwitchWorkspace={switchWorkspaceContext}
+                        onOpenSettings={(wsId) => setWsModal({ id: wsId, tab: "general" })}
+                        onShareWorkspace={(wsId) => setWsModal({ id: wsId, tab: "sharing" })}
+                        onDeleteWorkspace={(wsId) => void handleArchiveWorkspace(wsId)}
+                        onNewWorkspace={() => setNewWsOpen(true)}
+                        onJoinWorkspace={() => setJoinWsOpen(true)}
+                      />
+                    </Suspense>
                   ) : primaryView === "specialists" ? (
                     <Suspense fallback={null}>
                       <SpecialistsTab
@@ -3580,6 +3577,7 @@ export function App() {
                     sttConfigured={sttConfigured}
                     sttReason={sttReason}
                     hostControl={composerHostControl}
+                    hostSelector={modelPickerHostSelector}
                     onStar={(p, star) => {
                       if (activeInstance) {
                         void api

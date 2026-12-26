@@ -20,6 +20,7 @@ import { CopyButton } from "./CopyButton";
 const LazyDelegationChips = React.lazy(() => import("./DelegationChips").then((m) => ({ default: m.DelegationChips })));
 import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
+import type { ModelPickerHostSelector } from "./ProviderModelPicker";
 import { ThinkingAccordion } from "./ThinkingAccordion";
 import { ToolTimeline, applyLiveTurnEvent, groupEventsByTurn, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
@@ -117,6 +118,8 @@ interface ChatConsoleProps {
   sttReason?: string | null;
   /** Execution host picker forwarded into the power composer strip. */
   hostControl?: React.ReactNode;
+  /** Optional host selector plumbed through to the composer model picker. */
+  hostSelector?: ModelPickerHostSelector | null;
   /** When provided, renders the centered multimodal Orchestrator Command Organ
    *  instead of the linear chat transcript wall, keeping PowerComposer wired. */
   orchestratorSurface?: React.ReactNode;
@@ -160,6 +163,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   sttConfigured = null,
   sttReason = null,
   hostControl,
+  hostSelector = null,
   pending,
   deciding,
   decideError,
@@ -584,6 +588,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       sttConfigured={sttConfigured}
       sttReason={sttReason}
       hostControl={hostControl}
+      hostSelector={hostSelector}
     />
   );
 
