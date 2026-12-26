@@ -115,7 +115,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
       const tabs = [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
-      assert.deepEqual(tabs, ["App", "Account", "Devices", "AI & Agents", "Notifications", "Archive"]);
+      assert.deepEqual(tabs, ["App", "Account", "Sync", "AI & Agents", "Notifications", "Archive"]);
     } finally {
       r.unmount();
     }
@@ -137,7 +137,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const fx = stubFetch(hubPayloads);
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Sync") as HTMLElement;
       assert.ok(devicesTab, "devices tab missing");
       await act(async () => devicesTab.click());
       assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="devices-sync-tab"]'))), "lazy devices surface did not mount");
@@ -194,7 +194,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const fx = stubFetch(hubPayloads);
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Sync") as HTMLElement;
       await act(async () => devicesTab.click());
       assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="connect-device-btn"]'))), "connect button missing");
       await act(async () => (document.querySelector('[data-testid="connect-device-btn"]') as HTMLButtonElement).click());
@@ -243,7 +243,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
       const html = r.html();
       assert.ok(!html.includes("Join a hub"), "split join control mounted on open");
       assert.ok(!html.includes("Advanced / Ops remotes"), "advanced ops drawer mounted on open");
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Sync") as HTMLElement;
       assert.equal(devicesTab.getAttribute("aria-selected"), "true", "devices tab not selected");
     } finally {
       r.unmount();

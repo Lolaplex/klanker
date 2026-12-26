@@ -3255,6 +3255,7 @@ export function App() {
     onWorkspaceShare: (ws: string) => setWsModal({ id: ws, tab: "sharing" }),
     onWorkspaceRename: (ws: string) => void handleRenameWorkspace(ws),
     onWorkspaceDelete: (ws: string) => void handleArchiveWorkspace(ws),
+    onOpenSync: () => openSettings("devices"),
   };
 
 

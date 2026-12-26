@@ -65,7 +65,7 @@ export function syncProgressLabel(syncStatus: SyncStatus | null | undefined): st
   return tr("Sync…");
 }
 
-export const SyncProgressPill: React.FC<{ syncStatus: SyncStatus | null | undefined; className?: string }> = ({ syncStatus, className = "" }) => {
+export const SyncProgressPill: React.FC<{ syncStatus: SyncStatus | null | undefined; className?: string; onClick?: () => void }> = ({ syncStatus, className = "", onClick }) => {
   useI18n();
   if (!syncProgressActive(syncStatus)) return null;
   const label = syncProgressLabel(syncStatus);
@@ -80,13 +80,9 @@ export const SyncProgressPill: React.FC<{ syncStatus: SyncStatus | null | undefi
         ? "text-amber-400/90"
         : "text-ink-dim";
   const title = errDetail ? `${label} — ${errDetail}` : label;
-  return (
-    <span
-      className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-subtle bg-surface px-1.5 py-0.5 text-[9px] ${tone} ${className}`}
-      data-testid="sync-progress-pill"
-      aria-label={label}
-      title={title}
-    >
+  const baseClass = `inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-subtle bg-surface px-1.5 py-0.5 text-[9px] ${tone} ${className}`;
+  const inner = (
+    <>
       {(phase === "error" || phase === "stalled") && <AlertCircle className="h-2.5 w-2.5 shrink-0" />}
       {phase === "offline" && <WifiOff className="h-2.5 w-2.5 shrink-0" />}
       {phase !== "error" && phase !== "offline" && phase !== "stalled" && (
@@ -102,6 +98,41 @@ export const SyncProgressPill: React.FC<{ syncStatus: SyncStatus | null | undefi
         )
       )}
       <span className="font-mono truncate whitespace-nowrap">{label}</span>
+    </>
+  );
+  if (onClick) {
+    return (
+      <span
+        role="button"
+        tabIndex={0}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            e.stopPropagation();
+            onClick();
+          }
+        }}
+        className={`${baseClass} cursor-pointer hover:border-strong transition-colors`}
+        data-testid="sync-progress-pill"
+        aria-label={label}
+        title={title}
+      >
+        {inner}
+      </span>
+    );
+  }
+  return (
+    <span
+      className={baseClass}
+      data-testid="sync-progress-pill"
+      aria-label={label}
+      title={title}
+    >
+      {inner}
     </span>
   );
 };
@@ -119,6 +150,7 @@ export interface WorkspaceContextMenuProps {
   onWorkspaceShare?: (ws: string) => void;
   onWorkspaceRename?: (ws: string) => void;
   onWorkspaceDelete?: (ws: string) => void;
+  onOpenSync?: () => void;
 }
 
 export interface WorkspaceSwitcherMenuProps extends WorkspaceContextMenuProps {
@@ -168,6 +200,7 @@ export function WorkspaceSwitcherMenu({
   onWorkspaceShare,
   onWorkspaceRename,
   onWorkspaceDelete,
+  onOpenSync,
   onWorkspaceMenu,
   onClose,
   touch = false,
@@ -210,7 +243,15 @@ export function WorkspaceSwitcherMenu({
     <>
       <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1">
         <div className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("workspaces")}</div>
-        {showSyncPill && <SyncProgressPill syncStatus={syncStatus} />}
+        {showSyncPill && (
+          <SyncProgressPill
+            syncStatus={syncStatus}
+            onClick={onOpenSync ? () => {
+              close();
+              onOpenSync();
+            } : undefined}
+          />
+        )}
       </div>
       <div className="max-h-64 overflow-y-auto pb-1" data-testid="workspace-switcher-list">
         {orderedWorkspaces.map((w) => {
@@ -276,7 +317,6 @@ export function WorkspaceSwitcherMenu({
                 }
               }}
               onClick={() => {
-                close();
                 onSwitchWorkspace(w.id);
               }}
               aria-label={tr("Switch to workspace {label}", { label })}
