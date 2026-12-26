@@ -868,6 +868,14 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "message": "Nachricht",
   "skipped": "übersprungen",
 
+  "What should {name} route?": "Woran soll {name} arbeiten?",
+  "Recent dispatches": "Letzte Aufträge",
+  "Active topics": "Aktive Themen",
+  "Latest response": "Letzte Antwort",
+  "New instructions automatically create or attach to a topic.": "Neue Anweisungen erstellen oder ergänzen automatisch ein Thema.",
+  "View all topics": "Alle Themen anzeigen",
+  "{count} running": "{count} aktiv",
+
   ...deTimelineTranslations,
   ...deStreamTranslations,
   ...deWorkspaceTranslations,

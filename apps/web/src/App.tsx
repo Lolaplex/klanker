@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect, useMemo, useSyncExternalStore, lazy, Suspense } from "react";
+import { t as tr } from "./i18n";
 import { Header } from "./components/Header";
 import { PrimaryRail, type PrimaryView } from "./components/PrimaryRail";
 import { MobileTabBar } from "./components/MobileTabBar";
@@ -88,6 +89,9 @@ const NewWorkspaceModal = lazy(() => import("./components/NewWorkspaceModal").th
 const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
 const OrchestratorTargetChip = lazy(() =>
   import("./components/OrchestratorWorkspacesStrip").then((mod) => ({ default: mod.OrchestratorTargetChip })),
+);
+const OrchestratorCommandOrgan = lazy(() =>
+  import("./components/OrchestratorCommandOrgan").then((mod) => ({ default: mod.OrchestratorCommandOrgan })),
 );
 const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })));
 const OnboardingFrame = lazy(() => import("./components/OnboardingFrame").then((m) => ({ default: m.OnboardingFrame })));
@@ -3505,6 +3509,23 @@ export function App() {
                   ) : (
                   <ChatConsole
                     key={`${activeInstance.id}:${openChat?.id ?? ""}`}
+                    orchestratorHeader={shellMode === "orchestrator" && !activeTopic ? {
+                      title: tr("What should {name} route?", { name: mainClient.name || personaLabel || "Klanker" }),
+                      subtitle: shownWorkspaceLabel || undefined,
+                      avatar: mainClientMark(40, "sidebar"),
+                    } : null}
+                    orchestratorSurface={shellMode === "orchestrator" && !activeTopic ? (
+                      <Suspense fallback={null}>
+                        <OrchestratorCommandOrgan
+                          messages={messages}
+                          topicMissions={topicMissions}
+                          workspaceLabel={tree.workspaces.length > 1 ? shownWorkspaceLabel : undefined}
+                          onOpenTopicMission={openTopicMission}
+                          onOpenRoutedSession={openRoutedSession}
+                          onOpenAllTopics={() => selectPrimaryView("missions")}
+                        />
+                      </Suspense>
+                    ) : undefined}
                     instance={activeInstance}
                     speakerName={mainClient.name || personaLabel || activeInstance.name}
                     messages={messages}

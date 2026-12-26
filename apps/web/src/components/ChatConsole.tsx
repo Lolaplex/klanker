@@ -116,6 +116,14 @@ interface ChatConsoleProps {
   sttReason?: string | null;
   /** Execution host picker forwarded into the power composer strip. */
   hostControl?: React.ReactNode;
+  /** When provided, renders the centered multimodal Orchestrator Command Organ
+   *  instead of the linear chat transcript wall, keeping PowerComposer wired. */
+  orchestratorSurface?: React.ReactNode;
+  orchestratorHeader?: {
+    title: string;
+    subtitle?: string;
+    avatar?: React.ReactNode;
+  } | null;
 }
 
 const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
@@ -166,6 +174,8 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   approvalQueue,
   thinkingMark,
   visibleWindow = 80,
+  orchestratorSurface,
+  orchestratorHeader = null,
 }) => {
   useI18n();
   const [files, setFiles] = useState<OutAttachment[]>([]);
@@ -521,6 +531,49 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   };
   const timelineNode = <ToolTimeline steps={timelineSteps} usage={usage} defaultOpen={isLoading} scopeLabel={timelineScope} />;
 
+  const composerNode = (
+    <PowerComposer
+      instance={instance}
+      input={input}
+      onInput={composerInput}
+      onSubmit={handleSubmit}
+      onKeyDown={handleKeyDown}
+      onPaste={onPaste}
+      onPickFiles={onPickFiles}
+      onDrop={onDrop}
+      onSteer={steer}
+      onStop={onStop}
+      onOpenLiveVoice={onOpenLiveVoice}
+      steerNote={steerNote}
+      files={files}
+      setFiles={setFiles}
+      textareaRef={textareaRef}
+      fileRef={fileRef}
+      isLoading={isLoading}
+      sendHold={sendHold}
+      displaySpeaker={displaySpeaker}
+      session={activeSession}
+      workspace={wsId}
+      persona={personaId}
+      usage={usage}
+      providers={providers}
+      favorites={favorites}
+      pick={pick}
+      providersStale={providersStale}
+      providersDisabled={providersDisabled}
+      onPick={onPick}
+      onStar={onStar}
+      onRefreshProviders={onRefreshProviders}
+      onOpenProviderSettings={onOpenProviderSettings}
+      pickProvider={pick?.provider}
+      executionOptions={executionOptions}
+      onExecutionOptionsChange={onExecutionOptionsChange}
+      sttConfigured={sttConfigured}
+      sttReason={sttReason}
+      hostControl={hostControl}
+    />
+  );
+
   return (
     <div className="relative flex-1 flex flex-col bg-main overflow-hidden font-mono text-xs">
       {topicBanner ? (
@@ -552,6 +605,40 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
         </React.Suspense>
       )}
 
+      {orchestratorSurface ? (
+        <div className="flex-1 overflow-y-auto overscroll-y-contain px-4 py-6 md:px-6" data-testid="orchestrator-intake-shell">
+          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center gap-5">
+            {orchestratorHeader ? (
+              <div className="flex flex-col items-center gap-2 text-center">
+                {orchestratorHeader.avatar ? <div className="shrink-0">{orchestratorHeader.avatar}</div> : null}
+                <h1 className="text-base font-medium tracking-tight text-ink-primary">{orchestratorHeader.title}</h1>
+                {orchestratorHeader.subtitle ? (
+                  <p className="text-[11px] text-ink-muted">{orchestratorHeader.subtitle}</p>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="w-full">{composerNode}</div>
+            {(isLoading || (remoteActive && last?.role === "user")) ? (
+              <div className="w-full rounded-xl border border-subtle bg-surface px-4 py-3">
+                <TurnStatusInline status={streamStatus} mark={thinkingMark} />
+              </div>
+            ) : null}
+            {delegationRows.length > 0 ? (
+              <React.Suspense fallback={null}>
+                <LazyDelegationChips
+                  rows={delegationRows}
+                  onOpen={onOpenDelegation}
+                  onCancel={onCancelDelegation}
+                  onApprove={onApproveDelegation}
+                  onReply={onReplyDelegation}
+                />
+              </React.Suspense>
+            ) : null}
+            {orchestratorSurface}
+          </div>
+        </div>
+      ) : (
+        <React.Fragment>
       {/* Message List */}
       <div
         ref={listRef}
@@ -688,46 +775,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
           {tr("jump to latest")}
         </button>
       ) : null}
-      <PowerComposer
-        instance={instance}
-        input={input}
-        onInput={composerInput}
-        onSubmit={handleSubmit}
-        onKeyDown={handleKeyDown}
-        onPaste={onPaste}
-        onPickFiles={onPickFiles}
-        onDrop={onDrop}
-        onSteer={steer}
-        onStop={onStop}
-        onOpenLiveVoice={onOpenLiveVoice}
-        steerNote={steerNote}
-        files={files}
-        setFiles={setFiles}
-        textareaRef={textareaRef}
-        fileRef={fileRef}
-        isLoading={isLoading}
-        sendHold={sendHold}
-        displaySpeaker={displaySpeaker}
-        session={activeSession}
-        workspace={wsId}
-        persona={personaId}
-        usage={usage}
-        providers={providers}
-        favorites={favorites}
-        pick={pick}
-        providersStale={providersStale}
-        providersDisabled={providersDisabled}
-        onPick={onPick}
-        onStar={onStar}
-        onRefreshProviders={onRefreshProviders}
-        onOpenProviderSettings={onOpenProviderSettings}
-        pickProvider={pick?.provider}
-        executionOptions={executionOptions}
-        onExecutionOptionsChange={onExecutionOptionsChange}
-        sttConfigured={sttConfigured}
-        sttReason={sttReason}
-        hostControl={hostControl}
-      />
+      {composerNode}
+        </React.Fragment>
+      )}
     </div>
   );
 };
