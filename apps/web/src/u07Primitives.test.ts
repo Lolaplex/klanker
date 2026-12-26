@@ -166,7 +166,7 @@ describe("chat export commands", () => {
     const appSrc = readFileSync("src/App.tsx", "utf-8");
     assert.ok(!appSrc.includes("<select"), "native select leaked into export flow");
     assert.ok(appSrc.includes("Export chat as Markdown"), "Markdown export command missing");
-    assert.ok(appSrc.includes("Export chat as JSON"), "JSON export command missing");
-    assert.ok(appSrc.includes("chatToMarkdown") && appSrc.includes("chatToJson"), "export serializers not wired");
+    assert.ok(appSrc.includes("Diagnostic export"), "Diagnostic export command missing");
+    assert.ok(appSrc.includes("chatToMarkdown") && appSrc.includes("buildDiagnosticBundleJson"), "export serializers not wired");
   });
 });

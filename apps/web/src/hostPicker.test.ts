@@ -449,7 +449,7 @@ test("hostPickerVisible includes hub (VPS) as selectable compute and stays visib
     sync_policy: "synced",
     hosts: [
       ...selfOnly.hosts,
-      { device_id: "dev-pc", label: "FelixPC", role: "member", self: false, online: false, via: "channel", last_seen: 1, status: "offline", leases: [] },
+      { device_id: "dev-pc", label: "WorkPC", role: "member", self: false, online: false, via: "channel", last_seen: 1, status: "offline", leases: [] },
     ],
   });
   assert.equal(hostPickerVisible(withOfflinePeer), true);
