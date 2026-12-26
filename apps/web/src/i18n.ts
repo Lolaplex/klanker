@@ -41,7 +41,7 @@ export const enTranslations = {
   tabProfile: "Account",
   tabDevices: "Devices",
   tabHost: "App",
-  tabNotifications: "General",
+  tabNotifications: "Notifications",
   tabArchive: "Archive",
 
   // Settings → Preferences & Notifications

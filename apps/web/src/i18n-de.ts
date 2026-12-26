@@ -36,7 +36,7 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   tabProfile: "Konto",
   tabDevices: "Geräte",
   tabHost: "App",
-  tabNotifications: "Allgemein",
+  tabNotifications: "Benachrichtigungen",
   tabArchive: "Archiv",
 
   // Settings → Preferences & Notifications
@@ -471,7 +471,9 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "Syncing workspace…": "Workspace wird synchronisiert…",
   "Syncing {done} of {total} workspaces…": "Synchronisiere {done} von {total} Workspaces…",
   "Syncing {synced}/{total}…": "Synchronisiere {synced}/{total}…",
+  "Sync {synced}/{total}": "Sync {synced}/{total}",
   "Syncing…": "Synchronisiere…",
+  "Sync…": "Sync…",
   "System": "System",
   "System Notifications": "Systembenachrichtigungen",
   "System notification channel": "System-Benachrichtigungskanal",

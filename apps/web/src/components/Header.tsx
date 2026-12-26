@@ -230,7 +230,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
     if (win) void fn(win).catch(() => undefined);
   };
   const label = statusLabel(status);
-  const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || "");
   // Degraded-only sync indicator: renders nothing while the relay link and
   // the workspace hub link are healthy (klanker#188 W15-06).
   const relayDown = linkDegraded(status);
@@ -483,7 +482,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
           ) : null}
           <button type="button" onClick={onOpenPalette} aria-label={tr("Open command palette")} title={tr("Command palette (Ctrl/⌘ K)")} className={iconBtn}>
             <Search className="h-3.5 w-3.5" />
-            <kbd className="hidden lg:inline whitespace-nowrap font-mono text-[10px] text-ink-dim">{isMac ? "⌘K" : "Ctrl K"}</kbd>
           </button>
           {degraded && (
             <button

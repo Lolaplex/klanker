@@ -42,11 +42,13 @@ export const WorkspaceHealthCard: React.FC<{ instance: KlankerInstance; workspac
     { ttlMs: 30_000, enabled: Boolean(workspace) }
   );
   const data = healthSwr.data;
-  if (!data || healthSwr.error) return null;
+  if (!data || healthSwr.error || typeof data.healthy !== "boolean") return null;
+  const quarantined = Array.isArray(data.quarantined) ? data.quarantined : [];
+  const skillWarnings = Array.isArray(data.skill_warnings) ? data.skill_warnings : [];
 
   const badge = !data.healthy
     ? { text: t("Needs attention"), className: "border-danger/60 text-danger" }
-    : data.warning_count > 0
+    : (data.warning_count || 0) > 0
       ? { text: `${data.warning_count} ${t("warnings")}`, className: "border-amber-500/60 text-amber-500" }
       : { text: t("Healthy"), className: "border-subtle text-ink-muted" };
 
@@ -64,19 +66,19 @@ export const WorkspaceHealthCard: React.FC<{ instance: KlankerInstance; workspac
           {data.rules_budget.truncated && <span className="text-amber-500"> · {t("Rules truncated in fast turns")}</span>}
         </div>
       )}
-      {data.quarantined.length > 0 && (
+      {quarantined.length > 0 && (
         <div className="flex flex-col gap-1" data-testid="health-quarantined-list">
           <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Quarantined")}</div>
           <div className="flex flex-col gap-0.5 font-mono text-[10px] text-ink-dim">
-            {data.quarantined.map((path) => <div key={path}>{path}</div>)}
+            {quarantined.map((path) => <div key={path}>{path}</div>)}
           </div>
         </div>
       )}
-      {data.skill_warnings.length > 0 && (
+      {skillWarnings.length > 0 && (
         <div className="flex flex-col gap-1" data-testid="health-skill-warnings">
           <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Skill warnings")}</div>
           <div className="flex flex-col gap-0.5 text-[10px] text-ink-dim">
-            {data.skill_warnings.map((warning, index) => (
+            {skillWarnings.map((warning, index) => (
               <div key={`${warning.path}:${warning.code}:${index}`}>
                 <span className="font-mono">{warning.path}</span>: {warning.message}
               </div>

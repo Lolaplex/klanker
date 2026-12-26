@@ -182,7 +182,7 @@ describe("sync v2 calm workspace badges", () => {
       assert.equal(document.querySelector('[data-sync-badge]'), null, "active own replicated workspace rendered a badge in the trigger");
       assert.ok(document.querySelector('[data-testid="sync-progress-pill"]'), "live sync progress pill missing from switcher trigger");
       assert.equal(document.querySelectorAll('[data-testid="sync-progress-pill"]').length, 1, "closed footer rendered duplicate progress pills");
-      assert.ok((document.body.textContent || "").includes("Syncing 4/7…"), "sync progress count missing");
+      assert.ok((document.body.textContent || "").includes("Sync 4/7"), "sync progress count missing");
 
       const trigger = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
       await click(trigger);
