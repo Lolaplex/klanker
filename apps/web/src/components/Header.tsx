@@ -5,7 +5,7 @@ import { BottomSheet } from "./ui/BottomSheet";
 import type { HostBinding, HostRow } from "../hostPicker";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 import { HostPicker } from "./HostPicker";
-import { SyncBadge, WorkspaceSwitcherMenu, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
+import { WorkspaceSwitcherMenu, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { t as tr, useI18n } from "../i18n";
@@ -315,7 +315,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
     ));
   };
 
-  const activeWorkspaceBadge = workspaceMenu?.activeWs ? workspaceMenu.badgeOf(workspaceMenu.activeWs) : null;
   const renderWorkspaceContext = () => {
     if (!workspaceMenu) {
       return (
@@ -339,11 +338,10 @@ const HeaderBase: React.FC<HeaderProps> = ({
             aria-label={tr("Switch workspace")}
             data-testid="workspace-context-label"
             data-mobile-workspace-switcher="true"
-            className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
+            className="inline-flex min-h-[36px] max-w-[160px] items-center gap-1 rounded-md px-1.5 py-1 text-left text-[12px] font-medium transition-colors hover:bg-hover"
           >
-            <span className="min-w-0 flex-1 truncate text-ink-secondary">{workspaceText}</span>
-            {activeWorkspaceBadge ? <SyncBadge badge={activeWorkspaceBadge} /> : null}
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-dim" aria-hidden="true" />
+            <span className="min-w-0 truncate text-ink-secondary">{workspaceText}</span>
+            <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" aria-hidden="true" />
           </button>
         }
       >

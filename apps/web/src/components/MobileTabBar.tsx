@@ -74,12 +74,14 @@ export function MobileTabBar({
     <nav
       aria-label="Primary"
       data-testid="mobile-tabbar"
-      className="flex md:hidden h-14 shrink-0 items-stretch overflow-hidden border-t border-subtle bg-main"
-      style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+      className="flex md:hidden shrink-0 overflow-hidden border-t border-subtle bg-main"
+      style={{ paddingBottom: "var(--sab, env(safe-area-inset-bottom, 0px))" }}
     >
-      {CORE_ENTRIES.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
-      {favorite ? renderTab({ id: favorite.viewId, label: favorite.label, navEntry: favorite }) : null}
-      {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navMore"), icon: PLUGIN_MANAGER_ENTRY.icon })}
+      <div className="flex h-14 w-full items-stretch">
+        {CORE_ENTRIES.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
+        {favorite ? renderTab({ id: favorite.viewId, label: favorite.label, navEntry: favorite }) : null}
+        {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navMore"), icon: PLUGIN_MANAGER_ENTRY.icon })}
+      </div>
     </nav>
   );
 }
