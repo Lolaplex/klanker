@@ -444,6 +444,14 @@ def _build_fast_system_prompt(
             "Hard rules from local agent memory (follow these; they are not tool output):\n"
             + hard_rules
         )
+    try:
+        from .router import router_prompt_block
+
+        router_block = router_prompt_block(ws)
+    except Exception:  # noqa: BLE001 - router block is additive; never break the prompt
+        router_block = ""
+    if router_block:
+        parts.append(router_block)
     return "\n\n".join(parts)
 
 

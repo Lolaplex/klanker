@@ -613,6 +613,12 @@ def build_parser() -> argparse.ArgumentParser:
     ws_privacy_heal.add_argument(
         "--yes", action="store_true",
         help="Confirm healing every scan-confirmed workspace (never automatic)")
+    ws_router = ws_sub.add_parser("router", help="Print the computed workspace router block")
+    ws_router.add_argument(
+        "--workspace", default="",
+        help="Workspace id (defaults to active workspace)")
+    ws_router.add_argument(
+        "--json", action="store_true", help="Emit JSON payload")
 
     # 3f. Hub link operator repair commands
     hub_p = sub.add_parser("hub", help="Manage paired hub links")
@@ -1213,6 +1219,20 @@ def main(argv: list[str] | None = None) -> int:
                 "invite": wshare.cmd_ws_invite,
                 "join": wshare.cmd_ws_join,
             }[cmd](args)
+        if cmd == "router":
+            from .router import router_payload
+
+            ws_ref = getattr(args, "workspace", "") or ""
+            if ws_ref and not host.workspace_exists(ws_ref):
+                print(f"Error: unknown workspace id: {ws_ref!r}", file=sys.stderr)
+                return 2
+            ws = host.workspace(ws_ref) if ws_ref else host.select_workspace()
+            payload = router_payload(ws)
+            if getattr(args, "json", False):
+                print(json.dumps(payload, indent=2))
+            else:
+                print(payload["block"] or "(empty workspace router)")
+            return 0
         if cmd == "privacy":
             from . import wshare
 
