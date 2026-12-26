@@ -107,6 +107,13 @@ export function collectBundleMetrics(distDir = path.join(webRoot, "dist")) {
       error: "",
     };
   }
+  const legacyKatexFonts = files.filter((name) => /^KaTeX_.*\.(?:ttf|woff)$/i.test(name)).sort();
+  metrics.legacyKatexFonts = {
+    key: "legacyKatexFonts",
+    label: "legacy katex fonts",
+    files: legacyKatexFonts,
+    count: legacyKatexFonts.length,
+  };
   return metrics;
 }
 
@@ -139,6 +146,19 @@ export function evaluateBundleBudget(metrics, budgets = loadBudgets()) {
         : `${metric.file}: ${kind.label} ${metric.bytes} bytes > ${budget} bytes budget (over by ${overBy} bytes)`,
     };
   }
+  const legacyCount = metrics.legacyKatexFonts?.count ?? 0;
+  const legacyFiles = metrics.legacyKatexFonts?.files ?? [];
+  checks.legacyKatexFonts = {
+    ok: legacyCount === 0,
+    status: legacyCount === 0 ? "pass" : "exceeded",
+    file: legacyFiles.join(", "),
+    actual: legacyCount,
+    budget: 0,
+    message:
+      legacyCount === 0
+        ? "legacy katex fonts: 0 .ttf/.woff files (woff2 only)"
+        : `legacy katex fonts: found ${legacyCount} forbidden .ttf/.woff file(s): ${legacyFiles.slice(0, 3).join(", ")}`,
+  };
   return { ok: Object.values(checks).every((check) => check.ok), checks };
 }
 
@@ -155,6 +175,9 @@ export function formatBudgetResult(result) {
     } else {
       lines.push(`  ${check.message} (${kib(check.actual)} / ${kib(check.budget)} KiB)`);
     }
+  }
+  if (result.checks.legacyKatexFonts) {
+    lines.push(`  ${result.checks.legacyKatexFonts.message}`);
   }
   return lines.join("\n");
 }

@@ -134,6 +134,93 @@ class TestExtractAndPrune(unittest.TestCase):
             self.assertFalse((sp / "pkg" / "tests").exists())
             self.assertTrue((sp / "pkg" / "keep.py").is_file())
 
+    def test_prune_strips_tcl_locales_dead_stdlib_and_pip_windows(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            py = out / "python"
+            (py / "tcl" / "tcl8.6" / "msgs").mkdir(parents=True)
+            (py / "tcl" / "tcl8.6" / "msgs" / "af.msg").write_text("afrikaans", encoding="utf-8")
+            (py / "DLLs").mkdir(parents=True)
+            (py / "DLLs" / "tcl86t.dll").write_bytes(b"dll")
+            (py / "DLLs" / "tk86t.dll").write_bytes(b"dll")
+            (py / "DLLs" / "_tkinter.pyd").write_bytes(b"pyd")
+            (py / "DLLs" / "sqlite3.dll").write_bytes(b"keep")
+            (py / "include").mkdir()
+            (py / "include" / "Python.h").write_bytes(b"h")
+            (py / "libs").mkdir()
+            (py / "libs" / "python312.lib").write_bytes(b"lib")
+            (py / "Lib" / "idlelib").mkdir(parents=True)
+            (py / "Lib" / "ensurepip").mkdir(parents=True)
+            (py / "Lib" / "tkinter").mkdir(parents=True)
+            (py / "Lib" / "pydoc_data").mkdir(parents=True)
+            (py / "Lib" / "venv").mkdir(parents=True)
+            (py / "Lib" / "turtle.py").write_bytes(b"t")
+            sp = py / "Lib" / "site-packages"
+            (sp / "pip").mkdir(parents=True)
+            (sp / "pip-24.0.dist-info").mkdir(parents=True)
+            (sp / "setuptools").mkdir(parents=True)
+            (sp / "tzdata").mkdir(parents=True)
+            (sp / "tzdata" / "zoneinfo.py").write_bytes(b"keep-on-win")
+            (py / "Scripts").mkdir(parents=True)
+            (py / "Scripts" / "pip.exe").write_bytes(b"pip")
+
+            br.prune(out)
+
+            for gone in (
+                py / "tcl",
+                py / "DLLs" / "tcl86t.dll",
+                py / "DLLs" / "tk86t.dll",
+                py / "DLLs" / "_tkinter.pyd",
+                py / "include",
+                py / "libs",
+                py / "Lib" / "idlelib",
+                py / "Lib" / "ensurepip",
+                py / "Lib" / "tkinter",
+                py / "Lib" / "pydoc_data",
+                py / "Lib" / "venv",
+                py / "Lib" / "turtle.py",
+                sp / "pip",
+                sp / "pip-24.0.dist-info",
+                sp / "setuptools",
+                py / "Scripts" / "pip.exe",
+            ):
+                self.assertFalse(gone.exists(), f"expected {gone} to be pruned")
+            self.assertTrue((py / "DLLs" / "sqlite3.dll").is_file())
+            self.assertTrue((sp / "tzdata" / "zoneinfo.py").is_file())
+
+    def test_prune_strips_tcl_dead_stdlib_and_pip_unix(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            py = out / "python"
+            (py / "lib" / "tcl8.6" / "msgs").mkdir(parents=True)
+            (py / "lib" / "tcl8.6" / "msgs" / "af.msg").write_text("af", encoding="utf-8")
+            (py / "lib" / "libtcl8.6.dylib").write_bytes(b"dylib")
+            (py / "lib" / "python3.12" / "tkinter").mkdir(parents=True)
+            (py / "lib" / "python3.12" / "idlelib").mkdir(parents=True)
+            (py / "lib" / "python3.12" / "lib-dynload").mkdir(parents=True)
+            (py / "lib" / "python3.12" / "lib-dynload" / "_tkinter.cpython-312-darwin.so").write_bytes(b"so")
+            (py / "lib" / "python3.12" / "lib-dynload" / "_sqlite3.cpython-312-darwin.so").write_bytes(b"keep")
+            sp = py / "lib" / "python3.12" / "site-packages"
+            (sp / "pip").mkdir(parents=True)
+            (sp / "klanker").mkdir(parents=True)
+            (sp / "klanker" / "__init__.py").write_bytes(b"ok")
+            (py / "bin").mkdir(parents=True)
+            (py / "bin" / "pip3").write_bytes(b"pip")
+            (py / "bin" / "python3").write_bytes(b"py")
+
+            br.prune(out)
+
+            self.assertFalse((py / "lib" / "tcl8.6").exists())
+            self.assertFalse((py / "lib" / "libtcl8.6.dylib").exists())
+            self.assertFalse((py / "lib" / "python3.12" / "tkinter").exists())
+            self.assertFalse((py / "lib" / "python3.12" / "idlelib").exists())
+            self.assertFalse((py / "lib" / "python3.12" / "lib-dynload" / "_tkinter.cpython-312-darwin.so").exists())
+            self.assertFalse((sp / "pip").exists())
+            self.assertFalse((py / "bin" / "pip3").exists())
+            self.assertTrue((py / "lib" / "python3.12" / "lib-dynload" / "_sqlite3.cpython-312-darwin.so").is_file())
+            self.assertTrue((sp / "klanker" / "__init__.py").is_file())
+            self.assertTrue((py / "bin" / "python3").is_file())
+
 
 class TestSuitePackages(unittest.TestCase):
     def test_order_follows_pyproject_and_canonical_dag(self):

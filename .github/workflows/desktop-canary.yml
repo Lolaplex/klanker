@@ -133,11 +133,32 @@ jobs:
             --target "${TARGET_TRIPLE}" \
             --suite-root "$GITHUB_WORKSPACE/suite"
 
-      - name: Smoke-test bundled Windows runtime
+      - name: Smoke-test & bloat-gate bundled Windows runtime
         shell: bash
         run: |
-          klanker/apps/desktop/src-tauri/resources/runtime/python/python.exe -c \
+          RUNTIME_DIR="klanker/apps/desktop/src-tauri/resources/runtime/python"
+          "${RUNTIME_DIR}/python.exe" -c \
             "import klanker.mgmt, klanker.mission_http, klanker.session, agents_store.mission_store, agents_store.registry; assert agents_store.registry.kernel_proposal_sha256() == agents_store.registry.KERNEL_PROPOSAL_SHA256; print('BUNDLED RUNTIME SMOKE OK')"
+          python - "${RUNTIME_DIR}" <<'PYEOF'
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          forbidden = [
+              root / "tcl",
+              root / "include",
+              root / "libs",
+              root / "Lib" / "tkinter",
+              root / "Lib" / "idlelib",
+              root / "Lib" / "ensurepip",
+              root / "Lib" / "site-packages" / "pip",
+          ]
+          found = [str(p) for p in forbidden if p.exists()]
+          if found:
+              raise SystemExit(f"bloat gate failed — forbidden paths present: {found}")
+          total_mb = sum(f.stat().st_size for f in root.rglob("*") if f.is_file()) / (1024 * 1024)
+          print(f"BUNDLED RUNTIME SIZE: {total_mb:.1f} MB (budget: 110.0 MB)")
+          if total_mb > 110.0:
+              raise SystemExit(f"bloat gate failed — runtime {total_mb:.1f} MB > 110.0 MB")
+          PYEOF
 
       - name: Stamp canary version + updater endpoint
         working-directory: klanker/apps/desktop
@@ -147,6 +168,7 @@ jobs:
           {
             "version": "0.3.0-${GITHUB_RUN_NUMBER}",
             "bundle": {
+              "targets": ["nsis"],
               "createUpdaterArtifacts": true,
               "resources": ["resources/runtime"]
             },

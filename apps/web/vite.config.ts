@@ -1,11 +1,35 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { quietLocalProxyOptions } from "./src/lib/viteProxy";
 
 const relay = process.env.VITE_RELAY_URL || "http://127.0.0.1:8787";
 
+// All supported targets (Chromium, Firefox, Safari, WebView2, WKWebView)
+// support WOFF2; KaTeX's legacy .ttf and .woff fallbacks add ~798 KB of dead
+// bytes to web dist, PyPI wheel, Docker image, and desktop installers.
+function stripLegacyKatexFonts(): Plugin {
+  return {
+    name: "strip-legacy-katex-fonts",
+    enforce: "post",
+    generateBundle(_options, bundle) {
+      for (const key of Object.keys(bundle)) {
+        if (/KaTeX_.*\.(?:ttf|woff)$/i.test(key)) {
+          delete bundle[key];
+        }
+      }
+      for (const item of Object.values(bundle)) {
+        if (item.type === "asset" && item.fileName.endsWith(".css") && typeof item.source === "string") {
+          item.source = item.source
+            .replace(/,\s*url\([^)]*KaTeX_[^)]*\.(?:woff|ttf)[^)]*\)\s*format\([^)]*\)/gi, "")
+            .replace(/url\([^)]*KaTeX_[^)]*\.(?:woff|ttf)[^)]*\)\s*format\([^)]*\)\s*,\s*/gi, "");
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), stripLegacyKatexFonts()],
   optimizeDeps: {
     // Pre-bundle @base-ui/react subpath exports up front so adding a new
     // subpath never triggers a mid-boot 504 Outdated Optimize Dep in tauri dev.

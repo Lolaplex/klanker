@@ -92,13 +92,16 @@ RUN if [ "$SUITE_REF" = "main" ]; then export KLANKER_RELEASE=1; fi; \
     pip install --no-cache-dir --no-deps .
 
 # Strip everything the runtime never executes: pip/setuptools inside the venv,
-# byte-compiled caches and test suites shipped inside third-party packages.
+# tzdata (redundant on Linux where /usr/share/zoneinfo exists), byte-compiled
+# caches and test suites shipped inside third-party packages.
 RUN rm -rf /opt/venv/lib/python3.12/site-packages/pip \
            /opt/venv/lib/python3.12/site-packages/pip-*.dist-info \
            /opt/venv/lib/python3.12/site-packages/setuptools \
            /opt/venv/lib/python3.12/site-packages/setuptools-*.dist-info \
            /opt/venv/lib/python3.12/site-packages/pkg_resources \
            /opt/venv/lib/python3.12/site-packages/_distutils_hack \
+           /opt/venv/lib/python3.12/site-packages/tzdata \
+           /opt/venv/lib/python3.12/site-packages/tzdata-*.dist-info \
            /opt/venv/bin/pip* \
     && find /opt/venv -type d -name __pycache__ -prune -exec rm -rf {} + \
     && find /opt/venv -type d -name tests -prune -exec rm -rf {} + 2>/dev/null || true
@@ -125,12 +128,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
     && git -C perl-gate worktree list \
     && rm -rf /tmp/perl-gate
 
-COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
+# Optional static docker CLI (~43 MB): off by default (hosts needing
+# docker-in-docker can pass --build-arg INSTALL_DOCKER_CLI=1 or bind-mount
+# /usr/local/bin/docker).
+ARG INSTALL_DOCKER_CLI=0
+RUN --mount=type=bind,from=dockercli,source=/usr/local/bin/docker,target=/tmp/docker \
+    if [ "$INSTALL_DOCKER_CLI" = "1" ]; then \
+        cp /tmp/docker /usr/local/bin/docker && chmod +x /usr/local/bin/docker; \
+    fi
 
 # Strip base-image weight the runtime never uses: pip, idle, the stdlib test
-# package, tkinter/turtle, ensurepip, plus dead stdlib (2to3 was removed in
-# 3.13, pydoc's data files, the venv builder — there is no pip in the image
-# to populate a venv with anyway). Saves ~26 MB of dead bytes per pull.
+# package, tkinter/turtle, ensurepip, dead stdlib (2to3, pydoc_data, venv,
+# unittest), plus Debian docs/completions. Saves ~30 MB of dead bytes per pull.
 RUN rm -rf /usr/local/lib/python3.12/idlelib \
            /usr/local/lib/python3.12/test \
            /usr/local/lib/python3.12/tkinter \
@@ -140,11 +149,16 @@ RUN rm -rf /usr/local/lib/python3.12/idlelib \
            /usr/local/lib/python3.12/lib2to3 \
            /usr/local/lib/python3.12/pydoc_data \
            /usr/local/lib/python3.12/venv \
+           /usr/local/lib/python3.12/unittest \
            /usr/local/lib/python3.12/site-packages/pip \
            /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
            /usr/local/lib/python3.12/site-packages/setuptools \
            /usr/local/lib/python3.12/site-packages/pkg_resources \
-           /usr/local/bin/pip* 2>/dev/null || true
+           /usr/local/bin/pip* \
+           /usr/share/doc \
+           /usr/share/gitweb \
+           /usr/share/bash-completion \
+           /usr/share/common-licenses 2>/dev/null || true
 
 # Optional ACP agent for agents-relay acp-run: INSTALL_DEVIN=1 bakes
 # devin-cli into the image (AGENTS_ACP_CMD="devin acp"; credentials live

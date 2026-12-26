@@ -23,7 +23,6 @@
     "updater:default",
     "notification:default",
     "autostart:default",
-    "global-shortcut:default",
-    "mcp-bridge:default"
+    "global-shortcut:default"
   ]
 }
