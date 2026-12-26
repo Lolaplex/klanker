@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { Check, ChevronDown, Folder, Plus, Users } from "lucide-react";
+import { Check, Folder, Plus, Users } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge } from "../wsTree";
 import { loadWorkspaceOrder, resolveWorkspaceOrder } from "../lib/workspaceOrder";
 import { AdaptivePopover, type AdaptivePopoverHelpers } from "./ui/AdaptivePopover";
 import { SyncBadge } from "./WorkspaceSwitcherMenu";
-import { useI18n } from "../i18n";
+import { t as tr, useI18n } from "../i18n";
 
 const WORKSPACE_ORDER_EVENT = "klanker:workspace-order-changed";
 
@@ -111,6 +111,7 @@ export function OrchestratorTargetChip({
   const savedOrder = useSavedOrder();
   if (workspaces.length <= 1 || !activeWs) return null;
   const badge = badgeOf(activeWs);
+  const label = activeWs.label || activeWs.id;
   const ordered = resolveWorkspaceOrder(workspaces, savedOrder);
   const list = ({ close }: AdaptivePopoverHelpers) => (
     <div className="flex flex-col gap-0.5">
@@ -153,16 +154,16 @@ export function OrchestratorTargetChip({
         <button
           type="button"
           data-testid="orchestrator-target-chip"
-          aria-label={t("Target workspace")}
-          className="inline-flex h-7 max-w-[160px] items-center gap-1 rounded-md border border-subtle bg-surface px-2 text-[11px] text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary"
+          title={tr("Target workspace: {label}", { label })}
+          aria-label={tr("Target workspace: {label}", { label })}
+          className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:w-8"
         >
+          <Folder className="h-4 w-4 md:h-3.5 md:w-3.5" />
           {badge.kind === "shared" ? (
-            <Users className="h-3 w-3 shrink-0 text-accent" />
+            <Users className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-main text-accent" />
           ) : (
-            <Folder className="h-3 w-3 shrink-0 text-ink-dim" />
+            <span className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-accent" />
           )}
-          <span className="min-w-0 flex-1 truncate">{activeWs.label || activeWs.id}</span>
-          <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
         </button>
       }
     >

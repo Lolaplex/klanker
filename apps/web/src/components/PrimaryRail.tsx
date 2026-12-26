@@ -1,10 +1,10 @@
 import React, { Suspense } from "react";
-import { Archive, MessageSquare, Pencil, Plus, Puzzle, Rocket, Settings2, Share2, Users } from "lucide-react";
+import { Archive, FolderKanban, MessageSquare, Pencil, Plus, Puzzle, Rocket, Settings2, Share2, UserPlus, Users } from "lucide-react";
 import type { SyncStatus, WorkspaceRow } from "../types/klanker";
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
 import type { WsBadge } from "../wsTree";
-import { WorkspaceSwitcherFooter } from "./WorkspaceSwitcherFooter";
+import { SyncProgressPill, syncProgressActive } from "./WorkspaceSwitcherMenu";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { useI18n } from "../i18n";
 import type { ShellMode } from "../shellMode";
@@ -16,14 +16,11 @@ const ChatSidebarView = React.lazy(() =>
 const OrchestratorTopicsList = React.lazy(() =>
   import("./OrchestratorTopicsList").then((mod) => ({ default: mod.OrchestratorTopicsList })),
 );
-const OrchestratorWorkspacesStrip = React.lazy(() =>
-  import("./OrchestratorWorkspacesStrip").then((mod) => ({ default: mod.OrchestratorWorkspacesStrip })),
-);
 
 /** Primary navigation surfaces. `herder` is the single user-plane Klanker
  *  stream; voice is deliberately absent because live voice is an overlay,
  *  never a competing surface. */
-export type CorePrimaryView = "herder" | "computer-use" | "missions" | "plugins" | "specialists";
+export type CorePrimaryView = "herder" | "computer-use" | "missions" | "plugins" | "specialists" | "workspaces";
 export type PrimaryView = CorePrimaryView | `plugin:${string}`;
 
 export interface PrimaryRailProps {
@@ -61,6 +58,7 @@ export interface PrimaryRailProps {
   onSwitchWorkspace: (ws: string) => void;
   onNewWorkspace: () => void;
   onJoinWorkspace?: () => void;
+  onOpenSyncSettings?: () => void;
   onWorkspaceSettings: (ws: string) => void;
   onWorkspaceShare?: (ws: string) => void;
   onWorkspaceRename?: (ws: string) => void;
@@ -114,6 +112,7 @@ export function PrimaryRail({
   onSwitchWorkspace,
   onNewWorkspace,
   onJoinWorkspace,
+  onOpenSyncSettings,
   onWorkspaceSettings,
   onWorkspaceShare,
   onWorkspaceRename,
@@ -322,18 +321,7 @@ export function PrimaryRail({
           ) : null}
         </React.Fragment>
       ))}
-      {!collapsed && workspaces.length > 1 ? (
-        <Suspense fallback={null}>
-          <OrchestratorWorkspacesStrip
-            workspaces={workspaces}
-            activeWsId={activeWs?.id}
-            badgeOf={badgeOf}
-            onSwitchWorkspace={onSwitchWorkspace}
-            onNewWorkspace={onNewWorkspace}
-            onWorkspaceMenu={(e, w) => openWorkspaceMenu(e, w)}
-          />
-        </Suspense>
-      ) : null}
+      {renderNavItem({ id: "workspaces", label: t("Workspaces"), icon: FolderKanban })}
       {pluginEntries.map((entry) => renderNavItem({
         id: entry.viewId,
         label: entry.label,
@@ -404,19 +392,37 @@ export function PrimaryRail({
         </div>
       ) : null}
       <div className="mt-auto flex w-full flex-col items-stretch" data-testid="primary-rail-footer">
-        <WorkspaceSwitcherFooter
-          workspaces={workspaces}
-          activeWs={activeWs}
-          syncStatus={syncStatus}
-          badgeOf={badgeOf}
-          iconMode={collapsed}
-          onSwitchWorkspace={onSwitchWorkspace}
-          onNewWorkspace={onNewWorkspace}
-          onJoinWorkspace={onJoinWorkspace}
-          onWorkspaceSettings={onWorkspaceSettings}
-          onWorkspaceShare={onWorkspaceShare}
-          onWorkspaceMenu={openWorkspaceMenu}
-        />
+        <div className="border-t border-subtle p-2 flex flex-col gap-1" data-testid="rail-workspace-actions">
+          {syncProgressActive(syncStatus) ? (
+            <SyncProgressPill syncStatus={syncStatus} onClick={onOpenSyncSettings} />
+          ) : null}
+          {onNewWorkspace ? (
+            <button
+              type="button"
+              aria-label={t("New workspace")}
+              title={t("New workspace")}
+              data-testid="rail-new-workspace"
+              onClick={onNewWorkspace}
+              className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center self-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">+ {t("New workspace")}</span>}
+            </button>
+          ) : null}
+          {onJoinWorkspace ? (
+            <button
+              type="button"
+              aria-label={t("Join")}
+              title={t("Join")}
+              data-testid="rail-join-workspace"
+              onClick={onJoinWorkspace}
+              className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center self-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
+            >
+              <UserPlus className="h-4 w-4 shrink-0" />
+              {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{t("Join")}</span>}
+            </button>
+          ) : null}
+        </div>
       </div>
     </nav>
   );

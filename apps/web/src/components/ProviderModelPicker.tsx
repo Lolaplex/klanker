@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Brain, Check, ChevronDown, RefreshCw, Star, Zap } from "lucide-react";
+import { Brain, Check, ChevronDown, Monitor, RefreshCw, Star, Zap } from "lucide-react";
+import type { HostBinding, HostRow } from "../hostPicker";
 import type { ExecutionOptions, ModelPick, ProviderRow } from "../types/klanker";
 import { groupRows, isStarred, parseFreeId, pickerEligible, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
 import { modelDisplayLabel, prettifyModelId, providerDisplayName } from "../providerDisplay";
@@ -59,6 +60,14 @@ export function cleanDisplayLabel(label: string): string {
   return repeated && /\s/.test(rest.charAt(vendor.length)) ? rest : label;
 }
 
+export interface ModelPickerHostSelector {
+  rows: HostRow[];
+  binding: HostBinding;
+  switching?: boolean;
+  note?: string | null;
+  onSwitch: (deviceId: string) => void;
+}
+
 /**
  * The one model/agent picker. Klanker LLM models stay in MODELS; external
  * ACP coding agents get their own section with expandable agent-owned models.
@@ -78,6 +87,7 @@ export function ProviderModelPicker({
   onRefresh,
   onOpenSettings,
   onExecutionOptionsChange,
+  hostSelector,
 }: {
   providers: ProviderRow[];
   favorites: ModelPick[];
@@ -96,6 +106,9 @@ export function ProviderModelPicker({
    *  selections on the already-active row write through it; everything else
    *  rides the pick commit — both end in the same persist write. */
   onExecutionOptionsChange?: (patch: Partial<ExecutionOptions>) => void;
+  /** Execution-host switcher strip at the popover top — only rendered when
+   *  more than one compute host exists. */
+  hostSelector?: ModelPickerHostSelector | null;
 }) {
   useI18n();
   const [open, setOpen] = useState(false);
@@ -781,7 +794,7 @@ export function ProviderModelPicker({
           {...(placement === "composer" ? pillHoverProps : {})}
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
             placement === "composer"
-              ? "h-10 min-w-0 max-w-[55vw] shrink md:h-8 md:max-w-[260px]"
+              ? "h-10 min-w-0 max-w-[140px] sm:max-w-[220px] shrink md:h-8"
               : "h-8 max-w-[220px]"
           } ${
             disabled
@@ -819,6 +832,42 @@ export function ProviderModelPicker({
         </button>
       }
     >
+      {hostSelector && hostSelector.rows.length > 1 ? (
+        <div className="border-b border-subtle px-2.5 py-2" data-testid="model-picker-host-section">
+          <div className="flex items-center justify-between text-[9px] uppercase tracking-wider text-ink-muted">
+            <span className="inline-flex items-center gap-1">
+              <Monitor className="h-3 w-3" />
+              {tr("Execution device")}
+            </span>
+            <span>{hostSelector.switching ? tr("switching…") : ""}</span>
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {hostSelector.rows.map((r) => {
+              const selected = hostSelector.binding.kind !== "unbound" && r.deviceId === hostSelector.binding.host;
+              const locked = hostSelector.binding.kind === "locked" || !!hostSelector.switching;
+              return (
+                <button
+                  type="button"
+                  key={r.deviceId}
+                  disabled={locked || selected}
+                  data-testid={`model-picker-host-${r.deviceId}`}
+                  onClick={() => hostSelector.onSwitch(r.deviceId)}
+                  className={`inline-flex min-w-0 max-w-[140px] items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] disabled:opacity-60 ${
+                    selected
+                      ? "border-strong bg-elevated text-ink-primary"
+                      : "border-subtle text-ink-secondary hover:border-strong hover:text-ink-primary"
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${r.online ? "bg-accent" : "bg-hover"}`} />
+                  <span className="min-w-0 truncate">{r.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          {hostSelector.note ? <div className="mt-1 truncate text-[9px] text-ink-muted">{hostSelector.note}</div> : null}
+        </div>
+      ) : null}
+
       <div className={`${effortDrill ? "hidden " : ""}flex items-center gap-1 border-b border-subtle p-2`}>
         <input
           ref={inputRef}
