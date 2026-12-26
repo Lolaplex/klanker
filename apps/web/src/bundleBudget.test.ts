@@ -58,4 +58,17 @@ describe("bundle budget gate", () => {
       rmSync(fixture.root, { recursive: true, force: true });
     }
   });
+
+  it("fails if legacy KaTeX .ttf or .woff fonts creep back into dist/assets", () => {
+    const fixture = fixtureDist({ entryJs: 90, vendorReact: 90, entryCss: 80 });
+    try {
+      writeFileSync(path.join(fixture.dist, "assets", "KaTeX_Main-Regular-abc.ttf"), Buffer.alloc(10));
+      const result = checkBundleBudget(fixture.dist, testBudgets);
+      assert.equal(result.ok, false);
+      assert.equal(result.checks.legacyKatexFonts.status, "exceeded");
+      assert.ok(formatBudgetResult(result).includes("KaTeX_Main-Regular-abc.ttf"));
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
 });

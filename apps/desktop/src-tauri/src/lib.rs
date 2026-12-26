@@ -295,9 +295,9 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_updater::Builder::new().build());
-    // Dev builds only: MCP bridge for agent automation of the webview.
-    // Never linked into release artifacts.
-    #[cfg(debug_assertions)]
+    // Dev builds only (opt-in via `--features mcp-bridge`): MCP bridge for
+    // agent automation of the webview. Never compiled or linked in release.
+    #[cfg(all(debug_assertions, feature = "mcp-bridge"))]
     let builder = builder.plugin(tauri_plugin_mcp_bridge::init());
     builder
         .on_page_load(|webview, payload| {

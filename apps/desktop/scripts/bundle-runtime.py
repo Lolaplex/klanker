@@ -247,9 +247,107 @@ def install_wheels(python_exe: Path, wheels_dir: Path, packages: list[str]) -> N
 
 
 def prune(out: Path) -> int:
-    """Strip __pycache__/*.pyc/*.pyo and site-packages tests/ trees.
+    """Strip caches, tests, Tcl/Tk (and its 750+ locale/tzdata msgs such as
+    af.msg), unused stdlib tooling, C headers/libs, and installer tools
+    (pip/setuptools/wheel) from the staged python-build-standalone runtime.
     Returns the number of removed paths."""
     removed = 0
+    py_root = out / "python"
+
+    def _rm(p: Path) -> None:
+        nonlocal removed
+        if not p.exists() and not p.is_symlink():
+            return
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            p.unlink(missing_ok=True)
+        removed += 1
+
+    # 1. Top-level dead directories in python-build-standalone (Windows + Unix)
+    for rel in (
+        "tcl",
+        "include",
+        "libs",
+        "share",
+        "Lib/tkinter",
+        "Lib/idlelib",
+        "Lib/ensurepip",
+        "Lib/pydoc_data",
+        "Lib/venv",
+        "Lib/turtledemo",
+        "Lib/turtle.py",
+        "Lib/test",
+        "Lib/lib2to3",
+    ):
+        _rm(py_root / rel)
+
+    # 2. Windows Tcl/Tk DLLs & Scripts/pip*
+    dlls = py_root / "DLLs"
+    if dlls.is_dir():
+        for pattern in ("tcl*.dll", "tk*.dll", "_tkinter*.pyd"):
+            for match in dlls.glob(pattern):
+                _rm(match)
+    scripts = py_root / "Scripts"
+    if scripts.is_dir():
+        for match in scripts.glob("pip*"):
+            _rm(match)
+
+    # 3. Unix (macOS/Linux) Tcl/Tk libs, stdlib dead weight & bin/pip*
+    unix_lib = py_root / "lib"
+    if unix_lib.is_dir():
+        for pattern in ("tcl*", "tk*", "libtcl*", "libtk*", "itcl*", "tdbc*", "thread*"):
+            for match in unix_lib.glob(pattern):
+                _rm(match)
+        for pydir in unix_lib.glob("python3.*"):
+            if not pydir.is_dir():
+                continue
+            for rel in (
+                "tkinter",
+                "idlelib",
+                "ensurepip",
+                "pydoc_data",
+                "venv",
+                "turtledemo",
+                "turtle.py",
+                "test",
+                "lib2to3",
+            ):
+                _rm(pydir / rel)
+            dynload = pydir / "lib-dynload"
+            if dynload.is_dir():
+                for match in dynload.glob("_tkinter*"):
+                    _rm(match)
+    unix_bin = py_root / "bin"
+    if unix_bin.is_dir():
+        for match in unix_bin.glob("pip*"):
+            _rm(match)
+
+    # 4. Installer-only packages in site-packages (Windows + Unix)
+    site_pkg_dirs: list[Path] = []
+    win_sp = py_root / "Lib" / "site-packages"
+    if win_sp.is_dir():
+        site_pkg_dirs.append(win_sp)
+    if unix_lib.is_dir():
+        for sp in unix_lib.glob("python3.*/site-packages"):
+            if sp.is_dir():
+                site_pkg_dirs.append(sp)
+    for sp in site_pkg_dirs:
+        for pattern in (
+            "pip",
+            "pip-*.dist-info",
+            "setuptools",
+            "setuptools-*.dist-info",
+            "pkg_resources",
+            "_distutils_hack",
+            "distutils-precedence.pth",
+            "wheel",
+            "wheel-*.dist-info",
+        ):
+            for match in sp.glob(pattern):
+                _rm(match)
+
+    # 5. Bytecode caches and third-party test suites
     for root, dirs, files in os.walk(out):
         rootp = Path(root)
         for d in list(dirs):
