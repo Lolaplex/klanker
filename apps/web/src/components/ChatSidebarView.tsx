@@ -1,8 +1,14 @@
-import { useMemo, useRef, useState } from "react";
-import { MessageSquare, Pencil, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, MessageSquare, Pencil, Plus, Settings2, Trash2 } from "lucide-react";
 import type { SessionRow } from "./KlankerList";
+import type { WorkspaceRow } from "../types/klanker";
+import type { WsBadge } from "../wsTree";
+import { SyncBadge } from "./WorkspaceSwitcherMenu";
+import { loadWorkspaceOrder, resolveWorkspaceOrder } from "../lib/workspaceOrder";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { useI18n } from "../i18n";
+
+export const EXPANDED_WS_STORAGE_KEY = "klanker.sidebar.expanded_ws";
 
 export interface ChatSidebarViewProps {
   sessions: SessionRow[];
@@ -11,6 +17,30 @@ export interface ChatSidebarViewProps {
   onNewChat: () => void;
   onRenameSession?: (row: SessionRow, title: string) => void;
   onDeleteSession?: (row: SessionRow) => void;
+  workspaces?: WorkspaceRow[];
+  activeWsId?: string;
+  sessionsByWorkspace?: Record<string, SessionRow[]>;
+  badgeOf?: (ws: WorkspaceRow) => WsBadge;
+  onSwitchWorkspace?: (wsId: string) => void;
+  onExpandWorkspace?: (wsId: string) => void;
+  onSelectWorkspaceSession?: (wsId: string, row: SessionRow) => void;
+  onNewChatInWorkspace?: (wsId: string) => void;
+  onWorkspaceSettings?: (wsId: string) => void;
+  onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow) => void;
+}
+
+function readExpandedWsIds(): string[] {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(EXPANDED_WS_STORAGE_KEY) : null;
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(parsed)) {
+      const ids = parsed.filter((x): x is string => typeof x === "string" && x.length > 0);
+      if (ids.length) return [...new Set(ids)];
+    }
+  } catch {
+    /* invalid storage falls through to the default */
+  }
+  return [];
 }
 
 function sessionMs(row: SessionRow): number {
@@ -35,12 +65,64 @@ export function ChatSidebarView({
   onNewChat,
   onRenameSession,
   onDeleteSession,
+  workspaces,
+  activeWsId,
+  sessionsByWorkspace,
+  badgeOf,
+  onSwitchWorkspace,
+  onExpandWorkspace,
+  onSelectWorkspaceSession,
+  onNewChatInWorkspace,
+  onWorkspaceSettings,
+  onWorkspaceMenu,
 }: ChatSidebarViewProps) {
   const { t } = useI18n();
   const { openMenu } = useContextMenu();
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const cancelEdit = useRef(false);
+
+  const multiMode = Boolean(workspaces && workspaces.length > 1);
+  const [savedOrder, setSavedOrder] = useState<string[] | null>(() => loadWorkspaceOrder());
+  const [expandedIds, setExpandedIds] = useState<string[]>(() => readExpandedWsIds());
+
+  useEffect(() => {
+    if (!multiMode) return;
+    const refresh = () => setSavedOrder(loadWorkspaceOrder());
+    window.addEventListener("storage", refresh);
+    window.addEventListener("klanker:workspace-order-changed", refresh);
+    return () => {
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("klanker:workspace-order-changed", refresh);
+    };
+  }, [multiMode]);
+
+  const orderedWorkspaces = useMemo(
+    () => (multiMode ? resolveWorkspaceOrder(workspaces ?? [], savedOrder) : []),
+    [multiMode, workspaces, savedOrder],
+  );
+
+  useEffect(() => {
+    if (!multiMode) return;
+    setExpandedIds((prev) => {
+      let next = prev;
+      if (next.length === 0) {
+        const dflt = activeWsId ?? orderedWorkspaces[0]?.id;
+        next = dflt ? [dflt] : [];
+      }
+      if (activeWsId && !next.includes(activeWsId)) next = [...next, activeWsId];
+      return next === prev ? prev : next;
+    });
+  }, [multiMode, activeWsId, orderedWorkspaces]);
+
+  useEffect(() => {
+    if (!multiMode) return;
+    try {
+      localStorage.setItem(EXPANDED_WS_STORAGE_KEY, JSON.stringify(expandedIds));
+    } catch {
+      /* expansion state is a convenience, never a hard failure */
+    }
+  }, [multiMode, expandedIds]);
 
   const groups = useMemo(() => {
     const rows = sessions
@@ -99,9 +181,10 @@ export function ChatSidebarView({
     },
   ];
 
-  const renderRow = (row: SessionRow) => {
+  const renderRow = (row: SessionRow, wsActive?: boolean, wsId?: string) => {
     const key = rowKey(row);
-    const active = key === activeSession || row.session === activeSession || row.chatId === activeSession;
+    const matchesActive = key === activeSession || row.session === activeSession || row.chatId === activeSession;
+    const active = wsId !== undefined ? Boolean(wsActive) && matchesActive : matchesActive;
     if (editingKey === key) {
       return (
         <form
@@ -137,7 +220,10 @@ export function ChatSidebarView({
         data-testid={`chat-sidebar-row-${key}`}
         title={row.label || row.session}
         aria-current={active ? "page" : undefined}
-        onClick={() => onSelectSession(row)}
+        onClick={() => {
+          if (wsId !== undefined && onSelectWorkspaceSession) onSelectWorkspaceSession(wsId, row);
+          else onSelectSession(row);
+        }}
         onContextMenu={(event) => {
           if (!onRenameSession && !onDeleteSession) return;
           openMenu(event, menuItems(row));
@@ -169,13 +255,106 @@ export function ChatSidebarView({
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain" role="list" aria-label={t("Chat")}>
-        {groups.length === 0 ? (
+        {multiMode ? (
+          orderedWorkspaces.map((ws) => {
+            const isWsActive = ws.id === activeWsId;
+            const isExpanded = expandedIds.includes(ws.id);
+            const label = ws.label || ws.id;
+            const badge = badgeOf ? badgeOf(ws) : null;
+            const rows = (sessionsByWorkspace?.[ws.id] ?? (isWsActive ? sessions : []))
+              .filter(isVisibleSession)
+              .slice()
+              .sort((a, b) => sessionMs(b) - sessionMs(a));
+            return (
+              <section key={ws.id} data-testid={`ws-section-${ws.id}`} className="pb-1.5">
+                <div
+                  className={`group flex items-center gap-0.5 rounded-lg px-1 py-0.5 ${
+                    isWsActive
+                      ? "bg-surface-active/60 text-ink-primary"
+                      : "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary"
+                  }`}
+                  onContextMenu={(e) => {
+                    if (onWorkspaceMenu) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onWorkspaceMenu(e, ws);
+                    }
+                  }}
+                >
+                  <button
+                    type="button"
+                    data-testid={`ws-section-toggle-${ws.id}`}
+                    aria-expanded={isExpanded}
+                    className="flex min-h-7 min-w-0 flex-1 items-center gap-1.5 text-left"
+                    onClick={() => {
+                      const expanding = !isExpanded;
+                      setExpandedIds((prev) =>
+                        expanding ? [...new Set([...prev, ws.id])] : prev.filter((id) => id !== ws.id),
+                      );
+                      if (expanding || !isWsActive) {
+                        onSwitchWorkspace?.(ws.id);
+                        onExpandWorkspace?.(ws.id);
+                      }
+                    }}
+                  >
+                    {isExpanded ? (
+                      <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3 shrink-0 text-ink-dim" />
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-[11px] font-semibold">{label}</span>
+                    {badge ? <SyncBadge badge={badge} /> : null}
+                  </button>
+                  {onNewChatInWorkspace ? (
+                    <button
+                      type="button"
+                      data-testid={`ws-section-new-chat-${ws.id}`}
+                      aria-label={t("New chat in {name}", { name: label })}
+                      title={t("New chat in {name}", { name: label })}
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-dim opacity-0 transition-opacity hover:bg-surface-hover hover:text-ink-primary focus-visible:opacity-100 group-hover:opacity-100"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onNewChatInWorkspace(ws.id);
+                      }}
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  ) : null}
+                  {onWorkspaceSettings ? (
+                    <button
+                      type="button"
+                      data-testid={`ws-section-settings-${ws.id}`}
+                      aria-label={t("wsSettings")}
+                      title={t("wsSettings")}
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-dim opacity-0 transition-opacity hover:bg-surface-hover hover:text-ink-primary focus-visible:opacity-100 group-hover:opacity-100"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onWorkspaceSettings(ws.id);
+                      }}
+                    >
+                      <Settings2 className="h-3 w-3" />
+                    </button>
+                  ) : null}
+                </div>
+                {isExpanded ? (
+                  <div data-testid={`ws-section-body-${ws.id}`} className="ml-2.5 mt-0.5 flex flex-col gap-px border-l border-subtle pl-1.5">
+                    {rows.length === 0 ? (
+                      <p className="px-2 py-1 text-[10px] text-ink-dim">{t("No chats yet")}</p>
+                    ) : (
+                      rows.map((row) => renderRow(row, isWsActive, ws.id))
+                    )}
+                  </div>
+                ) : null}
+              </section>
+            );
+          })
+        ) : groups.length === 0 ? (
           <p className="px-2 py-3 text-[11px] text-ink-dim" data-testid="chat-sidebar-empty">{t("No chats yet")}</p>
         ) : (
           groups.map((group) => (
             <section key={group.label} className="pb-2">
               <h3 className="px-2 pb-1 pt-1 text-[9px] font-medium uppercase tracking-wider text-ink-dim">{group.label}</h3>
-              <div className="flex flex-col gap-px">{group.rows.map(renderRow)}</div>
+              <div className="flex flex-col gap-px">{group.rows.map((row) => renderRow(row))}</div>
             </section>
           ))
         )}
