@@ -27,6 +27,7 @@ Router for the living ICM-style map of klanker and the Lolaplex `agents-*` suite
 - [Canonical Machine Identity](objects/machine.md) — physical host vs transport credential
 - [User Plane](objects/user-plane.md) — private per-human replicated state
 - [Workspace](objects/workspace.md) — ownership, membership, policy, lifecycle scope
+- [Workspace Surface](objects/surface.md) — declarative workspace/user surface validation, rules budget, and quarantine
 - [Op Log](objects/oplog.md) — datoms, ordering, cursors, signatures, encryption
 - [Signed Snapshot](objects/snapshot.md) — cold-start/recovery state baseline
 - [Blob](objects/blob.md) — digest-addressed bytes pulled on demand

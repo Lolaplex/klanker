@@ -164,3 +164,25 @@ def skills_report() -> dict[str, Any]:
             if len(parts) == 2 and parts[1] == "SKILL.md" and parts[0] != "projection":
                 names.append(parts[0])
     return {"skills_dir": str(root), "skills": names}
+
+
+def surface_report(ws: Workspace | None = None) -> dict[str, Any]:
+    """Declarative workspace surface validation report for ``klanker sense``."""
+    target = ws if ws is not None else _ws_or_none()
+    if target is None:
+        return {
+            "surface": {
+                "ok": True,
+                "surface": "workspace",
+                "root": "",
+                "hash": "",
+                "entry_count": 0,
+                "error_count": 0,
+                "warning_count": 0,
+                "quarantined": [],
+                "issues": [],
+            }
+        }
+    from .surface import WORKSPACE_SURFACE, check_surface
+
+    return {"surface": check_surface(target.dir, WORKSPACE_SURFACE)}
