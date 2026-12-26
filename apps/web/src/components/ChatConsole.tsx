@@ -1,6 +1,7 @@
 import { Bot, Copy, GitFork, Info, Paperclip, RotateCcw, User, Volume2 } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { focusWithoutScroll, shouldSubmitOnEnter } from "../chatUi";
+import { bundleOversizedMessage, makeTextAttachment, nextPastedFileName, shouldBundlePastedText } from "../longPaste";
 import { api } from "../services/api";
 import { sessionEventsKey } from "../services/sessionCache";
 import { injectSteer, speakText } from "../services/streamExtrasApi";
@@ -420,7 +421,11 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       return true;
     }
     // Relay requires non-empty text; attach-only sends carry a marker.
-    onSendMessage(typed || `attached ${files.length} file${files.length === 1 ? "" : "s"}`, files.length ? files : undefined);
+    const bundled = bundleOversizedMessage(typed, files.map((f) => f.name || ""));
+    const outFiles = files.length ? [...files] : [];
+    const outText = bundled ? bundled.message : typed;
+    if (bundled) outFiles.push(bundled.attachment);
+    onSendMessage(outText || `attached ${outFiles.length} file${outFiles.length === 1 ? "" : "s"}`, outFiles.length ? outFiles : undefined);
     composerInput("");
     setFiles([]);
     return true;
@@ -457,9 +462,17 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   // stays on the default textarea path (klanker#163 U08).
   const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const picked = Array.from(e.clipboardData?.files || []);
-    if (!picked.length) return;
+    if (picked.length) {
+      e.preventDefault();
+      void addFiles(picked);
+      return;
+    }
+    const pastedText = e.clipboardData?.getData("text/plain") || "";
+    if (!shouldBundlePastedText(pastedText)) return;
     e.preventDefault();
-    void addFiles(picked);
+    const name = nextPastedFileName(files.map((f) => f.name || ""));
+    const attachment = makeTextAttachment(pastedText, name);
+    setFiles((cur) => [...cur, attachment]);
   };
 
   const onDrop = (e: React.DragEvent<HTMLFormElement>) => {

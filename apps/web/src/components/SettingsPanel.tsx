@@ -24,7 +24,8 @@ import { providerCatalogKey, providerRowsKey } from "../services/sessionCache";
 import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type QuickAskConfig } from "../services/desktopApi";
 import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 import { LanguageSwitcher } from "./ui/LanguageSwitcher";
-import { useI18n } from "../i18n";
+import { UiScaleSwitcher } from "./ui/UiScaleSwitcher";
+import { useI18n, t as tr } from "../i18n";
 import { readAlwaysShowTelemetry, writeAlwaysShowTelemetry } from "../telemetryPref";
 import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
@@ -350,6 +351,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <div>
                 <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">{t("languageTitle")}</div>
                 <LanguageSwitcher />
+              </div>
+              <div className="border border-subtle rounded-md p-3" data-testid="app-scale-card">
+                <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{tr("Display & font size")}</div>
+                <UiScaleSwitcher />
+                <p className="text-[10px] text-ink-dim mt-1">{tr("Scales text and controls proportionally across the app.")}</p>
               </div>
               <div>
                 <label className="inline-flex min-h-9 items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">

@@ -970,6 +970,15 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "Sync issue": "Sync-Problem",
   "Sync offline": "Sync offline",
 
+
+  // UI scale switcher (wave18)
+  "Display & font size": "Darstellungs- & Schriftgröße",
+  "Scales text and controls proportionally across the app.": "Skaliert Schrift und Bedienelemente proportional in der gesamten App.",
+  "Compact": "Kompakt",
+  "Standard": "Standard",
+  "Large": "Groß",
+  "Extra large": "Sehr groß",
+
   ...deTimelineTranslations,
   ...deStreamTranslations,
   ...deWorkspaceTranslations,
