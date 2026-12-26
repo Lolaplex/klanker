@@ -2784,6 +2784,16 @@ export function App() {
     (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
     (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
   );
+  const composerHostControl = activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? (
+    <HostPicker
+      placement="composer"
+      rows={hostPickerRows(wsHosts)}
+      binding={chatHostBinding}
+      switching={hostSwitching}
+      note={hostNote}
+      onSwitch={(id) => void handleSwitchHost(id)}
+    />
+  ) : undefined;
   const selectedPersonaRow = tree.personasOf(selWs)?.find((p) => p.id === selPersona);
   const personaLabel = personaVisibleLabel(selectedPersonaRow, selPersona);
   const pendingName = namingPersona && namingPersona.workspaceId === selWs ? namingPersona : null;
@@ -3289,15 +3299,7 @@ export function App() {
             note: hostNote,
             onSwitch: (id) => void handleSwitchHost(id),
           } : null}
-          controls={activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? (
-            <HostPicker
-              rows={hostPickerRows(wsHosts)}
-              binding={chatHostBinding}
-              switching={hostSwitching}
-              note={hostNote}
-              onSwitch={(id) => void handleSwitchHost(id)}
-            />
-          ) : undefined}
+          controls={undefined}
         />
 
       {/* MAIN-3 shell row: exactly one slim primary rail + the center
@@ -3453,6 +3455,7 @@ export function App() {
                     remoteApprovalLabel={remoteApprovalLabel}
                     sttConfigured={sttConfigured}
                     sttReason={sttReason}
+                    hostControl={composerHostControl}
                     onStar={(p, star) => {
                       if (activeInstance) {
                         void api

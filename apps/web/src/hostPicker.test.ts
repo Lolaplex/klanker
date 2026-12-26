@@ -429,38 +429,45 @@ test("host_id aliases resolve labels, presence and self provider scope on spokes
   assert.deepEqual(providerScope(hostId, spoke), { kind: "local" });
 });
 
-test("hostPickerVisible stays hidden on local workspaces with only a synthesized hub row", () => {
-  const localHubOnly = wsHosts({
+test("hostPickerVisible includes hub (VPS) as selectable compute and stays visible with offline peers", () => {
+  const selfOnly = wsHosts({
     sync_policy: "local",
     hosts: [
       { device_id: "dev-a", label: "laptop", role: "owner", self: true, online: true, via: "local", last_seen: 1, status: "online", leases: [] },
-      { device_id: "hub-device", label: "hub", role: "hub", self: false, online: true, via: "hub", last_seen: 1, status: "online", leases: [] },
     ],
   });
-  assert.equal(hostPickerVisible(localHubOnly), false);
-  const localWithMember = wsHosts({
-    sync_policy: "local",
+  assert.equal(hostPickerVisible(selfOnly), false);
+  const withHub = wsHosts({
+    sync_policy: "synced",
     hosts: [
-      ...localHubOnly.hosts,
-      { device_id: "dev-b", label: "vps", role: "member", self: false, online: true, via: "channel", last_seen: 1, status: "online", leases: [] },
+      ...selfOnly.hosts,
+      { device_id: "hub-device", label: "VPS", role: "hub", self: false, online: true, via: "hub", last_seen: 1, status: "online", leases: [] },
     ],
   });
-  assert.equal(hostPickerVisible(localWithMember), true);
+  assert.equal(hostPickerVisible(withHub), true);
+  const withOfflinePeer = wsHosts({
+    sync_policy: "synced",
+    hosts: [
+      ...selfOnly.hosts,
+      { device_id: "dev-pc", label: "FelixPC", role: "member", self: false, online: false, via: "channel", last_seen: 1, status: "offline", leases: [] },
+    ],
+  });
+  assert.equal(hostPickerVisible(withOfflinePeer), true);
 });
 
-test("online member hosts transported via hub count as selectable compute", () => {
+test("online member hosts and hub (VPS) rows count as selectable compute", () => {
   const hubTransported = wsHosts({
     sync_policy: "synced",
     hosts: [
       { device_id: "dev-a", label: "laptop", role: "owner", self: true, online: true, via: "local", last_seen: 1, status: "online", leases: [] },
       { device_id: "dev-member", label: "member box", role: "member", self: false, online: true, via: "hub", last_seen: 1, status: "online", leases: [] },
-      { device_id: "hub-device", label: "hub", role: "hub", self: false, online: true, via: "hub", last_seen: 1, status: "online", leases: [] },
+      { device_id: "hub-device", label: "VPS", role: "hub", self: false, online: true, via: "hub", last_seen: 1, status: "online", leases: [] },
     ],
   });
-  assert.equal(hostPickerVisible(hubTransported), true, "via=hub member transport must count as a second online compute host");
+  assert.equal(hostPickerVisible(hubTransported), true, "via=hub member transport must count as compute host");
   const rows = hostPickerRows(hubTransported);
   assert.ok(rows.some((row) => row.deviceId === "dev-member"), "via=hub member missing from picker rows");
-  assert.equal(rows.some((row) => row.deviceId === "hub-device"), false, "synthesized hub infrastructure exposed as execution target");
+  assert.ok(rows.some((row) => row.deviceId === "hub-device"), "hub (VPS) must be selectable as compute host");
 });
 
 

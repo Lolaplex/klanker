@@ -89,7 +89,18 @@ export const SyncProgressPill: React.FC<{ syncStatus: SyncStatus | null | undefi
     >
       {(phase === "error" || phase === "stalled") && <AlertCircle className="h-2.5 w-2.5 shrink-0" />}
       {phase === "offline" && <WifiOff className="h-2.5 w-2.5 shrink-0" />}
-      {phase !== "error" && phase !== "offline" && phase !== "stalled" && <RefreshCw className="h-2.5 w-2.5 shrink-0 animate-spin" />}
+      {phase !== "error" && phase !== "offline" && phase !== "stalled" && (
+        (phase === "syncing" || phase === "bootstrapping") && Number(syncStatus?.ops_total || 0) > 0 ? (
+          <span className="h-1 w-7 overflow-hidden rounded-full bg-hover shrink-0" data-testid="sync-pill-progress-bar" aria-hidden>
+            <span
+              className="block h-full rounded-full bg-accent transition-all"
+              style={{ width: `${Math.max(6, Math.min(100, Math.round((Number(syncStatus?.ops_done || 0) / Number(syncStatus?.ops_total || 1)) * 100)))}%` }}
+            />
+          </span>
+        ) : (
+          <RefreshCw className="h-2.5 w-2.5 shrink-0 animate-spin" />
+        )
+      )}
       <span className="font-mono truncate whitespace-nowrap">{label}</span>
     </span>
   );

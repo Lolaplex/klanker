@@ -22,7 +22,18 @@ from agents_store.db import connect
 from agents_store.ingest import ingest
 from agents_wire.hlc import fresh_ord, next_seq
 
+from . import store_domains as _store_domains
 from .store_domains import ALL_ATTRS, ensure_domains
+
+_DISMISSAL_ATTRS = {
+    "user_device:dismissed": ("bool", "one"),
+    "user_device:dismissed_at": ("instant", "one"),
+    "user_machine:dismissed": ("bool", "one"),
+    "user_machine:dismissed_at": ("instant", "one"),
+}
+for _attr, _spec in _DISMISSAL_ATTRS.items():
+    _store_domains.KLANKER_ATTRS.setdefault(_attr, _spec)
+    ALL_ATTRS.setdefault(_attr, _spec)
 
 log = logging.getLogger(__name__)
 
@@ -394,6 +405,8 @@ def _user_device_attrs(device_id: str, existing: Mapping[str, Any], row: Mapping
         "user_device:sync_mode": str(_value("sync_mode", "full") or "full"),
         "user_device:paired_at": str(_value("paired_at", now) or now),
         "user_device:revoked_at": _value("revoked_at", None) or None,
+        "user_device:dismissed": bool(_value("dismissed", False)),
+        "user_device:dismissed_at": _value("dismissed_at", None) or None,
     }
 
 
@@ -416,7 +429,7 @@ def merge_user_device(host, uid: str, device_id: str, *, node: str = "local", **
     rows = [row for row in read_user_devices(host, uid) if row.get("device_id") == device_id]
     base = dict(rows[0]) if rows else {"device_id": device_id}
     for key in ("pubkey", "label", "capabilities", "status", "excluded_workspaces",
-                "sync_mode", "paired_at", "revoked_at"):
+                "sync_mode", "paired_at", "revoked_at", "dismissed", "dismissed_at"):
         if key in patch:
             base[key] = patch[key]
     for internal in ("uid", "device_id", "entity"):
@@ -438,6 +451,8 @@ def _normalize_user_device_rows(rows: list[dict], uid: str) -> list[dict]:
         row["excluded_workspaces"] = list(excluded) if isinstance(excluded, list) else []
         row["paired_at"] = str(row.get("user_device:paired_at") or "")
         row["revoked_at"] = str(row.get("user_device:revoked_at") or "")
+        row["dismissed"] = bool(row.get("user_device:dismissed"))
+        row["dismissed_at"] = str(row.get("user_device:dismissed_at") or "")
         out.append(row)
     return sorted(out, key=lambda r: r["device_id"])
 
@@ -670,6 +685,8 @@ def _user_machine_attrs(host_id: str, existing: Mapping[str, Any], row: Mapping[
         "user_machine:excluded_workspaces": sorted({str(ws).strip() for ws in excluded if str(ws).strip()}),
         "user_machine:paired_at": paired_at,
         "user_machine:revoked_at": _value("revoked_at", None) or None,
+        "user_machine:dismissed": bool(_value("dismissed", False)),
+        "user_machine:dismissed_at": _value("dismissed_at", None) or None,
         "user_machine:updated_at": str(_value("updated_at", now) or now),
     }
 
@@ -696,6 +713,8 @@ def _normalize_user_machine_rows(rows: list[dict], uid: str) -> list[dict]:
         row["excluded_workspaces"] = list(excluded) if isinstance(excluded, list) else []
         row["paired_at"] = str(row.get("user_machine:paired_at") or "")
         row["revoked_at"] = str(row.get("user_machine:revoked_at") or "")
+        row["dismissed"] = bool(row.get("user_machine:dismissed"))
+        row["dismissed_at"] = str(row.get("user_machine:dismissed_at") or "")
         row["updated_at"] = str(row.get("user_machine:updated_at") or "")
         row["device_id"] = row["credential_ids"][0] if row["credential_ids"] else row["host_id"]
         out.append(row)
@@ -761,7 +780,7 @@ def merge_user_machine(host, uid: str, host_id: str, *, node: str = "local", **p
     base = dict(rows[0]) if rows else {"host_id": host_id}
     for key in ("display_name", "role", "os", "pubkey", "credential_ids",
                 "capabilities", "status", "sync_mode", "excluded_workspaces",
-                "paired_at", "revoked_at"):
+                "paired_at", "revoked_at", "dismissed", "dismissed_at"):
         if key in patch:
             base[key] = patch[key]
     for internal in ("uid", "host_id", "entity", "label", "is_hub", "device_id", "updated_at"):
@@ -1433,6 +1452,9 @@ def list_user_machines(host, uid: str, *, strict: bool = False) -> list[dict]:
             if str(legacy.get("status") or "") == "revoked":
                 row["status"] = "revoked"
                 row["revoked_at"] = str(legacy.get("revoked_at") or row.get("revoked_at") or "")
+            if legacy.get("dismissed"):
+                row["dismissed"] = True
+                row["dismissed_at"] = str(legacy.get("dismissed_at") or row.get("dismissed_at") or "")
             continue
         label = str(legacy.get("label") or "").strip()
         if not label or label == did:
@@ -1454,6 +1476,8 @@ def list_user_machines(host, uid: str, *, strict: bool = False) -> list[dict]:
             "excluded_workspaces": list(legacy.get("excluded_workspaces") or []),
             "paired_at": str(legacy.get("paired_at") or ""),
             "revoked_at": str(legacy.get("revoked_at") or ""),
+            "dismissed": bool(legacy.get("dismissed")),
+            "dismissed_at": str(legacy.get("dismissed_at") or ""),
             "updated_at": "",
             "device_id": did,
             "legacy_folded": True,
@@ -1849,6 +1873,62 @@ def revoke_device_transport_and_control(host, device_id: str, *, node: str = "lo
         "transport_error": transport_error,
         "control_changed": bool(control.get("changed")),
         "uids": list(control.get("uids") or []),
+    }
+
+
+def dismiss_revoked_device(host, uid: str, target_id: str) -> dict:
+    """Dismiss one revoked machine/device row without reopening its negative ACL."""
+    uid = str(uid or "").strip()
+    target = str(target_id or "").strip()
+    if not uid or not target:
+        raise KeyError(f"unknown device: {target_id}")
+
+    def matches_machine(row: Mapping[str, Any]) -> bool:
+        return target in {
+            str(row.get("host_id") or ""),
+            str(row.get("device_id") or ""),
+        } or target in [str(item) for item in (row.get("credential_ids") or [])]
+
+    machines = [row for row in list_user_machines(host, uid, strict=False)
+                if matches_machine(row)]
+    actual_machines = [row for row in read_user_machines(host, uid, strict=False)
+                       if matches_machine(row)]
+    devices = [row for row in read_user_devices(host, uid, strict=False)
+               if str(row.get("device_id") or "") == target]
+    if not machines and not actual_machines and not devices:
+        raise KeyError(f"unknown device: {target_id}")
+    matched = []
+    for row in [*machines, *actual_machines, *devices]:
+        entity = str(row.get("entity") or id(row))
+        if all(str(old.get("entity") or "") != entity for old in matched):
+            matched.append(row)
+    if any(str(row.get("status") or "active") != "revoked" for row in matched):
+        raise ValueError("revoke device before deleting")
+
+    now = utc_now()
+    try:
+        node = str(host.host_id() or "local")
+    except Exception:  # noqa: BLE001 - local projection actor fallback
+        node = "local"
+    changed = False
+    machine_row = dict(actual_machines[0]) if actual_machines else None
+    device_row = dict(devices[0]) if devices else None
+    if machine_row is not None:
+        changed = merge_user_machine(
+            host, uid, str(machine_row.get("host_id") or ""),
+            dismissed=True, dismissed_at=now, node=node) or changed
+    if device_row is not None:
+        changed = merge_user_device(
+            host, uid, str(device_row.get("device_id") or ""),
+            dismissed=True, dismissed_at=now, node=node) or changed
+    _wake_user_sync()
+    return {
+        "ok": True,
+        "changed": bool(changed),
+        "device_id": target,
+        "host_id": str((machine_row or (machines[0] if machines else {})).get("host_id") or ""),
+        "dismissed": True,
+        "dismissed_at": now,
     }
 
 

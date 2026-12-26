@@ -53,6 +53,12 @@ def spawn_delegate_supervisor(ws, message_id: str) -> subprocess.Popen:
            str(getattr(ws, "id", "") or ""), str(message_id or "")]
     env = privacy_safe_env()
     env["KLANKER_DELEGATION_SUPERVISOR"] = "1"
+    # Delegated specialists inherit the parent's explicit execution-policy
+    # mode (ask/plan/bypass) instead of silently downgrading to auto. The
+    # routing defaults auto/fast need no propagation — they are the default.
+    parent_mode = os.environ.get("KLANKER_TURN_MODE", "").strip().lower()
+    if parent_mode in ("ask", "plan", "bypass"):
+        env["KLANKER_TURN_MODE"] = parent_mode
     devnull = open(os.devnull, "rb")
     log = _supervisor_log_path(ws).open("ab")
     try:
@@ -96,12 +102,26 @@ def main(argv: list[str] | None = None) -> int:
         conn = connect(ws.dir / "store.db", check_same_thread=False)
         try:
             ensure_domains(conn)
+            delegate_kwargs: dict = {}
+            parent_mode = os.environ.get("KLANKER_TURN_MODE", "").strip().lower()
+            if parent_mode in ("ask", "plan", "bypass"):
+                # The signed a2a envelope metadata is the durable lane for the
+                # policy mode; pass it when the collaborator accepts it (the
+                # supervisor env propagation above covers the rest).
+                import inspect as _inspect
+
+                params = _inspect.signature(delegate_task).parameters
+                if "turn_mode" in params:
+                    delegate_kwargs["turn_mode"] = parent_mode
+                elif "payload_metadata" in params:
+                    delegate_kwargs["payload_metadata"] = {"turn_mode": parent_mode}
             receipt = delegate_task(
                 ws,
                 conn,
                 specialist=str(args.specialist or ""),
                 task_brief=str(args.task_brief or ""),
                 supervise=False,
+                **delegate_kwargs,
             )
         finally:
             conn.close()

@@ -268,11 +268,12 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     }
   });
 
-  it("places user sync host policy in Devices and never in Account", async () => {
+  it("omits the retired user-sync policy card from both Devices and Account", async () => {
     const fx = stubFetch(hubPayloads);
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "devices" }) as never));
     try {
-      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="user-sync-settings"]'))), "user sync policy missing from Devices");
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="devices-sync-tab"]'))), "devices surface did not mount");
+      assert.equal(document.querySelector('[data-testid="user-sync-settings"]'), null, "retired user sync policy card rendered in Devices");
       const accountTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Account") as HTMLElement;
       assert.ok(accountTab, "account tab missing");
       await act(async () => accountTab.click());

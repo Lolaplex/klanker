@@ -131,6 +131,8 @@ export function PowerComposer(props: {
   /** Honest relay STT capability; null/undefined means unknown on old relays. */
   sttConfigured?: boolean | null;
   sttReason?: string | null;
+  /** Execution host picker rendered into the composer strip. */
+  hostControl?: React.ReactNode;
 }) {
   const {
     instance, input: externalInput, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
@@ -139,7 +141,7 @@ export function PowerComposer(props: {
     executionOptions, onExecutionOptionsChange,
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
-    sttConfigured = null, sttReason = null,
+    sttConfigured = null, sttReason = null, hostControl,
   } = props;
   const { t, locale } = useI18n();
   const [dragOver, setDragOver] = useState(false);
@@ -787,6 +789,7 @@ export function PowerComposer(props: {
             onOpenSettings={onOpenProviderSettings}
             onExecutionOptionsChange={onExecutionOptionsChange}
           />
+          {hostControl}
           <div className="ml-auto flex items-center justify-end gap-1.5">
             {recording ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/50 px-2 py-0.5 text-[10px] text-red-500" data-testid="composer-recording" title={t("composerListening")}>

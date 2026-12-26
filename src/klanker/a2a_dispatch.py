@@ -789,6 +789,18 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900) -> Callab
         payload = msg_envelope.get("payload") if isinstance(msg_envelope.get("payload"), dict) else {}
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         delegated = metadata.get("delegation") is True
+        # Delegated specialists inherit the parent's explicit execution-policy
+        # mode (ask/plan/bypass) carried in the signed envelope metadata —
+        # never silently downgraded to auto.
+        turn_mode = str(metadata.get("turn_mode") or "").strip().lower()
+        if turn_mode not in ("ask", "plan", "bypass"):
+            turn_mode = ""
+        turn_kwargs: dict = {}
+        if turn_mode:
+            import inspect as _inspect
+
+            if "turn_mode" in _inspect.signature(run_loop_turn).parameters:
+                turn_kwargs["turn_mode"] = turn_mode
         res = run_loop_turn(
             channel="a2a",
             user=sender,
@@ -812,7 +824,10 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900) -> Callab
                 # is even spawned; klanker.turn then removes the empty keys at
                 # its actorless-turn choke point.
                 **({"AGENTS_USER": "", "AGENTS_USER_DIR": ""} if delegated else {}),
+                # Env fallback when run_loop_turn has no turn_mode parameter.
+                **({"KLANKER_TURN_MODE": turn_mode} if turn_mode and "turn_mode" not in turn_kwargs else {}),
             },
+            **turn_kwargs,
         )
         rc = int(getattr(res, "returncode", 1) or 0)
         if rc != 0:

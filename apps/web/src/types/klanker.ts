@@ -834,6 +834,8 @@ export interface SyncPlaneStatus {
   pending_ops?: number;
   last_synced_at?: number;
   error?: string;
+  transfer_done?: number;
+  transfer_total?: number;
 }
 
 /** GET /v1/sync/status — fleet-wide calm-sync projection. */
@@ -843,6 +845,10 @@ export interface SyncStatus {
   hub_connected: boolean;
   synced_count: number;
   total_count: number;
+  ops_done?: number;
+  ops_total?: number;
+  ops_pending?: number;
+  transferring?: boolean;
   user_plane?: SyncPlaneStatus;
   workspaces?: Record<string, SyncPlaneStatus>;
 }
