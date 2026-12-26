@@ -391,39 +391,41 @@ export function PrimaryRail({
           {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
         </div>
       ) : null}
-      <div className="mt-auto flex w-full flex-col items-stretch" data-testid="primary-rail-footer">
-        <div className="border-t border-subtle p-2 flex flex-col gap-1" data-testid="rail-workspace-actions">
-          {syncProgressActive(syncStatus) ? (
-            <SyncProgressPill syncStatus={syncStatus} onClick={onOpenSyncSettings} />
-          ) : null}
-          {onNewWorkspace ? (
-            <button
-              type="button"
-              aria-label={t("New workspace")}
-              title={t("New workspace")}
-              data-testid="rail-new-workspace"
-              onClick={onNewWorkspace}
-              className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center self-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
-            >
-              <Plus className="h-4 w-4 shrink-0" />
-              {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">+ {t("New workspace")}</span>}
-            </button>
-          ) : null}
-          {onJoinWorkspace ? (
-            <button
-              type="button"
-              aria-label={t("Join")}
-              title={t("Join")}
-              data-testid="rail-join-workspace"
-              onClick={onJoinWorkspace}
-              className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center self-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
-            >
-              <UserPlus className="h-4 w-4 shrink-0" />
-              {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{t("Join")}</span>}
-            </button>
-          ) : null}
+      {(syncProgressActive(syncStatus) || (effectiveMode === "chat" && (onNewWorkspace || onJoinWorkspace))) ? (
+        <div className="mt-auto flex w-full flex-col items-stretch" data-testid="primary-rail-footer">
+          <div className="border-t border-subtle p-2 flex flex-col gap-1" data-testid="rail-workspace-actions">
+            {syncProgressActive(syncStatus) ? (
+              <SyncProgressPill syncStatus={syncStatus} onClick={onOpenSyncSettings} />
+            ) : null}
+            {effectiveMode === "chat" && onNewWorkspace ? (
+              <button
+                type="button"
+                aria-label={t("New workspace")}
+                title={t("New workspace")}
+                data-testid="rail-new-workspace"
+                onClick={onNewWorkspace}
+                className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center self-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
+              >
+                <Plus className="h-4 w-4 shrink-0" />
+                {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{t("New workspace")}</span>}
+              </button>
+            ) : null}
+            {effectiveMode === "chat" && onJoinWorkspace ? (
+              <button
+                type="button"
+                aria-label={t("Join")}
+                title={t("Join")}
+                data-testid="rail-join-workspace"
+                onClick={onJoinWorkspace}
+                className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center self-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
+              >
+                <UserPlus className="h-4 w-4 shrink-0" />
+                {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{t("Join")}</span>}
+              </button>
+            ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
     </nav>
   );
 }

@@ -46,24 +46,24 @@ export function OrchestratorWorkspacesView({
             </h1>
             <p className="mt-0.5 text-ink-dim">{tr("Manage workspaces, sharing, and folder access.")}</p>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               data-testid="ws-view-new"
               onClick={onNewWorkspace}
-              className="flex items-center gap-1 rounded border border-subtle px-2 py-1 text-ink-primary transition-colors hover:bg-surface-hover"
+              className="inline-flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1.5 text-[11px] font-medium text-ink-primary transition-colors hover:border-strong hover:bg-hover"
             >
-              <Plus className="h-3 w-3" />
-              {tr("New workspace")}
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span>{tr("New workspace")}</span>
             </button>
             <button
               type="button"
               data-testid="ws-view-join"
               onClick={onJoinWorkspace}
-              className="flex items-center gap-1 rounded border border-subtle px-2 py-1 text-ink-secondary transition-colors hover:bg-surface-hover"
+              className="inline-flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1.5 text-[11px] font-medium text-ink-primary transition-colors hover:border-strong hover:bg-hover"
             >
-              <UserPlus className="h-3 w-3" />
-              {tr("Join workspace")}
+              <UserPlus className="h-3.5 w-3.5 shrink-0" />
+              <span>{tr("Join workspace")}</span>
             </button>
           </div>
         </div>
