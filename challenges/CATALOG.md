@@ -27,6 +27,8 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | explore-store-integration | docs | — | any | landed | D |
 | generative-spaces | serve | — | web | open | D |
 | goblin-harvest | serve | — | desktop | open | D |
+| icm-ecosystem-system-map | docs | — | daemon | landed | M |
+| icm-workspace-router-and-staged-missions | brain | icm-ecosystem-system-map | daemon | open | D |
 | intent-ui | serve | — | web | open | D |
 | jarvis-continuum-threads | serve | — | web | open | D |
 | macos-keychain-read-cache | serve | — | daemon | open | M |
@@ -90,7 +92,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```a2a-persona-room, agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, onboarding-host-step-redesign, pairing-challenge-response, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, sandboxed-desktop-stream, scrub-tombstone-metadata, sync-single-chat-truth
+```a2a-persona-room, agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, icm-workspace-router-and-staged-missions, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, onboarding-host-step-redesign, pairing-challenge-response, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, sandboxed-desktop-stream, scrub-tombstone-metadata, sync-single-chat-truth
 ```
 
 <!-- board:end -->
