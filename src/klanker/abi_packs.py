@@ -537,6 +537,16 @@ def _b_skills_write(kernel, params, _caller, scope):
     if target is None:
         code = {400: "invalid_request", 403: "forbidden"}.get(status, "not_found")
         raise VerbError(code, err or "invalid skill name", {"name": name})
+    from .surface import WORKSPACE_SURFACE, validate_write
+
+    issues = validate_write(f"skills/{name}/SKILL.md", content, WORKSPACE_SURFACE)
+    errors = [i for i in issues if i.severity == "error"]
+    if errors:
+        raise VerbError(
+            "invalid_request",
+            errors[0].message,
+            {"name": name, "issues": [i.to_dict() for i in issues]},
+        )
     written = _write_text_atomic(target, content)
     return {"name": name, "bytes": written}
 

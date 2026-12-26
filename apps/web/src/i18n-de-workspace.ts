@@ -102,4 +102,12 @@ export const deWorkspaceTranslations: Record<string, string> = {
   "https://klanker.example.com/#ws=…&pair=…": "https://klanker.example.com/#ws=…&pair=…",
   "joining…": "Beitritt läuft…",
   "Join workspace": "Workspace beitreten",
+  "Workspace health": "Workspace-Zustand",
+  "Healthy": "Gesund",
+  "Needs attention": "Prüfung nötig",
+  "warnings": "Warnungen",
+  "Rules budget": "Regel-Budget",
+  "Quarantined": "Quarantäne",
+  "Skill warnings": "Skill-Warnungen",
+  "Rules truncated in fast turns": "Regeln werden in Fast-Turns gekürzt",
 };

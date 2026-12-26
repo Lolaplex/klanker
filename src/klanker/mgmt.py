@@ -1241,10 +1241,25 @@ def _skills_rows(ws) -> list[dict[str, Any]]:
             grouped.setdefault(parts[0], []).append(effective)
             if len(parts) == 2 and parts[1] == "SKILL.md":
                 has_doc.add(parts[0])
+        from .surface import (WORKSPACE_SURFACE, parse_skill_frontmatter,
+                              quarantined_paths, read_surface, validate_surface)
+
+        tree = read_surface(ws.dir, WORKSPACE_SURFACE)
+        issues = validate_surface(tree, WORKSPACE_SURFACE)
+        quarantined = set(quarantined_paths(issues))
         for name in sorted(has_doc):
+            key = f"skills/{name}/SKILL.md"
+            if key in quarantined:
+                continue
             files = grouped.get(name) or []
+            description = ""
+            entry = tree.entries.get(key)
+            if entry is not None:
+                meta, _ = parse_skill_frontmatter(entry.content)
+                description = str(meta.get("description") or "").strip()
             rows.append({
                 "name": name,
+                "description": description,
                 "files": len(files),
                 "bytes": sum(p.path.stat().st_size for p in files),
             })
@@ -1517,6 +1532,53 @@ def _get(h: Any, path: str, q: dict[str, str]) -> None:
     if path == f"{_PREFIX}/skills":
         ws = _resolve_ws(q.get("workspace", ""))
         h._write_json({"ok": True, "skills": _skills_rows(ws)}, 200)
+        return
+    if path == f"{_PREFIX}/surface/health":
+        ws = _resolve_ws(q.get("workspace", ""))
+        from agents_memory.rules import max_chars, max_lines, parse_rules
+
+        from .surface import (_HARD_RULES_MAX_CHARS, WORKSPACE_SURFACE,
+                              check_surface, read_surface)
+
+        report = check_surface(ws.dir, WORKSPACE_SURFACE)
+        tree = read_surface(ws.dir, WORKSPACE_SURFACE)
+        all_rules: list[str] = []
+        for key in sorted(tree.entries):
+            if key.startswith("rules/") and key.endswith(".md"):
+                all_rules.extend(parse_rules(tree.entries[key].content))
+        lines = len(all_rules)
+        chars = len("\n".join(all_rules))
+        if all_rules:
+            rendered = "\n".join(["<memory_rules>"] + [f"- {r}" for r in all_rules] + ["</memory_rules>"])
+            rendered_len = len(rendered)
+        else:
+            rendered_len = 0
+        truncated = rendered_len > _HARD_RULES_MAX_CHARS
+        rules_budget = {
+            "lines": lines,
+            "max_lines": int(max_lines()),
+            "chars": chars,
+            "max_chars": int(max_chars()),
+            "hard_rules_max_chars": _HARD_RULES_MAX_CHARS,
+            "truncated": truncated,
+        }
+        skill_warnings = [
+            i for i in report["issues"]
+            if i.get("domain") == "skills" and i.get("severity") == "warning"
+        ]
+        h._write_json({
+            "ok": True,
+            "workspace": ws.id,
+            "healthy": report["ok"],
+            "hash": report["hash"],
+            "entry_count": report["entry_count"],
+            "error_count": report["error_count"],
+            "warning_count": report["warning_count"],
+            "rules_budget": rules_budget,
+            "quarantined": report["quarantined"],
+            "skill_warnings": skill_warnings,
+            "issues": report["issues"],
+        }, 200)
         return
     if path.startswith(f"{_PREFIX}/skills/"):
         name = path[len(f"{_PREFIX}/skills/") :]
@@ -2130,8 +2192,23 @@ def _put(h: Any, path: str, q: dict[str, str]) -> None:
         if target is None:
             h.send_error(st, err)
             return
+        from .surface import WORKSPACE_SURFACE, validate_write
+
+        issues = validate_write(f"skills/{name}/SKILL.md", content, WORKSPACE_SURFACE)
+        errors = [i for i in issues if i.severity == "error"]
+        if errors:
+            h._write_json(
+                {"ok": False, "error": errors[0].message,
+                 "issues": [i.to_dict() for i in issues]},
+                422,
+            )
+            return
         written = _write_text_atomic(target, content)
-        h._write_json({"ok": True, "name": name, "bytes": written}, 200)
+        payload: dict[str, Any] = {"ok": True, "name": name, "bytes": written}
+        warnings = [i.to_dict() for i in issues if i.severity == "warning"]
+        if warnings:
+            payload["warnings"] = warnings
+        h._write_json(payload, 200)
         return
     h.send_error(404)
 
