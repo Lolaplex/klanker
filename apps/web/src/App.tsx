@@ -178,6 +178,7 @@ type TopicMissionRow = {
   status: string;
   primary_session?: string;
   active?: boolean;
+  running_jobs?: number;
 };
 
 function loadedSettings(loaded: DesktopSettings): DesktopSettings {
@@ -688,7 +689,19 @@ export function App() {
     },
     { ttlMs: 15_000, persist: "session" }
   );
-  const topicMissions = useMemo(() => missionRowsSwr.data ?? [], [missionRowsSwr.data]);
+  const topicMissions = useMemo(() => {
+    const runningByMission = new Map<string, number>();
+    for (const job of missionJobsSwr.data || []) {
+      const mid = (job.mission_id || "").trim();
+      const st = (job.status || "").toLowerCase();
+      if (!mid || (st !== "running" && st !== "queued")) continue;
+      runningByMission.set(mid, (runningByMission.get(mid) || 0) + 1);
+    }
+    return (missionRowsSwr.data ?? []).map((row) => ({
+      ...row,
+      running_jobs: runningByMission.get(row.mission_id) || 0,
+    }));
+  }, [missionRowsSwr.data, missionJobsSwr.data]);
   const jobBackedMissionCount = useMemo(
     () => activeMissions.filter((row) => row.status === "running" || row.status === "waiting").length,
     [activeMissions]
@@ -3070,6 +3083,9 @@ export function App() {
       workspace: effectiveSelWs,
       workspaceLabel: shownWorkspaceLabel,
       workspaceLabelOf,
+      sessions: railSessions,
+      onOpenSession: openRoutedSession,
+      onOpenTopicChat: openTopicMission,
       onOpenInbox: (ws: string) => setWsModal({ id: ws, tab: "inbox" }),
       onEditSpecialist: (id: string, scope?: "workspace" | "personal") => setPersonaEditor({ ws: effectiveSelWs, persona: id, specialistScope: scope }),
       onNewSpecialist: () => openPersonaNameStep(effectiveSelWs),

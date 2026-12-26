@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ChevronDown, ChevronRight, CircleSlash, ExternalLink, Eye, Lock, LockOpen, MoreHorizontal } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, CircleSlash, ExternalLink, Eye, Lock, LockOpen, MessageSquare, MoreHorizontal } from "lucide-react";
 import type { ArtifactRef, KlankerInstance } from "../../types/klanker";
 import {
   dismissMission,
@@ -9,6 +9,7 @@ import {
   moveMissionLink,
   patchMission,
   splitMission,
+  missionSessionIds,
   type MissionLink,
   type MissionMilestone,
 } from "../../services/missions";
@@ -20,6 +21,7 @@ import { clipText, groupLinks, missionStatusClass, missionTimeText, transcriptEv
 import { JobTimeline } from "./JobTimeline";
 import { SurfaceShell, surfaceBtnClass, surfaceIconBtnClass } from "../SurfaceShell";
 import { t as tr, useI18n } from "../../i18n";
+import type { SessionRow } from "../KlankerList";
 
 const MISSION_STATUSES = ["active", "waiting", "blocked", "done", "archived"] as const;
 
@@ -35,6 +37,9 @@ type Props = {
   toolbar?: ReactNode;
   workspaceLabel?: string;
   workspaceLabelOf?: (workspaceId: string) => string;
+  sessions?: SessionRow[];
+  onOpenSession?: (sessionId: string, missionId?: string, missionTitle?: string) => void;
+  onOpenTopicChat?: (missionId: string, primarySession?: string) => void;
 };
 
 function cleanLabel(value: string | undefined): string {
@@ -52,6 +57,18 @@ function resolveWorkspaceLabel(
   const active = id === activeWorkspace ? cleanLabel(activeLabel) : "";
   const mapped = cleanLabel(labelOf?.(id));
   return active || mapped || id;
+}
+
+function sessionLabelFor(
+  sessionId: string,
+  missionTitle: string,
+  primarySession: string | undefined,
+  sessions: SessionRow[] | undefined
+): string {
+  const row = sessions?.find((s) => s.session === sessionId || s.chatId === sessionId);
+  if (row?.label) return row.label;
+  if (sessionId === primarySession) return missionTitle || clipText(sessionId, 28);
+  return clipText(sessionId, 28);
 }
 
 function BriefList({ label, items }: { label: string; items: string[] }) {
@@ -309,7 +326,7 @@ function LinkRow({
 /** Mission detail: executive brief, curated timeline with collapsible
  *  evidence drilldown, grouped tasks/artifacts, participants and the ···
  *  manual-correction menu (merge/split/move-link/lock/dismiss). */
-export function MissionDetail({ instance, workspace, missionId, onBack, onChanged, onOpenJobs, toolbar, workspaceLabel, workspaceLabelOf }: Props) {
+export function MissionDetail({ instance, workspace, missionId, onBack, onChanged, onOpenJobs, toolbar, workspaceLabel, workspaceLabelOf, sessions, onOpenSession, onOpenTopicChat }: Props) {
   useI18n();
   const detailKey = swrKey(instance.id, workspace, `missions:detail:${missionId}`);
   const missionsKey = swrKey(instance.id, workspace, "missions");
@@ -464,19 +481,33 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
   }
 
   const meta = mission.meta;
+  const sessionIds = missionSessionIds(mission);
+  const openPrimaryChat = () => {
+    if (onOpenTopicChat) onOpenTopicChat(missionId, mission.primary_session);
+    else onOpenSession?.(mission.primary_session || "", missionId, meta.title);
+  };
+  const openSession = (sid: string) => {
+    if (onOpenSession) onOpenSession(sid, missionId, meta.title);
+    else onOpenTopicChat?.(missionId, sid);
+  };
 
   return (
     <SurfaceShell
-      kicker="mission"
+      kicker={tr("Topic")}
       title={meta.title || missionId}
       subtitle={missionWorkspaceLabel || undefined}
-      ariaLabel={tr("Mission {title}", { title: meta.title || missionId })}
+      ariaLabel={`${tr("Topic")}: ${meta.title || missionId}`}
       toolbar={toolbar}
       actions={
         <>
-          <button type="button" onClick={onBack} aria-label={tr("Back to missions")} className={surfaceBtnClass}>
-            <ArrowLeft className="h-3.5 w-3.5" /> {tr("missions")}
+          <button type="button" onClick={onBack} aria-label={tr("Back to topics")} className={surfaceBtnClass}>
+            <ArrowLeft className="h-3.5 w-3.5" /> {tr("Topics")}
           </button>
+          {(onOpenTopicChat || onOpenSession) && (
+            <button type="button" onClick={openPrimaryChat} data-testid="mission-detail-open-chat" className={surfaceBtnClass}>
+              <MessageSquare className="h-3.5 w-3.5" /> {tr("Open chat")}
+            </button>
+          )}
           <div className="relative" ref={menuRef}>
           <button
             type="button"
@@ -679,6 +710,45 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
         )}
       </section>
 
+      {/* Topic chats */}
+      <section className="flex flex-col gap-1.5 rounded-md border border-subtle bg-surface/60 p-2.5" data-testid="mission-detail-chats" aria-label={tr("Topic chats")}>
+        <div className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("Chats")}</div>
+        {sessionIds.length === 0 ? (
+          <div className="flex min-w-0 items-center gap-2 rounded-md border border-subtle bg-surface-raised px-2 py-1.5">
+            <span className="min-w-0 flex-1 truncate text-[11px] text-ink-dim">{tr("No chats linked yet — open a chat to start.")}</span>
+            {onOpenTopicChat && (
+              <button
+                type="button"
+                onClick={openPrimaryChat}
+                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-subtle px-1.5 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary"
+              >
+                <MessageSquare className="h-3 w-3" /> {tr("Open chat")}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1">
+            {sessionIds.map((sid) => (
+              <button
+                key={sid}
+                type="button"
+                onClick={() => openSession(sid)}
+                data-testid={`mission-detail-session-${sid}`}
+                className="flex min-w-0 items-center gap-2 rounded-md border border-subtle bg-surface-raised px-2 py-1.5 text-left transition-colors hover:border-strong"
+                title={sid}
+              >
+                <MessageSquare className="h-3 w-3 shrink-0 text-ink-dim" />
+                <span className="min-w-0 flex-1 truncate text-[11px] text-ink-secondary">
+                  {sessionLabelFor(sid, meta.title, mission.primary_session, sessions)}
+                </span>
+                <span className="shrink-0 text-[10px] text-ink-dim">{tr("Open chat")}</span>
+                <ArrowRight className="h-3 w-3 shrink-0 text-ink-dim" />
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Merge / split / move forms */}
       {mode === "merge" && (
         <div className="flex flex-col gap-1.5 rounded-md border border-amber-500 bg-surface-raised p-2" data-testid="mission-merge-form">
@@ -775,9 +845,9 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
       )}
 
       {/* ORCH-4 mission cockpit: durable jobs, expandable down to turns/steps. */}
-      <section className="flex flex-col gap-1.5" aria-label={tr("Mission jobs")}>
+      <section className="flex flex-col gap-1.5" aria-label={tr("Active processes & jobs")}>
         <div className="flex items-center justify-between gap-2">
-          <div className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("jobs")}</div>
+          <div className="text-[10px] uppercase tracking-wider text-ink-dim">{tr("Active processes & jobs")}</div>
           {jobsSwr.isLoading && <div className="text-[10px] text-ink-dim">{tr("syncing jobs…")}</div>}
         </div>
         <JobTimeline

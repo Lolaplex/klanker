@@ -22,7 +22,7 @@ export function dedupeWorkspaces(rows: WorkspaceRow[]): WorkspaceRow[] {
   return [...byId.values()];
 }
 
-export type WsBadgeKind = "none" | "shared" | "local" | "syncing" | "offline";
+export type WsBadgeKind = "none" | "shared" | "local" | "syncing" | "stalled" | "offline";
 
 export interface WsBadge {
   kind: WsBadgeKind;
@@ -56,6 +56,9 @@ export function wsSyncBadge(
   const state = workspaceSyncState(ws, hosts, syncStatus);
   if (state === "bootstrapping" || state === "syncing") {
     return { kind: "syncing", count: 0, tooltip: tr("Syncing workspace…") };
+  }
+  if (state === "stalled") {
+    return { kind: "stalled", count: 0, tooltip: syncStatus?.workspaces?.[ws.id]?.error || tr("Sync stalled — waiting for acknowledgement") };
   }
   if (hosts?.hub_offline || hosts?.sync_rejected || state === "offline" || state === "error") {
     return {

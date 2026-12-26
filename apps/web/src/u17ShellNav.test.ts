@@ -281,7 +281,7 @@ describe("MAIN-3B primary navigation", () => {
       for (const id of ["herder", "missions", "specialists", "plugins"]) {
         assert.ok(html.includes(`data-testid="mobile-tab-${id}"`), `mobile tab ${id} missing`);
       }
-      for (const label of ["Chat", "Missions", "Specialists", "More"]) {
+      for (const label of ["Chat", "Topics", "Specialists", "More"]) {
         assert.ok(html.includes(label), `mobile label ${label} missing`);
       }
       assert.ok(html.includes("min-h-[44px]"), "mobile bottom-bar targets below 44px");

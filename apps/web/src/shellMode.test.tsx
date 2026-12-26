@@ -111,13 +111,51 @@ describe("two-mode PrimaryRail", () => {
     }
   });
 
-  it("orchestrator mode renders Missions/Specialists and clickable lazy topic missions", async () => {
+  it("chat mode renders pinned plugin entries right above Plugins in both expanded and collapsed rail", async () => {
+    const pinned = [{
+      key: "builtin.meet:meet",
+      pluginId: "builtin.meet",
+      tabId: "meet",
+      viewId: "plugin:builtin.meet:meet" as const,
+      label: "Meet",
+      icon: "video",
+      action: "tab:meet",
+    }];
+    const expanded = await renderRail(railProps({
+      shellMode: "chat",
+      onChangeShellMode: () => {},
+      pluginEntries: pinned,
+    }));
+    try {
+      const slot = document.querySelector('[data-testid="chat-mode-plugins-slot"]') as HTMLElement;
+      assert.ok(slot, "chat-mode-plugins-slot missing");
+      const items = [...slot.querySelectorAll("button")].map((b) => b.getAttribute("data-testid"));
+      assert.deepEqual(items, ["primary-rail-plugin-builtin.meet:meet", "primary-rail-plugins"]);
+    } finally {
+      expanded.unmount();
+    }
+
+    const collapsed = await renderRail(railProps({
+      shellMode: "chat",
+      collapsed: true,
+      onChangeShellMode: () => {},
+      pluginEntries: pinned,
+    }));
+    try {
+      assert.ok(document.querySelector('[data-testid="primary-rail-plugin-builtin.meet:meet"]'), "pinned plugin missing in collapsed chat mode");
+      assert.ok(document.querySelector('[data-testid="primary-rail-plugins"]'), "plugins entry missing in collapsed chat mode");
+    } finally {
+      collapsed.unmount();
+    }
+  });
+
+  it("orchestrator mode renders Topics/Specialists with nested clickable topics and no duplicate All chats toggle", async () => {
     const opened: [string, string | undefined][] = [];
     const view = await renderRail(railProps({
       shellMode: "orchestrator",
       onChangeShellMode: () => {},
       topicMissions: [
-        { mission_id: "mission-1", title: "Prepare launch", status: "active", primary_session: "topic-session" },
+        { mission_id: "mission-1", title: "Prepare launch", status: "active", primary_session: "topic-session", running_jobs: 2 },
         { mission_id: "mission-done", title: "Finished", status: "done", primary_session: "done-session" },
       ],
       onOpenTopicMission: (missionId: string, primarySession?: string) => opened.push([missionId, primarySession]),
@@ -125,14 +163,16 @@ describe("two-mode PrimaryRail", () => {
     try {
       assert.ok(document.querySelector('[data-testid="shell-mode-switch"]'), "shell mode switch missing");
       assert.equal(document.querySelector('[data-testid="shell-mode-orchestrator"]')?.getAttribute("aria-selected"), "true");
-      assert.ok(document.querySelector('[data-testid="primary-rail-missions"]'), "Missions navigation missing");
+      assert.ok(document.querySelector('[data-testid="primary-rail-missions"]'), "Topics navigation missing");
       assert.ok(document.querySelector('[data-testid="primary-rail-specialists"]'), "Specialists navigation missing");
       assert.ok(document.querySelector('[data-testid="orchestrator-topics-list"]'), "lazy OrchestratorTopicsList did not render");
+      assert.equal(document.querySelector('[data-testid="topics-tab-chats"]'), null, "redundant All chats mini-toggle should be gone");
       assert.equal(document.querySelector('[data-testid="new-chat-btn"]'), null, "chat sidebar rendered in orchestrator mode");
 
       const topic = document.querySelector('[data-testid="topic-mission-mission-1"]') as HTMLButtonElement;
       assert.ok(topic, "active topic mission missing");
       assert.ok(topic.textContent?.includes("Prepare launch"));
+      assert.equal(document.querySelector('[data-testid="topic-running-jobs-mission-1"]')?.textContent?.trim(), "2");
       assert.equal(document.querySelector('[data-testid="topic-mission-mission-done"]'), null, "inactive topic rendered");
       await click(topic);
       assert.deepEqual(opened, [["mission-1", "topic-session"]]);

@@ -356,6 +356,57 @@ describe("MISSION-3 overview", () => {
       stub.restore();
     }
   });
+
+  it("renders per-topic chats and active processes and opens topic sessions directly", async () => {
+    const topic = wireMission({
+      mission_id: "m-topic",
+      primary_session: "ses-topic-1",
+      links: [
+        { id: "l-chat", kind: "thread", ref: "ses-topic-2" },
+        { id: "l-task", kind: "task", ref: "job-topic-1" },
+      ],
+    });
+    const stub = stubFetch((url) => {
+      if (url.includes("/v1/missions?") || url.endsWith("/v1/missions")) return jsonRes({ ok: true, missions: [topic] });
+      if (url.includes("/v1/workspaces/alpha/jobs")) return jsonRes({ ok: true, jobs: [
+        { id: "job-topic-1", mission_id: "m-topic", status: "running", prompt: "generate summer voucher", created_at: "2026-01-01T00:00:00Z" },
+      ] });
+      return null;
+    });
+    const openedSessions: [string, string | undefined, string | undefined][] = [];
+    const openedTopicChats: [string, string | undefined][] = [];
+    const rendered = await renderInDom(
+      <MissionsOverview
+        instance={inst}
+        workspace="alpha"
+        sessions={[
+          { chatId: "ses-topic-1", session: "ses-topic-1", label: "Summer voucher chat", pending: false },
+          { chatId: "ses-topic-2", session: "ses-topic-2", label: "Follow-up print", pending: false },
+        ]}
+        onOpenSession={(sid, mid, title) => openedSessions.push([sid, mid, title])}
+        onOpenTopicChat={(mid, ps) => openedTopicChats.push([mid, ps])}
+      />
+    );
+    try {
+      await settle();
+      assert.ok(document.querySelector('[data-testid="topic-chats-m-topic"]'), "topic chats strip missing");
+      assert.ok(document.querySelector('[data-testid="topic-processes-m-topic"]'), "topic active processes strip missing");
+      assert.ok(document.querySelector('[data-topic-job="job-topic-1"]'), "per-topic active job row missing");
+      assert.equal(document.querySelector('[data-live-job="job-topic-1"]'), null, "topic job should not duplicate in top live activity");
+
+      const secondChat = document.querySelector('[data-testid="topic-session-ses-topic-2"]') as HTMLButtonElement;
+      assert.ok(secondChat?.textContent?.includes("Follow-up print"), "friendly session label missing");
+      await act(async () => { secondChat.click(); });
+      assert.deepEqual(openedSessions, [["ses-topic-2", "m-topic", "alpha mission"]]);
+
+      const openBtn = document.querySelector('[data-testid="topic-open-chat-m-topic"]') as HTMLButtonElement;
+      await act(async () => { openBtn.click(); });
+      assert.deepEqual(openedTopicChats, [["m-topic", "ses-topic-1"]]);
+    } finally {
+      rendered.unmount();
+      stub.restore();
+    }
+  });
 });
 
 describe("MISSION-3 detail", () => {
