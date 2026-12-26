@@ -3761,6 +3761,9 @@ def _sync_status_payload() -> dict:
         user_pending_ops = int(user_plane.get("pending_ops") or 0)
     except (TypeError, ValueError):
         user_pending_ops = 0
+    if (total_count == 0 and user_pending_ops == 0
+            and user_plane_state in ("offline", "bootstrapping", "waiting")):
+        user_plane_state = "local"
     if (total_count > 0 and synced_count == total_count
             and user_plane_state == "bootstrapping"
             and (user_pending_ops == 0 or not hub_connected)):

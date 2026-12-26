@@ -447,7 +447,8 @@ export function DevicesSyncTab({
   const opsTotal = Math.max(0, Number(syncStatus?.ops_total || 0));
   const opsDone = Math.max(0, Number(syncStatus?.ops_done || 0));
   const opsPending = Math.max(0, Number(syncStatus?.ops_pending ?? syncStatus?.user_plane?.pending_ops ?? 0));
-  const syncBannerVisible = syncPhase === "bootstrapping" || syncPhase === "syncing" || syncPhase === "stalled" || syncPhase === "offline" || syncPhase === "error";
+  const hasSyncTarget = (syncStatus?.total_count || 0) > 0 || (syncStatus?.user_plane?.pending_ops || 0) > 0 || (syncStatus?.ops_pending || 0) > 0;
+  const syncBannerVisible = syncPhase === "bootstrapping" || syncPhase === "syncing" || syncPhase === "stalled" || syncPhase === "error" || (syncPhase === "offline" && hasSyncTarget);
   const payload = pair ? pairPayload(pair, instance) : "";
   const pairLink = payload.includes("pair=") ? payload : "";
   const pairHost = hostOrigin(pairLink || payload);
