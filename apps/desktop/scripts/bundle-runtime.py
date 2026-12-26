@@ -294,8 +294,15 @@ def prune(out: Path) -> int:
             _rm(match)
 
     # 3. Unix (macOS/Linux) Tcl/Tk libs, stdlib dead weight & bin/pip*
-    unix_lib = py_root / "lib"
-    if unix_lib.is_dir():
+    # Match directory name case-sensitively: on Windows (case-insensitive FS),
+    # `py_root / "lib"` resolves to `py_root / "Lib"` and `thread*` deletes
+    # `Lib/threading.py` from the stdlib.
+    unix_lib = (
+        next((p for p in py_root.iterdir() if p.name == "lib" and p.is_dir()), None)
+        if py_root.is_dir()
+        else None
+    )
+    if unix_lib is not None:
         for pattern in ("tcl*", "tk*", "libtcl*", "libtk*", "itcl*", "tdbc*", "thread*"):
             for match in unix_lib.glob(pattern):
                 _rm(match)
@@ -328,7 +335,7 @@ def prune(out: Path) -> int:
     win_sp = py_root / "Lib" / "site-packages"
     if win_sp.is_dir():
         site_pkg_dirs.append(win_sp)
-    if unix_lib.is_dir():
+    if unix_lib is not None:
         for sp in unix_lib.glob("python3.*/site-packages"):
             if sp.is_dir():
                 site_pkg_dirs.append(sp)
