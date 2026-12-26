@@ -37,7 +37,7 @@ describe("passkey API instance targeting (klanker#363 fix)", () => {
     globalThis.fetch = mock.fn;
     await listPasskeys({ url: "http://127.0.0.1:8787", token: "tok123" });
     assert.equal(mock.calls.length, 1);
-    assert.equal(mock.calls[0].url, "http://127.0.0.1:8787/v1/auth/passkeys");
+    assert.equal(mock.calls[0].url, "http://localhost:8787/v1/auth/passkeys");
     assert.equal(headerOf(mock.calls[0].init, "Authorization"), "Bearer tok123");
     assert.equal(mock.calls[0].init?.credentials, "include");
   });
@@ -65,8 +65,8 @@ describe("passkey API instance targeting (klanker#363 fix)", () => {
     const target = { url: "http://127.0.0.1:8787", token: "tok123" };
     await fetchAuthStatus(target);
     await deletePasskey("cred-1", target);
-    assert.equal(mock.calls[0].url, "http://127.0.0.1:8787/v1/auth/status");
-    assert.equal(mock.calls[1].url, "http://127.0.0.1:8787/v1/auth/passkeys/cred-1");
+    assert.equal(mock.calls[0].url, "http://localhost:8787/v1/auth/status");
+    assert.equal(mock.calls[1].url, "http://localhost:8787/v1/auth/passkeys/cred-1");
     assert.equal(headerOf(mock.calls[1].init, "Authorization"), "Bearer tok123");
     assert.equal(mock.calls[1].init?.method, "DELETE");
   });

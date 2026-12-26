@@ -117,7 +117,7 @@ export function configureQuietProxy(
 export function quietLocalProxyOptions(target: string, logger: QuietProxyLogger = {}) {
   return {
     target,
-    changeOrigin: true,
+    changeOrigin: false,
     configure(proxy: ProxyEventEmitter) {
       configureQuietProxy(proxy, target, logger);
     },

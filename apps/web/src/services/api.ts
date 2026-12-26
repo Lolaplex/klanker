@@ -1809,6 +1809,11 @@ export const api = {
     await req(inst, `/v1/devices/${encodeURIComponent(deviceId)}/revoke`, { method: "POST", headers: headers(inst) }, options);
   },
 
+  /** DELETE /v1/devices/<device_id> — permanently remove one revoked owner device row. */
+  async deleteOwnerDevice(inst: KlankerInstance, deviceId: string, options: ApiRequestOptions = {}): Promise<void> {
+    await req(inst, `/v1/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE", headers: headers(inst) }, options);
+  },
+
   /** PATCH /v1/devices/<id> — canonical owner-machine mutation. New relays
    *  route either host_id or device_id; callers pass the most canonical id
    *  they have. */

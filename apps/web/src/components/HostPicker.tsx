@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { Check, Monitor } from "lucide-react";
+import { Check, ChevronDown, Monitor } from "lucide-react";
 import type { HostBinding, HostRow } from "../hostPicker";
 import { bindingText, hostReplicaGroups } from "../hostPicker";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
@@ -18,6 +18,7 @@ export function HostPicker({
   note = null,
   onSwitch,
   compact = false,
+  placement = "header",
 }: {
   rows: HostRow[];
   binding: HostBinding;
@@ -28,12 +29,42 @@ export function HostPicker({
   onSwitch: (deviceId: string) => void;
   /** Mobile topbar presentation: same picker rows, icon-only 44px trigger. */
   compact?: boolean;
+  /** Composer-strip presentation: sleek pill matching the composer chrome. */
+  placement?: "header" | "composer";
 }) {
   const [open, setOpen] = useState(false);
 
   const locked = binding.kind === "locked" || switching;
   const text = bindingText(binding);
-  const trigger = compact ? (
+  const trigger = placement === "composer" ? (
+    <button
+      type="button"
+      disabled={locked}
+      title={locked ? `${text} — switch after the run ends` : `chat host — ${text}`}
+      aria-label={`Chat host — ${text}`}
+      aria-busy={switching}
+      data-testid="composer-host-picker-trigger"
+      className={`h-7 max-w-[148px] inline-flex items-center gap-1.5 rounded-full border border-transparent px-2 text-[11px] font-mono outline-none transition-colors ${
+        locked
+          ? "text-ink-dim cursor-not-allowed"
+          : binding.kind === "bound"
+            ? "text-ink-primary hover:bg-hover cursor-pointer"
+            : "text-ink-secondary hover:bg-hover hover:text-ink-primary cursor-pointer"
+      }`}
+    >
+      <span
+        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+          binding.online ? "bg-accent" : "bg-hover"
+        }`}
+        aria-hidden="true"
+      />
+      <Monitor className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span className="truncate">
+        {switching ? "switching…" : binding.label || "host"}
+      </span>
+      <ChevronDown className="w-3 h-3 shrink-0 opacity-60" aria-hidden="true" />
+    </button>
+  ) : compact ? (
     <button
       type="button"
       title={locked ? `${text} — switch after the run ends` : `chat host — ${text}`}
@@ -106,7 +137,7 @@ export function HostPicker({
                     <button
                       key={r.deviceId}
                       type="button"
-                      disabled={locked || selected}
+                      disabled={locked || selected || !r.online}
                       onClick={() => {
                         setOpen(false);
                         onSwitch(r.deviceId);
@@ -115,7 +146,9 @@ export function HostPicker({
                       className={`w-full flex items-center gap-2 ${compact ? "min-h-[44px] px-3 py-2" : "min-h-9 px-2 py-1.5"} text-left ${
                         selected
                           ? "bg-elevated text-ink-primary"
-                          : "text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-60"
+                          : !r.online
+                            ? "opacity-50 text-ink-dim cursor-not-allowed"
+                            : "text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-60"
                       }`}
                     >
                       <span className="w-4 shrink-0 text-center">
@@ -129,7 +162,7 @@ export function HostPicker({
                       />
                       <span className="truncate flex-1">{r.label}</span>
                       <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
-                        {r.self ? "self" : r.online ? r.role : "offline"}
+                        {r.self ? "self" : !r.online ? "offline" : r.role}
                         {r.leased ? " · run" : ""}
                       </span>
                     </button>

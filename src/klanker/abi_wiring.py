@@ -125,6 +125,25 @@ _MEDIATION_KEY_BY_TRANSPORT = {
 }
 
 
+def fast_escalation_updates(params, escalate_out: dict[str, Any]) -> dict[str, Any]:
+    """Field updates applied when a fast turn escalates into the agent loop.
+
+    Explicit user policy modes (``plan``/``ask``/``bypass``) survive the
+    escalation untouched — escalating must never silently overwrite the
+    user's execution policy with ``agent``. Only the routing defaults
+    (``""``/``auto``/``fast``) upgrade to ``agent``.
+    """
+    updates: dict[str, Any] = {}
+    cur_mode = str(getattr(params, "turn_mode", "") or "").strip().lower()
+    if cur_mode in ("", "auto", "fast"):
+        updates["turn_mode"] = "agent"
+    esc_session = str((escalate_out or {}).get("session") or "").strip()
+    if esc_session and not str(getattr(params, "session", "") or "").strip():
+        updates["session"] = esc_session
+        updates["new_session"] = False
+    return updates
+
+
 def _cleanup_turn_scratch(steer_raw: str) -> None:
     if not steer_raw:
         return
@@ -425,12 +444,9 @@ class RelayLoopTurnProvider:
                     ):
                         return
                     if escalate_out.get("escalated") and is_dataclass(params):
-                        updates: dict[str, Any] = {"turn_mode": "agent"}
-                        esc_session = str(escalate_out.get("session") or "").strip()
-                        if esc_session and not str(getattr(params, "session", "") or "").strip():
-                            updates["session"] = esc_session
-                            updates["new_session"] = False
-                        params = replace(params, **updates)
+                        updates = fast_escalation_updates(params, escalate_out)
+                        if updates:
+                            params = replace(params, **updates)
             if legacy_surface == "stream":
                 events = iter_loop_stream(
                     params,

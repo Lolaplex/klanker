@@ -314,6 +314,25 @@ export interface PasskeyTarget {
   endpoint?: { base_url?: string; secret?: string };
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const bare = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (bare === "localhost" || bare === "::1") return true;
+  return ipv4Host(bare) && bare.startsWith("127.");
+}
+
+function normalizeLoopbackBase(base: string): string {
+  if (!base) return base;
+  try {
+    const url = new URL(base);
+    if (isLoopbackHost(url.hostname) && url.hostname.replace(/^\[|\]$/g, "").toLowerCase() !== "localhost") {
+      url.hostname = "localhost";
+    }
+    return url.origin;
+  } catch {
+    return base;
+  }
+}
+
 function resolveTarget(instance?: PasskeyTarget | null): { base: string; token: string } {
   if (!instance) return { base: "", token: "" };
   let base = (instance.url || instance.endpoint?.base_url || instance.base_url || "").replace(/\/+$/, "");
@@ -321,8 +340,27 @@ function resolveTarget(instance?: PasskeyTarget | null): { base: string; token: 
   // synthetic local instance must still address the managed loopback relay.
   if (!base && caps.spawn && instance.kind === "local") base = localRelayBaseUrl();
   const token = (instance.token || instance.endpoint?.secret || instance.secret || "").trim();
+  base = normalizeLoopbackBase(base);
+  if (
+    base &&
+    typeof window !== "undefined" &&
+    window.location?.protocol === "http:" &&
+    window.location?.hostname?.toLowerCase() === "localhost"
+  ) {
+    try {
+      const winUrl = new URL(window.location.origin);
+      const targetUrl = new URL(base);
+      if (Boolean(winUrl.port) && isLoopbackHost(targetUrl.hostname) && targetUrl.origin !== winUrl.origin) {
+        return { base: "", token };
+      }
+    } catch {
+      /* unparseable base stays as-is */
+    }
+  }
   return { base, token };
 }
+
+export const resolvePasskeyTargetForTest = resolveTarget;
 
 /** Canonical relay enrollment URL for a custom-webview shell. Instance base
  *  wins because desktop remotes can run on non-default ports; the loopback

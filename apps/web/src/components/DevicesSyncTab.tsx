@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, Copy, Laptop, Link2, Pencil, Plus, RefreshCw, ShieldOff, Smartphone } from "lucide-react";
-import type { HubDevice, HubLink, KlankerInstance, UserPlaneProfile, WorkspaceRow } from "../types/klanker";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Laptop, Link2, Pencil, Plus, RefreshCw, ShieldOff, Smartphone, Trash2 } from "lucide-react";
+import type { HubDevice, HubLink, KlankerInstance, WorkspaceRow } from "../types/klanker";
 import {
   api,
   caps,
@@ -24,382 +24,14 @@ import {
   devicesHubLinksKey,
   devicesOwnerFleetKey,
   devicesWorkspacesKey,
-  peekSWR,
-  profileUserKey,
   useSWR,
   writeSWR,
 } from "../hooks/useSWR";
 import { useSyncStatus } from "../hooks/useSyncStatus";
-import {
-  buildUserSyncPatch,
-  cleanUserSyncHostIds,
-  hubLinksExposeOwnerState,
-  legacyOwnerLinkHubs,
-  unknownUserSyncHosts,
-  userSyncHostChoices,
-  userSyncHostDevices,
-} from "../userSync";
+import { dialogs } from "../services/dialogs";
 import { t as tr, useI18n } from "../i18n";
 
 const managementOptions = { timeoutMs: MANAGEMENT_REQUEST_TIMEOUT_MS };
-
-const userSyncButtonCls = "inline-flex min-h-9 items-center gap-1 rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary transition-colors hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50";
-const userSyncLabelCls = "text-[10px] uppercase tracking-wider text-ink-dim";
-
-function sameStringList(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((value, index) => value === b[index]);
-}
-
-function userPolicySignature(user: UserPlaneProfile): string {
-  return `${user.sync_policy || "local"}:${cleanUserSyncHostIds(user.sync_hosts).join(",")}`;
-}
-
-/** User-plane replication policy. In sync v2 the canonical owner fleet is
- *  the default topology: one calm Synced/Local toggle, with explicit host
- *  selection hidden unless the operator asks for an override or a legacy
- *  stored id needs fail-closed repair. */
-function UserSyncPolicySection({
-  instance,
-  ownerDevices,
-  ownerFleetLoaded,
-  localHostLabel = "",
-}: {
-  instance: KlankerInstance;
-  ownerDevices: readonly OwnerDeviceRow[];
-  ownerFleetLoaded: boolean;
-  localHostLabel?: string;
-}) {
-  const { language } = useI18n();
-  const userKey = profileUserKey(instance.id);
-  const hubDevicesKey = devicesHubDevicesKey(instance.id);
-  const hubLinksKey = devicesHubLinksKey(instance.id);
-  const cachedUser = peekSWR<UserPlaneProfile>(userKey);
-  const userSwr = useSWR(userKey, () => api.fetchUserProfile(instance, "", managementOptions), { ttlMs: 30_000, persist: "session" });
-  const hubDevicesSwr = useSWR(hubDevicesKey, () => api.fetchHubDevices(instance, managementOptions), { ttlMs: 15_000, persist: "session" });
-  const hubLinksSwr = useSWR(hubLinksKey, () => api.fetchHubLinksState(instance, managementOptions), { ttlMs: 15_000, persist: "session" });
-  const user = userSwr.data ?? null;
-  const userError = userSwr.error || null;
-  const hubDevices = hubDevicesSwr.data ?? [];
-  const hubDevicesLoaded = hubDevicesSwr.hasData;
-  const hubDevicesError = hubDevicesSwr.error || null;
-  const hubLinksState = hubLinksSwr.data ?? null;
-  const [hubLinksBusy, setHubLinksBusy] = useState(false);
-  const [syncEnabled, setSyncEnabled] = useState(() => cachedUser?.sync_policy === "synced");
-  const [syncSelection, setSyncSelection] = useState<string[]>(() => cleanUserSyncHostIds(cachedUser?.sync_hosts));
-  const [hostEditorOpen, setHostEditorOpen] = useState(false);
-  const [syncBusy, setSyncBusy] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [syncNote, setSyncNote] = useState<string | null>(null);
-  const loading = userSwr.isLoading;
-  const adoptedUserPolicyRef = useRef(cachedUser ? userPolicySignature(cachedUser) : "");
-  const fleetDefaultPendingRef = useRef(false);
-
-  const savedSyncHosts = useMemo(() => cleanUserSyncHostIds(user?.sync_hosts), [user]);
-  const hostDevices = useMemo(
-    () => userSyncHostDevices(hubDevices, hubLinksState, ownerDevices, localHostLabel),
-    [hubDevices, hubLinksState, ownerDevices, localHostLabel],
-  );
-  const allHostIds = useMemo(() => hostDevices.map((device) => device.id), [hostDevices]);
-  const hostRows = useMemo(
-    () => userSyncHostChoices(syncSelection, hubDevices, hubLinksState, ownerDevices, localHostLabel),
-    [syncSelection, hubDevices, hubLinksState, ownerDevices, localHostLabel],
-  );
-  const legacyHubs = useMemo(() => legacyOwnerLinkHubs(hubLinksState), [hubLinksState]);
-  const unknownHosts = useMemo(
-    () => unknownUserSyncHosts(syncSelection, hubDevices, hubLinksState, ownerDevices, localHostLabel),
-    [syncSelection, hubDevices, hubLinksState, ownerDevices, localHostLabel],
-  );
-  const sameHostSet = (a: readonly string[], b: readonly string[]) => {
-    const aa = [...a].sort();
-    const bb = [...b].sort();
-    return aa.length === bb.length && aa.every((value, index) => value === bb[index]);
-  };
-  const explicitHostOverride = Boolean(
-    syncSelection.length > 0
-      && allHostIds.length > 0
-      && !sameHostSet(syncSelection, allHostIds)
-  ) || unknownHosts.length > 0;
-  const registryLoaded = hubDevicesLoaded || ownerFleetLoaded;
-  const syncDirty = Boolean(
-    user && (
-      syncEnabled !== (user.sync_policy === "synced")
-      || !sameStringList(syncSelection, savedSyncHosts)
-    ),
-  );
-
-  useEffect(() => {
-    if (!user) return;
-    const signature = userPolicySignature(user);
-    if (adoptedUserPolicyRef.current === signature) return;
-    adoptedUserPolicyRef.current = signature;
-    setSyncEnabled(user.sync_policy === "synced");
-    setSyncSelection(cleanUserSyncHostIds(user.sync_hosts));
-  }, [user]);
-
-  useEffect(() => {
-    if (explicitHostOverride) setHostEditorOpen(true);
-  }, [explicitHostOverride]);
-
-  useEffect(() => {
-    if (!fleetDefaultPendingRef.current) return;
-    if (!syncEnabled || syncSelection.length > 0 || !allHostIds.length) return;
-    if (user?.sync_policy === "synced") return;
-    fleetDefaultPendingRef.current = false;
-    setSyncSelection(allHostIds);
-  }, [syncEnabled, syncSelection.length, allHostIds, user?.sync_policy]);
-
-  const syncValidation = useMemo(() => {
-    if (!syncEnabled) return null;
-    if (!registryLoaded) {
-      return hubDevicesError
-        ? tr("Device registry unavailable; enabling sync is disabled fail-closed.")
-        : tr("Loading owner devices…");
-    }
-    try {
-      buildUserSyncPatch(true, syncSelection);
-    } catch (e) {
-      return messageOf(e);
-    }
-    if (unknownHosts.length) {
-      return tr(
-        unknownHosts.length === 1
-          ? "Not paired host device: {hosts}. Remove it before saving."
-          : "Not paired host devices: {hosts}. Remove them before saving.",
-        { hosts: unknownHosts.join(", ") },
-      );
-    }
-    return null;
-  }, [syncEnabled, registryLoaded, hubDevicesError, syncSelection, allHostIds, unknownHosts, language]);
-
-  const resetSyncDraft = () => {
-    fleetDefaultPendingRef.current = false;
-    setSyncEnabled(user?.sync_policy === "synced");
-    setSyncSelection(cleanUserSyncHostIds(user?.sync_hosts));
-    setSyncError(null);
-    setSyncNote(null);
-  };
-
-  const setSynced = (checked: boolean) => {
-    fleetDefaultPendingRef.current = checked;
-    setSyncEnabled(checked);
-    if (checked && syncSelection.length === 0 && allHostIds.length > 0) {
-      fleetDefaultPendingRef.current = false;
-      setSyncSelection(allHostIds);
-    }
-    setSyncError(null);
-    setSyncNote(null);
-  };
-
-  const toggleSyncHost = (id: string, checked: boolean) => {
-    fleetDefaultPendingRef.current = false;
-    setSyncSelection((cur) => {
-      if (checked) return cleanUserSyncHostIds([...cur, id]);
-      return cur.filter((item) => item !== id);
-    });
-    setSyncError(null);
-    setSyncNote(null);
-  };
-
-  const saveSync = async () => {
-    if (!user || syncBusy) return;
-    if (syncValidation) {
-      setSyncError(syncValidation);
-      return;
-    }
-    setSyncBusy(true);
-    setSyncError(null);
-    setSyncNote(null);
-    try {
-      const patch = buildUserSyncPatch(syncEnabled, syncSelection);
-      const saved = await api.updateUserProfile(instance, user.id, patch);
-      fleetDefaultPendingRef.current = false;
-      writeSWR(userKey, saved, { persist: "session" });
-      setSyncEnabled(saved.sync_policy === "synced");
-      setSyncSelection(cleanUserSyncHostIds(saved.sync_hosts));
-      setSyncNote(tr("user sync saved"));
-    } catch (e) {
-      setSyncError(messageOf(e));
-    } finally {
-      setSyncBusy(false);
-    }
-  };
-
-  const recheckOwnerLinks = async () => {
-    if (hubLinksBusy) return;
-    setHubLinksBusy(true);
-    setSyncError(null);
-    setSyncNote(null);
-    try {
-      const state = await hubLinksSwr.revalidate();
-      if (hubLinksExposeOwnerState(state) && !legacyOwnerLinkHubs(state).length) {
-        setSyncNote(tr("legacy hub links resolved"));
-      }
-    } catch (e) {
-      const message = messageOf(e);
-      setSyncError(tr("owner-link re-check failed: {message}", { message }));
-    } finally {
-      setHubLinksBusy(false);
-    }
-  };
-
-  const copyLegacyCommands = async () => {
-    const template = hubLinksState?.owner_link_nudge?.command || "klanker hub mark-owner <hub>";
-    const commands = legacyHubs.map((hub) => template.split("<hub>").join(hub));
-    if (!commands.length) return;
-    try {
-      await navigator.clipboard.writeText(commands.join("\n"));
-      setSyncError(null);
-      setSyncNote(tr(commands.length === 1 ? "repair command copied" : "repair commands copied"));
-    } catch {
-      setSyncNote(null);
-      setSyncError(tr("Clipboard unavailable — copy the repair command manually."));
-    }
-  };
-
-  return (
-    <section className="flex flex-col gap-3 rounded-lg border border-subtle bg-surface/60 p-3" data-testid="user-sync-settings" aria-label={tr("User-plane memory sync")}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("user-plane memory sync")}</div>
-          <h4 className="mt-1 text-[12px] font-semibold text-ink-primary">{tr("Private memory")}</h4>
-          <p className="mt-1 max-w-xl text-[10px] leading-relaxed text-ink-dim">
-            {tr("Synced privately across your owner fleet. Workspace guests never receive user-plane memory.")}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2 pt-0.5">
-          <span className="text-[10px] uppercase tracking-wider text-ink-dim">{tr(syncEnabled ? "Synced" : "Local")}</span>
-          <Switch
-            checked={syncEnabled}
-            onCheckedChange={setSynced}
-            disabled={syncBusy || !user}
-            ariaLabel={tr("Enable user memory sync")}
-          />
-        </div>
-      </div>
-
-      {loading && <p className="text-[10px] text-ink-dim">{tr("loading user sync policy…")}</p>}
-      {userError && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/50 px-2.5 py-2 text-[10px] text-danger" role="alert">
-          <span className="min-w-0 flex-1 break-words">{tr("User sync policy unavailable:")} {userError}</span>
-          <button type="button" onClick={() => void userSwr.revalidate().catch(() => {})} className={userSyncButtonCls} data-testid="user-sync-retry-btn">
-            {tr("Retry")}
-          </button>
-        </div>
-      )}
-
-      {user?.policy_error && (
-        <p className="rounded-md border border-amber-500/50 px-2.5 py-2 text-[10px] text-amber-500">
-          {tr("Stored sync policy is malformed. Saving this editor rewrites it explicitly; nothing is repaired implicitly.")}
-        </p>
-      )}
-
-      {legacyHubs.length > 0 && (
-        <div className="flex items-start gap-2 rounded-md border border-amber-500/50 bg-main px-2.5 py-2" data-testid="owner-link-nudge">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="text-[10px] uppercase tracking-wider text-amber-500">{tr("Legacy hub links need review")}</div>
-            <p className="text-[10px] leading-4 text-ink-secondary">
-              {tr(legacyHubs.length === 1 ? "One hub link predates the owner-link marker, so credential kind is ambiguous. Repair it explicitly on this host — never mark a workspace-invite or guest link as owner." : "{count} hub links predate the owner-link marker, so credential kind is ambiguous. Repair them explicitly on this host — never mark a workspace-invite or guest link as owner.", { count: legacyHubs.length })}
-            </p>
-            <div className="space-y-1">
-              {legacyHubs.map((hub) => {
-                const template = hubLinksState?.owner_link_nudge?.command || "klanker hub mark-owner <hub>";
-                const command = template.split("<hub>").join(hub);
-                return <code key={hub} className="block w-fit max-w-full overflow-x-auto rounded bg-elevated px-2 py-1 font-mono text-[10px] text-ink-primary">{command}</code>;
-              })}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => void copyLegacyCommands()} className={userSyncButtonCls}>
-                <Copy className="h-3.5 w-3.5" />
-                {tr(legacyHubs.length === 1 ? "Copy repair command" : "Copy repair commands")}
-              </button>
-              <button type="button" onClick={() => void recheckOwnerLinks()} disabled={hubLinksBusy} className={userSyncButtonCls}>
-                {hubLinksBusy ? tr("re-checking…") : tr("Re-check")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {hostEditorOpen ? (
-        <div className="space-y-2" data-testid="user-sync-host-editor">
-          <div className="flex items-center justify-between gap-2">
-            <div className={userSyncLabelCls}>{tr("Host selection override")}</div>
-            {!explicitHostOverride && (
-              <button type="button" onClick={() => setHostEditorOpen(false)} className="text-[10px] text-ink-dim underline underline-offset-2 hover:text-ink-primary">
-                {tr("Use fleet default")}
-              </button>
-            )}
-          </div>
-          {!registryLoaded && !hubDevicesError && <p className="text-[10px] text-ink-dim">{tr("loading owner devices…")}</p>}
-          {hubDevicesError && hostDevices.length === 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/50 px-2.5 py-2 text-[10px] text-danger" role="alert">
-              <span className="min-w-0 flex-1 break-words">
-                {tr("Host device registry unavailable:")} {hubDevicesError}{tr(". Enabling sync is refused fail-closed.")}
-              </span>
-              <button type="button" onClick={() => { void hubDevicesSwr.revalidate().catch(() => {}); void hubLinksSwr.revalidate().catch(() => {}); }} className={userSyncButtonCls} data-testid="user-sync-hosts-retry-btn">
-                {tr("Retry")}
-              </button>
-            </div>
-          )}
-          {registryLoaded && hostRows.length === 0 && (
-            <p className="text-[10px] text-ink-dim">
-              {tr("No owner-fleet host devices are known. Pair a device first; guest and client devices are never eligible.")}
-            </p>
-          )}
-          {hostRows.length > 0 && (
-            <div className="space-y-1.5">
-              {hostRows.map((row) => (
-                <label key={row.id} className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-subtle bg-elevated px-2.5 py-1.5 hover:border-strong">
-                  <input
-                    type="checkbox"
-                    checked={row.selected}
-                    disabled={syncBusy}
-                    onChange={(e) => toggleSyncHost(row.id, e.target.checked)}
-                    className="h-3.5 w-3.5 accent-white"
-                  />
-                  <span className="min-w-0 flex-1 truncate text-[11px] text-ink-primary">{row.label}</span>
-                  <span className="max-w-40 truncate font-mono text-[9px] text-ink-dim">{row.id}</span>
-                  {!row.knownHost && (
-                    <span className="shrink-0 rounded-full border border-amber-500/60 px-1.5 py-px text-[9px] uppercase tracking-wider text-amber-500">
-                      {tr("not a paired host")}
-                    </span>
-                  )}
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-ink-dim">
-          <span>{allHostIds.length ? tr(allHostIds.length === 1 ? "Fleet default: all {count} owner machine." : "Fleet default: all {count} owner machines.", { count: allHostIds.length }) : tr("Fleet topology loads with your devices.")}</span>
-          <button type="button" onClick={() => setHostEditorOpen(true)} className="underline underline-offset-2 hover:text-ink-primary" data-testid="user-sync-host-override-btn">
-            {tr("Host selection")}
-          </button>
-        </div>
-      )}
-
-      {syncValidation && (syncDirty || hostEditorOpen) && <p className="text-[10px] text-amber-500">{syncValidation}</p>}
-      {syncError && <p className="rounded-md border border-danger/50 bg-main px-2.5 py-2 text-[10px] text-danger">{syncError}</p>}
-      {syncNote && <p className="text-[10px] text-ink-dim">{syncNote}</p>}
-
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[10px] text-ink-dim">
-          {tr("Current:")} {tr(user?.sync_policy || "local")}{savedSyncHosts.length ? ` · ${savedSyncHosts.length} ${tr(savedSyncHosts.length === 1 ? "host" : "hosts")}` : ""}
-        </p>
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={resetSyncDraft} disabled={!syncDirty || syncBusy} className={userSyncButtonCls}>
-            {tr("Reset")}
-          </button>
-          <button type="button" onClick={() => void saveSync()} disabled={!syncDirty || syncBusy || Boolean(syncValidation)} className={userSyncButtonCls}>
-            <Check className="h-3.5 w-3.5" />
-            {syncBusy ? tr("saving…") : tr("Save sync policy")}
-          </button>
-        </div>
-      </div>
-    </section>
-  );
-}
 
 function active(device: OwnerDeviceRow): boolean {
   return (device.status || "active").toLowerCase() !== "revoked";
@@ -742,6 +374,23 @@ export function DevicesSyncTab({
     }
   }, [busy, instance, refresh, onChanged]);
 
+  const deleteRevoked = useCallback(async (device: OwnerDeviceRow) => {
+    if (busy) return;
+    const name = deviceDisplayName(device);
+    if (!(await dialogs.confirm(tr("Permanently remove revoked device \"{name}\" from this list?", { name }), { danger: true }))) return;
+    setBusy(device.device_id);
+    setNote("");
+    try {
+      await api.deleteOwnerDevice(instance, device.device_id, managementOptions);
+      await refresh();
+      onChanged?.();
+    } catch (e) {
+      setNote(messageOf(e));
+    } finally {
+      setBusy("");
+    }
+  }, [busy, instance, refresh, onChanged]);
+
   const disconnectLink = useCallback(async (link: HubLink) => {
     const key = `hub:${link.hub_id}`;
     if (busy) return;
@@ -795,7 +444,10 @@ export function DevicesSyncTab({
   const syncPhase = String(syncStatus?.phase || "");
   const syncTotal = Math.max(0, Number(syncStatus?.total_count || 0));
   const syncDone = Math.max(0, Number(syncStatus?.synced_count || 0));
-  const syncBannerVisible = syncPhase === "bootstrapping" || syncPhase === "syncing" || syncPhase === "offline" || syncPhase === "error";
+  const opsTotal = Math.max(0, Number(syncStatus?.ops_total || 0));
+  const opsDone = Math.max(0, Number(syncStatus?.ops_done || 0));
+  const opsPending = Math.max(0, Number(syncStatus?.ops_pending ?? syncStatus?.user_plane?.pending_ops ?? 0));
+  const syncBannerVisible = syncPhase === "bootstrapping" || syncPhase === "syncing" || syncPhase === "stalled" || syncPhase === "offline" || syncPhase === "error";
   const payload = pair ? pairPayload(pair, instance) : "";
   const pairLink = payload.includes("pair=") ? payload : "";
   const pairHost = hostOrigin(pairLink || payload);
@@ -901,6 +553,19 @@ export function DevicesSyncTab({
             <span className="shrink-0 rounded-md border border-danger px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-danger">
               {tr("revoked")}
             </span>
+          )}
+          {revoked && (
+            <button
+              type="button"
+              onClick={() => void deleteRevoked(device)}
+              disabled={busy === device.device_id}
+              data-testid={`delete-revoked-device-${device.device_id}`}
+              aria-label={tr("Delete revoked device {name}", { name })}
+              title={tr("Delete revoked device")}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-danger text-danger hover:bg-elevated disabled:opacity-50"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
           )}
           {!revoked && !isSelf && !isHub && (
             <button
@@ -1032,24 +697,29 @@ export function DevicesSyncTab({
 
       {syncBannerVisible && (
         <div
-          className={`flex flex-col gap-2 rounded-lg border px-3 py-2.5 ${syncPhase === "offline" || syncPhase === "error" ? "border-danger/60 bg-surface/60" : "border-subtle bg-surface/60"}`}
+          className={`flex flex-col gap-2 rounded-lg border px-3 py-2.5 ${syncPhase === "offline" || syncPhase === "error" ? "border-danger/60 bg-surface/60" : syncPhase === "stalled" ? "border-amber-500/50 bg-surface/60" : "border-subtle bg-surface/60"}`}
           data-testid="sync-status-banner"
           data-phase={syncPhase}
         >
           <div className="flex min-w-0 items-center gap-2">
             {syncPhase === "offline" || syncPhase === "error" ? (
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" aria-hidden />
+            ) : syncPhase === "stalled" ? (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
             ) : (
               <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-ink-dim" aria-hidden />
             )}
             <div className="min-w-0 flex-1">
-              <div className={`text-[11px] ${syncPhase === "offline" || syncPhase === "error" ? "text-danger" : "text-ink-primary"}`}>
+              <div className={`text-[11px] ${syncPhase === "offline" || syncPhase === "error" ? "text-danger" : syncPhase === "stalled" ? "text-amber-500" : "text-ink-primary"}`}>
                 {syncPhase === "offline" && tr("Sync offline — changes stay local until the hub reconnects.")}
                 {syncPhase === "error" && (syncStatus?.user_plane?.error || tr("Sync error — replication needs attention."))}
+                {syncPhase === "stalled" && (syncStatus?.user_plane?.error || tr("Sync stalled — waiting for acknowledgement"))}
                 {(syncPhase === "bootstrapping" || syncPhase === "syncing") && (
-                  syncTotal > 0
+                  syncTotal > 0 && syncDone < syncTotal
                     ? tr("Syncing {done} of {total} workspaces…", { done: Math.min(syncDone, syncTotal), total: syncTotal })
-                    : syncPhase === "bootstrapping" ? tr("Bootstrapping workspace sync…") : tr("Syncing workspaces…")
+                    : syncTotal > 0 && syncDone >= syncTotal && opsPending > 0
+                      ? tr("Syncing user data…")
+                      : syncPhase === "bootstrapping" ? tr("Bootstrapping workspace sync…") : tr("Syncing workspaces…")
                 )}
               </div>
               {syncPhase !== "offline" && syncPhase !== "error" && syncStatus?.user_plane?.pending_ops ? (
@@ -1057,9 +727,16 @@ export function DevicesSyncTab({
               ) : null}
             </div>
           </div>
-          {(syncPhase === "bootstrapping" || syncPhase === "syncing") && syncTotal > 0 && (
+          {(syncPhase === "bootstrapping" || syncPhase === "syncing") && ((syncTotal > 0 && syncDone < syncTotal) || opsTotal > 0) && (
             <div className="h-1 overflow-hidden rounded-full bg-hover" aria-hidden>
-              <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${Math.round(syncProgressRatio(syncDone, syncTotal) * 100)}%` }} />
+              <div
+                className="h-full rounded-full bg-accent transition-all"
+                style={{
+                  width: `${opsTotal > 0
+                    ? Math.max(4, Math.min(100, Math.round((opsDone / opsTotal) * 100)))
+                    : Math.round(syncProgressRatio(syncDone, syncTotal) * 100)}%`,
+                }}
+              />
             </div>
           )}
         </div>
@@ -1138,8 +815,6 @@ export function DevicesSyncTab({
         </SurfaceSection>
       )}
 
-      <UserSyncPolicySection instance={instance} ownerDevices={machineRows} ownerFleetLoaded={fleetLoaded} localHostLabel={hostInfo?.host_label || ""} />
-
       {guestTransportDevices.length > 0 && (
         <SurfaceSection label={tr("Workspace guests")} count={guestTransportDevices.length} ariaLabel={tr("Workspace guests")}>
           <div className="flex flex-col gap-2 rounded-lg border border-subtle bg-main/60 p-2" data-testid="transport-guest-devices">
@@ -1166,10 +841,10 @@ export function DevicesSyncTab({
             </div>
           )}
 
-          {machineRows.length > 0 && (
+          {activeDevices.length > 0 && (
             <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2" data-testid="canonical-machine-ids">
               <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("canonical machine ids")}</div>
-              {machineRows.map((device) => (
+              {activeDevices.map((device) => (
                 <div key={`ids-${canonicalMachineKey(device) || device.device_id}`} className="mt-1 truncate font-mono text-[10px] text-ink-dim">
                   {deviceDisplayName(device)} {tr("· host")} {device.host_id || "—"} {tr("· device")} {device.device_id}
                   {device.credential_ids?.length ? tr(" · credentials {credentials}", { credentials: device.credential_ids.join(", ") }) : ""}

@@ -3202,6 +3202,8 @@ def _canonical_machine_rows(host, uid: str, *, strict: bool = True) -> list[dict
     own_host = str(host.host_id() or "")
     rows = []
     for machine in list_user_machines(host, uid, strict=strict):
+        if machine.get("dismissed"):
+            continue
         host_id = str(machine.get("host_id") or "")
         credentials = [str(d) for d in (machine.get("credential_ids") or []) if str(d)]
         device_id = credentials[0] if credentials else host_id
@@ -3567,12 +3569,34 @@ def _sync_status_payload() -> dict:
         phase = "synced"
     else:
         phase = "local"
+
+    def _metric(row: dict, key: str) -> int:
+        try:
+            return int(row.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    ops_done = 0
+    ops_total = 0
+    ops_pending = 0
+    active_rows = [row for row in countable.values()
+                   if str(row.get("state") or "") in ("syncing", "bootstrapping")]
+    if user_plane_state in ("syncing", "bootstrapping"):
+        active_rows.append(user_plane)
+    for row in active_rows:
+        ops_done += _metric(row, "transfer_done")
+        ops_total += _metric(row, "transfer_total")
+        ops_pending += _metric(row, "pending_ops")
     return {
         "ok": True,
         "phase": phase,
         "hub_connected": hub_connected,
         "synced_count": synced_count,
         "total_count": total_count,
+        "ops_done": ops_done,
+        "ops_total": ops_total,
+        "ops_pending": ops_pending,
+        "transferring": bool(ops_pending > 0 and phase in ("syncing", "bootstrapping")),
         "user_plane": user_plane,
         "workspaces": workspaces,
     }
@@ -3590,6 +3614,7 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
 
     from .ownership import (
         owner_uid,
+        dismiss_revoked_device,
         paired_host_devices,
         read_device_sync,
         read_user_devices,
@@ -3614,6 +3639,18 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
             "devices": out,
             "workspaces": _device_workspace_catalog(host, uid),
         }, 200)
+        return True
+    if method == "DELETE" and len(parts) == 4:
+        target_id = urllib.parse.unquote(parts[3])
+        try:
+            dismiss_revoked_device(host, uid, target_id)
+        except KeyError as exc:
+            h._write_json({"ok": False, "error": str(exc.args[0] if exc.args else "unknown device")}, 404)
+            return True
+        except ValueError as exc:
+            h._write_json({"ok": False, "error": str(exc)}, 409)
+            return True
+        h._write_json({"ok": True, "deleted": True, "device_id": target_id}, 200)
         return True
     if method == "POST" and clean == "/v1/devices/pair":
         body = h._read_json()

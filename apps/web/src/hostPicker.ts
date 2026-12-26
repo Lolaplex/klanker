@@ -89,9 +89,11 @@ export function originHostLabel(
 /** Execution-capable workspace host rows. `via` is transport provenance
  *  (local/channel/hub), never a capability bit: a real member reached through
  *  the hub remains selectable compute. Only the synthesized infrastructure
- *  row carries `role: "hub"` and is excluded. */
+ *  row carries `role: "hub"` — the VPS hub is selectable as an execution
+ *  host. Only rows explicitly marked non-compute (`guest_sync_only`) are
+ *  excluded. */
 export function isComputeHostRow(row: Pick<WorkspaceHost, "role"> | null | undefined): boolean {
-  return String(row?.role || "member").trim().toLowerCase() !== "hub";
+  return String(row?.role || "member").trim().toLowerCase() !== "guest_sync_only";
 }
 
 /** The host chip is execution information, not ambient presence chrome.
@@ -103,11 +105,10 @@ export function hostPickerVisible(
   opts: { repoPinned?: boolean } = {}
 ): boolean {
   if (!hosts) return false;
-  const rows = canonicalWorkspaceHostRows(hosts);
+  const rows = canonicalWorkspaceHostRows(hosts).filter(isComputeHostRow);
   if (!rows.length) return false;
   if (opts.repoPinned) return true;
-  const onlineCompute = rows.filter((h) => !!h.online && isComputeHostRow(h));
-  return onlineCompute.length > 1;
+  return rows.length > 1;
 }
 
 /** Group picker rows by authenticated-user uid. Rows without user-plane

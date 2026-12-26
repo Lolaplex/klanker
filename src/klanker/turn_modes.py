@@ -119,9 +119,20 @@ def apply_turn_mode_policy(args: list[str]) -> TurnModeResolution:
     elif resolved.policy == "auto":
         # Autonomous default: ordinary work proceeds. Terminal commands the
         # harness risk-classifier marks high-risk carry an ask rule, but the
-        # rule activates only when the host explicitly configured approval
-        # transport — auto must not silently arm prompts on unattended hosts.
+        # rule activates only when approval transport exists. Interactive
+        # relay/desktop/web turns carry an approval context (token, url, or
+        # file); for those the standard relay approval command is armed so
+        # the high-risk ask rule actually prompts. Unattended CLI turns
+        # carry none of those markers and stay unblocked.
         _merge_rule_env(HIGH_RISK_ACTION, "ask")
+        if (
+            os.environ.get("AGENTS_APPROVAL_TOKEN")
+            or os.environ.get("AGENTS_APPROVAL_URL")
+            or os.environ.get("AGENTS_APPROVAL_FILE")
+        ):
+            from .gating import APPROVAL_CMD
+
+            os.environ.setdefault("AGENTS_APPROVAL_CMD", APPROVAL_CMD)
     return resolved
 
 

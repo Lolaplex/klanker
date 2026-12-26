@@ -114,6 +114,8 @@ interface ChatConsoleProps {
   /** Relay-advertised speech-to-text capability for the composer mic. */
   sttConfigured?: boolean | null;
   sttReason?: string | null;
+  /** Execution host picker forwarded into the power composer strip. */
+  hostControl?: React.ReactNode;
 }
 
 const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
@@ -148,6 +150,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   remoteApprovalLabel = null,
   sttConfigured = null,
   sttReason = null,
+  hostControl,
   pending,
   deciding,
   decideError,
@@ -723,6 +726,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
         onExecutionOptionsChange={onExecutionOptionsChange}
         sttConfigured={sttConfigured}
         sttReason={sttReason}
+        hostControl={hostControl}
       />
     </div>
   );

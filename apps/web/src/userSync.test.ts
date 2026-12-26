@@ -307,92 +307,9 @@ describe("User sync editor in Devices", () => {
     }
   });
 
-  it("shows the legacy owner-link nudge, hides non-host candidates, and refuses a stored unknown id", async () => {
+  it("omits the retired Private Memory host-override card from Devices", async () => {
     const fx = stubProfileFetch(
-      { id: "u_1", sync_policy: "synced", sync_hosts: ["dev-stale"] },
-      [
-        device("dev-host", "host", "host laptop"),
-        device("dev-guest", "ws_member", "ws member handheld"),
-        device("dev-client", "client", "browser client"),
-      ],
-      {
-        links: [
-          { hub_id: "hub-owner", hub_url: "https://hub", device_id: "dev-linked", label: "owner linked laptop", connected_at: 2, connected: true, owner_link: true, owner_link_state: "owner", needs_owner_link_assertion: false },
-          { hub_id: "hub-legacy", hub_url: "https://old", device_id: "dev-legacy", label: "old", connected_at: 1, connected: false, owner_link: null, owner_link_state: "legacy", needs_owner_link_assertion: true },
-        ],
-        legacy_owner_links: ["hub-legacy"],
-        owner_link_nudge: { needed: true, count: 1, hubs: ["hub-legacy"], command: "klanker hub mark-owner <hub>" },
-      },
-    );
-    const rendered = await renderDevicesSyncSettings();
-    try {
-      const syncSection = document.querySelector('[data-testid="user-sync-settings"]') as HTMLElement;
-      assert.ok(syncSection, "user sync section missing");
-      const html = syncSection.innerHTML;
-      assert.ok(html.includes("Legacy hub links need review"), "legacy nudge missing");
-      assert.ok(html.includes("klanker hub mark-owner hub-legacy"), "copyable repair command missing");
-      assert.ok(html.includes("Copy repair command"), "copy action missing");
-      assert.ok(html.includes("host laptop"), "host candidate missing");
-      assert.ok(html.includes("this host"), "owner-marked link device did not use the real local host label");
-      assert.ok(!html.includes("This device via"), "synthetic owner-link label leaked");
-      assert.ok(!html.includes("ws member handheld"), "ws_member device was offered as a user-sync host");
-      assert.ok(!html.includes("browser client"), "client device was offered as a user-sync host");
-      assert.ok(html.includes("dev-stale"), "stored unknown id must remain visible");
-      assert.ok(html.includes("not a paired host"), "stored unknown id is not marked as a refusal");
-      const save = [...syncSection.querySelectorAll("button")].find((b) => b.textContent?.includes("Save sync policy")) as HTMLButtonElement;
-      assert.ok(save, "save button missing");
-      assert.equal(save.disabled, true, "unknown stored host must block the save fail-closed");
-      assert.equal(
-        fx.calls.some((c) => (c.init?.method || "GET") !== "GET"),
-        false,
-        "rendering the nudge must never write or auto-assert owner_link",
-      );
-    } finally {
-      rendered.unmount();
-      fx.restore();
-    }
-  });
-
-  it("re-checks owner-link evidence after the operator repairs a legacy link", async () => {
-    const linksPayload: {
-      links: Record<string, unknown>[];
-      legacy_owner_links: string[];
-      owner_link_nudge: { needed: boolean; count: number; hubs: string[]; command: string };
-    } = {
-      links: [
-        { hub_id: "hub-legacy", hub_url: "https://old", device_id: "dev-legacy", label: "old", connected_at: 1, connected: false, owner_link: null, owner_link_state: "legacy", needs_owner_link_assertion: true },
-      ],
-      legacy_owner_links: ["hub-legacy"],
-      owner_link_nudge: { needed: true, count: 1, hubs: ["hub-legacy"], command: "klanker hub mark-owner <hub>" },
-    };
-    const fx = stubProfileFetch(
-      { id: "u_1", sync_policy: "local", sync_hosts: [] },
-      [device("dev-host", "host", "host laptop")],
-      linksPayload,
-    );
-    const rendered = await renderDevicesSyncSettings();
-    try {
-      assert.ok(rendered.html().includes("Legacy hub links need review"), "initial legacy nudge missing");
-      linksPayload.links = [
-        { hub_id: "hub-legacy", hub_url: "https://old", device_id: "dev-legacy", label: "old", connected_at: 1, connected: false, owner_link: true, owner_link_state: "owner", needs_owner_link_assertion: false },
-      ];
-      linksPayload.legacy_owner_links = [];
-      linksPayload.owner_link_nudge = { needed: false, count: 0, hubs: [], command: "klanker hub mark-owner <hub>" };
-      const recheck = [...document.querySelectorAll("button")].find((b) => b.textContent === "Re-check") as HTMLButtonElement;
-      assert.ok(recheck, "re-check button missing");
-      await act(async () => recheck.click());
-      await flushProfile(50);
-      assert.ok(!rendered.html().includes("Legacy hub links need review"), "resolved legacy nudge still visible");
-      assert.ok(rendered.html().includes("legacy hub links resolved"), "resolution note missing");
-    } finally {
-      rendered.unmount();
-      fx.restore();
-    }
-  });
-
-  it("saves the fleet-default synced policy after one calm toggle, with host selection behind an explicit override", async () => {
-    const fx = stubProfileFetch(
-      { id: "u_1", sync_policy: "local", sync_hosts: [] },
+      { id: "u_1", sync_policy: "synced", sync_hosts: ["dev-host"] },
       [device("dev-host", "host", "host laptop")],
       {
         links: [],
@@ -402,26 +319,7 @@ describe("User sync editor in Devices", () => {
     );
     const rendered = await renderDevicesSyncSettings();
     try {
-      const toggle = document.querySelector('[data-testid="user-sync-settings"] [role="switch"]') as HTMLElement;
-      assert.ok(toggle, "sync switch missing");
-      assert.equal(document.querySelector('[data-testid="user-sync-host-editor"]'), null, "duplicate host checkbox table rendered in the calm default");
-      await act(async () => toggle.click());
-      await flushProfile();
-      const override = document.querySelector('[data-testid="user-sync-host-override-btn"]') as HTMLButtonElement;
-      assert.ok(override, "explicit host-selection override missing");
-      await act(async () => override.click());
-      await flushProfile();
-      const row = [...document.querySelectorAll("label")].find((el) => el.textContent?.includes("host laptop"));
-      const box = row?.querySelector('input[type="checkbox"]') as HTMLInputElement;
-      assert.ok(box, "host checkbox missing behind explicit override");
-      assert.equal(box.checked, true, "calm fleet default did not preselect the owner host");
-      const save = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Save sync policy")) as HTMLButtonElement;
-      assert.ok(save, "save button missing");
-      assert.equal(save.disabled, false, "valid host selection should be saveable");
-      await act(async () => save.click());
-      await flushProfile(50);
-      assert.deepEqual(fx.puts, [{ sync_policy: "synced", sync_hosts: ["dev-host"] }]);
-      assert.ok(rendered.html().includes("user sync saved"), "save confirmation missing");
+      assert.equal(document.querySelector('[data-testid="user-sync-settings"]'), null, "retired Private Memory section should not render in Devices");
     } finally {
       rendered.unmount();
       fx.restore();

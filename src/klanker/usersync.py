@@ -176,23 +176,26 @@ class UserSync:
             publish_user_key(self.conn, self.uid, node=self.local_node)
         except Exception:  # noqa: BLE001 - keyless host stays no-op
             log.debug("user %s: publish_user_key skipped", self.uid, exc_info=True)
-        local = local_origin_prefixes(self.local_node)
+        local = tuple(local_origin_prefixes(self.local_node))
+        node_id = str(getattr(self, "node_id", "") or "")
+        node_prefixes = tuple(local_origin_prefixes(node_id)) if (node_id and node_id != self.local_node) else ()
+        local_with_node = tuple(dict.fromkeys((*local, *node_prefixes, *((node_id,) if node_id else ()))))
         exclude = local_origin_prefixes(self.peer_node) \
             if self.peer_node and self.peer_node != self.local_node else ()
 
-        def _ops(since):
+        def _ops(since, origin_only=None, local_origins=None, **_ignored):
+            eff_origin_only = self._origin_only if origin_only is None else bool(origin_only)
+            eff_local = tuple(local_origins) if local_origins is not None else local_with_node
             try:
                 return ops_since(
-                    self.conn, since, origin_only=self._origin_only,
-                    local_origins=tuple(local))
+                    self.conn, since, origin_only=eff_origin_only,
+                    local_origins=eff_local)
             except TypeError:
-                return ops_since(self.conn, since, origin_only=self._origin_only)
+                return ops_since(self.conn, since, origin_only=eff_origin_only)
 
         sign_kw = {}
         if self._sign_envelope is not None:
             try:
-                import inspect
-
                 if "sign_envelope" in inspect.signature(deliver).parameters:
                     sign_kw = {"sign_envelope": self._sign_envelope,
                                "scope": f"user:{self.uid}"}
@@ -232,6 +235,8 @@ class UserSync:
             self.peer,
             self.node_id,
             _send_batch,
+            origin_only=self._origin_only,
+            local_origins=local_with_node,
             exclude_origin=self.peer,
             exclude_origin_prefixes=exclude,
             **sign_kw,
@@ -1199,7 +1204,8 @@ class UserSyncRuntime:
             acked = int(worker.book.acked(worker.peer) or 0)
             local = tuple(local_origin_prefixes(worker.local_node))
             node_id = str(getattr(worker, "node_id", "") or "")
-            local_with_node = local if (not node_id or node_id in local) else local + (node_id,)
+            node_prefixes = tuple(local_origin_prefixes(node_id)) if (node_id and node_id != worker.local_node) else ()
+            local_with_node = tuple(dict.fromkeys((*local, *node_prefixes, *((node_id,) if node_id else ()))))
             peer_node = str(getattr(worker, "peer_node", "") or "")
             exclude = tuple(local_origin_prefixes(peer_node)) if (peer_node and peer_node != worker.local_node) else ()
             origin_only = bool(getattr(worker, "_origin_only", False))
@@ -1276,9 +1282,19 @@ class UserSyncRuntime:
             last_synced = float(prior.get("last_synced_at") or 0.0)
             if state == "synced" and (prior.get("state") != "synced" or not last_synced):
                 last_synced = now
+            if pending <= 0:
+                batch_start_pending = 0
+            elif prev_pending == 0:
+                batch_start_pending = pending
+            else:
+                batch_start_pending = max(int(prior.get("batch_start_pending") or 0), pending)
+            transfer_total = batch_start_pending if pending > 0 else 0
+            transfer_done = max(0, transfer_total - pending) if pending > 0 else 0
             row = {"state": state, "pending_ops": pending,
                    "last_synced_at": last_synced, "error": eff_error,
-                   "last_acked": acked, "last_progress_at": last_progress_at}
+                   "last_acked": acked, "last_progress_at": last_progress_at,
+                   "batch_start_pending": batch_start_pending,
+                   "transfer_done": transfer_done, "transfer_total": transfer_total}
             self._worker_states[id(worker)] = row
             self._recompute_user_plane_locked()
             scope = self._user_plane_state
@@ -1300,12 +1316,19 @@ class UserSyncRuntime:
                 break
         else:
             state = "synced"
-        return {
+        out = {
             "state": state,
             "pending_ops": sum(int(row.get("pending_ops") or 0) for row in rows),
             "last_synced_at": max(float(row.get("last_synced_at") or 0.0) for row in rows),
             "error": next((str(row.get("error") or "") for row in rows if row.get("error")), ""),
         }
+        transferring = [row for row in rows
+                        if str(row.get("state") or "") in ("syncing", "bootstrapping")
+                        and int(row.get("transfer_total") or 0) > 0]
+        if transferring:
+            out["transfer_done"] = sum(int(row.get("transfer_done") or 0) for row in transferring)
+            out["transfer_total"] = sum(int(row.get("transfer_total") or 0) for row in transferring)
+        return out
 
     def _recompute_user_plane_locked(self) -> None:
         self._user_plane_state = self._compute_plane_state(
