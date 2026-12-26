@@ -1,4 +1,7 @@
 import type { TranslationKey } from "./i18n";
+import { deTimelineTranslations } from "./i18n-de-timeline";
+import { deStreamTranslations } from "./i18n-de-stream";
+import { deWorkspaceTranslations } from "./i18n-de-workspace";
 
 export const deTranslations: Partial<Record<TranslationKey, string>> = {
   // Common
@@ -850,4 +853,7 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "message": "Nachricht",
   "skipped": "übersprungen",
 
+  ...deTimelineTranslations,
+  ...deStreamTranslations,
+  ...deWorkspaceTranslations,
 };

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { useI18n } from "../i18n";
 
 /**
  * Collapsible reasoning accordion (klanker#163 U08): `<think>` content
@@ -14,6 +15,7 @@ export function ThinkingAccordion({
   /** Still streaming — elapsed timer ticks and open panel auto-scrolls. */
   streaming?: boolean;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [elapsed, setElapsed] = useState<number | null>(null);
   const startRef = useRef<number>(Date.now());
@@ -50,11 +52,11 @@ export function ThinkingAccordion({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        aria-label="Toggle thinking"
+        aria-label={t("Toggle thinking")}
         className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[10px] uppercase tracking-wider text-ink-muted hover:text-ink-primary transition-colors"
       >
         {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-        <span>thinking{streaming ? "…" : ""}</span>
+        <span>{t("thinking") + (streaming ? "…" : "")}</span>
         {secs !== null && <span className="text-ink-dim normal-case">{secs}s</span>}
       </button>
       {open && (

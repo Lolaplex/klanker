@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 
 const NotificationSettings = lazy(() => import("./NotificationSettings").then((m) => ({ default: m.NotificationSettings })));
@@ -67,6 +67,24 @@ export type SettingsTab = "providers" | "profile" | "host" | "devices" | "archiv
 
 type Tab = SettingsTab;
 
+const SETTINGS_LAST_TAB_KEY = "klanker.settings.lastTab";
+const SETTINGS_TABS: readonly SettingsTab[] = ["notifications", "host", "profile", "devices", "providers", "archive"];
+
+function readLastSettingsTab(): SettingsTab | null {
+  try {
+    const raw = localStorage.getItem(SETTINGS_LAST_TAB_KEY);
+    return raw && SETTINGS_TABS.includes(raw as SettingsTab) ? (raw as SettingsTab) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLastSettingsTab(tab: SettingsTab): void {
+  try {
+    localStorage.setItem(SETTINGS_LAST_TAB_KEY, tab);
+  } catch {}
+}
+
 const managementOptions = { timeoutMs: MANAGEMENT_REQUEST_TIMEOUT_MS };
 
 /** Settings organized by object ownership: providers/agents, account security,
@@ -93,12 +111,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onMainClientNamed,
 }) => {
   const { t } = useI18n();
-  const [tab, setTab] = useState<Tab>(initialTab ?? "providers");
+  const [tab, setTab] = useState<Tab>(() => initialTab ?? readLastSettingsTab() ?? "notifications");
+  const selectTab = useCallback((next: Tab) => {
+    setTab(next);
+    writeLastSettingsTab(next);
+  }, []);
   // A deep-link landing while the dialog is already open (palette → "Open
   // devices and presence") never remounts — follow the prop instead.
   useEffect(() => {
-    if (initialTab) setTab(initialTab);
-  }, [initialTab]);
+    if (initialTab) selectTab(initialTab);
+  }, [initialTab, selectTab]);
   const [draft, setDraft] = useState<DesktopSettings>({ ...settings });
   const hostInfoKey = swrKey("local", "host-info");
   const hostInfoSwr = useSWR(hostInfoKey, () => api.fetchHostInfo(), { ttlMs: 30_000, persist: "session" });
@@ -284,7 +306,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     <Dialog open onClose={onClose} title={t("settingsTitle")} wide fixedHeight mobileFullScreen>
         <Tabs
           value={tab}
-          onValueChange={(v) => setTab(v as typeof tab)}
+          onValueChange={(v) => selectTab(v as typeof tab)}
           ariaLabel={t("settingsSectionsAria")}
           tabs={translatedTabs}
         />

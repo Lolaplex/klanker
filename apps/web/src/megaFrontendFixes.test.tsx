@@ -199,7 +199,10 @@ describe("resumable 409 lease handling and active-run lookup", () => {
     assert.equal(leaseCalls, 1);
     assert.equal(resets, 1);
     assert.deepEqual(seen, ["server reply", "trailer"]);
-    assert.ok(statuses.includes("Laufende Antwort auf dem Server — verbinde wieder..."));
+    assert.ok(
+      statuses.includes("Live reply running on server — reattaching…") ||
+        statuses.includes("Laufende Antwort auf dem Server — verbinde wieder…"),
+    );
   });
 
   it("opening a session with a nested active run attaches /v1/runs/stream and reconciles", async () => {

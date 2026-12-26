@@ -57,10 +57,11 @@ describe("W8 chat streaming, thinking and failure surface", () => {
     }
   });
 
-  it("labels latest-turn and session-total timelines distinctly", () => {
+  it("scopes the live timeline strictly to latest turn and never dumps whole-session history into it", () => {
     const src = readFileSync("src/components/ChatConsole.tsx", "utf8");
     const timeline = readFileSync("src/components/ToolTimeline.tsx", "utf8");
-    assert.ok(src.includes('setTimelineScope("session total")'));
+    assert.ok(!src.includes('setTimelineScope("session total")'), "live panel must not dump whole-session history");
+    assert.ok(src.includes('ev.type === "turn_reset"'), "live panel must reset on stream reattach");
     assert.ok(src.includes("scopeLabel={timelineScope}"));
     assert.ok(timeline.includes("scopeLabel"));
   });

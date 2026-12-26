@@ -124,7 +124,7 @@ const INTERRUPT: ReadonlySet<ActivityState> = new Set([
   "waiting-for-user",
 ]);
 
-const REATTACH = /connection lost|reattach/i;
+const REATTACH = /connection lost|reattach|verbindung verloren|verbinde wieder/i;
 
 export function noticeIsReattach(text: string | null | undefined): boolean {
   return !!text && REATTACH.test(text);

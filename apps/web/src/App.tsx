@@ -73,7 +73,7 @@ import type { WorkspaceContextMenuProps } from "./components/WorkspaceSwitcherMe
 
 import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
-import { Kicker, TurnError, applyTurnTelemetry, runResumableTurn } from "./turnStream";
+import { Kicker, TurnError, applyTurnTelemetry, publishTurnEvent, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
 import { AuthGate } from "./components/AuthGate";
 const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").then((m) => ({ default: m.WorkbenchRail })));
@@ -217,7 +217,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Deep-link target for the next settings open (klanker#188 W15-06): the
   // degraded header indicator lands directly on the devices tab.
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("providers");
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
   const [instanceSheetInst, setInstanceSheetInst] = useState<KlankerInstance | null>(null);
   const [selWs, setSelWs] = useState(() => readWsSel().ws);
   // Per-chat provider+model state, keyed by ws + session/persona + execution host.
@@ -1658,7 +1658,7 @@ export function App() {
     // Wired both as a deep-link opener and a bare click handler — a raw
     // MouseEvent arriving as `tab` must degrade to the default, never
     // poison settingsInitialTab into an empty panel.
-    setSettingsInitialTab(typeof tab === "string" && tab ? (tab as SettingsTab) : "providers");
+    setSettingsInitialTab(typeof tab === "string" && tab ? (tab as SettingsTab) : undefined);
     setSettingsOpen(true);
   };
 
@@ -2146,6 +2146,7 @@ export function App() {
             }
           },
           onReset: () => {
+            publishTurnEvent({ type: "turn_reset", session: session || openChat?.session || "" });
             deltas.flush();
             replyBuf = "";
             thoughtBuf = "";
@@ -2993,7 +2994,7 @@ export function App() {
           status={herdStatus}
           hubOffline={Boolean(wsHosts?.hub_offline)}
           onOpenDevices={() => openSettings("devices")}
-          onOpenSettings={() => openSettings("profile")}
+          onOpenSettings={() => openSettings()}
           workspaceUnread={tree.workspaceInboxCounts[selWs] ?? Object.values(tree.personaCounts[selWs] || {}).reduce((n, c) => n + (c.unread ?? c.open ?? 0) + (c.running ?? 0), 0)}
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={() => setSidebarCollapsed((v) => !v)}

@@ -11,7 +11,7 @@ import { splitThinking } from "../thinkingParse";
 import { TURN_EVENT_NAME, asSteerEvent, type TurnEvent } from "../turnStream";
 import { writeUnbounded } from "../services/turnMode";
 import { ChatMessage, ExecutionOptions, KlankerInstance, ModelPick, PendingApproval, ProviderRow, SessionEvent } from "../types/klanker";
-import { ApprovalReview } from "./ApprovalReview";
+const LazyApprovalReview = React.lazy(() => import("./ApprovalReview").then((m) => ({ default: m.ApprovalReview })));
 import { ArtifactStrip } from "./ArtifactStrip";
 import type { CheckpointAction } from "./CheckpointCard";
 const LazyCheckpointCard = React.lazy(() => import("./CheckpointCard").then((m) => ({ default: m.CheckpointCard })));
@@ -20,7 +20,7 @@ const LazyDelegationChips = React.lazy(() => import("./DelegationChips").then((m
 import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
 import { ThinkingAccordion } from "./ThinkingAccordion";
-import { ToolTimeline, applyLiveTurnEvent, groupEventsByTurn, stepsFromSessionEvents, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
+import { ToolTimeline, applyLiveTurnEvent, groupEventsByTurn, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { t as tr, useI18n } from "../i18n";
 
@@ -167,7 +167,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   const imageCacheRef = useRef(new Map<string, string>());
   const [timelineSteps, setTimelineSteps] = useState<TimelineStep[]>([]);
   const [sessionEvents, setSessionEvents] = useState<SessionEvent[]>([]);
-  const [timelineScope, setTimelineScope] = useState<"latest turn" | "session total">("latest turn");
+  const [timelineScope, setTimelineScope] = useState("latest turn");
   const [usage, setUsage] = useState<UsageStats>({ tokensIn: 0, tokensOut: 0, costUsd: 0 });
   const [liveThought, setLiveThought] = useState("");
   const [steerNote, setSteerNote] = useState("");
@@ -177,7 +177,6 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   const liveRafRef = useRef(0);
   const steerSeenRef = useRef(new Set<string>());
   const activeSessionRef = useRef("");
-  const liveTimelineRef = useRef(false);
   const wasLoadingRef = useRef(false);
   const windowSize = Math.max(1, Math.floor(visibleWindow || 80));
   const [renderLimit, setRenderLimit] = useState(windowSize);
@@ -222,7 +221,6 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
     setUsage({ tokensIn: 0, tokensOut: 0, costUsd: 0 });
     setLiveThought("");
     setSteerEvents([]);
-    liveTimelineRef.current = false;
     steerSeenRef.current.clear();
   }, [activeSession, workspace, persona, instance.id]);
 
@@ -244,7 +242,6 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       setTimelineScope("latest turn");
       setUsage({ tokensIn: 0, tokensOut: 0, costUsd: 0 });
       setLiveThought("");
-      liveTimelineRef.current = false;
     }
     if (!isLoading && wasLoadingRef.current) setLiveThought("");
     wasLoadingRef.current = isLoading;
@@ -255,6 +252,12 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       liveRafRef.current = 0;
       const batch = liveQueueRef.current.splice(0);
         for (const ev of batch) {
+        if (ev.type === "turn_reset" && (!ev.session || !activeSessionRef.current || ev.session === activeSessionRef.current)) {
+          setTimelineSteps([]);
+          setUsage({ tokensIn: 0, tokensOut: 0, costUsd: 0 });
+          setLiveThought("");
+          continue;
+        }
         if (ev.activityOnly) continue;
         const steerEv = asSteerEvent(ev);
         if (steerEv) {
@@ -270,10 +273,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
             }
           }
         }
-        if (["tool_start", "tool_end", "error", "usage"].includes(ev.type)) {
-          liveTimelineRef.current = true;
-          setTimelineScope("latest turn");
-        }
+        if (["tool_start", "tool_end", "error", "usage"].includes(ev.type)) setTimelineScope("latest turn");
         setTimelineSteps((cur) => applyLiveTurnEvent(cur, ev));
         setUsage((cur) => usageFromTurnEvent(cur, ev));
         if (ev.type === "thought" && ev.text) setLiveThought((cur) => `${cur}${ev.text}`);
@@ -294,8 +294,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   // Session trace events ride the shared SWR cache key useChatSync already
   // revalidates (turn trailers and store.changed invalidate the sessions
   // domain), so a just-finished turn's tool/llm rows land here without a
-  // dedicated poll — they feed both the fallback panel and the per-message
-  // turn timelines.
+  // dedicated poll — they feed the per-message turn timelines.
   useEffect(() => {
     if (!activeSession || !wsId) {
       setSessionEvents([]);
@@ -322,15 +321,6 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
     }).catch(() => {});
     return () => { dead = true; off(); };
   }, [instance, activeSession, wsId, personaId]);
-
-  // Fallback panel: whole-session history, but only until a live turn takes
-  // over the panel — a live in-progress turn is never overwritten here.
-  useEffect(() => {
-    if (sessionEvents.length && !liveTimelineRef.current) {
-      setTimelineScope("session total");
-      setTimelineSteps(stepsFromSessionEvents(sessionEvents));
-    }
-  }, [sessionEvents]);
 
   /** Per-turn tool/usage projections keyed by assistant message ts. */
   const turnTimelines = useMemo(() => groupEventsByTurn(sessionEvents), [sessionEvents]);
@@ -530,13 +520,15 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
         </div>
       )}
       {pending && (
-        <ApprovalReview
-          pending={pending}
-          deciding={deciding}
-          decideError={decideError}
-          remoteApprovalLabel={remoteApprovalLabel}
-          onDecide={onDecide}
-        />
+        <React.Suspense fallback={null}>
+          <LazyApprovalReview
+            pending={pending}
+            deciding={deciding}
+            decideError={decideError}
+            remoteApprovalLabel={remoteApprovalLabel}
+            onDecide={onDecide}
+          />
+        </React.Suspense>
       )}
 
       {/* Message List */}

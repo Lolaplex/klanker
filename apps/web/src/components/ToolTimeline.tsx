@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown, ChevronRight, CircleDashed, FileDiff, Hammer, X } from "lucide-react";
 import type { SessionEvent } from "../types/klanker";
 import type { TurnEvent } from "../turnStream";
+import { useI18n } from "../i18n";
 
 export type TimelineStep = {
   id: string;
@@ -65,6 +66,56 @@ export function resolveToolLabel(tool: string, args: unknown): string {
     if (m) return m[1];
   }
   return raw || "tool";
+}
+
+const HUMAN_TOOL_LABELS: Record<string, string> = {
+  "mcp.terminal.list": "List folder",
+  "mcp.terminal.read": "Read file",
+  "mcp.terminal.stat": "Inspect file",
+  "mcp.terminal.glob": "Find files",
+  "mcp.terminal.grep": "Search text",
+  "mcp.terminal.run": "Run command",
+  "mcp.terminal.write": "Write file",
+  "mcp.terminal.edit": "Edit file",
+  "mcp.memory.search": "Search memory",
+  "mcp.memory.read": "Read memory",
+  "mcp.memory.write": "Save memory",
+  "mcp.browser.search": "Web search",
+  "mcp.browser.read-url": "Read webpage",
+  "mcp.browser.open": "Open webpage",
+  "vision.analyze": "Analyze image",
+  list_catalog: "Browse tools",
+  load_schema: "Load tool",
+  "mcp.model.list": "List models",
+};
+
+type ToolTr = (key: string, vars?: Record<string, string | number>) => string;
+
+function clipDetail(value: unknown): string {
+  const text = str(value).replace(/\s+/g, " ").trim();
+  return text.length > 60 ? `${text.slice(0, 57)}…` : text;
+}
+
+function detailFromArgs(obj: Record<string, unknown> | null): string {
+  if (!obj) return "";
+  for (const key of ["path", "root", "query", "url", "image", "file_id", "pattern"]) {
+    const value = obj[key];
+    if ((typeof value === "string" && value.trim()) || typeof value === "number") return clipDetail(value);
+  }
+  const argv = obj.argv ?? obj.command ?? obj.cmd;
+  if (Array.isArray(argv)) return clipDetail(argv.map((part) => str(part)).join(" "));
+  return typeof argv === "string" ? clipDetail(argv) : "";
+}
+
+/** Human label plus a compact target preview for one resolved tool id. */
+export function humanToolDisplay(rawTitle: string, args: unknown, tr: ToolTr): { label: string; detail: string } {
+  const title = (rawTitle || "").trim();
+  const obj = parseArgsObject(args);
+  const labelKey = HUMAN_TOOL_LABELS[title];
+  return {
+    label: labelKey ? tr(labelKey) : title,
+    detail: detailFromArgs(obj) || detailFromArgs(parseArgsObject(obj?.arguments)),
+  };
 }
 
 /** Aggregate token/cost usage of llm_call rows in one event slice. */
@@ -273,19 +324,21 @@ function icon(step: TimelineStep) {
 }
 
 export function ToolTimeline({ steps, usage, defaultOpen = false, scopeLabel = "latest turn" }: { steps: TimelineStep[]; usage?: UsageStats; defaultOpen?: boolean; scopeLabel?: string }) {
+  const { t: tr } = useI18n();
   const [open, setOpen] = useState(defaultOpen);
   useEffect(() => setOpen(defaultOpen), [defaultOpen]);
   // Render the Tool timeline only when actual tool/file/error activity ran —
   // never wrap a zero-tool conversational LLM reply in a "Tool timeline" box.
   const rows = useMemo(() => steps.filter((s) => s.kind !== "llm").slice(-80), [steps]);
-  if (!rows.length) return null;
+  const count = rows.length;
+  if (!count) return null;
   return (
     <section className="mb-3 rounded-md border border-subtle bg-surface text-[11px]" data-testid="tool-timeline">
       <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-ink-secondary hover:bg-hover">
         {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
         <Hammer className="h-3.5 w-3.5" />
-        <span className="font-semibold text-ink-primary">Tool timeline</span>
-        <span className="text-ink-muted">{scopeLabel} · {rows.length} step{rows.length === 1 ? "" : "s"}</span>
+        <span className="font-semibold text-ink-primary">{tr("Tool timeline")}</span>
+        <span className="text-ink-muted">{tr(scopeLabel)} · {tr(count === 1 ? "{count} step" : "{count} steps", { count })}</span>
         {usage && (usage.tokensIn || usage.tokensOut) ? (
           <span className="ml-auto text-ink-muted" data-testid="usage-meter">
             {usage.tokensIn + usage.tokensOut} tok{usage.costUsd ? ` · $${usage.costUsd.toFixed(6)}` : ""}{usage.model ? ` · ${usage.model}` : ""}
@@ -294,23 +347,28 @@ export function ToolTimeline({ steps, usage, defaultOpen = false, scopeLabel = "
       </button>
       {open ? (
         <ol className="max-h-72 overflow-y-auto border-t border-subtle px-2 py-1.5">
-          {rows.map((s) => (
+          {rows.map((s) => {
+            const disp = humanToolDisplay(s.title, s.args, tr);
+            return (
             <li key={s.id} className="border-l border-strong pl-2 py-1 ml-1.5">
               {personaToolInfo(s) ? <PersonaToolCard step={s} /> : (
               <details>
                 <summary className="flex cursor-pointer list-none items-center gap-2 text-ink-secondary">
                   {icon(s)}
-                  <span className="font-semibold text-ink-primary">{s.title}</span>
-                  <span className="text-ink-muted">{s.status}</span>
+                  <span className="font-semibold text-ink-primary">{disp.label}</span>
+                  {disp.detail ? <span className="min-w-0 flex-1 truncate text-ink-muted">{disp.detail}</span> : null}
+                  <span className="text-ink-muted">{tr(s.status)}</span>
                   {typeof s.durationMs === "number" ? <span className="text-ink-muted">{Math.round(s.durationMs)}ms</span> : null}
                 </summary>
+                {disp.label !== s.title ? <div className="mt-1 text-ink-muted">{s.title}</div> : null}
                 {s.args ? <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded bg-main p-2 text-ink-secondary">args: {s.args}</pre> : null}
                 {s.result ? <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded bg-main p-2 text-ink-secondary">{s.result}</pre> : null}
                 {s.error ? <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded bg-main p-2 text-ink-primary">{s.error}</pre> : null}
               </details>
               )}
             </li>
-          ))}
+            );
+          })}
         </ol>
       ) : null}
     </section>
