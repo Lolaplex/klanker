@@ -234,11 +234,15 @@ export const WorkspaceModal: React.FC<Props> = ({
     setRepos((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   };
 
-  // klanker#176: shared workspaces always lock the workdir boundary —
-  // the backend force-enables it server-side, the toggle is display-only.
-  const forcedLock =
-    syncPolicy === "shared" ||
-    String(workspace.sync_policy || "").trim().toLowerCase() === "shared";
+  // Hard-lock workdir boundary only when other users/guests are actually
+  // members of the workspace — user-internal multi-device sync (including
+  // legacy sync_policy="shared" rows with no other users) stays toggleable.
+  const hasOtherUsers =
+    Number(workspace.shared_member_count || (workspace as WorkspaceRow & { member_count?: number }).member_count || 0) > 1 ||
+    (hostsSwr.data?.hosts || []).some(
+      (h) => !h.self && Boolean(h.role) && h.role !== "owner",
+    );
+  const forcedLock = hasOtherUsers;
 
   const adoptRemoteWorkspace = async (hub = "") => {
     if (adoptBusy) return;

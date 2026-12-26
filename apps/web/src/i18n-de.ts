@@ -34,7 +34,7 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   settingsSectionsAria: "Einstellungsbereiche",
   tabProviders: "KI & Agenten",
   tabProfile: "Konto",
-  tabDevices: "Geräte",
+  tabDevices: "Sync",
   tabHost: "App",
   tabNotifications: "Benachrichtigungen",
   tabArchive: "Archiv",

@@ -389,9 +389,9 @@ async function clickSave() {
 }
 
 describe("WorkspaceModal workdir lock boundary", () => {
-  it("is forced on + disabled for shared workspaces with the sandbox caption", async () => {
+  it("is forced on + disabled for multi-user shared workspaces with the sandbox caption, and stays toggleable on single-user legacy shared workspaces", async () => {
     const fx = stubFetch(modalFetchHandler({}));
-    const r = await renderModal(wsRow({ sync_policy: "shared" }));
+    const r = await renderModal(wsRow({ sync_policy: "shared", shared_member_count: 2 }));
     try {
       const sw = document.querySelector('[aria-label="workdir lock"]') as HTMLElement;
       assert.ok(sw, "workdir lock switch missing");
@@ -400,6 +400,14 @@ describe("WorkspaceModal workdir lock boundary", () => {
       assert.ok(r.html().includes("Always locked on shared workspaces"), "shared caption missing");
     } finally {
       r.unmount();
+    }
+    const rSolo = await renderModal(wsRow({ sync_policy: "shared", shared_member_count: 1 }));
+    try {
+      const sw = document.querySelector('[aria-label="workdir lock"]') as HTMLElement;
+      assert.ok(sw, "workdir lock switch missing");
+      assert.ok(!sw.hasAttribute("disabled") && !sw.hasAttribute("data-disabled"), "single-user legacy shared workspace must allow toggling workdir lock");
+    } finally {
+      rSolo.unmount();
       fx.restore();
     }
   });

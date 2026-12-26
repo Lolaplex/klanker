@@ -39,7 +39,7 @@ export const enTranslations = {
   settingsSectionsAria: "settings sections",
   tabProviders: "AI & Agents",
   tabProfile: "Account",
-  tabDevices: "Devices",
+  tabDevices: "Sync",
   tabHost: "App",
   tabNotifications: "Notifications",
   tabArchive: "Archive",

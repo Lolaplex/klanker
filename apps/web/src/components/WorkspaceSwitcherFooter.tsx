@@ -32,6 +32,7 @@ export function WorkspaceSwitcherFooter({
   onWorkspaceShare,
   onWorkspaceRename,
   onWorkspaceDelete,
+  onOpenSync,
   onWorkspaceMenu,
 }: WorkspaceSwitcherFooterProps) {
   const { t } = useI18n();
@@ -81,6 +82,7 @@ export function WorkspaceSwitcherFooter({
       onWorkspaceShare={onWorkspaceShare}
       onWorkspaceRename={onWorkspaceRename}
       onWorkspaceDelete={onWorkspaceDelete}
+      onOpenSync={onOpenSync}
       onWorkspaceMenu={onWorkspaceMenu}
       onClose={close}
       touch={isSheet}
@@ -179,7 +181,14 @@ export function WorkspaceSwitcherFooter({
           >
             <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-primary">{wsLabel}</span>
             {triggerBadge && <SyncBadge badge={triggerBadge} />}
-            <SyncProgressPill syncStatus={syncStatus} className="max-w-[7rem] overflow-hidden" />
+            <SyncProgressPill
+              syncStatus={syncStatus}
+              className="max-w-[7rem] overflow-hidden"
+              onClick={onOpenSync ? () => {
+                setOpen(false);
+                onOpenSync();
+              } : undefined}
+            />
             <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
           </button>
         }

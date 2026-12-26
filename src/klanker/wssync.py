@@ -2580,7 +2580,7 @@ class SyncRuntime:
             self._workspace_states.pop(ws_id, None)
             return
         states = {str(row.get("state") or "") for row in rows}
-        for candidate in ("error", "stalled", "bootstrapping", "syncing", "offline", "waiting", "synced"):
+        for candidate in ("error", "stalled", "bootstrapping", "syncing", "offline", "synced", "waiting"):
             if candidate in states:
                 state = candidate
                 break
@@ -2588,7 +2588,7 @@ class SyncRuntime:
             state = "synced"
         merged = {
             "state": state,
-            "pending_ops": sum(int(row.get("pending_ops") or 0) for row in rows),
+            "pending_ops": sum(int(row.get("pending_ops") or 0) for row in rows if str(row.get("state") or "") != "waiting"),
             "last_synced_at": max(float(row.get("last_synced_at") or 0.0) for row in rows),
             "error": next((str(row.get("error") or "") for row in rows if row.get("error")), ""),
         }

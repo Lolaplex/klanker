@@ -1,5 +1,6 @@
 """Compatibility re-exports for the canonical ``agents_workspace.userplane`` implementation."""
 
+import json
 import os
 from pathlib import Path
 
@@ -35,6 +36,18 @@ def hardened_workspace_env(ws, *args, **kwargs) -> dict[str, str]:
             if candidate not in existing:
                 existing.append(candidate)
         out["AGENTS_WORKDIR_ALLOW"] = os.pathsep.join(existing)
+        try:
+            meta = json.loads((base / "workspace.json").read_text())
+        except (OSError, ValueError):
+            meta = {}
+        if isinstance(meta, dict) and meta.get("workdir_lock") is False:
+            members = meta.get("members") if isinstance(meta.get("members"), list) else []
+            multi_user = len(members) > 1 or any(
+                isinstance(m, dict) and str(m.get("role") or "") not in ("", "owner")
+                for m in members
+            )
+            if not multi_user:
+                out.pop("AGENTS_WORKDIR_LOCK", None)
     return out
 
 
