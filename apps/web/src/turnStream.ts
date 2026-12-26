@@ -11,8 +11,10 @@
  * transport HTTP status on the initial POST) surface as errors.
  */
 
+import { t } from "./i18n";
+
 export type TurnEvent = {
-  type: string;
+  type: "turn_reset" | (string & {});
   text?: string;
   run?: string;
   session?: string;
@@ -289,7 +291,7 @@ export async function runResumableTurn(o: ResumableOpts): Promise<ResumableResul
         const lease = leaseConflictOf(e);
         if (lease) {
           attempts += 1;
-          o.onStatus("Laufende Antwort auf dem Server — verbinde wieder...");
+          o.onStatus(t("Live reply running on server — reattaching…"));
           o.onLeaseConflict?.();
           o.onReset();
           source = o.reattach(lease.runId);
@@ -300,7 +302,7 @@ export async function runResumableTurn(o: ResumableOpts): Promise<ResumableResul
       if (!isTransportError(e, reattaching)) throw e;
       if (attempts >= o.maxReattach) return "detached";
       attempts += 1;
-      o.onStatus("connection lost — reattaching…");
+      o.onStatus(t("connection lost — reattaching…"));
       if (o.waitVisible) await o.waitVisible();
       await sleep(Math.min(8_000, 1_000 * 2 ** (attempts - 1)));
       o.onReset();

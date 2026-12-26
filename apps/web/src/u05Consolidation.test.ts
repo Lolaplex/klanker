@@ -136,11 +136,11 @@ describe("SettingsPanel consolidation", () => {
     }
   });
 
-  it("mounts the providers panel as the default tab", async () => {
+  it("mounts the General (notifications) panel as the default tab", async () => {
     const r = await renderSettings();
     try {
       const html = r.html();
-      assert.ok(html.includes("Model Providers") || html.includes("no providers on this host"), "providers panel body missing");
+      assert.ok(html.includes("Preferences") || html.includes("Notifications") || html.includes("Theme"), "general panel body missing");
     } finally {
       r.unmount();
     }

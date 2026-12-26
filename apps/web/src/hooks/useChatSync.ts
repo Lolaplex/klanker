@@ -6,7 +6,7 @@ import { busyForChat, clipTitle, mapChat } from "../chatBuckets";
 import { attachSessionArtifacts, eventsToMessages, mergeMessages } from "../chatSync";
 import { fetchSWR, onSWRInvalidation, peekSWR, subscribeSWR } from "../services/swrCache";
 import { sessionEventsKey } from "../services/sessionCache";
-import { publishTurnEvent } from "../turnStream";
+import { httpStatusOf, publishTurnEvent } from "../turnStream";
 import { subscribeRelayEventFanout } from "./useRelayEvents";
 
 /**
@@ -75,6 +75,22 @@ export function useChatSync(args: {
     // quiet long-running turn may emit no trace rows for minutes.
     let authoritativeActive = false;
     let authoritativeSince = 0;
+    let ignoreTraceActive = false;
+    const clearRemoteActive = () => {
+      ignoreTraceActive = true;
+      authoritativeActive = false;
+      remoteActiveRef.current = false;
+      setRemoteActive(false);
+    };
+    const confirmNoActiveRun = async () => {
+      if (!authoritativeActive) return;
+      try {
+        const active = await api.getActiveRun(inst, { workspace: ws, persona, session });
+        if (!active) clearRemoteActive();
+      } catch {
+        clearRemoteActive();
+      }
+    };
     const processEvents = (events: NonNullable<Awaited<ReturnType<typeof api.sessionEvents>>>) => {
       // A foreign turn is in flight when the newest trace event is anything
       // but an assistant message (user msg awaiting reply, tool_call, …) and
@@ -91,7 +107,7 @@ export function useChatSync(args: {
       ) {
         authoritativeActive = false;
       }
-      const active = authoritativeActive || (!settled && Number.isFinite(lastTs) && Date.now() - lastTs < 120_000);
+      const active = authoritativeActive || (!ignoreTraceActive && !settled && Number.isFinite(lastTs) && Date.now() - lastTs < 120_000);
       const wasRemote = remoteActiveRef.current;
       remoteActiveRef.current = active;
       setRemoteActive(active);
@@ -146,6 +162,7 @@ export function useChatSync(args: {
           // replays the current run, not the session history before it.
           void run(true);
           if (active) {
+            ignoreTraceActive = false;
             authoritativeActive = true;
             const startedAt = Number((active as { started_at?: unknown }).started_at || 0);
             authoritativeSince = Number.isFinite(startedAt) && startedAt > 0 ? startedAt * 1000 : Date.now();
@@ -153,10 +170,15 @@ export function useChatSync(args: {
             setRemoteActive(true);
             maybeAttach(active.run_id || active.run || active.active_run_id || undefined);
           } else {
+            const hadAuth = authoritativeActive;
             authoritativeActive = false;
+            if (hadAuth && remoteActiveRef.current) clearRemoteActive();
           }
         })
-        .catch(() => void run(force));
+        .catch(() => {
+          if (authoritativeActive && remoteActiveRef.current) clearRemoteActive();
+          void run(force);
+        });
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") resumeOrReconcile(true);
@@ -232,10 +254,15 @@ export function useChatSync(args: {
               break;
             }
           }
-        } catch {
+        } catch (e) {
           // Old relay without /v1/runs/stream, or the run ended between the
           // active probe and attach. Do not tight-loop a permanent 404.
           attachUnavailable = true;
+          const status = httpStatusOf(e);
+          const message = e instanceof Error ? e.message : String(e);
+          if (status === 404 || (status === null && /load failed|failed to fetch|network|abort/i.test(message))) {
+            await confirmNoActiveRun();
+          }
         }
         attachLive = false;
         dropRemoteBubble();

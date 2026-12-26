@@ -13,6 +13,7 @@ import { WsSkillsRoutinesTab, WsMemoryTab, WsJobsTracesTab } from "./WsManageTab
 import { WsInboxTab } from "./WsInboxTab";
 import { inputClass, labelClass } from "./ui/inputClass";
 import { Dialog } from "./ui/Dialog";
+import { useI18n } from "../i18n";
 import { Tabs } from "./ui/Tabs";
 import { Switch } from "./ui/Switch";
 
@@ -65,6 +66,7 @@ export const WorkspaceModal: React.FC<Props> = ({
   onClose,
   onNamePersona,
 }) => {
+  const { t, language } = useI18n();
   const [tab, setTab] = useState<WorkspaceTab>(initialTab);
   const [label, setLabel] = useState(workspace.label || "");
   // W23: workdir / browser profile / approval mode are no longer editable in
@@ -159,7 +161,8 @@ export const WorkspaceModal: React.FC<Props> = ({
       })
       .catch((e) => {
         setRecallEdited(null);
-        setRecallNote(`recall off: ${e instanceof Error ? e.message : e}`);
+        const message = e instanceof Error ? e.message : String(e);
+        setRecallNote(t("recall off: {message}", { message }));
       });
   };
 
@@ -266,6 +269,28 @@ export const WorkspaceModal: React.FC<Props> = ({
     }
   };
 
+  const translatePolicyError = (error: string): string => {
+    const syncHostPrefix = "invalid sync_hosts device id: ";
+    if (error.startsWith(syncHostPrefix)) {
+      return t("invalid sync_hosts device id: {value}", { value: error.slice(syncHostPrefix.length) });
+    }
+    const defaultHostPrefix = "invalid default_host id: ";
+    if (error.startsWith(defaultHostPrefix)) {
+      return t("invalid default_host id: {value}", { value: error.slice(defaultHostPrefix.length) });
+    }
+    const invalidSlugPrefix = "invalid repo slug: ";
+    if (error.startsWith(invalidSlugPrefix)) {
+      return t("invalid repo slug: {value}", { value: error.slice(invalidSlugPrefix.length) });
+    }
+    const duplicateSlugPrefix = "duplicate repo slug: ";
+    if (error.startsWith(duplicateSlugPrefix)) {
+      return t("duplicate repo slug: {value}", { value: error.slice(duplicateSlugPrefix.length) });
+    }
+    if (error === "sync_policy must be local|synced") return t("sync_policy must be local|synced");
+    if (error === "failover must be standby|none") return t("failover must be standby|none");
+    return error;
+  };
+
   const save = async () => {
     if (busy) return;
     setBusy(true);
@@ -295,7 +320,7 @@ export const WorkspaceModal: React.FC<Props> = ({
           workspace
         );
         if (!built.ok) {
-          setNote(built.error);
+          setNote(translatePolicyError(built.error));
           setBusy(false);
           return;
         }
@@ -336,26 +361,26 @@ export const WorkspaceModal: React.FC<Props> = ({
   const dirtyTab = tab === "general" || tab === "sharing";
 
   return (
-    <Dialog open onClose={onClose} title={<>workspace · {workspace.label || workspace.id}</>} wide fixedHeight mobileFullScreen>
+    <Dialog open onClose={onClose} title={t("workspace · {workspace}", { workspace: workspace.label || workspace.id })} wide fixedHeight mobileFullScreen>
         <Tabs
           value={tab}
           onValueChange={(v) => setTab(v as typeof tab)}
           ariaLabel="workspace sections"
-          tabs={TABS.map((t) => ({ value: t.id, label: t.label }))}
+          tabs={TABS.map((tabDef) => ({ value: tabDef.id, label: t(tabDef.label) }))}
         />
 
         <div className="flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-y-auto overscroll-y-contain">
           {tab === "general" && (
             <>
               <section className="border border-subtle rounded-md p-3 flex flex-col gap-3" aria-label="Workspace">
-                <div className="text-[10px] uppercase tracking-wider text-ink-muted">Workspace</div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Workspace")}</div>
                 <label className="flex flex-col gap-1">
-                  <span className={labelClass}>label</span>
+                  <span className={labelClass}>{t("label")}</span>
                   <input className={inputClass} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={workspace.id} />
                 </label>
                 <div className="flex items-center gap-2">
                   {workspace.is_home ? (
-                    <span className="rounded-full border border-subtle px-2 py-0.5 text-[10px] uppercase tracking-wider text-ink-secondary" data-testid="workspace-home-badge">Home workspace</span>
+                    <span className="rounded-full border border-subtle px-2 py-0.5 text-[10px] uppercase tracking-wider text-ink-secondary" data-testid="workspace-home-badge">{t("Home workspace")}</span>
                   ) : (
                     <button
                       type="button"
@@ -364,11 +389,11 @@ export const WorkspaceModal: React.FC<Props> = ({
                       className="rounded-md border border-subtle px-2.5 py-1 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary disabled:opacity-50"
                       data-testid="set-workspace-home"
                     >
-                      {homeBusy ? "setting…" : "Set as Home"}
+                      {homeBusy ? t("setting…") : t("Set as Home")}
                     </button>
                   )}
                   {workspace.is_home && (
-                    <span className="text-[10px] text-ink-dim">Move Home to another workspace before archiving or deleting this one.</span>
+                    <span className="text-[10px] text-ink-dim">{t("Move Home to another workspace before archiving or deleting this one.")}</span>
                   )}
                 </div>
                 <label className="flex items-center gap-2">
@@ -378,15 +403,15 @@ export const WorkspaceModal: React.FC<Props> = ({
                     onCheckedChange={toggleRecall}
                     ariaLabel="auto-recall memory"
                   />
-                  <span className={labelClass}>Auto-recall memory + repo before each turn</span>
+                  <span className={labelClass}>{t("Auto-recall memory + repo before each turn")}</span>
                 </label>
                 {recallNote && <p className="text-[10px] text-ink-dim">{recallNote}</p>}
               </section>
 
               <section className="border border-subtle rounded-md p-3 flex flex-col gap-2" aria-label="Folders and boundary">
-                <div className="text-[10px] uppercase tracking-wider text-ink-muted">Folders &amp; boundary</div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Folders & boundary")}</div>
                 <p className="text-[10px] text-ink-dim">
-                  Attached folders stay on this device — turns and the container sandbox may reach them, nothing else.
+                  {t("Attached folders stay on this device — turns and the container sandbox may reach them, nothing else.")}
                 </p>
                 <FoldersPicker folders={folders} onChange={setFolders} />
                 <label className="flex items-center gap-2 pt-1">
@@ -396,17 +421,17 @@ export const WorkspaceModal: React.FC<Props> = ({
                     onCheckedChange={setWorkdirLock}
                     ariaLabel="workdir lock"
                   />
-                  <span className={labelClass}>Workdir lock — turns stay pinned to workspace + attached folders</span>
+                  <span className={labelClass}>{t("Workdir lock — turns stay pinned to workspace + attached folders")}</span>
                 </label>
                 {forcedLock && (
                   <p className="text-[10px] text-ink-dim">
-                    Always locked on shared workspaces — container sandbox mounts only /ws and the folders above.
+                    {t("Always locked on shared workspaces — container sandbox mounts only /ws and the folders above.")}
                   </p>
                 )}
               </section>
 
               <details className="border border-subtle rounded-md p-3 flex flex-col gap-3" data-testid="general-advanced">
-                <summary className="text-[10px] uppercase tracking-wider text-ink-muted cursor-pointer select-none">Advanced</summary>
+                <summary className="text-[10px] uppercase tracking-wider text-ink-muted cursor-pointer select-none">{t("Advanced")}</summary>
                 <div className="flex flex-col gap-3 pt-2">
                   {onOpenStoreInspector && (
                     <button
@@ -417,12 +442,12 @@ export const WorkspaceModal: React.FC<Props> = ({
                       }}
                       className="self-start text-[10px] text-ink-dim hover:text-ink-secondary underline underline-offset-2"
                     >
-                      Raw Data Inspector
+                      {t("Raw Data Inspector")}
                     </button>
                   )}
                   <div className="pt-1 text-[10px] text-ink-dim font-mono space-y-0.5" aria-label="Workspace provenance">
-                    <div>workspace id: {workspace.id}</div>
-                    {originHostId && originLabel && <div>created on: {originLabel}</div>}
+                    <div>{t("workspace id: {id}", { id: workspace.id })}</div>
+                    {originHostId && originLabel && <div>{t("created on: {host}", { host: originLabel })}</div>}
                   </div>
                 </div>
               </details>
@@ -433,11 +458,11 @@ export const WorkspaceModal: React.FC<Props> = ({
             <>
               <section className="flex flex-col gap-3 border border-subtle rounded-md p-3" aria-label="Your paired devices">
                 <div className="border-b border-subtle pb-1">
-                  <div className="text-[10px] uppercase tracking-wider text-ink-muted">Your paired devices — own instances</div>
-                  <p className="text-[10px] text-ink-dim">Sync this workspace with machines already linked to your instances.</p>
+                  <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Your paired devices — own instances")}</div>
+                  <p className="text-[10px] text-ink-dim">{t("Sync this workspace with machines already linked to your instances.")}</p>
                 </div>
               <label className="flex flex-col gap-1">
-                <span className={labelClass}>sync policy</span>
+                <span className={labelClass}>{t("sync policy")}</span>
                 <Select
                   value={syncPolicy}
                   onChange={(v) => {
@@ -446,28 +471,28 @@ export const WorkspaceModal: React.FC<Props> = ({
                   }}
                   ariaLabel="sync policy"
                   options={[
-                    { value: "local", label: "local only — stays on this device" },
-                    { value: "synced", label: "synced — two-way sync across selected devices & hub" },
+                    { value: "local", label: t("local only — stays on this device") },
+                    { value: "synced", label: t("synced — two-way sync across selected devices & hub") },
                   ]}
                 />
               </label>
               {syncPolicy === "local" && !freezeWarning && (
                 <p className="text-[10px] text-ink-dim">
-                  Local workspace — data stays on this device only. Switch to Synced to share with paired devices.
+                  {t("Local workspace — data stays on this device only. Switch to Synced to share with paired devices.")}
                 </p>
               )}
               {freezeWarning && (
                 <p className="text-[10px] text-amber-500">
-                  switching to local freezes sync — member devices stop receiving updates and keep their last synced copy.
+                  {t("switching to local freezes sync — member devices stop receiving updates and keep their last synced copy.")}
                 </p>
               )}
               {wsHosts?.hub_offline && (
-                <p className="text-[10px] text-amber-500">hub offline — member devices are unreachable right now.</p>
+                <p className="text-[10px] text-amber-500">{t("hub offline — member devices are unreachable right now.")}</p>
               )}
               {pendingCollisions.length > 0 && (
                 <div className="flex flex-col gap-2 rounded-md border border-danger/50 px-2.5 py-2" data-testid="ws-pending-collisions">
                   <p className="text-[10px] text-danger">
-                    A remote workspace with this ID is waiting on your hub. Adopt it explicitly to replace this local shell with the shared workspace.
+                    {t("A remote workspace with this ID is waiting on your hub. Adopt it explicitly to replace this local shell with the shared workspace.")}
                   </p>
                   <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
                     {pendingCollisions.map((collision) => (
@@ -478,7 +503,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                         disabled={adoptBusy}
                         className="inline-flex min-h-[40px] items-center justify-center rounded-md border border-danger/50 px-3 text-[10px] text-danger hover:bg-hover disabled:opacity-50 sm:h-8 sm:min-h-0"
                       >
-                        {adoptBusy ? "adopting…" : "Adopt remote workspace"}
+                        {adoptBusy ? t("adopting…") : t("Adopt remote workspace")}
                       </button>
                     ))}
                     {adoptError && (
@@ -490,37 +515,37 @@ export const WorkspaceModal: React.FC<Props> = ({
               {wsHosts?.sync_rejected && (
                 <div className="flex flex-col gap-2 rounded-md border border-danger/50 px-2.5 py-2" data-testid="ws-sync-rejected">
                   <p className="text-[10px] text-danger">
-                    {wsHosts.sync_error || "Hub rejected sync for this workspace — its ID may collide with a local workspace on the hub."}
+                    {wsHosts.sync_error || t("Hub rejected sync for this workspace — its ID may collide with a local workspace on the hub.")}
                   </p>
                   {pendingCollisions.length === 0 && (
                     <p className="text-[10px] text-ink-dim">
-                      No adoptable remote workspace announcement is stored on this device.
+                      {t("No adoptable remote workspace announcement is stored on this device.")}
                     </p>
                   )}
                 </div>
               )}
               {!wsHosts?.hub_offline && !wsHosts?.sync_rejected && wsHosts?.peers_degraded && (
                 <p className="text-[10px] text-amber-500">
-                  peer list unavailable — hub link is live; showing only this device and the hub.
+                  {t("peer list unavailable — hub link is live; showing only this device and the hub.")}
                 </p>
               )}
 
               {syncPolicy !== "local" && (
                 <>
                   <div className="flex flex-col gap-1">
-                    <span className={labelClass}>Shared devices</span>
+                    <span className={labelClass}>{t("Shared devices")}</span>
                     {hostsNote && <p className="text-[10px] text-red-500">{hostsNote}</p>}
                     {!hostsNote && deviceRows.length === 0 && (
-                      <p className="text-[10px] text-ink-dim">no paired devices — pair one from Settings → Devices first.</p>
+                      <p className="text-[10px] text-ink-dim">{t("no paired devices — pair one from Settings → Devices first.")}</p>
                     )}
                     {!hostsNote && deviceRows.length > 0 && peerRows.length === 0 && (
                       hubRowPresent ? (
                         <p className="text-[10px] text-ink-dim">
-                          syncs with your hub — share with more devices by pairing them first.
+                          {t("syncs with your hub — share with more devices by pairing them first.")}
                         </p>
                       ) : (
                         <p className="text-[10px] text-ink-dim">
-                          no other paired devices — pair one from Settings → Devices first.
+                          {t("no other paired devices — pair one from Settings → Devices first.")}
                         </p>
                       )
                     )}
@@ -538,16 +563,16 @@ export const WorkspaceModal: React.FC<Props> = ({
                             {d.label && d.label !== d.device_id && (
                               <span className="text-ink-dim truncate text-[10px]">{shortId(d.device_id)}</span>
                             )}
-                            <span className="text-ink-dim text-[10px] truncate">automatic sync destination</span>
+                            <span className="text-ink-dim text-[10px] truncate">{t("automatic sync destination")}</span>
                             <span
                               className={`ml-auto shrink-0 px-1.5 py-0.5 rounded-full border text-[9px] uppercase tracking-wider ${
                                 d.online ? "border-accent text-ink-primary" : "border-subtle text-ink-muted"
                               }`}
                             >
-                              {d.online ? "online" : "offline"}
+                              {d.online ? t("online") : t("offline")}
                             </span>
                             <span className="shrink-0 px-1.5 py-0.5 rounded-full border border-accent bg-accent text-[9px] uppercase tracking-wider text-accent-ink">
-                              hub
+                              {t("hub")}
                             </span>
                           </div>
                         ) : (
@@ -572,10 +597,10 @@ export const WorkspaceModal: React.FC<Props> = ({
                               d.online ? "border-accent text-ink-primary" : "border-subtle text-ink-muted"
                             }`}
                           >
-                            {d.online ? "online" : "offline"}
+                            {d.online ? t("online") : t("offline")}
                           </span>
                           <span className="shrink-0 px-1.5 py-0.5 rounded-full border border-subtle text-[9px] uppercase tracking-wider text-ink-muted">
-                            {deviceRoleBadge(d.role)}
+                            {t(deviceRoleBadge(d.role))}
                           </span>
                         </label>
                         )
@@ -584,10 +609,10 @@ export const WorkspaceModal: React.FC<Props> = ({
                   </div>
 
                   <details className="border border-subtle rounded-md p-2.5" data-testid="sharing-advanced">
-                    <summary className="text-[10px] uppercase tracking-wider text-ink-muted cursor-pointer select-none">Advanced sync &amp; git repos</summary>
+                    <summary className="text-[10px] uppercase tracking-wider text-ink-muted cursor-pointer select-none">{t("Advanced sync & git repos")}</summary>
                     <div className="flex flex-col gap-3 pt-2">
                   <label className="flex flex-col gap-1">
-                    <span className={labelClass}>default host — where sessions execute</span>
+                    <span className={labelClass}>{t("default host — where sessions execute")}</span>
                     <Select
                       value={defaultHost}
                       onChange={(v) => {
@@ -596,7 +621,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                       }}
                       ariaLabel="default host"
                       options={[
-                        { value: "", label: "this host (local)" },
+                        { value: "", label: t("this host (local)") },
                         ...deviceRows
                           .filter((d) => checkedHosts.has(d.device_id) || d.member)
                           .map((d) => ({
@@ -608,20 +633,20 @@ export const WorkspaceModal: React.FC<Props> = ({
                   </label>
 
                   <label className="flex flex-col gap-1">
-                    <span className={labelClass}>execution failover</span>
+                    <span className={labelClass}>{t("execution failover")}</span>
                     <Select
                       value={failover}
                       onChange={setFailover}
                       ariaLabel="execution failover"
                       options={[
-                        { value: "none", label: "none — refuse loudly when the bound host is offline" },
-                        { value: "standby", label: "standby — a member may take over after failover" },
+                        { value: "none", label: t("none — refuse loudly when the bound host is offline") },
+                        { value: "standby", label: t("standby — a member may take over after failover") },
                       ]}
                     />
                   </label>
 
                   <div className="flex flex-col gap-1">
-                    <span className={labelClass}>repos — synced checkout map</span>
+                    <span className={labelClass}>{t("repos — synced checkout map")}</span>
                     {repos.map((r, i) => (
                       // Index key on purpose: rows are never reordered and every
                       // input is controlled. Keying on `r.slug` remounted the card
@@ -633,7 +658,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                             className={inputClass}
                             value={r.slug}
                             onChange={(e) => setRepo(i, { slug: e.target.value })}
-                            placeholder="slug (org/app)"
+                            placeholder={t("slug (org/app)")}
                             aria-label={`repo ${i + 1} slug`}
                           />
                           <Select
@@ -642,8 +667,8 @@ export const WorkspaceModal: React.FC<Props> = ({
                             onChange={(v) => setRepo(i, { checkout_mode: v === "shared" ? "shared" : "worktree" })}
                             ariaLabel={`repo ${i + 1} checkout mode`}
                             options={[
-                              { value: "worktree", label: "worktree" },
-                              { value: "shared", label: "shared" },
+                              { value: "worktree", label: t("worktree") },
+                              { value: "shared", label: t("shared") },
                             ]}
                           />
                           <button
@@ -659,14 +684,14 @@ export const WorkspaceModal: React.FC<Props> = ({
                           className={inputClass}
                           value={r.url}
                           onChange={(e) => setRepo(i, { url: e.target.value })}
-                          placeholder="git url (git@host:org/app.git)"
+                          placeholder={t("git url (git@host:org/app.git)")}
                           aria-label={`repo ${i + 1} git url`}
                         />
                         <input
                           className={inputClass}
                           value={r.path}
                           onChange={(e) => setRepo(i, { path: e.target.value })}
-                          placeholder="checkout path — stays local to this device only"
+                          placeholder={t("checkout path — stays local to this device only")}
                           aria-label={`repo ${i + 1} checkout path`}
                         />
                       </div>
@@ -676,10 +701,10 @@ export const WorkspaceModal: React.FC<Props> = ({
                       onClick={() => setRepos((prev) => [...prev, blankRepo()])}
                       className="inline-flex items-center gap-1 self-start px-2 py-1 border border-dashed border-subtle rounded-md text-ink-muted hover:text-ink-primary hover:border-strong"
                     >
-                      <Plus className="w-3 h-3" /> add repo
+                      <Plus className="w-3 h-3" /> {t("add repo")}
                     </button>
                     <p className="text-[10px] text-ink-dim">
-                      slug + git url + checkout mode sync to members. Checkout path stays local to this device only.
+                      {t("slug + git url + checkout mode sync to members. Checkout path stays local to this device only.")}
                     </p>
                   </div>
                     </div>
@@ -691,44 +716,43 @@ export const WorkspaceModal: React.FC<Props> = ({
               {syncPolicy !== "local" && (
               <section className="flex flex-col gap-3 border border-subtle rounded-md p-3" aria-label="Share with guests">
                     <div>
-                      <div className="text-[10px] uppercase tracking-wider text-ink-muted">Share with guests — Guest invite (this workspace only)</div>
+                      <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Share with guests — Guest invite (this workspace only)")}</div>
                       <p className="text-[10px] text-ink-dim">
-                        For external devices or guests only — your own paired machines sync via the devices list above, no invite needed.
-                        Restricted access — guests can only see and sync this workspace, never your other workspaces, devices, or secrets.
+                        {t("For external devices or guests only — your own paired machines sync via the devices list above, no invite needed. Restricted access — guests can only see and sync this workspace, never your other workspaces, devices, or secrets.")}
                       </p>
                     </div>
                     <SandboxBadge dockerReady={hostInfo?.docker_ready} />
                     <label className="flex flex-col gap-1">
-                      <span className={labelClass}>guest execution — what may run on this machine</span>
+                      <span className={labelClass}>{t("guest execution — what may run on this machine")}</span>
                       <Select
                         value={guestMode}
                         onChange={setGuestMode}
                         ariaLabel="guest execution"
                         options={[
-                          { value: "sync_only", label: "Sync only (default) — nothing executes here" },
-                          { value: "container", label: "Container sandbox (Docker) — guests run boxed" },
-                          { value: "local_strict", label: "Local with strict approvals (opt-in)" },
+                          { value: "sync_only", label: t("Sync only (default) — nothing executes here") },
+                          { value: "container", label: t("Container sandbox (Docker) — guests run boxed") },
+                          { value: "local_strict", label: t("Local with strict approvals (opt-in)") },
                         ]}
                       />
                     </label>
                     {guestMode === "sync_only" && (
                       <p className="text-[10px] text-ink-dim">
-                        Like a shared doc: guests sync chats &amp; memory and run turns on their own Klanker. Nothing executes on this machine.
+                        {t("Like a shared doc: guests sync chats & memory and run turns on their own Klanker. Nothing executes on this machine.")}
                       </p>
                     )}
                     {guestMode === "container" && hostInfo?.docker_ready === false && (
                       <p className="text-[10px] text-amber-500">
-                        Docker is not reachable on this host — install Docker or enable the docker-socket sidecar before guests can execute.
+                        {t("Docker is not reachable on this host — install Docker or enable the docker-socket sidecar before guests can execute.")}
                       </p>
                     )}
                     {guestMode === "container" && (
                       <p className="text-[10px] text-ink-dim">
-                        Guest turns execute inside the container sandbox — only /ws and the attached folders are mounted.
+                        {t("Guest turns execute inside the container sandbox — only /ws and the attached folders are mounted.")}
                       </p>
                     )}
                     {guestMode === "local_strict" && (
                       <p className="text-[10px] text-amber-500">
-                        Guests execute directly on this machine — approval mode is forced to strict on save, so every sensitive action needs your explicit approval.
+                        {t("Guests execute directly on this machine — approval mode is forced to strict on save, so every sensitive action needs your explicit approval.")}
                       </p>
                     )}
                     <button
@@ -737,7 +761,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                       className="inline-flex items-center gap-1.5 self-start px-3 py-1.5 border border-subtle rounded-md bg-elevated text-ink-primary hover:border-strong hover:bg-hover"
                     >
                       <QrCode className="w-3.5 h-3.5" />
-                      {inviteOpen ? "hide guest invite" : "+ Invite guest to this workspace only (QR / code)"}
+                      {inviteOpen ? t("hide guest invite") : t("+ Invite guest to this workspace only (QR / code)")}
                     </button>
                     {inviteOpen && <WsInviteCard ws={workspace.id} />}
               </section>
@@ -747,7 +771,7 @@ export const WorkspaceModal: React.FC<Props> = ({
 
           {tab === "sharing" && !showSharing && (
             <p className="text-[10px] text-ink-dim">
-              sharing is edited on the host that owns this workspace — open the workspace modal on that host.
+              {t("sharing is edited on the host that owns this workspace — open the workspace modal on that host.")}
             </p>
           )}
 
@@ -781,7 +805,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                 onClick={onClose}
                 className="px-3 py-1.5 border border-subtle rounded-md text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated"
               >
-                cancel
+                {language === "de" ? t("cancel") : "cancel"}
               </button>
               <button
                 type="button"
@@ -789,7 +813,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                 disabled={busy}
                 className="px-3 py-1.5 border border-accent rounded-md bg-accent text-accent-ink hover:bg-accent-hover disabled:opacity-50"
               >
-                {busy ? "saving…" : "save"}
+                {busy ? t("saving…") : language === "de" ? t("save") : "save"}
               </button>
             </div>
           )}
