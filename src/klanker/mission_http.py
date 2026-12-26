@@ -27,6 +27,7 @@ from agents_store import mission_store
 from agents_store.db import connect
 
 from .mission_distiller import emit_current_mission_changed
+from .mission_router import primary_session_for_mission, route_orchestrator_input
 from .store_domains import ensure_domains
 
 log = logging.getLogger(__name__)
@@ -76,6 +77,7 @@ def _workspaces(host, wanted: str = "") -> list:
 def _with_workspace(ws, mission: dict) -> dict:
     row = dict(mission)
     row["workspace"] = str(ws.id)
+    row["primary_session"] = primary_session_for_mission(mission)
     return row
 
 
@@ -314,8 +316,45 @@ def _post_action(h: Any, mission_id: str, action: str) -> None:
         conn.close()
 
 
+def _route_input(h: Any) -> None:
+    """Route one pre-turn orchestrator input inside one resolved workspace."""
+    body = _read_required_json(h)
+    if body is None:
+        return
+    if "text" not in body:
+        h.send_error(400, "text is required")
+        return
+    workspace_id = str(body.get("workspace") or "default").strip() or "default"
+    host = _host()
+    matches = _workspaces(host, workspace_id)
+    if not matches:
+        h.send_error(404, f"workspace not found: {workspace_id}")
+        return
+    ws = matches[0]
+    conn = None
+    try:
+        conn = _open_store(ws)
+        result = route_orchestrator_input(
+            conn,
+            ws,
+            text=str(body.get("text") or ""),
+            has_attachments=bool(body.get("has_attachments", False)),
+            provider=str(body.get("provider") or ""),
+            model=str(body.get("model") or ""),
+            use_llm=bool(body.get("use_llm", True)),
+            actor="orchestrator",
+        )
+        h._write_json(result, 200)
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def _dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
     parts = _parts(path)
+    if method == "POST" and parts[-3:] == ["v1", "missions", "route"]:
+        _route_input(h)
+        return True
     if len(parts) == 3:
         if method == "GET":
             _list(h, query)

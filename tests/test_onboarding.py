@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ from agents_workspace import Host
 
 from klanker import mgmt
 from klanker.onboarding import (
+    QUESTION_PAGES,
     STEPS,
     OnboardingError,
     advance_record,
@@ -59,6 +61,10 @@ def _host(tmp_path: Path, name: str = "host") -> Host:
     os.environ["AGENTS_HOST_DIR"] = str(root)
     os.environ.pop("AGENTS_WORKSPACE", None)
     return Host.from_env()
+
+
+def test_question_pages_are_name_and_goal():
+    assert QUESTION_PAGES == ("name", "goal")
 
 
 def test_advance_back_and_restart_are_pure():
@@ -236,7 +242,7 @@ def test_name_is_required_and_mints_a_did_on_submit(tmp_path, monkeypatch):
         page="name",
         answers={"name": "  Ada  Lovelace  ", "did": "did:key:z6Mkforged"},
     )
-    assert saved["page"] == "vocation"
+    assert saved["page"] == "goal"
     assert saved["answers"]["name"] == "Ada Lovelace"
     assert saved["answers"]["did"] == "did:key:z6Mkfresh"
     assert saved["answers"]["did"] != "did:key:z6Mkforged"
@@ -244,18 +250,17 @@ def test_name_is_required_and_mints_a_did_on_submit(tmp_path, monkeypatch):
     assert calls[0][0][-4:-1] == ["-m", "agents_keys", "did"]
     assert calls[0][0][-1] == host.ensure_owner_user().id.lower()
     assert calls[0][1]["AGENTS_KEYS_DIR"] == str(host.keys)
-    assert read_progress()["page"] == "vocation"
-    assert resume_page(read_progress()) == "vocation"
+    assert read_progress()["page"] == "goal"
+    assert resume_page(read_progress()) == "goal"
     apply_progress("back")
     assert read_progress()["page"] == "name"
     again = apply_progress("answer", page="name", answers={"name": "Ada"})
     assert again["answers"]["did"] == "did:key:z6Mkfresh"
     assert again["answers"]["name"] == "Ada"
     assert [cmd[-2] for cmd, _env in calls] == ["did", "mint"]
-    empty = apply_progress("answer", page="vocation", answers={})
-    assert empty["page"] == "interests"
-    assert empty["answers"]["vocation"] == []
-    assert empty["answers"]["vocation_text"] == ""
+    empty = apply_progress("answer", page="goal", answers={})
+    assert empty["step"] == "setup"
+    assert empty["answers"]["goal"] == ""
 
 
 def test_mint_user_did_reuses_an_existing_key(tmp_path, monkeypatch):
@@ -278,29 +283,16 @@ def test_skip_paths_persist_and_resume_the_open_page(tmp_path, monkeypatch):
     _patch_keys(monkeypatch)
     apply_progress("advance", user="ada")
     apply_progress("answer", user="ada", page="name", answers={"name": "Ada"})
-    skipped = apply_progress("skip", user="ada", page="vocation")
-    assert skipped["page"] == "interests"
-    assert skipped["answers"]["vocation"] == []
-    assert skipped["answers"]["vocation_text"] == ""
-    assert resume_page(read_progress(user="ada")) == "interests"
-    chosen = apply_progress(
-        "answer",
-        user="ada",
-        page="interests",
-        answers={"interests": ["code", "research"], "interests_text": "maps"},
-    )
-    assert chosen["answers"]["interests"] == ["code", "research"]
-    assert chosen["answers"]["interests_text"] == "maps"
-    assert chosen["page"] == "goal"
+    assert resume_page(read_progress(user="ada")) == "goal"
     apply_progress("back", user="ada")
-    cleared = apply_progress("skip", user="ada", page="interests")
-    assert cleared["page"] == "goal"
-    assert cleared["answers"]["interests"] == []
-    assert cleared["answers"]["interests_text"] == ""
-    assert cleared["answers"]["name"] == "Ada"
+    assert read_progress(user="ada")["page"] == "name"
+    apply_progress("answer", user="ada", page="name", answers={"name": "Ada"})
     done = apply_progress("skip", user="ada", page="goal")
     assert done["step"] == "setup"
     assert done["answers"]["goal"] == ""
+    assert done["answers"]["name"] == "Ada"
+    assert done["answers"]["vocation"] == []
+    assert done["answers"]["interests"] == []
     assert resume_step(done) == "setup"
     assert resume_page(done) is None
     canonical = host.user("ada").store_db
@@ -314,12 +306,61 @@ def test_skip_paths_persist_and_resume_the_open_page(tmp_path, monkeypatch):
     assert adopted["step"] == "setup"
     assert adopted["answers"]["name"] == "Ada"
     assert adopted["answers"]["did"] == "did:key:z6Mkfresh"
-    assert adopted["answered"] == ["name", "vocation", "interests", "goal"]
+    assert adopted["answered"] == ["name", "goal"]
     restarted = apply_progress("restart", user="ada")
     assert restarted["step"] == "intro"
     assert restarted["page"] == "name"
     assert restarted["answers"]["name"] == ""
     assert restarted["answers"]["did"] == ""
+
+
+def test_legacy_interests_page_loads_as_goal_and_preserves_answers(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = _host(tmp_path)
+    host.create("default")
+    read_progress(user="ada")
+    path = host.user("ada").store_db
+    from klanker.onboarding import ONBOARDING_ATTR, _write_raw
+
+    seed = fresh_record("ada")
+    seed["step"] = "questionnaire"
+    seed["answered"] = ["name"]
+    _write_raw(path, seed)
+    legacy = dict(seed)
+    legacy["page"] = "interests"
+    legacy["answered"] = ["name", "vocation", "interests"]
+    legacy["answers"] = {
+        "name": "Ada",
+        "did": "",
+        "vocation": "build, research",
+        "vocation_text": "tools",
+        "interests": ["code", "research"],
+        "interests_text": "maps",
+        "goal": "",
+    }
+    payload = json.dumps(legacy, sort_keys=True, separators=(",", ":"))
+    from agents_store.contracts import Change
+    from agents_store.db import connect
+    from agents_store.store import Store
+
+    conn = connect(path)
+    try:
+        Store(conn, "legacy-node").transact(
+            [Change(e="user:ada", a=ONBOARDING_ATTR, v=payload)],
+            wrapper="store",
+            note="legacy record",
+        )
+    finally:
+        conn.close()
+
+    view = read_progress(user="ada")
+    assert view["page"] == "goal"
+    assert resume_page(view) == "goal"
+    assert view["answered"] == ["name", "goal"]
+    assert view["answers"]["vocation"] == "build, research"
+    assert view["answers"]["vocation_text"] == "tools"
+    assert view["answers"]["interests"] == ["code", "research"]
+    assert view["answers"]["interests_text"] == "maps"
 
 
 def test_answer_refuses_a_closed_page(tmp_path, monkeypatch):
@@ -332,7 +373,7 @@ def test_answer_refuses_a_closed_page(tmp_path, monkeypatch):
     with pytest.raises(OnboardingError, match="not open"):
         apply_progress("answer", page="goal", answers={"goal": "later"})
     apply_progress("answer", page="name", answers={"name": "Ada"})
-    with pytest.raises(OnboardingError, match="not valid"):
+    with pytest.raises(OnboardingError, match="not open"):
         apply_progress("answer", page="vocation", answers={"vocation": ["pilot"]})
 
 
@@ -466,7 +507,7 @@ def test_route_round_trip_and_device_token_denied(tmp_path, monkeypatch):
             body={"action": "answer", "page": "name", "answers": {"name": "Ada"}, "workspace": "default"},
         )
         assert mgmt._dispatch(named, "POST") is True
-        assert named.json_body["page"] == "vocation"
+        assert named.json_body["page"] == "goal"
         assert named.json_body["answers"]["name"] == "Ada"
         assert named.json_body["answers"]["did"] == "did:key:z6Mkroute"
         bad = _Handler("/v1/onboarding", body={"action": "nope"})
@@ -488,10 +529,22 @@ def _setup_row(page: str = "model") -> dict:
     return row
 
 
+def test_setup_advance_and_model_skip_hand_off_to_persona():
+    row = _setup_row()
+    advanced = advance_record(row)
+    assert advanced["step"] == "persona"
+    skipped = apply_action(row, "skip", page="model")
+    assert skipped["step"] == "persona"
+    assert skipped["setup_page"] == "model"
+    assert skipped["setup_answered"] == ["model"]
+    assert skipped["setup"]["provider"] == ""
+    done = advance_record(advanced)
+    assert done["done"] is True
+    assert done["step"] == "persona"
+
+
 def test_model_page_requires_a_provider_and_drops_a_key():
     row = _setup_row()
-    with pytest.raises(OnboardingError, match="Choose a provider."):
-        apply_action(row, "skip", page="model")
     with pytest.raises(OnboardingError, match="Choose a provider."):
         apply_action(row, "answer", page="model", answers={"provider": "  "})
     with pytest.raises(OnboardingError, match="Choose a provider."):

@@ -8,6 +8,7 @@ import { Dialog } from "./ui/Dialog";
 import { Switch } from "./ui/Switch";
 import { PersonaAvatar } from "./PersonaAvatar";
 import { UNNAMED_PERSONA_LABEL } from "../firstPersona";
+import { useI18n } from "../i18n";
 import {
   mainClientVoiceName,
   normalizeMainClientProfile,
@@ -26,6 +27,8 @@ interface Props {
   /** User-plane Klanker adapter. The same authentic Klanker face editor is
    *  reused, but persistence goes through PATCH /v1/main-client. */
   mainClient?: MainClientProfile;
+  /** First-launch flow: use the welcoming design title instead of the settings title. */
+  firstLaunch?: boolean;
   onMainClientSaved?: (profile: MainClientProfile) => void;
   /** Scoped specialist adapter. Workspace scope remains compatible with the
    *  legacy persona manifest; personal scope persists through the user-plane
@@ -51,9 +54,11 @@ export const PersonaEditorModal: React.FC<Props> = ({
   onSaved,
   onClose,
   mainClient,
+  firstLaunch = false,
   onMainClientSaved,
   specialistScope,
 }) => {
+  const { t } = useI18n();
   const userPlane = Boolean(mainClient);
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
@@ -165,20 +170,20 @@ export const PersonaEditorModal: React.FC<Props> = ({
   };
 
   return (
-    <Dialog open mobileFullScreen onClose={onClose} title={userPlane ? "Customize Klanker" : <>Klanker · {persona}</>}>
+    <Dialog open mobileFullScreen onClose={onClose} title={firstLaunch && mainClient ? t("Design your Klanker") : userPlane ? t("Customize Klanker") : <>{t("Klanker · {persona}", { persona })}</>}>
         <div className="p-4 flex flex-col gap-3 overflow-y-auto" data-testid="klanker-customizer-modal">
-          {!loaded && !note && <p className="text-[10px] text-ink-dim">loading manifest…</p>}
+          {!loaded && !note && <p className="text-[10px] text-ink-dim">{t("loading manifest…")}</p>}
           <label className="flex flex-col gap-1">
             {/* The reserved label stays allowed here. The name step refuses it. */}
-            <span className={labelClass}>name</span>
+            <span className={labelClass}>{t("name")}</span>
             <input
               className={inputClass}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={loaded && !name.trim()
-                ? `no name — shown as ${unnamedVisibleLabel(persona)}`
-                : userPlane ? "Klanker" : persona}
-              aria-label="Klanker name"
+                ? t("no name — shown as {label}", { label: unnamedVisibleLabel(persona) })
+                : userPlane ? t("Klanker") : persona}
+              aria-label={t("Klanker name")}
             />
           </label>
           <div className="flex flex-col gap-3">
@@ -186,48 +191,48 @@ export const PersonaEditorModal: React.FC<Props> = ({
               <div className="shrink-0" data-testid="klanker-face-preview">
                 <PersonaAvatar state="idle" look={look} size={48} manifest={manifestFor(face, look)} />
               </div>
-              <p className="min-w-0 text-[10px] leading-relaxed text-ink-dim">The look stays when you rename this Klanker.</p>
+              <p className="min-w-0 text-[10px] leading-relaxed text-ink-dim">{t("The look stays when you rename this Klanker.")}</p>
             </div>
             <PersonaFaceControls instance={instance} workspace={workspace} personaId={persona} disabled={busy || !loaded} persist={!userPlane} />
           </div>
           {!userPlane ? (
             <label className="flex flex-col gap-1">
-              <span className={labelClass}>role</span>
+              <span className={labelClass}>{t("role")}</span>
               <input
                 className={inputClass}
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
-                placeholder="e.g. reviewer, researcher"
-                aria-label="Klanker role"
+                placeholder={t("e.g. reviewer, researcher")}
+                aria-label={t("Klanker role")}
               />
             </label>
           ) : null}
           <label className="flex flex-col gap-1">
-            <span className={labelClass}>system prompt</span>
+            <span className={labelClass}>{t("system prompt")}</span>
             <textarea
               className={`${inputClass} resize-y min-h-28`}
               value={systemAppend}
               onChange={(e) => setSystemAppend(e.target.value)}
-              placeholder="appended to the system prompt for every turn of this Klanker"
-              aria-label="Klanker system prompt"
+              placeholder={t("appended to the system prompt for every turn of this Klanker")}
+              aria-label={t("Klanker system prompt")}
             />
           </label>
           {userPlane ? (
             <div className="grid gap-3 md:grid-cols-2">
               <label className="flex flex-col gap-1">
-                <span className={labelClass}>default model</span>
+                <span className={labelClass}>{t("default model")}</span>
                 <input
                   className={inputClass}
                   value={defaultModel}
                   onChange={(e) => setDefaultModel(e.target.value)}
-                  placeholder="provider/model or model"
-                  aria-label="Klanker default model"
+                  placeholder={t("provider/model or model")}
+                  aria-label={t("Klanker default model")}
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className={labelClass}>voice profile</span>
-                <select className={inputClass} value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Klanker voice profile">
-                  {VOICES.map((item) => <option key={item} value={item}>{item}</option>)}
+                <span className={labelClass}>{t("voice profile")}</span>
+                <select className={inputClass} value={voice} onChange={(e) => setVoice(e.target.value)} aria-label={t("Klanker voice profile")}>
+                  {VOICES.map((item) => <option key={item} value={item}>{t(item)}</option>)}
                 </select>
               </label>
             </div>
@@ -235,25 +240,25 @@ export const PersonaEditorModal: React.FC<Props> = ({
             <>
               <div className="flex gap-4">
                 <label className="inline-flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
-                  <Switch checked={acceptsMessages} onCheckedChange={setAcceptsMessages} ariaLabel="accepts messages" />
-                  accepts messages
+                  <Switch checked={acceptsMessages} onCheckedChange={setAcceptsMessages} ariaLabel={t("accepts messages")} />
+                  {t("accepts messages")}
                 </label>
                 <label className="inline-flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
-                  <Switch checked={allowPeers} onCheckedChange={setAllowPeers} ariaLabel="allow peer handoffs" />
-                  allow peer handoffs
+                  <Switch checked={allowPeers} onCheckedChange={setAllowPeers} ariaLabel={t("allow peer handoffs")} />
+                  {t("allow peer handoffs")}
                 </label>
               </div>
               {allowPeers && savedAllowList?.length ? (
-                <p className="-mt-1 text-[10px] text-ink-dim">allowlist preserved: {savedAllowList.join(", ")}</p>
+                <p className="-mt-1 text-[10px] text-ink-dim">{t("allowlist preserved: {list}", { list: savedAllowList.join(", ") })}</p>
               ) : null}
               <label className="flex flex-col gap-1">
-                <span className={labelClass}>notes</span>
+                <span className={labelClass}>{t("notes")}</span>
                 <textarea
                   className={`${inputClass} resize-y min-h-14`}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="operator notes — not part of the prompt"
-                  aria-label="Klanker notes"
+                  placeholder={t("operator notes — not part of the prompt")}
+                  aria-label={t("Klanker notes")}
                 />
               </label>
             </>
@@ -265,7 +270,7 @@ export const PersonaEditorModal: React.FC<Props> = ({
               onClick={onClose}
               className="px-3 py-1.5 border border-strong rounded-md text-ink-secondary hover:text-ink-primary hover:bg-elevated"
             >
-              cancel
+              {t("cancel")}
             </button>
             <button
               type="button"
@@ -274,7 +279,7 @@ export const PersonaEditorModal: React.FC<Props> = ({
               disabled={busy || !loaded}
               className="px-3 py-1.5 border border-accent rounded-md bg-accent text-accent-ink hover:bg-accent-hover disabled:opacity-50"
             >
-              {busy ? "saving…" : "save"}
+              {busy ? t("saving…") : t("save")}
             </button>
           </div>
         </div>

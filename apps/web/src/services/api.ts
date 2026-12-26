@@ -1019,6 +1019,15 @@ export type DevicePairResult = {
   loopback_only?: boolean;
 };
 
+export interface OrchestratorRouteResult {
+  action: "inline" | "attach" | "create";
+  mission_id: string | null;
+  mission_title: string;
+  session_id: string;
+  reason: string;
+  via: "heuristic" | "llm" | "fallback";
+}
+
 export const api = {
   // --- settings (localStorage) -------------------------------------------
 
@@ -2013,6 +2022,21 @@ export const api = {
       `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/inbox/${encodeURIComponent(task)}/handoff${wake}`,
       { to: fields.to, note: fields.note || "" }
     );
+  },
+
+  /** Pre-turn orchestrator topic routing. The relay owns the mission write;
+   *  callers fail open to inline chat when this endpoint is absent. */
+  async routeOrchestrator(
+    inst: KlankerInstance,
+    body: {
+      workspace?: string;
+      text: string;
+      has_attachments?: boolean;
+      provider?: string;
+      model?: string;
+    }
+  ): Promise<OrchestratorRouteResult> {
+    return jsonReq<OrchestratorRouteResult>(inst, "/v1/missions/route", body);
   },
 
   /** Server-side sessions for (workspace, persona). */

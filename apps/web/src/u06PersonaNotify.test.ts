@@ -276,7 +276,7 @@ describe("PersonaEditorModal allow_peers wire contract", () => {
   }
 
   async function saveModal() {
-    const button = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "save");
+    const button = Array.from(document.querySelectorAll("button")).find((el) => (el.textContent || "").trim().toLowerCase() === "save");
     assert.ok(button, "save button missing");
     await click(button);
     await settle();

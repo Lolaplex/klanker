@@ -19,21 +19,22 @@ the last unanswered setup page. Settings can restart it.
 Steps, in order: intro, questionnaire, setup, persona.
 ``advance`` still moves one whole step. The questionnaire pages and the
 setup pages use ``answer`` and ``skip``.
-Questionnaire pages, in order: name, vocation, interests, goal.
+Questionnaire pages, in order: name, goal.
 Setup pages, in order: model, host, agents. Decisions: Fabian, chat,
 2026-12-08 (model, host); board klanker#195 mockups, 2026-12-10 (agents).
 
 The name page is required. Submitting it mints a did:key with the
 existing key tool and stores the name and the did on this same record.
-The other three questionnaire pages can be skipped. The private key
+The goal page can be skipped. The private key
 stays in the host key directory. Only the public did is stored here.
 
-The model page is required. It stores the provider id and an optional
-model name. A provider key is never stored on this record. The host
-page stores ``local`` or ``remote``, and it can be skipped. The agents
-page is a review surface — provider credentials and ACP agents are
-shown there so the user can test them; it stores nothing and can be
-skipped.
+The model page stores the provider id and an optional model name. A
+provider key is never stored on this record. Skipping it leaves the
+stored choices untouched and completes setup for the Settings handoff;
+answering it preserves the legacy host/agents path. The host page stores
+``local`` or ``remote``, and it can be skipped. The agents page is a
+review surface — provider credentials and ACP agents are shown there so
+the user can test them; it stores nothing and can be skipped.
 
 TODO: a temporary visitor has no durable user id. Do not mint a key for
 a visitor, and do not write a visitor record. That path is later work.
@@ -55,7 +56,8 @@ from typing import Any
 ONBOARDING_ATTR = "user:onboarding"
 USER_ID_ATTR = "user:id"
 STEPS = ("intro", "questionnaire", "setup", "persona")
-QUESTION_PAGES = ("name", "vocation", "interests", "goal")
+QUESTION_PAGES = ("name", "goal")
+_LEGACY_QUESTION_PAGES = ("vocation", "interests")
 SETUP_PAGES = ("model", "host", "agents")
 HOST_PLACES = ("local", "remote")
 VOCATION_CHOICES = ("build", "research", "write", "operate", "learn", "design")
@@ -140,6 +142,8 @@ def resume_page(record: dict[str, Any]) -> str | None:
     if resume_step(record) != "questionnaire":
         return None
     page = record.get("page")
+    if page in _LEGACY_QUESTION_PAGES:
+        page = "goal"
     if page not in QUESTION_PAGES:
         raise OnboardingError("The start record is not valid.")
     return page
@@ -808,7 +812,7 @@ def submit_setup(
     *,
     skip: bool,
 ) -> dict[str, Any]:
-    """Store one setup page. The provider is required. The host place is not.
+    """Store one setup page. A model answer requires a provider; skipping it completes setup.
 
     A client may post a key beside the choice. This record does not keep it.
     """
@@ -819,15 +823,14 @@ def submit_setup(
         raise OnboardingError("The page is not open.")
     stored = dict(current["setup"])
     if page == "model":
-        if skip:
-            raise OnboardingError("Choose a provider.")
-        stored["provider"] = _provider(answers.get("provider"))
-        stored["provider_model"] = _model_name(answers.get("provider_model"))
-        stored["stt_provider"] = _provider_choice(answers.get("stt_provider"), STT_PROVIDERS, "STT")
-        stored["tts_provider"] = _provider_choice(answers.get("tts_provider"), TTS_PROVIDERS, "TTS")
-        stored["vectordb_provider"] = _provider_choice(answers.get("vectordb_provider"), EMBED_PROVIDERS, "embedding")
-        stored["vectordb_url"] = _vectordb_url(answers.get("vectordb_url"))
-        stored["vectordb_model"] = _model_name(answers.get("vectordb_model"))
+        if not skip:
+            stored["provider"] = _provider(answers.get("provider"))
+            stored["provider_model"] = _model_name(answers.get("provider_model"))
+            stored["stt_provider"] = _provider_choice(answers.get("stt_provider"), STT_PROVIDERS, "STT")
+            stored["tts_provider"] = _provider_choice(answers.get("tts_provider"), TTS_PROVIDERS, "TTS")
+            stored["vectordb_provider"] = _provider_choice(answers.get("vectordb_provider"), EMBED_PROVIDERS, "embedding")
+            stored["vectordb_url"] = _vectordb_url(answers.get("vectordb_url"))
+            stored["vectordb_model"] = _model_name(answers.get("vectordb_model"))
     elif page == "agents":
         pass  # Review surface — nothing is stored for this page.
     elif skip:
@@ -842,6 +845,8 @@ def submit_setup(
     if page not in answered:
         answered.append(page)
     nxt = {**current, "setup": stored, "setup_answered": answered, "done": False}
+    if page == "model" and skip:
+        return {**nxt, "step": "persona", "setup_page": page}
     index = SETUP_PAGES.index(page)
     if index + 1 < len(SETUP_PAGES):
         return {**nxt, "setup_page": SETUP_PAGES[index + 1]}
@@ -1030,6 +1035,8 @@ def _plain(record: dict[str, Any]) -> dict[str, Any]:
     if step not in STEPS or not isinstance(done, bool):
         raise OnboardingError("The start record is not valid.")
     page = record.get("page", "name")
+    if page in _LEGACY_QUESTION_PAGES:
+        page = "goal"
     if page not in QUESTION_PAGES:
         raise OnboardingError("The start record is not valid.")
     setup_page = record.get("setup_page", "model")
@@ -1221,6 +1228,12 @@ def _setup(raw: Any) -> dict[str, Any]:
     return base
 
 
+def _legacy_choice_answer(raw: Any, allowed: tuple[str, ...]) -> list[str] | str:
+    if isinstance(raw, str):
+        return _note(raw)
+    return _choices(raw, allowed)
+
+
 def _choices(raw: Any, allowed: tuple[str, ...]) -> list[str]:
     if raw is None:
         return []
@@ -1242,9 +1255,12 @@ def _answered(raw: Any) -> list[str]:
         raise OnboardingError("The start record is not valid.")
     out: list[str] = []
     for item in raw:
-        if item not in QUESTION_PAGES or item in out:
+        if item in _LEGACY_QUESTION_PAGES:
+            item = "goal"
+        if item not in QUESTION_PAGES:
             raise OnboardingError("The start record is not valid.")
-        out.append(item)
+        if item not in out:
+            out.append(item)
     return out
 
 
@@ -1262,9 +1278,9 @@ def _answers(raw: Any) -> dict[str, Any]:
         if not isinstance(did, str) or not _DID_KEY.match(did):
             raise OnboardingError("The start record is not valid.")
         base["did"] = did
-    base["vocation"] = _choices(raw.get("vocation", []), VOCATION_CHOICES)
+    base["vocation"] = _legacy_choice_answer(raw.get("vocation", []), VOCATION_CHOICES)
     base["vocation_text"] = _note(raw.get("vocation_text", ""))
-    base["interests"] = _choices(raw.get("interests", []), INTEREST_CHOICES)
+    base["interests"] = _legacy_choice_answer(raw.get("interests", []), INTEREST_CHOICES)
     base["interests_text"] = _note(raw.get("interests_text", ""))
     base["goal"] = _goal(raw.get("goal", ""))
     return base

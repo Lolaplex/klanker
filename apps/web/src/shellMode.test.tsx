@@ -1,0 +1,143 @@
+import "./testing/domSetup.ts";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { PrimaryRail, type PrimaryView } from "./components/PrimaryRail.tsx";
+import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
+import { readShellMode, setShellMode, SHELL_MODE_STORAGE_KEY } from "./shellMode.ts";
+import type { SessionRow } from "./components/KlankerList.tsx";
+import type { WorkspaceRow } from "./types/klanker.ts";
+
+const WS: WorkspaceRow[] = [{ id: "alpha", label: "Alpha" } as WorkspaceRow];
+
+const SESSIONS: SessionRow[] = [
+  {
+    chatId: "chat-1",
+    session: "chat-1",
+    label: "First chat",
+    pending: false,
+    created_at: new Date().toISOString(),
+    last_active: new Date().toISOString(),
+  },
+];
+
+async function renderInDom(el: React.ReactElement) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => root.render(el));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+  return {
+    unmount() {
+      act(() => root.unmount());
+      host.remove();
+    },
+  };
+}
+
+async function click(el: Element) {
+  await act(async () => {
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
+function railProps(overrides: Record<string, unknown> = {}) {
+  return {
+    active: "herder" as PrimaryView,
+    onSelect: () => {},
+    collapsed: false,
+    onToggleCollapse: () => {},
+    mainClientName: "Klanker",
+    onCustomizeMainClient: () => {},
+    sessions: SESSIONS,
+    activeSession: "chat-1",
+    onSelectSession: () => {},
+    onNewChat: () => {},
+    workspaces: WS,
+    activeWs: WS[0],
+    badgeOf: () => ({ kind: "local" as const, count: 0, tooltip: "" }),
+    onSwitchWorkspace: () => {},
+    onNewWorkspace: () => {},
+    onWorkspaceSettings: () => {},
+    ...overrides,
+  };
+}
+
+function renderRail(props: Record<string, unknown>) {
+  return renderInDom(
+    React.createElement(
+      ContextMenuProvider,
+      null,
+      React.createElement(PrimaryRail, props as never),
+    ),
+  );
+}
+
+describe("shell mode preference", () => {
+  it("defaults to chat, persists orchestrator, and ignores unknown values", () => {
+    localStorage.removeItem(SHELL_MODE_STORAGE_KEY);
+    assert.equal(readShellMode(), "chat");
+
+    setShellMode("orchestrator");
+    assert.equal(localStorage.getItem(SHELL_MODE_STORAGE_KEY), "orchestrator");
+    assert.equal(readShellMode(), "orchestrator");
+
+    localStorage.setItem(SHELL_MODE_STORAGE_KEY, "mission-control");
+    assert.equal(readShellMode(), "chat");
+    localStorage.removeItem(SHELL_MODE_STORAGE_KEY);
+  });
+});
+
+describe("two-mode PrimaryRail", () => {
+  it("chat mode renders the mode switch and lazy chat sidebar, and clicking Orchestrator reports the mode change", async () => {
+    const modes: string[] = [];
+    const view = await renderRail(railProps({
+      shellMode: "chat",
+      onChangeShellMode: (mode: string) => modes.push(mode),
+    }));
+    try {
+      assert.ok(document.querySelector('[data-testid="shell-mode-switch"]'), "shell mode switch missing");
+      assert.equal(document.querySelector('[data-testid="shell-mode-chat"]')?.getAttribute("aria-selected"), "true");
+      assert.ok(document.querySelector('[data-testid="new-chat-btn"]'), "lazy ChatSidebarView did not render");
+      assert.ok(document.querySelector('[data-testid="chat-sidebar-row-chat-1"]'), "chat session row missing");
+      assert.equal(document.querySelector('[data-testid="primary-rail-missions"]'), null, "orchestrator navigation rendered in chat mode");
+
+      await click(document.querySelector('[data-testid="shell-mode-orchestrator"]') as HTMLElement);
+      assert.deepEqual(modes, ["orchestrator"]);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("orchestrator mode renders Missions/Specialists and clickable lazy topic missions", async () => {
+    const opened: [string, string | undefined][] = [];
+    const view = await renderRail(railProps({
+      shellMode: "orchestrator",
+      onChangeShellMode: () => {},
+      topicMissions: [
+        { mission_id: "mission-1", title: "Prepare launch", status: "active", primary_session: "topic-session" },
+        { mission_id: "mission-done", title: "Finished", status: "done", primary_session: "done-session" },
+      ],
+      onOpenTopicMission: (missionId: string, primarySession?: string) => opened.push([missionId, primarySession]),
+    }));
+    try {
+      assert.ok(document.querySelector('[data-testid="shell-mode-switch"]'), "shell mode switch missing");
+      assert.equal(document.querySelector('[data-testid="shell-mode-orchestrator"]')?.getAttribute("aria-selected"), "true");
+      assert.ok(document.querySelector('[data-testid="primary-rail-missions"]'), "Missions navigation missing");
+      assert.ok(document.querySelector('[data-testid="primary-rail-specialists"]'), "Specialists navigation missing");
+      assert.ok(document.querySelector('[data-testid="orchestrator-topics-list"]'), "lazy OrchestratorTopicsList did not render");
+      assert.equal(document.querySelector('[data-testid="new-chat-btn"]'), null, "chat sidebar rendered in orchestrator mode");
+
+      const topic = document.querySelector('[data-testid="topic-mission-mission-1"]') as HTMLButtonElement;
+      assert.ok(topic, "active topic mission missing");
+      assert.ok(topic.textContent?.includes("Prepare launch"));
+      assert.equal(document.querySelector('[data-testid="topic-mission-mission-done"]'), null, "inactive topic rendered");
+      await click(topic);
+      assert.deepEqual(opened, [["mission-1", "topic-session"]]);
+    } finally {
+      view.unmount();
+    }
+  });
+});
