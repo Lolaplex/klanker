@@ -46,6 +46,7 @@ interface Props {
   onClose: () => void;
   /** Open the name step for a new persona. The shell saves it after a name. */
   onNamePersona?: (workspaceId: string, suggestedName?: string) => void;
+  onDeleteWorkspace?: (wsId: string) => void;
 }
 
 const blankRepo = (): RepoEditRow => ({ slug: "", url: "", checkout_mode: "worktree", path: "" });
@@ -66,6 +67,7 @@ export const WorkspaceModal: React.FC<Props> = ({
   onSaved,
   onClose,
   onNamePersona,
+  onDeleteWorkspace,
 }) => {
   const { t, language } = useI18n();
   const [tab, setTab] = useState<WorkspaceTab>(initialTab);
@@ -457,6 +459,23 @@ export const WorkspaceModal: React.FC<Props> = ({
                   </div>
                 </div>
               </details>
+
+              {onDeleteWorkspace && (
+                <div className="flex items-center justify-between gap-2 rounded-md border border-subtle px-3 py-2">
+                  <span className="text-[10px] text-ink-dim">
+                    {workspace.is_home ? t("wsDeleteLeaveHome") : t("Archive or delete this workspace")}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="workspace-modal-delete"
+                    disabled={!!workspace.is_home || busy}
+                    onClick={() => onDeleteWorkspace(workspace.id)}
+                    className="shrink-0 rounded-md border border-danger/50 px-2.5 py-1 text-[11px] text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {t("wsDeleteLeave")}
+                  </button>
+                </div>
+              )}
             </>
           )}
 

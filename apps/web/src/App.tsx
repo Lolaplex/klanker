@@ -2851,14 +2851,16 @@ export function App() {
   };
   const wsBadgeOf = (w: WorkspaceRow) => wsSyncBadge(w, tree.wsHostsOf(w.id), syncStatus);
   const hostPickerControl = activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? (
-    <HostPicker
-      placement="composer"
-      rows={hostPickerRows(wsHosts)}
-      binding={chatHostBinding}
-      switching={hostSwitching}
-      note={hostNote}
-      onSwitch={(id) => void handleSwitchHost(id)}
-    />
+    <div className="hidden md:inline-flex">
+      <HostPicker
+        placement="composer"
+        rows={hostPickerRows(wsHosts)}
+        binding={chatHostBinding}
+        switching={hostSwitching}
+        note={hostNote}
+        onSwitch={(id) => void handleSwitchHost(id)}
+      />
+    </div>
   ) : undefined;
   const orchestratorChip = shellMode === "orchestrator" && tree.workspaces.length > 1 && selectedWsRow ? (
     <Suspense fallback={null}>
@@ -3074,6 +3076,7 @@ export function App() {
     const wsLabel = wsRow?.label || ws;
     if (wsRow?.is_home) {
       setWsNote("workspace: move Home to another workspace first before archiving or deleting");
+      pushToast("Move Home to another workspace first before deleting", "info");
       return;
     }
     if (!inst0 || !(await dialogs.confirm(`Archive workspace "${wsLabel}"? You can restore or permanently delete it in Settings → Archive.`, { danger: true }))) return;
@@ -3089,9 +3092,12 @@ export function App() {
         });
         if (selWs === ws) setSelWs(rows[0]?.id ?? "");
       })
-      .catch((e) => setWsNote(`workspace: ${e instanceof Error ? e.message : e}`));
+      .catch((e) => {
+        setWsNote(`workspace: ${e instanceof Error ? e.message : e}`);
+        pushToast(`Delete failed: ${e instanceof Error ? e.message : e}`, "error");
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers are stable setters
-  }, [activeInstance, selWs]);
+  }, [activeInstance, selWs, dialogs, tree.workspaces, pushToast]);
 
   const handleRenameWorkspace = async (ws: string) => {
     const inst0 = activeInstance;
@@ -3355,6 +3361,8 @@ export function App() {
           onToggleWorkbench={() => setWorkbenchOpen((v) => !v)}
           workbenchOpen={workbenchOpen}
           pendingApprovals={approvals.pendingCount}
+          shellMode={shellMode}
+          onChangeShellMode={handleShellModeChange}
           personaMark={headerMark}
           notificationCenter={activeInstance ? (
             <Suspense fallback={null}>
@@ -3836,6 +3844,7 @@ export function App() {
               tree.refreshHosts(row.id);
             }}
             onClose={() => setWsModal(null)}
+            onDeleteWorkspace={(wsId) => { setWsModal(null); void handleArchiveWorkspace(wsId); }}
             onNamePersona={(workspaceId, suggestedName) => openPersonaNameStep(workspaceId, suggestedName)}
           />
         </Suspense>

@@ -26,6 +26,8 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   wsSettings: "Workspace-Einstellungen",
   wsShareInvite: "Teilen / Einladen",
   wsDeleteLeave: "Löschen / Verlassen",
+  "Archive or delete this workspace": "Diesen Workspace archivieren oder löschen",
+  "Move Home to another workspace first before deleting": "Lege zuerst einen anderen Workspace als Start fest, bevor du diesen löschst",
   wsDeleteLeaveHome: "Löschen / Verlassen (erst Home verschieben)",
   wsSwitch: "Workspace wechseln",
 
