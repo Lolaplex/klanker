@@ -342,6 +342,13 @@ def build_parser() -> argparse.ArgumentParser:
     sense_p = sub.add_parser("sense", help="Probe host environment and available feelers")
     sense_p.add_argument("--json", action="store_true", help="Output JSON format")
 
+    # 1c. Workspace surface validation
+    surface_p = sub.add_parser("surface", help="Inspect and validate declarative workspace surface")
+    surface_sub = surface_p.add_subparsers(dest="surface_cmd")
+    surface_check_p = surface_sub.add_parser("check", help="Validate workspace surface files and boundaries")
+    surface_check_p.add_argument("--workspace", default="", help="Workspace id (default: selected workspace)")
+    surface_check_p.add_argument("--json", action="store_true", help="Output JSON format")
+
     # 1b. Dump system prompt
     prompt_p = sub.add_parser("prompt", help="Print the dynamic Klanker system prompt")
     prompt_p.add_argument(
@@ -779,6 +786,7 @@ def build_parser() -> argparse.ArgumentParser:
 KNOWN_SUBCOMMANDS = {
     "sense",
     "prompt",
+    "surface",
     "serve",
     "shell",
     "stop",
@@ -854,7 +862,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         _update_check()
     nucleus = None
-    if args.command not in ("serve", "hub"):
+    if args.command not in ("serve", "hub", "surface"):
         # Resolve through the module attribute so tests and embedders patching
         # ``klanker.__main__.Nucleus`` intercept the construction.
         nucleus = getattr(sys.modules[__name__], "Nucleus")()
@@ -868,6 +876,46 @@ def main(argv: list[str] | None = None) -> int:
             for k, v in summary.items():
                 print(f"  * {k}: {v}")
         return 0
+
+    elif args.command == "surface":
+        if getattr(args, "surface_cmd", "") != "check":
+            print("Error: expected a surface subcommand (check)", file=sys.stderr)
+            return 2
+        from agents_workspace import Host
+
+        from .surface import WORKSPACE_SURFACE, check_surface
+
+        host = Host.from_env()
+        ws_ref = getattr(args, "workspace", "") or ""
+        if ws_ref and not host.workspace_exists(ws_ref):
+            print(f"Error: unknown workspace: {ws_ref}", file=sys.stderr)
+            return 2
+        try:
+            ws = host.workspace(ws_ref) if ws_ref else host.select_workspace()
+        except (KeyError, ValueError, RuntimeError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        report = check_surface(ws.dir, WORKSPACE_SURFACE)
+        if getattr(args, "json", False):
+            print(json.dumps(report, indent=2))
+        else:
+            state = "ok" if report.get("ok") else "failed"
+            print(
+                f"Surface {ws.id}: {state} "
+                f"({report.get('entry_count', 0)} entries, "
+                f"{report.get('error_count', 0)} errors, "
+                f"{report.get('warning_count', 0)} warnings)"
+            )
+            for issue in report.get("issues", []):
+                if isinstance(issue, dict):
+                    print(
+                        f"  [{issue.get('severity', '?')}] "
+                        f"{issue.get('code', '?')} {issue.get('path', '')}: "
+                        f"{issue.get('message', '')}"
+                    )
+                else:
+                    print(f"  {issue}")
+        return 0 if report.get("ok") else 1
 
     elif args.command == "prompt":
         from .prompt import build_system_prompt

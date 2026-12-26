@@ -53,11 +53,15 @@ class Nucleus:
 
     def sense(self) -> dict[str, Any]:
         """Return environment topology summary, MCP servers, and skills."""
-        from .config_sense import mcp_report, skills_report
+        from .config_sense import mcp_report, skills_report, surface_report
 
         summary = self.caps.summary()
         summary.update(mcp_report())
         summary.update(skills_report())
+        try:
+            summary.update(surface_report())
+        except Exception:  # noqa: BLE001 - sense must always return a dict
+            pass
         return summary
 
     def run_turn(
