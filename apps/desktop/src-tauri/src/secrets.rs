@@ -9,8 +9,11 @@ use std::time::{Duration, Instant, SystemTime};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
-pub const SERVICE: &str = "agents-host";
-const LEGACY_SERVICE: &str = "klanker-desktop";
+pub const SERVICE: &str = "klanker";
+const LEGACY_SERVICES: &[&str] = &["agents-host", "klanker-desktop"];
+const LEGACY_OPENROUTER_SERVICE: &str = "klanker-desktop";
+
+const USE_MACOS_FILE_VAULT: bool = cfg!(all(target_os = "macos", not(feature = "macos-keychain")));
 
 pub fn relay_account(id: &str) -> String {
     format!("relay.{id}")
@@ -86,7 +89,29 @@ fn cache_remove(account: &str) {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(all(not(test), target_os = "macos", not(feature = "macos-keychain")))]
+fn keyring_password_get(_service: &str, account: &str) -> Option<String> {
+    let path = desktop_vault_path().ok()?;
+    read_host_vault_secret_at(&path, account)
+}
+
+#[cfg(all(not(test), target_os = "macos", not(feature = "macos-keychain")))]
+fn keyring_password_set(_service: &str, account: &str, secret: &str) -> Result<(), String> {
+    let path = desktop_vault_path()?;
+    write_host_vault_secret_at(&path, account, secret)
+}
+
+#[cfg(all(not(test), target_os = "macos", not(feature = "macos-keychain")))]
+fn keyring_password_delete(_service: &str, account: &str) {
+    if let Ok(path) = desktop_vault_path() {
+        let _ = delete_host_vault_secret_at(&path, account);
+    }
+}
+
+#[cfg(all(
+    not(test),
+    not(all(target_os = "macos", not(feature = "macos-keychain")))
+))]
 fn keyring_password_get(service: &str, account: &str) -> Option<String> {
     keyring::Entry::new(service, account)
         .ok()?
@@ -94,7 +119,10 @@ fn keyring_password_get(service: &str, account: &str) -> Option<String> {
         .ok()
 }
 
-#[cfg(not(test))]
+#[cfg(all(
+    not(test),
+    not(all(target_os = "macos", not(feature = "macos-keychain")))
+))]
 fn keyring_password_set(service: &str, account: &str, secret: &str) -> Result<(), String> {
     keyring::Entry::new(service, account)
         .map_err(|_| "credential store rejected the value")?
@@ -102,7 +130,10 @@ fn keyring_password_set(service: &str, account: &str, secret: &str) -> Result<()
         .map_err(|_| "credential store rejected the value".to_string())
 }
 
-#[cfg(not(test))]
+#[cfg(all(
+    not(test),
+    not(all(target_os = "macos", not(feature = "macos-keychain")))
+))]
 fn keyring_password_delete(service: &str, account: &str) {
     if let Ok(entry) = keyring::Entry::new(service, account) {
         let _ = entry.delete_credential();
@@ -190,13 +221,18 @@ pub fn get(account: &str) -> Option<String> {
             return Some(value);
         }
     }
-    // 1-release fallback from legacy "klanker-desktop" keyring service + mirror forward.
-    if let Some(raw) = keyring_password_get(LEGACY_SERVICE, account) {
-        let value = raw.trim().to_string();
-        if !value.is_empty() {
-            cache_set(account, &value);
-            let _ = keyring_password_set(SERVICE, account, &value);
-            return Some(value);
+    // Fallback from legacy keyring services ("agents-host", "klanker-desktop") + mirror forward.
+    // Skipped on the macOS unsigned file vault since it is keyed by account directly.
+    if !USE_MACOS_FILE_VAULT || cfg!(test) {
+        for &legacy_service in LEGACY_SERVICES {
+            if let Some(raw) = keyring_password_get(legacy_service, account) {
+                let value = raw.trim().to_string();
+                if !value.is_empty() {
+                    cache_set(account, &value);
+                    let _ = keyring_password_set(SERVICE, account, &value);
+                    return Some(value);
+                }
+            }
         }
     }
     None
@@ -218,13 +254,23 @@ pub fn set(account: &str, secret: &str) -> Result<(), String> {
 
 pub fn delete(account: &str) {
     cache_remove(account);
-    for svc in [SERVICE, LEGACY_SERVICE] {
-        keyring_password_delete(svc, account);
+    keyring_password_delete(SERVICE, account);
+    if !USE_MACOS_FILE_VAULT || cfg!(test) {
+        for &svc in LEGACY_SERVICES {
+            keyring_password_delete(svc, account);
+        }
     }
 }
 
 fn host_vault_path() -> Result<PathBuf, String> {
     Ok(crate::desktop_host_dir()?.join("secrets").join("host.json"))
+}
+
+#[cfg(all(not(test), target_os = "macos", not(feature = "macos-keychain")))]
+fn desktop_vault_path() -> Result<PathBuf, String> {
+    Ok(crate::desktop_host_dir()?
+        .join("secrets")
+        .join("desktop.json"))
 }
 
 // --- cross-process vault lock ----------------------------------------------
@@ -478,6 +524,80 @@ pub(crate) fn write_host_vault_secret_at(path: &Path, key: &str, value: &str) ->
     write_host_vault_secrets_at(path, &[(key, value)])
 }
 
+#[cfg(any(test, all(target_os = "macos", not(feature = "macos-keychain"))))]
+pub(crate) fn delete_host_vault_secret_at(path: &Path, key: &str) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| "invalid vault path".to_string())?;
+    let _lock = acquire_vault_lock(path)?;
+    if !path.exists() {
+        return Ok(());
+    }
+    let raw = retry_sharing_violation(|| fs::read_to_string(path))
+        .map_err(|e| format!("read vault: {e}"))?;
+    if raw.trim().is_empty() {
+        return Ok(());
+    }
+    let parsed: Value =
+        serde_json::from_str(&raw).map_err(|e| format!("parse vault: {e}"))?;
+    let mut map = parsed
+        .as_object()
+        .cloned()
+        .ok_or_else(|| "vault must be a JSON object".to_string())?;
+    if map.remove(key).is_none() {
+        return Ok(());
+    }
+
+    let mut payload =
+        serde_json::to_string_pretty(&Value::Object(map)).map_err(|e| e.to_string())?;
+    payload.push('\n');
+
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("desktop.json");
+    let tmp = parent.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+
+    let write_res = (|| -> Result<(), String> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut f = opts
+            .open(&tmp)
+            .map_err(|e| format!("create vault temp file: {e}"))?;
+        f.write_all(payload.as_bytes())
+            .map_err(|e| format!("write vault temp file: {e}"))?;
+        f.flush()
+            .map_err(|e| format!("flush vault temp file: {e}"))?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+
+    if let Err(err) = retry_sharing_violation(|| fs::rename(&tmp, path)) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("rename vault: {err}"));
+    }
+
+    vault_cache_invalidate(path);
+
+    #[cfg(unix)]
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+
+    Ok(())
+}
+
 /// Read a host-scoped secret from `<host>/secrets/host.json`.
 pub fn read_host_vault_secret(key: &str) -> Option<String> {
     host_vault_path()
@@ -514,10 +634,14 @@ pub(crate) fn migrate_legacy_openrouter_key_at(
 }
 
 pub fn migrate_legacy_openrouter_key(host_dir: &Path) {
-    if cfg!(test) {
+    if cfg!(test) || USE_MACOS_FILE_VAULT {
         return;
     }
-    let Ok(legacy) = keyring::Entry::new(LEGACY_SERVICE, "openrouter") else {
+    let vault_path = host_dir.join("secrets").join("host.json");
+    if read_host_vault_secret_at(&vault_path, "OPENROUTER_API_KEY").is_some() {
+        return;
+    }
+    let Ok(legacy) = keyring::Entry::new(LEGACY_OPENROUTER_SERVICE, "openrouter") else {
         return;
     };
     let Ok(raw) = legacy.get_password() else {
@@ -528,7 +652,6 @@ pub fn migrate_legacy_openrouter_key(host_dir: &Path) {
         let _ = legacy.delete_credential();
         return;
     }
-    let vault_path = host_dir.join("secrets").join("host.json");
     if migrate_legacy_openrouter_key_at(&vault_path, Some(&trimmed)) {
         let _ = set("OPENROUTER_API_KEY", &trimmed);
     }
@@ -551,7 +674,9 @@ mod tests {
     fn relay_local_get_caches_once_and_mutations_invalidate() {
         let account = relay_account("local");
         test_keyring_reset(SERVICE, &account);
-        test_keyring_reset(LEGACY_SERVICE, &account);
+        for &svc in LEGACY_SERVICES {
+            test_keyring_reset(svc, &account);
+        }
         cache_remove(&account);
         test_keyring_seed(SERVICE, &account, "tok-one");
 
@@ -588,7 +713,54 @@ mod tests {
 
         delete(&account);
         test_keyring_reset(SERVICE, &account);
-        test_keyring_reset(LEGACY_SERVICE, &account);
+        for &svc in LEGACY_SERVICES {
+            test_keyring_reset(svc, &account);
+        }
+    }
+
+    #[test]
+    fn legacy_agents_host_service_migrates_to_klanker_service() {
+        assert_eq!(SERVICE, "klanker");
+        let account = relay_account("legacy-migration-test");
+        test_keyring_reset(SERVICE, &account);
+        for &svc in LEGACY_SERVICES {
+            test_keyring_reset(svc, &account);
+        }
+        cache_remove(&account);
+        test_keyring_seed("agents-host", &account, "tok-from-agents-host");
+
+        assert_eq!(get(&account).as_deref(), Some("tok-from-agents-host"));
+        // Mirrored forward into SERVICE ("klanker").
+        assert_eq!(
+            test_keyring_store()
+                .lock()
+                .unwrap()
+                .get(&test_keyring_key(SERVICE, &account))
+                .map(String::as_str),
+            Some("tok-from-agents-host")
+        );
+
+        delete(&account);
+        test_keyring_reset(SERVICE, &account);
+        for &svc in LEGACY_SERVICES {
+            test_keyring_reset(svc, &account);
+        }
+    }
+
+    #[test]
+    fn desktop_vault_delete_removes_only_target_key() {
+        let tmp = TempDir::new("desktop-delete");
+        let vault = tmp.0.join("secrets").join("desktop.json");
+        write_host_vault_secrets_at(&vault, &[("relay.local", "a"), ("relay.remote", "b")])
+            .unwrap();
+        delete_host_vault_secret_at(&vault, "relay.local").unwrap();
+        assert_eq!(read_host_vault_secret_at(&vault, "relay.local"), None);
+        assert_eq!(
+            read_host_vault_secret_at(&vault, "relay.remote").as_deref(),
+            Some("b")
+        );
+        // Deleting a missing key is a no-op.
+        delete_host_vault_secret_at(&vault, "relay.missing").unwrap();
     }
 
     struct TempDir(PathBuf);

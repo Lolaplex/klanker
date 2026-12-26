@@ -24,6 +24,10 @@ tauri-build = { version = "2", features = [] }
 [features]
 default = []
 mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
+# Enable macOS Keychain storage for Apple Developer ID signed releases.
+# Unsigned / dev macOS builds use `<host>/secrets/desktop.json` (0600)
+# to avoid per-rebuild Keychain ACL password prompts.
+macos-keychain = []
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "webview-data-url"] }
