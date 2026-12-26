@@ -60,7 +60,7 @@ interface HeaderProps {
    *  workspace handoff count and the approval count above. */
   notificationCenter?: React.ReactNode;
   /** Mobile-accessible transcript export/copy menu for the open chat. */
-  exportMenu?: { disabled?: boolean; onExport: (format: "md" | "json", action: "download" | "copy") => void };
+  exportMenu?: { disabled?: boolean; chatEmpty?: boolean; onExport: (format: "md" | "diagnostic", action: "download" | "copy") => void };
 }
 
 type TauriWindow = {
@@ -130,10 +130,9 @@ const sheetRow =
  *  export popover and the mobile overflow sheet so labels, icons, order,
  *  and disabled wiring can never drift apart. */
 const EXPORT_ACTIONS = [
-  ["download", "md", "Export Markdown", Download],
-  ["download", "json", "Export JSON", Download],
+  ["download", "md", "Save chat…", Download],
+  ["download", "diagnostic", "Diagnostic export…", SlidersHorizontal],
   ["copy", "md", "Copy as Markdown", Copy],
-  ["copy", "json", "Copy as JSON", Copy],
 ] as const;
 
 function SheetRow({
@@ -299,7 +298,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
       <button
         key={`${variant}-${action}-${fmt}`}
         type="button"
-        disabled={variant === "desktop" ? exportMenu.disabled : undefined}
+        disabled={exportMenu.disabled || (fmt === "md" && !!exportMenu.chatEmpty)}
         onClick={() => {
           onDone();
           exportMenu.onExport(fmt, action);

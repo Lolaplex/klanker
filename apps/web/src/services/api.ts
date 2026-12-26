@@ -2656,6 +2656,24 @@ export const api = {
     }
   },
 
+  async exportDiagnostics(
+    inst: KlankerInstance,
+    workspace: string,
+    session = ""
+  ): Promise<Record<string, unknown> | null> {
+    try {
+      const qs = new URLSearchParams({ workspace });
+      if (session) qs.set("session", session);
+      const path = `/v1/klanker/diagnostics/export?${qs.toString()}`;
+      const res = await authedFetch(inst, `${base(inst)}${path}`, { headers: headers(inst) });
+      if (!res.ok) return null;
+      const data = (await res.json()) as Record<string, unknown>;
+      return data && typeof data === "object" ? data : null;
+    } catch {
+      return null;
+    }
+  },
+
   async sessionEvents(
     inst: KlankerInstance,
     workspace: string,
