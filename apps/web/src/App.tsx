@@ -86,6 +86,9 @@ const InstanceSheet = lazy(() => import("./components/InstanceSheet").then((m) =
 const JoinWorkspaceModal = lazy(() => import("./components/JoinWorkspaceModal").then((m) => ({ default: m.JoinWorkspaceModal })));
 const NewWorkspaceModal = lazy(() => import("./components/NewWorkspaceModal").then((m) => ({ default: m.NewWorkspaceModal })));
 const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
+const OrchestratorTargetChip = lazy(() =>
+  import("./components/OrchestratorWorkspacesStrip").then((mod) => ({ default: mod.OrchestratorTargetChip })),
+);
 const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })));
 const OnboardingFrame = lazy(() => import("./components/OnboardingFrame").then((m) => ({ default: m.OnboardingFrame })));
 const OnboardingEmpty = lazy(() => import("./components/OnboardingEmpty").then((m) => ({ default: m.OnboardingEmpty })));
@@ -1011,6 +1014,16 @@ export function App() {
     ? tree.sessionRowsOf(effectiveSelWs, selPersona || "default") ?? []
     : [];
 
+  const sessionsByWorkspace = useMemo(() => {
+    const persona = selPersona || "default";
+    const out: Record<string, SessionRow[]> = {};
+    for (const ws of tree.workspaces) {
+      const rows = tree.sessionRowsOf(ws.id, persona);
+      if (rows) out[ws.id] = rows;
+    }
+    return out;
+  }, [tree.workspaces, tree.sessionRowsOf, selPersona, tree.serverSessions, tree.sessionTitles, chats]);
+
   useEffect(() => {
     if (shellMode === "orchestrator" && !activeTopic && openChat?.id) {
       orchestratorChatIdRef.current = openChat.id;
@@ -1705,6 +1718,24 @@ export function App() {
     setActivePluginTab(null);
     setPrimaryView("herder");
     selectChat(ws, selPersonaRef.current || "default", row.chatId || row.session, true);
+  };
+
+  const handleRailSelectWorkspaceSession = (wsId: string, row: SessionRow) => {
+    if (!wsId) return;
+    setActiveTopic(null);
+    setActivePluginTab(null);
+    setPrimaryView("herder");
+    if (wsId !== selWsRef.current) switchWorkspaceContext(wsId);
+    selectChat(wsId, selPersonaRef.current || "default", row.chatId || row.session, true);
+  };
+
+  const handleRailNewChatInWorkspace = (wsId: string) => {
+    if (!wsId) return;
+    setActiveTopic(null);
+    setActivePluginTab(null);
+    setPrimaryView("herder");
+    if (wsId !== selWsRef.current) switchWorkspaceContext(wsId);
+    newChat(wsId, selPersonaRef.current || "default");
   };
 
   const handleRailRenameSession = (row: SessionRow, title: string) => {
@@ -2811,7 +2842,15 @@ export function App() {
     (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
     (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
   );
-  const composerHostControl = activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? (
+  const switchWorkspaceContext = (ws: string) => {
+    // Context switch only: files/plugins/terminals/missions follow the
+    // workspace, the Main-Klanker stream stays exactly where it was.
+    tree.expandWs(ws);
+    setSelWs(ws);
+    setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
+  };
+  const wsBadgeOf = (w: WorkspaceRow) => wsSyncBadge(w, tree.wsHostsOf(w.id), syncStatus);
+  const hostPickerControl = activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? (
     <HostPicker
       placement="composer"
       rows={hostPickerRows(wsHosts)}
@@ -2821,6 +2860,22 @@ export function App() {
       onSwitch={(id) => void handleSwitchHost(id)}
     />
   ) : undefined;
+  const orchestratorChip = shellMode === "orchestrator" && tree.workspaces.length > 1 && selectedWsRow ? (
+    <Suspense fallback={null}>
+      <OrchestratorTargetChip
+        workspaces={tree.workspaces}
+        activeWs={selectedWsRow}
+        badgeOf={wsBadgeOf}
+        onSwitchWorkspace={switchWorkspaceContext}
+      />
+    </Suspense>
+  ) : undefined;
+  const composerHostControl = hostPickerControl && orchestratorChip ? (
+    <div className="inline-flex items-center gap-1">
+      {orchestratorChip}
+      {hostPickerControl}
+    </div>
+  ) : hostPickerControl ?? orchestratorChip;
   const selectedPersonaRow = tree.personasOf(selWs)?.find((p) => p.id === selPersona);
   const personaLabel = personaVisibleLabel(selectedPersonaRow, selPersona);
   const pendingName = namingPersona && namingPersona.workspaceId === selWs ? namingPersona : null;
@@ -3186,7 +3241,7 @@ export function App() {
     workspaces: navWorkspaces as WorkspaceRow[],
     activeWs: tree.workspaces.find((w) => w.id === selWs) ?? null,
     syncStatus,
-    badgeOf: (w) => wsSyncBadge(w, tree.wsHostsOf(w.id), syncStatus),
+    badgeOf: wsBadgeOf,
     onSwitchWorkspace: (ws: string) => {
       // Context switch only: files/plugins/terminals/missions follow the
       // workspace, the Main-Klanker stream stays exactly where it was.
@@ -3355,6 +3410,10 @@ export function App() {
           }}
           onRenameSession={handleRailRenameSession}
           onDeleteSession={handleRailDeleteSession}
+          sessionsByWorkspace={sessionsByWorkspace}
+          onExpandWorkspace={(wsId) => tree.expandWs(wsId)}
+          onSelectWorkspaceSession={handleRailSelectWorkspaceSession}
+          onNewChatInWorkspace={handleRailNewChatInWorkspace}
           topicMissions={topicMissions}
           onOpenTopicMission={openTopicMission}
           {...workspaceContextMenu}

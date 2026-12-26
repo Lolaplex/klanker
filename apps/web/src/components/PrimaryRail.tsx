@@ -16,6 +16,9 @@ const ChatSidebarView = React.lazy(() =>
 const OrchestratorTopicsList = React.lazy(() =>
   import("./OrchestratorTopicsList").then((mod) => ({ default: mod.OrchestratorTopicsList })),
 );
+const OrchestratorWorkspacesStrip = React.lazy(() =>
+  import("./OrchestratorWorkspacesStrip").then((mod) => ({ default: mod.OrchestratorWorkspacesStrip })),
+);
 
 /** Primary navigation surfaces. `herder` is the single user-plane Klanker
  *  stream; voice is deliberately absent because live voice is an overlay,
@@ -63,6 +66,10 @@ export interface PrimaryRailProps {
   onWorkspaceRename?: (ws: string) => void;
   onWorkspaceDelete?: (ws: string) => void;
   onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow, closeSwitcher?: () => void) => void;
+  sessionsByWorkspace?: Record<string, SessionRow[]>;
+  onExpandWorkspace?: (wsId: string) => void;
+  onSelectWorkspaceSession?: (wsId: string, row: SessionRow) => void;
+  onNewChatInWorkspace?: (wsId: string) => void;
 }
 
 export const CORE_ENTRIES: { id: CorePrimaryView; key: "navChat" | "navMissions" | "navSpecialists"; icon: typeof MessageSquare }[] = [
@@ -112,6 +119,10 @@ export function PrimaryRail({
   onWorkspaceRename,
   onWorkspaceDelete,
   onWorkspaceMenu,
+  sessionsByWorkspace,
+  onExpandWorkspace,
+  onSelectWorkspaceSession,
+  onNewChatInWorkspace,
 }: PrimaryRailProps) {
   const { t } = useI18n();
   const { openMenu } = useContextMenu();
@@ -311,6 +322,18 @@ export function PrimaryRail({
           ) : null}
         </React.Fragment>
       ))}
+      {!collapsed && workspaces.length > 1 ? (
+        <Suspense fallback={null}>
+          <OrchestratorWorkspacesStrip
+            workspaces={workspaces}
+            activeWsId={activeWs?.id}
+            badgeOf={badgeOf}
+            onSwitchWorkspace={onSwitchWorkspace}
+            onNewWorkspace={onNewWorkspace}
+            onWorkspaceMenu={(e, w) => openWorkspaceMenu(e, w)}
+          />
+        </Suspense>
+      ) : null}
       {pluginEntries.map((entry) => renderNavItem({
         id: entry.viewId,
         label: entry.label,
@@ -342,6 +365,16 @@ export function PrimaryRail({
         onNewChat={() => onNewChat?.()}
         onRenameSession={onRenameSession}
         onDeleteSession={onDeleteSession}
+        workspaces={workspaces}
+        activeWsId={activeWs?.id}
+        sessionsByWorkspace={sessionsByWorkspace}
+        badgeOf={badgeOf}
+        onSwitchWorkspace={onSwitchWorkspace}
+        onExpandWorkspace={onExpandWorkspace}
+        onSelectWorkspaceSession={onSelectWorkspaceSession}
+        onNewChatInWorkspace={onNewChatInWorkspace}
+        onWorkspaceSettings={onWorkspaceSettings}
+        onWorkspaceMenu={(e, w) => openWorkspaceMenu(e, w)}
       />
     </Suspense>
   );
