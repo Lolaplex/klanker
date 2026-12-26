@@ -224,14 +224,20 @@ jobs:
           def buildnum(name):
               m = re.match(r"Klanker_0\.3\.0-(\d+)_", name)
               return int(m.group(1)) if m else -1
+          def is_nsis_asset(name):
+              return name.endswith(("_x64-setup.exe", "_x64-setup.exe.sig"))
           nonlatest = [a for a in assets if a["name"] != "latest.json"]
-          newest = max((buildnum(a["name"]) for a in nonlatest), default=-1)
+          nsis_builds = sorted({buildnum(a["name"]) for a in nonlatest if buildnum(a["name"]) >= 0 and is_nsis_asset(a["name"])}, reverse=True)
+          # Keep the 3 most recent previous NSIS builds (4 total once the new build uploads);
+          # unconditionally remove legacy .msi/.msi.sig assets.
+          keep_builds = set(nsis_builds[:3])
           for a in assets:
-              keep = (buildnum(a["name"]) == newest and newest >= 0 and a["name"] != "latest.json")
+              name = a["name"]
+              keep = (name != "latest.json" and is_nsis_asset(name) and buildnum(name) in keep_builds)
               if keep:
-                  print(f"keeping {a['name']}")
+                  print(f"keeping {name}")
                   continue
-              print(f"deleting {a['name']}")
+              print(f"deleting {name}")
               subprocess.run(["gh", "api", "-X", "DELETE",
                               f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/assets/{a['id']}"],
                              check=True)
