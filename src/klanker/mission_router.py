@@ -26,6 +26,8 @@ turn counter is only ever needed for the pre-mission tail.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import time
 import uuid
@@ -322,3 +324,249 @@ def attach_ref(conn, mission_id: str, ref: str, *, kind: str = "task",
         if str(link.get("kind") or "") == str(kind) and str(link.get("ref") or "") == str(ref):
             return {"updated": False, "mission_id": mission["mission_id"], "link": link}
     return mission_store.add_link(conn, mission_id, kind=kind, ref=ref, actor=actor)
+
+
+
+def primary_session_for_mission(mission: dict) -> str:
+    """First linked ``thread`` ref for one mission, or ``""``."""
+    for link in (mission or {}).get("links") or []:
+        if str(link.get("kind") or "") == "thread":
+            ref = str(link.get("ref") or "").strip()
+            if ref:
+                return ref
+    return ""
+
+
+def _orch_result(action: str, mission_id: str | None, mission_title: str,
+                 session_id: str, reason: str, via: str) -> dict[str, Any]:
+    return {
+        "action": action,
+        "mission_id": mission_id,
+        "mission_title": mission_title,
+        "session_id": session_id,
+        "reason": reason,
+        "via": via,
+    }
+
+
+def _live_groupable_mission(conn, mission_id: str, workspace_id: str) -> dict | None:
+    try:
+        mission = mission_store.get_mission(conn, str(mission_id or "").strip())
+    except Exception:  # noqa: BLE001 - an unreadable projection is not groupable
+        return None
+    if mission is not None and _groupable(mission, workspace_id):
+        return mission
+    return None
+
+
+def _ensure_thread_session(conn, mission: dict, *, actor: str) -> tuple[str, bool]:
+    """Reuse or mint one ``thread`` session link for ``mission``."""
+    session_id = primary_session_for_mission(mission)
+    if session_id:
+        return session_id, False
+    session_id = f"ses_{uuid.uuid4().hex[:12]}"
+    attach_ref(conn, str(mission["mission_id"]), session_id, kind="thread", actor=actor)
+    return session_id, True
+
+
+def _mission_title(mission: dict) -> str:
+    return str(((mission or {}).get("meta") or {}).get("title") or "")
+
+
+def _create_orchestrator_mission(conn, ws_id: str, text: str, *, title: str = "",
+                                 now: float | None = None,
+                                 actor: str = "orchestrator") -> dict[str, str]:
+    clean_title = str(title or "").strip() or _title_from(text)
+    mission = mission_store.create_mission(
+        conn,
+        title=clean_title,
+        goal=str(text or "")[:500],
+        workspace_id=ws_id,
+        auto_managed=True,
+        now=_now(now),
+        actor=actor,
+    )
+    mission_id = str(mission["mission_id"])
+    session_id = f"ses_{uuid.uuid4().hex[:12]}"
+    mission_store.add_link(conn, mission_id, kind="thread", ref=session_id, actor=actor)
+    emit_current_mission_changed(conn, ws_id, mission_id, reason="orchestrator-create")
+    return {"mission_id": mission_id, "mission_title": clean_title, "session_id": session_id}
+
+
+def _strip_json_fence(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text.startswith("```"):
+        return text
+    lines = text.splitlines()
+    if lines and lines[0].strip().startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].strip().startswith("```"):
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
+def _parse_router_json(raw: str) -> dict:
+    text = _strip_json_fence(raw)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start < 0 or end <= start:
+            raise
+        data = json.loads(text[start:end + 1])
+    if not isinstance(data, dict):
+        raise ValueError("router response must be a JSON object")
+    return data
+
+
+def _llm_orchestrator_route(conn, ws_id: str, *, text: str, provider: str,
+                            model: str, now: float | None,
+                            actor: str) -> dict[str, Any] | None:
+    """Best-effort LLM triage; every failure returns ``None``."""
+    provider_name = os.environ.get("KLANKER_ROUTER_PROVIDER", "").strip() or str(provider or "").strip()
+    model_name = os.environ.get("KLANKER_ROUTER_MODEL", "").strip() or str(model or "").strip()
+    if not provider_name or not model_name:
+        return None
+    try:
+        from runner.providers import CompletionRequest, get_provider
+
+        provider_obj = get_provider(provider_name)
+        missions: list[tuple[str, str, str]] = []
+        for mission in mission_store.list_missions(conn):
+            if not _groupable(mission, ws_id):
+                continue
+            meta = mission.get("meta") or {}
+            missions.append((
+                str(mission.get("mission_id") or ""),
+                str(meta.get("title") or ""),
+                str(meta.get("goal") or "")[:100],
+            ))
+            if len(missions) >= 12:
+                break
+        catalog = "\n".join(
+            f"- mission_id={mid} title={title} goal={goal}"
+            for mid, title, goal in missions
+        ) or "- none"
+        system = (
+            "Route one orchestrator user input. Return STRICT JSON only, with no markdown: "
+            '{"action":"inline"|"attach"|"create","mission_id":"...","title":"..."}. '
+            "Use inline for quick conversational replies, attach only when one listed mission "
+            "clearly owns the work, and create for durable new work. mission_id must be empty "
+            "unless action is attach; title is required only for create."
+        )
+        user = f"Active or waiting missions:\n{catalog}\n\nUser input:\n{text}"
+        req = CompletionRequest(
+            model=model_name,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            extra={"stream": False, "temperature": 0, "max_tokens": 120},
+        )
+        response = provider_obj.complete(req)
+        if isinstance(response, dict):
+            raw = str(response.get("text") or response.get("content") or "")
+        else:
+            raw = str(getattr(response, "text", "") or getattr(response, "content", "") or "")
+        data = _parse_router_json(raw)
+        action = str(data.get("action") or "").strip().lower()
+
+        if action == "inline":
+            return _orch_result("inline", None, "", "", "llm-inline", "llm")
+
+        if action == "attach":
+            mission_id = str(data.get("mission_id") or "").strip()
+            mission = _live_groupable_mission(conn, mission_id, ws_id)
+            if mission is None:
+                return None
+            session_id, changed = _ensure_thread_session(conn, mission, actor=actor)
+            if changed:
+                emit_current_mission_changed(conn, ws_id, str(mission["mission_id"]), reason="llm-attach")
+            return _orch_result(
+                "attach", str(mission["mission_id"]), _mission_title(mission),
+                session_id, "llm-attach", "llm",
+            )
+
+        if action == "create":
+            created = _create_orchestrator_mission(
+                conn, ws_id, text,
+                title=str(data.get("title") or ""),
+                now=now,
+                actor=actor,
+            )
+            return _orch_result(
+                "create", created["mission_id"], created["mission_title"],
+                created["session_id"], "llm-create", "llm",
+            )
+    except Exception:  # noqa: BLE001 - triage is explicitly fail-open
+        return None
+    return None
+
+
+def route_orchestrator_input(
+    conn,
+    ws,
+    *,
+    text: str,
+    has_attachments: bool = False,
+    provider: str = "",
+    model: str = "",
+    use_llm: bool = True,
+    now: float | None = None,
+    actor: str = "orchestrator",
+) -> dict[str, Any]:
+    """Route one pre-turn orchestrator input in two deterministic/LLM stages.
+
+    Stage 1 is deterministic: quick replies stay inline and a high-confidence
+    semantic mission match attaches without consulting a model. Stage 2 is a
+    compact strict-JSON LLM triage when configured. Stage 3 is the always-
+    available deterministic fallback, so triage failures never raise.
+    """
+    ws_id = str(getattr(ws, "id", "") or "")
+    stripped = str(text or "").strip()
+    tokens = _tokens(stripped)
+    words = stripped.split()
+
+    suggestions = suggest_missions(conn, stripped, limit=5, workspace_id=ws_id) if stripped else []
+    strong = None
+    if suggestions and float(suggestions[0].get("score") or 0.0) >= SEMANTIC_ATTACH_THRESHOLD:
+        strong = suggestions[0]
+
+    # Stage 1a: trivial fast-path.
+    if not stripped or (not has_attachments and len(tokens) <= 2 and len(words) <= 3 and strong is None):
+        return _orch_result("inline", None, "", "", "quick-reply", "heuristic")
+
+    # Stage 1b: deterministic high-confidence mission match.
+    if strong is not None:
+        mission = _live_groupable_mission(conn, str(strong.get("mission_id") or ""), ws_id)
+        if mission is not None:
+            session_id, changed = _ensure_thread_session(conn, mission, actor=actor)
+            if changed:
+                emit_current_mission_changed(conn, ws_id, str(mission["mission_id"]), reason="semantic-match")
+            return _orch_result(
+                "attach", str(mission["mission_id"]), _mission_title(mission),
+                session_id, "semantic-match", "heuristic",
+            )
+
+    # Stage 2: configurable strict-JSON LLM triage, fail-open by contract.
+    if use_llm:
+        routed = _llm_orchestrator_route(
+            conn, ws_id,
+            text=stripped,
+            provider=provider,
+            model=model,
+            now=now,
+            actor=actor,
+        )
+        if routed is not None:
+            return routed
+
+    # Stage 3: deterministic fallback.
+    if has_attachments or len(stripped) >= 40 or len(tokens) >= 5:
+        created = _create_orchestrator_mission(conn, ws_id, stripped, now=now, actor=actor)
+        return _orch_result(
+            "create", created["mission_id"], created["mission_title"],
+            created["session_id"], "fallback-create", "fallback",
+        )
+    return _orch_result("inline", None, "", "", "fallback-inline", "fallback")

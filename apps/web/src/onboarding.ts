@@ -25,9 +25,18 @@ export const STEP_LABEL: Record<StartStep, string> = {
 };
 
 /** One question per page. Decision: Fabian, chat, 2026-11-30. */
-export const QUESTION_PAGES = ["name", "vocation", "interests", "goal"] as const;
+export const QUESTION_PAGES = ["name", "goal"] as const;
 
 export type QuestionPage = (typeof QUESTION_PAGES)[number];
+
+export const GOAL_PRESETS = [
+  "Writing & texts",
+  "Research & answers",
+  "Everyday & planning",
+  "Files & documents",
+  "Coding & tech",
+  "Learning & explaining",
+] as const;
 
 /** Setup pages inside the setup step. Decisions: Fabian, chat,
  *  2026-12-08 (model, host); board klanker#195 mockups, 2026-12-10
@@ -46,8 +55,6 @@ export type HostPlace = "" | "local" | "remote";
 
 export const QUESTION_LABEL: Record<QuestionPage, string> = {
   name: "Name",
-  vocation: "Work",
-  interests: "Interests",
   goal: "Goal",
 };
 
@@ -72,10 +79,12 @@ export const INTEREST_CHOICES = [
 export interface StartAnswers {
   name: string;
   did: string;
-  vocation: string[];
-  vocation_text: string;
-  interests: string[];
-  interests_text: string;
+  /** Legacy two-page onboarding answers. New records use `goal`; older hosts
+   *  may still send either the selected string list or a plain string. */
+  vocation?: string[] | string;
+  vocation_text?: string;
+  interests?: string[] | string;
+  interests_text?: string;
   goal: string;
 }
 
@@ -154,6 +163,8 @@ export interface SetupProvider {
   id: string;
   label: string;
   key_env?: string;
+  /** Host reports the provider is ready to use. */
+  configured?: boolean;
   /** Host reports the key is already in env or vault. */
   key_configured?: boolean;
   /** The provider refuses to run without a key. */
@@ -535,12 +546,20 @@ function isHostPlace(value: string): value is HostPlace {
   return value === "" || value === "local" || value === "remote";
 }
 
+function normalizeLegacyQuestionPage(value: string): string {
+  return value === "vocation" || value === "interests" ? "goal" : value;
+}
+
 function parsePage(value: unknown): QuestionPage {
   if (value == null) return "name";
-  if (typeof value !== "string" || !isQuestionPage(value)) {
+  if (typeof value !== "string") {
     throw new Error("The start record is not valid.");
   }
-  return value;
+  const normalized = normalizeLegacyQuestionPage(value);
+  if (!isQuestionPage(normalized)) {
+    throw new Error("The start record is not valid.");
+  }
+  return normalized;
 }
 
 function parseAnswered(value: unknown): QuestionPage[] {
@@ -548,10 +567,14 @@ function parseAnswered(value: unknown): QuestionPage[] {
   if (!Array.isArray(value)) throw new Error("The start record is not valid.");
   const out: QuestionPage[] = [];
   for (const item of value) {
-    if (typeof item !== "string" || !isQuestionPage(item) || out.includes(item)) {
+    if (typeof item !== "string") {
       throw new Error("The start record is not valid.");
     }
-    out.push(item);
+    const normalized = normalizeLegacyQuestionPage(item);
+    if (!isQuestionPage(normalized)) {
+      throw new Error("The start record is not valid.");
+    }
+    if (!out.includes(normalized)) out.push(normalized);
   }
   return out;
 }
@@ -565,13 +588,19 @@ function parseAnswers(value: unknown): StartAnswers {
     if (typeof item !== "string") throw new Error("The start record is not valid.");
     return item;
   };
+  const optionalText = (key: string) => {
+    const item = row[key];
+    if (item == null) return "";
+    if (typeof item !== "string") throw new Error("The start record is not valid.");
+    return item;
+  };
   return {
     name: text("name"),
     did: text("did"),
-    vocation: textList(row.vocation),
-    vocation_text: text("vocation_text"),
-    interests: textList(row.interests),
-    interests_text: text("interests_text"),
+    vocation: legacyTextOrList(row.vocation),
+    vocation_text: optionalText("vocation_text"),
+    interests: legacyTextOrList(row.interests),
+    interests_text: optionalText("interests_text"),
     goal: text("goal"),
   };
 }
@@ -623,7 +652,9 @@ function parseSetup(value: unknown): SetupAnswers {
   };
 }
 
-function textList(value: unknown): string[] {
+function legacyTextOrList(value: unknown): string[] | string | undefined {
+  if (value == null) return undefined;
+  if (typeof value === "string") return value;
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
     throw new Error("The start record is not valid.");
   }

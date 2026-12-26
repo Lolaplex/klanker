@@ -260,6 +260,15 @@ export interface ChatMessage {
   checkpoint?: CheckpointTelemetry;
   /** Count of mid-turn context compactions observed for this assistant turn. */
   compaction_count?: number;
+  /** Compact orchestrator routing receipt shown in the command stream while
+   *  the user turn itself continues inside the linked topic session. */
+  routeCard?: {
+    action: "attach" | "create";
+    mission_id: string;
+    mission_title: string;
+    session_id: string;
+    status?: "running" | "done" | "error";
+  };
 }
 
 export interface TurnResponse {

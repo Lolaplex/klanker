@@ -26,6 +26,7 @@ import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type
 import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 import { LanguageSwitcher } from "./ui/LanguageSwitcher";
 import { useI18n } from "../i18n";
+import { useShellMode } from "../shellMode";
 import { readAlwaysShowTelemetry, writeAlwaysShowTelemetry } from "../telemetryPref";
 import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
@@ -61,6 +62,8 @@ interface SettingsPanelProps {
   onProvidersChanged?: () => void;
   /** Reflect a successful Main-Klanker rename in the surrounding shell. */
   onMainClientNamed?: (name: string) => void;
+  /** First-launch handoff note pinned above the settings sections. */
+  onboardingHint?: string | null;
 }
 
 export type SettingsTab = "providers" | "profile" | "host" | "devices" | "archive" | "notifications";
@@ -109,8 +112,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onRestartStart,
   onProvidersChanged,
   onMainClientNamed,
+  onboardingHint = null,
 }) => {
   const { t } = useI18n();
+  const { mode: interfaceMode, setMode: setInterfaceMode } = useShellMode();
   const [tab, setTab] = useState<Tab>(() => initialTab ?? readLastSettingsTab() ?? "notifications");
   const selectTab = useCallback((next: Tab) => {
     setTab(next);
@@ -304,6 +309,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   return (
     <Dialog open onClose={onClose} title={t("settingsTitle")} wide fixedHeight mobileFullScreen>
+        {onboardingHint ? (
+          <div className="bg-elevated border-b border-subtle px-4 py-2 flex items-center justify-between gap-2 text-[11px]" data-testid="settings-onboarding-hint">
+            <span className="min-w-0 text-ink-secondary">{onboardingHint}</span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="shrink-0 rounded-md border border-subtle bg-surface px-2.5 py-1 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary"
+            >
+              {t("Continue to Klanker")}
+            </button>
+          </div>
+        ) : null}
         <Tabs
           value={tab}
           onValueChange={(v) => selectTab(v as typeof tab)}
@@ -569,6 +586,23 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <p className="text-[10px] text-ink-dim mt-1">
                   {t("themeBlurb")}
                 </p>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">{t("Interface mode")}</div>
+                <div className="grid w-56 grid-cols-2 rounded-lg border border-subtle bg-surface p-0.5 text-[11px]" data-testid="settings-shell-mode-switch">
+                  {(["chat", "orchestrator"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={interfaceMode === mode}
+                      onClick={() => setInterfaceMode(mode)}
+                      className={`rounded-md px-2 py-1 transition-colors ${interfaceMode === mode ? "bg-elevated text-ink-primary font-medium shadow-sm" : "text-ink-dim hover:text-ink-primary"}`}
+                    >
+                      {mode === "chat" ? t("Chat") : t("Orchestrator")}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-ink-dim mt-1">{t("Mode")}</p>
               </div>
               <div>
                 <label className="inline-flex min-h-9 items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">

@@ -48,6 +48,7 @@ import {
   STANDALONE,
   busyForChat,
   busyKey,
+  clipTitle,
   loadBucket,
   mapChat,
   mintSessionId,
@@ -75,7 +76,7 @@ import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
 import { Kicker, TurnError, applyTurnTelemetry, publishTurnEvent, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
-import { AuthGate } from "./components/AuthGate";
+const AuthGate = lazy(() => import("./components/AuthGate").then((m) => ({ default: m.AuthGate })));
 const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").then((m) => ({ default: m.WorkbenchRail })));
 const AttentionCenter = lazy(() => import("./components/AttentionCenter").then((m) => ({ default: m.AttentionCenter })));
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
@@ -159,6 +160,7 @@ import {
 } from "./services/turnMode";
 import { markSessionRead } from "./readState";
 import { newestSession } from "./sidebarTime";
+import { useShellMode } from "./shellMode";
 import { readThemePreference, resolveMode, setThemePreference } from "./theme";
 import {
   readOfflineMetadata,
@@ -169,6 +171,14 @@ import {
 
 const DEFAULT_SETTINGS: DesktopSettings = { workspace: "", autostart: false, hub_mode: false };
 const MOBILE_BREAKPOINT_WIDTH = 768;
+
+type TopicMissionRow = {
+  mission_id: string;
+  title: string;
+  status: string;
+  primary_session?: string;
+  active?: boolean;
+};
 
 function loadedSettings(loaded: DesktopSettings): DesktopSettings {
   return { ...DEFAULT_SETTINGS, ...loaded };
@@ -205,6 +215,10 @@ function normalizePickOptions(pick: ChatPick, pickKey: string): ChatPick {
 
 export function App() {
   const [activeInstance, setActiveInstance] = useState<KlankerInstance | null>(null);
+  const { mode: shellMode, setMode: setShellMode } = useShellMode();
+  const [activeTopic, setActiveTopic] = useState<{ missionId: string; title: string; sessionId: string } | null>(null);
+  const [onboardingHandoff, setOnboardingHandoff] = useState<null | "providers" | "persona">(null);
+  const orchestratorChatIdRef = useRef("");
   // Canonical user-plane id used to partition server-side model picks. Empty
   // means "owner" on the relay; once the profile resolves the explicit id is
   // sent so the same user does not depend on each remote host's owner default.
@@ -263,6 +277,7 @@ export function App() {
     }
   });
   const startGen = useRef(0);
+  const personaHandoffAdvanceRef = useRef(false);
   const [namingPersona, setNamingPersona] = useState<PersonaNameTarget | null>(null);
   const [storeSupported, setStoreSupported] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
@@ -650,28 +665,39 @@ export function App() {
     }
     return rows;
   }, [missionJobsSwr.data, archivedMissionIds, effectiveSelWs]);
-  const missionCountSwr = useSWR(
-    activeInstance && effectiveSelWs ? swrKey(activeInstance.id, effectiveSelWs, "mission-count") : "",
-    async () => {
-      if (!activeInstance) return 0;
+  const missionRowsSwr = useSWR(
+    activeInstance && effectiveSelWs ? swrKey(activeInstance.id, effectiveSelWs, "mission-rows") : "",
+    async (): Promise<TopicMissionRow[]> => {
+      if (!activeInstance) return [];
       const r = await apiRequest<{ missions?: Record<string, unknown>[] }>(
         activeInstance,
         `/v1/missions?workspace=${encodeURIComponent(effectiveSelWs)}`
       );
-      return (Array.isArray(r.missions) ? r.missions : []).filter((row) => {
+      return (Array.isArray(r.missions) ? r.missions : []).map((row) => {
         const meta = row.meta && typeof row.meta === "object" ? row.meta as Record<string, unknown> : {};
-        return ["active", "waiting", "blocked"].includes(String(meta.status || "").toLowerCase());
-      }).length;
+        const status = String(meta.status || row.status || "active").toLowerCase();
+        const missionId = String(row.mission_id || row.id || "");
+        return {
+          mission_id: missionId,
+          title: String(meta.title || row.title || meta.goal || row.goal || missionId),
+          status,
+          primary_session: typeof row.primary_session === "string" && row.primary_session ? row.primary_session : undefined,
+          active: ["active", "waiting", "blocked"].includes(status),
+        };
+      }).filter((row) => row.mission_id);
     },
     { ttlMs: 15_000, persist: "session" }
   );
+  const topicMissions = useMemo(() => missionRowsSwr.data ?? [], [missionRowsSwr.data]);
   const jobBackedMissionCount = useMemo(
     () => activeMissions.filter((row) => row.status === "running" || row.status === "waiting").length,
     [activeMissions]
   );
   // New relays expose the curated mission projection. Older relays do not:
   // the badge falls back to the same durable job rows the drawer renders.
-  const activeMissionCount = missionCountSwr.data ?? jobBackedMissionCount;
+  const activeMissionCount = missionRowsSwr.data
+    ? topicMissions.filter((row) => row.active).length
+    : jobBackedMissionCount;
   const openMissionsTab = useCallback(() => {
     setActivePluginTab(MISSIONS_TAB_KEY);
   }, []);
@@ -922,6 +948,16 @@ export function App() {
     void changeStart("restart");
   }, [changeStart]);
 
+  const finishPersonaHandoff = useCallback(() => {
+    if (onboardingHandoff !== "persona" && startRecord?.step !== "persona") return;
+    if (personaHandoffAdvanceRef.current) return;
+    personaHandoffAdvanceRef.current = true;
+    setOnboardingHandoff(null);
+    void changeStart("advance").finally(() => {
+      personaHandoffAdvanceRef.current = false;
+    });
+  }, [changeStart, onboardingHandoff, startRecord?.step]);
+
   const { flushPersist } = usePersistChats({
     chats,
     chatsRef,
@@ -958,6 +994,15 @@ export function App() {
   }, [selKey, openChat]);
 
   const messages = openChat?.messages ?? [];
+  const railSessions = effectiveSelWs
+    ? tree.sessionRowsOf(effectiveSelWs, selPersona || "default") ?? []
+    : [];
+
+  useEffect(() => {
+    if (shellMode === "orchestrator" && !activeTopic && openChat?.id) {
+      orchestratorChatIdRef.current = openChat.id;
+    }
+  }, [shellMode, activeTopic, openChat?.id]);
 
   useEffect(() => {
     if (selWs && openChat?.session && openChat.messages.length) markSessionRead(selWs, openChat.session);
@@ -1427,7 +1472,7 @@ export function App() {
         invalidateSWRDomain("missions");
         const ws = ev.workspace || selWs;
         if (activeInstance && ws) {
-          invalidateSWR(swrKey(activeInstance.id, ws, "mission-count"));
+          invalidateSWR(swrKey(activeInstance.id, ws, "mission-rows"));
           invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
         }
       } else if (ev.kind === "workspace.changed" || ev.kind === "session.changed" || ev.kind === "store.changed" || ev.kind === "sync.state") {
@@ -1460,7 +1505,7 @@ export function App() {
         setDelegationChips((rows) => ev.kind.startsWith("job.") ? upsertJobChip(rows, ev) : upsertDelegationChip(rows, ev));
         const ws = ev.workspace || selWs;
         if (activeInstance && ws) {
-          invalidateSWR(swrKey(activeInstance.id, ws, "mission-count"));
+          invalidateSWR(swrKey(activeInstance.id, ws, "mission-rows"));
           invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
         }
       } else if (ev.kind === "approval.changed") {
@@ -1600,6 +1645,110 @@ export function App() {
         onSelected?.();
       })
       .catch(() => onSelected?.());
+  };
+
+  const openRoutedSession = (sessionId: string, missionId = "", missionTitle = "") => {
+    const ws = selWsRef.current || effectiveSelWs;
+    const persona = selPersonaRef.current || "default";
+    if (!ws || !sessionId) return;
+    if (!activeTopic && openChat?.id) orchestratorChatIdRef.current = openChat.id;
+    const row = topicMissions.find((m) => m.mission_id === missionId || m.primary_session === sessionId);
+    setActivePluginTab(null);
+    setPrimaryView("herder");
+    selectChat(ws, persona, sessionId, true);
+    setActiveTopic({
+      missionId: missionId || row?.mission_id || "",
+      title: missionTitle || row?.title || "Topic",
+      sessionId,
+    });
+  };
+
+  const openTopicMission = (missionId: string, primarySession?: string) => {
+    const row = topicMissions.find((m) => m.mission_id === missionId);
+    const sessionId = primarySession || row?.primary_session
+      || (activeTopic?.missionId === missionId ? activeTopic.sessionId : "")
+      || mintSessionId();
+    openRoutedSession(sessionId, missionId, row?.title || missionId);
+  };
+
+  const backToOrchestrator = () => {
+    const ws = selWsRef.current || effectiveSelWs;
+    const persona = selPersonaRef.current || "default";
+    const returnId = orchestratorChatIdRef.current;
+    setActiveTopic(null);
+    setActivePluginTab(null);
+    setPrimaryView("herder");
+    if (!ws) return;
+    const key = `${ws} ${persona}`;
+    const exists = returnId && (chatsRef.current[key]?.items || []).some((item) => item.id === returnId);
+    if (exists) selectChat(ws, persona, returnId, true);
+    else newChat(ws, persona);
+  };
+
+  const handleRailSelectSession = (row: SessionRow) => {
+    const ws = selWsRef.current || effectiveSelWs;
+    if (!ws) return;
+    setActiveTopic(null);
+    setActivePluginTab(null);
+    setPrimaryView("herder");
+    selectChat(ws, selPersonaRef.current || "default", row.chatId || row.session, true);
+  };
+
+  const handleRailRenameSession = (row: SessionRow, title: string) => {
+    const ws = selWsRef.current || effectiveSelWs;
+    const persona = selPersonaRef.current || "default";
+    const session = row.session || row.chatId;
+    const nextTitle = clipTitle(title);
+    if (!activeInstance || !ws || !session || !nextTitle) return;
+    tree.setSessionTitles((prev) => ({ ...prev, [`${ws} ${persona} ${session}`]: nextTitle }));
+    void api.renameSession(activeInstance, ws, persona, session, nextTitle)
+      .then((out) => {
+        if (out.server) tree.refreshSessions(ws, persona);
+      })
+      .catch((e) => pushToast(e instanceof Error ? e.message : String(e), "error"));
+  };
+
+  const handleRailDeleteSession = (row: SessionRow) => {
+    const ws = selWsRef.current || effectiveSelWs;
+    const persona = selPersonaRef.current || "default";
+    const session = row.session || row.chatId;
+    if (!activeInstance || !ws || !session) return;
+    void (async () => {
+      const ok = await dialogs.confirm(`Delete chat "${row.label || session}"?`, { danger: true });
+      if (!ok) return;
+      try {
+        await api.deleteSession(activeInstance, ws, persona, session);
+      } catch (e) {
+        pushToast(e instanceof Error ? e.message : String(e), "error");
+        return;
+      }
+      const key = `${ws} ${persona}`;
+      setChats((prev) => {
+        const bucket = normBucket(prev[key] ?? EMPTY_BUCKET);
+        const items = bucket.items.filter((item) => item.session !== session && item.id !== row.chatId);
+        const openId = items.some((item) => item.id === bucket.openId) ? bucket.openId : items[items.length - 1]?.id || "";
+        return { ...prev, [key]: { openId, items } };
+      });
+      tree.setServerSessions((prev) => ({
+        ...prev,
+        [key]: (prev[key] || []).filter((item) => item.id !== session),
+      }));
+      tree.setSessionTitles((prev) => {
+        const next = { ...prev };
+        delete next[`${ws} ${persona} ${session}`];
+        return next;
+      });
+      if (activeTopic?.sessionId === session) setActiveTopic(null);
+      tree.refreshSessions(ws, persona);
+    })();
+  };
+
+  const handleShellModeChange = (mode: typeof shellMode) => {
+    setShellMode(mode);
+    if (mode === "chat") {
+      setActivePluginTab(null);
+      setPrimaryView("herder");
+    }
   };
 
   const updateSettings = useCallback((mutate: (current: DesktopSettings) => DesktopSettings) => {
@@ -1876,17 +2025,7 @@ export function App() {
         return { ...prev, [selKey]: { openId: chatId, items: [...b.items, chat!] } };
       });
     }
-    const chatId = chat.id;
-    const session = chat.session || mintSessionId();
-    // One live turn per (ws, session) — other sessions in the same bucket
-    // stay sendable (klanker#150).
-    const bk = busyKey(effectiveSelWs, session);
-    if (turnBusyRef.current[bk] || busyForChat(turnBusyRef.current, chatId)) return;
-
     const asCommand = !!opts?.command;
-    const reuseId = opts?.reuseAssistant
-      ? [...chat.messages].reverse().find((m) => m.role === "klanker")?.id
-      : undefined;
     const userMessage: ChatMessage = {
       id: crypto.randomUUID(),
       role: "user",
@@ -1894,6 +2033,94 @@ export function App() {
       timestamp: new Date().toISOString(),
       attachments: attachments?.map((a) => a.name || "file"),
     };
+
+    // Orchestrator pre-turn routing: the command stream keeps only the
+    // operator prompt plus a compact receipt; the real turn continues in
+    // the routed topic session. Slash commands always stay inline.
+    const trimmedText = text.trim();
+    if (
+      shellMode === "orchestrator"
+      && primaryView === "herder"
+      && !activeTopic
+      && !asCommand
+      && trimmedText
+      && !trimmedText.startsWith("/")
+    ) {
+      let routed = null as Awaited<ReturnType<typeof api.routeOrchestrator>> | null;
+      try {
+        routed = await api.routeOrchestrator(inst0, {
+          workspace: selWs || undefined,
+          text,
+          has_attachments: (attachments?.length ?? 0) > 0,
+          provider: displayedChatPick?.provider || undefined,
+          model: displayedChatPick?.model || undefined,
+        });
+      } catch {
+        routed = null;
+      }
+      if (routed && (routed.action === "attach" || routed.action === "create") && routed.session_id) {
+        invalidateSWR(swrKey(id, effectiveSelWs, "mission-rows"));
+        invalidateSWR(swrKey(id, effectiveSelWs, "mission-jobs"));
+        const sourceChat = chat;
+        const orchestratorSession = sourceChat.session || mintSessionId();
+        const targetSession = routed.session_id;
+        const missionId = routed.mission_id || "";
+        const missionTitle = routed.mission_title || "Topic";
+        orchestratorChatIdRef.current = sourceChat.id;
+        const routeMessage: ChatMessage = {
+          id: crypto.randomUUID(),
+          role: "klanker",
+          content: "",
+          timestamp: new Date().toISOString(),
+          routeCard: {
+            action: routed.action,
+            mission_id: missionId,
+            mission_title: missionTitle,
+            session_id: targetSession,
+          },
+        };
+        const existingTarget = current?.items.find((item) => item.session === targetSession || item.id === targetSession);
+        const targetChat = (existingTarget
+          ? { ...existingTarget, session: targetSession, draft: false }
+          : { id: crypto.randomUUID(), session: targetSession, messages: [] }) as typeof chat;
+        setChats((prev) => {
+          const bucket = normBucket(prev[selKey] ?? EMPTY_BUCKET);
+          let targetPresent = false;
+          const items = bucket.items.map((item) => {
+            if (item.id === sourceChat.id) {
+              return {
+                ...item,
+                session: orchestratorSession,
+                draft: false,
+                input: "",
+                messages: [...item.messages, userMessage, routeMessage],
+              };
+            }
+            if (item.id === targetChat.id || (item.session && item.session === targetSession)) {
+              targetPresent = true;
+              return { ...item, session: targetSession, draft: false };
+            }
+            return item;
+          });
+          if (!targetPresent && !items.some((item) => item.id === targetChat.id)) items.push(targetChat);
+          const openId = items.find((item) => item.session === targetSession)?.id || targetChat.id;
+          return { ...prev, [selKey]: { openId, items } };
+        });
+        chat = targetChat;
+        setActiveTopic({ missionId, title: missionTitle, sessionId: targetSession });
+      }
+    }
+
+    const chatId = chat.id;
+    const session = chat.session || mintSessionId();
+    // One live turn per (ws, session) — other sessions in the same bucket
+    // stay sendable (klanker#150).
+    const bk = busyKey(effectiveSelWs, session);
+    if (turnBusyRef.current[bk] || busyForChat(turnBusyRef.current, chatId)) return;
+
+    const reuseId = opts?.reuseAssistant
+      ? [...chat.messages].reverse().find((m) => m.role === "klanker")?.id
+      : undefined;
     const assistantId = reuseId || crypto.randomUUID();
     const assistantMessage: ChatMessage = {
       id: assistantId,
@@ -2856,7 +3083,11 @@ export function App() {
   };
 
   if (inst.auth !== "ok") {
-    return <AuthGate auth={inst.auth} />;
+    return (
+      <Suspense fallback={null}>
+        <AuthGate auth={inst.auth} />
+      </Suspense>
+    );
   }
 
   const liveOpen = isLoadingTurn || remoteActive;
@@ -2921,7 +3152,7 @@ export function App() {
 
   return (
     <ActivityProvider value={activityEnv}>
-    {startOpen && (
+    {startOpen && onboardingHandoff === null && (
       <Suspense fallback={null}>
         <OnboardingFrame
           record={startRecord}
@@ -2954,6 +3185,16 @@ export function App() {
             });
           }}
           onRetry={() => void loadStart()}
+          onOpenProviderSetup={() => {
+            void changeStart("advance");
+            setOnboardingHandoff("providers");
+            openSettings("providers");
+          }}
+          onSkipToPersona={() => {
+            void changeStart("advance");
+            setOnboardingHandoff("persona");
+            setMainClientEditorOpen(true);
+          }}
           onClose={dismissStart}
         />
       </Suspense>
@@ -3058,6 +3299,19 @@ export function App() {
           onCustomizeMainClient={() => setMainClientEditorOpen(true)}
           activeMissionCount={activeMissionCount}
           pluginEntries={pinnedPluginEntries}
+          shellMode={shellMode}
+          onChangeShellMode={handleShellModeChange}
+          sessions={railSessions}
+          activeSession={openChat?.session}
+          onSelectSession={handleRailSelectSession}
+          onNewChat={() => {
+            setActiveTopic(null);
+            if (selWs) newChat(selWs, selPersona || "default");
+          }}
+          onRenameSession={handleRailRenameSession}
+          onDeleteSession={handleRailDeleteSession}
+          topicMissions={topicMissions}
+          onOpenTopicMission={openTopicMission}
           {...workspaceContextMenu}
         />
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
@@ -3146,6 +3400,11 @@ export function App() {
                     onInput={setOpenChatInput}
                     onSendMessage={handleSendMessage}
                     onStop={handleStop}
+                    topicBanner={activeTopic && openChat?.session === activeTopic.sessionId ? {
+                      title: activeTopic.title,
+                      onBackToOrchestrator: backToOrchestrator,
+                    } : null}
+                    onOpenRoutedSession={openRoutedSession}
                     onOpenLiveVoice={() => setLiveVoiceOpen(true)}
                     isLoading={isLoadingTurn}
                     remoteActive={remoteActive}
@@ -3312,9 +3571,13 @@ export function App() {
             workspace="__user__"
             persona="main_client"
             mainClient={mainClient}
+            firstLaunch={onboardingHandoff === "persona" || startRecord?.step === "persona"}
             onMainClientSaved={(profile) => setMainClient(normalizeMainClientProfile(profile))}
-            onSaved={() => {}}
-            onClose={() => setMainClientEditorOpen(false)}
+            onSaved={() => finishPersonaHandoff()}
+            onClose={() => {
+              setMainClientEditorOpen(false);
+              finishPersonaHandoff();
+            }}
           />
         </Suspense>
       )}
@@ -3425,7 +3688,16 @@ export function App() {
           devicesInstance={devicesInst}
           onDevicesChanged={() => void inst.refreshInstances()}
           workspaces={tree.workspaces}
-          onClose={() => setSettingsOpen(false)}
+          onboardingHint={onboardingHandoff === "providers"
+            ? "Set up a provider to power your Klanker — then continue."
+            : null}
+          onClose={() => {
+            setSettingsOpen(false);
+            if (onboardingHandoff === "providers") {
+              setOnboardingHandoff("persona");
+              setMainClientEditorOpen(true);
+            }
+          }}
           onSave={handleSaveSettings}
           onRestartStart={restartStartFlow}
           onProvidersChanged={refreshProviders}

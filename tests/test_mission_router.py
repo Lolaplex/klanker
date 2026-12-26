@@ -1,4 +1,7 @@
 """MISSION-2: deterministic-first mission grouping."""
+import sys
+import types
+
 import pytest
 from agents_store.db import connect
 from agents_store import mission_store
@@ -28,6 +31,12 @@ def clean_chains():
     mission_router.reset_turn_chains()
     yield
     mission_router.reset_turn_chains()
+
+
+@pytest.fixture(autouse=True)
+def clean_router_env(monkeypatch):
+    monkeypatch.delenv("KLANKER_ROUTER_PROVIDER", raising=False)
+    monkeypatch.delenv("KLANKER_ROUTER_MODEL", raising=False)
 
 
 def test_throwaway_qa_never_mints_mission(conn, ws):
@@ -213,3 +222,171 @@ def test_done_mission_not_a_grouping_target(conn, ws):
     mission_store.update_mission(conn, mid, status="done")
     out2 = mission_router.route_event(conn, ws, text="more", thread_id="t1", artifact=True)
     assert out2["mission_id"] != mid
+
+
+
+class _RouterCompletionRequest:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.model = kwargs.get("model")
+        self.messages = kwargs.get("messages")
+        self.extra = kwargs.get("extra")
+
+
+class _RouterProvider:
+    def __init__(self, response):
+        self.response = response
+        self.requests = []
+        self.names = []
+
+    def complete(self, req):
+        self.requests.append(req)
+        if isinstance(self.response, Exception):
+            raise self.response
+        return types.SimpleNamespace(text=self.response)
+
+
+def _install_router_provider(monkeypatch, response):
+    provider = _RouterProvider(response)
+    providers_mod = types.ModuleType("runner.providers")
+    providers_mod.CompletionRequest = _RouterCompletionRequest
+
+    def get_provider(name):
+        provider.names.append(name)
+        return provider
+
+    providers_mod.get_provider = get_provider
+    runner_mod = types.ModuleType("runner")
+    runner_mod.providers = providers_mod
+    monkeypatch.setitem(sys.modules, "runner", runner_mod)
+    monkeypatch.setitem(sys.modules, "runner.providers", providers_mod)
+    return provider
+
+
+def test_orchestrator_quick_reply_inline(conn, ws):
+    out = mission_router.route_orchestrator_input(conn, ws, text="ok", use_llm=False)
+    assert out == {
+        "action": "inline",
+        "mission_id": None,
+        "mission_title": "",
+        "session_id": "",
+        "reason": "quick-reply",
+        "via": "heuristic",
+    }
+    assert mission_store.list_missions(conn) == []
+
+
+def test_orchestrator_deterministic_attach_mints_and_reuses_thread(conn, ws):
+    existing = mission_store.create_mission(
+        conn,
+        title="ledger reconciliation project",
+        goal="reconcile the ledger books",
+        workspace_id="w1",
+        auto_managed=True,
+    )
+    mid = existing["mission_id"]
+
+    out = mission_router.route_orchestrator_input(
+        conn, ws, text="reconcile the ledger books", use_llm=False)
+    assert out["action"] == "attach"
+    assert out["via"] == "heuristic"
+    assert out["mission_id"] == mid
+    assert out["mission_title"] == "ledger reconciliation project"
+    assert out["session_id"].startswith("ses_")
+    mission = mission_store.get_mission(conn, mid)
+    assert any(l["kind"] == "thread" and l["ref"] == out["session_id"] for l in mission["links"])
+    assert mission_router.primary_session_for_mission(mission) == out["session_id"]
+
+    again = mission_router.route_orchestrator_input(
+        conn, ws, text="reconcile the ledger books", use_llm=False)
+    assert again["session_id"] == out["session_id"]
+
+
+def test_orchestrator_llm_attach(conn, ws, monkeypatch):
+    existing = mission_store.create_mission(
+        conn,
+        title="database migration",
+        goal="schema migration rollout",
+        workspace_id="w1",
+        auto_managed=True,
+    )
+    mid = existing["mission_id"]
+    _install_router_provider(
+        monkeypatch,
+        f'```json\n{{"action":"attach","mission_id":"{mid}","title":""}}\n```',
+    )
+
+    out = mission_router.route_orchestrator_input(
+        conn,
+        ws,
+        text="please continue the migration thread",
+        provider="fake-router",
+        model="tiny-router",
+    )
+    assert out["action"] == "attach"
+    assert out["via"] == "llm"
+    assert out["mission_id"] == mid
+    assert out["session_id"].startswith("ses_")
+    mission = mission_store.get_mission(conn, mid)
+    assert any(l["kind"] == "thread" and l["ref"] == out["session_id"] for l in mission["links"])
+
+
+def test_orchestrator_llm_create(conn, ws, monkeypatch):
+    provider = _install_router_provider(
+        monkeypatch, '{"action":"create","mission_id":"","title":"Mission board websockets"}')
+    text = "design and implement the websocket mission board"
+    out = mission_router.route_orchestrator_input(
+        conn, ws, text=text, provider="fake-router", model="tiny-router")
+    assert out["action"] == "create"
+    assert out["via"] == "llm"
+    assert out["mission_title"] == "Mission board websockets"
+    mission = mission_store.get_mission(conn, out["mission_id"])
+    assert mission["meta"]["title"] == "Mission board websockets"
+    assert any(l["kind"] == "thread" and l["ref"] == out["session_id"] for l in mission["links"])
+    req = provider.requests[0]
+    assert req.extra == {"stream": False, "temperature": 0, "max_tokens": 120}
+
+
+def test_orchestrator_llm_inline(conn, ws, monkeypatch):
+    _install_router_provider(monkeypatch, '{"action":"inline","mission_id":"","title":""}')
+    out = mission_router.route_orchestrator_input(
+        conn,
+        ws,
+        text="this is a long conversational reply that does not need durable tracking",
+        provider="fake-router",
+        model="tiny-router",
+    )
+    assert out["action"] == "inline"
+    assert out["via"] == "llm"
+    assert mission_store.list_missions(conn) == []
+
+
+def test_orchestrator_llm_error_fails_open_to_fallback(conn, ws, monkeypatch):
+    _install_router_provider(monkeypatch, RuntimeError("provider offline"))
+    out = mission_router.route_orchestrator_input(
+        conn,
+        ws,
+        text="build a durable implementation plan for the mission routing surface",
+        provider="fake-router",
+        model="tiny-router",
+    )
+    assert out["action"] == "create"
+    assert out["via"] == "fallback"
+    assert out["mission_id"] is not None
+    assert out["session_id"].startswith("ses_")
+
+
+def test_orchestrator_router_env_overrides_provider_and_model(conn, ws, monkeypatch):
+    provider = _install_router_provider(monkeypatch, '{"action":"inline"}')
+    monkeypatch.setenv("KLANKER_ROUTER_PROVIDER", "env-provider")
+    monkeypatch.setenv("KLANKER_ROUTER_MODEL", "env-model")
+    out = mission_router.route_orchestrator_input(
+        conn,
+        ws,
+        text="this input is long enough to reach the configured llm triage path",
+        provider="arg-provider",
+        model="arg-model",
+    )
+    assert out["via"] == "llm"
+    assert provider.names == ["env-provider"]
+    assert provider.requests[0].model == "env-model"

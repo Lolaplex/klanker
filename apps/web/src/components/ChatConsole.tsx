@@ -12,7 +12,7 @@ import { TURN_EVENT_NAME, asSteerEvent, type TurnEvent } from "../turnStream";
 import { writeUnbounded } from "../services/turnMode";
 import { ChatMessage, ExecutionOptions, KlankerInstance, ModelPick, PendingApproval, ProviderRow, SessionEvent } from "../types/klanker";
 const LazyApprovalReview = React.lazy(() => import("./ApprovalReview").then((m) => ({ default: m.ApprovalReview })));
-import { ArtifactStrip } from "./ArtifactStrip";
+const LazyArtifactStrip = React.lazy(() => import("./ArtifactStrip").then((m) => ({ default: m.ArtifactStrip })));
 import type { CheckpointAction } from "./CheckpointCard";
 const LazyCheckpointCard = React.lazy(() => import("./CheckpointCard").then((m) => ({ default: m.CheckpointCard })));
 import { CopyButton } from "./CopyButton";
@@ -94,6 +94,10 @@ interface ChatConsoleProps {
   onDecide: (allow: boolean, remember?: boolean) => void;
   /** Rich workspace-aware empty state rendered instead of the fallback. */
   emptyState?: React.ReactNode;
+  /** Topic-session context strip; absent inside the orchestrator command stream. */
+  topicBanner?: { title: string; onBackToOrchestrator: () => void } | null;
+  /** Open the topic session referenced by an orchestrator routing card. */
+  onOpenRoutedSession?: (sessionId: string, missionId?: string, missionTitle?: string) => void;
   /** Inline delegation lifecycle rows for the Main-Client stream. */
   delegationRows?: DelegationChip[];
   onOpenDelegation?: (row: DelegationChip) => void;
@@ -149,6 +153,8 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   decideError,
   onDecide,
   emptyState,
+  topicBanner = null,
+  onOpenRoutedSession,
   delegationRows = [],
   onOpenDelegation,
   onCancelDelegation,
@@ -514,6 +520,18 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 
   return (
     <div className="relative flex-1 flex flex-col bg-main overflow-hidden font-mono text-xs">
+      {topicBanner ? (
+        <div className="border-b border-subtle bg-surface px-4 py-1.5 flex items-center justify-between text-[11px]" data-testid="topic-banner">
+          <span className="min-w-0 truncate text-ink-secondary">{topicBanner.title}</span>
+          <button
+            type="button"
+            onClick={topicBanner.onBackToOrchestrator}
+            className="ml-3 shrink-0 rounded-md border border-subtle px-2 py-0.5 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary"
+          >
+            {tr("← Orchestrator")}
+          </button>
+        </div>
+      ) : null}
       {pending && approvalQueue && approvalQueue.total > 1 && (
         <div className="border-b border-subtle bg-surface px-3 py-1 text-center text-[10px] uppercase tracking-wider text-ink-muted">
           {tr("approval")} {approvalQueue.index} {tr("of")} {approvalQueue.total}
@@ -587,6 +605,23 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                   <LazyCheckpointCard checkpoint={m.checkpoint} compactionCount={m.compaction_count} onAction={steerCheckpoint} />
                 </React.Suspense>
               ) : null}
+              {m.routeCard ? (
+                <div className="border border-subtle rounded-lg bg-surface px-3 py-2 flex items-center justify-between gap-2" data-testid="route-card">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">
+                      {m.routeCard.action === "create" ? tr("Created topic") : tr("Attached topic")}
+                    </span>
+                    <span className="min-w-0 truncate text-[11px] text-ink-primary">{m.routeCard.mission_title}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenRoutedSession?.(m.routeCard!.session_id, m.routeCard!.mission_id, m.routeCard!.mission_title)}
+                    className="shrink-0 rounded-md border border-subtle px-2 py-1 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary"
+                  >
+                    {tr("Open chat")}
+                  </button>
+                </div>
+              ) : (
               <MessageBubble
                 instance={instance}
                 message={m}
@@ -607,6 +642,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                   model: turn.usage.model || undefined,
                 } : undefined}
               />
+              )}
               {turn && m.id !== timelineTargetId ? (
                 <ToolTimeline steps={turn.steps} usage={turn.usage} defaultOpen={false} scopeLabel="turn" />
               ) : null}
@@ -1042,7 +1078,9 @@ export const MessageBubble = React.memo(function MessageBubble({
             </div>
           )}
           {!mine && message.artifacts?.length ? (
-            <ArtifactStrip instance={instance} artifacts={message.artifacts} />
+            <React.Suspense fallback={null}>
+              <LazyArtifactStrip instance={instance} artifacts={message.artifacts} />
+            </React.Suspense>
           ) : null}
           {streaming && message.content && streamStatus ? (
             <div className="mt-2 flex items-center gap-1.5 text-[10px] text-ink-dim animate-pulse">

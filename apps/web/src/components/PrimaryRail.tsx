@@ -1,5 +1,5 @@
-import React from "react";
-import { Archive, MessageSquare, Pencil, Puzzle, Rocket, Settings2, Share2, Users } from "lucide-react";
+import React, { Suspense } from "react";
+import { Archive, MessageSquare, Pencil, Plus, Puzzle, Rocket, Settings2, Share2, Users } from "lucide-react";
 import type { SyncStatus, WorkspaceRow } from "../types/klanker";
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
@@ -7,6 +7,15 @@ import type { WsBadge } from "../wsTree";
 import { WorkspaceSwitcherFooter } from "./WorkspaceSwitcherFooter";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { useI18n } from "../i18n";
+import type { ShellMode } from "../shellMode";
+import type { SessionRow } from "./KlankerList";
+
+const ChatSidebarView = React.lazy(() =>
+  import("./ChatSidebarView").then((mod) => ({ default: mod.ChatSidebarView })),
+);
+const OrchestratorTopicsList = React.lazy(() =>
+  import("./OrchestratorTopicsList").then((mod) => ({ default: mod.OrchestratorTopicsList })),
+);
 
 /** Primary navigation surfaces. `herder` is the single user-plane Klanker
  *  stream; voice is deliberately absent because live voice is an overlay,
@@ -14,7 +23,7 @@ import { useI18n } from "../i18n";
 export type CorePrimaryView = "herder" | "computer-use" | "missions" | "plugins" | "specialists";
 export type PrimaryView = CorePrimaryView | `plugin:${string}`;
 
-interface PrimaryRailProps {
+export interface PrimaryRailProps {
   active: PrimaryView;
   onSelect: (view: PrimaryView) => void;
   collapsed: boolean;
@@ -31,6 +40,16 @@ interface PrimaryRailProps {
   activeMissionCount?: number;
   /** Pinned plugin contribution entries, already filtered/ordered by the shell. */
   pluginEntries?: NavEntry[];
+  shellMode?: ShellMode;
+  onChangeShellMode?: (mode: ShellMode) => void;
+  sessions?: SessionRow[];
+  activeSession?: string;
+  onSelectSession?: (row: SessionRow) => void;
+  onNewChat?: () => void;
+  onRenameSession?: (row: SessionRow, title: string) => void;
+  onDeleteSession?: (row: SessionRow) => void;
+  topicMissions?: { mission_id: string; title: string; status: string; primary_session?: string; active?: boolean }[];
+  onOpenTopicMission?: (missionId: string, primarySession?: string) => void;
   /** Workspace-context footer control state, forwarded to the switcher. */
   workspaces: WorkspaceRow[];
   activeWs: WorkspaceRow | null;
@@ -71,6 +90,16 @@ export function PrimaryRail({
   collapsed,
   activeMissionCount = 0,
   pluginEntries = [],
+  shellMode,
+  onChangeShellMode,
+  sessions = [],
+  activeSession,
+  onSelectSession,
+  onNewChat,
+  onRenameSession,
+  onDeleteSession,
+  topicMissions = [],
+  onOpenTopicMission,
   workspaces,
   activeWs,
   syncStatus,
@@ -87,6 +116,7 @@ export function PrimaryRail({
   const { t } = useI18n();
   const { openMenu } = useContextMenu();
   const width = collapsed ? 52 : 224;
+  const effectiveMode: ShellMode = shellMode ?? (onChangeShellMode ? "chat" : "orchestrator");
 
   const workspaceMenuItems = (w: WorkspaceRow): ContextMenuItem[] => [
     {
@@ -185,11 +215,141 @@ export function PrimaryRail({
     );
   };
 
+  const renderModeAction = ({ id, label, icon: Icon, onClick, disabled = false }: {
+    id: string;
+    label: string;
+    icon: typeof MessageSquare;
+    onClick?: () => void;
+    disabled?: boolean;
+  }) => (
+    <button
+      key={id}
+      type="button"
+      role="listitem"
+      aria-label={label}
+      title={label}
+      data-testid={id}
+      disabled={disabled}
+      onClick={onClick}
+      className="flex h-10 w-10 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary disabled:opacity-40"
+    >
+      <Icon className="h-4 w-4 shrink-0" />
+    </button>
+  );
+
+  const modeButton = (mode: ShellMode, label: string) => {
+    const activeMode = effectiveMode === mode;
+    return (
+      <button
+        key={mode}
+        type="button"
+        role="tab"
+        aria-selected={activeMode}
+        data-testid={`shell-mode-${mode}`}
+        onClick={() => onChangeShellMode?.(mode)}
+        className={`rounded-md px-2 py-1 transition-colors ${
+          activeMode
+            ? "bg-elevated text-ink-primary font-medium shadow-sm"
+            : "text-ink-dim hover:text-ink-primary"
+        }`}
+      >
+        {label}
+      </button>
+    );
+  };
+
+  const collapsedModeTarget: ShellMode = effectiveMode === "chat" ? "orchestrator" : "chat";
+  const CollapsedModeIcon = collapsedModeTarget === "chat" ? MessageSquare : Rocket;
+  const modeHeader = onChangeShellMode ? (
+    <div className="border-b border-subtle px-2 py-2" data-testid="shell-mode-header">
+      {collapsed ? (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            aria-label={t("Switch mode: Chat / Orchestrator")}
+            title={t("Switch mode: Chat / Orchestrator")}
+            data-testid="shell-mode-collapsed-toggle"
+            onClick={() => onChangeShellMode(collapsedModeTarget)}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary"
+          >
+            <CollapsedModeIcon className="h-4 w-4" />
+          </button>
+        </div>
+      ) : (
+        <div
+          role="tablist"
+          aria-label={t("Interface mode")}
+          data-testid="shell-mode-switch"
+          className="grid grid-cols-2 rounded-lg border border-subtle bg-surface p-0.5 text-[11px]"
+        >
+          {modeButton("chat", t("Chat"))}
+          {modeButton("orchestrator", t("Orchestrator"))}
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  const orchestratorEntries = (
+    <>
+      {CORE_ENTRIES.map((entry) => renderNavItem({
+        id: entry.id,
+        label: entry.id === "herder" && onChangeShellMode ? t("Orchestrator") : t(entry.key),
+        icon: entry.icon,
+      }))}
+      {pluginEntries.map((entry) => renderNavItem({
+        id: entry.viewId,
+        label: entry.label,
+        navEntry: entry,
+      }))}
+      {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
+      {!collapsed && onOpenTopicMission ? (
+        <div className="mt-1 border-t border-subtle pt-1" data-testid="orchestrator-topics-slot">
+          <Suspense fallback={null}>
+            <OrchestratorTopicsList
+              missions={topicMissions}
+              sessions={sessions}
+              activeSession={activeSession}
+              onOpenTopicMission={onOpenTopicMission}
+              onSelectSession={(row) => onSelectSession?.(row)}
+              onNewChat={onNewChat}
+            />
+          </Suspense>
+        </div>
+      ) : null}
+    </>
+  );
+
+  const chatEntries = collapsed ? (
+    <>
+      {renderModeAction({
+        id: "primary-rail-new-chat",
+        label: t("New chat"),
+        icon: Plus,
+        onClick: onNewChat,
+        disabled: !onNewChat,
+      })}
+      {renderNavItem({ id: "herder", label: t("navChat"), icon: MessageSquare })}
+      {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
+    </>
+  ) : (
+    <Suspense fallback={null}>
+      <ChatSidebarView
+        sessions={sessions}
+        activeSession={activeSession}
+        onSelectSession={(row) => onSelectSession?.(row)}
+        onNewChat={() => onNewChat?.()}
+        onRenameSession={onRenameSession}
+        onDeleteSession={onDeleteSession}
+      />
+    </Suspense>
+  );
+
   return (
     <nav
       aria-label="Primary"
       data-testid="primary-rail"
       data-collapsed={collapsed ? "true" : "false"}
+      data-shell-mode={effectiveMode}
       style={{
         width,
         minWidth: width,
@@ -198,15 +358,15 @@ export function PrimaryRail({
       }}
       className="hidden md:flex shrink-0 flex-col overflow-hidden border-r border-subtle bg-main select-none"
     >
+      {modeHeader}
       <div className={`flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-2 ${collapsed ? "items-center px-0" : "px-2"}`} role="list">
-        {CORE_ENTRIES.map((entry) => renderNavItem({ id: entry.id, label: t(entry.key), icon: entry.icon }))}
-        {pluginEntries.map((entry) => renderNavItem({
-          id: entry.viewId,
-          label: entry.label,
-          navEntry: entry,
-        }))}
-        {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
+        {effectiveMode === "chat" ? chatEntries : orchestratorEntries}
       </div>
+      {effectiveMode === "chat" && !collapsed ? (
+        <div className="shrink-0 border-t border-subtle px-2 py-2" data-testid="chat-mode-plugins-slot">
+          {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
+        </div>
+      ) : null}
       <div className="mt-auto flex w-full flex-col items-stretch" data-testid="primary-rail-footer">
         <WorkspaceSwitcherFooter
           workspaces={workspaces}

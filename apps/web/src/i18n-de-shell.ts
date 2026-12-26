@@ -1,0 +1,17 @@
+export const deShellTranslations: Record<string, string> = {
+  Chat: "Chat",
+  Orchestrator: "Orchestrator",
+  "New chat": "Neuer Chat",
+  Today: "Heute",
+  Yesterday: "Gestern",
+  Earlier: "Älter",
+  "No chats yet": "Noch keine Chats",
+  Topics: "Themen",
+  "All chats": "Alle Chats",
+  "No active topics yet": "Noch keine aktiven Themen",
+  "Switch mode: Chat / Orchestrator": "Modus wechseln: Chat / Orchestrator",
+  Rename: "Umbenennen",
+  Delete: "Löschen",
+  "Interface mode": "Oberflächenmodus",
+  Mode: "Modus",
+};
