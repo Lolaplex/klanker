@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Living ICM Cross-Repo System Map & CI Freshness Gate (`docs/system-map/`, `scripts/check_system_map.py`, `.github/workflows/ci.yml`): added compact router `INDEX.md` plus 8 core domain objects and 6 end-to-end cross-repo processes (111 verified `repo:path:symbol` anchors across `klanker` and sibling `agents-*` repos), deterministic CI validator with `--check-diff` impact reporting and 21 unit tests (`tests/test_system_map.py`), plus roadmap card `icm-workspace-router-and-staged-missions`.
 - Sync v2 Canonical Machine Identity, Snapshot Bootstrap & Calm Fleet UI (`src/klanker`, `apps/web`, `apps/desktop`):
   - Replaced 4-namespace device duplication with canonical `user_machine:<uid>/<host_id>` records (`store_domains.py`, `ownership.py`) with automatic legacy migration: hubs (e.g. VPS) self-register as first-class machines, Tauri desktop loopback RPC credentials (`host_rpc.rs` `local_ipc: true` / same `host_id`) are excluded from fleet replicas and retired cleanly on migration, and raw-hex / `"This device via…"` label synthesis is removed.
   - Added real fleet-wide device rename via `PATCH /v1/devices/<id>` and `PATCH /v1/host` (`ownership.py`, `mgmt.py`) propagating `user_machine:display_name` via `UserSync` and healing local `agents.json`, `hubs.json`, and `devices.json` across peers (companion to `Lolaplex/agents-relay#156`).
