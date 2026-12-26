@@ -93,6 +93,9 @@ const OrchestratorTargetChip = lazy(() =>
 const OrchestratorCommandOrgan = lazy(() =>
   import("./components/OrchestratorCommandOrgan").then((mod) => ({ default: mod.OrchestratorCommandOrgan })),
 );
+const MobileWorkspacesChatsSheet = lazy(() =>
+  import("./components/MobileWorkspacesChatsSheet").then((mod) => ({ default: mod.MobileWorkspacesChatsSheet })),
+);
 const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })));
 const OnboardingFrame = lazy(() => import("./components/OnboardingFrame").then((m) => ({ default: m.OnboardingFrame })));
 const OnboardingEmpty = lazy(() => import("./components/OnboardingEmpty").then((m) => ({ default: m.OnboardingEmpty })));
@@ -116,7 +119,7 @@ import { useChatSync } from "./hooks/useChatSync";
 import { useApprovals } from "./hooks/useApprovals";
 import { useNotifications, type NotificationToast } from "./hooks/useNotifications";
 import { useRelayCompat } from "./hooks/useRelayCompat";
-import { HostPicker } from "./components/HostPicker";
+const HostPicker = lazy(() => import("./components/HostPicker").then((m) => ({ default: m.HostPicker })));
 import type { PaletteItem } from "./components/CommandPalette";
 import { isEditableTarget } from "./lib/editableTarget";
 import { ToastStack, type ToastItem } from "./components/ToastStack";
@@ -267,6 +270,7 @@ export function App() {
   const [wsModal, setWsModal] = useState<{ id: string; tab?: WorkspaceTab } | null>(null);
   const [newWsOpen, setNewWsOpen] = useState(false);
   const [joinWsOpen, setJoinWsOpen] = useState(false);
+  const [mobileChatsSheetOpen, setMobileChatsSheetOpen] = useState(false);
   const [sseHealthy, setSseHealthy] = useState(false);
   const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string; specialistScope?: "workspace" | "personal" } | null>(null);
   const [startRecord, setStartRecord] = useState<StartRecord | null>(null);
@@ -2856,14 +2860,16 @@ export function App() {
   const wsBadgeOf = (w: WorkspaceRow) => wsSyncBadge(w, tree.wsHostsOf(w.id), syncStatus);
   const hostPickerControl = activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? (
     <div className="hidden md:inline-flex">
-      <HostPicker
-        placement="composer"
-        rows={hostPickerRows(wsHosts)}
-        binding={chatHostBinding}
-        switching={hostSwitching}
-        note={hostNote}
-        onSwitch={(id) => void handleSwitchHost(id)}
-      />
+      <Suspense fallback={null}>
+        <HostPicker
+          placement="composer"
+          rows={hostPickerRows(wsHosts)}
+          binding={chatHostBinding}
+          switching={hostSwitching}
+          note={hostNote}
+          onSwitch={(id) => void handleSwitchHost(id)}
+        />
+      </Suspense>
     </div>
   ) : undefined;
   const orchestratorChip = shellMode === "orchestrator" && tree.workspaces.length > 1 && selectedWsRow ? (
@@ -3348,6 +3354,7 @@ export function App() {
           selWs={selWs}
           workspaceLabel={shownWorkspaceLabel || undefined}
           workspaceMenu={workspaceContextMenu}
+          onOpenMobileWorkspaces={() => setMobileChatsSheetOpen(true)}
           selPersona={selPersona}
           personaLabel={personaLabel || undefined}
           chatTitle={headerChatTitle}
@@ -3681,10 +3688,38 @@ export function App() {
       <MobileTabBar
         active={railActiveView}
         onSelect={selectPrimaryView}
+        shellMode={shellMode}
+        onOpenChatsSheet={() => setMobileChatsSheetOpen(true)}
+        onNewChat={() => { setActiveTopic(null); if (selWs) newChat(selWs, selPersona || "default"); }}
         herderActive={activeMissionCount > 0}
         activeMissionCount={activeMissionCount}
         pluginEntries={pinnedPluginEntries}
       />
+      {mobileChatsSheetOpen && (
+        <Suspense fallback={null}>
+          <MobileWorkspacesChatsSheet
+            open={mobileChatsSheetOpen}
+            onOpenChange={setMobileChatsSheetOpen}
+            shellMode={shellMode}
+            onChangeShellMode={handleShellModeChange}
+            workspaces={tree.workspaces}
+            activeWsId={effectiveSelWs}
+            sessions={railSessions}
+            sessionsByWorkspace={sessionsByWorkspace}
+            activeSession={openChat?.session}
+            badgeOf={wsBadgeOf}
+            onSelectSession={handleRailSelectSession}
+            onSelectWorkspaceSession={handleRailSelectWorkspaceSession}
+            onNewChat={() => { setActiveTopic(null); if (selWs) newChat(selWs, selPersona || "default"); }}
+            onNewChatInWorkspace={handleRailNewChatInWorkspace}
+            onSwitchWorkspace={switchWorkspaceContext}
+            onExpandWorkspace={(wsId) => tree.expandWs(wsId)}
+            onWorkspaceSettings={(wsId) => setWsModal({ id: wsId, tab: "general" })}
+            onNewWorkspace={() => setNewWsOpen(true)}
+            onJoinWorkspace={() => setJoinWsOpen(true)}
+          />
+        </Suspense>
+      )}
 
       {liveVoiceOpen && (
         <Suspense fallback={null}>

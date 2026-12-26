@@ -25,6 +25,7 @@ import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { VendorBadge } from "./VendorBadge";
+import { t as tr, useI18n } from "../i18n";
 
 type EffortMenuTarget =
   | { kind: "family"; family: EffortFamilyGroup<PickRow> }
@@ -96,6 +97,7 @@ export function ProviderModelPicker({
    *  rides the pick commit — both end in the same persist write. */
   onExecutionOptionsChange?: (patch: Partial<ExecutionOptions>) => void;
 }) {
+  useI18n();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [effortDrill, setEffortDrill] = useState<EffortMenuTarget | null>(null);
@@ -217,13 +219,13 @@ export function ProviderModelPicker({
       ? pickModelLabel
       : pick?.provider
         ? providerDisplayName(pick.provider)
-        : "Auto";
+        : tr("Auto");
   // klanker#260: no default/recent provenance copy anywhere in model
   // selection — the preselected state simply is what it is, and the unset
   // pick reads "Auto" exactly like the trigger pill.
   const fullLabel = pick?.provider
     ? `${pick.provider}${pick.model ? `:${pick.model}` : ""}`
-    : pick?.model || "Auto";
+    : pick?.model || tr("Auto");
 
   const commit = (p: ModelPick, explicitReasoning: Exclude<ReasoningLevel, "auto"> | "" = "") => {
     if (disabled) return;
@@ -361,7 +363,7 @@ export function ProviderModelPicker({
       const effective = effectiveFamilyVariant(target.family);
       sections.push({
         id: "thinking",
-        title: "thinking",
+        title: tr("thinking"),
         items: canonicalVariants(target.family).map((v) => ({
           id: `effort-${v.effort}`,
           label: effortLabel(v.effort),
@@ -382,7 +384,7 @@ export function ProviderModelPicker({
         : selectedServerReasoning || saved;
       sections.push({
         id: "thinking",
-        title: "thinking",
+        title: tr("thinking"),
         items: REASONING_MENU_LEVELS.map((level) => ({
           id: `reasoning-${level}`,
           label: effortLabel(level),
@@ -407,13 +409,13 @@ export function ProviderModelPicker({
         }));
         const thinking = sections.find((s) => s.id === "thinking");
         if (thinking) thinking.items.push(...items);
-        else sections.push({ id: "thinking", title: "thinking", items });
+        else sections.push({ id: "thinking", title: tr("thinking"), items });
       }
       if (speeds.length) {
         const effectiveSpeed = effectiveCapValue(provider, "speed");
         sections.push({
           id: "speed",
-          title: "speed",
+          title: tr("speed"),
           items: speeds.map((speed) => ({
             id: `speed-${speed}`,
             label: effortLabel(speed),
@@ -571,7 +573,7 @@ export function ProviderModelPicker({
           type="button"
           onClick={() => commit({ provider: row.provider, model: row.model })}
           disabled={disabled}
-          title={disabled ? `Host offline — ${rowTitle} (read-only)` : rowTitle}
+          title={disabled ? tr("Host offline — {label} (read-only)", { label: rowTitle }) : rowTitle}
           {...effortMenuProps(drillTargetFor(row))}
           className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
@@ -604,8 +606,8 @@ export function ProviderModelPicker({
         </button>
         <button
           type="button"
-          title={disabled ? "Host offline — starring is read-only" : starred ? "unstar" : "star"}
-          aria-label={starred ? `Unstar ${rawId}` : `Star ${rawId}`}
+          title={disabled ? tr("Host offline — starring is read-only") : starred ? tr("unstar") : tr("star")}
+          aria-label={starred ? tr("Unstar {id}", { id: rawId }) : tr("Star {id}", { id: rawId })}
           disabled={disabled}
           onClick={() => onStar({ provider: row.provider, model: row.model }, !starred)}
           className={`inline-flex h-11 w-11 shrink-0 md:h-8 md:w-7 items-center justify-center rounded-md ${
@@ -637,7 +639,7 @@ export function ProviderModelPicker({
           type="button"
           onClick={() => effective && commit({ provider: family.provider, model: effective.model })}
           disabled={disabled}
-          title={disabled ? `Host offline — ${familyTitle} (read-only)` : familyTitle}
+          title={disabled ? tr("Host offline — {label} (read-only)", { label: familyTitle }) : familyTitle}
           {...effortMenuProps({ kind: "family", family })}
           className={`flex min-h-11 min-w-0 md:min-h-9 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
             selected
@@ -664,8 +666,8 @@ export function ProviderModelPicker({
         {starRow ? (
           <button
             type="button"
-            title={disabled ? "Host offline — starring is read-only" : starred ? "unstar" : "star"}
-            aria-label={starred ? `Unstar ${family.provider}:${starRow.model}` : `Star ${family.provider}:${starRow.model}`}
+            title={disabled ? tr("Host offline — starring is read-only") : starred ? tr("unstar") : tr("star")}
+            aria-label={starred ? tr("Unstar {id}", { id: `${family.provider}:${starRow.model}` }) : tr("Star {id}", { id: `${family.provider}:${starRow.model}` })}
             disabled={disabled}
             onClick={() => onStar({ provider: starRow.provider, model: starRow.model }, !starred)}
             className={`inline-flex h-11 w-11 shrink-0 md:h-8 md:w-7 items-center justify-center rounded-md ${
@@ -704,7 +706,7 @@ export function ProviderModelPicker({
             autoLoadingAcp ? (
               <span className="mr-1 inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-subtle px-1.5 text-[9px] text-ink-dim">
                 <RefreshCw className="h-2.5 w-2.5 animate-spin" />
-                Loading…
+                {tr("Loading…")}
               </span>
             ) : onRefresh ? (
               <button
@@ -713,7 +715,7 @@ export function ProviderModelPicker({
                 disabled={disabled}
                 className="mr-1 inline-flex h-7 shrink-0 items-center rounded-md border border-subtle px-1.5 text-[9px] text-ink-muted hover:border-strong hover:text-ink-primary disabled:opacity-40"
               >
-                Load models
+                {tr("Load models")}
               </button>
             ) : undefined,
           )}
@@ -734,7 +736,7 @@ export function ProviderModelPicker({
             <VendorBadge provider={provider.name} />
             <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink-primary">{label}</span>
             <span className="shrink-0 rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">ACP</span>
-            <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{count} {count === 1 ? "model" : "models"}</span>
+            <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{count} {count === 1 ? tr("model") : tr("models")}</span>
             <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-ink-dim transition-transform ${expanded ? "rotate-180" : ""}`} />
           </button>
         </div>
@@ -774,8 +776,8 @@ export function ProviderModelPicker({
         <button
           type="button"
           aria-disabled={disabled || undefined}
-          aria-label="Choose provider and model"
-          title={disabled ? `Host offline — ${fullLabel} (read-only)` : fullLabel}
+          aria-label={tr("Choose provider and model")}
+          title={disabled ? tr("Host offline — {label} (read-only)", { label: fullLabel }) : fullLabel}
           {...(placement === "composer" ? pillHoverProps : {})}
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
             placement === "composer"
@@ -808,7 +810,7 @@ export function ProviderModelPicker({
             <span
               className="shrink-0 rounded border border-strong px-1 font-mono text-[9px] font-medium text-ink-primary"
               data-testid="speed-badge"
-              title={`speed: ${wireSpeed}`}
+              title={tr("speed: {speed}", { speed: wireSpeed })}
             >
               {speedBadge}
             </span>
@@ -822,8 +824,8 @@ export function ProviderModelPicker({
           ref={inputRef}
           value={filter}
           spellCheck={false}
-          placeholder="Search models or agents…"
-          aria-label="Search models or agents"
+          placeholder={tr("Search models or agents…")}
+          aria-label={tr("Search models or agents")}
           onChange={(e) => setFilter(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -836,8 +838,8 @@ export function ProviderModelPicker({
         {onRefresh ? (
           <button
             type="button"
-            title="Refresh providers"
-            aria-label="Refresh providers"
+            title={tr("Refresh providers")}
+            aria-label={tr("Refresh providers")}
             disabled={disabled}
             onClick={onRefresh}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-strong text-ink-muted hover:text-ink-primary disabled:opacity-40"
@@ -854,29 +856,27 @@ export function ProviderModelPicker({
               type="button"
               onClick={() => commit({ provider: "", model: "" })}
               disabled={disabled}
-              title={disabled ? "Host offline — model switching is read-only" : "Auto"}
+              title={disabled ? tr("Host offline — model switching is read-only") : tr("Auto")}
               className={`flex min-h-11 w-full md:min-h-9 items-center gap-2 rounded-md px-2 py-1.5 text-left ${
                 !active ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
               } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
             >
               <span className="w-3.5 shrink-0 text-center">{!active && <Check className="h-3.5 w-3.5" />}</span>
-              <span className="font-mono text-[12px]">Auto</span>
+              <span className="font-mono text-[12px]">{tr("Auto")}</span>
             </button>
           </div>
         ) : null}
 
         {(disabled || stale) && (
           <div className="mx-2 mt-2 rounded-md border border-subtle bg-elevated px-2 py-1.5 text-[10px] text-ink-secondary" data-testid="offline-provider-banner">
-            <div>Host offline — {providers.length ? "showing cached models" : "no cached models"}</div>
-            {disabled ? <div className="text-ink-muted">Read-only until the host reconnects.</div> : null}
+            <div>{tr("Host offline — {state}", { state: providers.length ? tr("showing cached models") : tr("no cached models") })}</div>
+            {disabled ? <div className="text-ink-muted">{tr("Read-only until the host reconnects.")}</div> : null}
           </div>
         )}
 
         {!searching && favRows.length > 0 && (
           <>
-            <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">
-              favorites
-            </div>
+            <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{tr("favorites")}</div>
             {favRows.map((r) => renderRow(r, true))}
           </>
         )}
@@ -884,14 +884,14 @@ export function ProviderModelPicker({
         {searching ? (
           flatSearchRows.length > 0 ? (
             <>
-              <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">RESULTS</div>
+              <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{tr("RESULTS")}</div>
               {favRows.map((r) => renderRow(r, true))}
               {renderEntries(allPicked.rows, true)}
             </>
           ) : null
         ) : browsingRows.length > 0 ? (
           <>
-            <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">MODELS</div>
+            <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{tr("MODELS")}</div>
             {groupRows(browsingRows).map((g) => {
               // Provider sections collapse exactly like the ACP agent sections:
               // chevron header row, collapsed by default, auto-expanded when the
@@ -910,7 +910,7 @@ export function ProviderModelPicker({
                       <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink-primary">{providerDisplayName(g.provider)}</span>
                       {g.error ? <span className="shrink-0 truncate text-[9px] text-danger">⚠ {g.error}</span> : null}
                       <span className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">
-                        {g.rows.length} {g.rows.length === 1 ? "model" : "models"}
+                        {g.rows.length} {g.rows.length === 1 ? tr("model") : tr("models")}
                       </span>
                       <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-ink-dim transition-transform ${expanded ? "rotate-180" : ""}`} />
                     </button>
@@ -928,7 +928,7 @@ export function ProviderModelPicker({
 
         {agentEntries.length > 0 ? (
           <>
-            <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">CODING AGENTS · ACP</div>
+            <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{tr("CODING AGENTS · ACP")}</div>
             {agentEntries.map(({ provider, rows: agentRows, entries }) => renderAgent(provider, agentRows, entries))}
           </>
         ) : null}
@@ -937,11 +937,11 @@ export function ProviderModelPicker({
           <div className="px-3 py-3 text-ink-dim">
             {filter
               ? freeIdBlockedProvider
-                ? `${providerDisplayName(freeIdBlockedProvider.name)} needs its required key — configure it in settings`
+                ? tr("{provider} needs its required key — configure it in settings", { provider: providerDisplayName(freeIdBlockedProvider.name) })
                 : disabled
-                  ? "no match — host offline, free ids are read-only"
-                  : "no match — enter keeps it as a free id"
-              : disabled ? "host offline — no cached models" : "no providers"}
+                  ? tr("no match — host offline, free ids are read-only")
+                  : tr("no match — enter keeps it as a free id")
+              : disabled ? tr("host offline — no cached models") : tr("no providers")}
           </div>
         )}
       </div>
@@ -968,7 +968,7 @@ export function ProviderModelPicker({
           }}
           className="flex min-h-10 w-full items-center rounded-md px-2 text-left text-[11px] md:min-h-8 text-ink-secondary hover:bg-hover hover:text-ink-primary"
         >
-          + Manage providers & agents
+          {tr("+ Manage providers & agents")}
         </button>
       </div>
     </AdaptivePopover>

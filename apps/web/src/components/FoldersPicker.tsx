@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Folder, Plus, X } from "lucide-react";
 import { isDesktopRuntime, pickFolder } from "../services/desktopApi";
 import { inputClass } from "./ui/inputClass";
+import { t as tr, useI18n } from "../i18n";
 
 export interface FoldersPickerProps {
   folders: string[];
@@ -33,6 +34,7 @@ export function mergeFolder(folders: string[], added: string): string[] {
  *  with basename + full-path subtitle, × remove, and a full-width add
  *  action — native OS picker on desktop, inline path input in the browser. */
 export const FoldersPicker: React.FC<FoldersPickerProps> = ({ folders, onChange, disabled }) => {
+  useI18n();
   const [manualOpen, setManualOpen] = useState(false);
   const [manualPath, setManualPath] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,7 +66,7 @@ export const FoldersPicker: React.FC<FoldersPickerProps> = ({ folders, onChange,
     <div className="flex flex-col gap-1.5" data-testid="folders-picker">
       {folders.length === 0 && (
         <p className="text-[10px] text-ink-dim border border-dashed border-subtle rounded-md px-2.5 py-2">
-          No folders attached yet — add a project or repo folder.
+          {tr("No folders attached yet — add a project or repo folder.")}
         </p>
       )}
       {folders.length > 0 && (
@@ -80,7 +82,7 @@ export const FoldersPicker: React.FC<FoldersPickerProps> = ({ folders, onChange,
                 type="button"
                 disabled={disabled}
                 onClick={() => onChange(folders.filter((x) => x !== f))}
-                aria-label={`remove folder ${folderBaseName(f)}`}
+                aria-label={tr("remove folder {name}", { name: folderBaseName(f) })}
                 className="shrink-0 inline-flex h-6 w-6 items-center justify-center text-ink-dim hover:text-ink-primary disabled:opacity-50"
               >
                 <X className="w-3 h-3" />
@@ -102,18 +104,18 @@ export const FoldersPicker: React.FC<FoldersPickerProps> = ({ folders, onChange,
                 addManual();
               }
             }}
-            placeholder="C:\path\to\folder or /home/user/project"
-            aria-label="folder path"
+            placeholder={tr("C:\\path\\to\\folder or /home/user/project")}
+            aria-label={tr("folder path")}
             autoFocus={manualOpen}
           />
           <button
             type="button"
             onClick={addManual}
             disabled={disabled || !manualPath.trim()}
-            aria-label="add folder path"
+            aria-label={tr("add folder path")}
             className="shrink-0 inline-flex min-h-8 items-center px-2.5 py-1 border border-subtle rounded-md text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated disabled:opacity-50"
           >
-            add
+            {tr("add")}
           </button>
         </div>
       ) : null}
@@ -128,7 +130,7 @@ export const FoldersPicker: React.FC<FoldersPickerProps> = ({ folders, onChange,
         data-testid="add-folder"
         className="inline-flex w-full items-center justify-center gap-1.5 min-h-9 px-3 py-1.5 border border-dashed border-subtle rounded-md text-ink-muted hover:text-ink-primary hover:border-strong disabled:opacity-50"
       >
-        <Plus className="w-3 h-3" /> add folder
+        <Plus className="w-3 h-3" /> {tr("add folder")}
       </button>
       {isDesktopRuntime() && !manualOpen && (
         <button
@@ -136,7 +138,7 @@ export const FoldersPicker: React.FC<FoldersPickerProps> = ({ folders, onChange,
           onClick={() => setManualOpen(true)}
           className="self-start text-[10px] text-ink-dim hover:text-ink-secondary underline underline-offset-2"
         >
-          enter path manually
+          {tr("enter path manually")}
         </button>
       )}
     </div>

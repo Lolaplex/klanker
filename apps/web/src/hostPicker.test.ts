@@ -401,7 +401,8 @@ test("hostPickerVisible hides the chip for a local single-host ws (klanker#158)"
   const local2 = wsHosts({ sync_policy: "local" });
   assert.equal(hostPickerVisible(local2), true);
   // A single online compute host is not a choice even in a synced workspace.
-  // The chip returns when a local repo pin makes execution placement material.
+  // A solo-device user NEVER sees the host picker, even when a local
+  // repo/workdir pin is attached — there is no other device to switch to.
   const synced1 = wsHosts({
     sync_policy: "synced",
     hosts: [
@@ -409,7 +410,7 @@ test("hostPickerVisible hides the chip for a local single-host ws (klanker#158)"
     ],
   });
   assert.equal(hostPickerVisible(synced1), false);
-  assert.equal(hostPickerVisible(synced1, { repoPinned: true }), true);
+  assert.equal(hostPickerVisible(synced1, { repoPinned: true }), false, "single configured device must never show the host picker, even when repoPinned");
 });
 
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, InfinityIcon } from "lucide-react";
-import { acpModeHint, acpModeIcon } from "../acpModes";
+import { acpModeHint, acpModeIcon, acpModeLabel } from "../acpModes";
+import { t as tr, useI18n } from "../i18n";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 
 /** Icon-only agent-mode control (klanker#258, Devin-style): the trigger shows
@@ -28,6 +29,7 @@ export function AgentModePicker({
   unbounded?: boolean;
   onUnboundedChange?: (enabled: boolean) => void;
 }) {
+  useI18n();
   const [open, setOpen] = useState(false);
   if (!modes.length) return null;
   const active = value || modes[0] || "";
@@ -40,13 +42,13 @@ export function AgentModePicker({
       widthClass="w-56 max-w-[92vw]"
       side="top"
       align="end"
-      title="Agent mode"
+      title={tr("Agent mode")}
       trigger={
         <button
           type="button"
           aria-disabled={disabled || undefined}
-          aria-label={`Agent mode: ${active}`}
-          title={disabled ? "Host offline — mode switching is read-only" : `Agent mode: ${active}`}
+          aria-label={tr("Agent mode: {mode}", { mode: acpModeLabel(active) })}
+          title={disabled ? tr("Host offline — mode switching is read-only") : tr("Agent mode: {mode}", { mode: acpModeLabel(active) })}
           data-testid="agent-mode-trigger"
           className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors md:h-8 md:w-8 ${
             bypassActive
@@ -84,9 +86,9 @@ export function AgentModePicker({
                 <Icon className="h-3.5 w-3.5" />
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate">{mode}</span>
+                <span className="truncate">{acpModeLabel(mode)}</span>
                 <span className={`truncate font-sans text-[10px] ${bypass ? "text-amber-500/75" : "text-ink-dim"}`}>
-                  {bypass ? "no approval prompts this turn" : acpModeHint(mode)}
+                  {bypass ? tr("no approval prompts this turn") : acpModeHint(mode)}
                 </span>
               </span>
               <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
@@ -114,9 +116,9 @@ export function AgentModePicker({
               <InfinityIcon className="h-3.5 w-3.5" />
             </span>
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate">Durcharbeiten</span>
+              <span className="truncate">{tr("Work through")}</span>
               <span className={`truncate font-sans text-[10px] ${unbounded ? "text-accent/80" : "text-ink-dim"}`}>
-                unbounded long-horizon run
+                {tr("unbounded long-horizon run")}
               </span>
             </span>
             <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
