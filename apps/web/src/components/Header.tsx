@@ -9,6 +9,7 @@ import { WorkspaceSwitcherMenu, type WorkspaceContextMenuProps } from "./Workspa
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { t as tr, useI18n } from "../i18n";
+import type { ShellMode } from "../shellMode";
 
 interface HeaderProps {
   activeInstance: KlankerInstance | null;
@@ -61,6 +62,8 @@ interface HeaderProps {
   notificationCenter?: React.ReactNode;
   /** Mobile-accessible transcript export/copy menu for the open chat. */
   exportMenu?: { disabled?: boolean; chatEmpty?: boolean; onExport: (format: "md" | "diagnostic", action: "download" | "copy") => void };
+  shellMode?: ShellMode;
+  onChangeShellMode?: (mode: ShellMode) => void;
 }
 
 type TauriWindow = {
@@ -191,6 +194,8 @@ const HeaderBase: React.FC<HeaderProps> = ({
   personaMark,
   notificationCenter,
   exportMenu,
+  shellMode,
+  onChangeShellMode,
 }) => {
   useI18n();
   const win = React.useMemo(() => tauriWindow(), []);
@@ -523,6 +528,32 @@ const HeaderBase: React.FC<HeaderProps> = ({
 
       <BottomSheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen} title={tr("More actions")}>
         <div className="px-2 pb-2" data-testid="mobile-overflow-menu">
+          {onChangeShellMode ? (
+            <div className="px-2 pb-2 pt-1">
+              <div className="pb-1 text-[10px] uppercase tracking-wider text-ink-muted">{tr("Interface mode")}</div>
+              <div role="tablist" aria-label={tr("Interface mode")} data-testid="mobile-shell-mode-switch" className="grid grid-cols-2 rounded-lg border border-subtle bg-main p-0.5 text-[12px]">
+                {(["chat", "orchestrator"] as const).map((m) => {
+                  const active = (shellMode ?? "chat") === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-testid={`mobile-shell-mode-${m}`}
+                      onClick={() => {
+                        onChangeShellMode(m);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`min-h-[36px] rounded-md px-2 py-1 transition-colors ${active ? "bg-elevated text-ink-primary font-medium shadow-sm" : "text-ink-dim hover:text-ink-primary"}`}
+                    >
+                      {tr(m === "chat" ? "Chat" : "Orchestrator")}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
           <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{tr("More actions")}</div>
           {degraded ? (
             <SheetRow
