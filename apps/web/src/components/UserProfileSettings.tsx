@@ -178,9 +178,6 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
       <section className="border border-subtle rounded-md p-3 space-y-3" data-testid="account-user-plane">
         <div>
           <div className="text-[10px] text-ink-muted uppercase tracking-wider">{tr("User plane identity")}</div>
-          <p className="mt-1 text-[10px] text-ink-dim">
-            {tr("Private memory follows this user across solo workspaces. Shared workspaces never read it.")}
-          </p>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <div>
@@ -199,15 +196,12 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
           </div>
         </div>
         {userSwr.isLoading && <p className="text-[10px] text-ink-dim">{tr("loading user profile…")}</p>}
-        <p className="text-[10px] text-ink-dim">{tr("Replication topology is managed in Devices & Sync.")}</p>
       </section>
 
+      {(member || memberSwr.isLoading) && (
       <section className="border border-subtle rounded-md p-3 space-y-3" data-testid="workspace-member-card">
         <div>
           <div className="text-[10px] text-ink-muted uppercase tracking-wider">{tr("Workspace member card")} — {workspaceName}</div>
-          <p className="mt-1 text-[10px] text-ink-dim">
-            {tr("Bounded speaker metadata for the active workspace")} {workspaceName}{workspaceName !== workspaceId ? ` (${workspaceId})` : ""}. {tr("This is visible to collaborators; private memory is not.")}
-          </p>
         </div>
         {member ? (
           <>
@@ -249,11 +243,11 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
           </p>
         )}
       </section>
+      )}
 
       <section className="space-y-2" data-testid="sign-in-passkeys-section" aria-label={tr("Sign-in and Passkeys")}>
         <div>
           <div className="text-[10px] text-ink-muted uppercase tracking-wider">{tr("Sign-in & Passkeys")}</div>
-          <p className="mt-1 text-[10px] text-ink-dim">{tr("Passkeys authenticate this user on the relay; they are account security, not host hardware settings.")}</p>
         </div>
         <PasskeysCard instance={instance ?? null} />
       </section>
@@ -262,7 +256,6 @@ export const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ instan
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-[10px] text-ink-muted uppercase tracking-wider">{tr("Private memory")}</div>
-            <p className="mt-1 text-[10px] text-ink-dim">{tr("Canonical files under the user store, projected into the user sync log when syncing is enabled.")}</p>
           </div>
           <select
             value={filePath}

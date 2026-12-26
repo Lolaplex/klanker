@@ -115,7 +115,6 @@ describe("W13C pairing and hub-join UX", () => {
     const s = src("src/components/WorkspaceModal.tsx");
     assert.match(s, /Your paired devices/);
     assert.match(s, /Guest invite \(this workspace only\)/);
-    assert.match(s, /Restricted access — guests can only see and sync this workspace/);
   });
 });
 

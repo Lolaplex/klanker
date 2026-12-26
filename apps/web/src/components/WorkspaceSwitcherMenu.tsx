@@ -61,8 +61,8 @@ export function syncProgressLabel(syncStatus: SyncStatus | null | undefined): st
   if (syncStatus.phase === "offline") return tr("Sync offline");
   const total = Math.max(0, Number(syncStatus.total_count || 0));
   const synced = Math.max(0, Number(syncStatus.synced_count || 0));
-  if (total > 0 && synced < total) return tr("Syncing {synced}/{total}…", { synced, total });
-  return tr("Syncing…");
+  if (total > 0 && synced < total) return tr("Sync {synced}/{total}", { synced, total });
+  return tr("Sync…");
 }
 
 export const SyncProgressPill: React.FC<{ syncStatus: SyncStatus | null | undefined; className?: string }> = ({ syncStatus, className = "" }) => {

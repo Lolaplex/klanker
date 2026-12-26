@@ -126,10 +126,6 @@ export const PasskeysCard: React.FC<{ instance?: PasskeyTarget | null; origin?: 
   return (
     <div className="border border-subtle rounded-md p-3" data-testid="passkeys-card">
       <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{tr("Passkeys")}</div>
-      <p className="text-[10px] text-ink-dim mb-2">
-        {tr("Sign in to this relay without the web token. Passkeys never leave this host.")}
-      </p>
-
       {backendUnavailable && (
         <div className="mb-2 rounded-md border border-danger/50 bg-surface px-2.5 py-2" data-testid="passkeys-backend-unavailable">
           <div className="text-[10px] font-medium text-danger">{tr("relay WebAuthn unavailable")}</div>

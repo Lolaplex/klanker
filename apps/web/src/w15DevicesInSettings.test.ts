@@ -115,11 +115,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
       const tabs = [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
-      assert.ok(tabs.includes("Devices"), `devices tab missing: ${tabs.join(",")}`);
-      assert.ok(tabs.includes("AI & Agents"), "providers tab missing");
-      assert.ok(tabs.includes("Account"), "account tab missing");
-      assert.ok(tabs.includes("App"), "host tab missing");
-      assert.ok(tabs.includes("General"), "preferences/notifications tab missing");
+      assert.deepEqual(tabs, ["App", "Account", "Devices", "AI & Agents", "Notifications", "Archive"]);
     } finally {
       r.unmount();
     }
@@ -282,28 +278,27 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
       await act(async () => accountTab.click());
       assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="user-profile-settings"]'))), "account surface did not mount");
       assert.equal(document.querySelector('[data-testid="user-sync-settings"]'), null, "user sync policy leaked into Account");
-      assert.ok((document.body.textContent || "").includes("Replication topology is managed in Devices"), "account scope hint missing");
     } finally {
       r.unmount();
       fx.restore();
     }
   });
 
-  it("places theme, telemetry, and read-aloud preferences outside App", async () => {
+  it("places theme, telemetry, and read-aloud preferences in App and keeps Notifications focused", async () => {
     const fx = stubFetch(hubPayloads);
-    const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "notifications", voiceEnabled: false, onToggleVoice: () => {} }) as never));
+    const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "host", voiceEnabled: false, onToggleVoice: () => {} }) as never));
     try {
-      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="settings-preferences"]'))), "preferences section missing");
-      assert.ok(document.querySelector('[aria-label="Theme"]'), "theme switcher missing from General");
-      assert.ok((document.body.textContent || "").includes("Always show message telemetry"), "telemetry preference missing from General");
-      assert.ok((document.body.textContent || "").includes("Browser read-aloud"), "read-aloud preference missing from General");
-      const hostTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "App") as HTMLElement;
-      assert.ok(hostTab, "host tab missing");
-      await act(async () => hostTab.click());
-      assert.ok(await waitFor(() => Boolean(document.querySelector('input[placeholder="how paired devices see this machine"]'))), "host surface did not mount");
-      assert.equal(document.querySelector('[aria-label="Theme"]'), null, "theme switcher leaked into App");
-      assert.ok(!(document.body.textContent || "").includes("Always show message telemetry"), "telemetry preference leaked into App");
-      assert.ok(!(document.body.textContent || "").includes("Browser read-aloud"), "read-aloud preference leaked into App");
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="settings-preferences"]'))), "preferences section missing from App");
+      assert.ok(document.querySelector('[aria-label="Theme"]'), "theme switcher missing from App");
+      assert.ok((document.body.textContent || "").includes("Always show message telemetry"), "telemetry preference missing from App");
+      assert.ok((document.body.textContent || "").includes("Browser read-aloud"), "read-aloud preference missing from App");
+      const notifTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Notifications") as HTMLElement;
+      assert.ok(notifTab, "notifications tab missing");
+      await act(async () => notifTab.click());
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="settings-notifications-section"]'))), "notifications surface did not mount");
+      assert.equal(document.querySelector('[aria-label="Theme"]'), null, "theme switcher leaked into Notifications");
+      assert.ok(!(document.body.textContent || "").includes("Always show message telemetry"), "telemetry preference leaked into Notifications");
+      assert.ok(!(document.body.textContent || "").includes("Browser read-aloud"), "read-aloud preference leaked into Notifications");
     } finally {
       r.unmount();
       fx.restore();

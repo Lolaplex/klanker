@@ -130,7 +130,7 @@ describe("SettingsPanel consolidation", () => {
       assert.ok(html.includes("AI Providers &amp; Agents") || html.includes("AI &amp; Agents"), "providers tab missing");
       assert.ok(html.includes("Account &amp; Security") || html.includes("Account"), "account tab missing");
       assert.ok(html.includes("This Host &amp; Desktop") || html.includes("App"), "host tab missing");
-      assert.ok(html.includes("Preferences &amp; Notifications") || html.includes("General"), "preferences/notifications tab missing");
+      assert.ok(html.includes("Preferences &amp; Notifications") || html.includes("Notifications"), "notifications tab missing");
     } finally {
       r.unmount();
     }

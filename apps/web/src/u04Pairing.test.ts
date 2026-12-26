@@ -265,14 +265,10 @@ describe("WorkspaceModal sharing tab layer-2 gating", () => {
       } as never)
     );
 
-  it("hides sharing controls behind a muted note when sync_policy is local", async () => {
+  it("hides sharing controls when sync_policy is local", async () => {
     const r = await renderSettings("local");
     try {
       const html = r.html();
-      assert.ok(
-        html.includes("Local workspace — data stays on this device only"),
-        "local muted note missing"
-      );
       assert.ok(!html.includes("Shared devices"), "member checklist must be hidden on local");
       assert.ok(!html.includes("default host"), "default host must be hidden on local");
       assert.ok(!html.includes("Invite guest"), "guest invite must be hidden on local");
@@ -463,19 +459,15 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
     }
   });
 
-  it("guest invite copy scopes itself to external devices and guests", async () => {
+  it("guest invite copy scopes itself to this workspace only", async () => {
     const restore = mockRelayFetch(hostsPayload());
     try {
       const r = await renderSharing("synced");
       try {
         const html = r.html();
         assert.ok(
-          html.includes("your own paired machines sync via the devices list above, no invite needed"),
-          "external-only guest invite clarification missing"
-        );
-        assert.ok(
-          html.includes("Restricted access — guests can only see and sync this workspace"),
-          "workspace-scoped restriction copy missing"
+          html.includes("Guest invite (this workspace only)") || html.includes("Invite guest to this workspace only"),
+          "workspace-scoped guest invite heading missing"
         );
       } finally {
         r.unmount();

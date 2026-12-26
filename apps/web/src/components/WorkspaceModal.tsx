@@ -411,9 +411,6 @@ export const WorkspaceModal: React.FC<Props> = ({
 
               <section className="border border-subtle rounded-md p-3 flex flex-col gap-2" aria-label="Folders and boundary">
                 <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Folders & boundary")}</div>
-                <p className="text-[10px] text-ink-dim">
-                  {t("Attached folders stay on this device — turns and the container sandbox may reach them, nothing else.")}
-                </p>
                 <FoldersPicker folders={folders} onChange={setFolders} />
                 <label className="flex items-center gap-2 pt-1">
                   <Switch
@@ -464,7 +461,6 @@ export const WorkspaceModal: React.FC<Props> = ({
               <section className="flex flex-col gap-3 border border-subtle rounded-md p-3" aria-label="Your paired devices">
                 <div className="border-b border-subtle pb-1">
                   <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Your paired devices — own instances")}</div>
-                  <p className="text-[10px] text-ink-dim">{t("Sync this workspace with machines already linked to your instances.")}</p>
                 </div>
               <label className="flex flex-col gap-1">
                 <span className={labelClass}>{t("sync policy")}</span>
@@ -481,11 +477,6 @@ export const WorkspaceModal: React.FC<Props> = ({
                   ]}
                 />
               </label>
-              {syncPolicy === "local" && !freezeWarning && (
-                <p className="text-[10px] text-ink-dim">
-                  {t("Local workspace — data stays on this device only. Switch to Synced to share with paired devices.")}
-                </p>
-              )}
               {freezeWarning && (
                 <p className="text-[10px] text-amber-500">
                   {t("switching to local freezes sync — member devices stop receiving updates and keep their last synced copy.")}
@@ -708,9 +699,6 @@ export const WorkspaceModal: React.FC<Props> = ({
                     >
                       <Plus className="w-3 h-3" /> {t("add repo")}
                     </button>
-                    <p className="text-[10px] text-ink-dim">
-                      {t("slug + git url + checkout mode sync to members. Checkout path stays local to this device only.")}
-                    </p>
                   </div>
                     </div>
                   </details>
@@ -722,9 +710,6 @@ export const WorkspaceModal: React.FC<Props> = ({
               <section className="flex flex-col gap-3 border border-subtle rounded-md p-3" aria-label="Share with guests">
                     <div>
                       <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Share with guests — Guest invite (this workspace only)")}</div>
-                      <p className="text-[10px] text-ink-dim">
-                        {t("For external devices or guests only — your own paired machines sync via the devices list above, no invite needed. Restricted access — guests can only see and sync this workspace, never your other workspaces, devices, or secrets.")}
-                      </p>
                     </div>
                     <SandboxBadge dockerReady={hostInfo?.docker_ready} />
                     <label className="flex flex-col gap-1">
@@ -740,19 +725,9 @@ export const WorkspaceModal: React.FC<Props> = ({
                         ]}
                       />
                     </label>
-                    {guestMode === "sync_only" && (
-                      <p className="text-[10px] text-ink-dim">
-                        {t("Like a shared doc: guests sync chats & memory and run turns on their own Klanker. Nothing executes on this machine.")}
-                      </p>
-                    )}
                     {guestMode === "container" && hostInfo?.docker_ready === false && (
                       <p className="text-[10px] text-amber-500">
                         {t("Docker is not reachable on this host — install Docker or enable the docker-socket sidecar before guests can execute.")}
-                      </p>
-                    )}
-                    {guestMode === "container" && (
-                      <p className="text-[10px] text-ink-dim">
-                        {t("Guest turns execute inside the container sandbox — only /ws and the attached folders are mounted.")}
                       </p>
                     )}
                     {guestMode === "local_strict" && (

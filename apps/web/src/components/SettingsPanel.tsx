@@ -2,7 +2,6 @@ import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 
 import { Check } from "lucide-react";
 
 const NotificationSettings = lazy(() => import("./NotificationSettings").then((m) => ({ default: m.NotificationSettings })));
-const OnboardingWizard = lazy(() => import("./OnboardingWizard").then((m) => ({ default: m.OnboardingWizard })));
 const DevicesSyncTab = lazy(() => import("./DevicesSyncTab").then((m) => ({ default: m.DevicesSyncTab })));
 import { DesktopSettings, KlankerInstance, WorkspaceRow } from "../types/klanker";
 import { api, caps, MANAGEMENT_REQUEST_TIMEOUT_MS } from "../services/api";
@@ -26,7 +25,6 @@ import { getQuickAskConfig, quickAskShortcutFormatError, setQuickAskConfig, type
 import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 import { LanguageSwitcher } from "./ui/LanguageSwitcher";
 import { useI18n } from "../i18n";
-import { useShellMode } from "../shellMode";
 import { readAlwaysShowTelemetry, writeAlwaysShowTelemetry } from "../telemetryPref";
 import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
@@ -71,7 +69,7 @@ export type SettingsTab = "providers" | "profile" | "host" | "devices" | "archiv
 type Tab = SettingsTab;
 
 const SETTINGS_LAST_TAB_KEY = "klanker.settings.lastTab";
-const SETTINGS_TABS: readonly SettingsTab[] = ["notifications", "host", "profile", "devices", "providers", "archive"];
+const SETTINGS_TABS: readonly SettingsTab[] = ["host", "profile", "devices", "providers", "notifications", "archive"];
 
 function readLastSettingsTab(): SettingsTab | null {
   try {
@@ -111,12 +109,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onSave,
   onRestartStart,
   onProvidersChanged,
-  onMainClientNamed,
   onboardingHint = null,
 }) => {
   const { t } = useI18n();
-  const { mode: interfaceMode, setMode: setInterfaceMode } = useShellMode();
-  const [tab, setTab] = useState<Tab>(() => initialTab ?? readLastSettingsTab() ?? "notifications");
+  const [tab, setTab] = useState<Tab>(() => initialTab ?? readLastSettingsTab() ?? "host");
   const selectTab = useCallback((next: Tab) => {
     setTab(next);
     writeLastSettingsTab(next);
@@ -134,7 +130,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [hostNote, setHostNote] = useState<string | null>(null);
   const [saveNote, setSaveNote] = useState<string | null>(null);
   const [alwaysTelemetry, setAlwaysTelemetry] = useState(readAlwaysShowTelemetry);
-  const [wizardOpen, setWizardOpen] = useState(false);
   const [quickAsk, setQuickAsk] = useState<QuickAskConfig>({ enabled: true, shortcut: "Alt+Space" });
   const [quickAskShortcut, setQuickAskShortcut] = useState("Alt+Space");
   const [quickAskBusy, setQuickAskBusy] = useState(false);
@@ -299,11 +294,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   };
 
   const translatedTabs: { value: Tab; label: string }[] = [
-    { value: "notifications", label: t("tabNotifications") },
     { value: "host", label: t("tabHost") },
     { value: "profile", label: t("tabProfile") },
     { value: "devices", label: t("tabDevices") },
     { value: "providers", label: t("tabProviders") },
+    { value: "notifications", label: t("tabNotifications") },
     { value: "archive", label: t("tabArchive") },
   ];
 
@@ -346,12 +341,39 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
         {tab === "host" && (
           <form onSubmit={save} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4">
-            <UpdaterSection />
-            <div className="border border-subtle rounded-md p-3" data-testid="app-language-card">
-              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{t("languageTitle")}</div>
-              <LanguageSwitcher />
-              <p className="text-[10px] text-ink-dim mt-1">{t("languageBlurb")}</p>
-            </div>
+            <section className="border border-subtle rounded-md p-3 space-y-3" data-testid="settings-preferences">
+              <div className="text-[10px] text-ink-muted uppercase tracking-wider">{t("preferencesTitle")}</div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">{t("themeTitle")}</div>
+                <ThemeSwitcher />
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">{t("languageTitle")}</div>
+                <LanguageSwitcher />
+              </div>
+              <div>
+                <label className="inline-flex min-h-9 items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
+                  <Switch
+                    checked={alwaysTelemetry}
+                    onCheckedChange={(v) => {
+                      writeAlwaysShowTelemetry(v);
+                      setAlwaysTelemetry(v);
+                    }}
+                    ariaLabel={t("alwaysTelemetryLabel")}
+                  />
+                  {t("alwaysTelemetryLabel")}
+                </label>
+              </div>
+              {onToggleVoice && (
+                <div>
+                  <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
+                    <Switch checked={!!voiceEnabled} onCheckedChange={() => onToggleVoice()} ariaLabel={t("browserReadAloudLabel")} />
+                    {t("browserReadAloudLabel")}
+                  </label>
+                </div>
+              )}
+            </section>
+
             <div className="border border-subtle rounded-md p-3">
               <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{t("thisDeviceTitle")}</div>
               <label className="flex flex-col gap-1">
@@ -366,12 +388,129 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               {hostNote && <p className="text-[10px] text-red-400 mt-1">{hostNote}</p>}
             </div>
 
-            <details open className="border border-subtle rounded-md p-3" data-testid="settings-desktop-advanced">
-              <summary className="text-[10px] text-ink-muted uppercase tracking-wider cursor-pointer select-none">{t("desktopAdvancedSummary")}</summary>
-              <div className="pt-3 space-y-4">
-            {onRestartStart && (
-              <div>
-                <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{t("startTitle")}</div>
+            {(desktop || caps.spawn) && (
+              <div className="border border-subtle rounded-md p-3 space-y-3" data-testid="settings-desktop-advanced">
+                <div className="text-[10px] text-ink-muted uppercase tracking-wider">{t("desktopAdvancedSummary")}</div>
+                {desktop && (
+                  <div className="space-y-1">
+                    <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
+                      <Switch checked={draft.autostart} onCheckedChange={(v) => setDraft({ ...draft, autostart: v })} ariaLabel={t("launchOnLogin")} />
+                      {t("launchOnLogin")}
+                    </label>
+                    <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
+                      <Switch checked={!!draft.hub_mode} onCheckedChange={(v) => setDraft({ ...draft, hub_mode: v })} ariaLabel={t("hubModeLabel")} />
+                      {t("hubModeLabel")}
+                    </label>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void restartLocalRelay()}
+                    disabled={relayRestartBusy || relayStopBusy}
+                    className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
+                  >
+                    {relayRestartBusy ? t("restarting") : t("restartLocalRelay")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="settings-stop-serve"
+                    onClick={() => void stopLocalRelay()}
+                    disabled={relayStopBusy || relayRestartBusy}
+                    className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
+                  >
+                    {relayStopBusy ? t("stopping") : t("stopServe")}
+                  </button>
+                  {relayRestartNote ? <p className="w-full pt-1 text-[10px] text-ink-dim">{relayRestartNote}</p> : null}
+                  {relayStopNote ? <p className="w-full pt-1 text-[10px] text-ink-dim">{relayStopNote}</p> : null}
+                </div>
+                {desktop && (
+                  <div className="space-y-2 border-t border-subtle pt-2">
+                    <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
+                      <Switch
+                        checked={quickAsk.enabled}
+                        onCheckedChange={(v) => void saveQuickAsk(v, quickAsk.shortcut)}
+                        ariaLabel={t("quickAskOverlay")}
+                        disabled={quickAskBusy}
+                      />
+                      {t("quickAskOverlay")}
+                    </label>
+                    <div className="space-y-1">
+                      <div className="text-[10px] uppercase tracking-wider text-ink-dim">{t("globalHotkey")}</div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          ref={quickAskShortcutInputRef}
+                          value={quickAskShortcut}
+                          onChange={(e) => setQuickAskShortcut(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void saveQuickAsk();
+                            }
+                          }}
+                          placeholder="Alt+Space"
+                          aria-label="Quick-Ask global hotkey"
+                          className="w-44 bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-[11px] text-ink-primary outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={quickAskBusy || quickAskShortcut.trim() === quickAsk.shortcut}
+                          onClick={() => void saveQuickAsk()}
+                          className="inline-flex min-h-8 items-center px-2.5 py-1 bg-surface border border-subtle rounded-md text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated disabled:opacity-50"
+                        >
+                          {quickAskBusy ? t("saving") : t("apply")}
+                        </button>
+                        {quickAskActive && (
+                          <span data-testid="quick-ask-hotkey-active" className="text-[10px] text-ink-dim">
+                            {t("active")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {["Alt+Space", "Ctrl+Shift+K", "Alt+K"].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            disabled={quickAskBusy}
+                            onClick={() => {
+                              setQuickAskShortcut(preset);
+                              void saveQuickAsk(quickAsk.enabled, preset);
+                            }}
+                            className={`inline-flex min-h-7 items-center px-2 py-0.5 border rounded-md text-[10px] ${
+                              quickAsk.shortcut === preset
+                                ? "bg-accent text-accent-ink border-accent"
+                                : "bg-surface border-subtle text-ink-secondary hover:border-strong hover:text-ink-primary"
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                      {quickAskConflict && (
+                        <div className="rounded-md border border-danger/50 bg-main px-2.5 py-2" data-testid="quick-ask-hotkey-conflict">
+                          <div className="text-[10px] uppercase tracking-wider text-danger">{t("hotkeyNotActive")}</div>
+                          <p className="mt-1 text-[10px] text-danger">
+                            {quickAsk.shortcut} could not be registered: {quickAskConflictReason}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={focusQuickAskShortcut}
+                            className="mt-2 inline-flex min-h-7 items-center rounded-md border border-danger/50 bg-surface px-2.5 py-1 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated"
+                          >
+                            {t("changeShortcut")}
+                          </button>
+                        </div>
+                      )}
+                      {quickAskError && <p className="text-[10px] text-danger">{quickAskError}</p>}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="border border-subtle rounded-md p-3 space-y-2">
+              <UpdaterSection />
+              {onRestartStart && (
                 <button
                   type="button"
                   onClick={() => onRestartStart()}
@@ -379,153 +518,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 >
                   {t("showStartSteps")}
                 </button>
-                <p className="text-[10px] text-ink-dim mt-1">{t("showStartStepsBlurb")}</p>
-              </div>
-            )}
-
-            <div>
-              <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{t("capabilitySetupTitle")}</div>
-              <button
-                type="button"
-                onClick={() => setWizardOpen(true)}
-                data-testid="open-capability-wizard"
-                className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary transition-colors hover:border-strong hover:bg-elevated hover:text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
-              >
-                {t("openCapabilityWizard")}
-              </button>
-              <p className="text-[10px] text-ink-dim mt-1">{t("openCapabilityWizardBlurb")}</p>
-              {wizardOpen && (
-                <Suspense fallback={null}>
-                  <OnboardingWizard open={wizardOpen} instance={instance} onClose={() => setWizardOpen(false)} onLaunch={(state) => { onMainClientNamed?.(state.herderName); setWizardOpen(false); }} />
-                </Suspense>
               )}
             </div>
-
-            {desktop && (
-              <div>
-                <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{t("desktopTitle")}</div>
-                <div className="space-y-1">
-                  <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
-                    <Switch checked={draft.autostart} onCheckedChange={(v) => setDraft({ ...draft, autostart: v })} ariaLabel={t("launchOnLogin")} />
-                    {t("launchOnLogin")}
-                  </label>
-                  <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
-                    <Switch checked={!!draft.hub_mode} onCheckedChange={(v) => setDraft({ ...draft, hub_mode: v })} ariaLabel={t("hubModeLabel")} />
-                    {t("hubModeLabel")}
-                  </label>
-                  <p className="text-[10px] text-ink-dim">
-                    {t("hubModeBlurb")}
-                  </p>
-                  {(desktop || caps.spawn) ? (
-                    <div className="pt-1 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void restartLocalRelay()}
-                        disabled={relayRestartBusy || relayStopBusy}
-                        className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
-                      >
-                        {relayRestartBusy ? t("restarting") : t("restartLocalRelay")}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="settings-stop-serve"
-                        onClick={() => void stopLocalRelay()}
-                        disabled={relayStopBusy || relayRestartBusy}
-                        className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
-                      >
-                        {relayStopBusy ? t("stopping") : t("stopServe")}
-                      </button>
-                      {relayRestartNote ? <p className="w-full pt-1 text-[10px] text-ink-dim">{relayRestartNote}</p> : null}
-                      {relayStopNote ? <p className="w-full pt-1 text-[10px] text-ink-dim">{relayStopNote}</p> : null}
-                    </div>
-                  ) : null}
-                </div>
-                <div className="mt-2 space-y-2 border-t border-subtle pt-2">
-                  <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
-                    <Switch
-                      checked={quickAsk.enabled}
-                      onCheckedChange={(v) => void saveQuickAsk(v, quickAsk.shortcut)}
-                      ariaLabel={t("quickAskOverlay")}
-                      disabled={quickAskBusy}
-                    />
-                    {t("quickAskOverlay")}
-                  </label>
-                  <div className="space-y-1">
-                    <div className="text-[10px] uppercase tracking-wider text-ink-dim">{t("globalHotkey")}</div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        ref={quickAskShortcutInputRef}
-                        value={quickAskShortcut}
-                        onChange={(e) => setQuickAskShortcut(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            void saveQuickAsk();
-                          }
-                        }}
-                        placeholder="Alt+Space"
-                        aria-label="Quick-Ask global hotkey"
-                        className="w-44 bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-[11px] text-ink-primary outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={quickAskBusy || quickAskShortcut.trim() === quickAsk.shortcut}
-                        onClick={() => void saveQuickAsk()}
-                        className="inline-flex min-h-8 items-center px-2.5 py-1 bg-surface border border-subtle rounded-md text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated disabled:opacity-50"
-                      >
-                        {quickAskBusy ? t("saving") : t("apply")}
-                      </button>
-                      {quickAskActive && (
-                        <span data-testid="quick-ask-hotkey-active" className="text-[10px] text-ink-dim">
-                          {t("active")}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1">
-                      {["Alt+Space", "Ctrl+Shift+K", "Alt+K"].map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          disabled={quickAskBusy}
-                          onClick={() => {
-                            setQuickAskShortcut(preset);
-                            void saveQuickAsk(quickAsk.enabled, preset);
-                          }}
-                          className={`inline-flex min-h-7 items-center px-2 py-0.5 border rounded-md text-[10px] ${
-                            quickAsk.shortcut === preset
-                              ? "bg-accent text-accent-ink border-accent"
-                              : "bg-surface border-subtle text-ink-secondary hover:border-strong hover:text-ink-primary"
-                          }`}
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                    </div>
-                    {quickAskConflict && (
-                      <div className="rounded-md border border-danger/50 bg-main px-2.5 py-2" data-testid="quick-ask-hotkey-conflict">
-                        <div className="text-[10px] uppercase tracking-wider text-danger">{t("hotkeyNotActive")}</div>
-                        <p className="mt-1 text-[10px] text-danger">
-                          {quickAsk.shortcut} could not be registered: {quickAskConflictReason}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={focusQuickAskShortcut}
-                          className="mt-2 inline-flex min-h-7 items-center rounded-md border border-danger/50 bg-surface px-2.5 py-1 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated"
-                        >
-                          {t("changeShortcut")}
-                        </button>
-                      </div>
-                    )}
-                    {quickAskError && <p className="text-[10px] text-danger">{quickAskError}</p>}
-                    <p className="text-[10px] text-ink-dim">
-                      {t("quickAskBlurb")}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
-              </div>
-            </details>
 
             <div className="flex items-center justify-end space-x-2">
               {saveNote && <span className="text-[10px] text-ink-dim">{saveNote}</span>}
@@ -568,73 +562,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
         {tab === "notifications" && (
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-4" data-testid="settings-notifications-scroll">
-            <section className="border border-subtle rounded-md p-3 space-y-3" data-testid="settings-preferences">
-              <div>
-                <div className="text-[10px] text-ink-muted uppercase tracking-wider">{t("preferencesTitle")}</div>
-                <p className="mt-1 text-[10px] text-ink-dim">{t("preferencesBlurb")}</p>
-              </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">{t("languageTitle")}</div>
-                <LanguageSwitcher />
-                <p className="text-[10px] text-ink-dim mt-1">
-                  {t("languageBlurb")}
-                </p>
-              </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">{t("themeTitle")}</div>
-                <ThemeSwitcher />
-                <p className="text-[10px] text-ink-dim mt-1">
-                  {t("themeBlurb")}
-                </p>
-              </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">{t("Interface mode")}</div>
-                <div className="grid w-56 grid-cols-2 rounded-lg border border-subtle bg-surface p-0.5 text-[11px]" data-testid="settings-shell-mode-switch">
-                  {(["chat", "orchestrator"] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      aria-pressed={interfaceMode === mode}
-                      onClick={() => setInterfaceMode(mode)}
-                      className={`rounded-md px-2 py-1 transition-colors ${interfaceMode === mode ? "bg-elevated text-ink-primary font-medium shadow-sm" : "text-ink-dim hover:text-ink-primary"}`}
-                    >
-                      {mode === "chat" ? t("Chat") : t("Orchestrator")}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[10px] text-ink-dim mt-1">{t("Mode")}</p>
-              </div>
-              <div>
-                <label className="inline-flex min-h-9 items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
-                  <Switch
-                    checked={alwaysTelemetry}
-                    onCheckedChange={(v) => {
-                      writeAlwaysShowTelemetry(v);
-                      setAlwaysTelemetry(v);
-                    }}
-                    ariaLabel={t("alwaysTelemetryLabel")}
-                  />
-                  {t("alwaysTelemetryLabel")}
-                </label>
-                <p className="text-[10px] text-ink-dim mt-1">
-                  {t("alwaysTelemetryBlurb")}
-                </p>
-              </div>
-              {onToggleVoice && (
-                <div>
-                  <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
-                    <Switch checked={!!voiceEnabled} onCheckedChange={() => onToggleVoice()} ariaLabel={t("browserReadAloudLabel")} />
-                    {t("browserReadAloudLabel")}
-                  </label>
-                </div>
-              )}
-            </section>
-
             <section className="space-y-2" data-testid="settings-notifications-section" aria-label={t("notificationsTitle")}>
-              <div>
-                <div className="text-[10px] text-ink-muted uppercase tracking-wider">{t("notificationsTitle")}</div>
-                <p className="mt-1 text-[10px] text-ink-dim">{t("notificationsBlurb")}</p>
-              </div>
               <Suspense fallback={null}>
                 <NotificationSettings instance={instance} workspace={workspace} persona={persona} />
               </Suspense>
