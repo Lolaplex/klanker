@@ -4,6 +4,7 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { WorkspaceSwitcherFooter } from "./components/WorkspaceSwitcherFooter.tsx";
+import { WorkspaceSwitcherMenu } from "./components/WorkspaceSwitcherMenu.tsx";
 import { WORKSPACE_ORDER_STORAGE_KEY } from "./lib/workspaceOrder.ts";
 import type { SyncStatus, WorkspaceRow } from "./types/klanker.ts";
 
@@ -287,6 +288,79 @@ describe("WorkspaceSwitcherFooter home workspace", () => {
       assert.ok(alpha.querySelector('[data-testid="workspace-home-badge"]'), "home badge missing");
       const beta = document.querySelector('[data-workspace-id="beta"]') as HTMLElement;
       assert.equal(beta.querySelector('[data-testid="workspace-home-badge"]'), null);
+    } finally {
+      r.unmount();
+    }
+  });
+});
+
+describe("WorkspaceSwitcherMenu mobile touch actions", () => {
+  function renderMenu(touch: boolean, handlers: { onWorkspaceRename?: (id: string) => void; onWorkspaceDelete?: (id: string) => void }, activeOverrides: Partial<WorkspaceRow> = {}) {
+    const rows = [ws("alpha", "Alpha"), ws("beta", "Beta")];
+    const activeWs = { ...rows[0], ...activeOverrides };
+    return renderInDom(React.createElement(WorkspaceSwitcherMenu, {
+      workspaces: rows,
+      activeWs,
+      badgeOf: () => ({ kind: "local" as const, count: 0, tooltip: "" }),
+      onSwitchWorkspace: () => {},
+      onNewWorkspace: () => {},
+      onWorkspaceSettings: () => {},
+      onWorkspaceShare: () => {},
+      touch,
+      ...handlers,
+    }));
+  }
+
+  it("renders Rename and Delete/Leave rows on touch and invokes rename/delete callbacks", async () => {
+    const renamed: string[] = [];
+    const deleted: string[] = [];
+    const r = await renderMenu(true, {
+      onWorkspaceRename: (id) => renamed.push(id),
+      onWorkspaceDelete: (id) => deleted.push(id),
+    });
+    try {
+      const renameBtn = document.querySelector('[data-testid="mobile-ws-rename"]') as HTMLButtonElement;
+      const deleteBtn = document.querySelector('[data-testid="mobile-ws-delete"]') as HTMLButtonElement;
+      assert.ok(renameBtn, "mobile rename row missing");
+      assert.ok(deleteBtn, "mobile delete row missing");
+      assert.ok(deleteBtn.textContent?.includes("Delete / Leave"), "delete label missing");
+      assert.equal(deleteBtn.disabled, false, "delete disabled for non-home workspace");
+      assert.ok(deleteBtn.className.includes("text-red-400"), "delete row lost danger styling");
+      await click(renameBtn);
+      assert.deepEqual(renamed, ["alpha"]);
+      await click(deleteBtn);
+      assert.deepEqual(deleted, ["alpha"]);
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("disables Delete/Leave with a hint when the active workspace is Home", async () => {
+    const deleted: string[] = [];
+    const r = await renderMenu(true, {
+      onWorkspaceRename: () => {},
+      onWorkspaceDelete: (id) => deleted.push(id),
+    }, { is_home: true });
+    try {
+      const deleteBtn = document.querySelector('[data-testid="mobile-ws-delete"]') as HTMLButtonElement;
+      assert.ok(deleteBtn, "mobile delete row missing for home workspace");
+      assert.equal(deleteBtn.disabled, true, "delete not disabled for home workspace");
+      assert.ok(deleteBtn.textContent?.includes("Delete / Leave (move Home first)"), "home delete hint label missing");
+      await click(deleteBtn);
+      assert.deepEqual(deleted, [], "delete fired despite disabled state");
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("does not render the mobile rows in the desktop popover", async () => {
+    const r = await renderMenu(false, {
+      onWorkspaceRename: () => {},
+      onWorkspaceDelete: () => {},
+    });
+    try {
+      assert.equal(document.querySelector('[data-testid="mobile-ws-rename"]'), null, "rename row leaked into desktop popover");
+      assert.equal(document.querySelector('[data-testid="mobile-ws-delete"]'), null, "delete row leaked into desktop popover");
     } finally {
       r.unmount();
     }

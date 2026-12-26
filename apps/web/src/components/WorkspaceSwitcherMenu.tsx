@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertCircle, Check, GripVertical, Home, Lock, Plus, RefreshCw, Settings2, Share2, Users, WifiOff } from "lucide-react";
+import { AlertCircle, Check, GripVertical, Home, Lock, Pencil, Plus, RefreshCw, Settings2, Share2, Trash2, Users, WifiOff } from "lucide-react";
 import type { SyncStatus, WorkspaceRow } from "../types/klanker";
 import type { WsBadge, WsBadgeKind } from "../wsTree";
 import { isCoarsePointer } from "./ui/AdaptivePopover";
@@ -143,6 +143,8 @@ export function WorkspaceSwitcherMenu({
   onJoinWorkspace,
   onWorkspaceSettings,
   onWorkspaceShare,
+  onWorkspaceRename,
+  onWorkspaceDelete,
   onWorkspaceMenu,
   onClose,
   touch = false,
@@ -297,6 +299,33 @@ export function WorkspaceSwitcherMenu({
             className={`flex ${rowMinHeight} w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50`}
           >
             <Share2 className="h-3.5 w-3.5" /> {tr("Share / Invite")}
+          </button>
+        )}
+        {touch && activeWs && onWorkspaceRename && (
+          <button
+            type="button"
+            data-testid="mobile-ws-rename"
+            onClick={() => {
+              close();
+              onWorkspaceRename(activeWs.id);
+            }}
+            className={`flex ${rowMinHeight} w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary`}
+          >
+            <Pencil className="h-3.5 w-3.5 shrink-0" /> {tr("Rename workspace")}
+          </button>
+        )}
+        {touch && activeWs && onWorkspaceDelete && (
+          <button
+            type="button"
+            data-testid="mobile-ws-delete"
+            disabled={Boolean(activeWs.is_home)}
+            onClick={() => {
+              close();
+              onWorkspaceDelete(activeWs.id);
+            }}
+            className={`flex ${rowMinHeight} w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover disabled:opacity-50 ${activeWs.is_home ? "text-ink-secondary" : "text-red-400"}`}
+          >
+            <Trash2 className="h-3.5 w-3.5 shrink-0" /> {activeWs.is_home ? tr("Delete / Leave (move Home first)") : tr("Delete / Leave")}
           </button>
         )}
         <button

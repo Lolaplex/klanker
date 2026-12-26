@@ -46,13 +46,13 @@ interface PrimaryRailProps {
   onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow, closeSwitcher?: () => void) => void;
 }
 
-const CORE_ENTRIES: { id: CorePrimaryView; key: "navChat" | "navMissions" | "navSpecialists"; icon: typeof MessageSquare }[] = [
+export const CORE_ENTRIES: { id: CorePrimaryView; key: "navChat" | "navMissions" | "navSpecialists"; icon: typeof MessageSquare }[] = [
   { id: "herder", key: "navChat", icon: MessageSquare },
   { id: "missions", key: "navMissions", icon: Rocket },
   { id: "specialists", key: "navSpecialists", icon: Users },
 ];
 
-const PLUGIN_MANAGER_ENTRY: { id: CorePrimaryView; key: "navPlugins"; icon: typeof MessageSquare } = {
+export const PLUGIN_MANAGER_ENTRY: { id: CorePrimaryView; key: "navPlugins"; icon: typeof MessageSquare } = {
   id: "plugins",
   key: "navPlugins",
   icon: Puzzle,

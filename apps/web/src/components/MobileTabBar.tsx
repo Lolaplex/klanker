@@ -1,7 +1,6 @@
-import { Bot, Puzzle, Rocket, Users } from "lucide-react";
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
-import { navEntryAssetBase, type PrimaryView } from "./PrimaryRail";
+import { CORE_ENTRIES, PLUGIN_MANAGER_ENTRY, navEntryAssetBase, type PrimaryView } from "./PrimaryRail";
 import { useI18n } from "../i18n";
 
 interface MobileTabBarProps {
@@ -28,22 +27,11 @@ export function MobileTabBar({
 }: MobileTabBarProps) {
   const { t } = useI18n();
   const favorite = pluginEntries[0];
-  const coreTabs: { id: PrimaryView; key: "navChat" | "navMissions" | "navSpecialists"; label: string; icon: typeof Bot }[] = [
-    { id: "herder", key: "navChat", label: "Chat", icon: Bot },
-    { id: "missions", key: "navMissions", label: "Missions", icon: Rocket },
-    { id: "specialists", key: "navSpecialists", label: "Specialists", icon: Users },
-  ];
-  const moreTab: { id: PrimaryView; key: "navMore"; label: string; icon: typeof Bot } = {
-    id: "plugins",
-    key: "navMore",
-    label: "More",
-    icon: Puzzle,
-  };
 
   const renderTab = ({ id, label, icon, navEntry }: {
     id: PrimaryView;
     label: string;
-    icon?: typeof Bot;
+    icon?: typeof CORE_ENTRIES[number]["icon"];
     navEntry?: NavEntry;
   }) => {
     const Icon = icon;
@@ -89,9 +77,9 @@ export function MobileTabBar({
       className="flex md:hidden h-14 shrink-0 items-stretch overflow-hidden border-t border-subtle bg-main"
       style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
-      {coreTabs.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
+      {CORE_ENTRIES.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
       {favorite ? renderTab({ id: favorite.viewId, label: favorite.label, navEntry: favorite }) : null}
-      {renderTab({ id: moreTab.id, label: t(moreTab.key), icon: moreTab.icon })}
+      {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navMore"), icon: PLUGIN_MANAGER_ENTRY.icon })}
     </nav>
   );
 }

@@ -126,6 +126,16 @@ const mobileIconBtn =
 const sheetRow =
   "flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-45";
 
+/** Shared export/copy action table — one source of truth for the desktop
+ *  export popover and the mobile overflow sheet so labels, icons, order,
+ *  and disabled wiring can never drift apart. */
+const EXPORT_ACTIONS = [
+  ["download", "md", "Export Markdown", Download],
+  ["download", "json", "Export JSON", Download],
+  ["copy", "md", "Copy as Markdown", Copy],
+  ["copy", "json", "Copy as JSON", Copy],
+] as const;
+
 function SheetRow({
   icon,
   label,
@@ -245,24 +255,31 @@ const HeaderBase: React.FC<HeaderProps> = ({
   const showMobileHost = Boolean(mobileHost && (mobileHost.rows.length > 1 || mobileHost.repoPinned));
   // Desktop switching stays pinned to the sidebar footer; mobile reuses
   // the same menu data here because the footer is not part of the small-shell chrome.
-  const identityMenuItems = (): ContextMenuItem[] => [
-    {
-      id: "customize-klanker",
-      label: tr("Customize Klanker"),
-      icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
-      disabled: !onCustomizeMainClient,
-      onSelect: () => onCustomizeMainClient?.(),
-    },
-    {
-      id: "toggle-sidebar",
-      label: tr(sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"),
-      icon: sidebarCollapsed ? <PanelLeftOpen className="h-3.5 w-3.5" /> : <PanelLeftClose className="h-3.5 w-3.5" />,
-      disabled: !onToggleSidebar,
-      onSelect: () => onToggleSidebar?.(),
-    },
-  ];
+  // Desktop surfaces the sidebar toggle in the identity menu; mobile chrome
+  // has no sidebar, so the long-press menu would offer a dead action there.
+  const identityMenuItems = (includeSidebarToggle: boolean): ContextMenuItem[] => {
+    const items: ContextMenuItem[] = [
+      {
+        id: "customize-klanker",
+        label: tr("Customize Klanker"),
+        icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
+        disabled: !onCustomizeMainClient,
+        onSelect: () => onCustomizeMainClient?.(),
+      },
+    ];
+    if (includeSidebarToggle) {
+      items.push({
+        id: "toggle-sidebar",
+        label: tr(sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"),
+        icon: sidebarCollapsed ? <PanelLeftOpen className="h-3.5 w-3.5" /> : <PanelLeftClose className="h-3.5 w-3.5" />,
+        disabled: !onToggleSidebar,
+        onSelect: () => onToggleSidebar?.(),
+      });
+    }
+    return items;
+  };
   const openIdentityMenuAt = (x: number, y: number) => {
-    openMenu({ clientX: x, clientY: y, pointerType: "touch", preventDefault: () => {}, stopPropagation: () => {} }, identityMenuItems());
+    openMenu({ clientX: x, clientY: y, pointerType: "touch", preventDefault: () => {}, stopPropagation: () => {} }, identityMenuItems(false));
   };
   const bindIdentityLongPress = useLongPress<true>((_meta, point) => {
     openIdentityMenuAt(point.x, point.y);
@@ -274,6 +291,31 @@ const HeaderBase: React.FC<HeaderProps> = ({
   const macTrafficInset = tauriMac && !macFullscreen;
   const topbarSidebarWidth = sidebarCollapsed ? (macTrafficInset ? 128 : 52) : 224;
   const topbarIdentityBorder = sidebarCollapsed && macTrafficInset ? "" : "border-r border-subtle";
+
+  // One export/copy item renderer shared by the desktop popover and the
+  // mobile overflow sheet — only the row chrome differs per variant.
+  const renderExportItems = (variant: "desktop" | "mobile", onDone: () => void) => {
+    if (!exportMenu) return null;
+    return EXPORT_ACTIONS.map(([action, fmt, actionLabel, Icon]) => (
+      <button
+        key={`${variant}-${action}-${fmt}`}
+        type="button"
+        disabled={variant === "desktop" ? exportMenu.disabled : undefined}
+        onClick={() => {
+          onDone();
+          exportMenu.onExport(fmt, action);
+        }}
+        className={
+          variant === "desktop"
+            ? "flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left font-mono text-[11px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
+            : "flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
+        }
+      >
+        <Icon className={variant === "desktop" ? "h-3.5 w-3.5" : "h-3.5 w-3.5 shrink-0"} />
+        {tr(actionLabel)}
+      </button>
+    ));
+  };
 
   const activeWorkspaceBadge = workspaceMenu?.activeWs ? workspaceMenu.badgeOf(workspaceMenu.activeWs) : null;
   const renderWorkspaceContext = () => {
@@ -324,7 +366,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onCustomizeMainClient}
-            onContextMenu={(event) => openMenu(event, identityMenuItems())}
+            onContextMenu={(event) => openMenu(event, identityMenuItems(false))}
             {...identityLongPress}
             aria-label={tr("Customize Klanker")}
             data-testid="main-client-topbar-identity"
@@ -338,7 +380,18 @@ const HeaderBase: React.FC<HeaderProps> = ({
           {renderWorkspaceContext()}
         </div>
 
-        <div className="flex h-11 shrink-0 items-center justify-center gap-1" data-testid="mobile-notification-cluster">{notificationCenter}</div>
+        <div className="flex h-11 shrink-0 items-center justify-center gap-1" data-testid="mobile-notification-cluster">
+          {pendingApprovals > 0 && (
+            <span
+              data-testid="mobile-pending-approvals"
+              className="rounded-full border border-strong bg-accent px-1.5 py-0.5 font-mono text-[9px] text-accent-ink"
+              title={tr("Pending approvals")}
+            >
+              {pendingApprovals}
+            </span>
+          )}
+          {notificationCenter}
+        </div>
         {showMobileHost && mobileHost ? (
           <div className="flex h-11 w-11 shrink-0 items-center justify-center">
             <HostPicker
@@ -379,7 +432,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => onToggleSidebar?.()}
-            onContextMenu={(event) => openMenu(event, identityMenuItems())}
+            onContextMenu={(event) => openMenu(event, identityMenuItems(true))}
             {...identityLongPress}
             title={tr(sidebarCollapsed ? "Expand sidebar (Ctrl/⌘ B)" : "Collapse sidebar (Ctrl/⌘ B)")}
             aria-label={tr(sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar")}
@@ -423,26 +476,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
             >
               {({ close }) => (
                 <div className="py-1" data-testid="header-export-menu">
-                  {([
-                    ["download", "md", "Export Markdown", Download],
-                    ["download", "json", "Export JSON", Download],
-                    ["copy", "md", "Copy as Markdown", Copy],
-                    ["copy", "json", "Copy as JSON", Copy],
-                  ] as const).map(([action, fmt, label, Icon]) => (
-                    <button
-                      key={`${action}-${fmt}`}
-                      type="button"
-                      disabled={exportMenu.disabled}
-                      onClick={() => {
-                        close();
-                        exportMenu.onExport(fmt, action);
-                      }}
-                      className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left font-mono text-[11px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40"
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                      {tr(label)}
-                    </button>
-                  ))}
+                  {renderExportItems("desktop", close)}
                 </div>
               )}
             </AdaptivePopover>
@@ -523,22 +557,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
               />
               {mobileExportOpen ? (
                 <div className="mx-2 mb-1 overflow-hidden rounded-lg border border-subtle bg-main">
-                  {([
-                    ["download", "md", "Export Markdown", Download],
-                    ["download", "json", "Export JSON", Download],
-                    ["copy", "md", "Copy as Markdown", Copy],
-                    ["copy", "json", "Copy as JSON", Copy],
-                  ] as const).map(([action, fmt, rowLabel, Icon]) => (
-                    <button
-                      key={`mobile-${action}-${fmt}`}
-                      type="button"
-                      onClick={mobileAction(() => exportMenu.onExport(fmt, action))}
-                      className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary"
-                    >
-                      <Icon className="h-3.5 w-3.5 shrink-0" />
-                      {tr(rowLabel)}
-                    </button>
-                  ))}
+                  {renderExportItems("mobile", () => setMobileMenuOpen(false))}
                 </div>
               ) : null}
             </div>
