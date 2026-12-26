@@ -969,6 +969,204 @@ def _resolve_ws(workspace: str):
     return Workspace.from_env()
 
 
+_SECRET_VALUE_RE = re.compile(
+    r"\b(api_key|token)\b(\s*[:=]\s*)([^\s,;]+)",
+    re.IGNORECASE,
+)
+_AUTH_VALUE_RE = re.compile(
+    r"\b(authorization)\b(\s*[:=]\s*)([^\r\n,;]+)",
+    re.IGNORECASE,
+)
+_BEARER_RE = re.compile(r"\bBearer\s+\S+", re.IGNORECASE)
+_SK_RE = re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{8,}")
+
+
+def _redact_diag_line(line: str) -> str:
+    """Mask credential-shaped values in one diagnostics log line."""
+    out = _BEARER_RE.sub("Bearer [REDACTED]", str(line))
+    out = _SK_RE.sub("sk-[REDACTED]", out)
+    out = _AUTH_VALUE_RE.sub(r"\1\2[REDACTED]", out)
+    return _SECRET_VALUE_RE.sub(r"\1\2[REDACTED]", out)
+
+
+def _read_serve_log_tail(max_lines: int = 200, max_bytes: int = 65536) -> list[str]:
+    """Best-effort redacted tail of the local serve log."""
+    try:
+        max_lines = max(0, int(max_lines))
+        max_bytes = max(1, int(max_bytes))
+    except (TypeError, ValueError):
+        max_lines, max_bytes = 200, 65536
+    if max_lines == 0:
+        return []
+    try:
+        from . import daemon
+
+        path = daemon.serve_log_path()
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            if size > max_bytes:
+                fh.seek(max(0, size - max_bytes))
+            raw = fh.read(max_bytes)
+        truncated = size > max_bytes
+        text = raw.decode("utf-8", errors="replace")
+        lines = text.splitlines()
+        if truncated and lines:
+            lines = lines[1:]
+        return [_redact_diag_line(line) for line in lines[-max_lines:]]
+    except Exception:  # noqa: BLE001 - diagnostics export is best-effort
+        return []
+
+
+def _workspace_config_dict(ws: Any) -> dict:
+    cfg = getattr(ws, "config", None)
+    if isinstance(cfg, dict):
+        return cfg
+    try:
+        path = Path(str(cfg)) if cfg else None
+        if path is not None and path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001 - malformed config must not break export
+        pass
+    return {}
+
+
+def _workspace_surface_health(ws: Any) -> dict:
+    try:
+        from .surface import WORKSPACE_SURFACE, check_surface
+
+        report = check_surface(ws.dir, WORKSPACE_SURFACE)
+        return {
+            "healthy": bool(report.get("ok")),
+            "error_count": int(report.get("error_count") or 0),
+            "warning_count": int(report.get("warning_count") or 0),
+            "quarantined": list(report.get("quarantined") or []),
+            "issues": list(report.get("issues") or [])[:20],
+        }
+    except Exception as exc:  # noqa: BLE001 - report unavailable, loudly unhealthy
+        return {
+            "healthy": False,
+            "error_count": 1,
+            "warning_count": 0,
+            "quarantined": [],
+            "issues": [{"severity": "error", "message": f"surface health unavailable: {exc}"}],
+        }
+
+
+def _workspace_diag_meta(ws: Any) -> dict:
+    cfg = _workspace_config_dict(ws)
+    workdir = getattr(ws, "workdir", "") or cfg.get("workdir", "")
+    workdir_name = ""
+    if workdir:
+        try:
+            workdir_name = Path(str(workdir).rstrip("/\\")).name
+        except Exception:  # noqa: BLE001
+            workdir_name = ""
+    workdir_lock = getattr(ws, "workdir_lock", cfg.get("workdir_lock", False))
+    sync_policy = getattr(ws, "sync_policy", cfg.get("sync_policy", ""))
+    return {
+        "id": str(getattr(ws, "id", "") or ""),
+        "workdir": workdir_name,
+        "workdir_lock": bool(workdir_lock),
+        "sync_policy": str(sync_policy or ""),
+        "surface_health": _workspace_surface_health(ws),
+    }
+
+
+def _session_trace_events(ws: Any, session_id: str) -> list:
+    if not session_id:
+        return []
+    try:
+        from agents_traces.store import TraceStore
+
+        from .session import validate_session_id
+
+        sid = validate_session_id(session_id)
+        events = TraceStore(ws.traces).get_events_for_session(sid)
+        return list(events or [])[-200:]
+    except Exception:  # noqa: BLE001 - unreadable traces export as an empty lane
+        return []
+
+
+def _session_artifact_rows(ws: Any) -> list[dict]:
+    root = getattr(ws, "dir", None)
+    if root is None:
+        return []
+    base = Path(root)
+    artifact_dir = base / "out"
+    if not artifact_dir.is_dir():
+        artifact_dir = base / "artifacts"
+    if not artifact_dir.is_dir():
+        return []
+    rows: list[dict] = []
+    try:
+        for item in sorted(artifact_dir.iterdir(), key=lambda p: p.name):
+            if len(rows) >= 100:
+                break
+            try:
+                if not item.is_file():
+                    continue
+                rows.append({"name": item.name, "bytes": int(item.stat().st_size)})
+            except OSError:
+                continue
+    except OSError:
+        return []
+    return rows
+
+
+def _diagnostics_export_payload(workspace_id: str, session_id: str = "", log_lines: int = 200) -> dict:
+    """Assemble a privacy-conscious diagnostics bundle as JSON-safe data."""
+    import platform
+    import sys
+    from datetime import datetime, timezone
+
+    try:
+        log_lines = max(20, min(500, int(log_lines)))
+    except (TypeError, ValueError):
+        log_lines = 200
+    ws = _resolve_ws(workspace_id)
+
+    try:
+        sync = _sync_status_payload()
+    except Exception:  # noqa: BLE001 - sync telemetry is additive
+        sync = {}
+
+    host_id = ""
+    try:
+        from agents_workspace import Host
+
+        host_id = str(Host.from_env().host_id() or "")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import klanker as klanker_pkg
+
+        klanker_version = str(getattr(klanker_pkg, "__version__", "") or "")
+    except Exception:  # noqa: BLE001
+        klanker_version = str(globals().get("__version__", "") or "")
+
+    sid = str(session_id or "")
+    return {
+        "ok": True,
+        "schema_version": 1,
+        "exported_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "host": {
+            "host_id": host_id,
+            "platform": platform.platform(),
+            "python_version": sys.version.split()[0],
+            "klanker_version": klanker_version,
+        },
+        "workspace": _workspace_diag_meta(ws),
+        "sync": sync,
+        "session": {
+            "id": sid,
+            "trace_events": _session_trace_events(ws, sid),
+            "artifacts": _session_artifact_rows(ws),
+        },
+        "logs": {"source": "serve.log", "lines": _read_serve_log_tail(log_lines)},
+    }
+
+
 def _safe_rel(root: Path, rel: str) -> Path | None:
     target = (root / rel).resolve()
     try:
@@ -1515,6 +1713,11 @@ def _onboarding_post(h: Any, q: dict[str, str], body: dict) -> None:
         _onboarding_fail(h, exc)
 
 
+def _klanker_get(h: Any, path: str, q: dict[str, str]) -> None:
+    """Publicly named GET dispatcher for the klanker management surface."""
+    _get(h, path, q)
+
+
 def _get(h: Any, path: str, q: dict[str, str]) -> None:
     if path == "/v1/onboarding/setup-items":
         from .onboarding import OnboardingError, read_progress, setup_items
@@ -1579,6 +1782,18 @@ def _get(h: Any, path: str, q: dict[str, str]) -> None:
             "skill_warnings": skill_warnings,
             "issues": report["issues"],
         }, 200)
+        return
+    if path == f"{_PREFIX}/diagnostics/export":
+        try:
+            limit = int(q.get("log_lines", "200") or 200)
+        except ValueError:
+            limit = 200
+        payload = _diagnostics_export_payload(
+            q.get("workspace", ""),
+            session_id=q.get("session", ""),
+            log_lines=limit,
+        )
+        h._write_json(payload, 200)
         return
     if path.startswith(f"{_PREFIX}/skills/"):
         name = path[len(f"{_PREFIX}/skills/") :]

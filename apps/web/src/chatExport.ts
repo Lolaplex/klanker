@@ -120,3 +120,129 @@ export async function copyText(text: string): Promise<boolean> {
     return false;
   }
 }
+
+export type SaveTextOutcome = "saved" | "cancelled" | "downloaded";
+
+export interface SaveTextOptions {
+  filterName?: string;
+  extension?: string;
+}
+
+/** Save text via the best available surface: native Tauri dialog first,
+ *  then the browser File System Access picker, then a plain download. */
+export async function saveTextWithDialog(
+  filename: string,
+  text: string,
+  mime: string,
+  opts?: SaveTextOptions
+): Promise<SaveTextOutcome> {
+  const invoke =
+    typeof window !== "undefined"
+      ? (window as unknown as {
+          __TAURI__?: { core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } };
+        }).__TAURI__?.core?.invoke
+      : undefined;
+  if (typeof invoke === "function") {
+    try {
+      const savedPath = await invoke("save_text_file", {
+        filename,
+        content: text,
+        filterName: opts?.filterName ?? null,
+        extension: opts?.extension ?? null,
+      });
+      return savedPath ? "saved" : "cancelled";
+    } catch {
+      // fall through to browser picker/download
+    }
+  }
+  const picker =
+    typeof window !== "undefined"
+      ? (window as unknown as {
+          showSaveFilePicker?: (options?: Record<string, unknown>) => Promise<{
+            createWritable: () => Promise<{ write: (data: string) => Promise<void>; close: () => Promise<void> }>;
+          }>;
+        }).showSaveFilePicker
+      : undefined;
+  if (typeof picker === "function") {
+    try {
+      const handle = await picker({
+        suggestedName: filename,
+        ...(opts?.extension
+          ? {
+              types: [
+                {
+                  description: opts.filterName || opts.extension.toUpperCase(),
+                  accept: { [mime]: [`.${opts.extension.replace(/^\./, "")}`] },
+                },
+              ],
+            }
+          : {}),
+      });
+      const writable = await handle.createWritable();
+      await writable.write(text);
+      await writable.close();
+      return "saved";
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return "cancelled";
+      // fall through to downloadText
+    }
+  }
+  downloadText(filename, text, mime);
+  return "downloaded";
+}
+
+export interface DiagnosticBundleInput {
+  doc: ExportDoc;
+  workspace: string;
+  host?: string | null;
+  model?: string | null;
+  turnMode?: string | null;
+  relayChatJson?: unknown;
+  backendDiagnostics?: Record<string, unknown> | null;
+  appInfo?: Record<string, unknown>;
+}
+
+/** Self-contained diagnostics bundle: client context + chat payload +
+ *  backend diagnostics, stable schema_version for support tooling. */
+export function buildDiagnosticBundleJson(input: DiagnosticBundleInput): string {
+  let chatPayload: unknown;
+  if (typeof input.relayChatJson === "string") {
+    try {
+      chatPayload = JSON.parse(input.relayChatJson);
+    } catch {
+      chatPayload = input.relayChatJson;
+    }
+  } else {
+    chatPayload = input.relayChatJson ?? JSON.parse(chatToJson(input.doc));
+  }
+  const clientMessages = input.doc.messages.map((m) => {
+    const r = m as unknown as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of ["id", "role", "content", "timestamp", "elapsed_ms", "attachments", "toolCalls", "tool_calls", "usage", "cost", "model"]) {
+      if (r[key] !== undefined) out[key] = r[key];
+    }
+    return out;
+  });
+  if (chatPayload && typeof chatPayload === "object" && !Array.isArray(chatPayload)) {
+    (chatPayload as Record<string, unknown>).client_messages = clientMessages;
+  } else {
+    chatPayload = { relay: chatPayload, client_messages: clientMessages };
+  }
+  return JSON.stringify(
+    {
+      schema_version: 1,
+      exported_at: new Date().toISOString(),
+      client: {
+        workspace: input.workspace || null,
+        host: input.host ?? null,
+        model: input.model ?? null,
+        turn_mode: input.turnMode ?? null,
+        ...(input.appInfo ? { app: input.appInfo } : {}),
+      },
+      chat: chatPayload,
+      diagnostics: input.backendDiagnostics ?? null,
+    },
+    null,
+    2
+  );
+}

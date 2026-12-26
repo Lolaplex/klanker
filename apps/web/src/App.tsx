@@ -147,7 +147,7 @@ import {
   personaVisibleLabel,
   type PersonaNameTarget,
 } from "./firstPersona";
-import { chatToJson, chatToMarkdown, copyText, downloadText, exportStem } from "./chatExport";
+import { buildDiagnosticBundleJson, chatToMarkdown, copyText, exportStem, saveTextWithDialog } from "./chatExport";
 import { forkSession } from "./services/workbenchApi";
 import { fetchSWR, invalidateSWR, invalidateSWRDomain, peekSWR, swrKey, useSWR, wireSwrInvalidations, writeSWR } from "./services/swrCache";
 import { providerRowsKey, sessionListKey } from "./services/sessionCache";
@@ -2585,18 +2585,24 @@ export function App() {
     });
   }, []);
 
-  const deliverChatExport = useCallback((fmt: "md" | "json", stem: string, text: string, action: "download" | "copy") => {
+  const deliverChatExport = useCallback((fmt: "md" | "diagnostic", stem: string, text: string, action: "download" | "copy") => {
     if (action === "copy") {
-      void copyText(text).then((ok) => pushToast(ok ? `copied chat as ${fmt.toUpperCase()}` : "copy failed", ok ? "success" : "error"));
+      void copyText(text).then((ok) => pushToast(ok ? "copied chat as Markdown" : "copy failed", ok ? "success" : "error"));
       return;
     }
-    if (fmt === "md") downloadText(`${stem}.md`, text, "text/markdown");
-    else downloadText(`${stem}.json`, text, "application/json");
-    pushToast(`exported chat as .${fmt}`, "success");
+    if (fmt === "md") {
+      void saveTextWithDialog(`${stem}.md`, text, "text/markdown", { filterName: "Markdown", extension: "md" }).then((outcome) => {
+        if (outcome !== "cancelled") pushToast("saved chat (.md)", "success");
+      });
+      return;
+    }
+    void saveTextWithDialog(`${stem}-diagnostics.json`, text, "application/json", { filterName: "JSON", extension: "json" }).then((outcome) => {
+      if (outcome !== "cancelled") pushToast("saved diagnostic bundle (.json)", "success");
+    });
   }, [pushToast]);
 
-  const exportOpenChat = useCallback((fmt: "md" | "json", action: "download" | "copy" = "download") => {
-    if (!messages.length) {
+  const exportOpenChat = useCallback((fmt: "md" | "diagnostic", action: "download" | "copy" = "download") => {
+    if (fmt === "md" && !messages.length) {
       pushToast("nothing to export yet", "info");
       return;
     }
@@ -2604,16 +2610,38 @@ export function App() {
     const session = `${effectiveSelWs} · ${selPersona || "default"} · ${openChat?.session || "new"}`;
     const doc = { agent: activeInstance?.name || "klanker", speaker, session, messages };
     const stem = exportStem(session || "chat");
-    const fallback = () => fmt === "md" ? chatToMarkdown(doc) : chatToJson(doc);
     const sessionId = openChat?.session || "";
-    if (!activeInstance || !sessionId || !effectiveSelWs) {
-      deliverChatExport(fmt, stem, fallback(), action);
+    if (fmt === "md") {
+      const fallback = () => chatToMarkdown(doc);
+      if (!activeInstance || !sessionId || !effectiveSelWs) {
+        deliverChatExport("md", stem, fallback(), action);
+        return;
+      }
+      void api.exportSession(activeInstance, effectiveSelWs, sessionId, "md").then((relayText) => {
+        deliverChatExport("md", stem, relayText ?? fallback(), action);
+      });
       return;
     }
-    void api.exportSession(activeInstance, effectiveSelWs, sessionId, fmt).then((relayText) => {
-      deliverChatExport(fmt, stem, relayText ?? fallback(), action);
+    void Promise.all([
+      activeInstance && sessionId && effectiveSelWs ? api.exportSession(activeInstance, effectiveSelWs, sessionId, "json") : Promise.resolve(null),
+      activeInstance && effectiveSelWs ? api.exportDiagnostics(activeInstance, effectiveSelWs, sessionId) : Promise.resolve(null),
+    ]).then(([relayChatText, backendDiagnostics]) => {
+      const bundleJson = buildDiagnosticBundleJson({
+        doc,
+        workspace: effectiveSelWs || "",
+        host: chatHostBinding.host || activeInstance?.name || null,
+        model: activeInstance?.model ?? null,
+        turnMode: readTurnMode(),
+        relayChatJson: relayChatText,
+        backendDiagnostics,
+        appInfo: {
+          user_agent: typeof navigator !== "undefined" ? navigator.userAgent : "",
+          desktop: typeof window !== "undefined" && ("__TAURI__" in window || "__TAURI_INTERNALS__" in window),
+        },
+      });
+      deliverChatExport("diagnostic", stem, bundleJson, "download");
     });
-  }, [activeInstance, deliverChatExport, messages, openChat?.session, pushToast, selPersona, selWs, tree]);
+  }, [activeInstance, chatHostBinding, deliverChatExport, effectiveSelWs, messages, openChat?.session, pushToast, selPersona, selWs, tree]);
 
   const forkChat = useCallback((ws: string, persona: string, row: SessionRow, throughMessage = 0) => {
     const inst0 = activeInstance;
@@ -2740,9 +2768,8 @@ export function App() {
       { id: "new-chat", section: "chat", label: "New chat", shortcut: "⌘N", keywords: "create session", run: () => selWs && newChat(selWs, selPersona || "default") },
       { id: "fork-chat", section: "chat", label: "Fork current chat", keywords: "branch session copy", disabled: !openChat?.session, run: () => openChat?.session && forkChat(selWs, selPersona || "default", { chatId: openChat.id, session: openChat.session, label: headerChatTitle || openChat.session, pending: false }) },
       { id: "export-md", section: "chat", label: "Export chat as Markdown", keywords: "download transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md") },
-      { id: "export-json", section: "chat", label: "Export chat as JSON", keywords: "download transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json") },
+      { id: "export-diagnostic", section: "chat", label: "Diagnostic export", keywords: "download diagnostics json debug", run: () => exportOpenChat("diagnostic") },
       { id: "copy-md", section: "chat", label: "Copy chat as Markdown", keywords: "clipboard transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md", "copy") },
-      { id: "copy-json", section: "chat", label: "Copy chat as JSON", keywords: "clipboard transcript json", disabled: messages.length === 0, run: () => exportOpenChat("json", "copy") },
       { id: "stop-turn", section: "chat", label: "Stop current turn", shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
       { id: "toggle-workshop", section: "shell", label: workshopOpen ? "Back to chat" : "Open workshop", keywords: "map room floor", run: toggleWorkshop },
       { id: "toggle-workbench", section: "shell", label: workbenchOpen ? "Hide workbench" : "Show workbench", shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
@@ -3290,7 +3317,7 @@ export function App() {
               />
             </Suspense>
           ) : undefined}
-          exportMenu={{ disabled: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
+          exportMenu={{ disabled: !activeInstance && messages.length === 0, chatEmpty: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
           mobileHost={activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? {
             rows: hostPickerRows(wsHosts),
             binding: chatHostBinding,

@@ -248,6 +248,41 @@ async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Native OS Save As dialog for chat and diagnostic exports.
+/// Uses spawn_blocking so Win32/Cocoa modal dialogs never block the IPC thread.
+#[tauri::command]
+async fn save_text_file(
+    app: tauri::AppHandle,
+    filename: String,
+    content: String,
+    filter_name: Option<String>,
+    extension: Option<String>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app.dialog().file().set_file_name(&filename);
+        if let (Some(name), Some(ext)) = (filter_name.as_deref(), extension.as_deref()) {
+            let clean_ext = ext.trim().trim_start_matches('.');
+            if !name.trim().is_empty() && !clean_ext.is_empty() {
+                dialog = dialog.add_filter(name.trim(), &[clean_ext]);
+            }
+        }
+        let picked = dialog.blocking_save_file();
+        match picked {
+            None => Ok(None),
+            Some(file_path) => {
+                let path = file_path.into_path().map_err(|e| e.to_string())?;
+                std::fs::write(&path, content.as_bytes())
+                    .map_err(|e| format!("write failed: {e}"))?;
+                Ok(Some(path.to_string_lossy().into_owned()))
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let parsed = tauri::Url::parse(url.trim()).map_err(|e| format!("invalid url: {e}"))?;
@@ -408,7 +443,8 @@ pub fn run() {
             watchdog::webview_pulse,
             watchdog::watchdog_status,
             watchdog::watchdog_recover,
-            pick_folder
+            pick_folder,
+            save_text_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running klanker desktop application");
