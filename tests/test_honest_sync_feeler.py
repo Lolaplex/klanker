@@ -231,3 +231,31 @@ def test_sync_status_payload_preserves_waiting_and_stalled_phase(state, tmp_path
     payload = mgmt._sync_status_payload()
 
     assert payload["phase"] == state
+
+
+class EmptyWsRuntime:
+    def workspace_states(self):
+        return {}
+
+    def hub_connected(self):
+        return False
+
+
+class OfflineUserRuntime:
+    def user_plane_state(self, **_kwargs):
+        return {"state": "offline", "pending_ops": 0,
+                "last_synced_at": 0.0, "error": ""}
+
+    def hub_connected(self):
+        return False
+
+
+def test_solo_local_host_with_zero_synced_workspaces_is_local_not_offline(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    monkeypatch.setattr(mgmt, "_runtime", lambda: EmptyWsRuntime())
+    monkeypatch.setattr(mgmt, "_user_runtime", lambda: OfflineUserRuntime())
+
+    payload = mgmt._sync_status_payload()
+
+    assert payload["phase"] == "local"
+    assert payload["phase"] not in {"offline", "error"}
