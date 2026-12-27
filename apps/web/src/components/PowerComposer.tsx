@@ -111,6 +111,8 @@ export function PowerComposer(props: {
   files: OutAttachment[];
   setFiles: React.Dispatch<React.SetStateAction<OutAttachment[]>>;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  /** Centered start surface: tall input, no docked bar padding. */
+  hero?: boolean;
   fileRef: React.RefObject<HTMLInputElement | null>;
   isLoading: boolean;
   /** Also true for a turn this window only watches (reload, other device). */
@@ -135,7 +137,6 @@ export function PowerComposer(props: {
   sttConfigured?: boolean | null;
   sttReason?: string | null;
   /** Execution host picker rendered into the composer strip. */
-  hostControl?: React.ReactNode;
   /** Optional host selector forwarded to the model picker. */
   hostSelector?: ModelPickerHostSelector | null;
 }) {
@@ -146,7 +147,7 @@ export function PowerComposer(props: {
     executionOptions, onExecutionOptionsChange,
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
-    sttConfigured = null, sttReason = null, hostControl, hostSelector = null,
+    sttConfigured = null, sttReason = null, hero = false, hostSelector = null,
   } = props;
   const { t, locale } = useI18n();
   const [dragOver, setDragOver] = useState(false);
@@ -686,7 +687,7 @@ export function PowerComposer(props: {
   );
 
   return (
-    <div className="composer touch-none px-3 pt-3 bg-main md:min-h-[73px] md:p-3 md:flex md:items-center">
+    <div className={hero ? "touch-none bg-main" : "composer touch-none px-3 pt-3 bg-main md:min-h-[73px] md:p-3 md:flex md:items-center"}>
       <form
         onSubmit={submit}
         onDragEnter={(e) => {
@@ -751,17 +752,14 @@ export function PowerComposer(props: {
             onKeyDown={keyDown}
             onPaste={onPaste}
             placeholder={t("composerPlaceholder", { speaker: displaySpeaker })}
-            className="w-full min-w-0 flex-1 resize-none self-center overflow-hidden border-0 bg-transparent px-3.5 py-3 font-mono text-sm leading-snug text-ink-primary outline-none placeholder-ink-dim"
+            className={`w-full min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent font-mono leading-snug text-ink-primary outline-none placeholder-ink-dim ${hero ? "min-h-20 px-4 py-3.5 text-sm" : "self-center px-3.5 py-3 text-sm"}`}
           />
         </div>
         {/* One row at every width, collapsing by the strip's own width via
-            container queries (composer-strip), not the viewport: attach, the
-            icon-only agent-mode control and the model picker sit on the left,
-            mic/send pin right — identical on phone and cramped desktop. */}
+            container queries (composer-strip), not the viewport. Left: what
+            runs the turn (agent mode, model). Right: inputs and
+            send. Everything except the model picker is a bare icon. */}
         <div className="composer-strip flex min-w-0 items-center gap-1.5 border-t border-subtle px-2.5 pb-2 pt-1 text-[10px] text-ink-muted">
-          <button type="button" onClick={() => fileRef.current?.click()} title={t("composerAttach")} aria-label={t("composerAttach")} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
-            <Paperclip className="h-4 w-4 md:h-3.5 md:w-3.5" />
-          </button>
           {isAcp && modes.length ? (
             <AgentModePicker
               modes={modes}
@@ -795,7 +793,6 @@ export function PowerComposer(props: {
             onExecutionOptionsChange={onExecutionOptionsChange}
             hostSelector={hostSelector}
           />
-          {hostControl}
           <div className="ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1.5">
             {recording ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/50 px-2 py-0.5 text-[10px] text-red-500" data-testid="composer-recording" title={t("composerListening")}>
@@ -805,6 +802,9 @@ export function PowerComposer(props: {
             ) : note || steerNote ? (
               <span className="min-w-0 max-w-28 truncate text-[10px] text-ink-muted md:max-w-40" title={note || steerNote}>{note || steerNote}</span>
             ) : null}
+            <button type="button" onClick={() => fileRef.current?.click()} title={t("composerAttach")} aria-label={t("composerAttach")} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
+              <Paperclip className="h-4 w-4 md:h-3.5 md:w-3.5" />
+            </button>
             {onOpenLiveVoice ? (
               <button
                 type="button"

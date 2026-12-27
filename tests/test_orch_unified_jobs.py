@@ -1,4 +1,5 @@
 """ORCH-1/ORCH-2: unified visible jobs + orchestrator turn boundary."""
+import os
 import json
 import time
 
@@ -179,7 +180,7 @@ def test_turn_orchestrator_mode_interactive_inline_and_background(ws, monkeypatc
     monkeypatch.delenv("KLANKER_SPECIALIST_ID", raising=False)
     args = ["--message", "hi", "--session", "ses_main"]
 
-    assert turn.apply_orchestrator_mode(ws, args) == "1"
+    assert turn.apply_orchestrator_mode(ws, args) == "lead"
     assert turn.is_dispatched_specialist_turn(ws, args) is False
 
     monkeypatch.setenv("KLANKER_ORCHESTRATOR_INLINE", "1")
@@ -191,6 +192,25 @@ def test_turn_orchestrator_mode_interactive_inline_and_background(ws, monkeypatc
     spec_args = ["--message", "work", "--session", "job_spec", "--persona", "coder"]
     assert turn.is_dispatched_specialist_turn(ws, spec_args) is True
     assert turn.apply_orchestrator_mode(ws, spec_args) == "0"
+
+
+def test_foreign_agent_turn_is_set_up_like_a_built_in_one(ws, monkeypatch):
+    for key in ("AGENTS_ORCHESTRATOR_MODE", "KLANKER_ORCHESTRATOR_INLINE", "KLANKER_RUN_MODE",
+                "KLANKER_SPECIALIST_ID", "AGENTS_JOB_TASK_ID", "AGENTS_PARENT_SESSION",
+                "AGENTS_JOB_CMD", "AGENTS_SPECIALIST_DISPATCH_CMD", "AGENTS_SESSION_BIND_CMD",
+                "AGENTS_MODULES_DIR"):
+        monkeypatch.setenv(key, "")  # restored after the test
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("AGENTS_WORKSPACE", ws.id)
+
+    turn.prepare(["acp-run", "--message", "hi", "--session", "ses_main"])
+    assert os.environ["AGENTS_ORCHESTRATOR_MODE"] == "lead"
+    assert os.environ["AGENTS_PARENT_SESSION"] == "ses_main"  # results come back into this chat
+    assert "klanker.delegate_tool" in os.environ["AGENTS_SPECIALIST_DISPATCH_CMD"]
+
+    monkeypatch.setenv("AGENTS_JOB_TASK_ID", "task-1")
+    turn.prepare(["acp-run", "--message", "work", "--session", "a2a-task-1", "--persona", "coder"])
+    assert os.environ["AGENTS_ORCHESTRATOR_MODE"] == "worker"
 
 
 def test_turn_completion_routes_only_after_throwaway_threshold(ws, conn, monkeypatch):

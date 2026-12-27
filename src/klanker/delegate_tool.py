@@ -18,6 +18,8 @@ from agents_store.db import connect
 from agents_workspace import Host, Workspace
 
 from .delegation import DelegationError, delegate_task, privacy_safe_env
+from .job_results import forget_origin
+from .jobs import finish_job
 from .store_domains import ensure_domains
 
 
@@ -39,6 +41,14 @@ def _resolve_workspace(workspace_id: str):
     if not host.workspace_exists(clean):
         raise DelegationError(404, f"unknown workspace: {clean}")
     return host.workspace(clean)
+
+
+def _origin_workspace(target):
+    """The workspace of the chat that gives the order; the job may run elsewhere."""
+    try:
+        return Workspace.from_env()
+    except Exception:  # noqa: BLE001 - an explicit target without an ambient workspace
+        return target
 
 
 def _supervisor_log_path(ws) -> Path:
@@ -89,6 +99,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("task_brief")
     parser.add_argument("--workspace-id", dest="workspace_id", default="")
     parser.add_argument("--mode", default="background")
+    parser.add_argument("--mission-id", dest="mission_id", default="")
+    parser.add_argument("--title", default="")
+    parser.add_argument("--provider", default="")
+    parser.add_argument("--model", default="")
+    parser.add_argument("--reasoning", default="",
+                        choices=["", "low", "medium", "high", "xhigh", "max"])
+    parser.add_argument("--continue-task", dest="continue_task", default="")
     return parser
 
 
@@ -98,36 +115,37 @@ def main(argv: list[str] | None = None) -> int:
         mode = str(args.mode or "background").strip().lower()
         if mode != "background":
             raise DelegationError(400, f"unsupported mode {mode!r}: only 'background' is implemented")
+        if os.environ.get("AGENTS_JOB_TASK_ID", "").strip():
+            raise DelegationError(
+                403, "a specialist does not hand out work; report what is missing, the lead decides")
         ws = _resolve_workspace(args.workspace_id)
         conn = connect(ws.dir / "store.db", check_same_thread=False)
         try:
             ensure_domains(conn)
-            delegate_kwargs: dict = {}
             parent_mode = os.environ.get("KLANKER_TURN_MODE", "").strip().lower()
-            if parent_mode in ("ask", "plan", "bypass"):
-                # The signed a2a envelope metadata is the durable lane for the
-                # policy mode; pass it when the collaborator accepts it (the
-                # supervisor env propagation above covers the rest).
-                import inspect as _inspect
-
-                params = _inspect.signature(delegate_task).parameters
-                if "turn_mode" in params:
-                    delegate_kwargs["turn_mode"] = parent_mode
-                elif "payload_metadata" in params:
-                    delegate_kwargs["payload_metadata"] = {"turn_mode": parent_mode}
             receipt = delegate_task(
                 ws,
                 conn,
                 specialist=str(args.specialist or ""),
                 task_brief=str(args.task_brief or ""),
                 supervise=False,
-                **delegate_kwargs,
+                mission_id=args.mission_id.strip(),
+                title=args.title.strip(),
+                provider=args.provider.strip(),
+                model=args.model.strip(),
+                reasoning=args.reasoning,
+                continue_task=args.continue_task.strip(),
+                turn_mode=parent_mode if parent_mode in ("ask", "plan", "bypass") else "",
+                origin_session=os.environ.get("AGENTS_PARENT_SESSION", "").strip(),
+                origin_ws=_origin_workspace(ws),
             )
         finally:
             conn.close()
         try:
             proc = spawn_delegate_supervisor(ws, receipt["message_id"])
         except Exception as exc:  # noqa: BLE001 - process-spawn failure is one loud tool error
+            forget_origin(ws, receipt["task_id"])
+            finish_job(ws, receipt["task_id"], status="failed", error=str(exc), exit_code=1)
             raise DelegationError(500, f"delegation supervisor spawn failed: {exc}") from exc
         out = {
             "ok": True,
@@ -137,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
             "delegate": f"a2a:{receipt['message_id']}",
             "session": f"delegation:{receipt['task_id']}",
             "state": "running",
+            "round": receipt.get("round") or 1,
+            "note": "The result comes back into this chat by itself. End your turn.",
             "mission_id": receipt["mission_id"],
             "task_id": receipt["task_id"],
             "message_id": receipt["message_id"],

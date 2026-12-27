@@ -24,7 +24,7 @@ type Props = {
   workspaceLabel?: string;
   workspaceLabelOf?: (workspaceId: string) => string;
   sessions?: SessionRow[];
-  onOpenSession?: (sessionId: string, missionId?: string, missionTitle?: string) => void;
+  onOpenSession?: (sessionId: string, missionId?: string, missionTitle?: string, workspace?: string, specialist?: string) => void;
   onOpenTopicChat?: (missionId: string, primarySession?: string) => void;
 };
 
@@ -88,7 +88,7 @@ function MissionRow({
   onOpen: (id: string) => void;
   labelForWorkspace: (workspaceId: string) => string;
   sessions?: SessionRow[];
-  onOpenSession?: (sessionId: string, missionId?: string, missionTitle?: string) => void;
+  onOpenSession?: (sessionId: string, missionId?: string, missionTitle?: string, workspace?: string, specialist?: string) => void;
   onOpenTopicChat?: (missionId: string, primarySession?: string) => void;
   topicJobs: MissionJob[];
   cancelJob: (job: MissionJob) => void;
@@ -225,7 +225,7 @@ function MissionSection({
   onOpen: (id: string) => void;
   labelForWorkspace: (workspaceId: string) => string;
   sessions?: SessionRow[];
-  onOpenSession?: (sessionId: string, missionId?: string, missionTitle?: string) => void;
+  onOpenSession?: (sessionId: string, missionId?: string, missionTitle?: string, workspace?: string, specialist?: string) => void;
   onOpenTopicChat?: (missionId: string, primarySession?: string) => void;
   topicJobsByMission: Map<string, MissionJob[]>;
   cancelJob: (job: MissionJob) => void;

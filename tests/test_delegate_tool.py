@@ -195,7 +195,7 @@ def test_delegate_supervisor_executes_once_and_finalizes(ws, conn, monkeypatch, 
         return {"reply_text": "summary complete"}
 
     monkeypatch.setattr(delegate_supervisor, "make_loop_turn_executor",
-                        lambda *, workspace, timeout_sec: executor)
+                        lambda *, workspace, timeout_sec, watch: executor)
     rc = delegate_supervisor.main(["w1", receipt["message_id"]])
     assert rc == 0
     outcome = json.loads(capsys.readouterr().out.strip())
@@ -322,7 +322,7 @@ def test_delegate_supervisor_lost_race_watches_without_reexecuting(ws, conn, mon
         return {"reply_text": "must never run"}
 
     monkeypatch.setattr(delegate_supervisor, "make_loop_turn_executor",
-                        lambda *, workspace, timeout_sec: executor)
+                        lambda *, workspace, timeout_sec, watch: executor)
     box = {}
 
     def run():
@@ -358,7 +358,7 @@ def test_delegate_supervisor_timeout_becomes_failed(ws, conn, monkeypatch):
         lease_sec=600, issued_at=now, nonce="abcdef0123456789")
     record_a2a_claim(conn, foreign_claim, state="running", now=now)
     monkeypatch.setattr(delegate_supervisor, "make_loop_turn_executor",
-                        lambda *, workspace, timeout_sec: lambda *_a: {"reply_text": "never"})
+                        lambda *, workspace, timeout_sec, watch: lambda *_a: {"reply_text": "never"})
     monkeypatch.setattr(delegate_supervisor, "_timeout_sec", lambda: 0)
     monkeypatch.setattr(delegation, "CLAIM_WATCH_MIN_SEC", 0)
     monkeypatch.setattr(delegation, "CLAIM_WATCH_MARGIN_SEC", 0)

@@ -250,7 +250,8 @@ def is_dispatched_specialist_turn(ws: object, args: list[str]) -> bool:
     try:
         from .specialists import get_specialist, main_client_persona_id
 
-        if persona == main_client_persona_id(ws):
+        # "default" is the plain chat of a workspace; old manifests call it a specialist.
+        if persona in ("default", main_client_persona_id(ws)):
             return False
         return get_specialist(ws, persona) is not None
     except Exception:  # noqa: BLE001 - unproven specialist identity stays orchestrator-side
@@ -264,9 +265,18 @@ def apply_orchestrator_mode(ws: object, args: list[str]) -> str:
     jobs and background execution always receive full execution tools. The
     explicit inline escape hatch is for emergency/CLI debugging only.
     """
-    specialist = is_dispatched_specialist_turn(ws, args)
-    enabled = not specialist and not _flag_enabled("KLANKER_ORCHESTRATOR_INLINE")
-    mode = "1" if enabled else "0"
+    if os.environ.get("AGENTS_JOB_TASK_ID", "").strip():
+        mode = "worker"
+    elif is_dispatched_specialist_turn(ws, args) or _flag_enabled("KLANKER_ORCHESTRATOR_INLINE"):
+        mode = "0"
+    else:
+        mode = "lead"
+        from .staff import introduce
+
+        try:
+            introduce(ws)
+        except OSError as exc:
+            log.warning("built-in roles not written: %s", exc)
     os.environ["AGENTS_ORCHESTRATOR_MODE"] = mode
     return mode
 
@@ -281,9 +291,14 @@ def route_completed_turn(ws: object, args: list[str], returncode: int) -> dict:
     """
     if int(returncode or 0) != 0 or is_dispatched_specialist_turn(ws, args):
         return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
+    from .job_results import MARK
+    from .orchestrator_home import is_home_session
+
     channel = channel_from_argv(args).strip().lower()
     session = session_from_argv(args).strip()
     message = message_from_argv(args).strip()
+    if is_home_session(session) or message.startswith(MARK):
+        return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
     if not session or not message or session.startswith("routine:") or channel in {"bg", "routine", "delegation"}:
         return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
     conn = None
@@ -316,6 +331,41 @@ def apply_unbounded_env(args: list[str]) -> list[str]:
     if enabled and "--unbounded" not in args:
         args.append("--unbounded")
     return args
+
+
+def arm_job_tools(args: list[str]) -> None:
+    """Commands the harness tools of this turn call back into klanker with."""
+    # Gate env is armed unconditionally: the in-process hook covers this
+    # process, and delegate/persona children read the env template — a
+    # missing var runs their first host-local tool unbound (klanker#155).
+    os.environ.setdefault(
+        "AGENTS_SESSION_BIND_CMD",
+        f'"{sys.executable}" -m klanker.session _session-gate '
+        "{session} {tool}")
+    # The harness specialist tool runs in a fresh subprocess and cannot
+    # import klanker's canonical delegation lane. This argv-template seam
+    # hands every serve/web/Telegram/CLI turn the durable signed dispatcher.
+    os.environ.setdefault(
+        "AGENTS_SPECIALIST_DISPATCH_CMD",
+        f'"{sys.executable}" -m klanker.delegate_tool')
+    os.environ.setdefault("AGENTS_JOB_CMD", f'"{sys.executable}" -m klanker.job_cmd')
+    _sess = session_from_argv(args)
+    if _sess:
+        os.environ.setdefault("AGENTS_PARENT_SESSION", _sess)
+
+
+def prepare(args: list[str]) -> None:
+    """Set up a turn that a foreign ACP agent runs (``AGENTS_ACP_PREPARE``).
+
+    Such a turn never reaches :func:`main`; without this the agent does not
+    know that it leads a chat or works on a job, and has no tools for it.
+    """
+    from agents_workspace import Workspace
+
+    ws = Workspace.from_env()
+    os.environ.setdefault("AGENTS_MODULES_DIR", str(ws.modules))
+    apply_orchestrator_mode(ws, args)
+    arm_job_tools(args)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -358,22 +408,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: --system is not a readable file: {system}", file=sys.stderr)
         return 2
     propagate_turn_context(args)
-    # Gate env is armed unconditionally: the in-process hook covers this
-    # process, and delegate/persona children read the env template — a
-    # missing var runs their first host-local tool unbound (klanker#155).
-    os.environ.setdefault(
-        "AGENTS_SESSION_BIND_CMD",
-        f'"{sys.executable}" -m klanker.session _session-gate '
-        "{session} {tool}")
-    # The harness specialist tool runs in a fresh subprocess and cannot
-    # import klanker's canonical delegation lane. This argv-template seam
-    # hands every serve/web/Telegram/CLI turn the durable signed dispatcher.
-    os.environ.setdefault(
-        "AGENTS_SPECIALIST_DISPATCH_CMD",
-        f'"{sys.executable}" -m klanker.delegate_tool')
-    _sess = session_from_argv(args)
-    if _sess:
-        os.environ.setdefault("AGENTS_PARENT_SESSION", _sess)
+    arm_job_tools(args)
     apply_approval_env(telegram=False)
     try:
         from runner.loop import main as loop_main

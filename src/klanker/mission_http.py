@@ -4,6 +4,7 @@ Routes:
 
 - ``GET  /v1/missions?status=&workspace=`` — list across host workspaces
 - ``POST /v1/missions`` — explicit mission creation ``{"workspace", "title", ...}``
+- ``GET  /v1/missions/home`` — the home chat: ``{"workspace", "session_id"}``
 - ``GET  /v1/missions/<id>`` — one mission projection
 - ``PATCH /v1/missions/<id>`` — manual meta edit (+ optional lock flips)
 - ``POST /v1/missions/<id>/merge`` — ``{"target_id": "..."}``
@@ -39,6 +40,8 @@ from agents_store import mission_store
 from agents_store.db import connect
 
 from .mission_distiller import emit_current_mission_changed
+from .orchestrator_home import home_session_id, home_workspace, record_route
+from .ownership import owner_uid
 from .mission_router import (
     _create_orchestrator_mission,
     _orch_result,
@@ -408,6 +411,11 @@ def _route_input(h: Any) -> None:
                 created["session_id"], "cross-workspace-create", str(result.get("via") or "fallback"),
             )
         result["workspace"] = str(ws.id)
+        if body.get("from_home") and str(result.get("action") or "") in ("attach", "create"):
+            home = home_workspace(host)
+            uid = str(owner_uid(host, create=False) or "")
+            record_route(home, home_session_id(uid), text, result,
+                         label=str(getattr(ws, "label", "") or ""), user_id=uid)
         h._write_json(result, 200)
     finally:
         if conn is not None:
@@ -430,6 +438,15 @@ def _dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
     mission_id = urllib.parse.unquote(parts[3]) if len(parts) >= 4 else ""
     if not mission_id:
         h.send_error(404, "unknown mission route")
+        return True
+    if parts[3:] == ["home"] and method == "GET":
+        host = _host()
+        home = home_workspace(host)
+        if home is None:
+            h.send_error(404, "no workspace yet")
+            return True
+        uid = str(owner_uid(host, create=False) or "")
+        h._write_json({"ok": True, "workspace": str(home.id), "session_id": home_session_id(uid)}, 200)
         return True
     if len(parts) == 4:
         if method == "GET":

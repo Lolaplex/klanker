@@ -38,7 +38,7 @@ import { Dialog } from "./components/ui/Dialog";
 import { createDeltaQueue } from "./chatPersist";
 import { appendComposerDraft } from "./composerDraft";
 import type { ActiveMissionRow, SessionRow } from "./components/KlankerList";
-import { cancelMissionJob, listMissionJobs } from "./services/missionControl";
+import { cancelMissionJob, jobSessionsOrderedByChat, listMissionJobs } from "./services/missionControl";
 import { upsertDelegationChip, upsertJobChip, type DelegationChip } from "./services/delegationChips";
 import { actOnNeedsYou } from "./services/needsYouApi";
 import {
@@ -86,11 +86,11 @@ const PersonaEditorModal = lazy(() => import("./components/PersonaEditorModal").
 const InstanceSheet = lazy(() => import("./components/InstanceSheet").then((m) => ({ default: m.InstanceSheet })));
 const AddWorkspaceModal = lazy(() => import("./components/AddWorkspaceModal").then((m) => ({ default: m.AddWorkspaceModal })));
 const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
-const OrchestratorTargetChip = lazy(() =>
-  import("./components/OrchestratorWorkspacesStrip").then((mod) => ({ default: mod.OrchestratorTargetChip })),
-);
 const OrchestratorCommandOrgan = lazy(() =>
   import("./components/OrchestratorCommandOrgan").then((mod) => ({ default: mod.OrchestratorCommandOrgan })),
+);
+const OrchestratorAskDialog = lazy(() =>
+  import("./components/OrchestratorAskDialog").then((mod) => ({ default: mod.OrchestratorAskDialog })),
 );
 const OrchestratorWorkspacesView = lazy(() =>
   import("./components/OrchestratorWorkspacesView").then((mod) => ({ default: mod.OrchestratorWorkspacesView })),
@@ -169,7 +169,7 @@ import {
   readTurnMode,
   applyUnboundedPayload,
 } from "./services/turnMode";
-import { markSessionRead } from "./readState";
+import { isSessionUnread, markSessionRead, sessionReadKey } from "./readState";
 import { newestSession } from "./sidebarTime";
 import { useShellMode } from "./shellMode";
 import { readThemePreference, resolveMode, setThemePreference } from "./theme";
@@ -191,6 +191,8 @@ type TopicMissionRow = {
   primary_session?: string;
   active?: boolean;
   running_jobs?: number;
+  workspace?: string;
+  activity_at?: string;
 };
 
 function loadedSettings(loaded: DesktopSettings): DesktopSettings {
@@ -226,12 +228,35 @@ function normalizePickOptions(pick: ChatPick, pickKey: string): ChatPick {
   return { ...pick, options };
 }
 
+type TurnAttachments = { data: string; mime?: string; name?: string }[];
+/** Cache scope for reads that span every workspace; never a workspace id. */
+const ALL_WORKSPACES = "*";
+/** Input the router could not place: held until the user names a workspace. */
+interface RouteAsk {
+  chatId: string;
+  text: string;
+  attachments?: TurnAttachments;
+  candidates: { id: string; label: string; shared: boolean }[];
+}
+/** Turn routed into another workspace, sent once that context is live. */
+interface RoutedSend {
+  ws: string;
+  persona: string;
+  session: string;
+  text: string;
+  attachments?: TurnAttachments;
+  pick?: ChatPick;
+}
+
 export function App() {
   const [activeInstance, setActiveInstance] = useState<KlankerInstance | null>(null);
   const { mode: shellMode, setMode: setShellMode } = useShellMode();
   const [activeTopic, setActiveTopic] = useState<{ missionId: string; title: string; sessionId: string } | null>(null);
   const [onboardingHandoff, setOnboardingHandoff] = useState<null | "providers" | "persona">(null);
-  const orchestratorChatIdRef = useRef("");
+  // Where the command stream lives. Routed topics may open in another
+  // workspace, so "back" needs the full address, not just the chat id.
+  const [routeAsk, setRouteAsk] = useState<RouteAsk | null>(null);
+  const [routedSend, setRoutedSend] = useState<RoutedSend | null>(null);
   // Canonical user-plane id used to partition server-side model picks. Empty
   // means "owner" on the relay; once the profile resolves the explicit id is
   // sent so the same user does not depend on each remote host's owner default.
@@ -452,6 +477,7 @@ export function App() {
   // chatProviderScopeRef below) and are read live on every poll.
   const approvalsSessionRef = useRef("");
   const approvalsDeviceRef = useRef("");
+  const approvalsJobSessionsRef = useRef<string[]>([]);
   const approvals = useApprovals({
     activeInstance,
     status: herdStatus,
@@ -459,6 +485,7 @@ export function App() {
     sseHealthy,
     sessionRef: approvalsSessionRef,
     deviceRef: approvalsDeviceRef,
+    sessionsRef: approvalsJobSessionsRef,
   });
   const relayCompat = useRelayCompat({ activeInstance, managedId: inst.managedId, herd: inst.herd });
 
@@ -680,13 +707,15 @@ export function App() {
     }
     return rows;
   }, [missionJobsSwr.data, archivedMissionIds, effectiveSelWs]);
+  // The orchestrator shows topics of every workspace; chat mode stays scoped.
+  const topicScope = shellMode === "orchestrator" ? ALL_WORKSPACES : effectiveSelWs;
   const missionRowsSwr = useSWR(
-    activeInstance && effectiveSelWs ? swrKey(activeInstance.id, effectiveSelWs, "mission-rows") : "",
+    activeInstance && topicScope ? swrKey(activeInstance.id, topicScope, "mission-rows") : "",
     async (): Promise<TopicMissionRow[]> => {
       if (!activeInstance) return [];
       const r = await apiRequest<{ missions?: Record<string, unknown>[] }>(
         activeInstance,
-        `/v1/missions?workspace=${encodeURIComponent(effectiveSelWs)}`
+        topicScope === ALL_WORKSPACES ? "/v1/missions" : `/v1/missions?workspace=${encodeURIComponent(topicScope)}`
       );
       return (Array.isArray(r.missions) ? r.missions : []).map((row) => {
         const meta = row.meta && typeof row.meta === "object" ? row.meta as Record<string, unknown> : {};
@@ -698,11 +727,21 @@ export function App() {
           status,
           primary_session: typeof row.primary_session === "string" && row.primary_session ? row.primary_session : undefined,
           active: ["active", "waiting", "blocked"].includes(status),
+          workspace: String(row.workspace || "") || undefined,
+          activity_at: [meta.updated_at, ...(Array.isArray(row.milestones) ? row.milestones : [])
+            .map((item) => (item as { ts?: unknown } | null)?.ts)]
+            .map((ts) => String(ts || "")).sort((a, b) => (Date.parse(b) || 0) - (Date.parse(a) || 0))[0] || undefined,
         };
       }).filter((row) => row.mission_id);
     },
     { ttlMs: 15_000, persist: "session" }
   );
+  // The orchestrator's own lasting chat, the layer above all topics.
+  const home = useSWR(
+    swrKey(activeInstance?.id || "", "", "orchestrator-home"),
+    () => apiRequest<{ workspace: string; session_id: string }>(activeInstance!, "/v1/missions/home"),
+    { ttlMs: 60_000, refreshIntervalMs: 60_000, persist: "session", enabled: !!activeInstance },
+  ).data;
   const topicMissions = useMemo(() => {
     const runningByMission = new Map<string, number>();
     for (const job of missionJobsSwr.data || []) {
@@ -714,17 +753,16 @@ export function App() {
     return (missionRowsSwr.data ?? []).map((row) => ({
       ...row,
       running_jobs: runningByMission.get(row.mission_id) || 0,
+      running: Boolean(row.primary_session && turnBusy[busyKey(row.workspace || effectiveSelWs, row.primary_session)]),
+      workspace_label: topicScope === ALL_WORKSPACES && tree.workspaces.length > 1 && row.workspace
+        ? workspaceLabelOf(row.workspace)
+        : undefined,
     }));
-  }, [missionRowsSwr.data, missionJobsSwr.data]);
+  }, [missionRowsSwr.data, missionJobsSwr.data, topicScope, turnBusy, effectiveSelWs, tree.workspaces.length, workspaceLabelOf]);
   const jobBackedMissionCount = useMemo(
     () => activeMissions.filter((row) => row.status === "running" || row.status === "waiting").length,
     [activeMissions]
   );
-  // New relays expose the curated mission projection. Older relays do not:
-  // the badge falls back to the same durable job rows the drawer renders.
-  const activeMissionCount = missionRowsSwr.data
-    ? topicMissions.filter((row) => row.active).length
-    : jobBackedMissionCount;
   const openMissionsTab = useCallback(() => {
     setActivePluginTab(MISSIONS_TAB_KEY);
   }, []);
@@ -997,6 +1035,13 @@ export function App() {
 
   const bucket = selKey ? chats[selKey] : undefined;
   const openChat = bucket?.items.find((item) => item.id === bucket.openId) ?? bucket?.items[0] ?? null;
+  // The badge counts topics with news, so opening one lowers it. Older relays
+  // have no topic projection: there it falls back to the running jobs.
+  const openTopicKey = openChat?.session ? sessionReadKey(selWs, openChat.session) : "";
+  const activeMissionCount = missionRowsSwr.data
+    ? topicMissions.filter((row) => row.active
+      && isSessionUnread(row.workspace || effectiveSelWs, row.primary_session || "", row.activity_at, openTopicKey)).length
+    : jobBackedMissionCount;
   const firstChatTraceMarked = useRef(false);
   useEffect(() => {
     if (!openChat || firstChatTraceMarked.current) return;
@@ -1034,12 +1079,6 @@ export function App() {
     }
     return out;
   }, [tree.workspaces, tree.sessionRowsOf, selPersona, tree.serverSessions, tree.sessionTitles, chats]);
-
-  useEffect(() => {
-    if (shellMode === "orchestrator" && !activeTopic && openChat?.id) {
-      orchestratorChatIdRef.current = openChat.id;
-    }
-  }, [shellMode, activeTopic, openChat?.id]);
 
   useEffect(() => {
     if (selWs && openChat?.session && openChat.messages.length) markSessionRead(selWs, openChat.session);
@@ -1120,6 +1159,7 @@ export function App() {
   chatProviderScopeRef.current = chatProviderScope;
   approvalsSessionRef.current = openChat?.session || "";
   approvalsDeviceRef.current = chatHostBinding.host || "";
+  approvalsJobSessionsRef.current = jobSessionsOrderedByChat(missionJobsSwr.data || [], openChat?.session || "");
   useEffect(() => {
     wireSwrInvalidations();
   }, []);
@@ -1524,6 +1564,7 @@ export function App() {
         const ws = ev.workspace || selWs;
         if (activeInstance && ws) {
           invalidateSWR(swrKey(activeInstance.id, ws, "mission-rows"));
+          invalidateSWR(swrKey(activeInstance.id, ALL_WORKSPACES, "mission-rows"));
           invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
         }
       } else if (ev.kind === "workspace.changed" || ev.kind === "session.changed" || ev.kind === "store.changed" || ev.kind === "sync.state") {
@@ -1557,6 +1598,7 @@ export function App() {
         const ws = ev.workspace || selWs;
         if (activeInstance && ws) {
           invalidateSWR(swrKey(activeInstance.id, ws, "mission-rows"));
+          invalidateSWR(swrKey(activeInstance.id, ALL_WORKSPACES, "mission-rows"));
           invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
         }
       } else if (ev.kind === "approval.changed") {
@@ -1698,11 +1740,15 @@ export function App() {
       .catch(() => onSelected?.());
   };
 
-  const openRoutedSession = (sessionId: string, missionId = "", missionTitle = "") => {
-    const ws = selWsRef.current || effectiveSelWs;
-    const persona = selPersonaRef.current || "default";
+  // Topic chats and the orchestrator belong to the workspace's own persona, not
+  // to whoever was opened last (that may be a specialist's conversation).
+  const defaultPersonaOf = (ws: string) => tree.workspaces.find((w) => w.id === ws)?.default_persona || "default";
+
+  const openRoutedSession = (sessionId: string, missionId = "", missionTitle = "", workspace = "", specialist = "") => {
+    const ws = workspace || selWsRef.current || effectiveSelWs;
     if (!ws || !sessionId) return;
-    if (!activeTopic && openChat?.id) orchestratorChatIdRef.current = openChat.id;
+    const persona = specialist || defaultPersonaOf(ws);
+    if (ws !== selWsRef.current) tree.expandWs(ws);
     const row = topicMissions.find((m) => m.mission_id === missionId || m.primary_session === sessionId);
     setActivePluginTab(null);
     setPrimaryView("herder");
@@ -1719,7 +1765,34 @@ export function App() {
     const sessionId = primarySession || row?.primary_session
       || (activeTopic?.missionId === missionId ? activeTopic.sessionId : "")
       || mintSessionId();
-    openRoutedSession(sessionId, missionId, row?.title || missionId);
+    openRoutedSession(sessionId, missionId, row?.title || missionId, row?.workspace);
+  };
+
+  const handleTopicAction = async (action: "rename" | "done" | "archive", topic: { mission_id: string; title: string }) => {
+    const host = activeInstance;
+    if (!host) return;
+    let patch: { title?: string; title_locked?: boolean; status?: string } = { status: action === "done" ? "done" : "archived" };
+    if (action === "rename") {
+      const answer = await dialogs.prompt(tr('Rename topic "{name}"', { name: topic.title }), { value: topic.title, okLabel: tr("Rename") });
+      const title = answer?.trim();
+      if (!title || title === topic.title) return;
+      // Locked: a name the user picked is never overwritten by auto titling.
+      patch = { title, title_locked: true };
+    }
+    try {
+      await apiRequest(host, `/v1/missions/${encodeURIComponent(topic.mission_id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      // The user's own change is no news.
+      const row = topicMissions.find((item) => item.mission_id === topic.mission_id);
+      if (row?.primary_session) markSessionRead(row.workspace || effectiveSelWs, row.primary_session);
+      invalidateSWR(swrKey(host.id, effectiveSelWs, "mission-rows"));
+      invalidateSWR(swrKey(host.id, ALL_WORKSPACES, "mission-rows"));
+    } catch (e) {
+      setWsNote(`${topic.title}: ${e instanceof Error ? e.message : e}`);
+    }
   };
 
   // Pairing from this computer: listen on the network from now on, so the
@@ -1730,18 +1803,31 @@ export function App() {
   };
 
   const backToOrchestrator = () => {
-    const ws = selWsRef.current || effectiveSelWs;
-    const persona = selPersonaRef.current || "default";
-    const returnId = orchestratorChatIdRef.current;
     setActiveTopic(null);
     setActivePluginTab(null);
     setPrimaryView("herder");
-    if (!ws) return;
-    const key = `${ws} ${persona}`;
-    const exists = returnId && (chatsRef.current[key]?.items || []).some((item) => item.id === returnId);
-    if (exists) selectChat(ws, persona, returnId, true);
-    else newChat(ws, persona);
+    if (home) {
+      selectChat(home.workspace, defaultPersonaOf(home.workspace), home.session_id, true);
+      return;
+    }
+    const ws = selWsRef.current || effectiveSelWs;
+    if (ws) newChat(ws, defaultPersonaOf(ws));
   };
+
+  // A start without an open chat lands in the orchestrator's chat.
+  useEffect(() => {
+    if (home && shellMode === "orchestrator" && !activeTopic && (!openChat || openChat.draft)) backToOrchestrator();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the home chat becomes known
+  }, [home?.session_id]);
+
+  // Reload restore: the surviving open chat is a topic's primary session —
+  // re-enter the topic so new text stays in it instead of routing again.
+  // Leaving the topic swaps the open session, so this cannot resurrect it.
+  useEffect(() => {
+    if (shellMode !== "orchestrator" || activeTopic || !openChat?.session) return;
+    const row = topicMissions.find((m) => m.primary_session === openChat.session);
+    if (row) setActiveTopic({ missionId: row.mission_id, title: row.title, sessionId: openChat.session });
+  }, [shellMode, activeTopic, openChat?.session, topicMissions]);
 
   const handleRailSelectSession = (row: SessionRow) => {
     const ws = selWsRef.current || effectiveSelWs;
@@ -1824,6 +1910,8 @@ export function App() {
     if (mode === "chat") {
       setActivePluginTab(null);
       setPrimaryView("herder");
+    } else {
+      backToOrchestrator();
     }
   };
 
@@ -2102,10 +2190,15 @@ export function App() {
     persistChatModelPick(pickKey, nextPick, openChat?.session || "");
   }, [activeInstance?.provider, chatProviders, openChat?.session, persistChatModelPick, pickKey, pushToast]);
 
+  // A specialist's conversation leads back to the topic it works for.
+  const jobTopic = activeTopic?.sessionId.startsWith("a2a-")
+    ? topicMissions.find((row) => row.mission_id === activeTopic.missionId && row.primary_session)
+    : undefined;
+
   const handleSendMessage = async (
     text: string,
     attachments?: { data: string; mime?: string; name?: string }[],
-    opts?: { command?: boolean; reuseAssistant?: boolean }
+    opts?: { command?: boolean; reuseAssistant?: boolean; workspace?: string; pick?: ChatPick }
   ) => {
     const inst0 = activeInstance;
     if (!inst0) return;
@@ -2122,6 +2215,12 @@ export function App() {
         if (b.items.some((i) => i.id === chatId)) return prev;
         return { ...prev, [selKey]: { openId: chatId, items: [...b.items, chat!] } };
       });
+    }
+    if (chat.session.startsWith("a2a-")) {
+      const own = chat.id;
+      setChats((prev) => mapChat(prev, selKey, own, (item) => ({ ...item, input: text })));
+      pushToast(tr("This conversation belongs to the specialist. Write to the orchestrator; it passes things on."), "info");
+      return;
     }
     const asCommand = !!opts?.command;
     const userMessage: ChatMessage = {
@@ -2144,27 +2243,48 @@ export function App() {
       && trimmedText
       && !trimmedText.startsWith("/")
     ) {
+      const sourceChatId = chat.id;
+      const restoreInput = () =>
+        setChats((prev) => mapChat(prev, selKey, sourceChatId, (item) => ({ ...item, input: text })));
+      const requested = opts?.workspace
+        || (tree.workspaces.length > 1 ? "auto" : effectiveSelWs);
       let routed = null as Awaited<ReturnType<typeof api.routeOrchestrator>> | null;
       try {
         routed = await api.routeOrchestrator(inst0, {
-          workspace: selWs || undefined,
+          workspace: requested || undefined,
+          current: effectiveSelWs || undefined,
           text,
           has_attachments: (attachments?.length ?? 0) > 0,
+          from_home: !!home && chat.session === home.session_id,
           provider: displayedChatPick?.provider || undefined,
           model: displayedChatPick?.model || undefined,
         });
       } catch {
         routed = null;
       }
+      // Never fall back to the visible workspace when another one (or none)
+      // was meant: an unrouted input must not run in the wrong context.
+      if (!routed && requested !== effectiveSelWs) {
+        restoreInput();
+        pushToast(tr("Routing failed — nothing was sent."), "error");
+        return;
+      }
+      if (routed?.action === "ask") {
+        restoreInput();
+        setRouteAsk({ chatId: sourceChatId, text, attachments, candidates: routed.candidates ?? [] });
+        return;
+      }
+      setRouteAsk(null);
       if (routed && (routed.action === "attach" || routed.action === "create") && routed.session_id) {
         invalidateSWR(swrKey(id, effectiveSelWs, "mission-rows"));
+        invalidateSWR(swrKey(id, ALL_WORKSPACES, "mission-rows"));
         invalidateSWR(swrKey(id, effectiveSelWs, "mission-jobs"));
         const sourceChat = chat;
         const orchestratorSession = sourceChat.session || mintSessionId();
         const targetSession = routed.session_id;
         const missionId = routed.mission_id || "";
         const missionTitle = routed.mission_title || "Topic";
-        orchestratorChatIdRef.current = sourceChat.id;
+        const targetWs = routed.workspace || effectiveSelWs;
         const routeMessage: ChatMessage = {
           id: crypto.randomUUID(),
           role: "klanker",
@@ -2175,8 +2295,23 @@ export function App() {
             mission_id: missionId,
             mission_title: missionTitle,
             session_id: targetSession,
+            workspace: targetWs,
+            workspace_label: tree.workspaces.length > 1 ? workspaceLabelOf(targetWs) : undefined,
           },
         };
+        if (targetWs !== effectiveSelWs) {
+          setChats((prev) => mapChat(prev, selKey, sourceChat.id, (item) => ({
+            ...item,
+            session: orchestratorSession,
+            draft: false,
+            input: "",
+            messages: [...item.messages, userMessage, routeMessage],
+          })));
+          const persona = defaultPersonaOf(targetWs);
+          openRoutedSession(targetSession, missionId, missionTitle, targetWs);
+          setRoutedSend({ ws: targetWs, persona, session: targetSession, text, attachments, pick: displayedChatPick });
+          return;
+        }
         const existingTarget = current?.items.find((item) => item.session === targetSession || item.id === targetSession);
         const targetChat = (existingTarget
           ? { ...existingTarget, session: targetSession, draft: false }
@@ -2294,6 +2429,9 @@ export function App() {
           await persistChatModelPick(pickKey, pick, session);
         }
       }
+      // A cross-workspace dispatch keeps the model the user saw when sending;
+      // a remote host has its own provider list, so it keeps its default.
+      if (!pick?.provider && opts?.pick && chatProviderScopeRef.current.kind !== "remote") pick = opts.pick;
       const resolved = resolveTurnProvider({
         providers: chatProviders,
         pick,
@@ -2884,6 +3022,18 @@ export function App() {
         }
       }
     }
+    for (const topic of topicMissions) {
+      rows.push({
+        id: `topic-${topic.mission_id}`,
+        section: tr("Topics"),
+        label: topic.title,
+        hint: topic.workspace_label,
+        run: () => openTopicMission(topic.mission_id, topic.primary_session),
+      });
+    }
+    for (const [view, label] of [["missions", "Topics"], ["specialists", "Specialists"], ["workspaces", "Workspaces"], ["plugins", "Plugins"]] as const) {
+      rows.push({ id: `view-${view}`, section: tr("Go to"), label: tr(label), run: () => selectPrimaryView(view) });
+    }
     for (const w of tree.workspaces) {
       rows.push({ id: `ws-${w.id}`, section: tr("Workspaces"), label: w.label || w.id, run: () => { switchWorkspaceContext(w.id); selectPrimaryView("herder"); } });
     }
@@ -2904,7 +3054,7 @@ export function App() {
     );
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tree.workspaces, tree.personasOf, tree.sessionRowsOf, openChat?.id, openChat?.session, messages.length, isLoadingTurn, workbenchOpen, selWs, selPersona, headerChatTitle, exportOpenChat, forkChat, toggleTheme, pushToast]);
+  }, [topicMissions, tree.workspaces, tree.personasOf, tree.sessionRowsOf, openChat?.id, openChat?.session, messages.length, isLoadingTurn, workbenchOpen, selWs, selPersona, headerChatTitle, exportOpenChat, forkChat, toggleTheme, pushToast]);
 
   const activeFace = useSyncExternalStore(
     subscribeLooks,
@@ -2935,17 +3085,18 @@ export function App() {
     note: hostNote,
     onSwitch: (id: string) => void handleSwitchHost(id),
   } : null;
-  const orchestratorChip = shellMode === "orchestrator" && tree.workspaces.length > 1 && selectedWsRow ? (
-    <Suspense fallback={null}>
-      <OrchestratorTargetChip
-        workspaces={tree.workspaces}
-        activeWs={selectedWsRow}
-        badgeOf={wsBadgeOf}
-        onSwitchWorkspace={switchWorkspaceContext}
-      />
-    </Suspense>
-  ) : undefined;
-  const composerHostControl = orchestratorChip;
+  // The turn pipeline reads workspace, persona, host and picks from render
+  // state, so a cross-workspace turn starts only after that state switched.
+  const routedReady = Boolean(
+    routedSend && routedSend.ws === selWs && routedSend.persona === (selPersona || "default")
+    && openChat?.session === routedSend.session && (wsHosts || tree.workspaces.length <= 1)
+  );
+  useEffect(() => {
+    if (!routedReady || !routedSend) return;
+    setRoutedSend(null);
+    void handleSendMessage(routedSend.text, routedSend.attachments, { pick: routedSend.pick });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routedReady, routedSend]);
   const selectedPersonaRow = tree.personasOf(selWs)?.find((p) => p.id === selPersona);
   const personaLabel = personaVisibleLabel(selectedPersonaRow, selPersona);
   const pendingName = namingPersona && namingPersona.workspaceId === selWs ? namingPersona : null;
@@ -3461,7 +3612,10 @@ export function App() {
       <div className="flex min-h-0 flex-1">
         <PrimaryRail
           active={railActiveView}
-          onSelect={selectPrimaryView}
+          onSelect={(view) => {
+            if (view === "herder" && shellMode === "orchestrator") backToOrchestrator();
+            else selectPrimaryView(view);
+          }}
           onOpenSearch={() => setPaletteOpen(true)}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
@@ -3488,6 +3642,7 @@ export function App() {
           onNewChatInWorkspace={handleRailNewChatInWorkspace}
           topicMissions={topicMissions}
           onOpenTopicMission={openTopicMission}
+          onTopicAction={(action, topic) => void handleTopicAction(action, topic)}
           {...workspaceContextMenu}
         />
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
@@ -3581,18 +3736,17 @@ export function App() {
                   ) : (
                   <ChatConsole
                     key={`${activeInstance.id}:${openChat?.id ?? ""}`}
-                    orchestratorHeader={shellMode === "orchestrator" && !activeTopic ? {
+                    orchestratorHeader={shellMode === "orchestrator" && !activeTopic && !messages.length ? {
                       title: tr("What should {name} route?", { name: mainClient.name || personaLabel || "Klanker" }),
-                      subtitle: shownWorkspaceLabel || undefined,
-                      avatar: mainClientMark(40, "sidebar"),
+                      avatar: mainClientMark(52, "sidebar"),
                     } : null}
-                    orchestratorSurface={shellMode === "orchestrator" && !activeTopic ? (
+                    orchestratorSurface={shellMode === "orchestrator" && !activeTopic && !messages.length ? (
                       <Suspense fallback={null}>
                         <OrchestratorCommandOrgan
                           messages={messages}
                           topicMissions={topicMissions}
-                          workspaceLabel={tree.workspaces.length > 1 ? shownWorkspaceLabel : undefined}
                           onOpenTopicMission={openTopicMission}
+                          onTopicAction={(action, topic) => void handleTopicAction(action, topic)}
                           onOpenRoutedSession={openRoutedSession}
                           onOpenAllTopics={() => selectPrimaryView("missions")}
                         />
@@ -3608,7 +3762,9 @@ export function App() {
                     onStop={handleStop}
                     topicBanner={activeTopic && openChat?.session === activeTopic.sessionId ? {
                       title: activeTopic.title,
-                      onBackToOrchestrator: backToOrchestrator,
+                      ...(jobTopic
+                        ? { back: tr("← Topic"), onBackToOrchestrator: () => openTopicMission(jobTopic.mission_id) }
+                        : { onBackToOrchestrator: backToOrchestrator }),
                     } : null}
                     onOpenRoutedSession={openRoutedSession}
                     onOpenLiveVoice={() => setLiveVoiceOpen(true)}
@@ -3643,7 +3799,6 @@ export function App() {
                     remoteApprovalLabel={remoteApprovalLabel}
                     sttConfigured={sttConfigured}
                     sttReason={sttReason}
-                    hostControl={composerHostControl}
                     hostSelector={modelPickerHostSelector}
                     onStar={(p, star) => {
                       if (activeInstance) {
@@ -3711,6 +3866,7 @@ export function App() {
                       );
                     })()}
                     approvalQueue={{ index: 1, total: approvals.pendingCount }}
+                    approvalRows={approvals.pendingRows}
                     pending={approvals.pending}
                     deciding={approvals.deciding}
                     decideError={approvals.decideError}
@@ -3989,7 +4145,20 @@ export function App() {
         </Suspense>
       )}
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
-      <DialogHost />
+      {routeAsk ? (
+      <Suspense fallback={null}>
+        <OrchestratorAskDialog
+          text={routeAsk.text}
+          candidates={routeAsk.candidates}
+          onPick={(ws) => {
+            setRouteAsk(null);
+            void handleSendMessage(routeAsk.text, routeAsk.attachments, { workspace: ws });
+          }}
+          onCancel={() => setRouteAsk(null)}
+        />
+      </Suspense>
+    ) : null}
+    <DialogHost />
     </div>
     </ActivityProvider>
   );

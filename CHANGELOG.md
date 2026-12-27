@@ -8,12 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Orchestrator with one lead per topic (`docs/ORCHESTRATION.md`): the lead hands out jobs to specialists, wakes up by itself when all of them are done, checks the results and either sends a job back or answers. Specialists may ask each other short questions; work is only given out by the lead.
+- External agents (Devin, Claude Code and others over ACP) lead topics and work as specialists like built-in models (`turn.py`): they get the same rules, their role text and the tools to hand out work.
+- Specialists keep what they learned in their role, `helper`, `researcher` and `reviewer` are built in, and an existing role is reused instead of created twice.
+- A topic shows its field: who works on it, what is running and what came back. Jobs appear as rows in the chat, their approvals too, with the name of the specialist who asks.
+- When the orchestrator is unsure which workspace a message belongs to, it asks in a popup. Topics are listed across workspaces, have a right-click menu (open, rename, done, archive), and the badge counts topics with news.
 - All suite tools have readable names, unknown ones are made readable.
 - Sidebar: search over chats, workspaces and commands on top in both modes (moved out of the top bar), one "+ Workspace" button whose dialog has a Create and a Join tab (`AddWorkspaceModal.tsx`), plugins at the very bottom in chat mode.
 - Orchestrator input routes across all workspaces (`workspace="auto"`, `workspace_router.py`) and asks when unsure.
 - Interrupted turns stay usable (`interrupted_turns.py`): the partial answer and its tool calls are kept after a stop, failure or restart, and turns cut off by a crash continue once by themselves.
 - The desktop app restarts its local host once by itself when it is unreachable for 30 seconds or its login is stale, never while a turn runs (`useAutoRestart`).
-- Orchestrator input routes across all workspaces (`workspace="auto"`, `workspace_router.py`) and asks when unsure.
 - Every computer can show a pairing code: "Show a code" makes a loopback-only host reachable on the network.
 - One "Connect device" button and one dialog without tabs replace the duplicated pairing screens.
 - Living ICM Cross-Repo System Map & CI Freshness Gate (`docs/system-map/`, `scripts/check_system_map.py`, `.github/workflows/ci.yml`): added compact router `INDEX.md` plus 8 core domain objects and 6 end-to-end cross-repo processes (111 verified `repo:path:symbol` anchors across `klanker` and sibling `agents-*` repos), deterministic CI validator with `--check-diff` impact reporting and 21 unit tests (`tests/test_system_map.py`), plus roadmap card `icm-workspace-router-and-staged-missions`.
@@ -54,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Someone who just joined a shared workspace by invite is no longer thrown out again (`wssync.py`): a message the owner had sent moments earlier carried the old member list and the hub took it as a removal.
 - Deleting or archiving a workspace no longer fails with "unknown workspace id" when the sync timer applies the same change in between (`ws_lifecycle.py`, `wssync.py`).
 - A newly paired computer opens one connection to its hub, not two (`wssync.py`): two connections kept throwing each other out, which showed as "connection lost" and could swallow the message that sets up a shared workspace.
+- A short message no longer ends as "(no reply)" when the quick path gets no words from the model; the full turn takes over (`fast_turn.py`).
+- A message that only names a workspace ("in the workspace X") no longer joins an unrelated topic there (`mission_router.py`).
+- A topic with its own chat stays open between two rounds of work instead of disappearing from the sidebar.
+- Clicking Orchestrator always opens the orchestrator, never the last chat.
 - Auto mode runs ordinary work again without asking (`turn_modes.py`): since #349 every file or terminal change in a chat asked for approval, and a chat that moved to another computer left its uncommitted work behind. High-risk commands still ask, and a workspace set to ask or strict keeps asking.
 - The model picker always fits the window; its list scrolls.
 - The unexplained dot on the Klanker face is gone.
@@ -64,14 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After archive/restore a workspace's sync acknowledgements reach the new worker again; before, the same changes were sent forever. Unreachable computers are asked again after at most 30 seconds, and at once when the network or window comes back.
 - Settings offer one "Restart Klanker" button.
 - Fast turns never write `<ts>` markers.
-- Someone who just joined a shared workspace by invite is no longer thrown out again (`wssync.py`): a message the owner had sent moments earlier carried the old member list and the hub took it as a removal.
-- Deleting or archiving a workspace no longer fails with "unknown workspace id" when the sync timer applies the same change in between (`ws_lifecycle.py`, `wssync.py`).
-- A newly paired computer opens one connection to its hub, not two (`wssync.py`): two connections kept throwing each other out, which showed as "connection lost" and could swallow the message that sets up a shared workspace.
-- Stop works in every chat: the server now ends a stopped turn with its own frame (`run_canceled`), and the app no longer keeps reconnecting to a turn that has already ended. The stop button also covers turns started elsewhere or before a reload.
-- The chat no longer flips between two states after an answer, and finished tool calls are shown the same live and after reopening.
 - Archiving or restoring a workspace no longer fails when two sync timers apply the same change at once (`wssync.py`); the web test script finds its files by pattern, so 13 test files that CI skipped now run (`apps/web/package.json`).
-- A topic called by name is used, even when the name is cut short or mistyped, and "new chat in topic X" opens a second chat there instead of a new topic (`mission_router.py`, `workspace_router.py`).
-- Auto mode runs ordinary work again without asking (`turn_modes.py`): since #349 every file or terminal change in a chat asked for approval, and a chat that moved to another computer left its uncommitted work behind. High-risk commands still ask, and a workspace set to ask or strict keeps asking.
 - Mobile and desktop shell parity (`PrimaryRail.tsx`, `MobileTabBar.tsx`, `Header.tsx`, `WorkspaceSwitcherMenu.tsx`, `PersonaEditorModal.tsx`, `ConnectDeviceModal.tsx`, `OnboardingFrame.tsx`): shared one canonical primary navigation registry (`CORE_ENTRIES`/`PLUGIN_MANAGER_ENTRY`) and one export action list between desktop and mobile, removed the dead desktop sidebar toggle from the mobile identity menu, surfaced pending-approval counts in mobile topbar chrome, exposed workspace Rename and Delete/Leave actions inside the mobile touch switcher sheet (preserving the Home-workspace delete guard), and enabled consistent `mobileFullScreen` modal geometry on multi-section workflow dialogs.
 - Workspace lifecycle, provenance, calm sync telemetry, and desktop shell polish (`ownership.py`, `ws_lifecycle.py`, `wssync.py`, `usersync.py`, `mgmt.py`, `serve_boot.py`, `apps/web`, `apps/desktop`):
   - Preserved immutable `user_ws:origin_host_id` through user-plane enrollment and remote materialization, added fail-closed self-stamp repair for remotely synced workspaces wrongly stamped with the local host, and resolved canonical machine/device display labels (`origin_host_label`) in workspace settings and archive views.
@@ -355,7 +356,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dashboard iOS PWA bottom gap (root cause): the app shell used `fixed inset-0`, and in installed standalone PWAs `bottom: 0` pins to a fixed-position viewport that excludes phantom bottom chrome — the shell ended ~50px above the real screen edge. The shell (and `body`) now size to `100dvh` from `top: 0`, which is the real visible height; sibling PWAs using `100dvh` flow layouts never had the gap. The `kbBox` keyboard override still sets explicit top/height.
 - Dashboard iOS PWA bottom gap: `env(safe-area-inset-bottom)` is inflated in installed standalone PWAs (WebKit counts phantom browser chrome that is never rendered, ~80px instead of the ~34px home indicator), which padded the composer/sidebar/sheets ~46px too far off the screen edge. All bottom-inset consumers now use a `--sab` variable that is clamped to the real inset size in `display-mode: standalone`; browser mode keeps env as-is.
 - Dashboard iOS PWA keyboard handling rebuilt on the real full-height probe: `window.innerHeight` permanently shrinks after the first keyboard open in installed PWAs and `visualViewport` under-reports by the safe-area insets, so the keyboard box could go stale and leave a fixed gap under the composer. The shell now tracks `visualViewport` only while an editable element is focused (`focusin`/`focusout` + settle timer + rotation re-probe), covers both iOS shrink and pan modes, and no longer calls `scrollTo`, which caused stale viewport pans in standalone mode.
-- Dashboard composer uses a 16px font below the `md` breakpoint so mobile browsers do not zoom the page when the field is focused. Desktop stays at the smaller size.
 - Dashboard chat sessions: the last open chat (workspace, persona, thread, and even the half-typed composer text) is restored on reload. Sidebar rows no longer show raw `ses_…` ids — names are prefetched from session history when a persona expands and cached across reloads. "new chat" is now a single per-persona draft that only becomes a real session on first send, so clicking it no longer stacks empty chats, and reopening a session can no longer spawn a duplicate.
 
 ### Changed

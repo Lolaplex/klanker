@@ -55,6 +55,16 @@ def test_auto_close_when_all_tasks_terminal(conn, ws):
     assert mission["meta"]["closed_at"]
 
 
+def test_topic_with_its_own_chat_stays_open_for_the_lead(conn, ws):
+    mid = _mission(conn)
+    mission_store.add_link(conn, mid, kind="thread", ref="ses_lead")
+    mission_store.add_link(conn, mid, kind="task", ref="task-1")
+    out = mission_distiller.distill_task_transition(
+        conn, ws, mission_id=mid, task_id="task-1", status="done", summary="round one")
+    assert out["closed"] is False
+    assert mission_store.get_mission(conn, mid)["meta"]["status"] == "active"
+
+
 def test_status_lock_blocks_auto_close(conn, ws):
     mid = _mission(conn)
     mission_store.add_link(conn, mid, kind="task", ref="task-1")

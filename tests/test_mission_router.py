@@ -390,3 +390,12 @@ def test_orchestrator_router_env_overrides_provider_and_model(conn, ws, monkeypa
     assert out["via"] == "llm"
     assert provider.names == ["env-provider"]
     assert provider.requests[0].model == "env-model"
+
+
+def test_naming_the_workspace_is_no_reason_to_join_a_topic(conn, ws):
+    mission_store.create_mission(
+        conn, title="Baue im Workspace Default eine Suchseite mit Filtern",
+        workspace_id="w1", auto_managed=True)
+    rows = mission_router.suggest_missions(
+        conn, "Baue im Workspace Default einen Kalender mit Erinnerungen", workspace_id="w1")
+    assert not rows or rows[0]["score"] < mission_router.SEMANTIC_ATTACH_THRESHOLD

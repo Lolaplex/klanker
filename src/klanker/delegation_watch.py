@@ -59,6 +59,8 @@ def _brief_summary(text: str) -> str:
     for line in lines[1:]:
         if not body and (not line.strip() or line.startswith(("mission: ", "task: "))):
             continue
+        if line in ("[topic]", "[what you learned here before]"):
+            break
         body.append(line)
     return " ".join(" ".join(body).split())[:200]
 

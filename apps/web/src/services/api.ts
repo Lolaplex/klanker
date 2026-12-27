@@ -699,14 +699,17 @@ export async function notifyWhenUnfocused(
 
 export function filterPendingApprovals(
   rows: PendingApproval[],
-  opts?: { session?: string; device?: string }
+  opts?: { session?: string; device?: string; sessions?: string[] }
 ): PendingApproval[] {
   const session = (opts?.session || "").trim();
   const device = (opts?.device || "").trim();
-  if (!session && !device) return rows;
+  // Extra owned sessions: jobs the open chat ordered run their turns in
+  // their own a2a sessions; their asks belong in this chat's approval card.
+  const owned = new Set([session, ...(opts?.sessions || [])].filter(Boolean));
+  if (!owned.size && !device) return rows;
   return rows.filter((a) => {
-    if (a.session && session && a.session !== session) return false;
-    if (a.session && !session && !(device && a.device === device)) return false;
+    if (a.session && owned.size && !owned.has(a.session)) return false;
+    if (a.session && !owned.size && !(device && a.device === device)) return false;
     if (a.device && device && a.device !== device) return false;
     return true;
   });
@@ -1004,12 +1007,14 @@ function specialistWireFields(scope: SpecialistScope, fields: SpecialistWriteFie
 export type { OwnerDeviceFleet, OwnerDeviceRow } from "../types/klanker";
 
 export interface OrchestratorRouteResult {
-  action: "inline" | "attach" | "create";
+  action: "inline" | "attach" | "create" | "ask";
   mission_id: string | null;
   mission_title: string;
   session_id: string;
   reason: string;
   via: "heuristic" | "llm" | "fallback";
+  workspace?: string;
+  candidates?: { id: string; label: string; shared: boolean }[];
 }
 
 export const api = {
@@ -2014,8 +2019,10 @@ export const api = {
     inst: KlankerInstance,
     body: {
       workspace?: string;
+      current?: string;
       text: string;
       has_attachments?: boolean;
+      from_home?: boolean;
       provider?: string;
       model?: string;
     }
@@ -2035,7 +2042,8 @@ export const api = {
         `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/sessions`,
         { headers: headers(inst) }
       );
-      return (r.sessions || []).map(mapSessionListRow);
+      // The home chat has its own place: the Orchestrator entry.
+      return (r.sessions || []).map(mapSessionListRow).filter((row) => !row.id.startsWith("ses_home_"));
     } catch {
       return [];
     }

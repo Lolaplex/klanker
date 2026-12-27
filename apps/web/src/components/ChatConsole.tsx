@@ -15,6 +15,8 @@ import { ChatMessage, ExecutionOptions, KlankerInstance, ModelPick, PendingAppro
 const LazyApprovalReview = React.lazy(() => import("./ApprovalReview").then((m) => ({ default: m.ApprovalReview })));
 const LazyArtifactStrip = React.lazy(() => import("./ArtifactStrip").then((m) => ({ default: m.ArtifactStrip })));
 import type { CheckpointAction } from "./CheckpointCard";
+const LazyChatCard = React.lazy(() => import("./ChatCards").then((m) => ({ default: m.ChatCard })));
+const LazyJobRows = React.lazy(() => import("./ChatCards").then((m) => ({ default: m.JobRows })));
 const LazyCheckpointCard = React.lazy(() => import("./CheckpointCard").then((m) => ({ default: m.CheckpointCard })));
 import { CopyButton } from "./CopyButton";
 const LazyDelegationChips = React.lazy(() => import("./DelegationChips").then((m) => ({ default: m.DelegationChips })));
@@ -97,9 +99,9 @@ interface ChatConsoleProps {
   /** Rich workspace-aware empty state rendered instead of the fallback. */
   emptyState?: React.ReactNode;
   /** Topic-session context strip; absent inside the orchestrator command stream. */
-  topicBanner?: { title: string; onBackToOrchestrator: () => void } | null;
+  topicBanner?: { title: string; back?: string; onBackToOrchestrator: () => void } | null;
   /** Open the topic session referenced by an orchestrator routing card. */
-  onOpenRoutedSession?: (sessionId: string, missionId?: string, missionTitle?: string) => void;
+  onOpenRoutedSession?: (sessionId: string, missionId?: string, missionTitle?: string, workspace?: string, specialist?: string) => void;
   /** Inline delegation lifecycle rows for the Main-Client stream. */
   delegationRows?: DelegationChip[];
   onOpenDelegation?: (row: DelegationChip) => void;
@@ -108,6 +110,9 @@ interface ChatConsoleProps {
   onReplyDelegation?: (row: DelegationChip) => void;
   /** FIFO approval queue position (`1/N`) for the visible row. */
   approvalQueue?: { index: number; total: number };
+  /** Visible pending approvals (own session + ordered jobs) — JobRows marks
+   *  jobs waiting for the user's decision. */
+  approvalRows?: PendingApproval[];
   /** Small persona mark for the thinking line. The shell owns the state. */
   thinkingMark?: React.ReactNode;
   /** Newest-message render window. Tests can lower it; production keeps the
@@ -117,7 +122,6 @@ interface ChatConsoleProps {
   sttConfigured?: boolean | null;
   sttReason?: string | null;
   /** Execution host picker forwarded into the power composer strip. */
-  hostControl?: React.ReactNode;
   /** Optional host selector plumbed through to the composer model picker. */
   hostSelector?: ModelPickerHostSelector | null;
   /** When provided, renders the centered multimodal Orchestrator Command Organ
@@ -162,7 +166,6 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   remoteApprovalLabel = null,
   sttConfigured = null,
   sttReason = null,
-  hostControl,
   hostSelector = null,
   pending,
   deciding,
@@ -177,6 +180,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   onApproveDelegation,
   onReplyDelegation,
   approvalQueue,
+  approvalRows = [],
   thinkingMark,
   visibleWindow = 80,
   orchestratorSurface,
@@ -187,6 +191,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   const fileRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
+  const lastTopRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageCacheRef = useRef(new Map<string, string>());
   const [timelineSteps, setTimelineSteps] = useState<TimelineStep[]>([]);
@@ -230,10 +235,18 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       }
     });
     ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    // Rows that load or grow later (jobs, timeline) must be followed too.
+    for (const child of Array.from(el.children)) ro.observe(child);
+    const added = new MutationObserver((changes) => {
+      for (const change of changes) change.addedNodes.forEach((node) => { if (node instanceof Element) ro.observe(node); });
+    });
+    added.observe(el, { childList: true });
+    return () => { ro.disconnect(); added.disconnect(); };
+  }, [!orchestratorSurface]);
 
   const activeSession = sessionLabel && sessionLabel !== "new" ? sessionLabel : "";
+  /** The conversation of one job: a specialist works here, nobody starts chats. */
+  const jobChat = (activeSession || "").startsWith("a2a-");
   activeSessionRef.current = activeSession;
   const titleParts = (title || instance.name).split(" · ");
   const wsId = workspace || titleParts[0]?.trim() || "";
@@ -576,6 +589,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       files={files}
       setFiles={setFiles}
       textareaRef={textareaRef}
+      hero={Boolean(orchestratorSurface)}
       fileRef={fileRef}
       isLoading={isLoading}
       canStop={isLoading || remoteActive}
@@ -599,7 +613,6 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       onExecutionOptionsChange={onExecutionOptionsChange}
       sttConfigured={sttConfigured}
       sttReason={sttReason}
-      hostControl={hostControl}
       hostSelector={hostSelector}
     />
   );
@@ -614,7 +627,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
             onClick={topicBanner.onBackToOrchestrator}
             className="ml-3 shrink-0 rounded-md border border-subtle px-2 py-0.5 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary"
           >
-            {tr("← Orchestrator")}
+            {topicBanner.back || tr("← Orchestrator")}
           </button>
         </div>
       ) : null}
@@ -631,17 +644,19 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
             decideError={decideError}
             remoteApprovalLabel={remoteApprovalLabel}
             onDecide={onDecide}
+            instance={instance}
+            workspace={wsId}
           />
         </React.Suspense>
       )}
 
       {orchestratorSurface ? (
         <div className="flex-1 overflow-y-auto overscroll-y-contain px-4 py-6 md:px-6" data-testid="orchestrator-intake-shell">
-          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center gap-5">
+          <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center gap-6">
             {orchestratorHeader ? (
-              <div className="flex flex-col items-center gap-2 text-center">
+              <div className="flex flex-col items-center gap-3 text-center">
                 {orchestratorHeader.avatar ? <div className="shrink-0">{orchestratorHeader.avatar}</div> : null}
-                <h1 className="text-base font-medium tracking-tight text-ink-primary">{orchestratorHeader.title}</h1>
+                <h1 className="text-lg font-medium tracking-tight text-ink-primary">{orchestratorHeader.title}</h1>
                 {orchestratorHeader.subtitle ? (
                   <p className="text-[11px] text-ink-muted">{orchestratorHeader.subtitle}</p>
                 ) : null}
@@ -661,6 +676,10 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                   onCancel={onCancelDelegation}
                   onApprove={onApproveDelegation}
                   onReply={onReplyDelegation}
+                  instance={instance}
+                  workspace={wsId}
+                  session={activeSession}
+                  messages={messages}
                 />
               </React.Suspense>
             ) : null}
@@ -674,7 +693,10 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
         ref={listRef}
         onScroll={(e) => {
           const el = e.currentTarget;
-          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          // Rows that arrive below also grow the distance; only scrolling up lets go.
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) stickRef.current = true;
+          else if (el.scrollTop < lastTopRef.current) stickRef.current = false;
+          lastTopRef.current = el.scrollTop;
           setShowJump(!stickRef.current);
           if (el.scrollTop < 48 && hiddenCount > 0) expandEarlier();
         }}
@@ -701,7 +723,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
             ))}
           </div>
         ) : null}
-        {messages.length === 0 && emptyState ? (
+        {messages.length === 0 && jobChat ? (
+          <p className="my-auto text-center text-[11px] text-ink-muted">{tr("The specialist is starting. The conversation appears here.")}</p>
+        ) : messages.length === 0 && emptyState ? (
           <div className="my-auto w-full">{emptyState}</div>
         ) : messages.length === 0 ? (
           <div className="my-auto flex flex-col items-center justify-center text-center p-6 text-ink-dim">
@@ -727,22 +751,10 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                   <LazyCheckpointCard checkpoint={m.checkpoint} compactionCount={m.compaction_count} onAction={steerCheckpoint} />
                 </React.Suspense>
               ) : null}
-              {m.routeCard ? (
-                <div className="border border-subtle rounded-lg bg-surface px-3 py-2 flex items-center justify-between gap-2" data-testid="route-card">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">
-                      {m.routeCard.action === "create" ? tr("Created topic") : tr("Attached topic")}
-                    </span>
-                    <span className="min-w-0 truncate text-[11px] text-ink-primary">{m.routeCard.mission_title}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenRoutedSession?.(m.routeCard!.session_id, m.routeCard!.mission_id, m.routeCard!.mission_title)}
-                    className="shrink-0 rounded-md border border-subtle px-2 py-1 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary"
-                  >
-                    {tr("Open chat")}
-                  </button>
-                </div>
+              {m.routeCard || m.jobResults ? (
+                <React.Suspense fallback={null}>
+                  <LazyChatCard message={m} workspace={wsId} onOpen={onOpenRoutedSession} />
+                </React.Suspense>
               ) : (
               <MessageBubble
                 instance={instance}
@@ -770,7 +782,12 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
           })
         )}
 
-        {delegationRows.length > 0 && (
+        {messages.length > 0 ? (
+          <React.Suspense fallback={null}>
+            <LazyJobRows instance={instance} workspace={wsId} session={activeSession} messages={messages} onOpen={onOpenRoutedSession} approvals={approvalRows} />
+          </React.Suspense>
+        ) : null}
+        {delegationRows.length > 0 && !jobChat && (
           <React.Suspense fallback={null}>
             <LazyDelegationChips
               rows={delegationRows}
@@ -778,6 +795,10 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
               onCancel={onCancelDelegation}
               onApprove={onApproveDelegation}
               onReply={onReplyDelegation}
+              instance={instance}
+              workspace={wsId}
+              session={activeSession}
+              messages={messages}
             />
           </React.Suspense>
         )}

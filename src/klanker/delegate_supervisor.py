@@ -10,22 +10,24 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import signal
 import sys
+import threading
 
 from agents_store.db import connect
 from agents_workspace import Host
 
 from .a2a_dispatch import make_loop_turn_executor
 from .a2a_ops import _msg_envelope
-from .delegation import _claimer_identity, supervise_delegation
+from .delegation import JobWatch, _claimer_identity, supervise_delegation
+from .jobs import supervisor_for
 from .store_domains import ensure_domains
 
 log = logging.getLogger("klanker.delegate_supervisor")
 
 
 def _timeout_sec() -> int:
-    import os
-
     try:
         return max(30, int(float(os.environ.get("KLANKER_DELEGATE_TIMEOUT_SEC", "3600") or 3600)))
     except (TypeError, ValueError):
@@ -68,7 +70,11 @@ def supervise_message(workspace_id: str, message_id: str) -> dict:
         raise RuntimeError("delegation supervisor cannot sign claims: device key unavailable")
 
     timeout = _timeout_sec()
-    executor = make_loop_turn_executor(workspace=ws_id, timeout_sec=timeout)
+    supervisor_for(ws).update_pid(task_id, os.getpid())
+    watch = JobWatch(ws, task_id)
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, lambda *_args: watch.cancel())
+    executor = make_loop_turn_executor(workspace=ws_id, timeout_sec=timeout, watch=watch)
     return supervise_delegation(
         ws,
         message_id=mid,
@@ -79,6 +85,7 @@ def supervise_message(workspace_id: str, message_id: str) -> dict:
         executor=executor,
         timeout_sec=timeout,
         claimer_identity=identity,
+        watch=watch,
     )
 
 

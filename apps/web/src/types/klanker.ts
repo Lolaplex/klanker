@@ -272,7 +272,11 @@ export interface ChatMessage {
     mission_title: string;
     session_id: string;
     status?: "running" | "done" | "error";
+    workspace?: string;
+    workspace_label?: string;
   };
+  /** Finished jobs reporting back; the lead's turn follows this line. */
+  jobResults?: { task_id: string; specialist: string; status: string; title: string; text: string }[];
 }
 
 export interface TurnResponse {

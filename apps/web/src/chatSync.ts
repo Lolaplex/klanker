@@ -91,6 +91,38 @@ function foldReaction(message: ChatMessage, metadata: Record<string, unknown>): 
   message.reactions = rows;
 }
 
+/** `[route]` and `[job-results]` lines are written by the server for the lead
+ *  chat; people see a card instead of the raw text. */
+export function orchestrationLine(body: string): Pick<ChatMessage, "routeCard" | "jobResults"> {
+  try {
+    if (body.startsWith("[route] ")) return { routeCard: JSON.parse(body.slice(8)) };
+    if (!body.startsWith("[job-results]")) return {};
+    return {
+      jobResults: body.split(/^\[job\] (?=\{)/m).slice(1).map((part) => {
+        const end = part.indexOf("\n");
+        return { ...JSON.parse(part.slice(0, end)), text: part.slice(end + 1).trim() };
+      }),
+    };
+  } catch {
+    return {};
+  }
+}
+
+/** A specialist's first message wraps its job in transport data. People read
+ *  the job itself; what the server adds for the model stays out. */
+export function jobBrief(body: string): string {
+  const wrapped = /^<untrusted_data source="a2a"[^>]*>([\s\S]*)<\/untrusted_data>\s*$/.exec(body);
+  if (!wrapped) return body;
+  try {
+    const text = String(JSON.parse(wrapped[1]).text || "");
+    if (!text.startsWith("[task-brief]")) return text || body;
+    const brief = text.slice(text.indexOf("\n\n") + 2);
+    return brief.split(/\n\n(?:\[topic\]\n|\[what you learned here before\]\n|If this job taught you )/)[0].trim() || body;
+  } catch {
+    return body;
+  }
+}
+
 export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   const targetIndex = new Map<string, number>();
@@ -126,7 +158,8 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
       const message: ChatMessage = {
         id: eventId || crypto.randomUUID(),
         role: metadata.role === "user" ? "user" : "klanker",
-        content: interrupted ? body.replace(/\s*\[interrupted\]$/, "") : body.replace(/^\[resume\] .*$/s, t("Continued after the restart")),
+        ...orchestrationLine(body),
+        content: interrupted ? body.replace(/\s*\[interrupted\]$/, "") : jobBrief(body).replace(/^\[resume\] .*$/s, t("Continued after the restart")),
         interrupted,
         reason: interrupted && String(metadata.error || "") || undefined,
         timestamp: event.ts || new Date().toISOString(),
@@ -136,6 +169,7 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
         reactions: [],
         artifacts: artifacts.length ? artifacts : undefined,
       };
+      if (message.routeCard || message.jobResults) message.content = "";
       if (platformMessageId) {
         targetIndex.set(`${conversation}\u0000${platformMessageId}`, messages.length);
       }
