@@ -16,6 +16,18 @@ workspaces, so a mission id is resolvable without knowing its workspace.
 Every mutation emits ``mission.updated`` best-effort. Auth is the shared
 operator edge: device tokens never reach this surface, and no client-
 supplied identity claim is ever trusted.
+
+``POST /v1/missions/route`` normally resolves one explicit workspace id.
+The reserved value ``workspace="auto"`` first runs the workspace-spanning
+picker: exact private names, quick-reply context, mission-topic evidence,
+single-private workspace, then strict-JSON LLM triage. Shared workspaces
+are catalogued for the operator but never opened or auto-selected; when
+routing evidence is insufficient the route answers ``action="ask"`` with
+workspace candidates instead of guessing. A real workspace whose id is
+literally ``auto`` is not supported. If the selected workspace differs
+from the caller's ``current`` workspace and the per-workspace router would
+keep a non-empty input inline, the input is promoted to a fresh mission in
+the target workspace (``cross-workspace-create``) rather than dropped.
 """
 from __future__ import annotations
 
@@ -27,8 +39,14 @@ from agents_store import mission_store
 from agents_store.db import connect
 
 from .mission_distiller import emit_current_mission_changed
-from .mission_router import primary_session_for_mission, route_orchestrator_input
+from .mission_router import (
+    _create_orchestrator_mission,
+    _orch_result,
+    primary_session_for_mission,
+    route_orchestrator_input,
+)
 from .store_domains import ensure_domains
+from .workspace_router import pick_workspace, workspace_index
 
 log = logging.getLogger(__name__)
 
@@ -317,19 +335,57 @@ def _post_action(h: Any, mission_id: str, action: str) -> None:
 
 
 def _route_input(h: Any) -> None:
-    """Route one pre-turn orchestrator input inside one resolved workspace."""
+    """Route one pre-turn input, optionally across the workspace catalog."""
     body = _read_required_json(h)
     if body is None:
         return
     if "text" not in body:
         h.send_error(400, "text is required")
         return
+    text = str(body.get("text") or "")
+    current = str(body.get("current") or "")
     workspace_id = str(body.get("workspace") or "default").strip() or "default"
     host = _host()
-    matches = _workspaces(host, workspace_id)
-    if not matches:
-        h.send_error(404, f"workspace not found: {workspace_id}")
-        return
+    if workspace_id == "auto":
+        rows = _workspaces(host)
+        index = workspace_index(host, rows, _open_store)
+        picked = pick_workspace(
+            index,
+            text=text,
+            current=current,
+            has_attachments=bool(body.get("has_attachments", False)),
+            provider=str(body.get("provider") or ""),
+            model=str(body.get("model") or ""),
+            use_llm=bool(body.get("use_llm", True)),
+            open_store=_open_store,
+        )
+        picked_id = str(picked.get("workspace") or "")
+        if not picked_id:
+            h._write_json({
+                "action": "ask",
+                "mission_id": None,
+                "mission_title": "",
+                "session_id": "",
+                "workspace": "",
+                "reason": str(picked.get("reason") or "unclear"),
+                "via": "heuristic",
+                "candidates": [
+                    {"id": str(row.get("id") or ""),
+                     "label": str(row.get("label") or ""),
+                     "shared": bool(row.get("shared"))}
+                    for row in index
+                ],
+            }, 200)
+            return
+        matches = [row["ws"] for row in index if str(row.get("id") or "") == picked_id]
+        if not matches:
+            h.send_error(404, f"workspace not found: {picked_id}")
+            return
+    else:
+        matches = _workspaces(host, workspace_id)
+        if not matches:
+            h.send_error(404, f"workspace not found: {workspace_id}")
+            return
     ws = matches[0]
     conn = None
     try:
@@ -337,13 +393,21 @@ def _route_input(h: Any) -> None:
         result = route_orchestrator_input(
             conn,
             ws,
-            text=str(body.get("text") or ""),
+            text=text,
             has_attachments=bool(body.get("has_attachments", False)),
             provider=str(body.get("provider") or ""),
             model=str(body.get("model") or ""),
             use_llm=bool(body.get("use_llm", True)),
             actor="orchestrator",
         )
+        if str(result.get("action") or "") == "inline" and current \
+                and str(ws.id) != current and text.strip():
+            created = _create_orchestrator_mission(conn, str(ws.id), text, actor="orchestrator")
+            result = _orch_result(
+                "create", created["mission_id"], created["mission_title"],
+                created["session_id"], "cross-workspace-create", str(result.get("via") or "fallback"),
+            )
+        result["workspace"] = str(ws.id)
         h._write_json(result, 200)
     finally:
         if conn is not None:
