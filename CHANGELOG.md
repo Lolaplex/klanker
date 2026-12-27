@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- The copy of every chat message in the user store. Nothing read it, but it was written and synced a second time with each message. Existing rows stay until they are cleaned up; they no longer count as own content when two computers of one person meet.
+
 ### Added
 - Every chat belongs to one computer: the first message decides, and older chats belong to the computer that wrote their last message. Messages from other devices run there. If it is off, the chat says so and offers "Continue here" (`remote_dispatch.py`, `hostPicker.ts`). `KLANKER_CHAT_OWNER=0` turns it off.
 - Phone: the Chat/Orchestrator switch is always visible in the header, and Chats, Chat and More keep their place in the tab bar in both modes, so the chat list is reachable from the orchestrator too. Search sits in the chat list. Rows and buttons are finger-sized, topic titles are readable and topic rows no longer run off the screen.

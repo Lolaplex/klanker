@@ -1959,7 +1959,9 @@ def user_store_only_derivable_control_plane(user) -> bool:
             conn.close()
     except Exception:  # noqa: BLE001 - unreadable state is never fresh
         return False
-    derivable = ("user_device:", "user_machine:", "user_ws:")
+    # chat_*: a retired copy of workspace messages.
+    derivable = ("user_device:", "user_machine:", "user_ws:",
+                 "chat_msg:", "chat_session:")
     # The boot migration seeds exactly one uncustomized main-client file and
     # then projects it.  Those default rows are derivable in the same sense as
     # the ownership catalog rows; created_at is only the local seed timestamp.
@@ -2751,14 +2753,6 @@ def migrate_uid_v2_control_plane(host=None, *, node: str = "local") -> dict:
             effective = compile_workspace_devices(host, ws)
             project_workspace_devices(host, ws, effective, cataloged=True)
             ws_out["projected"] = sorted(effective)
-            try:
-                from .msgsync import migrate_workspace_legacy_chat
-
-                chat_stats = migrate_workspace_legacy_chat(host, ws, node=node, uid=uid)
-                if chat_stats.get("messages"):
-                    ws_out["legacy_chat"] = dict(chat_stats)
-            except Exception as exc:  # noqa: BLE001 - chat rescue retries next migration pass
-                ws_out["legacy_chat_error"] = str(exc)
         except Exception as exc:  # noqa: BLE001 - migration remains per-ws isolated
             ws_out["error"] = str(exc)
             errors.append(ws_id)
