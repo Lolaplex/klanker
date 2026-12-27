@@ -1,4 +1,5 @@
 import "./testing/domSetup.ts";
+import { until } from "./testing/until.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act } from "react";
@@ -289,8 +290,7 @@ describe("W26 sidebar join entry", () => {
         trigger.click();
         await new Promise((res) => setTimeout(res, 20));
       });
-      const joinEntry = Array.from(document.querySelectorAll("button")).find((el) => el.textContent?.includes("Join shared workspace"));
-      assert.ok(joinEntry, "join entry missing from the workspace menu");
+      const joinEntry = await until(() => Array.from(document.querySelectorAll("button")).find((el) => el.textContent?.includes("Join shared workspace")), "the join entry in the workspace menu");
       await act(async () => {
         joinEntry.click();
       });

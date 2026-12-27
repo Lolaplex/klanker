@@ -229,29 +229,40 @@ export type ResumableOpts = {
   kicker?: Kicker;
   waitVisible?: () => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
+  /** The user pressed stop: the closing stream is the end, not a lost line. */
+  stopped?: () => boolean;
+  /** Asked before each re-attach. A clear "no" ends the wait at once; a
+   *  failing question counts as one more lost attempt. */
+  stillRunning?: () => Promise<boolean>;
 };
+
+/** A re-attach answers with its first frame right away; a longer silence
+ *  means the line is dead, not that the model is thinking. */
+const REATTACH_FIRST_MS = 10_000;
 
 /** "done" = trailer seen; "detached" = run no longer attachable (or
  *  retries exhausted): the caller reconciles from session history. */
-export type ResumableResult = "done" | "detached";
+export type ResumableResult = "done" | "detached" | "stopped";
 
-async function consume(source: AsyncIterable<TurnEvent>, o: ResumableOpts): Promise<void> {
+async function consume(source: AsyncIterable<TurnEvent>, o: ResumableOpts, firstMs = o.idleMs): Promise<ResumableResult> {
   const it = source[Symbol.asyncIterator]();
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let waitMs = firstMs;
   try {
     for (;;) {
       const racers: Promise<IteratorResult<TurnEvent>>[] = [
         it.next(),
         new Promise<never>((_, reject) => {
           idleTimer = setTimeout(
-            () => reject(new StreamLost(`stream stalled (no events for ${Math.round(o.idleMs / 1000)}s)`)),
-            o.idleMs
+            () => reject(new StreamLost(`stream stalled (no events for ${Math.round(waitMs / 1000)}s)`)),
+            waitMs
           );
         }),
       ];
       if (o.kicker) racers.push(o.kicker.arm());
       const next = await Promise.race(racers);
       clearTimeout(idleTimer);
+      waitMs = o.idleMs;
       if (next.done) throw new StreamLost("stream ended before the turn finished");
       const ev = next.value;
       if (!ev || ev.type === "attach" || ev.type === "start") continue;
@@ -260,9 +271,11 @@ async function consume(source: AsyncIterable<TurnEvent>, o: ResumableOpts): Prom
         o.onEvent(ev);
         throw new TurnError(ev.text || "turn failed");
       }
+      if (ev.type === "run_canceled") return "stopped";
+      if (ev.type === "run_orphaned") return "detached"; // its process is gone
       publishTurnEvent(ev);
       o.onEvent(ev);
-      if (ev.type === "trailer" || ev.type === "queued") return;
+      if (ev.type === "trailer" || ev.type === "queued") return "done";
     }
   } finally {
     clearTimeout(idleTimer);
@@ -282,10 +295,11 @@ export async function runResumableTurn(o: ResumableOpts): Promise<ResumableResul
   let attempts = 0;
   for (;;) {
     try {
-      await consume(source, o);
+      const end = await consume(source, o, attempts > 0 ? Math.min(REATTACH_FIRST_MS, o.idleMs) : o.idleMs);
       if (attempts > 0) o.onStatus(null);
-      return "done";
+      return end;
     } catch (e) {
+      if (o.stopped?.()) return "stopped";
       const reattaching = attempts > 0;
       if (!reattaching) {
         const lease = leaseConflictOf(e);
@@ -305,6 +319,15 @@ export async function runResumableTurn(o: ResumableOpts): Promise<ResumableResul
       o.onStatus(t("connection lost — reattaching…"));
       if (o.waitVisible) await o.waitVisible();
       await sleep(Math.min(8_000, 1_000 * 2 ** (attempts - 1)));
+      if (o.stopped?.()) return "stopped";
+      if (o.stillRunning) {
+        const running = await Promise.race([
+          o.stillRunning().catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), REATTACH_FIRST_MS)),
+        ]);
+        if (o.stopped?.()) return "stopped";
+        if (running === false) return "detached";
+      }
       o.onReset();
       source = o.reattach();
     }

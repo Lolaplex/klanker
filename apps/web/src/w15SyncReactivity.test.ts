@@ -383,3 +383,48 @@ describe("workspaceCollisionNotice", () => {
     assert.ok(msg?.includes("h2"));
   });
 });
+
+describe("useChatSync finished turns stay finished", () => {
+  it("ignores bookkeeping rows after the answer, keeps a pending turn live", async () => {
+    const now = Date.now();
+    const at = (ms: number) => new Date(now + ms).toISOString();
+    const run = async (events: unknown[]) => {
+      clearSWRCache();
+      const stub = stubFetch((url) => (url.includes("/sessions/s9") ? { ok: true, events } : { ok: true, lines: [] }));
+      let remote = false;
+      const seen: boolean[] = [];
+      function Probe() {
+        remote = useChatSync({
+          activeInstance: inst,
+          openChat: { id: "c9", session: "s9", messages: [] },
+          selKey: "alpha default",
+          selWs: "alpha",
+          selPersona: "default",
+          setChats: () => {},
+          turnBusyRef: { current: {} },
+          evCache: { current: new Map() } as never,
+          setSessionTitles: () => {},
+          setStreamStatus: () => {},
+        }).remoteActive;
+        seen.push(remote);
+        return null;
+      }
+      const host = document.createElement("div");
+      const root = createRoot(host);
+      try {
+        await act(async () => root.render(React.createElement(Probe)));
+        await flush();
+        return seen;
+      } finally {
+        act(() => root.unmount());
+        stub.restore();
+      }
+    };
+    const user = { type: "message", ts: at(-9000), metadata: { role: "user", content: "go" } };
+    const answer = { type: "message", ts: at(-5000), metadata: { role: "assistant", content: "done" } };
+    const finished = await run([user, answer, { type: "route.decided", ts: at(-4000), metadata: {} }]);
+    assert.ok(!finished.includes(true), "a finished turn must never flip to live");
+    const pending = await run([user, { type: "tool_call", ts: at(-4000), metadata: {} }]);
+    assert.ok(pending.includes(true), "an open turn is still shown as live");
+  });
+});

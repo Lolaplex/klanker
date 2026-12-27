@@ -10,6 +10,7 @@ anchors:
   - klanker:src/klanker/remote_dispatch.py:remote_turn_dispatch
   - klanker:src/klanker/remote_dispatch.py:turn_lease_guard
   - klanker:src/klanker/warm_worker.py:execute_turn
+  - klanker:src/klanker/interrupted_turns.py:recover_on_boot
   - agents-relay:src/agents_relay/run_supervisor.py:RunSupervisor
 ---
 # Turn Dispatch
@@ -34,6 +35,7 @@ Turn dispatch chooses the execution host for a prompt, forwards only to the auth
 7. The first host-local tool fires the harness session gate; klanker writes `session:host` and subsequent prompts route to that host.
 8. Execution uses a warm worker when enabled, otherwise the classic one-shot turn subprocess. stdout/stderr frames become the live turn stream and durable trace events.
 9. Completion releases the lease, wakes sync projection, publishes `run.done`, and lets waiting clients reconcile the server transcript.
+10. A turn that ends without an answer (stopped, failed, serve gone) is closed by `interrupted_turns`: the streamed part becomes an assistant row marked `interrupted`. After a crash or restart the next boot records it and lets a turn younger than 30 minutes continue once; a turn the user stopped is never continued.
 
 ## Invariants
 
@@ -41,6 +43,7 @@ Turn dispatch chooses the execution host for a prompt, forwards only to the auth
 - Takeover happens only through explicit host switch/failover, not inference.
 - Forwarded caller role and actor tuples narrow authority; crossing a hub can never widen a guest into host execution.
 - Host-local tools never run before the pre-exec session bind succeeds.
+- Every accepted prompt ends with exactly one assistant row, full or marked `interrupted`.
 - Hop and nonce controls are security rails, not optional telemetry.
 
 ## What Breaks If Changed

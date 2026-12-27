@@ -182,8 +182,8 @@ describe("sync v2 calm workspace badges", () => {
 
       const trigger = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
       await click(trigger);
+      const ownRow = await until(() => document.querySelector<HTMLElement>('[data-workspace-id="own"]'), "the workspace menu");
       assert.equal(document.querySelectorAll('[data-testid="sync-progress-pill"]').length, 1, "open expanded footer duplicated the progress pill in the menu");
-      const ownRow = document.querySelector('[data-workspace-id="own"]') as HTMLElement;
       const sharedRow = document.querySelector('[data-workspace-id="shared"]') as HTMLElement;
       const bootRow = document.querySelector('[data-workspace-id="boot"]') as HTMLElement;
       assert.equal(ownRow.querySelector('[data-sync-badge]'), null, "own replicated row rendered cloud/count clutter");

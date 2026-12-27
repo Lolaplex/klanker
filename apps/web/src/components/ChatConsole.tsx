@@ -509,7 +509,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   // latest assistant answer. Hover control on that bubble only.
   let lastAssistantIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === "klanker" && messages[i].content) {
+    if (messages[i].role === "klanker" && (messages[i].content || messages[i].interrupted)) {
       lastAssistantIdx = i;
       break;
     }
@@ -537,7 +537,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   const messageOrdinals = new Map<string, number>();
   let ordinal = 0;
   for (const m of messages) {
-    if (m.content && (m.role === "user" || m.role === "klanker")) messageOrdinals.set(m.id, ++ordinal);
+    if ((m.content || m.interrupted) && (m.role === "user" || m.role === "klanker")) messageOrdinals.set(m.id, ++ordinal);
   }
   const forkFrom = (m: ChatMessage) => {
     const messageIndex = messageOrdinals.get(m.id) || 0;
@@ -546,7 +546,16 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       detail: { workspace: wsId, persona: personaId, session: activeSession, message_index: messageIndex },
     }));
   };
-  const timelineNode = <ToolTimeline steps={timelineSteps} usage={usage} defaultOpen={isLoading} scopeLabel={timelineScope} />;
+  // The live steps exist only while this view watched the turn. The stored
+  // turn takes over as soon as it knows at least as much, so a chat shows the
+  // same tool calls live and when it is opened again.
+  const storedTurn = isLoading || !timelineTargetId
+    ? undefined
+    : turnTimelines.get(messages.find((m) => m.id === timelineTargetId)?.timestamp || "");
+  const toolCount = (steps: TimelineStep[]) => steps.filter((s) => s.kind !== "llm").length;
+  const timelineNode = storedTurn && toolCount(storedTurn.steps) >= toolCount(timelineSteps)
+    ? <ToolTimeline steps={storedTurn.steps} usage={storedTurn.usage} scopeLabel="latest turn" />
+    : <ToolTimeline steps={timelineSteps} usage={usage} defaultOpen={isLoading} scopeLabel={timelineScope} />;
 
   const composerNode = (
     <PowerComposer
@@ -567,6 +576,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       textareaRef={textareaRef}
       fileRef={fileRef}
       isLoading={isLoading}
+      canStop={isLoading || remoteActive}
       sendHold={sendHold}
       displaySpeaker={displaySpeaker}
       session={activeSession}
@@ -707,7 +717,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
             const turn = m.role === "klanker" ? turnTimelines.get(m.timestamp) : undefined;
             return (
             <React.Fragment key={m.id}>
-              {m.id === timelineTargetId ? timelineNode : null}
+              {m.id === timelineTargetId ? timelineNode : turn ? (
+                <ToolTimeline steps={turn.steps} usage={turn.usage} defaultOpen={false} scopeLabel="turn" />
+              ) : null}
               {m.role === "klanker" && streamingBubble && m.id === last?.id && m.checkpoint ? (
                 <React.Suspense fallback={null}>
                   <LazyCheckpointCard checkpoint={m.checkpoint} compactionCount={m.compaction_count} onAction={steerCheckpoint} />
@@ -751,9 +763,6 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                 } : undefined}
               />
               )}
-              {turn && m.id !== timelineTargetId ? (
-                <ToolTimeline steps={turn.steps} usage={turn.usage} defaultOpen={false} scopeLabel="turn" />
-              ) : null}
             </React.Fragment>
             );
           })
@@ -1138,7 +1147,7 @@ export const MessageBubble = React.memo(function MessageBubble({
             <div className="rounded-md border border-danger/50 bg-main px-2.5 py-2 text-[12px] leading-relaxed text-danger" data-testid="turn-error-message">
               {message.content}
             </div>
-          ) : streaming && !message.content ? (
+          ) : message.interrupted && !message.content ? null : streaming && !message.content ? (
             <TurnStatusInline status={streamStatus} mark={thinkingMark} />
           ) : message.role === "klanker" && message.content ? (
             thinkSplit?.thinking && !thinkSplit.body && thinkSplit.thinkingOpen ? null : (
@@ -1149,6 +1158,12 @@ export const MessageBubble = React.memo(function MessageBubble({
               {message.content || (thinking ? streamStatus || tr("Thinking…") : "")}
             </div>
           )}
+          {message.interrupted ? (
+            <div className={`${message.content ? "mt-2 " : ""}text-[11px] text-ink-muted`} data-testid="turn-interrupted">
+              {tr(message.interrupted === "stopped" ? "Stopped. Write “continue” to pick it up again."
+                : message.interrupted === "restart" ? "Interrupted by a restart." : "The answer broke off.")} {message.reason}
+            </div>
+          ) : null}
           {!mine && message.artifacts?.length ? (
             <React.Suspense fallback={null}>
               <LazyArtifactStrip instance={instance} artifacts={message.artifacts} />
