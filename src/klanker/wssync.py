@@ -2108,6 +2108,7 @@ class SyncRuntime:
         # RLock: worker spawn paths hold the lock while calling
         # _book_for/_ws_member, which re-enter it (klanker#146).
         self._lock = threading.RLock()
+        self._attach_lock = threading.Lock()  # one live client per hub
         self._stop = threading.Event()
         self._dirty = threading.Event()  # notify() wakes the tick early
         self._client_workers: dict[str, list[WsSync]] = {}   # hub_id -> [WsSync]
@@ -4250,7 +4251,15 @@ class SyncRuntime:
     def _attach_new_hubs(self) -> None:
         """hubs.json rows that appeared after serve boot (e.g. a fresh
         `workspace join`) get a live ChannelClient + all registered
-        client hooks — no serve restart needed (klanker#147)."""
+        client hooks — no serve restart needed (klanker#147).
+
+        Pairing and the sync tick call this at the same moment. Two clients
+        for one hub kick each other off the stream forever and lose frames,
+        so only one caller attaches at a time."""
+        with self._attach_lock:
+            self._attach_new_hubs_locked()
+
+    def _attach_new_hubs_locked(self) -> None:
         try:
             from agents_relay import channel_client as _cc
 

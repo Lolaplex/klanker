@@ -889,6 +889,38 @@ def test_attach_new_hub_row_live(host, monkeypatch):
     assert "hub2" in rt._clients
 
 
+def test_pairing_and_sync_tick_open_one_connection_per_hub(host, monkeypatch):
+    """Both attach a new hub at the same moment. Two live clients for one
+    hub would kick each other off the stream and lose frames."""
+    import threading
+    import time
+
+    from klanker.wssync import SyncRuntime
+    from agents_relay import channel_client as _cc
+
+    rt = SyncRuntime()
+    _pair(host.dir, device_id="dev-new", hub_id="hub2")
+    spawned = []
+
+    class SlowClient:
+        def __init__(self, hub_id):
+            spawned.append(hub_id)
+            time.sleep(0.1)
+            self.hub_id = hub_id
+
+        def run_forever(self):
+            pass
+
+    monkeypatch.setattr(_cc, "ChannelClient", SlowClient)
+    monkeypatch.setattr(_cc, "CLIENT_HOOKS", [])
+    callers = [threading.Thread(target=rt._attach_new_hubs) for _ in range(3)]
+    for caller in callers:
+        caller.start()
+    for caller in callers:
+        caller.join(5)
+    assert spawned == ["hub2"]
+
+
 def test_pair_ws_shortcut(monkeypatch, capsys):
     """`klanker pair --ws <id>` routes into cmd_ws_invite."""
     from klanker import remotes_cli
