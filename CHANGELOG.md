@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `klanker doctor` warns when messages to agents are waiting while automatic answers are off (`KLANKER_A2A_DISPATCH`), instead of reporting a pass.
 
 ### Added
+- Chat: iPhone photos (HEIC) are turned into JPEG before sending where the browser can open them. A file that cannot be sent, or is larger than 20 MB, is named at once instead of being dropped after the upload.
 - Two computers of one person that were both in use before they were paired now end up with one account. The account with the larger id gives way; its chats, memberships, notes, rules, skills and specialists move to the other one. Its folder stays as a copy (`account_merge.py`).
 - Settings, Providers: a switch per app gives other agent apps on the computer (Claude Code, Cursor, Zed, Codex and others) the suite's memory, browser and other tools, and takes them back (`/v1/klanker/apps`).
 - Every chat belongs to one computer: the first message decides, and older chats belong to the computer that wrote their last message. Messages from other devices run there. If it is off, the chat says so and offers "Continue here" (`remote_dispatch.py`, `hostPicker.ts`). `KLANKER_CHAT_OWNER=0` turns it off.

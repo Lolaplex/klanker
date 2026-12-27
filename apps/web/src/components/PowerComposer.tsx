@@ -109,6 +109,8 @@ export function PowerComposer(props: {
   executionOptions?: ExecutionOptions;
   onExecutionOptionsChange?: (patch: Partial<ExecutionOptions>) => void;
   files: OutAttachment[];
+  /** Why a picked file was not attached. */
+  fileProblem?: string;
   setFiles: React.Dispatch<React.SetStateAction<OutAttachment[]>>;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   /** Centered start surface: tall input, no docked bar padding. */
@@ -142,7 +144,7 @@ export function PowerComposer(props: {
 }) {
   const {
     instance, input: externalInput, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
-    files, setFiles, textareaRef, fileRef, isLoading, canStop = isLoading, sendHold, displaySpeaker,
+    files, fileProblem, setFiles, textareaRef, fileRef, isLoading, canStop = isLoading, sendHold, displaySpeaker,
     session, workspace, persona, providers = [], pickProvider, onSteer, onStop, onOpenLiveVoice, steerNote,
     executionOptions, onExecutionOptionsChange,
     favorites = [], pick, providersStale = false, providersDisabled = false,
@@ -711,6 +713,7 @@ export function PowerComposer(props: {
         }}
         className={`mx-auto flex w-full max-w-3xl flex-col min-h-12 rounded-xl border bg-elevated transition-colors focus-within:border-strong ${dragOver ? "border-accent" : "border-subtle"}`}
       >
+        {fileProblem ? <p role="alert" className="px-3 pt-2 text-[11px] text-danger">{fileProblem}</p> : null}
         {files.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-2.5 pt-2">
             {files.map((f, i) => {

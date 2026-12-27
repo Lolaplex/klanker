@@ -25,6 +25,7 @@ import { PowerComposer } from "./PowerComposer";
 import type { ModelPickerHostSelector } from "./ProviderModelPicker";
 import { ThinkingAccordion } from "./ThinkingAccordion";
 import { ToolTimeline, applyLiveTurnEvent, groupEventsByTurn, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
+import { sendableFile } from "../pickedFile";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { t as tr, useI18n } from "../i18n";
 
@@ -188,6 +189,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 }) => {
   useI18n();
   const [files, setFiles] = useState<OutAttachment[]>([]);
+  const [fileProblem, setFileProblem] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
@@ -447,6 +449,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
     onSendMessage(outText || `attached ${outFiles.length} file${outFiles.length === 1 ? "" : "s"}`, outFiles.length ? outFiles : undefined);
     composerInput("");
     setFiles([]);
+    setFileProblem("");
     return true;
   };
 
@@ -465,15 +468,15 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 
   const onPickFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files || []);
-    if (!picked.length) return;
-    const next = await Promise.all(picked.map(readFile));
-    setFiles((cur) => [...cur, ...next]);
     e.target.value = "";
+    await addFiles(picked);
   };
 
   const addFiles = async (picked: File[]) => {
     if (!picked.length) return;
-    const next = await Promise.all(picked.map(readFile));
+    const checked = await Promise.all(picked.map((f) => sendableFile(f)));
+    setFileProblem(checked.flatMap((c) => ("problem" in c ? [c.problem] : [])).join(" "));
+    const next = await Promise.all(checked.flatMap((c) => ("file" in c ? [readFile(c.file)] : [])));
     setFiles((cur) => [...cur, ...next]);
   };
 
@@ -588,6 +591,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       steerNote={steerNote}
       files={files}
       setFiles={setFiles}
+      fileProblem={fileProblem}
       textareaRef={textareaRef}
       hero={Boolean(orchestratorSurface)}
       fileRef={fileRef}
