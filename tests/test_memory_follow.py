@@ -7,7 +7,7 @@ import pytest
 from agents_store import connect
 
 from klanker.migrate import current_rows, project_memory
-from tests.test_usersync import FakeUserLink
+from test_usersync import FakeUserLink
 
 FILLED = "# Me\n\n## Who\n- Name: Ada\n- Work: engines\n"
 BLANK = "# Agent profile\n\n## Who\n- Name:\n- Work:\n"
