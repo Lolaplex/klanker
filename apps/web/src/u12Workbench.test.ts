@@ -4,7 +4,6 @@ import { describe, it } from "node:test";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
-import { readFileSync, readdirSync } from "node:fs";
 import { WorkbenchRail } from "./components/workbench/WorkbenchRail.tsx";
 import {
   deleteApprovalAllowlistPattern,
@@ -160,19 +159,12 @@ describe("workbench rail shell", () => {
         assert.ok(html.includes(label) || html.includes(label.replace("&", "&amp;")), `${label} tab missing`);
       }
       assert.ok(html.includes("workspace is not a git repository"), "workspace git fallback missing");
-      assert.ok(html.includes("workbench-rail"), "rail test id missing");
     } finally {
       r.unmount();
       fx.restore();
     }
   });
 
-  it("App mounts the rail and Ctrl/Cmd+J toggles it", () => {
-    const src = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(src.includes("WorkbenchRail"), "rail not mounted in App");
-    assert.ok(src.includes('key === "j"'), "Ctrl/Cmd+J binding missing");
-    assert.ok(!src.includes("WorkspacePane"), "old store drawer still mounted");
-  });
 });
 
 describe("changes and detail slot", () => {
@@ -257,16 +249,3 @@ describe("data and memory tab", () => {
   });
 });
 
-describe("monochrome and primitive reuse", () => {
-  it("workbench files use semantic surfaces and reuse ui/Tabs + UnifiedDiffView", () => {
-    const dir = "src/components/workbench";
-    for (const f of readdirSync(dir).filter((f) => f.endsWith(".tsx"))) {
-      const src = readFileSync(`${dir}/${f}`, "utf-8");
-      assert.ok(!/bg-\[#[01][0-9a-fA-F]{5}\]/.test(src), `${f} hardcoded surface hex`);
-      assert.ok(!/(blue|purple)-[0-9]/.test(src), `${f} introduces blue/purple accents`);
-    }
-    const rail = readFileSync(`${dir}/WorkbenchRail.tsx`, "utf-8");
-    assert.ok(rail.includes('from "../ui/Tabs"'), "ui/Tabs not reused");
-    assert.ok(rail.includes('from "../UnifiedDiffView"'), "UnifiedDiffView not reused for detail diffs");
-  });
-});

@@ -4,7 +4,6 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { readFileSync } from "node:fs";
 import { api } from "./services/api.ts";
 import {
   clearSWRCache,
@@ -349,10 +348,6 @@ describe("W9B turn mode and tier wire", () => {
       writeTurnMode(mode);
       assert.equal(readTurnMode(), mode);
     }
-    const tm = readFileSync("src/services/turnMode.ts", "utf-8");
-    assert.match(tm, /export type TurnMode = "ask" \| "plan" \| "auto" \| "bypass"/);
-    const app = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(app.includes("readTurnMode()"), "App does not send the selected plain-LLM turn mode");
   });
 
   it("uses retired option caches only as read-only legacy seeds and merges patches as complete pick options", () => {
@@ -398,10 +393,6 @@ describe("W9B turn mode and tier wire", () => {
       messages: [{ id: "a1", role: "klanker", content: "fast answer", timestamp: "2026-01-01T00:00:00Z", tier: "fast", turn_mode: "fast" }],
     } as never));
     assert.ok(!html.includes('data-testid="turn-tier"'), "tier badge must stay background-only");
-    const app = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(app.includes("turn_mode: providerIsAcp"), "App does not pass turn_mode");
-    assert.ok(app.includes('ev.type === "tier"'), "App does not consume tier SSE");
-    assert.ok(app.includes('ev.type === "usage"'), "App does not consume usage SSE");
   });
 
   it("shows per-message metrics only in the right-click menu, never inline in the header", async () => {

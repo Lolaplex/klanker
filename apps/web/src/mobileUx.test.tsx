@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { readFileSync } from "node:fs";
 import { Header } from "./components/Header.tsx";
 import { AttentionCenter } from "./components/AttentionCenter.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
@@ -19,10 +18,6 @@ const inst = {
   workspace: "",
   endpoint: { base_url: "http://127.0.0.1:8787" },
 } as unknown as KlankerInstance;
-
-function src(path: string): string {
-  return readFileSync(path, "utf-8");
-}
 
 async function click(el: Element) {
   await act(async () => {
@@ -88,7 +83,6 @@ describe("mobile native shell regression", () => {
     );
     try {
       const html = r.html();
-      assert.ok(html.includes("grid-cols-[minmax(0,1fr)_auto_44px]"), "mobile grid must size the notification cluster to its content");
       assert.ok(html.includes('aria-label="Customize Klanker"'), "Klanker identity missing");
       assert.equal(document.querySelector('[data-testid="topbar-live-voice"]'), null, "pinned mobile live-voice button must stay removed");
       assert.equal(html.includes('aria-label="Open navigation"'), false, "legacy hamburger navigation resurrected");
@@ -100,9 +94,6 @@ describe("mobile native shell regression", () => {
       assert.ok(workspaceTrigger.textContent?.includes("Alpha Workspace"), "workspace trigger does not show the active label");
       const cluster = document.querySelector('[data-testid="mobile-notification-cluster"]') as HTMLElement;
       assert.ok(cluster, "notification cluster missing");
-      assert.equal(cluster.className.includes("w-11"), false, "notification cluster must not be boxed into one 44px column");
-      assert.ok(html.includes("min-h-[44px]") && html.includes("min-w-[44px]"), "44px mobile target classes missing");
-      assert.ok(html.includes("truncate"), "title/meta truncation missing");
     } finally {
       r.unmount();
     }
@@ -282,52 +273,7 @@ describe("mobile native shell regression", () => {
     }
   });
 
-  it("uses a bottom sheet with 44px rows for the mobile workspace switcher", async () => {
-    const rows = workspaceRows();
-    const oldWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
-    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
-    const r = await renderInDom(
-      React.createElement(Header, {
-        activeInstance: inst,
-        selWs: rows[0].id,
-        workspaceLabel: "mainpc",
-        onOpenSettings: () => {},
-        onOpenPalette: () => {},
-        onToggleWorkbench: () => {},
-        workspaceMenu: workspaceMenuProps(rows),
-      })
-    );
-    try {
-      await click(document.querySelector('button[aria-label="Switch workspace"]') as Element);
-      const row = document.querySelector('[data-workspace-row="true"]') as HTMLElement;
-      assert.ok(row, "mobile workspace row missing");
-      assert.ok(row.className.includes("min-h-[44px]"), `sheet rows must use 44px targets: ${row.className}`);
-    } finally {
-      r.unmount();
-      if (oldWidth) Object.defineProperty(window, "innerWidth", oldWidth);
-    }
-  });
 
-  it("keeps the overflow sheet rows and actions in the native bottom-sheet contract", () => {
-    const header = src("src/components/Header.tsx");
-    for (const needle of [
-      "BottomSheet open={mobileMenuOpen}",
-      "Command palette / Search",
-      "Export chat",
-      "Workbench",
-      "App settings",
-    ]) assert.ok(header.includes(needle), `mobile overflow missing ${needle}`);
-    assert.equal(header.includes("Workshop map"), false, "redundant workshop overflow row resurrected");
-    assert.equal(header.includes("mobile-action-host"), false, "host switching must live in the app-bar monitor button, not the overflow sheet");
-    assert.equal(header.includes("mobile-plugin-section"), false, "plugin inventory must stay out of the mobile overflow sheet");
-    assert.equal(header.includes("pluginEntries"), false, "mobile pluginEntries pipeline still present in Header");
-    assert.equal(header.includes("mobile-action-live-voice"), false, "fake Live voice overflow row still present");
-    assert.equal(header.includes('data-testid="topbar-live-voice"'), false, "pinned mobile live-voice trigger still present");
-    const app = src("src/App.tsx");
-    assert.equal(app.includes("mobilePluginEntries"), false, "mobile pluginEntries pipeline still present in App");
-    assert.equal(app.includes("pluginEntries={activeInstance ? mobilePluginEntries : []}"), false, "Header pluginEntries wiring still present");
-    assert.ok((header.match(/min-h-\[44px\]/g) || []).length >= 4, "overflow rows are not consistently 44px");
-  });
 
   it("uses bottom sheets on narrow viewports even for mouse/precise pointers", () => {
     const old = Object.getOwnPropertyDescriptor(window, "innerWidth");
@@ -341,73 +287,8 @@ describe("mobile native shell regression", () => {
     assert.equal(shouldUseBottomSheet("mouse"), false);
   });
 
-  it("makes settings and workspace dialogs mobile-fullscreen with opaque solid chrome", () => {
-    const dialog = src("src/components/ui/Dialog.tsx");
-    assert.ok(dialog.includes("mobileFullScreen?: boolean"), "mobileFullScreen prop missing");
-    assert.ok(dialog.includes("h-[100dvh]") && dialog.includes("rounded-none") && dialog.includes("bg-surface"), "full-screen opaque mobile geometry missing");
-    assert.ok(dialog.includes("bg-black/75 backdrop-blur-[2px]"), "strong opaque scrim missing");
-    assert.ok(src("src/components/SettingsPanel.tsx").includes("mobileFullScreen"), "SettingsPanel does not opt into mobile fullscreen");
-    assert.ok(src("src/components/WorkspaceModal.tsx").includes("mobileFullScreen"), "WorkspaceModal does not opt into mobile fullscreen");
-    assert.ok(src("src/components/WorkspaceModal.tsx").includes("Activity / Agent Threads"), "operational inbox/A2A tab is not clearly separated from settings configuration");
-  });
 
-  it("keeps voice vocabulary honest: read-aloud speech controls, not a fake live-voice surface", () => {
-    const voice = src("src/components/VoicePanel.tsx");
-    assert.ok(voice.includes("Voice &amp; speech"), "VoicePanel is not labelled Voice & speech");
-    assert.ok(voice.includes("Read replies aloud"), "read-aloud label missing");
-    assert.equal(voice.includes("Live voice"), false, "Live voice vocabulary leaked into VoicePanel");
-    const header = src("src/components/Header.tsx");
-    assert.equal(header.includes("Live voice"), false, "Live voice chrome leaked into Header");
-  });
 
-  it("wires workspace labels into the native missions and specialists surfaces", () => {
-    const app = src("src/App.tsx");
-    assert.ok(app.includes("workspaceLabel: shownWorkspaceLabel"), "native missions workspaceLabel wiring missing");
-    assert.ok(app.includes("workspaceLabelOf,"), "native missions workspaceLabelOf wiring missing");
-    assert.ok(app.includes("workspaceLabel={shownWorkspaceLabel}"), "SpecialistsTab workspaceLabel wiring missing");
-    assert.ok(app.includes("workspaceLabelOf={workspaceLabelOf}"), "SpecialistsTab workspaceLabelOf wiring missing");
-  });
 
-  it("keeps primary navigation in the mobile bottom bar and settings in the overflow menu", () => {
-    const app = src("src/App.tsx");
-    assert.ok(app.includes("<MobileTabBar"), "mobile bottom bar missing");
-    assert.equal(app.includes("<NavDrawer"), false, "legacy drawer resurrected");
-    assert.equal(app.includes("navOpen"), false, "legacy drawer state still present");
-    assert.equal(app.includes("<KlankerList"), false, "legacy sidebar tree resurrected");
-    const tabs = src("src/components/MobileTabBar.tsx");
-    assert.ok(tabs.includes('CORE_ENTRIES') && tabs.includes('from "./PrimaryRail"'), "MobileTabBar must import CORE_ENTRIES from PrimaryRail");
-    assert.ok(tabs.includes("PLUGIN_MANAGER_ENTRY"), "MobileTabBar must reuse PLUGIN_MANAGER_ENTRY from PrimaryRail");
-    for (const key of ["navChat", "navMissions", "navSpecialists", "navMore"]) {
-      assert.ok(src("src/components/PrimaryRail.tsx").includes(key) || key === "navMore", `core nav key ${key} missing from PrimaryRail`);
-    }
-    assert.equal(tabs.includes('label: "Chat"'), false, "duplicate local core tab definitions resurrected");
-    assert.equal(tabs.includes('id: "voice"'), false, "voice must stay an overlay, never a bottom-bar tab");
-    assert.equal(tabs.includes("mobile-tab-voice"), false, "voice bottom-bar test hook resurrected");
-    const header = src("src/components/Header.tsx");
-    assert.ok(header.includes("Settings"), "settings missing from the overflow menu");
-    assert.equal(header.includes('aria-label="Open navigation"'), false, "legacy hamburger trigger resurrected");
-  });
 
-  it("keeps settings cards, empty state, markdown, and composer mobile-safe", () => {
-    const providers = src("src/components/ProvidersPanel.tsx");
-    assert.ok(providers.includes("flex-col gap-3 sm:flex-row"), "provider cards do not stack on mobile");
-    assert.ok(providers.includes("grid-cols-3 gap-2"), "provider actions lack mobile grid row");
-    assert.ok(providers.includes("whitespace-nowrap shrink-0"), "provider status pills can wrap");
-    const notifications = src("src/components/NotificationSettings.tsx");
-    assert.ok(notifications.includes("min-[480px]:flex-row"), "messenger rows do not stack under 480px");
-    assert.ok(notifications.includes("whitespace-nowrap"), "messenger status pills can wrap");
-    const empty = src("src/components/OnboardingEmpty.tsx");
-    assert.ok(empty.includes("grid-cols-1 gap-2.5 sm:grid-cols-2"), "empty-state starter chips must stack cleanly on mobile");
-    assert.ok(empty.includes("KlankerMark"), "empty-state fallback mark missing");
-    assert.equal(empty.toLowerCase().includes("local shell"), false, "redundant local shell badge must stay removed");
-    const md = src("src/assistantMarkdownRuntime.ts");
-    assert.ok(md.includes("max-w-full overflow-x-auto"), "markdown table scroll wrapper missing");
-    const css = src("src/index.css");
-    for (const needle of ["height: 100dvh", "touch-action: manipulation", "-webkit-tap-highlight-color: transparent", "overscroll-behavior: none"]) {
-      assert.ok(css.includes(needle), `native CSS missing ${needle}`);
-    }
-    const composer = src("src/components/PowerComposer.tsx");
-    assert.ok(composer.includes("h-10 w-10"), "composer mobile targets below 40px");
-    assert.ok(css.includes("padding-bottom: max(0.75rem, var(--sab))"), "composer safe-area padding missing");
-  });
 });

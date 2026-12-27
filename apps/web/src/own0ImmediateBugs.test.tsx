@@ -1,7 +1,6 @@
 import { until } from "./testing/until.ts";
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -129,16 +128,6 @@ describe("OWN-0 workspace selector context-menu regression", () => {
   });
 });
 
-describe("OWN-0 legacy first-persona dialog regression", () => {
-  it("switching to an old workspace with an unnamed default persona cannot mount the legacy first-name dialog", () => {
-    const app = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(!app.includes("needsFirstPersonaName"), "per-workspace first-persona naming predicate is still wired");
-    assert.ok(!app.includes("showFirstPersonaCard"), "per-workspace first-persona dialog state is still wired");
-    assert.ok(!app.includes('mode: "first" as const'), "workspace default persona still uses first-name mode");
-    assert.ok(!app.includes("Name your first Klanker"), "legacy first-persona dialog title remains in the shell");
-  });
-});
-
 describe("OWN-0 specialists canonical endpoint", () => {
   it("api.listSpecialists queries /v1/specialists with the workspace filter", async () => {
     const { calls, restore } = stubFetch(async (url) => {
@@ -224,10 +213,6 @@ describe("OWN-0 specialists canonical endpoint", () => {
       assert.ok(menu, "specialist context menu missing");
       assert.ok(menu.querySelector('[data-menu-item="edit-specialist"]'), "edit action missing");
       assert.ok(menu.querySelector('[data-menu-item="toggle-specialist"]'), "toggle action missing");
-      const menuNodes = [...menu.children];
-      const separatorIndex = menuNodes.findIndex((node) => node.getAttribute("role") === "separator");
-      const toggleIndex = menuNodes.findIndex((node) => node.getAttribute("data-menu-item") === "toggle-specialist");
-      assert.ok(separatorIndex >= 0 && toggleIndex > separatorIndex, "specialist state separator missing");
     } finally {
       r.unmount();
     }
@@ -244,7 +229,6 @@ describe("OWN-0 main-client stale-host error", () => {
       );
       assert.ok(err instanceof Error, "PATCH did not fail");
       assert.equal(err.message, MAIN_CLIENT_ENDPOINT_UNAVAILABLE);
-      assert.equal(err.message, "Main-client endpoint not available on this host — restart klanker serve to update.");
     } finally {
       restore();
     }

@@ -4,23 +4,10 @@ import { describe, it } from "node:test";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { ChatConsole } from "./components/ChatConsole.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
 import { injectSteer } from "./services/streamExtrasApi.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
-
-const src = (path: string) => readFileSync(path, "utf-8");
-
-function walk(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) walk(path, out);
-    else if (/\.(ts|tsx)$/.test(path) && !path.endsWith(".test.ts")) out.push(path);
-  }
-  return out;
-}
 
 async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => void }> {
   const host = document.createElement("div");
@@ -45,16 +32,6 @@ const inst = {
 } as unknown as KlankerInstance;
 
 describe("U19 border hierarchy and monochrome chrome", () => {
-  it("pins the universal Tailwind preflight border override and refined tokens", () => {
-    const css = src("src/index.css");
-    assert.ok(css.includes("*, ::before, ::after"), "universal preflight selector missing");
-    assert.ok(css.includes("border-color: var(--border-subtle);"), "preflight border token missing");
-    assert.ok(css.includes("--border-subtle-rgb: 28 28 28;"), "dark subtle channel mismatch");
-    assert.ok(css.includes("--border-strong-rgb: 46 46 46;"), "dark strong channel mismatch");
-    assert.ok(css.includes("--border-subtle-rgb: 216 216 222;"), "light subtle channel mismatch");
-    assert.ok(css.includes("--border-strong-rgb: 188 188 196;"), "light strong channel mismatch");
-  });
-
   it("keeps provider refresh available inside the picker", async () => {
     let refreshed = 0;
     const r = await renderInDom(React.createElement(ProviderModelPicker, {
@@ -80,38 +57,6 @@ describe("U19 border hierarchy and monochrome chrome", () => {
     } finally {
       r.unmount();
     }
-  });
-});
-
-describe("U19 workbench clipping and resize persistence", () => {
-  it("uses six concise left-aligned non-clipping tab labels", () => {
-    const rail = src("src/components/workbench/WorkbenchRail.tsx");
-    for (const label of ["Changes", "Files", "Traces", "Terminal", "Memory", "Detail"]) {
-      assert.ok(rail.includes(`label: "${label}"`), `${label} tab missing`);
-    }
-    for (const banned of ["TRACES & USAGE", "BG TERMINAL", "DATA & MEMORY"]) {
-      assert.ok(!rail.includes(banned), `${banned} verbose label remains`);
-    }
-    const tabs = src("src/components/ui/Tabs.tsx");
-    assert.ok(tabs.includes("justify-start"), "tabs are not left aligned");
-    assert.ok(tabs.includes("overflow-x-auto"), "tab overflow fallback missing");
-    assert.ok(tabs.includes("px-2.5 py-2 text-[11px]") && tabs.includes("shrink-0 whitespace-nowrap"), "compact non-shrinking tab classes missing");
-    const railTabClass = rail.split("tabClassName=", 2)[1]?.split("/>", 1)[0] || "";
-    assert.ok(!railTabClass.includes("uppercase"), "workbench tabs must render concise mixed-case labels");
-  });
-
-  it("bounds and persists the workbench width in the required keys", () => {
-    // MAIN-3: the resizable sidebar retired with the wide chrome — the drawer
-    // is a fixed-width overlay, so only the workbench width contract remains.
-    const app = src("src/App.tsx");
-    const rail = src("src/components/workbench/WorkbenchRail.tsx");
-    assert.equal(app.includes('localStorage.getItem("klanker.sidebar.width")'), false, "retired sidebar width persistence must stay removed");
-    assert.ok(app.includes('localStorage.getItem("klanker.workbench.width")'), "workbench width restore missing");
-    assert.ok(app.includes('localStorage.setItem("klanker.workbench.width"'), "workbench width persistence missing");
-    assert.ok(rail.includes("Math.max(320, Math.min(640"), "workbench 320–640 clamp missing");
-    assert.ok(rail.includes('aria-label="Resize workbench"') && rail.includes("hover:bg-strong"), "workbench drag handle missing");
-    assert.ok(rail.includes("md:w-[var(--workbench-width)]"), "workbench width is not applied on desktop");
-    assert.ok(rail.includes("md:relative"), "desktop rail must position its resize handle against itself");
   });
 });
 
@@ -281,49 +226,5 @@ describe("U19 Enter-to-steer and exact /v1/inject wire", () => {
       r.unmount();
       (globalThis as { fetch: unknown }).fetch = orig;
     }
-  });
-});
-
-describe("U19 event wiring and ACP mode persistence", () => {
-  it("every klanker CustomEvent has a real listener or typed internal path", () => {
-    const names = new Set<string>();
-    for (const file of walk("src")) {
-      const text = readFileSync(file, "utf-8");
-      for (const match of text.matchAll(/CustomEvent(?:<[^>]+>)?\(["'](klanker:[^"']+)["']/g)) names.add(match[1]);
-      for (const match of text.matchAll(/new Event\(["'](klanker:[^"']+)["']\)/g)) names.add(match[1]);
-    }
-    const app = src("src/App.tsx");
-    const consoleSrc = src("src/components/ChatConsole.tsx");
-    const composerSrc = src("src/components/PowerComposer.tsx");
-    for (const name of names) {
-      if (name === "klanker:turn-event") assert.ok(consoleSrc.includes("TURN_EVENT_NAME"), "turn stream listener missing");
-      else if (name === "klanker:focus-composer") assert.ok(consoleSrc.includes('"klanker:focus-composer"'), "composer focus listener missing");
-      else if (name === "klanker:insert-mention") assert.ok(composerSrc.includes('"klanker:insert-mention"'), "composer mention listener missing");
-      else if (name === "klanker:unbounded-changed") assert.ok(composerSrc.includes('"klanker:unbounded-changed"'), "composer unbounded listener missing");
-      else if (name === "klanker:composer-set") assert.ok(composerSrc.includes('"klanker:composer-set"'), "composer-set listener missing");
-      else assert.ok(app.includes(`"${name}"`), `${name} dispatched without an App listener`);
-    }
-    for (const required of ["klanker:open-detail", "klanker:fork-session", "klanker:clear-chat", "klanker:providers-refreshed"]) {
-      assert.ok(app.includes(`"${required}"`), `${required} not wired in App`);
-    }
-  });
-
-  it("persists ACP execution options with the server model pick and passes them forward on turns", () => {
-    const app = src("src/App.tsx");
-    const composer = src("src/components/PowerComposer.tsx");
-    const api = src("src/services/api.ts");
-    assert.ok(!app.includes("klanker.acp-mode."), "klanker#256: per-chat ACP mode must not use a localStorage key");
-    assert.ok(app.includes("persistChatModelPick"), "save-on-pick server persistence missing");
-    assert.ok(app.includes("remoteDeviceId: modelPickRemoteDeviceId"), "model pick reads do not route to the remote execution host");
-    assert.ok(app.includes("await persistChatModelPick(pickKey, pick, session)"), "first turn does not pin the draft pick to its minted session");
-    assert.ok(app.includes("user_id: modelPickUserRef.current || undefined"), "turns do not carry the canonical user id used for per-user server picks");
-    assert.ok(app.includes("canonical user identity unavailable"), "remote pick writes must not fall back to the remote host owner");
-    assert.ok(app.includes("execution host does not persist user-scoped picks"), "older relays must fail loudly when canonical user state cannot persist");
-    assert.ok(app.includes("onExecutionOptionsChange"), "ACP option changes are not wired to server pick state");
-    assert.ok(app.includes("mode: acpMode"), "ACP mode is not passed in the turn payload");
-    assert.ok(composer.includes("acpPrefFromExecutionOptions"), "klanker#258: agent mode display must derive from controlled server-pick options");
-    assert.ok(composer.includes("onExecutionOptionsChange?.({ acp_mode: mode })"), "composer does not emit execution-option patches");
-    assert.ok(api.includes("mode?: string"), "streamChat wire type lacks mode");
-    assert.ok(api.includes("options?: ExecutionOptions"), "model-pick API type lacks execution options");
   });
 });

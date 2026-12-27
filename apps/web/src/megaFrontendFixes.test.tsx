@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
-import { readFileSync } from "node:fs";
 import { PowerComposer, chooseRecorderMimeType } from "./components/PowerComposer.tsx";
 import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
@@ -120,9 +119,6 @@ describe("honest iOS STT", () => {
       await act(async () => mic.click());
       await flush();
       assert.equal(mediaCalls, 0, "getUserMedia must not run when relay STT is known-unconfigured");
-      const html = document.body.innerHTML;
-      assert.ok(html.includes("Spracheingabe ist auf diesem Host nicht konfiguriert"), "German STT explanation missing");
-      assert.ok(!html.includes('className="hidden min-w-0'), "voice status must not be mobile-hidden");
     } finally {
       r.unmount();
     }
@@ -358,11 +354,6 @@ describe("session origin cleanup and sidebar filtering", () => {
   });
 
   it("useSidebarTree negative-caches 404 session detail lookups", async () => {
-    const source = readFileSync("src/hooks/useSidebarTree.ts", "utf-8");
-    assert.ok(source.includes("missingSessionsRef"), "negative cache ref missing");
-    assert.ok(source.includes("missingSessionsRef.current.has(ck)"), "404 cache is not consulted before retrying");
-    assert.ok(source.includes("missingSessionsRef.current.delete"), "fresh session lists must clear negative-cache entries");
-
     const missingSession = `ses_missing_${Date.now()}`;
     const originalFetch = globalThis.fetch;
     let detailCalls = 0;

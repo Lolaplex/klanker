@@ -3,12 +3,9 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { readFileSync } from "node:fs";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { clearSWRCache } from "./services/swrCache.ts";
-
-const src = (p: string) => readFileSync(p, "utf-8");
 
 async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => void }> {
   const host = document.createElement("div");
@@ -128,9 +125,4 @@ describe("model picker drill button", () => {
     }
   });
 
-  it("picker source has no mouse-enter or mouse-leave handlers", () => {
-    const s = src("src/components/ProviderModelPicker.tsx");
-    assert.ok(!s.includes("onMouseEnter"), "source must not register mouse-enter handlers");
-    assert.ok(!s.includes("onMouseLeave"), "source must not register mouse-leave handlers");
-  });
 });

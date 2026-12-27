@@ -5,7 +5,6 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
-import { readFileSync } from "node:fs";
 import { Dialog } from "./components/ui/Dialog.tsx";
 import { Select } from "./components/ui/Select.tsx";
 import { Popover } from "./components/ui/Popover.tsx";
@@ -43,27 +42,10 @@ describe("ui/Select wrapper", () => {
         ],
       })
     );
-    assert.ok(!html.includes("<select"), "native select leaked");
     assert.ok(html.includes("ask"), "selected label missing");
     assert.ok(html.includes('aria-label="approval mode"'), "aria label missing");
   });
 
-  it("pill variant matches the composer provider pill and never forces form width", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(Select, {
-        value: "auto",
-        onChange: () => {},
-        ariaLabel: "thinking effort",
-        variant: "pill",
-        options: [{ value: "auto", label: "Think: Auto" }],
-      })
-    );
-    assert.ok(html.includes("rounded-full"), "pill rounding missing");
-    assert.ok(html.includes("bg-transparent"), "pill transparent surface missing");
-    assert.ok(html.includes("font-mono"), "pill mono type missing");
-    assert.ok(html.includes("h-10") && html.includes("md:h-8"), "pill responsive height missing");
-    assert.ok(!html.includes("w-full"), "pill was incorrectly forced to form width");
-  });
 });
 
 describe("ui/Dialog wrapper", () => {
@@ -81,9 +63,6 @@ describe("ui/Dialog wrapper", () => {
       assert.ok(html.includes("body"), "children missing");
       assert.ok(html.includes("aria-label=\"Close\""), "close button missing");
       assert.ok(html.includes('role="dialog"'), "dialog role missing");
-      const popup = document.querySelector('[role="dialog"]') as HTMLElement;
-      assert.ok(popup.className.includes("overflow-hidden"), "popup must clip the header inside the rounded corners");
-      assert.ok(popup.className.includes("rounded-lg"), "popup rounding missing");
     } finally {
       r.unmount();
     }
@@ -161,12 +140,3 @@ describe("ui/Tabs wrapper", () => {
   });
 });
 
-describe("chat export commands", () => {
-  it("lives in the command palette, never a native select", () => {
-    const appSrc = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(!appSrc.includes("<select"), "native select leaked into export flow");
-    assert.ok(appSrc.includes("Export chat as Markdown"), "Markdown export command missing");
-    assert.ok(appSrc.includes("Diagnostic export"), "Diagnostic export command missing");
-    assert.ok(appSrc.includes("chatToMarkdown") && appSrc.includes("buildDiagnosticBundleJson"), "export serializers not wired");
-  });
-});

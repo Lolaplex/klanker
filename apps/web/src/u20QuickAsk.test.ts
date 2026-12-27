@@ -4,13 +4,10 @@ import { describe, it } from "node:test";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
-import { readFileSync } from "node:fs";
 import { quickAskShortcutFormatError } from "./services/desktopApi.ts";
 // Pre-warm the lazily-chunked markdown renderer — the flow assertions
 // measure stream->render, not code-split import latency.
 import "./components/MarkdownRenderer.tsx";
-
-const src = (path: string) => readFileSync(path, "utf-8");
 
 type InvokeCall = { cmd: string; args?: Record<string, unknown> };
 
@@ -79,89 +76,6 @@ describe("U20 desktop quick-ask bridge contracts", () => {
     assert.equal(quickAskShortcutFormatError(""), "hotkey is empty");
     assert.equal(quickAskShortcutFormatError("K"), "use a modifier plus a key, e.g. Alt+Space");
     assert.equal(quickAskShortcutFormatError("Alt+"), "hotkey has an empty key or modifier");
-  });
-
-  it("wires Tauri quick-ask intents back into DOM events with cleanup", () => {
-    const hook = src("src/hooks/useInstances.ts");
-    const desktop = src("src/services/desktopApi.ts");
-    assert.ok(desktop.includes('focusComposer: "klanker:focus-composer"'), "focus-composer event contract missing");
-    assert.ok(desktop.includes('openSession: "klanker:open-session"'), "open-session event contract missing");
-    assert.ok(hook.includes("await add(DESKTOP_EVENTS.focusComposer"), "focus-composer Tauri listener missing");
-    assert.ok(hook.includes("window.dispatchEvent(new Event(DESKTOP_EVENTS.focusComposer))"), "focus-composer DOM re-dispatch missing");
-    assert.ok(hook.includes("await add(DESKTOP_EVENTS.openSession"), "open-session Tauri listener missing");
-    assert.ok(hook.includes("new CustomEvent(DESKTOP_EVENTS.openSession, { detail: ev.payload })"), "open-session payload re-dispatch missing");
-    assert.ok(hook.includes("for (const off of unlisteners.splice(0)) off()"), "listener cleanup missing");
-  });
-
-  it("keeps quick-ask, splash, and hotkey OS glue in the thin Rust shell", () => {
-    const overlay = src("../desktop/src-tauri/src/overlay.rs");
-    const quick = src("../desktop/src-tauri/src/quick_ask.rs");
-    const splash = src("../desktop/src-tauri/src/splash.rs");
-    const lib = src("../desktop/src-tauri/src/lib.rs");
-    const conf = src("../desktop/src-tauri/tauri.conf.json");
-    // The frameless overlay window is built in overlay.rs; the quick-ask
-    // hotkey/config/session glue stays in quick_ask.rs.
-    for (const needle of [
-      'WebviewUrl::App("index.html?view=quick-ask".into())',
-      ".inner_size(OVERLAY_WIDTH, OVERLAY_MIN_HEIGHT)",
-      ".decorations(false)",
-      ".transparent(true)",
-      ".always_on_top(true)",
-      ".skip_taskbar(true)",
-      ".shadow(false)",
-      ".visible(false)",
-      '"klanker:overlay-ready"',
-      '"klanker:overlay-hidden"',
-      '"klanker:quick-ask-open"',
-      "WindowEvent::Focused(false)",
-      "pub fn set_overlay_height",
-      "pub fn begin_overlay_drag",
-      "pub fn end_overlay_drag",
-    ]) {
-      assert.ok(overlay.includes(needle), `overlay.rs missing ${needle}`);
-    }
-    for (const needle of [
-      'app.emit("klanker:open-session", payload)',
-      "pub fn get_quick_ask_config",
-      "pub fn set_quick_ask_config",
-      "pub fn hide_quick_ask",
-      "pub fn open_main_session",
-      "pub(crate) fn validate_shortcut",
-    ]) {
-      assert.ok(quick.includes(needle), `quick_ask.rs missing ${needle}`);
-    }
-    assert.ok(splash.includes("data:text/html;charset=utf-8"), "embedded splash data URL missing");
-    assert.ok(splash.includes("Duration::from_secs(6)"), "splash 6s safety timeout missing");
-    assert.ok(splash.includes("if closer.get_webview_window(SPLASH_LABEL).is_some()"), "timeout must not raise main after React already closed splash");
-    assert.ok(splash.includes('pub fn close_splash'), "close_splash command missing");
-    for (const cmd of ["get_quick_ask_config", "set_quick_ask_config", "hide_quick_ask", "open_main_session", "close_splash"]) {
-      assert.ok(lib.includes(`quick_ask::${cmd}`) || lib.includes(`splash::${cmd}`), `${cmd} not registered`);
-    }
-    for (const cmd of ["set_overlay_height", "begin_overlay_drag", "end_overlay_drag"]) {
-      assert.ok(lib.includes(`overlay::${cmd}`), `${cmd} not registered`);
-    }
-    assert.ok(conf.includes('"visible": false'), "main window must stay hidden until splash handoff");
-  });
-
-  it("routes ?view=quick-ask without disturbing the main App branch", () => {
-    const main = src("src/main.tsx");
-    assert.ok(main.includes('get("view") === "quick-ask"'), "query detection missing");
-    assert.ok(main.includes("<QuickAskApp />"), "QuickAskApp render branch missing");
-    assert.ok(main.includes("<App />"), "main App branch missing");
-    assert.ok(main.includes("closeSplash()"), "splash close on React mount missing");
-  });
-
-  it("exposes quick-ask toggle and configurable hotkey in the Desktop settings section", () => {
-    const settings = src("src/components/SettingsPanel.tsx");
-    assert.ok(settings.includes('t("quickAskOverlay")') || settings.includes("Quick-Ask overlay"), "toggle label missing");
-    assert.ok(settings.includes('t("globalHotkey")') || settings.includes("Global hotkey"), "hotkey control missing");
-    for (const preset of ["Alt+Space", "Ctrl+Shift+K", "Alt+K"]) {
-      assert.ok(settings.includes(`"${preset}"`), `${preset} preset missing`);
-    }
-    assert.ok(settings.includes("getQuickAskConfig"), "config hydration missing");
-    assert.ok(settings.includes("setQuickAskConfig"), "config save missing");
-    assert.ok(settings.includes("quickAskError"), "validation/registration error display missing");
-    assert.ok(settings.includes("bg-surface") && settings.includes("border-subtle") && settings.includes("text-ink-secondary"), "monochrome tokens missing");
   });
 });
 

@@ -1,6 +1,5 @@
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -68,7 +67,6 @@ async function renderInDom(el: React.ReactElement) {
     root.render(el);
   });
   return {
-    html: () => document.body.innerHTML,
     unmount: () => {
       act(() => root.unmount());
       host.remove();
@@ -173,19 +171,6 @@ describe("activation", () => {
     assert.equal(done.intro, false);
   });
 
-  it("keeps the static mark on desktop cold start and off the tray path", () => {
-    const splash = readFileSync("../desktop/src-tauri/src/splash.rs", "utf8");
-    const splashHtml = readFileSync("public/splash.html", "utf8");
-    const tray = readFileSync("../desktop/src-tauri/src/tray.rs", "utf8");
-    const lib = readFileSync("../desktop/src-tauri/src/lib.rs", "utf8");
-    assert.ok(splashHtml.includes("background:rgb(0,0,0)"));
-    assert.ok(!splashHtml.includes("#"), "splash.html must never contain '#' — url 2.5.8 truncates data: URLs there");
-    assert.ok(splash.includes("!SPLASH_HTML.contains(\"@keyframes\")"));
-    assert.ok(lib.includes("splash::setup_splash"));
-    const show = tray.slice(tray.indexOf("pub fn show_main"), tray.indexOf("pub fn show_main") + 500);
-    assert.ok(!show.includes("setup_splash"));
-    assert.ok(!show.includes("SPLASH_LABEL"));
-  });
 });
 
 describe("setup planning helpers", () => {
@@ -270,7 +255,6 @@ describe("start frame", () => {
       })
     );
     try {
-      assert.ok(view.html().includes("What is your name?"));
       assert.equal(document.querySelector("[data-back]"), null);
       assert.equal(document.querySelector("[data-skip]"), null);
       assert.equal(document.querySelector("[data-question-chip='name']")?.getAttribute("data-question-state"), "current");
@@ -302,7 +286,6 @@ describe("start frame", () => {
       })
     );
     try {
-      assert.ok(view.html().includes("What should your Klanker help with?"));
       assert.equal(document.querySelector("[data-question-page]")?.getAttribute("data-question-page"), "goal");
       assert.equal(document.querySelector("[data-question-chip='name']")?.getAttribute("data-question-state"), "done");
       assert.equal(document.querySelector("[data-question-chip='goal']")?.getAttribute("data-question-state"), "current");
@@ -371,9 +354,7 @@ describe("start frame", () => {
       assert.equal(document.querySelector("[data-provider-configured]"), null);
 
       const connect = document.querySelector("[data-continue]") as HTMLButtonElement;
-      assert.equal(connect.textContent, "Connect AI provider");
       const setupLater = document.querySelector("[data-skip]") as HTMLButtonElement;
-      assert.equal(setupLater.textContent, "Set up later");
       await act(async () => connect.click());
       await act(async () => setupLater.click());
       assert.equal(openProvider, 1);
@@ -395,7 +376,6 @@ describe("start frame", () => {
     );
     try {
       assert.ok(document.querySelector("[data-provider-configured]"), "configured badge missing");
-      assert.ok(view.html().includes("AI provider already connected"));
       assert.equal(document.querySelector("[data-setup-rail]"), null, "legacy setup side-rail rendered");
     } finally {
       view.unmount();
@@ -405,7 +385,6 @@ describe("start frame", () => {
   it("opens the persona placeholder on the last step", async () => {
     const view = await renderInDom(React.createElement(OnboardingFrame, { record: record("persona") }));
     try {
-      assert.ok(view.html().includes("The Klanker setup opens on this step."));
       assert.equal(document.querySelector("[data-step-chip='persona']")?.getAttribute("data-chip-state"), "current");
       assert.equal(document.querySelector("[data-step-chip='intro']")?.getAttribute("data-chip-state"), "done");
     } finally {
@@ -444,29 +423,6 @@ describe("settings restart", () => {
     }
   });
 
-  it("mounts the frame from the host record, not the old launch flag", () => {
-    const app = readFileSync("src/App.tsx", "utf8");
-    assert.ok(app.includes("<OnboardingFrame"));
-    assert.ok(app.includes("readOnboarding"));
-    assert.ok(app.includes('changeStart("restart")'));
-    assert.ok(!app.includes("shouldPlayLaunch"));
-    assert.ok(!app.includes("<LaunchOverlay"));
-  });
-
-  it("gates startup probing and auto-open behind readiness, freshness, and dismissal", () => {
-    const app = readFileSync("src/App.tsx", "utf8");
-    assert.ok(app.includes('const LS_START_DISMISSED = "klanker.start.dismissed"'));
-    assert.ok(app.includes("inst.auth === \"ok\""));
-    assert.ok(app.includes('herdStatus?.state === "running" || tree.workspacesLoaded'));
-    assert.ok(app.includes("!startDismissed && !!startRecord && !startRecord.done && isFreshEmptyHost"));
-    assert.ok(app.includes("tree.workspaces.length <= 1"));
-    assert.ok(app.includes("totalServerSessions === 0"));
-    assert.ok(app.includes('localStorage.setItem(LS_START_DISMISSED, "1")'));
-    assert.ok(app.includes("localStorage.removeItem(LS_START_DISMISSED)"));
-    assert.ok(app.includes("setStartManualOpen(true)"));
-    assert.ok(app.includes("startManualOpen || startAutoOpen"));
-    assert.ok(app.includes("startManualOpen && startError"), "background probe errors must not open the frame");
-  });
 });
 
 describe("start frame dialog chrome", () => {
@@ -475,8 +431,6 @@ describe("start frame dialog chrome", () => {
     try {
       assert.ok(document.querySelector('[role="dialog"]'), "shared dialog role missing");
       assert.ok(document.querySelector('[aria-label="Close"]'), "shared close button missing");
-      assert.ok(view.html().includes("max-w-3xl"), "wide onboarding dialog width missing");
-      assert.ok(view.html().includes("bg-black/75"), "shared backdrop missing");
     } finally {
       view.unmount();
     }

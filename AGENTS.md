@@ -8,6 +8,7 @@ Adaptive agent shell on the Lolaplex suite. Wires `agents-harness` (brain), `age
 - Hard deps (pyproject): `agents-workspace`, `agents-harness[mcp]`, `agents-relay[discord]`, `agents-memory`, `agents-sync`, `agents-traces`, `agents-terminal`, `agents-calendar`, `agents-keys`, `agents-voice`, `agents-store`, `agents-browser`.
 - Optional extras: `repl` (interactive shell/TUI), `tui`, `all` (= `repl`). No `browser`/`keys`/`calendar` extras — those packages are required deps now.
 - Tests: `pytest`.
+- Web tests check behaviour. They never pin wording, CSS classes, sizes or source text.
 
 ## Commands
 

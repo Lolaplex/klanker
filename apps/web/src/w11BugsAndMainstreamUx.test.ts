@@ -4,10 +4,8 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { readFileSync } from "node:fs";
 import { mergeMessages } from "./chatSync.ts";
 import { TurnStatusInline } from "./components/ChatConsole.tsx";
-import { Header } from "./components/Header.tsx";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
 import { ProvidersPanel } from "./components/ProvidersPanel.tsx";
@@ -68,7 +66,6 @@ async function renderInDom(el: React.ReactElement) {
   await act(async () => root.render(el));
   return {
     host,
-    html: () => document.body.innerHTML,
     unmount: () => {
       act(() => root.unmount());
       host.remove();
@@ -115,12 +112,6 @@ describe("W11 Bug 1 chat merge and detached turns", () => {
   });
 
   it("writes a loud detached-stream error locally but never lets it outrank server history", () => {
-    const app = readFileSync("src/App.tsx", "utf8");
-    assert.ok(app.includes('outcome === "detached"'));
-    assert.ok(app.includes("await api.sessionEvents(inst0, selWs, selPersona, session)"));
-    assert.ok(app.includes("Turn failed: stream disconnected before a reply arrived. Check the relay or retry."));
-    assert.ok(app.indexOf('outcome === "detached"') < app.indexOf("Turn failed: stream disconnected before a reply arrived. Check the relay or retry."));
-
     const serverWithoutReply = [msg("user", "hi", "2026-01-01T00:00:00.000Z")];
     const errorBubble = msg("klanker", "Turn failed: stream disconnected before a reply arrived. Check the relay or retry.", "2026-01-01T00:00:01.000Z", { error: true });
     assert.equal(mergeMessages([errorBubble], serverWithoutReply).some((m) => m.error), false);
@@ -140,7 +131,6 @@ describe("W11 Bug 2 turn status", () => {
     const html = renderToStaticMarkup(React.createElement(TurnStatusInline));
     assert.ok(html.includes("Thinking…"));
     assert.ok(!html.includes("Connecting…"));
-    assert.ok(!html.includes("turn-status-scan"));
     const statusHtml = renderToStaticMarkup(React.createElement(TurnStatusInline, { status: "running tool…" }));
     assert.ok(statusHtml.includes("running tool…"));
   });
@@ -253,8 +243,6 @@ describe("W11 ProvidersPanel bug fixes", () => {
       // clicking the compact key affordance.
       assert.equal(document.querySelector('[data-testid^="hosted-key-card"]'), null, "heavy hosted key card is back");
       assert.equal(missing.querySelector('input[aria-label="API key for openai"]'), null, "key input must not render before the affordance");
-      assert.ok(!document.body.textContent?.includes("Vault-first by default"), "vault-first footer paragraph is back");
-      assert.ok(!document.body.textContent?.includes("never in the manifest. Env fallback"), "multi-line key copy is back");
       assert.ok(configured.textContent?.includes("CONFIGURED"), "CONFIGURED pill missing");
       assert.ok(missing.textContent?.includes("NOT CONFIGURED"), "NOT CONFIGURED badge missing");
       assert.ok(!missing.textContent?.includes("missing key"), "amber missing key badge must be replaced by neutral NOT CONFIGURED");
@@ -268,7 +256,6 @@ describe("W11 ProvidersPanel bug fixes", () => {
       const keyInput = missing.querySelector('input[aria-label="API key for openai"]') as HTMLInputElement | null;
       assert.ok(keyInput, "inline API key input missing after clicking Configure");
       const entry = missing.querySelector('[data-testid="inline-key-entry-openai"]');
-      assert.ok(entry?.textContent?.includes("stored in host vault, env fallback OPENAI_API_KEY"), "one-line vault/env copy missing");
       assert.ok((entry?.querySelector('a[href="https://platform.openai.com/api-keys"]') as HTMLAnchorElement | null), "OpenAI key-acquisition link missing");
       // hosted key-only: NO url/model/manual-models fields in the expansion
       assert.equal(entry?.querySelector('input[aria-label="Configure base URL"]'), null, "hosted configure must not offer a base URL field");
@@ -442,7 +429,6 @@ describe("W11 ProvidersPanel bug fixes", () => {
       assert.ok(customAdd, "custom provider row missing");
       assert.equal(document.querySelectorAll('[data-testid="add-custom-provider-row"]').length, 1, "duplicate custom-provider rows rendered");
       assert.equal(list.lastElementChild, customAdd, "custom provider row must be the bottom row of the single list");
-      assert.equal(customAdd.textContent?.includes("+ Custom OpenAI-compatible"), true, "custom row label regressed");
       for (const id of ["anthropic", "openrouter", "openai", "gemini", "lmstudio", "ollama"]) {
         assert.equal(document.querySelector(`[data-testid="preset-card-${id}"]`), null, `curated row ${id} must configure in the main list, not as a duplicate preset card`);
       }
@@ -483,7 +469,6 @@ describe("W11 ProvidersPanel bug fixes", () => {
       const form = document.querySelector('[data-testid="custom-provider-form"]');
       assert.ok(form, "custom provider form missing");
       assert.equal(document.querySelector('[data-testid="model-provider-list"]')?.lastElementChild, document.querySelector('[data-testid="add-custom-provider-row"]'), "custom add row must stay bottom while the form is open");
-      assert.ok(form.textContent?.includes("base URL ending in /v1"), "base URL hint missing");
       const auto = form.querySelector('input[aria-label="Auto-discover models"]') as HTMLInputElement;
       assert.equal(auto.checked, true, "custom auto-discover must default on");
       assert.equal(form.querySelector('textarea[aria-label="Custom provider manual models"]'), null, "manual models textarea must stay hidden while discovery is on");
@@ -562,14 +547,6 @@ describe("W11 ProvidersPanel bug fixes", () => {
     }
   });
 
-  it("surfaces ACP probe feedback and the local relay restart hint", () => {
-    const panel = readFileSync("src/components/ProvidersPanel.tsx", "utf8");
-    assert.ok(panel.includes("Restart Klanker to refresh CLI detection"));
-    assert.ok(panel.includes('{tr("probe:")} {probeText(agentProbe)}'));
-    const settings = readFileSync("src/components/SettingsPanel.tsx", "utf8");
-    assert.ok(settings.includes('t("restartKlanker")') || settings.includes("Restart Klanker"));
-    assert.ok(settings.includes("api.serveRestart(draft.hub_mode)"));
-  });
 });
 
 describe("W11 hidden provider api fallback", () => {
@@ -651,7 +628,6 @@ describe("W11 mainstream provider picker", () => {
       assert.ok(flatRow.textContent?.includes("DeepSeek V4.1 Flash 1017"), "primary model missing");
       assert.ok(flatRow.textContent?.includes("OpenRouter"), "short provider badge missing in flat search");
       assert.ok(!flatRow.textContent?.includes("openrouter.local"), "raw provider slug leaked into row text");
-      assert.ok(flatRow.querySelector("span.font-mono"), "model primary is not the monospace first field");
 
       const manage = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("+ Manage providers"));
       assert.ok(manage, "manage providers footer missing");
@@ -684,7 +660,6 @@ describe("W11 mainstream provider picker", () => {
       const text = document.body.textContent || "";
       assert.ok(!text.includes("OpenRouter"), "unconfigured required-key OpenRouter must be invisible in the picker");
       assert.ok(document.querySelector('[data-testid="provider-group-lmstudio"]'), "keyless LM Studio group missing");
-      assert.ok(!text.includes("workspace default"), "klanker#260: workspace-default provenance copy must be gone");
       // klanker#260: the unset-pick row reads "Auto" with no provenance copy.
       // Order is checked inside the scroll panel so the trigger's own empty
       // "Auto" label cannot shadow the row position.
@@ -794,14 +769,9 @@ describe("W11 mainstream composer", () => {
       onStar: () => {},
     } as never));
     try {
-      const html = r.html();
-      assert.ok(!html.includes("enter send · / commands"), "composer helper text remains");
-      assert.ok(!html.includes("enter steer · shift+enter newline"), "steer helper text remains");
-      assert.ok(!html.includes("Read latest reply"), "composer read-aloud remains");
       assert.ok(document.querySelector('button[aria-label="Choose provider and model"]'), "composer provider picker missing");
       const stop = document.querySelector('button[aria-label="Stop current turn"]') as HTMLButtonElement;
       assert.ok(stop, "circular stop button missing");
-      assert.ok(stop.className.includes("rounded-full"), "stop button is not circular");
       click(stop);
       assert.equal(stopped, 1);
     } finally {
@@ -814,7 +784,6 @@ describe("W11 mainstream composer", () => {
     try {
       const send = document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
       assert.ok(send.disabled, "empty send should be disabled");
-      assert.ok(send.className.includes("rounded-full") && send.className.includes("bg-hover/70"), "empty send is not the quiet circle");
     } finally {
       empty.unmount();
     }
@@ -822,7 +791,6 @@ describe("W11 mainstream composer", () => {
     try {
       const send = document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
       assert.equal(send.disabled, false);
-      assert.ok(send.className.includes("rounded-full") && send.className.includes("bg-accent"), "active send is not the accent circle");
     } finally {
       filled.unmount();
     }

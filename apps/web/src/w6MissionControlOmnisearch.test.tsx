@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { readFileSync } from "node:fs";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
 import { clearSWRCache } from "./services/swrCache.ts";
@@ -117,21 +116,5 @@ describe("Wave 6 Ctrl+K omnisearch", () => {
       rendered.unmount();
       stub.restore();
     }
-  });
-});
-
-describe("Wave 6 SSE poller consolidation", () => {
-  it("relaxes fallback polls only while SSE is healthy and invalidates mission state on run events", () => {
-    const approvals = readFileSync("src/hooks/useApprovals.ts", "utf-8");
-    const instances = readFileSync("src/hooks/useInstances.ts", "utf-8");
-    const tree = readFileSync("src/hooks/useSidebarTree.ts", "utf-8");
-    const app = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(approvals.includes("sseHealthy ? 120_000 : 3_000"), "approval fallback did not relax to 120s");
-    assert.ok(instances.includes("sseHealthy ? Date.now() + 115_000 : 0"), "instance health fallback did not relax to 120s");
-    assert.ok(instances.includes("sseHealthy ? 120_000 : 10_000"), "serve fallback did not relax to 120s");
-    assert.ok(tree.includes("sseHealthy ? 120_000 : 30_000"), "sidebar fallback did not relax to 120s");
-    assert.ok(app.includes('ev.kind === "run.started" || ev.kind === "run.done"'), "run SSE invalidation missing");
-    assert.ok(app.includes('ev.kind === "peer.status"'), "peer.status SSE refresh missing");
-    assert.ok(app.includes('"mission-jobs"'), "mission jobs SWR invalidation missing");
   });
 });
