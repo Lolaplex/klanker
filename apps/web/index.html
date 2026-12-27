@@ -11,6 +11,16 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <style>
+      /* Painted before any file is loaded: the right colour and the mark, not a
+         black or white window. React replaces #root when it starts. */
+      html { background: #000; color-scheme: dark; }
+      html.light { background: #f2f2f5; color-scheme: light; }
+      .boot { position: fixed; inset: 0; display: grid; place-items: center; }
+      .boot img { width: 56px; height: 56px; animation: boot 1.6s ease-in-out infinite; }
+      @keyframes boot { 50% { opacity: .45; } }
+      @media (prefers-reduced-motion: reduce) { .boot img { animation: none; } }
+    </style>
     <script>
       // Anti-flash theme bootstrap (klanker#170 U16): apply the persisted
       // preference before css paints. theme.ts re-applies authoritatively.
@@ -24,7 +34,7 @@
     <title>Klanker</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot"><img src="/klanker.svg?v=4" alt="Klanker" /></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

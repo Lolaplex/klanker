@@ -1445,6 +1445,15 @@ export function App() {
   const deepLinkConsumed = useRef(false);
   const pendingLaunchDraft = useRef<{ ws: string; draft: string } | null>(null);
   useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type !== "klanker:new-build") return;
+      pushToast(tr("webUpdateReady"), "info", { label: tr("webUpdateReload"), run: () => window.location.reload() });
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, [pushToast]);
+  useEffect(() => {
     if (deepLinkConsumed.current || !tree.workspacesLoaded) return;
     deepLinkConsumed.current = true;
     const params = new URLSearchParams(window.location.search);
@@ -3418,7 +3427,7 @@ export function App() {
 
   if (inst.auth !== "ok") {
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={<div className="boot"><img src="/klanker.svg?v=4" alt="Klanker" /></div>}>
         <AuthGate auth={inst.auth} />
       </Suspense>
     );

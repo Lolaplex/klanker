@@ -28,8 +28,21 @@ function stripLegacyKatexFonts(): Plugin {
   };
 }
 
+// Every file of the build, so the service worker can fetch a new version whole
+// before it switches over (public/sw.js).
+function assetList(): Plugin {
+  return {
+    name: "asset-list",
+    enforce: "post",
+    generateBundle(_options, bundle) {
+      const files = Object.keys(bundle).filter((file) => file.startsWith("assets/")).map((file) => `/${file}`);
+      this.emitFile({ type: "asset", fileName: "assets.json", source: JSON.stringify(files) });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), stripLegacyKatexFonts()],
+  plugins: [react(), stripLegacyKatexFonts(), assetList()],
   optimizeDeps: {
     // Pre-bundle @base-ui/react subpath exports up front so adding a new
     // subpath never triggers a mid-boot 504 Outdated Optimize Dep in tauri dev.

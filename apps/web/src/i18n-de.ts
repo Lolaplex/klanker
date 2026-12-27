@@ -108,6 +108,8 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   updateCheckBtn: "Nach Updates suchen",
   updateInstallBtn: "Installieren & Neustarten",
   updateBannerBtn: "Aktualisieren & Neustarten",
+  webUpdateReady: "Eine neue Version ist bereit.",
+  webUpdateReload: "Neu laden",
   updateAvailableAria: "Update verfügbar",
   updateDismissAria: "Update-Hinweis schließen",
   updateCurrentPrefix: "aktuell",

@@ -100,6 +100,8 @@ export const enTranslations = {
   updateCheckBtn: "Check for updates",
   updateInstallBtn: "Install & Restart",
   updateBannerBtn: "Update & Restart",
+  webUpdateReady: "A new version is ready.",
+  webUpdateReload: "Reload",
   updateAvailableAria: "Update available",
   updateDismissAria: "Dismiss update notification",
   updateCurrentPrefix: "current",
