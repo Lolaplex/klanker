@@ -2731,7 +2731,7 @@ class SyncRuntime:
                             close_workers.append(worker)
                         else:
                             keep.append(worker)
-                    self._client_workers[hub_id] = keep
+                    workers[:] = keep  # same list the hub client delivers to
         for worker in close_workers:
             try:
                 worker.close()
@@ -2868,7 +2868,7 @@ class SyncRuntime:
                         doomed.append(worker)
                     else:
                         keep.append(worker)
-                self._client_workers[hub_id] = keep
+                workers[:] = keep  # same list the hub client delivers to
             for key, timer in list(self._lifecycle_timers.items()):
                 if key == ws_id and not timer.is_alive():
                     self._lifecycle_timers.pop(key, None)
@@ -4657,7 +4657,7 @@ def _try_drain(w: WsSync) -> None:
 
 def _fanout(workers, payload: dict, method: str) -> None:
     ws_id = payload.get("ws") or ""
-    for w in workers:
+    for w in tuple(workers):
         if w.ws_id == ws_id:
             getattr(w, method)(payload)
 
@@ -4666,7 +4666,7 @@ def _fanout_safe(workers, payload: dict, method: str) -> None:
     """Same routing as _fanout, but a bad frame can never kill the
     channel reader thread it runs on (klanker#146)."""
     ws_id = payload.get("ws") or ""
-    for w in workers:
+    for w in tuple(workers):
         if w.ws_id != ws_id:
             continue
         try:

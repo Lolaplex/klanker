@@ -5,12 +5,18 @@ from __future__ import annotations
 import math
 import os
 import shlex
+import sys
 import warnings
 from pathlib import Path
 from typing import Any
 
 APPROVAL_TIMEOUT_SEC = 300
-APPROVAL_CMD = f"agents-relay approve --user {{user}} --timeout {APPROVAL_TIMEOUT_SEC}"
+# Run the module with this interpreter: a desktop-launched relay has no venv
+# ``bin`` on PATH, and a missing console script denies every approval unseen.
+APPROVAL_CMD = (
+    f"{shlex.quote(sys.executable)} -m agents_relay approve"
+    f" --user {{user}} --timeout {APPROVAL_TIMEOUT_SEC}"
+)
 # runner.approval waits the command's ``--timeout`` plus this grace, or a fixed
 # fallback when the command has no ``--timeout``. ``AGENTS_APPROVAL_TIMEOUT`` overrides both.
 HARNESS_APPROVAL_GRACE_SEC = 15

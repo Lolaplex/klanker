@@ -6,6 +6,7 @@ anchors:
   - klanker:src/klanker/ownership.py:user_machine_entity
   - klanker:src/klanker/ownership.py:reconcile_user_machine_directory
   - klanker:src/klanker/ownership.py:_is_loopback_transport_row
+  - klanker:src/klanker/mgmt.py:_mark_stale_hosts
   - klanker:apps/web/src/components/DevicesSyncTab.tsx:DevicesSyncTab
   - agents-relay:src/agents_relay/devices.py:mint_device
   - agents-relay:src/agents_relay/channel_client.py:connect_hub
@@ -28,6 +29,7 @@ A machine is the physical or OS-host identity `user_machine:<uid>/<host_id>` in 
 - Pairing writers call relay `mint_device`/`update_device`; the spoke persists its outbound link through `connect_hub`.
 - `apply_replicated_machine_labels` heals local `agents.json`, `hubs.json`, and `devices.json` labels after replication.
 - Readers include the Devices UI, host picker, sync ACL compiler, revocation enforcement, and remote dispatch.
+- `_mark_stale_hosts` flags workspace host rows as `stale: revoked|orphaned` against this directory; the host picker hides them, the share sheet still lists them as configured members.
 
 ## Invariants
 

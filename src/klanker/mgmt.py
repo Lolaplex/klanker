@@ -3600,13 +3600,14 @@ def _canonical_device_row(host, uid: str, target: str) -> dict | None:
     return None
 
 
-def _workspace_share_meta(host, ws) -> dict:
+def _workspace_share_meta(host, ws, *, strict: bool = False) -> dict:
     """External-share truth for one workspace row.
 
     Owner-fleet replication is not external sharing. A workspace becomes
     externally shared only when an active ws_member row belongs to a uid
     other than the owner, or when live ws_member transport credentials are
-    part of the effective member set.
+    part of the effective member set. ``strict`` re-raises unreadable evidence
+    for callers that must fail closed instead of assuming a private workspace.
     """
     ws_id = str(getattr(ws, "id", "") or "")
     if not ws_id:
@@ -3646,7 +3647,8 @@ def _workspace_share_meta(host, ws) -> dict:
                     guest_transport = True
                     break
         except Exception:  # noqa: BLE001 - uid rows above are sufficient positive evidence
-            pass
+            if strict:
+                raise
         shared = bool(external_uids or guest_transport)
         if shared:
             count = len(active_uids)
@@ -3657,6 +3659,8 @@ def _workspace_share_meta(host, ws) -> dict:
             count = len(active_uids) if active_uids else (1 if workspace_owner else 0)
         return {"shared_externally": shared, "shared_member_count": count}
     except Exception:  # noqa: BLE001 - unknown share shape stays private, not red
+        if strict:
+            raise
         return {"shared_externally": False, "shared_member_count": 0}
 
 
@@ -3713,6 +3717,73 @@ def _resolve_origin_host_label(host, origin_host_id: str, owner_uid_val: str = "
     except Exception:  # noqa: BLE001 - labels are additive; clients keep their fallback
         pass
     return ""
+
+
+_RAW_HOST_LABEL_RE = re.compile(r"^(?:dev-|host_)?[0-9a-f]{8,}$", re.IGNORECASE)
+
+
+def _owner_device_liveness(host) -> dict[str, bool] | None:
+    """Every known owner-fleet id (credential and host id) -> active?
+
+    Same effective rows the ACL compiler reads, so a freshly paired machine is
+    active immediately and a revoked one never is. ``None`` means there is no
+    owner or the directory is unreadable: liveness is unknown, not negative.
+    """
+    from .ownership import owner_uid, read_user_devices_with_machines
+
+    try:
+        uid = owner_uid(host, create=False)
+        if not uid:
+            return None
+        rows = read_user_devices_with_machines(host, uid, strict=True)
+    except Exception as exc:  # noqa: BLE001 - never hide hosts on missing evidence
+        log.warning("host liveness unavailable: %s", exc)
+        return None
+    out: dict[str, bool] = {}
+    for row in rows:
+        active = str(row.get("status") or "active") == "active" \
+            and not row.get("dismissed")
+        for key in (row.get("device_id"), row.get("host_id")):
+            key = str(key or "").strip()
+            if key:
+                # One active credential keeps a re-paired machine alive.
+                out[key] = out.get(key, False) or active
+    return out
+
+
+def _mark_stale_hosts(payload: dict, liveness: dict[str, bool] | None) -> dict:
+    """Flag ghost members with ``stale: revoked|orphaned``.
+
+    Rows are flagged, never dropped: the share sheet derives ``sync_hosts``
+    from this payload and must keep seeing every configured member. Guests are
+    absent from the owner directory by design, so an unknown id only counts as
+    orphaned when it is also offline, lease-free and has no human label.
+    """
+    if not isinstance(payload, dict) or not liveness \
+            or not isinstance(payload.get("hosts"), list):
+        return payload
+    hosts = []
+    for raw in payload["hosts"]:
+        if not isinstance(raw, dict):
+            hosts.append(raw)
+            continue
+        row = dict(raw)
+        ids = [str(row.get(key) or "").strip() for key in ("device_id", "host_id")]
+        ids = [value for value in ids if value]
+        known = [liveness[value] for value in ids if value in liveness]
+        label = str(row.get("label") or "").strip()
+        stale = ""
+        if row.get("self") or str(row.get("role") or "").lower() == "hub" or any(known):
+            row.pop("stale", None)
+        elif known:
+            stale = "revoked"
+        elif not row.get("online") and not row.get("leases") and (
+                not label or label in ids or _RAW_HOST_LABEL_RE.match(label)):
+            stale = "orphaned"
+        if stale:
+            row["stale"] = stale
+        hosts.append(row)
+    return {**payload, "hosts": hosts}
 
 
 def _annotate_workspace_row(host, row: dict) -> dict:
@@ -4332,6 +4403,12 @@ def _dispatch(h: Any, method: str) -> bool:
                         for row in payload.get("workspaces") or []
                         if isinstance(row, dict)
                     ]
+                if isinstance(payload, dict) and isinstance(payload.get("hosts_by_workspace"), dict):
+                    liveness = _owner_device_liveness(host_obj)
+                    payload = {**payload, "hosts_by_workspace": {
+                        ws_id: _mark_stale_hosts(ws_hosts, liveness)
+                        for ws_id, ws_hosts in payload["hosts_by_workspace"].items()
+                    }}
                 return status_code, payload
 
             status_code, payload = adapter.relay_read_cache.get_or_load(
@@ -4381,6 +4458,7 @@ def _dispatch(h: Any, method: str) -> bool:
                 payload.update(_workspace_share_meta(host_obj, ws))
                 payload["sync_state"] = _workspace_live_sync_state(
                     ws_ref, str(getattr(ws, "sync_policy", "local") or "local"))
+                payload = _mark_stale_hosts(payload, _owner_device_liveness(host_obj))
             h._write_json(payload, 200)
         except Exception as exc:
             h.send_error(500, f"workspace hosts unavailable: {exc}")
