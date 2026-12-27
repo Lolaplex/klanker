@@ -1,3 +1,4 @@
+import { until } from "./testing/until.ts";
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
@@ -44,12 +45,6 @@ async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => voi
       host.remove();
     },
   };
-}
-
-async function settle(ms = 50): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
 }
 
 async function click(el: Element): Promise<void> {
@@ -143,7 +138,15 @@ describe("OWN-4 missions cleanup", () => {
     });
     const r = await renderInDom(<MissionsOverview instance={inst} workspace="alpha" />);
     try {
-      await settle();
+      await until(
+        () =>
+          document.querySelector("[data-testid='mission-all-workspaces']") &&
+          document.querySelector("[data-mission-row='m-a']") &&
+          document.querySelector("[data-testid='missions-live-activity']") &&
+          document.querySelector("[data-live-job='job-live']") &&
+          document.querySelector("[data-live-thread='conv-1']"),
+        "the missions overview data"
+      );
       assert.ok(document.querySelector("[data-testid='mission-all-workspaces']"), "all-workspaces pill missing");
       assert.equal(document.querySelector("[data-testid='mission-workspace-filter']"), null, "legacy workspace dropdown remains");
       assert.equal(document.querySelector("[data-missions-tab]"), null, "nested missions/jobs tab remains");
@@ -155,7 +158,7 @@ describe("OWN-4 missions cleanup", () => {
       assert.ok(document.querySelector("[data-live-thread='conv-1']"), "pending A2A thread missing");
 
       await click(document.querySelector("[data-testid='mission-all-workspaces']") as Element);
-      await settle(20);
+      await until(() => document.querySelector("[data-mission-row='m-b']"), "the beta mission row after opting in");
       assert.ok(document.querySelector("[data-mission-row='m-b']"), "all-workspaces pill did not reveal beta");
     } finally {
       r.unmount();
@@ -192,7 +195,12 @@ describe("OWN-4 dual-scope specialists", () => {
       </ContextMenuProvider>
     );
     try {
-      await settle();
+      await until(
+        () =>
+          document.querySelector("[data-specialist-row='qa'][data-specialist-scope='workspace']") &&
+          document.querySelector("[data-specialist-row='notes'][data-specialist-scope='personal']"),
+        "the workspace and personal specialist rows"
+      );
       const text = document.body.textContent || "";
       assert.ok(text.includes("workspace specialists"), "workspace section missing");
       assert.ok(text.includes("personal specialists"), "personal section missing");
@@ -202,16 +210,18 @@ describe("OWN-4 dual-scope specialists", () => {
       assert.equal(document.querySelector("[data-specialist-row='main_client']"), null);
 
       await click(document.querySelector("[data-testid='new-specialist-btn']") as Element);
-      const personalRadio = document.querySelector("input[value='personal']") as HTMLInputElement;
+      const personalRadio = await until(() => document.querySelector("input[value='personal']") as HTMLInputElement | null, "the personal scope radio");
       await click(personalRadio);
       await input(document.querySelector("input[aria-label='Specialist name']") as HTMLInputElement, "Researcher");
       await input(document.querySelector("input[aria-label='Specialist id']") as HTMLInputElement, "researcher");
       const form = document.querySelector("form") as HTMLFormElement;
       await act(async () => {
         form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-        await new Promise((resolve) => setTimeout(resolve, 30));
       });
-      const post = stub.calls.find((c) => c.init?.method === "POST" && c.url.includes("/v1/specialists"));
+      const post = await until(
+        () => stub.calls.find((c) => c.init?.method === "POST" && c.url.includes("/v1/specialists")),
+        "the specialist POST"
+      );
       assert.ok(post, "specialist POST missing");
       assert.ok(post.url.includes("scope=personal"), `scope query missing: ${post.url}`);
       const body = JSON.parse(String(post.init?.body || "{}")) as Record<string, unknown>;
@@ -221,8 +231,10 @@ describe("OWN-4 dual-scope specialists", () => {
       assert.equal(body.accepts_messages, undefined, "personal specialist create must not write workspace accepts_messages");
 
       await click(document.querySelector("[data-specialist-toggle='notes']") as Element);
-      await settle(30);
-      const patch = stub.calls.find((c) => c.init?.method === "PATCH" && c.url.includes("/v1/specialists/notes"));
+      const patch = await until(
+        () => stub.calls.find((c) => c.init?.method === "PATCH" && c.url.includes("/v1/specialists/notes")),
+        "the personal specialist PATCH"
+      );
       assert.ok(patch, "personal specialist PATCH missing");
       const patchBody = JSON.parse(String(patch.init?.body || "{}")) as Record<string, unknown>;
       assert.equal(patchBody.scope, "personal");
@@ -266,8 +278,7 @@ describe("OWN-4 dual-scope specialists", () => {
       </ContextMenuProvider>
     );
     try {
-      await settle();
-      const qaName = document.querySelector("[data-specialist-name='qa']") as HTMLElement;
+      const qaName = (await until(() => document.querySelector("[data-specialist-name='qa']"), "the specialist name")) as HTMLElement;
       assert.ok(qaName, "specialist name missing");
       assert.equal(qaName.textContent, "QA");
       assert.ok(!qaName.textContent?.startsWith("@"), "specialist name keeps @ prefix");
@@ -291,10 +302,12 @@ describe("OWN-4 dual-scope specialists", () => {
       assert.ok(personalZone.classList.contains("ring-strong"), "personal drop ring tone missing");
       assert.ok(personalZone.classList.contains("bg-hover/40"), "personal drop fill missing");
       await fireDrag("drop", personalZone, qaDrag);
-      await settle(100);
 
       const posts = () => stub.calls.filter((c) => c.init?.method === "POST" && c.url.includes("/v1/specialists"));
-      const qaPost = posts().find((c) => c.url.includes("scope=personal") && String(c.init?.body).includes('"id":"qa"'));
+      const qaPost = await until(
+        () => posts().find((c) => c.url.includes("scope=personal") && String(c.init?.body).includes('"id":"qa"')),
+        "the workspace to personal copy POST"
+      );
       assert.ok(qaPost, "workspace to personal copy POST missing");
       const qaBody = JSON.parse(String(qaPost.init?.body || "{}")) as Record<string, unknown>;
       assert.equal(qaBody.scope, "personal");
@@ -310,8 +323,10 @@ describe("OWN-4 dual-scope specialists", () => {
       await fireDrag("dragover", workspaceZone, notesDrag);
       assert.ok(workspaceZone.classList.contains("ring-1"), "workspace drop highlight missing");
       await fireDrag("drop", workspaceZone, notesDrag);
-      await settle(100);
-      const notesPost = posts().find((c) => c.url.includes("scope=workspace") && String(c.init?.body).includes('"id":"notes"'));
+      const notesPost = await until(
+        () => posts().find((c) => c.url.includes("scope=workspace") && String(c.init?.body).includes('"id":"notes"')),
+        "the personal to workspace copy POST"
+      );
       assert.ok(notesPost, "personal to workspace copy POST missing");
       const notesBody = JSON.parse(String(notesPost.init?.body || "{}")) as Record<string, unknown>;
       assert.equal(notesBody.scope, "workspace");
@@ -321,17 +336,22 @@ describe("OWN-4 dual-scope specialists", () => {
       const scribeRow = document.querySelector("[data-specialist-row='scribe'][data-specialist-scope='personal']") as HTMLElement;
       await act(async () => {
         scribeRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
-        await new Promise((resolve) => setTimeout(resolve, 30));
       });
-      const copyItem = document.querySelector("[data-menu-item='copy-specialist-scope']") as HTMLElement;
+      const copyItem = (await until(() => document.querySelector("[data-menu-item='copy-specialist-scope']"), "the copy context-menu item")) as HTMLElement;
       assert.ok(copyItem, "copy context-menu item missing");
       assert.equal(copyItem.textContent, "Copy to Workspace Specialists");
       assert.ok(copyItem.querySelector("svg"), "uniform copy icon missing");
       await click(copyItem);
-      await settle(100);
-      const scribePost = posts().find((c) => c.url.includes("scope=workspace") && String(c.init?.body).includes('"id":"scribe"'));
+      const scribePost = await until(
+        () => posts().find((c) => c.url.includes("scope=workspace") && String(c.init?.body).includes('"id":"scribe"')),
+        "the context-menu copy POST"
+      );
       assert.ok(scribePost, "context-menu copy POST missing");
       assert.equal(JSON.parse(String(scribePost.init?.body || "{}")).scope, "workspace");
+      await until(
+        () => stub.calls.filter((c) => c.url.includes("/v1/specialists") && !c.init?.method).length >= 4,
+        "the copied roster refresh"
+      );
       assert.ok(stub.calls.filter((c) => c.url.includes("/v1/specialists") && !c.init?.method).length >= 4, "copied roster did not refresh cleanly");
     } finally {
       r.unmount();
@@ -362,30 +382,41 @@ describe("OWN-4 devices and sync settings", () => {
     window.confirm = () => true;
     const r = await renderInDom(<DevicesSyncTab instance={inst} workspaces={[{ id: "alpha", label: "Alpha" } as WorkspaceRow]} />);
     try {
-      await settle();
+      await until(() => document.querySelector("[data-device-row='dev-laptop']"), "the device row");
       assert.ok(!(document.body.textContent || "").includes("u_owner"), "raw uid jargon leaked into the canonical devices surface");
       assert.ok(document.querySelector("[data-device-row='dev-laptop']"), "device row missing");
 
       await click(document.querySelector("[data-testid='pair-device-btn']") as Element);
-      await settle(20);
+      await until(
+        () => (document.body.textContent || "").includes("ABCD-EFGH") && document.querySelector("[data-testid='owner-device-pair-qr']"),
+        "the pair code and QR payload"
+      );
       assert.ok((document.body.textContent || "").includes("ABCD-EFGH"), "pair code missing");
       assert.ok(document.querySelector("[data-testid='owner-device-pair-qr']"), "QR payload missing");
 
       const metadata = document.querySelector("[aria-label='Metadata-only sync for Laptop']") as HTMLElement;
       await click(metadata);
-      await settle(30);
-      const syncPatch = stub.calls.find((c) => c.url.endsWith("/v1/devices/dev-laptop") && c.init?.method === "PATCH");
+      const syncPatch = await until(
+        () => stub.calls.find((c) => c.url.endsWith("/v1/devices/dev-laptop") && c.init?.method === "PATCH"),
+        "the canonical device PATCH"
+      );
       assert.ok(syncPatch, "canonical device PATCH missing");
       assert.equal(JSON.parse(String(syncPatch.init?.body || "{}")).sync_mode, "metadata-only");
 
       const exclude = document.querySelector("[aria-label='Exclude Alpha on Laptop']") as HTMLInputElement;
       await click(exclude);
-      await settle(30);
+      await until(
+        () => stub.calls.some((c) => c.url.endsWith("/v1/devices/dev-laptop") && c.init?.method === "PATCH" && String(c.init?.body).includes('"excluded_workspaces":["alpha"]')),
+        "the workspace exclusion patch"
+      );
       const patches = stub.calls.filter((c) => c.url.endsWith("/v1/devices/dev-laptop") && c.init?.method === "PATCH");
-      assert.ok(patches.some((c) => String(c.init?.body).includes('\"excluded_workspaces\":[\"alpha\"]')), "workspace exclusion patch missing");
+      assert.ok(patches.some((c) => String(c.init?.body).includes('"excluded_workspaces":["alpha"]')), "workspace exclusion patch missing");
 
       await click(document.querySelector("[aria-label='Revoke device Laptop']") as Element);
-      await settle(30);
+      await until(
+        () => stub.calls.some((c) => c.url.endsWith("/v1/devices/dev-laptop/revoke") && c.init?.method === "POST"),
+        "the revoke POST"
+      );
       assert.ok(stub.calls.some((c) => c.url.endsWith("/v1/devices/dev-laptop/revoke") && c.init?.method === "POST"), "revoke POST missing");
     } finally {
       window.confirm = confirmOrig;

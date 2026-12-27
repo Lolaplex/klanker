@@ -7,11 +7,13 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { ChatConsole } from "./components/ChatConsole.tsx";
+import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
 import { PairMintedBlock } from "./components/PairModal.tsx";
 import { WsInviteCard } from "./components/WsInviteCard.tsx";
 import { api } from "./services/api.ts";
 import { asSteerEvent, TURN_EVENT_NAME } from "./turnStream.ts";
+import { until } from "./testing/until.ts";
 import type { KlankerInstance, PairCreateResult, WsInvite } from "./types/klanker.ts";
 
 const src = (path: string) => readFileSync(path, "utf-8");
@@ -96,9 +98,7 @@ describe("W6 steer SSE confirmation", () => {
           detail: { type: "steer", text: "steer left", session: "ses_1" },
         }));
       });
-      await settle();
-      const box = document.querySelector('[data-testid="steer-events"]');
-      assert.ok(box, "steer confirmation missing");
+      const box = await until(() => document.querySelector('[data-testid="steer-events"]'), "steer confirmation");
       assert.ok(box.textContent?.includes("steer left"));
       assert.ok(box.innerHTML.includes("border-subtle"), "monochrome subtle border missing");
     } finally {
@@ -182,7 +182,7 @@ describe("W6 unified offline provider picker", () => {
       assert.ok(trigger, "picker trigger missing");
       assert.equal(trigger.disabled, false, "offline trigger must remain openable");
       await act(async () => trigger.click());
-      await settle();
+      await until(() => document.body.innerHTML.includes("Host offline — showing cached models"), "offline cached banner");
       const html = document.body.innerHTML;
       assert.ok(html.includes("Host offline — showing cached models"), "offline cached banner missing");
       assert.ok(html.includes("Read-only until the host reconnects."), "read-only copy missing");
@@ -215,15 +215,18 @@ describe("W6 unified offline provider picker", () => {
     try {
       const trigger = [...document.querySelectorAll("button")].find((b) => b.textContent?.toLowerCase().includes("auto")) as HTMLButtonElement;
       await act(async () => trigger.click());
-      await settle();
       // W25e: provider sections collapse like ACP sections — expand first.
-      const groupToggle = document.querySelector('[data-testid="provider-group-lmstudio"] button[aria-expanded]') as HTMLButtonElement;
+      const groupToggle = await until(
+        () => document.querySelector('[data-testid="provider-group-lmstudio"] button[aria-expanded]') as HTMLButtonElement | null,
+        "provider group toggle"
+      );
       if (groupToggle && groupToggle.getAttribute("aria-expanded") !== "true") {
         await act(async () => groupToggle.click());
-        await settle();
       }
-      const row = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Qwen")) as HTMLButtonElement;
-      assert.ok(row, "online model row missing");
+      const row = await until(
+        () => [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Qwen")) as HTMLButtonElement | undefined,
+        "online model row"
+      );
       assert.equal(row.disabled, false);
       await act(async () => row.click());
       assert.equal(picked, true, "online model selection did not fire");
@@ -232,12 +235,51 @@ describe("W6 unified offline provider picker", () => {
     }
   });
 
-  it("disables the picker-owned provider refresh while the remote host is offline", () => {
-    const picker = src("src/components/ProviderModelPicker.tsx");
-    const app = src("src/App.tsx");
-    assert.ok(picker.includes("disabled={disabled}") && picker.includes('aria-label="Refresh providers"'), "picker refresh disable binding missing");
-    assert.ok(app.includes("providersDisabled={providersDisabled}"), "offline providersDisabled binding missing");
-    assert.ok(src("src/components/PowerComposer.tsx").includes("disabled={providersDisabled}"), "composer picker disable binding missing");
+  it("disables the picker-owned provider refresh while the remote host is offline", async () => {
+    let refreshed = 0;
+    const r = await renderInDom(React.createElement(PowerComposer, {
+      instance: inst,
+      input: "",
+      onInput: () => {},
+      onSubmit: () => {},
+      onKeyDown: () => {},
+      onPaste: () => {},
+      onPickFiles: () => {},
+      onDrop: () => {},
+      onSteer: async () => {},
+      files: [],
+      setFiles: () => {},
+      textareaRef: React.createRef<HTMLTextAreaElement>(),
+      fileRef: React.createRef<HTMLInputElement>(),
+      isLoading: false,
+      sendHold: false,
+      displaySpeaker: "Nova",
+      session: "ses_1",
+      workspace: "alpha",
+      persona: "default",
+      providers: [{ name: "lmstudio", kind: "openai_compat", models: ["qwen"] }],
+      favorites: [],
+      pick: { provider: "lmstudio", model: "qwen" },
+      providersDisabled: true,
+      onPick: () => {},
+      onStar: () => {},
+      onRefreshProviders: () => { refreshed += 1; },
+    } as never));
+    try {
+      const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
+      assert.ok(trigger, "composer provider picker missing");
+      await act(async () => trigger.click());
+      const refresh = await until(
+        () => document.querySelector('button[aria-label="Refresh providers"]') as HTMLButtonElement | null,
+        "picker refresh control"
+      );
+      assert.equal(refresh.disabled, true, "offline refresh control is clickable");
+      await act(async () => refresh.click());
+      await settle();
+      assert.equal(refreshed, 0, "offline refresh mutation leaked");
+    } finally {
+      r.unmount();
+    }
   });
 });
 
@@ -305,7 +347,7 @@ describe("W6 loopback pair-link metadata", () => {
     (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = async () => invite;
     const r = await renderInDom(React.createElement(WsInviteCard, { ws: "alpha" }));
     try {
-      await settle(40);
+      await until(() => document.body.innerHTML.includes("Reachable network address selected automatically"), "ws substitution note");
       const html = document.body.innerHTML;
       assert.ok(html.includes("Reachable network address selected automatically"), "ws substitution note missing");
       assert.ok(!html.includes("only this device can reach it"), "ws loopback warning rendered despite substitution");
@@ -333,7 +375,7 @@ describe("W6 loopback pair-link metadata", () => {
     };
     const r = await renderInDom(React.createElement(WsInviteCard, { ws: "alpha" }));
     try {
-      await settle(40);
+      await until(() => mintCalls.length > 0 && document.querySelector('[data-testid="invite-countdown"]'), "invite countdown");
       assert.deepEqual(mintCalls[0], ["alpha", 86400], "default mint must request a 24h invite");
       const countdown = document.querySelector('[data-testid="invite-countdown"]');
       assert.ok(countdown, "countdown missing");
@@ -365,20 +407,19 @@ describe("W6 loopback pair-link metadata", () => {
     };
     const r = await renderInDom(React.createElement(WsInviteCard, { ws: "alpha" }));
     try {
-      await settle(40);
+      const fifteen = await until(() => document.querySelector('[data-invite-ttl="900"]') as HTMLButtonElement | null, "15m ttl option");
       const click = async (el: Element) => {
         await act(async () => {
           el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-          await new Promise((resolve) => setTimeout(resolve, 30));
         });
       };
-      const fifteen = document.querySelector('[data-invite-ttl="900"]') as HTMLButtonElement;
-      assert.ok(fifteen, "15m ttl option missing");
       await click(fifteen);
+      await until(() => mintCalls[mintCalls.length - 1]?.[1] === 900, "15m remint");
       assert.deepEqual(mintCalls[mintCalls.length - 1], ["alpha", 900], "15m click must remint at 900s");
       const week = document.querySelector('[data-invite-ttl="604800"]') as HTMLButtonElement;
       assert.ok(week, "7d ttl option missing");
       await click(week);
+      await until(() => mintCalls[mintCalls.length - 1]?.[1] === 604800, "7d remint");
       assert.deepEqual(mintCalls[mintCalls.length - 1], ["alpha", 604800], "7d click must remint at 604800s");
     } finally {
       r.unmount();

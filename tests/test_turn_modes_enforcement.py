@@ -83,6 +83,63 @@ def test_auto_arms_approval_cmd_when_relay_token_present(clean_env) -> None:
     )
 
 
+def test_auto_interactive_turn_does_not_fallback_to_ask_everything(clean_env) -> None:
+    clean_env.setenv("AGENTS_APPROVAL_TOKEN", "tok-abc")
+    apply_turn_mode_policy(["--turn-mode", "auto"])
+    assert os.environ["AGENTS_APPROVAL_MODE"] == "off"
+    from runner.approval import needs_approval
+
+    assert not needs_approval({"name": "mcp.terminal", "mutates": True}, {})
+
+
+def test_auto_high_risk_rule_still_prompts_with_tier_off(clean_env, monkeypatch) -> None:
+    clean_env.setenv("AGENTS_APPROVAL_TOKEN", "tok-abc")
+    apply_turn_mode_policy(["--turn-mode", "auto"])
+
+    import runner.approval as approval
+    import runner.approval_allowlist as allowlist
+    import runner.approval_policy as policy
+    from klanker.hooks import register_turn_mode_policy
+
+    policy.clear_action_classifiers()
+    register_turn_mode_policy()
+    calls = []
+
+    def fake_request_approval(**kwargs):
+        calls.append(kwargs)
+        return True, "", {}
+
+    monkeypatch.setattr(approval, "request_approval", fake_request_approval)
+    monkeypatch.setattr(allowlist, "is_allowed", lambda *args, **kwargs: False)
+    mod = {"name": "mcp.terminal", "mutates": True}
+    try:
+        allowed, _ = approval.gate_module(mod, {"argv": ["run", "rm", "-rf", "x"]})
+        assert allowed and calls
+        assert HIGH_RISK_ACTION in calls[0]["actions"]
+        calls.clear()
+        allowed, _ = approval.gate_module(mod, {"argv": ["run", "git", "status"]})
+        assert allowed and not calls
+    finally:
+        policy.clear_action_classifiers()
+
+
+def test_auto_preserves_explicit_workspace_approval_mode(clean_env, tmp_path) -> None:
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"approval": {"mode": "ask"}}), encoding="utf-8")
+    workspace = SimpleNamespace(config=cfg)
+    clean_env.setenv("AGENTS_APPROVAL_TOKEN", "tok-abc")
+    apply_turn_mode_policy(["--turn-mode", "auto"], workspace=workspace)
+    assert "AGENTS_APPROVAL_MODE" not in os.environ
+
+
+def test_auto_keeps_asking_while_workspace_config_is_unreadable(clean_env, tmp_path) -> None:
+    cfg = tmp_path / "config.json"
+    cfg.write_text("{broken", encoding="utf-8")
+    clean_env.setenv("AGENTS_APPROVAL_TOKEN", "tok-abc")
+    apply_turn_mode_policy(["--turn-mode", "auto"], workspace=SimpleNamespace(config=cfg))
+    assert "AGENTS_APPROVAL_MODE" not in os.environ
+
+
 def test_auto_arms_approval_cmd_for_url_or_file_context(clean_env) -> None:
     for key in ("AGENTS_APPROVAL_URL", "AGENTS_APPROVAL_FILE"):
         for env_key in _ENV_KEYS:

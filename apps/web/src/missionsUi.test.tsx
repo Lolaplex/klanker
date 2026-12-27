@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import type { KlankerInstance } from "./types/klanker.ts";
 import { clearSWRCache } from "./services/swrCache.ts";
 import { dialogs } from "./services/dialogs.ts";
+import { until } from "./testing/until.ts";
 import {
   dismissMission,
   mergeMission,
@@ -237,7 +238,7 @@ describe("MISSION-3 overview", () => {
     });
     const rendered = await renderInDom(<MissionsOverview instance={inst} workspace="alpha" />);
     try {
-      await settle();
+      await until(() => document.querySelector("[data-live-job='job-9']"), "live job row");
       const text = document.body.textContent || "";
       assert.ok(text.includes("alpha mission"), "active mission row missing");
       assert.ok(text.includes("done mission"), "done mission row missing");
@@ -259,11 +260,11 @@ describe("MISSION-3 overview", () => {
       await act(async () => {
         (document.querySelector("[data-status-filter='all']") as HTMLButtonElement).click();
       });
-      await settle(20);
+      await until(() => document.querySelector("[data-mission-row='m1']"), "mission row m1 after clearing filter");
       await act(async () => {
         (document.querySelector("[data-mission-row='m1']") as HTMLButtonElement).click();
       });
-      await settle();
+      await until(() => (document.body.textContent || "").includes("chose projection"), "detail milestone");
       assert.ok(document.body.textContent?.includes("chose projection"), "detail did not render milestone");
     } finally {
       rendered.unmount();
@@ -286,7 +287,7 @@ describe("MISSION-3 overview", () => {
     });
     const rendered = await renderInDom(<MissionsOverview instance={inst} workspace="alpha" />);
     try {
-      await settle();
+      await until(() => document.querySelector("[data-mission-row='m1']"), "alpha row");
       assert.ok(document.querySelector("[data-mission-row='m1']"), "alpha row missing");
       assert.ok(!document.querySelector("[data-mission-row='m-beta']"), "beta visible before cross-workspace opt-in");
       assert.ok(!document.querySelector("[data-testid='mission-workspace-filter']"), "legacy workspace dropdown remains");
@@ -294,7 +295,7 @@ describe("MISSION-3 overview", () => {
       await act(async () => {
         (document.querySelector("[data-testid='mission-all-workspaces']") as HTMLButtonElement).click();
       });
-      await settle(20);
+      await until(() => document.querySelector("[data-mission-row='m-beta']"), "beta row in all-workspaces mode");
       assert.ok(document.querySelector("[data-mission-row='m1']"), "all-workspaces mode hid alpha");
       assert.ok(document.querySelector("[data-mission-row='m-beta']"), "all-workspaces mode hid beta");
       const search = document.querySelector("[data-testid='mission-search']") as HTMLInputElement;
@@ -331,7 +332,7 @@ describe("MISSION-3 overview", () => {
       />
     );
     try {
-      await settle();
+      await until(() => document.querySelector("[data-milestone='ms1']"), "focused mission detail");
       assert.equal(consumed, 1);
       assert.ok(document.querySelector("[data-milestone='ms1']"), "focused mission detail did not open");
       assert.ok((document.body.textContent || "").includes("chose projection"), "focused milestone missing");
@@ -348,7 +349,7 @@ describe("MISSION-3 overview", () => {
     });
     const rendered = await renderInDom(<MissionsOverview instance={inst} workspace="alpha" />);
     try {
-      await settle();
+      await until(() => document.querySelector("[role='alert']"), "error banner");
       assert.ok(document.querySelector("[role='alert']"), "error banner missing");
       assert.ok((document.body.textContent || "").includes("500"), "error text missing");
     } finally {
@@ -388,7 +389,7 @@ describe("MISSION-3 overview", () => {
       />
     );
     try {
-      await settle();
+      await until(() => document.querySelector('[data-topic-job="job-topic-1"]'), "per-topic active job row");
       assert.ok(document.querySelector('[data-testid="topic-chats-m-topic"]'), "topic chats strip missing");
       assert.ok(document.querySelector('[data-testid="topic-processes-m-topic"]'), "topic active processes strip missing");
       assert.ok(document.querySelector('[data-topic-job="job-topic-1"]'), "per-topic active job row missing");
@@ -437,7 +438,7 @@ describe("MISSION-3 detail", () => {
     const stub = detailStub();
     const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
     try {
-      await settle();
+      await until(() => document.querySelector('[data-job-detail="job-1"]'), "expanded cockpit job");
       const text = document.body.textContent || "";
       assert.ok(text.includes("alpha mission"), "title missing");
       assert.ok(text.includes("ship it"), "goal missing");
@@ -455,11 +456,10 @@ describe("MISSION-3 detail", () => {
       await act(async () => {
         (document.querySelector("[data-evidence-toggle='ms1']") as HTMLButtonElement).click();
       });
-      await settle(20);
-      const panel = document.querySelector("[data-evidence-panel='ms1']");
+      const panel = await until(() => document.querySelector("[data-evidence-panel='ms1']"), "evidence panel expand");
       assert.ok(panel, "evidence panel did not expand");
       assert.ok((panel.textContent || "").includes("ev-1"), "evidence ref missing");
-      await settle();
+      await until(() => (panel.textContent || "").includes("exact evidence answer"), "linked trace snippet");
       assert.ok((panel.textContent || "").includes("exact evidence answer"), "linked trace snippet missing");
     } finally {
       rendered.unmount();
@@ -478,25 +478,25 @@ describe("MISSION-3 detail", () => {
     });
     const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
     try {
-      await settle();
+      await until(() => document.querySelector("[data-testid='mission-actions-menu']"), "actions menu");
       await act(async () => {
         (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
       });
-      await settle(20);
+      await until(() => document.querySelector("[data-testid='mission-menu-lock-title']"), "lock title menu item");
       await act(async () => {
         (document.querySelector("[data-testid='mission-menu-lock-title']") as HTMLButtonElement).click();
       });
-      await settle();
+      await until(() => patchBodies[0], "lock title patch body");
       assert.deepEqual(patchBodies[0], { title_locked: true }, "lock title patch body wrong");
 
       await act(async () => {
         (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
       });
-      await settle(20);
+      await until(() => document.querySelector("[data-testid='mission-menu-lock-status']"), "lock status menu item");
       await act(async () => {
         (document.querySelector("[data-testid='mission-menu-lock-status']") as HTMLButtonElement).click();
       });
-      await settle();
+      await until(() => patchBodies[1], "lock status patch body");
       assert.deepEqual(patchBodies[1], { status_locked: true }, "lock status patch body wrong");
     } finally {
       rendered.unmount();
@@ -515,22 +515,23 @@ describe("MISSION-3 detail", () => {
     });
     const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
     try {
-      await settle();
+      await until(() => document.querySelector("[data-testid='mission-title']"), "mission title");
       await act(async () => {
         (document.querySelector("[data-testid='mission-title']") as HTMLButtonElement).click();
       });
-      await settle(20);
-      const input = document.querySelector("[data-testid='mission-title-input']") as HTMLInputElement;
+      const input = await until(
+        () => document.querySelector("[data-testid='mission-title-input']") as HTMLInputElement | null,
+        "title input"
+      );
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
         setter?.call(input, "renamed mission");
         input.dispatchEvent(new window.Event("input", { bubbles: true }));
       });
-      await settle(20);
       await act(async () => {
         input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       });
-      await settle();
+      await until(() => patchBodies[0], "rename patch body");
       assert.deepEqual(patchBodies[0], { title: "renamed mission", title_locked: true }, "rename did not lock the title");
     } finally {
       rendered.unmount();
@@ -549,16 +550,17 @@ describe("MISSION-3 detail", () => {
     });
     const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
     try {
-      await settle();
+      await until(() => document.querySelector("[data-testid='mission-actions-menu']"), "actions menu");
       const clickMenuItem = async (testid: string) => {
+        const before = patchBodies.length;
         await act(async () => {
           (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
         });
-        await settle(20);
+        await until(() => document.querySelector(`[data-testid='${testid}']`), `menu item ${testid}`);
         await act(async () => {
           (document.querySelector(`[data-testid='${testid}']`) as HTMLButtonElement).click();
         });
-        await settle();
+        await until(() => patchBodies.length > before, `patch posted for ${testid}`);
       };
       await clickMenuItem("mission-menu-close-reopen");
       await clickMenuItem("mission-menu-archive");
@@ -583,51 +585,55 @@ describe("MISSION-3 detail", () => {
     dialogs.confirm = async () => true;
     const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
     try {
-      await settle();
+      await until(() => document.querySelector("[data-testid='mission-actions-menu']"), "actions menu");
 
       // merge
       await act(async () => {
         (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
       });
-      await settle(20);
+      await until(() => document.querySelector("[data-testid='mission-menu-merge']"), "merge menu item");
       await act(async () => {
         (document.querySelector("[data-testid='mission-menu-merge']") as HTMLButtonElement).click();
       });
-      await settle(20);
-      const mergeSelect = document.querySelector("[data-testid='mission-merge-form'] select") as HTMLSelectElement;
+      const mergeSelect = await until(
+        () => document.querySelector("[data-testid='mission-merge-form'] select") as HTMLSelectElement | null,
+        "merge select"
+      );
       assert.ok(mergeSelect, "merge select missing");
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
         setter?.call(mergeSelect, "m2");
         mergeSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
       });
-      await settle(20);
       await act(async () => {
         (document.querySelector("[data-testid='mission-merge-confirm']") as HTMLButtonElement).click();
       });
-      await settle();
+      await until(() => posts.some((p) => p.url.endsWith("/merge")), "merge post");
       assert.ok(posts.some((p) => p.url.endsWith("/merge") && p.body.target_id === "m2"), "merge body wrong");
 
       // split: enable select mode, tick one link, title, confirm
       await act(async () => {
         (document.querySelector("[data-testid='mission-split-enable']") as HTMLButtonElement).click();
       });
-      await settle(20);
-      const checkbox = document.querySelector("[data-link='l1'] input[type='checkbox']") as HTMLInputElement;
+      const checkbox = await until(
+        () => document.querySelector("[data-link='l1'] input[type='checkbox']") as HTMLInputElement | null,
+        "split checkbox"
+      );
       assert.ok(checkbox, "split checkbox missing");
       await act(async () => checkbox.click());
-      await settle(20);
-      const titleInput = document.querySelector("[data-testid='mission-split-title']") as HTMLInputElement;
+      const titleInput = await until(
+        () => document.querySelector("[data-testid='mission-split-title']") as HTMLInputElement | null,
+        "split title input"
+      );
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
         setter?.call(titleInput, "extracted");
         titleInput.dispatchEvent(new window.Event("input", { bubbles: true }));
       });
-      await settle(20);
       await act(async () => {
         (document.querySelector("[data-testid='mission-split-confirm']") as HTMLButtonElement).click();
       });
-      await settle();
+      await until(() => posts.some((p) => p.url.endsWith("/split")), "split post");
       assert.ok(
         posts.some((p) => p.url.endsWith("/split") && Array.isArray(p.body.link_ids) && (p.body.link_ids as string[]).includes("l1") && p.body.title === "extracted"),
         "split body wrong"
@@ -637,19 +643,20 @@ describe("MISSION-3 detail", () => {
       await act(async () => {
         (document.querySelector("[data-link='l2'] button[aria-label='Move link l2']") as HTMLButtonElement).click();
       });
-      await settle(20);
-      const moveSelect = document.querySelector("[data-testid='mission-move-form'] select") as HTMLSelectElement;
+      const moveSelect = await until(
+        () => document.querySelector("[data-testid='mission-move-form'] select") as HTMLSelectElement | null,
+        "move select"
+      );
       assert.ok(moveSelect, "move select missing");
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
         setter?.call(moveSelect, "m2");
         moveSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
       });
-      await settle(20);
       await act(async () => {
         (document.querySelector("[data-testid='mission-move-confirm']") as HTMLButtonElement).click();
       });
-      await settle();
+      await until(() => posts.some((p) => p.url.endsWith("/move-link")), "move-link post");
       assert.ok(
         posts.some((p) => p.url.endsWith("/move-link") && p.body.link_id === "l2" && p.body.target_id === "m2"),
         "move-link body wrong"
@@ -688,26 +695,26 @@ describe("MISSION-3 detail", () => {
       <MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} onOpenJobs={() => { inspected += 1; }} />
     );
     try {
-      await settle();
+      await until(() => (document.body.textContent || "").includes("implement alpha task"), "linked job prompt");
       assert.ok((document.body.textContent || "").includes("implement alpha task"), "linked job prompt missing");
       assert.ok(document.querySelector("[data-job-status='running']"), "linked job status missing");
 
       await act(async () => {
         (document.querySelector("[data-inspect-job='job-1']") as HTMLButtonElement).click();
       });
-      await settle(20);
+      await until(() => inspected === 1, "inspect escape hatch");
       assert.equal(inspected, 1, "inspect escape hatch missing");
 
       await act(async () => {
         (document.querySelector("[data-cancel-job='job-1']") as HTMLButtonElement).click();
       });
-      await settle();
+      await until(() => posts.some((url) => url.includes("/jobs/job-1/cancel")), "cancel post");
       assert.ok(posts.some((url) => url.includes("/jobs/job-1/cancel")), "cancel post missing");
 
       await act(async () => {
         (document.querySelector("[data-open-artifact='l2']") as HTMLButtonElement).click();
       });
-      await settle();
+      await until(() => opened.length > 0, "artifact open");
       assert.deepEqual(opened, ["blob:mission-artifact"], "artifact did not open through authenticated blob lane");
     } finally {
       window.open = origOpen;
@@ -736,15 +743,15 @@ describe("MISSION-3 detail", () => {
     };
     const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
     try {
-      await settle();
+      await until(() => document.querySelector("[data-testid='mission-actions-menu']"), "actions menu");
       await act(async () => {
         (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
       });
-      await settle(20);
+      await until(() => document.querySelector("[data-testid='mission-menu-dismiss']"), "dismiss menu item");
       await act(async () => {
         (document.querySelector("[data-testid='mission-menu-dismiss']") as HTMLButtonElement).click();
       });
-      await settle();
+      await until(() => posts.some((p) => p.url.endsWith("/dismiss")), "dismiss post");
       assert.equal(asked, true, "dismiss did not confirm");
       assert.ok(posts.some((p) => p.url.endsWith("/dismiss")), "dismiss post missing");
     } finally {
@@ -763,15 +770,15 @@ describe("MISSION-3 detail", () => {
     });
     const rendered = await renderInDom(<MissionDetail instance={inst} workspace="alpha" missionId="m1" onBack={() => {}} />);
     try {
-      await settle();
+      await until(() => document.querySelector("[data-testid='mission-actions-menu']"), "actions menu");
       await act(async () => {
         (document.querySelector("[data-testid='mission-actions-menu']") as HTMLButtonElement).click();
       });
-      await settle(20);
+      await until(() => document.querySelector("[data-testid='mission-menu-lock-title']"), "lock title menu item");
       await act(async () => {
         (document.querySelector("[data-testid='mission-menu-lock-title']") as HTMLButtonElement).click();
       });
-      await settle();
+      await until(() => document.querySelector("[role='alert']"), "error banner");
       const alert = document.querySelector("[role='alert']");
       assert.ok(alert, "error banner missing");
       assert.ok((alert.textContent || "").includes("409"), "error detail missing");

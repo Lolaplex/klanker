@@ -828,27 +828,33 @@ describe("W11 mainstream composer", () => {
     }
   });
 
-  it("keeps one thumb-sized control row on mobile while keeping compact desktop density", () => {
-    const src = (p: string) => readFileSync(p, "utf-8");
-    const s = src("src/components/PowerComposer.tsx");
-    // klanker#257 + dev-stream strip polish: ONE row (plus input) at every
-    // width — the strip is a CSS size container, so collapse is driven by the
-    // strip's own width, identical on phone and cramped desktop.
-    assert.match(s, /composer-strip flex items-center gap-1\.5 border-t border-subtle/, "composer control strip stays a single size-container row at every width");
-    assert.ok(!/acp-mode-controls|order-3|basis-full/.test(s), "no control may drop to a second full-width row on mobile");
-    assert.match(s, /ml-auto flex items-center justify-end/, "send/mic cluster stays right-pinned; the picker trigger shrinks+truncates to yield width");
-    assert.match(s, /h-10 w-10 shrink-0 items-center justify-center rounded-full[^"]*md:h-7 md:w-7/, "attach must be a 40px circle on mobile, 28px on desktop");
-    assert.match(s, /md:h-8 md:w-8/, "send/voice desktop compact sizing missing");
-    assert.ok(!s.includes('data-testid="turn-mode-selector"'), "W23: AUTO/FAST/AGENT turn-mode selector removed — routing is always dynamic");
-    assert.ok(!s.includes('testId="reasoning-selector"'), "W23: standalone Think: selector removed — reasoning effort lives inside the model picker");
-    const modePicker = src("src/components/AgentModePicker.tsx");
-    assert.match(modePicker, /h-10 w-10[^"]*md:h-8 md:w-8/, "agent mode control matches the uniform 40px strip on mobile and compacts on desktop");
-    const picker = src("src/components/ProviderModelPicker.tsx");
-    assert.match(picker, /h-10 min-w-0 max-w-\[55vw\] shrink md:h-8/, "composer provider trigger stays content-sized on mobile (no flex-1 stretch) and compacts on desktop");
-    assert.match(picker, /min-h-11/, "picker rows must be thumb-height on mobile");
-    const select = src("src/components/ui/Select.tsx");
-    assert.match(select, /min-h-11/, "select items must be thumb-height on mobile");
-    assert.match(select, /md:min-h-8/, "select items must stay compact on desktop");
+  it("keeps composer controls reachable and operable", async () => {
+    let refreshed = 0;
+    const r = await renderInDom(React.createElement(PowerComposer, {
+      ...composerProps(),
+      providers: [{ name: "openrouter.local", kind: "openai_compat", models: ["anthropic/claude-sonnet-5.5"] }],
+      pick: { provider: "openrouter.local", model: "anthropic/claude-sonnet-5.5" },
+      onPick: () => {},
+      onStar: () => {},
+      onRefreshProviders: () => { refreshed += 1; },
+    } as never));
+    try {
+      assert.ok(document.querySelector('button[aria-label="Attach files"]'), "attach control missing");
+      assert.ok(document.querySelector('[data-testid="agent-mode-trigger"]'), "agent mode control missing");
+      assert.ok(document.querySelector('button[aria-label="Voice input"]'), "voice input control missing");
+      assert.ok(document.querySelector('button[aria-label="Send message"]'), "send control missing");
+      const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
+      assert.ok(trigger, "provider picker trigger missing");
+      click(trigger);
+      await flush();
+      assert.ok(document.querySelector('input[aria-label="Search models or agents"]'), "provider picker did not open");
+      const refresh = document.querySelector('button[aria-label="Refresh providers"]') as HTMLButtonElement;
+      assert.ok(refresh, "provider refresh control missing");
+      click(refresh);
+      assert.equal(refreshed, 1, "provider refresh click did not reach its callback");
+    } finally {
+      r.unmount();
+    }
   });
 });
 

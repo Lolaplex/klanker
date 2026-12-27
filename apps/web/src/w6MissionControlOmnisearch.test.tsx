@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
 import { clearSWRCache } from "./services/swrCache.ts";
+import { until } from "./testing/until.ts";
 
 const inst = {
   id: "local",
@@ -79,20 +80,25 @@ describe("Wave 6 Ctrl+K omnisearch", () => {
       <CommandPalette open onClose={() => {}} items={[]} instance={inst} workspace="alpha" />
     );
     try {
-      await settle(30);
-      const input = document.querySelector('input[aria-label="Command search"]') as HTMLInputElement;
-      assert.ok(input, "palette input missing");
+      const input = await until(
+        () => document.querySelector('input[aria-label="Command search"]') as HTMLInputElement | null,
+        "palette input"
+      );
       await act(async () => setInputValue(input, "re"));
       await settle(20);
       assert.equal(stub.calls.filter((call) => call.url.includes("omnisearch")).length, 0, "search fired without debounce");
-      await settle(420);
+      await until(
+        () => stub.calls.filter((call) => call.url.includes("omnisearch") && call.url.includes("q=re")).length === 1,
+        "omnisearch call with q=re"
+      );
       const searches = stub.calls.filter((call) => call.url.includes("omnisearch"));
       assert.equal(searches.length, 1, "omnisearch did not fire exactly once");
       assert.ok(searches[0].url.includes("q=re"), "query missing from endpoint");
+      await until(() => document.querySelector('[data-testid="omnisearch-section"]'), "omnisearch section");
       assert.ok(document.querySelector('[data-testid="omnisearch-section"]'), "omnisearch section missing");
-      assert.ok(document.querySelector('[data-omnisource="memory"]'), "memory source badge missing");
-      assert.ok(document.querySelector('[data-omnisource="traces"]'), "traces source badge missing");
-      assert.ok(document.body.textContent?.includes("mission control ships"), "snippet missing");
+      assert.ok(await until(() => document.querySelector('[data-omnisource="memory"]'), "memory source badge"), "memory source badge missing");
+      assert.ok(await until(() => document.querySelector('[data-omnisource="traces"]'), "traces source badge"), "traces source badge missing");
+      assert.ok(await until(() => document.body.textContent?.includes("mission control ships"), "snippet"), "snippet missing");
     } finally {
       rendered.unmount();
       stub.restore();
@@ -105,8 +111,10 @@ describe("Wave 6 Ctrl+K omnisearch", () => {
       <CommandPalette open onClose={() => {}} items={[]} instance={inst} workspace="alpha" />
     );
     try {
-      await settle(30);
-      const input = document.querySelector('input[aria-label="Command search"]') as HTMLInputElement;
+      const input = await until(
+        () => document.querySelector('input[aria-label="Command search"]') as HTMLInputElement | null,
+        "palette input"
+      );
       await act(async () => setInputValue(input, "r"));
       await settle(320);
       assert.equal(stub.calls.filter((call) => call.url.includes("omnisearch")).length, 0);

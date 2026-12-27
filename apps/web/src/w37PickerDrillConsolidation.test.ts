@@ -4,7 +4,7 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { readFileSync } from "node:fs";
-import { acpModeIcon, speedBadgeLabel, FALLBACK_MODE_ICON } from "./acpModes.ts";
+import { acpModeIcon, acpModeLabel, speedBadgeLabel, FALLBACK_MODE_ICON } from "./acpModes.ts";
 import { AgentModePicker } from "./components/AgentModePicker.tsx";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
@@ -163,7 +163,7 @@ describe("agent mode icon control", () => {
       assert.ok(trigger, "mode trigger missing");
       assert.ok(trigger.querySelector("svg"), "trigger must render the mode icon");
       assert.equal(trigger.textContent?.trim(), "", "trigger must be icon-only — the mode name stays in the dropdown");
-      assert.equal(trigger.getAttribute("aria-label"), "Agent mode: ask", "icon-only control keeps an accessible mode label");
+      assert.ok((trigger.getAttribute("aria-label") || "").includes(acpModeLabel("ask")), "icon-only control keeps an accessible mode label");
     } finally {
       r.unmount();
     }

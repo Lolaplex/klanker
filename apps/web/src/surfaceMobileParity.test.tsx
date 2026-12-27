@@ -9,6 +9,7 @@ import { SurfaceShell } from "./components/SurfaceShell.tsx";
 import { SpecialistsTab } from "./components/SpecialistsTab.tsx";
 import { MissionsOverview } from "./components/missions/MissionsOverview.tsx";
 import { MissionDetail } from "./components/missions/MissionDetail.tsx";
+import { until } from "./testing/until.ts";
 
 const inst = {
   id: "local",
@@ -48,12 +49,6 @@ async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => voi
       host.remove();
     },
   };
-}
-
-async function settle(ms = 80): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
 }
 
 function wireMission(workspace = WS, over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -114,20 +109,27 @@ describe("T3 workspace labels", () => {
       <MissionsOverview instance={inst} workspace={WS} workspaceLabel={LABEL} workspaceLabelOf={labelOf} />
     );
     try {
-      await settle();
-      const titleBlock = document.querySelector("[data-testid='surface-title-block']");
+      const titleBlock = await until(() => {
+        const el = document.querySelector("[data-testid='surface-title-block']");
+        return el?.textContent?.includes(LABEL) ? el : null;
+      }, "overview subtitle with workspace label");
       assert.ok(titleBlock?.textContent?.includes(LABEL), "overview subtitle did not resolve the active workspace label");
       assert.ok(!titleBlock?.textContent?.includes(WS), "overview subtitle still exposes the raw workspace id");
 
-      const activeBadge = document.querySelector("[data-mission-row='m1'] [data-workspace-id]") as HTMLElement | null;
+      const activeBadge = await until(() => {
+        const el = document.querySelector("[data-mission-row='m1'] [data-workspace-id]") as HTMLElement | null;
+        return el?.textContent === LABEL ? el : null;
+      }, "active row badge with workspace label");
       assert.equal(activeBadge?.textContent, LABEL);
       assert.equal(activeBadge?.getAttribute("title"), WS);
 
       await act(async () => {
         (document.querySelector("[data-testid='mission-all-workspaces']") as HTMLButtonElement).click();
       });
-      await settle(20);
-      const crossBadge = document.querySelector("[data-mission-row='m-cross'] [data-workspace-id]") as HTMLElement | null;
+      const crossBadge = await until(() => {
+        const el = document.querySelector("[data-mission-row='m-cross'] [data-workspace-id]") as HTMLElement | null;
+        return el?.textContent === CROSS_LABEL ? el : null;
+      }, "cross-workspace row badge with workspace label");
       assert.equal(crossBadge?.textContent, CROSS_LABEL);
       assert.equal(crossBadge?.getAttribute("title"), CROSS_WS);
       assert.ok(!(document.body.textContent || "").includes(WS), "visible overview copy still contains the active raw workspace id");
@@ -144,8 +146,10 @@ describe("T3 workspace labels", () => {
       <MissionDetail instance={inst} workspace={WS} missionId="m1" onBack={() => {}} workspaceLabel={LABEL} workspaceLabelOf={labelOf} />
     );
     try {
-      await settle();
-      const titleBlock = document.querySelector("[data-testid='surface-title-block']");
+      const titleBlock = await until(() => {
+        const el = document.querySelector("[data-testid='surface-title-block']");
+        return el?.textContent?.includes(LABEL) ? el : null;
+      }, "detail subtitle with workspace label");
       assert.ok(titleBlock?.textContent?.includes(LABEL), "detail subtitle did not resolve the workspace label");
       assert.ok(!titleBlock?.textContent?.includes(WS), "detail subtitle still exposes the raw workspace id");
 
@@ -165,7 +169,10 @@ describe("T3 workspace labels", () => {
       <SpecialistsTab instance={inst} workspace={WS} workspaceLabel={LABEL} workspaceLabelOf={labelOf} specialists={[]} />
     );
     try {
-      await settle(20);
+      await until(
+        () => (document.body.textContent || "").includes(`No specialists in ${LABEL} yet.`),
+        "specialists empty state with workspace label"
+      );
       assert.ok((document.body.textContent || "").includes(`No specialists in ${LABEL} yet.`), "empty state did not use the workspace label");
       assert.ok(!(document.body.textContent || "").includes(WS), "specialists empty state exposes the raw workspace id");
 
@@ -184,7 +191,10 @@ describe("T3 workspace labels", () => {
     const raw = "ws_unlabelled123";
     const rendered = await renderInDom(<SpecialistsTab instance={inst} workspace={raw} specialists={[]} />);
     try {
-      await settle(20);
+      await until(
+        () => (document.body.textContent || "").includes(`No specialists in ${raw} yet.`),
+        "unlabelled empty state with raw id"
+      );
       assert.ok((document.body.textContent || "").includes(`No specialists in ${raw} yet.`), "unlabelled empty state did not fall back to the raw id");
       await act(async () => {
         (document.querySelector("[data-testid='new-specialist-btn']") as HTMLButtonElement).click();

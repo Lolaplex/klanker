@@ -7,6 +7,7 @@ import { AgentThreadsPanel } from "./components/AgentThreadsPanel.tsx";
 import { WsInboxTab } from "./components/WsInboxTab.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
 import { clearSWRCache } from "./services/swrCache.ts";
+import { until } from "./testing/until.ts";
 
 beforeEach(() => {
   clearSWRCache();
@@ -100,12 +101,6 @@ async function renderInDom(el: React.ReactElement): Promise<{ html: () => string
   };
 }
 
-async function settle(ms = 80): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
-}
-
 function buttonWithText(text: string): HTMLButtonElement {
   const button = Array.from(document.querySelectorAll("button")).find((candidate) =>
     (candidate.textContent || "").includes(text)
@@ -124,7 +119,13 @@ describe("AgentThreadsPanel", () => {
         personas: [{ id: "nova", name: "Nova" }, { id: "rex", name: "Rex" }],
       })
     );
-    await settle();
+    await until(
+      () =>
+        document.body.innerHTML.includes("inspect the failing job") &&
+        document.body.innerHTML.includes("retry") &&
+        document.body.innerHTML.includes("1 dead"),
+      "rendered thread with retry affordance"
+    );
     try {
       const html = r.html();
       assert.ok(html.includes("agent threads"), "panel heading missing");
@@ -151,15 +152,17 @@ describe("AgentThreadsPanel", () => {
         personas: [{ id: "nova" }, { id: "rex" }],
       })
     );
-    await settle();
+    await until(() => document.querySelector('button[aria-label="Retry A2A message msg-1"]'), "retry button");
     try {
       const retry = document.querySelector('button[aria-label="Retry A2A message msg-1"]') as HTMLButtonElement;
       assert.ok(retry, "retry button missing");
       await act(async () => {
         retry.click();
-        await new Promise((resolve) => setTimeout(resolve, 50));
       });
-      const post = stub.calls.find((c) => c.url.includes("/a2a/retry") && c.init?.method === "POST");
+      const post = await until(
+        () => stub.calls.find((c) => c.url.includes("/a2a/retry") && c.init?.method === "POST"),
+        "retry POST"
+      );
       assert.ok(post, "retry POST missing");
       assert.deepEqual(JSON.parse(String(post.init?.body || "{}")), { message_id: "msg-1" });
     } finally {
@@ -177,15 +180,17 @@ describe("AgentThreadsPanel", () => {
         personas: [{ id: "nova" }, { id: "rex" }],
       })
     );
-    await settle();
+    await until(() => document.querySelector('button[aria-label="Pause A2A dispatch"]'), "workspace pause button");
     try {
       const wsPause = document.querySelector('button[aria-label="Pause A2A dispatch"]') as HTMLButtonElement;
       assert.ok(wsPause, "workspace pause button missing");
       await act(async () => {
         wsPause.click();
-        await new Promise((resolve) => setTimeout(resolve, 50));
       });
-      const wsPost = stub.calls.find((c) => c.url.includes("/a2a/pause") && c.init?.method === "POST");
+      const wsPost = await until(
+        () => stub.calls.find((c) => c.url.includes("/a2a/pause") && c.init?.method === "POST"),
+        "workspace pause POST"
+      );
       assert.ok(wsPost, "workspace pause POST missing");
       assert.deepEqual(JSON.parse(String(wsPost.init?.body || "{}")), { paused: true });
 
@@ -193,10 +198,17 @@ describe("AgentThreadsPanel", () => {
       assert.ok(threadPause, "thread pause button missing");
       await act(async () => {
         threadPause.click();
-        await new Promise((resolve) => setTimeout(resolve, 50));
       });
-      const posts = stub.calls.filter((c) => c.url.includes("/a2a/pause") && c.init?.method === "POST");
-      const threadPost = posts[posts.length - 1];
+      const threadPost = await until(
+        () =>
+          stub.calls.find(
+            (c) =>
+              c.url.includes("/a2a/pause") &&
+              c.init?.method === "POST" &&
+              JSON.parse(String(c.init?.body || "{}")).conversation_id === "conv-1"
+          ),
+        "thread pause POST"
+      );
       assert.deepEqual(JSON.parse(String(threadPost.init?.body || "{}")), { paused: true, conversation_id: "conv-1" });
     } finally {
       r.unmount();
@@ -213,12 +225,18 @@ describe("AgentThreadsPanel", () => {
         personas: [{ id: "nova", name: "Nova" }, { id: "rex", name: "Rex" }],
       })
     );
-    await settle();
+    await until(
+      () => Array.from(document.querySelectorAll("button")).find((b) => (b.textContent || "").includes("send")),
+      "send button"
+    );
     try {
       await act(async () => {
         buttonWithText("send").click();
       });
-      const textarea = document.querySelector('textarea[aria-label="A2A message body"]') as HTMLTextAreaElement;
+      const textarea = (await until(
+        () => document.querySelector('textarea[aria-label="A2A message body"]'),
+        "composer textarea"
+      )) as HTMLTextAreaElement;
       assert.ok(textarea, "composer textarea missing");
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
@@ -227,9 +245,11 @@ describe("AgentThreadsPanel", () => {
       });
       await act(async () => {
         buttonWithText("send signed message").click();
-        await new Promise((resolve) => setTimeout(resolve, 50));
       });
-      const post = stub.calls.find((c) => c.url.includes("/a2a/messages") && c.init?.method === "POST");
+      const post = await until(
+        () => stub.calls.find((c) => c.url.includes("/a2a/messages") && c.init?.method === "POST"),
+        "message POST"
+      );
       assert.ok(post, "message POST missing");
       assert.deepEqual(JSON.parse(String(post.init?.body || "{}")), {
         to_persona: "rex",
@@ -256,7 +276,12 @@ describe("AgentThreadsPanel", () => {
         personas: [{ id: "nova", name: "Nova" }, { id: "rex", name: "Rex" }],
       })
     );
-    await settle(120);
+    await until(
+      () =>
+        document.body.innerHTML.includes("A2A dispatch is paused workspace-wide") &&
+        document.body.innerHTML.includes("team inbox"),
+      "integrated panel and inbox"
+    );
     try {
       const html = r.html();
       assert.ok(html.includes("agent threads"), "integrated panel missing");

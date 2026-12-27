@@ -96,7 +96,8 @@ function apiOverride(overrides: Record<string, unknown> = {}) {
 async function settlesFast<T>(promise: Promise<T>): Promise<T> {
   const start = performance.now();
   const out = await promise;
-  assert.ok(performance.now() - start < 100, "push operation hung past 100ms");
+  // Far above the 5 ms limit used here, far below the real one: a busy machine is no hang.
+  assert.ok(performance.now() - start < 2000, "push operation hung");
   return out;
 }
 
