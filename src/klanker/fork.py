@@ -8,6 +8,7 @@ so exploratory branches cannot falsify the parent thread.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import secrets
 from pathlib import Path
@@ -69,7 +70,16 @@ def fork_session(
     if keep is not None:
         events = [event for event in events if keep(event)]
     sid = cand or f"ses_fork_{secrets.token_hex(4)}"
+
+    def key(event) -> tuple:
+        return (event.ts, event.type,
+                json.dumps(event.metadata or {}, sort_keys=True, default=str))
+
+    # A copy that a crash cut short is finished, not repeated.
+    copied = {key(e) for e in store.get_events_for_session(sid)} if cand else ()
     for event in events:
+        if key(event) in copied:
+            continue
         event.session = sid
         if event.transport == "replicated":
             event.transport = "local"  # the copy is this device's own
@@ -93,15 +103,15 @@ def _with_synced_messages(ws, source: str, events: list) -> list:
     return out
 
 
-def branch_diverged(conn, ws, session_id: str, *, node: str,
-                    until: str) -> tuple[str, str]:
+def branch_diverged(conn, ws, session_id: str, *,
+                    node: str) -> tuple[str, str]:
     """Move messages written here after another device took the chat over.
 
     Both devices then have a clean history: the chat goes on at its new
     owner, and what was written here meanwhile becomes a chat of its own.
-    ``until`` is when this device learned of the takeover; later messages
-    came through the new owner. Returns (new session id, title of the
-    original) or two empty strings.
+    Messages from before the takeover stay: this device owned the chat then.
+    Call it once no turn runs here, so that the last answer moves too.
+    Returns (new session id, title of the original) or two empty strings.
     """
     from .msgsync import (_fresh_ord, _ms, _refresh_session, actor, ingest,
                           next_seq, project_traces, session_messages)
@@ -115,13 +125,12 @@ def branch_diverged(conn, ws, session_id: str, *, node: str,
         (f"session:{session_id}",)).fetchone()
     if row is None or (_fleet_route(row[0]) or row[0]) in _own_device_ids():
         return "", ""
-    since, end = int(str(row[1]).split(".", 1)[0]), _ms(until)
+    since = int(str(row[1]).split(".", 1)[0])
     project_traces(conn, ws.dir, traces_dir=ws.traces, node=node,
                    ws_id=str(ws.id))
     late = [m for m in session_messages(conn, session_id)
             if (_ms(str(m.get("ts") or "")) or 0) > since]
-    mine = [m for m in late if m.get("host") == node
-            and _ms(str(m.get("ts") or "")) <= end]
+    mine = [m for m in late if m.get("host") == node]
     if not mine:
         return "", ""
     theirs = {(m.get("ts"), m.get("role")) for m in late
@@ -133,13 +142,12 @@ def branch_diverged(conn, ws, session_id: str, *, node: str,
     # finishes the branch instead of making another one.
     key = f"{session_id}|{row[1]}|{node}".encode()
     sid = f"ses_fork_{hashlib.sha256(key).hexdigest()[:12]}"
-    if not session_messages(conn, sid):
-        fork_session(
-            session_id, sid, ws=ws,
-            keep=lambda e: e.type != "message"
-            or (e.ts, str((e.metadata or {}).get("role") or "")) not in theirs)
-        project_traces(conn, ws.dir, traces_dir=ws.traces, node=node,
-                       ws_id=str(ws.id))
+    fork_session(
+        session_id, sid, ws=ws,
+        keep=lambda e: e.type != "message"
+        or (e.ts, str((e.metadata or {}).get("role") or "")) not in theirs)
+    project_traces(conn, ws.dir, traces_dir=ws.traces, node=node,
+                   ws_id=str(ws.id))
     bind_session(conn, sid, _lease_holder(), node=node)
     origin = actor("proj", node, session_id)
     ingest(conn, origin, next_seq(conn, origin), _fresh_ord(conn, node),

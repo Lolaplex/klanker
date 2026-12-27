@@ -235,21 +235,53 @@ def test_own_part_of_a_taken_over_chat_becomes_a_chat(ws, pair, monkeypatch):
     _say(ws.traces, "user", "mine", at(0.5))
     _say(ws.traces, "assistant", "answer", at(0.6))
     deliver()
-    learned = at(2)
-    here._takeovers = dict.fromkeys(here._takeovers, learned)
-    assert here._takeovers == {SID: learned}
+    assert list(here._takeovers) == [SID]
+    # The turn that ran during the takeover answers after it was learned.
+    _say(ws.traces, "assistant", "late answer", at(2))
 
     here.settle_takeovers()
     assert _texts(here.conn) == ["together", "peer"]
     (branch, title), = announced
     assert title == "together"
-    assert _texts(here.conn, branch) == ["together", "mine", "answer"]
+    assert _texts(here.conn, branch) == ["together", "mine", "answer", "late answer"]
     assert session_view(here.conn, branch)["host"] == "dev-self"
     assert session_view(here.conn, SID)["host"] == "dev-new"
 
-    here._takeovers = {SID: learned}
+    here._takeovers = {SID: at(2)}
     here.settle_takeovers()
     assert len(announced) == 1
+
+
+def test_takeover_is_settled_after_a_restart(ws, pair):
+    from klanker import wssync
+
+    here, peer, _at, deliver = pair
+    msgsync.ensure_domain(peer.conn)
+    bind_session(peer.conn, SID, "dev-new", node=PEER)
+    deliver()
+    again = wssync.WsSync("w1", ws.dir, "host_me", "hub", lambda *_f: None)
+    try:
+        assert list(again._takeovers) == [SID]
+        again.settle_takeovers()
+    finally:
+        again.conn.close()
+    after = wssync.WsSync("w1", ws.dir, "host_me", "hub", lambda *_f: None)
+    assert after._takeovers == {}
+    after.conn.close()
+
+
+def test_a_copy_cut_short_is_finished_not_repeated(ws, pair):
+    from agents_traces.store import TraceStore
+
+    from klanker.fork import fork_session
+
+    _here, _peer, at, _deliver = pair
+    _say(ws.traces, "assistant", "second", at(-59))
+    fork_session(SID, "ses_fork_half", ws=ws, through_message=1)
+    fork_session(SID, "ses_fork_half", ws=ws)
+    fork_session(SID, "ses_fork_half", ws=ws)
+    events = TraceStore(ws.traces).get_events_for_session("ses_fork_half")
+    assert [e.metadata["content"] for e in events] == ["together", "second"]
 
 
 def test_takeover_without_own_messages_changes_nothing(ws, pair):

@@ -1058,8 +1058,6 @@ class WsSync:
         # each other's acked state (klanker#146).
         self.book = book or PeerBook(Path(ws_dir) / "sync_peers.json")
         self.seen = BoundedSeen()
-        # session -> when this device learned that another one took it over
-        self._takeovers: dict[str, str] = {}
         self.event_seen = BoundedSeen()
         self._forward_events = forward_events
         # Scrub authority hook (klanker#325): None = unrestricted (spoke
@@ -1071,6 +1069,9 @@ class WsSync:
         self._scrub_authorizer = scrub_authorizer
         self._event_dir = _event_state_dir(ws_dir)
         self._event_peer = _safe_peer(peer_id)
+        # session -> when this device learned that another one took it over.
+        # On disk, because the batch that said so never arrives again.
+        self._takeovers: dict[str, str] = _read_json(self._takeover_path())
         self._send = send          # fn(kind, payload) -> channel frame
         self._origin_only = origin_only
         self._is_hub = bool(is_hub)
@@ -1526,6 +1527,15 @@ class WsSync:
             except OSError:
                 pass
 
+    def _takeover_path(self) -> Path:
+        return self._event_dir / f"{self._event_peer}.takeovers.json"
+
+    def _save_takeovers(self) -> None:
+        if self._takeovers:
+            _write_json_atomic(self._takeover_path(), self._takeovers)
+        else:
+            self._takeover_path().unlink(missing_ok=True)
+
     def settle_takeovers(self) -> None:
         """Give this device's own part of a taken-over chat its own chat.
 
@@ -1541,17 +1551,18 @@ class WsSync:
         ws = _ws_obj(self.ws_id)
         if not _owner_applies(ws):
             self._takeovers.clear()
+            self._save_takeovers()
             return
-        for session_id, learned in list(self._takeovers.items()):
+        for session_id in list(self._takeovers):
             holder = str(_active_lease(self.ws_id, session_id)
                          .get("holder") or "")
             if holder and holder in _own_device_ids():
                 continue
             with self._db:
                 sid, title = branch_diverged(
-                    self.conn, ws, session_id,
-                    node=self.local_node, until=learned)
+                    self.conn, ws, session_id, node=self.local_node)
             self._takeovers.pop(session_id, None)
+            self._save_takeovers()
             if sid:
                 log.info("ws %s: %s continued on two devices, branched %s",
                          self.ws_id, session_id, sid)
@@ -1946,10 +1957,13 @@ class WsSync:
                               ("msg:", "session:")):
                 _emit_local_event("session.changed", {"source": "sync"},
                                   workspace=self.ws_id)
-            for entity in _batch_entities(
-                    payload.get("envelopes") or [], "session:host"):
-                self._takeovers[entity.split(":", 1)[-1]] = \
-                    datetime.now(timezone.utc).isoformat()
+            bound = _batch_entities(
+                payload.get("envelopes") or [], "session:host")
+            if bound:
+                learned = datetime.now(timezone.utc).isoformat()
+                self._takeovers.update(
+                    {entity.split(":", 1)[-1]: learned for entity in bound})
+                self._save_takeovers()
             if _batch_touches(payload.get("envelopes") or [],
                               ("persona:",)):
                 _emit_local_event("persona.changed", {"source": "sync"},

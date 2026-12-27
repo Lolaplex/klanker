@@ -42,7 +42,7 @@ Turn dispatch chooses the execution host for a prompt, forwards only to the auth
 10. A turn that ends without an answer (stopped, failed, serve gone) is closed by `interrupted_turns`: the streamed part becomes an assistant row marked `interrupted`. After a crash or restart the next boot records it and lets a turn younger than 30 minutes continue once; a turn the user stopped is never continued.
 11. A turn may start others (`persona.ask`, `specialist.delegate`). They inherit provider, model and reasoning of the starting turn through `AGENTS_TURN_*`. Specialists are found on disk and as synced `persona:*` rows, so one made on another device answers here too.
 
-12. When a synced `session:host` names a new owner, the losing device settles it on its next sync tick (`WsSync.settle_takeovers`). Messages it wrote after the takeover move into a chat of their own (`fork.py:branch_diverged`), after a turn that still runs there has ended.
+12. When a synced `session:host` names a new owner, the losing device settles it on its next sync tick (`WsSync.settle_takeovers`). Messages it wrote after the takeover move into a chat of their own (`fork.py:branch_diverged`), after a turn that still runs there has ended. Pending ones are kept on disk per peer, so a restart does not lose them. What it wrote before the takeover stays in the chat, because it owned the chat then.
 
 ## Invariants
 
