@@ -167,7 +167,7 @@ describe("LG-3 CheckpointCard", () => {
 });
 
 describe("LG-3 unbounded Durcharbeiten control", () => {
-  it("adds an independent Durcharbeiten row to the agent-mode menu without replacing execution modes", async () => {
+  it("adds an independent long-horizon row to the agent-mode menu without replacing execution modes", async () => {
     const changes: boolean[] = [];
     const r = await renderInDom(React.createElement(AgentModePicker, {
       modes: [...TURN_MODES],
@@ -186,7 +186,7 @@ describe("LG-3 unbounded Durcharbeiten control", () => {
       }
       const row = menu.querySelector('[data-testid="agent-mode-row-unbounded"]') as HTMLButtonElement | null;
       assert.ok(row, "Durcharbeiten row missing");
-      assert.ok((row.textContent || "").includes("Durcharbeiten"));
+      assert.ok((row.textContent || "").includes("Work through"), "the unbounded row must expose its visible label to the user");
       assert.equal(row.getAttribute("aria-pressed"), "false");
       await click(row);
       assert.deepEqual(changes, [true]);

@@ -81,7 +81,22 @@ def _merge_rule_env(action: str, decision: str) -> None:
     os.environ["AGENTS_APPROVAL_RULES"] = json.dumps(rules, separators=(",", ":"))
 
 
-def apply_turn_mode_policy(args: list[str]) -> TurnModeResolution:
+def _workspace_requires_approval(workspace) -> bool:
+    """Explicit workspace approval modes stay stronger than auto's default."""
+    if workspace is None:
+        return False
+    try:
+        cfg = json.loads(workspace.config.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True  # it may say "ask": keep asking until it is readable
+    approval = cfg.get("approval") if isinstance(cfg, dict) else None
+    mode = approval.get("mode") if isinstance(approval, dict) else ""
+    return str(mode or "").strip().lower() in {"ask", "strict"}
+
+
+def apply_turn_mode_policy(args: list[str], workspace=None) -> TurnModeResolution:
     """Apply canonical policy semantics inside one ``klanker.turn`` child.
 
     The argv/env visible to ``runner.loop`` always stay in the harness routing
@@ -133,6 +148,16 @@ def apply_turn_mode_policy(args: list[str]) -> TurnModeResolution:
             from .gating import APPROVAL_CMD
 
             os.environ.setdefault("AGENTS_APPROVAL_CMD", APPROVAL_CMD)
+            # The harness treats "command set + mode unset" as ask-everything.
+            # Auto means exactly the opposite tier: ordinary mutations run,
+            # while the ephemeral high-risk rule above still prompts through
+            # the armed transport. Preserve an explicit host ask/strict mode.
+            mode = os.environ.get("AGENTS_APPROVAL_MODE", "").strip().lower()
+            if (
+                mode not in {"off", "ask", "strict"}
+                and not _workspace_requires_approval(workspace)
+            ):
+                os.environ["AGENTS_APPROVAL_MODE"] = "off"
     return resolved
 
 

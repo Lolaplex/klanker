@@ -10,6 +10,7 @@ import { wsSyncBadge } from "./wsTree.ts";
 import { clearSWRCache, peekSWR, swrKey, writeSWR } from "./services/swrCache.ts";
 import { applySavedWorkspaceRow, useSidebarTree } from "./hooks/useSidebarTree.ts";
 import type { KlankerInstance, SyncStatus, WorkspaceRow } from "./types/klanker.ts";
+import { until } from "./testing/until.ts";
 
 const inst = {
   id: "local",
@@ -44,12 +45,6 @@ async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => voi
       host.remove();
     },
   };
-}
-
-async function settle(ms = 60): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
 }
 
 async function click(el: Element): Promise<void> {
@@ -277,7 +272,7 @@ describe("optimistic workspace home assignment", () => {
 
     const r = await renderInDom(<Harness />);
     try {
-      await settle(40);
+      await until(() => document.querySelector('[data-testid="home-projection"]')?.textContent === "alpha:1,beta:0,gamma:1", "primed workspace rows");
       assert.equal(document.querySelector('[data-testid="home-projection"]')?.textContent, "alpha:1,beta:0,gamma:1", "primed workspace rows missing");
       await click(document.querySelector('button') as Element);
       assert.equal(document.querySelector('[data-testid="home-projection"]')?.textContent, "alpha:0,beta:1,gamma:0", "in-memory rows did not make home exclusive");
@@ -371,7 +366,10 @@ describe("sync v2 canonical devices surface", () => {
 
     const r = await renderInDom(<DevicesSyncTab instance={inst} />);
     try {
-      await settle(100);
+      await until(
+        () => (document.body.textContent || "").includes("Syncing 4 of 7 workspaces…") && (document.body.textContent || "").includes("2 user-plane ops pending"),
+        "canonical devices surface with live sync progress"
+      );
       const text = document.body.textContent || "";
       assert.ok(text.includes("VPS"), "canonical VPS machine missing");
       assert.ok(text.includes("MacBook"), "canonical MacBook machine missing");
@@ -400,7 +398,10 @@ describe("sync v2 canonical devices surface", () => {
       assert.ok(renameInput, "inline rename input missing");
       await input(renameInput, "Fleet VPS");
       await click(document.querySelector('[aria-label="Save device name VPS"]') as Element);
-      await settle(80);
+      await until(
+        () => fx.calls.some((c) => c.url.endsWith("/v1/devices/host-vps") && c.init?.method === "PATCH") && (document.body.textContent || "").includes("Fleet VPS"),
+        "fleet rename PATCH and revalidated machine name"
+      );
       const patch = fx.calls.find((c) => c.url.endsWith("/v1/devices/host-vps") && c.init?.method === "PATCH");
       assert.ok(patch, "fleet rename PATCH missing");
       assert.deepEqual(JSON.parse(String(patch.init?.body || "{}")), { label: "Fleet VPS", display_name: "Fleet VPS" });

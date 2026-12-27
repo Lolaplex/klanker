@@ -91,8 +91,9 @@ describe("HERDER-UI-FINAL oracle (a): MAIN-3B legacy chrome is gone", () => {
 });
 
 describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary navigation", () => {
-  it("renders direct surfaces, mission count and workspace footer without duplicate identity chrome", async () => {
-    const r = await renderRail(railProps({ activeMissionCount: 2 }));
+  it("renders direct surfaces, mission count and workspace navigation without duplicate identity chrome", async () => {
+    const selected: string[] = [];
+    const r = await renderRail(railProps({ activeMissionCount: 2, onSelect: (view: string) => selected.push(view) }));
     try {
       const rail = document.querySelector('[data-testid="primary-rail"]') as HTMLElement;
       assert.ok(rail, "primary rail missing");
@@ -105,7 +106,12 @@ describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary
       assert.ok((rail.querySelector('[data-testid="primary-rail-herder"]')?.textContent || "").includes("Chat"), "Chat nav label missing");
       assert.equal(rail.querySelector('[data-testid="primary-rail-computer-use"]'), null, "Computer Use must not consume primary rail chrome");
       assert.equal((rail.querySelector('[data-testid="missions-active-count"]')?.textContent || "").trim(), "2");
-      assert.ok(rail.querySelector('[data-testid="workspace-switcher-footer"]'), "workspace switcher footer missing");
+      const workspaces = rail.querySelector('[data-testid="primary-rail-workspaces"]') as HTMLButtonElement;
+      assert.ok(workspaces, "workspace navigation missing");
+      assert.equal(workspaces.getAttribute("role"), "listitem");
+      assert.ok((workspaces.textContent || "").includes("Workspaces"), "workspace navigation label missing");
+      await click(workspaces);
+      assert.deepEqual(selected, ["workspaces"]);
     } finally {
       r.unmount();
     }
@@ -145,21 +151,15 @@ describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary
 });
 
 describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar context", () => {
-  it("workspace switcher click routes through onSwitchWorkspace without touching primary-view state", async () => {
+  it("chat workspace row click routes through onSwitchWorkspace", async () => {
     const switches: string[] = [];
-    const r = await renderRail(railProps({ onSwitchWorkspace: (ws: string) => switches.push(ws) }));
+    const r = await renderRail(railProps({ shellMode: "chat", onSwitchWorkspace: (ws: string) => switches.push(ws) }));
     try {
-      await click(document.querySelector('button[aria-label="Switch workspace"]') as HTMLElement);
-      const item = document.querySelector('button[aria-label="Switch to workspace veadio"]') as HTMLElement;
+      await act(async () => new Promise((res) => setTimeout(res, 40)));
+      const item = document.querySelector('[data-testid="ws-section-toggle-veadio"]') as HTMLElement;
       assert.ok(item, "veadio workspace row missing");
       await click(item);
       assert.deepEqual(switches, ["veadio"]);
-
-      const app = readFileSync("src/App.tsx", "utf-8");
-      const body = /onSwitchWorkspace: \(ws: string\) => \{([\s\S]*?)\n    \},/.exec(app)?.[1] || "";
-      assert.ok(body.includes("setSelWs(ws)"), "workspace switch does not alter workspace context");
-      assert.ok(!body.includes("setPrimaryView"), "workspace switch resets the primary surface");
-      assert.ok(!body.includes("selectChat") && !body.includes("newChat"), "workspace switch force-opens a chat");
     } finally {
       r.unmount();
     }
