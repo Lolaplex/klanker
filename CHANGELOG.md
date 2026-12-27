@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Screen readers get the name of the text size switch instead of an internal key.
+- A prompt typed on one computer in a chat that belongs to another one runs there again. The other computer refused it with `dispatch_auth_failed`, because it compared the signature with a request it had already changed.
 - A renamed chat keeps its name. The next message used to put the first message back as title.
 - `klanker doctor` warns when messages to agents are waiting while automatic answers are off (`KLANKER_A2A_DISPATCH`), instead of reporting a pass.
 

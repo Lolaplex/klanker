@@ -173,6 +173,23 @@ class TestSignedDispatch:
             nonces=DispatchNonceCache())
         assert ok, err
 
+    def test_user_added_by_the_receiving_relay_keeps_the_signature_valid(self, device_key):
+        from types import SimpleNamespace
+
+        from klanker.remote_dispatch import (
+            DISPATCH_AUTH_HEADER, DispatchNonceCache, _received_payload,
+            verify_incoming_dispatch)
+
+        sent = {"session": "s-1", "workspace": "ws1", "text": "hi"}
+        headers = {DISPATCH_AUTH_HEADER: json.dumps(self._sign(sent))}
+        body = dict(sent, user_id="u_receiver")
+        for raw, valid in ((sent, True), (dict(sent, text="evil"), False)):
+            handler = SimpleNamespace(received_body=json.dumps(raw).encode())
+            ok, _err = verify_incoming_dispatch(
+                headers, _received_payload(handler, body), action="turn",
+                ws_id="ws1", session_id="s-1", nonces=DispatchNonceCache())
+            assert ok is valid
+
     def test_tampered_payload_refused(self, device_key):
         from klanker.remote_dispatch import (
             DISPATCH_AUTH_HEADER, DispatchNonceCache, verify_incoming_dispatch)
