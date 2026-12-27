@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- All suite tools have readable names, unknown ones are made readable.
+- Orchestrator input routes across all workspaces (`workspace="auto"`, `workspace_router.py`) and asks when unsure.
 - Interrupted turns stay usable (`interrupted_turns.py`): the partial answer and its tool calls are kept after a stop, failure or restart, and turns cut off by a crash continue once by themselves.
 - The desktop app restarts its local host once by itself when it is unreachable for 30 seconds or its login is stale, never while a turn runs (`useAutoRestart`).
 - Orchestrator input routes across all workspaces (`workspace="auto"`, `workspace_router.py`) and asks when unsure.

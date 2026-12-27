@@ -1,4 +1,5 @@
 import "./testing/domSetup.ts";
+import { until } from "./testing/until.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React from "react";
@@ -48,11 +49,13 @@ describe("U18 ordered tool timeline projection", () => {
   });
 
   it("renders collapsible steps with status, duration, args and error detail", async () => {
-    const html = await htmlOf(React.createElement(ToolTimeline, {
+    await htmlOf(React.createElement(ToolTimeline, {
       steps: [{ id: "1", kind: "tool", title: "grep", status: "error", args: "pat", result: "none", error: "exit 2", durationMs: 9 }],
       usage: { tokensIn: 3, tokensOut: 2, costUsd: 0.1, model: "m" },
       defaultOpen: true,
     }));
+    await until(() => document.body.innerHTML.includes("args: pat"), "the step details");
+    const html = document.body.innerHTML;
     assert.ok(html.includes("tool-timeline"));
     assert.ok(html.includes("grep"));
     assert.ok(html.includes("9ms"));
