@@ -291,6 +291,9 @@ def test_delete_with_lifecycle_does_not_block_on_slow_worker_drain(tmp_path, mon
             self._hub_workers = {("wsx", "peer"): SlowWorker()}
             self._client_workers = {}
 
+        def hub_peer_offline(self, _worker):
+            return False
+
         def retire_workspace_workers(self, ws_id):
             return 1
 

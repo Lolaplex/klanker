@@ -53,6 +53,8 @@ import threading
 import time
 from pathlib import Path
 
+from .migrate import current_rows
+
 log = logging.getLogger("klanker")
 
 # Mirror of agents_workspace.migrate._USER_SPLIT_MEMORY_ENTRIES, split
@@ -355,8 +357,7 @@ def split_mem_entities(conn) -> dict[str, dict]:
     because ``projection/`` is not a migrated dir.
     """
     rows: dict[str, dict] = {}
-    for e, a, v in conn.execute(
-            "SELECT e, a, v FROM v_current WHERE e LIKE 'mem:%'"):
+    for e, a, v in current_rows(conn, "mem:"):
         rows.setdefault(e, {})[a] = v
     out: dict[str, dict] = {}
     for e in sorted(rows):

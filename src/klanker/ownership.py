@@ -2843,10 +2843,15 @@ def upsert_user_specialist_record(host, uid: str, slug: str, data: Mapping, *, n
         "user_specialist:avatar": str(data.get("avatar") or ""),
         "user_specialist:model": str(data.get("model") or data.get("default_model") or ""),
         "user_specialist:enabled": bool(data.get("enabled", True)),
-        "user_specialist:updated_at": utc_now(),
     }
-    return upsert_store_record(
-        user_store_path(host, uid), user_specialist_entity(uid, slug), attrs, node=node)
+    path, entity = user_store_path(host, uid), user_specialist_entity(uid, slug)
+    # The projection calls this on every sync tick. A fresh timestamp alone is
+    # no change: it would write and replicate one op per tick, on every host.
+    types, current = _read_store_raw(path, entities=[entity], strict=True)
+    if current.get(entity) and not _diff_store_records({entity: attrs}, current, types):
+        return False
+    attrs["user_specialist:updated_at"] = utc_now()
+    return upsert_store_record(path, entity, attrs, node=node)
 
 
 def delete_user_specialist_record(host, uid: str, slug: str, *, node: str = "local") -> bool:
@@ -2916,7 +2921,7 @@ def render_user_specialist_records(host, user_dir: str | Path, uid: str) -> dict
     conn = _connect_store(user_store_path(host, uid))
     try:
         for entity, in conn.execute(
-                "SELECT DISTINCT e FROM datom WHERE e LIKE 'user_specialist:%'"):
+                "SELECT id FROM entity WHERE id >= 'user_specialist:' AND id < 'user_specialist;'"):
             slug = str(entity).rsplit("/", 1)[-1]
             row = conn.execute(
                 "SELECT added FROM datom WHERE e = ? AND a = 'user_specialist:slug'"

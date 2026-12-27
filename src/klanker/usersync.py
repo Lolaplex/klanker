@@ -29,7 +29,7 @@ from agents_store.store import Store
 from agents_sync.opdist import BoundedSeen, PeerBook, deliver, receive
 
 from .msgsync import local_origin_prefixes
-from .wssync import TICK_SEC, WAKE_DEBOUNCE_SEC, _batch_scrubs, _cold_snapshot_threshold, _device_role, _emit_local_event, _fleet_scrub_keys
+from .wssync import TICK_SEC, WAKE_DEBOUNCE_SEC, _batch_scrubs, _cold_snapshot_threshold, _device_role, _emit_local_event, _fleet_scrub_keys, _hub_device_connected, count_pending_ops, drain_coalesced
 
 log = logging.getLogger(__name__)
 
@@ -1099,6 +1099,14 @@ def _fanout_user_safe(workers, payload: dict, method: str) -> None:
 
 
 def _try_drain(worker: UserSync) -> None:
+    rt = _runtime()
+    if rt is not None and rt.hub_peer_offline(worker):
+        rt._observe_worker(worker)
+        return
+    drain_coalesced(worker, _drain_once)
+
+
+def _drain_once(worker: UserSync) -> None:
     error = ""
     rc = None
     try:
@@ -1201,7 +1209,6 @@ class UserSyncRuntime:
 
     def _pending_ops_count(self, worker: UserSync) -> int:
         try:
-            acked = int(worker.book.acked(worker.peer) or 0)
             local = tuple(local_origin_prefixes(worker.local_node))
             node_id = str(getattr(worker, "node_id", "") or "")
             node_prefixes = tuple(local_origin_prefixes(node_id)) if (node_id and node_id != worker.local_node) else ()
@@ -1209,25 +1216,34 @@ class UserSyncRuntime:
             peer_node = str(getattr(worker, "peer_node", "") or "")
             exclude = tuple(local_origin_prefixes(peer_node)) if (peer_node and peer_node != worker.local_node) else ()
             origin_only = bool(getattr(worker, "_origin_only", False))
-            with worker._db:
-                rows = ops_since(
-                    worker.conn, acked, limit=1000,
-                    origin_only=origin_only,
-                    local_origins=local_with_node)
-            count = 0
-            for op in rows:
-                origin = str(op.get("origin_actor") or "")
-                if origin_only and origin and origin != node_id and not any(
-                        origin.startswith(prefix) for prefix in local_with_node if prefix):
-                    continue
-                if origin and origin == str(worker.peer):
-                    continue
-                if exclude and any(origin.startswith(prefix) for prefix in exclude if prefix):
-                    continue
-                count += 1
-            return count
+
+            def count_rows(acked: int) -> int:
+                count = 0
+                for op in ops_since(worker.conn, acked, limit=1000,
+                                    origin_only=origin_only,
+                                    local_origins=local_with_node):
+                    origin = str(op.get("origin_actor") or "")
+                    if origin_only and origin and origin != node_id and not any(
+                            origin.startswith(prefix) for prefix in local_with_node if prefix):
+                        continue
+                    if origin and origin == str(worker.peer):
+                        continue
+                    if exclude and any(origin.startswith(prefix) for prefix in exclude if prefix):
+                        continue
+                    count += 1
+                return count
+
+            return count_pending_ops(worker, count_rows)
         except Exception:  # noqa: BLE001 - unknown backlog is zero, not a crash
             return 0
+
+    def hub_peer_offline(self, worker) -> bool:
+        """True when ``worker`` serves a hub device that has no stream now."""
+        with self._lock:
+            hub = self._hub
+            if hub is None or not any(w is worker for w in self._hub_workers.values()):
+                return False
+        return not _hub_device_connected(hub, worker.peer)
 
     def _worker_peer_status(self, worker) -> tuple[str, bool | None]:
         with self._lock:

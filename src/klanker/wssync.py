@@ -2473,7 +2473,6 @@ class SyncRuntime:
 
     def _pending_ops_count(self, worker: WsSync) -> int:
         try:
-            acked = int(worker.book.acked(worker.peer) or 0)
             local = tuple(local_origin_prefixes(worker.local_node))
             node_id = str(getattr(worker, "node_id", "") or "")
             node_prefixes = tuple(local_origin_prefixes(node_id)) if (node_id and node_id != worker.local_node) else ()
@@ -2481,25 +2480,34 @@ class SyncRuntime:
             peer_node = str(getattr(worker, "peer_node", "") or "")
             exclude = tuple(local_origin_prefixes(peer_node)) if (peer_node and peer_node != worker.local_node) else ()
             origin_only = bool(getattr(worker, "_origin_only", False))
-            with worker._db:
-                rows = ops_since(
-                    worker.conn, acked, limit=1000,
-                    origin_only=origin_only,
-                    local_origins=local_with_node)
-            count = 0
-            for op in rows:
-                origin = str(op.get("origin_actor") or "")
-                if origin_only and origin and origin != node_id and not any(
-                        origin.startswith(prefix) for prefix in local_with_node if prefix):
-                    continue
-                if origin and origin == str(worker.peer):
-                    continue
-                if exclude and any(origin.startswith(prefix) for prefix in exclude if prefix):
-                    continue
-                count += 1
-            return count
+
+            def count_rows(acked: int) -> int:
+                count = 0
+                for op in ops_since(worker.conn, acked, limit=1000,
+                                    origin_only=origin_only,
+                                    local_origins=local_with_node):
+                    origin = str(op.get("origin_actor") or "")
+                    if origin_only and origin and origin != node_id and not any(
+                            origin.startswith(prefix) for prefix in local_with_node if prefix):
+                        continue
+                    if origin and origin == str(worker.peer):
+                        continue
+                    if exclude and any(origin.startswith(prefix) for prefix in exclude if prefix):
+                        continue
+                    count += 1
+                return count
+
+            return count_pending_ops(worker, count_rows)
         except Exception:  # noqa: BLE001 - unknown backlog is zero, not a crash
             return 0
+
+    def hub_peer_offline(self, worker) -> bool:
+        """True when ``worker`` serves a hub member that has no stream now."""
+        with self._lock:
+            hub = self._hub
+            if hub is None or not any(w is worker for w in self._hub_workers.values()):
+                return False
+        return not _hub_device_connected(hub, worker.peer)
 
     def _worker_peer_status(self, worker) -> tuple[str, bool | None]:
         with self._lock:
@@ -4669,7 +4677,87 @@ def _ws_grant_apply_locked(device_id: str, ws_id: str, granted_by: str,
     _upsert_member_row(ws, device_id, role="member")
 
 
+class _WorkerGate:
+    """Per-worker drain and backlog state, shared by both sync planes."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.draining = self.again = False
+        self.pending_key: tuple | None = None
+        self.pending = 0
+
+
+def _gate(worker) -> _WorkerGate:
+    return worker.__dict__.setdefault("_sync_gate", _WorkerGate())
+
+
+def drain_coalesced(worker, drain_once) -> None:
+    """Run ``drain_once`` for one worker, never twice at the same time.
+
+    Every incoming op, ack and tick asks for a drain. Waiting for a running
+    one parks a request thread per caller, and all of them then repeat the
+    same work. A caller that finds a drain running leaves a note instead and
+    the running one goes round again, so no tail is ever missed.
+    """
+    gate = _gate(worker)
+    with gate.lock:
+        if gate.draining:
+            gate.again = True
+            return
+        gate.draining = True
+    while True:
+        try:
+            drain_once(worker)
+        except BaseException:
+            with gate.lock:
+                gate.draining = gate.again = False
+            raise
+        with gate.lock:
+            if not gate.again:
+                gate.draining = False
+                return
+            gate.again = False
+
+
+def count_pending_ops(worker, count_rows) -> int:
+    """Backlog of one worker without ever waiting for a running drain.
+
+    The count feeds status dots and ``/v1/workspaces``; it must not make the
+    app wait for a sync that is busy, so a busy store answers with the last
+    known number. An unchanged log is not read again.
+    """
+    gate = _gate(worker)
+    if not worker._db.acquire(blocking=False):
+        return gate.pending
+    try:
+        acked = int(worker.book.acked(worker.peer) or 0)
+        head = worker.conn.execute("SELECT COALESCE(MAX(id), 0) FROM tx").fetchone()[0]
+        if gate.pending_key != (acked, head):
+            gate.pending = count_rows(acked)
+            gate.pending_key = (acked, head)
+        return gate.pending
+    finally:
+        worker._db.release()
+
+
+def _hub_device_connected(hub, device_id: str) -> bool:
+    """False only when the hub knows the device has no stream."""
+    fn = getattr(hub, "connected_devices", None)
+    return not callable(fn) or str(device_id) in set(fn())
+
+
 def _try_drain(w: WsSync) -> None:
+    rt = _runtime()
+    if rt is not None and rt.hub_peer_offline(w):
+        # The hub drops frames to a device without a stream, so building them
+        # (a full snapshot for a device that never acked) is pure waste. The
+        # connect handler drains this worker when the device comes back.
+        rt._observe_worker(w)
+        return
+    drain_coalesced(w, _drain_once)
+
+
+def _drain_once(w: WsSync) -> None:
     error = ""
     rc = None
     try:

@@ -432,14 +432,35 @@ class _ImportTx:
         self.applied = False
 
 
+def current_rows(conn, prefix: str):
+    """Live ``(e, a, v)`` rows of every entity whose id starts with ``prefix``.
+
+    Same rows as ``v_current WHERE e LIKE 'prefix%'``, but the view can only
+    answer that by reading the whole op log: every revision ever written. This
+    walks the entity table and looks up the newest revision through the index,
+    so the cost follows the live data and not the history.
+    """
+    span = (prefix, prefix + chr(0x10FFFF))
+    newest = ("SELECT d.e, d.a, d.v FROM entity x CROSS JOIN attr t CROSS JOIN datom d"
+              " WHERE x.id >= ? AND x.id < ? AND d.e = x.id AND d.a = t.name"
+              " AND d.added = 1 AND t.cardinality = '%s' AND d.ord = ("
+              "SELECT MAX(y.ord) FROM datom y WHERE y.e = x.id AND y.a = t.name%s)")
+    return conn.execute(
+        newest % ("one", "") + " UNION ALL " + newest % ("many", " AND y.v = d.v"),
+        span + span).fetchall()
+
+
 def _all_current(conn, datoms) -> bool:
     """Every asserted (e, a, v) already current -> a re-run is a no-op."""
     for e, a, v, added in datoms:
         if not added:
             return False
         row = conn.execute(
-            "SELECT 1 FROM v_current WHERE e = ? AND a = ? AND v = ? LIMIT 1",
-            (e, a, v)).fetchone()
+            "SELECT 1 FROM datom WHERE e = :e AND a = :a AND v = :v AND added = 1"
+            " AND ord = CASE (SELECT cardinality FROM attr WHERE name = :a)"
+            " WHEN 'many' THEN (SELECT MAX(ord) FROM datom WHERE e = :e AND a = :a AND v = :v)"
+            " ELSE (SELECT MAX(ord) FROM datom WHERE e = :e AND a = :a) END LIMIT 1",
+            {"e": e, "a": a, "v": v}).fetchone()
         if row is None:
             return False
     return True
@@ -932,8 +953,7 @@ def _retract_missing_memory(conn, imp: _Importer, seen: set[str],
     Legacy entities without ``mem:host`` are never retracted.
     """
     cur: dict[str, dict] = {}
-    for e, a, v in conn.execute(
-            "SELECT e, a, v FROM v_current WHERE e LIKE 'mem:%'"):
+    for e, a, v in current_rows(conn, "mem:"):
         cur.setdefault(e, {})[a] = v
     for e in sorted(cur):
         d = cur[e]
@@ -1045,8 +1065,7 @@ def render_memory_projection(conn, ws_dir: Path) -> dict:
                     out_dir)
         unlink_link_or_reparse(out_dir)
     rows: dict[str, dict] = {}
-    for e, a, v in conn.execute(
-            "SELECT e, a, v FROM v_current WHERE e LIKE 'mem:%'"):
+    for e, a, v in current_rows(conn, "mem:"):
         rows.setdefault(e, {})[a] = v
     stats = {"written": 0, "unchanged": 0, "removed": 0}
     keep: set[Path] = set()

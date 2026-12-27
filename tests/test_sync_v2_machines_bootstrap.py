@@ -275,6 +275,9 @@ def test_post_ack_wake_and_parallel_workspace_drain(tmp_path, monkeypatch):
         def _observe_worker(self, *_args, **_kwargs):
             pass
 
+        def hub_peer_offline(self, _worker):
+            return False
+
     worker = wssync.WsSync("ws1", tmp_path / "ws", "nodeA", "peer", lambda _k, _p: None)
     monkeypatch.setattr(wssync, "_runtime", lambda: FakeRt())
     try:
