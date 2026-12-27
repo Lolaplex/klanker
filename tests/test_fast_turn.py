@@ -740,3 +740,100 @@ def test_extract_user_context_empty_user_plane_still_falls_back_solo_legacy(tmp_
     owner = host.ensure_owner_user()  # initialized but empty user plane must not shadow legacy memory
     fast_turn.clear_caches()
     assert "Felix" in fast_turn._extract_user_context(ws, host, actor={"uid": owner.id})
+
+
+def _run_marker_turn(tmp_path, monkeypatch, pieces, final_text=None):
+    from runner.providers import CompletionResult
+
+    host, ws = _setup_host(tmp_path, monkeypatch)
+    joined = "".join(pieces)
+
+    def _reply(req):
+        if req.on_delta:
+            for piece in pieces:
+                req.on_delta(piece)
+        return CompletionResult(text=final_text if final_text is not None else joined)
+
+    sink = _FakeSink()
+    handled = fast_turn.try_fast_turn(
+        _make_params(message="Hallöle"),
+        _make_config(),
+        threading.Event(),
+        sink,
+        host=host,
+        provider_override=_FakeProvider(_reply),
+    )
+    assert handled is True
+    assert sink.failed is None
+    return sink, ws
+
+
+def _trace_assistant_text(ws, session="ses_fast_001"):
+    from agents_traces.store import TraceStore
+
+    events = list(TraceStore(traces_dir=ws.traces).get_events_for_session(session))
+    assistants = [e for e in events if e.type == "message" and e.metadata.get("role") == "assistant"]
+    assert assistants
+    return assistants[-1].metadata["content"]
+
+
+def test_ts_marker_split_across_deltas_at_start_is_removed(tmp_path, monkeypatch):
+    sink, ws = _run_marker_turn(
+        tmp_path,
+        monkeypatch,
+        ["<t", "s>2026-12-27T10:00:00Z<", "/ts>", "\nMoin ", "Felix!"],
+    )
+    visible = "".join(sink.tokens)
+    assert visible == "Moin Felix!"
+    assert "<ts" not in visible
+    assert _trace_assistant_text(ws) == "Moin Felix!"
+
+
+def test_ts_marker_split_in_middle_is_removed_with_one_newline(tmp_path, monkeypatch):
+    sink, ws = _run_marker_turn(
+        tmp_path,
+        monkeypatch,
+        ["Hallo ", "<ts", ">2026-12-27T10:00:00Z</t", "s>", "\nWelt"],
+    )
+    visible = "".join(sink.tokens)
+    assert visible == "Hallo Welt"
+    assert _trace_assistant_text(ws) == "Hallo Welt"
+
+
+def test_ts_marker_without_following_newline_removed_cleanly(tmp_path, monkeypatch):
+    sink, ws = _run_marker_turn(
+        tmp_path,
+        monkeypatch,
+        ["<ts>2026-12-27T10:00:00Z</ts>Moin"],
+    )
+    assert "".join(sink.tokens) == "Moin"
+    assert _trace_assistant_text(ws) == "Moin"
+
+
+def test_angle_bracket_non_markers_pass_unchanged(tmp_path, monkeypatch):
+    sink, ws = _run_marker_turn(
+        tmp_path,
+        monkeypatch,
+        ["a < b and ", "<table>", " stays"],
+    )
+    assert "".join(sink.tokens) == "a < b and <table> stays"
+    assert _trace_assistant_text(ws) == "a < b and <table> stays"
+
+
+def test_unterminated_ts_prefix_at_end_is_flushed_as_text(tmp_path, monkeypatch):
+    sink, ws = _run_marker_turn(
+        tmp_path,
+        monkeypatch,
+        ["Hallo <t", "s"],
+    )
+    assert "".join(sink.tokens) == "Hallo <ts"
+    assert _trace_assistant_text(ws) == "Hallo <ts"
+
+
+def test_normal_text_streams_without_ts_filter_delay(tmp_path, monkeypatch):
+    sink, _ws = _run_marker_turn(
+        tmp_path,
+        monkeypatch,
+        ["Moin ", "Felix!"],
+    )
+    assert sink.tokens == ["Moin ", "Felix!"]

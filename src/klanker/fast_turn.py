@@ -87,6 +87,82 @@ _TEXT_TOOL_FUNC_RE = re.compile(
     re.DOTALL,
 )
 
+_TS_MARKER_RE = re.compile(r"<ts>.*?</ts>\n?", re.DOTALL)
+
+
+class _TsMarkerFilter:
+    """Streaming remover of ``<ts>…</ts>`` metadata markers (plus one newline).
+
+    Holds back only a tail that could still become the ``<ts>`` opening tag;
+    unterminated marker text is flushed as literal text at end of stream.
+    """
+
+    _OPEN = "<ts>"
+    _CLOSE = "</ts>"
+
+    def __init__(self) -> None:
+        self._buf = ""
+        self._in_marker = False
+        self._drop_nl = False
+
+    def feed(self, piece: str) -> str:
+        if not piece:
+            return ""
+        self._buf += piece
+        return self._drain(final=False)
+
+    def flush(self) -> str:
+        return self._drain(final=True)
+
+    def _drain(self, final: bool) -> str:
+        out: list[str] = []
+        buf = self._buf
+        n = len(buf)
+        pos = 0
+        while pos < n:
+            if self._drop_nl:
+                self._drop_nl = False
+                if buf[pos] == "\n":
+                    pos += 1
+                continue
+            if self._in_marker:
+                idx = buf.find(self._CLOSE, pos)
+                if idx == -1:
+                    break
+                pos = idx + len(self._CLOSE)
+                self._in_marker = False
+                self._drop_nl = True
+                continue
+            lt = buf.find("<", pos)
+            if lt == -1:
+                out.append(buf[pos:])
+                pos = n
+                break
+            if lt > pos:
+                out.append(buf[pos:lt])
+            rest = buf[lt:]
+            if rest.startswith(self._OPEN):
+                self._in_marker = True
+                pos = lt + len(self._OPEN)
+                continue
+            if (
+                len(rest) < len(self._OPEN)
+                and self._OPEN.startswith(rest)
+                and not final
+            ):
+                pos = lt
+                break
+            out.append("<")
+            pos = lt + 1
+        if final and pos < n:
+            tail = buf[pos:]
+            if self._in_marker:
+                tail = self._OPEN + tail
+            out.append(tail)
+            pos = n
+        self._buf = "" if final else buf[pos:]
+        return "".join(out)
+
 
 class _TurnCancelled(Exception):
     """Internal control-flow signal raised inside streaming callbacks on cancel."""
@@ -414,6 +490,7 @@ def _build_fast_system_prompt(
         "- Never introduce yourself as 'Cordis'.",
         "- Never comment on time of day, late hours, or make clock-based small talk.",
         "- Never claim you ran a tool, edited a file, checked live state, or scheduled a reminder when you did not.",
+        "- `<ts>…</ts>` markers in the conversation history are metadata timestamps, not message content; never write them in your replies.",
     ]
     if persona_name and persona_name.lower() not in {"default", "klanker"}:
         lines.append(f"- Active persona name: {persona_name}.")
@@ -952,6 +1029,13 @@ def try_fast_turn(
     emitted_parts: list[str] = []
     pending_buf: list[str] = []
     stream_open = not use_sentinel
+    ts_filter = _TsMarkerFilter()
+
+    def _emit(text: str) -> None:
+        visible = ts_filter.feed(text)
+        if visible:
+            emitted_parts.append(visible)
+            sink.token(visible)
 
     def on_delta(piece: str) -> None:
         nonlocal stream_open
@@ -960,8 +1044,7 @@ def try_fast_turn(
         if not piece:
             return
         if stream_open:
-            emitted_parts.append(piece)
-            sink.token(piece)
+            _emit(piece)
             return
         pending_buf.append(piece)
         joined = "".join(pending_buf)
@@ -976,8 +1059,7 @@ def try_fast_turn(
             return
         stream_open = True
         pending_buf.clear()
-        emitted_parts.append(joined)
-        sink.token(joined)
+        _emit(joined)
 
     def on_thought(piece: str) -> None:
         if cancel.is_set():
@@ -1034,13 +1116,20 @@ def try_fast_turn(
         if pending_buf:
             leftover = "".join(pending_buf)
             pending_buf.clear()
-            emitted_parts.append(leftover)
-            sink.token(leftover)
+            _emit(leftover)
+
+    # Flush the `<ts>` marker hold-back tail: unterminated partial markers are
+    # literal text and must reach the user rather than vanish at end of stream.
+    tail = ts_filter.flush()
+    if tail:
+        emitted_parts.append(tail)
+        sink.token(tail)
 
     final_text = "".join(emitted_parts)
     if not final_text and getattr(result, "text", ""):
-        final_text = str(result.text)
-        sink.token(final_text)
+        final_text = _TS_MARKER_RE.sub("", str(result.text))
+        if final_text:
+            sink.token(final_text)
 
     usage = getattr(result, "usage", None)
     if usage is None and isinstance(getattr(result, "raw", None), dict):

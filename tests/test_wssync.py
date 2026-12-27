@@ -2461,3 +2461,40 @@ def test_hub_announce_nonmember_host_cannot_self_add(tmp_path, monkeypatch):
     hub.ws_handler("dev-c", "ws:announce", {
         "ws": "w1", "label": "rogue", "sync_hosts": ["dev-c"], "seq": 2})
     assert set(host.workspace("w1").sync_hosts) == {"dev-a", "dev-b"}
+
+
+@_POLICY
+def test_acks_reach_the_worker_created_after_a_retire(tmp_path, monkeypatch):
+    """Archive/restore left the hub link talking to the closed worker, so its
+    batches were never acknowledged and were sent again forever."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    ws = host.create("w1", label="One")
+    rt = SyncRuntime()
+
+    class FakeClient:
+        hub_id = "hub1"
+        device_id = "dev-b"
+        on_ws = None
+
+        def send(self, kind, payload):
+            pass
+
+    client = FakeClient()
+    rt.attach_client(client, [("w1", ws.dir)])
+    assert rt.retire_workspace_workers("w1") == 1
+
+    acked = []
+
+    class NewWorker:
+        ws_id = "w1"
+
+        def on_ack(self, payload):
+            acked.append(payload["cursor"])
+
+    rt._client_workers["hub1"].append(NewWorker())
+    client.on_ack({"ws": "w1", "cursor": 5})
+    assert acked == [5]

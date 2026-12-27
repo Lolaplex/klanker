@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fleet pubkey trust distribution & user-plane signer pinning (klanker#339, klanker#340): Hubs now idempotently publish active paired-device pubkeys and roles into replicated `fleet_key:*` datoms (`store_domains.py`, `oplog_auth.py`), and spokes automatically pin `trusted_signers` plus enforce `role == "host"` on privileged ops (`scrub`, `signer_rev:*`, `fleet_key:*`, `user_key:*`) against the directory so a compromised hub cannot inject throwaway keys or guest-signed privileged ops. `UserSync` now wires `expected_did` productively (local user key → replicated `user_key:<uid>` → `user.json` `did` → atomic TOFU `signer_pin.json`) so wrong-key (`signer_mismatch`) and stripped-signature (`unsigned_downgrade`) user-plane frames refuse loudly.
 
 ### Fixed
+- The approval command runs through the current interpreter, so desktop-launched relays without a venv on PATH show approval popups again.
+- After archive/restore a workspace's sync acknowledgements reach the new worker again; before, the same changes were sent forever.
+- Fast turns never write `<ts>` markers.
 - Someone who just joined a shared workspace by invite is no longer thrown out again (`wssync.py`): a message the owner had sent moments earlier carried the old member list and the hub took it as a removal.
 - Deleting or archiving a workspace no longer fails with "unknown workspace id" when the sync timer applies the same change in between (`ws_lifecycle.py`, `wssync.py`).
 - A newly paired computer opens one connection to its hub, not two (`wssync.py`): two connections kept throwing each other out, which showed as "connection lost" and could swallow the message that sets up a shared workspace.

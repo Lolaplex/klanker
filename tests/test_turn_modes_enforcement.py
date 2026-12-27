@@ -77,7 +77,7 @@ def test_escalation_binds_session_only_when_missing() -> None:
 def test_auto_arms_approval_cmd_when_relay_token_present(clean_env) -> None:
     clean_env.setenv("AGENTS_APPROVAL_TOKEN", "tok-abc")
     apply_turn_mode_policy(["--turn-mode", "auto"])
-    assert os.environ.get("AGENTS_APPROVAL_CMD", "").startswith("agents-relay approve")
+    assert " -m agents_relay approve " in os.environ.get("AGENTS_APPROVAL_CMD", "")
     assert any(
         r.get("action") == HIGH_RISK_ACTION and r.get("decision") == "ask" for r in _rules()
     )
@@ -179,7 +179,7 @@ def test_plan_denies_mutating_actions(clean_env) -> None:
 def test_ask_sets_ask_mode_and_arms_approval_cmd(clean_env) -> None:
     apply_turn_mode_policy(["--turn-mode", "ask"])
     assert os.environ["AGENTS_APPROVAL_MODE"] == "ask"
-    assert os.environ.get("AGENTS_APPROVAL_CMD", "").startswith("agents-relay approve")
+    assert " -m agents_relay approve " in os.environ.get("AGENTS_APPROVAL_CMD", "")
     assert os.environ["KLANKER_TURN_MODE"] == "ask"
 
 
@@ -204,3 +204,16 @@ def test_bypass_installs_rule_filter(clean_env) -> None:
     ]
     kept = bypass_filtered_rules(rules)
     assert [r.decision for r in kept] == ["deny"]
+
+
+def test_approval_command_runs_without_path():
+    """A desktop-launched relay has no venv bin on PATH; approvals must still start."""
+    import shlex
+    import subprocess
+
+    from klanker.gating import APPROVAL_CMD
+
+    argv = shlex.split(APPROVAL_CMD)
+    env = {**os.environ, "PATH": ""}
+    done = subprocess.run([*argv[:4], "--help"], env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
