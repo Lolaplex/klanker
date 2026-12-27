@@ -145,7 +145,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
                                 aria-label={tr("Move {label} up", { label: entry.label })}
                                 disabled={!canMoveUp}
                                 onClick={() => onReorder(entry.key, -1)}
-                                className="flex h-7 w-7 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
+                                className="flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
                               >
                                 <ArrowUp className="h-3.5 w-3.5" />
                               </button>
@@ -155,7 +155,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
                                 aria-label={tr("Move {label} down", { label: entry.label })}
                                 disabled={!canMoveDown}
                                 onClick={() => onReorder(entry.key, 1)}
-                                className="flex h-7 w-7 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
+                                className="flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
                               >
                                 <ArrowDown className="h-3.5 w-3.5" />
                               </button>
@@ -168,7 +168,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
                               aria-label={tr(pinned ? "Unpin {label} from navigation" : "Pin {label} to navigation", { label: entry.label })}
                               aria-pressed={pinned}
                               onClick={() => onTogglePin(entry, pinned)}
-                              className={`flex h-7 items-center justify-center gap-1 rounded-md border px-1.5 transition-colors ${
+                              className={`flex h-7 max-md:h-10 items-center justify-center gap-1 rounded-md border px-1.5 transition-colors ${
                                 pinned
                                   ? "border-strong bg-surface-active text-accent"
                                   : "border-subtle text-ink-dim hover:bg-hover hover:text-ink-primary"

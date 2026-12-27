@@ -34,7 +34,7 @@ export function LanguageSwitcher() {
             title={label}
             data-testid={`language-option-${value}`}
             onClick={() => setPreference(value)}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] transition-colors ${
+            className={`inline-flex items-center gap-1 px-2 py-1 max-md:min-h-10 rounded-md text-[10px] transition-colors ${
               active
                 ? "bg-accent text-accent-ink"
                 : "text-ink-secondary hover:text-ink-primary hover:bg-hover"

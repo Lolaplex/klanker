@@ -3930,8 +3930,7 @@ export function App() {
           <MobileWorkspacesChatsSheet
             open={mobileChatsSheetOpen}
             onOpenChange={setMobileChatsSheetOpen}
-            shellMode={shellMode}
-            onChangeShellMode={handleShellModeChange}
+            onOpenSearch={() => setPaletteOpen(true)}
             workspaces={tree.workspaces}
             activeWsId={effectiveSelWs}
             sessions={railSessions}

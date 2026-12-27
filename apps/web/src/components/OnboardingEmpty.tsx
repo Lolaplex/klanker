@@ -125,7 +125,9 @@ export function OnboardingEmpty({
   }
 
   const starters = hasRepo ? REPO_STARTERS : GENERAL_STARTERS;
-  const roleLine = personaRole.trim();
+  // "specialist" is only the default for a role nobody has written yet.
+  const role = personaRole.trim();
+  const roleLine = role === "specialist" ? "" : role;
   const displayName = persona || workspace || "Klanker";
 
   return (

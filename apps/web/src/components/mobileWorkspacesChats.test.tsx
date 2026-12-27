@@ -70,8 +70,6 @@ function sheetProps(overrides: Partial<MobileWorkspacesChatsSheetProps> = {}): M
   return {
     open: true,
     onOpenChange: noop,
-    shellMode: "chat",
-    onChangeShellMode: noop,
     workspaces: [wsAlpha, wsBeta],
     activeWsId: "ws-alpha",
     sessions: alphaChats,
@@ -98,20 +96,12 @@ function renderSheet(overrides: Partial<MobileWorkspacesChatsSheetProps> = {}): 
   return renderToStaticMarkup(React.createElement(MobileWorkspacesChatsSheet, sheetProps(overrides)));
 }
 
-test("open sheet renders the segmented Chat/Orchestrator mode toggle", () => {
-  const html = renderSheet();
+test("the sheet lists the chats once, with one way to start a new one and to search", () => {
+  const html = renderSheet({ onOpenSearch: () => {} });
   assert.match(html, /mobile-workspaces-chats-sheet/);
-  assert.match(html, /mobile-sheet-mode-chat/);
-  assert.match(html, /mobile-sheet-mode-orchestrator/);
-  assert.match(html, />Chat</);
-  assert.match(html, />Orchestrator</);
-  assert.match(html, /aria-pressed="true"/);
-});
-
-test("open sheet renders the + New chat action", () => {
-  const html = renderSheet();
-  assert.match(html, /mobile-sheet-new-chat/);
-  assert.match(html, /New chat/);
+  assert.equal(html.match(/New chat</g)?.length, 1);
+  assert.match(html, /mobile-sheet-search/);
+  assert.doesNotMatch(html, /mode-orchestrator/, "the mode switch lives in the header");
 });
 
 test("open sheet renders multiple workspace sections with their chats", () => {

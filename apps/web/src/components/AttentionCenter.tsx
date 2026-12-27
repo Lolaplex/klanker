@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { t as tr } from "../i18n";
 import { Bell } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
@@ -85,8 +86,8 @@ export function AttentionCenter({ instance, ...notifications }: AttentionCenterP
       {({ close }) => (
         <div className="flex min-h-0 flex-col" data-testid="attention-center">
           <div className="flex border-b border-subtle" role="tablist" aria-label="Attention sections">
-            {tabButton("action", "Action Required", urgentCount, true)}
-            {tabButton("activity", "Activity", unreadCount)}
+            {tabButton("action", tr("Action required"), urgentCount, true)}
+            {tabButton("activity", tr("Activity"), unreadCount)}
           </div>
           {tab === "action" ? (
             <div role="tabpanel" aria-label="Action Required" data-testid="attention-action-panel">
