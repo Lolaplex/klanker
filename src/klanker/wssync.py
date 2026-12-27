@@ -36,6 +36,7 @@ from agents_sync.opdist import (
     BoundedSeen, PeerBook, deliver, pack_events, receive, receive_events)
 
 from .msgsync import local_origin_prefixes
+from .wsprivacy import announced_policy
 
 log = logging.getLogger(__name__)
 
@@ -356,9 +357,9 @@ def reconcile_workspace_privacy(host=None) -> dict:
     must invoke this from hub-side serve/share reconciliation — never from
     a spoke that merely lacks a local registry.
 
-    Fail-closed decision rule: every sync host whose role is not exactly
-    ``host`` (including unknown/unreadable roles) is treated as non-owner-
-    fleet.  One such device makes the ws ``shared`` and writes member rows
+    Fail-closed decision rule: every sync host that is neither one of the
+    owner's machines nor paired with role ``host`` (including unknown and
+    unreadable roles) is treated as non-owner-fleet.  One such device makes the ws ``shared`` and writes member rows
     for the owner plus the non-host devices.  Registry exceptions are loud
     and resolve to the same closed decision rather than skipping the heal.
     """
@@ -376,6 +377,13 @@ def reconcile_workspace_privacy(host=None) -> dict:
         registry_error = str(exc)
         log.warning("ws privacy reconcile: device registry unreadable; "
                     "treating every member role as unknown: %s", exc)
+    try:
+        from .wsprivacy import own_device_ids
+
+        own = own_device_ids(host)
+    except Exception as exc:  # noqa: BLE001 - without proof only the registry decides
+        own = frozenset()
+        log.warning("ws privacy reconcile: own devices unreadable: %s", exc)
     upgraded: dict[str, dict] = {}
     try:
         workspaces = host.list_workspaces()
@@ -396,7 +404,7 @@ def reconcile_workspace_privacy(host=None) -> dict:
             meta = devices.get(device_id) or {}
             role = str(meta.get("role") or "")
             roles[device_id] = role
-            if role != "host":
+            if role != "host" and device_id not in own:
                 non_host.append(device_id)
                 if not role:
                     unknown.append(device_id)
@@ -3245,7 +3253,9 @@ class SyncRuntime:
                 return False
         ws = _stamp_origin(host, ws_id, ws, origin)
         members = list(payload.get("sync_hosts") or [])
-        policy = _payload_policy(payload, current=_effective_policy(ws))
+        policy = announced_policy(
+            host, ws, _payload_policy(payload, current=_effective_policy(ws)),
+            members)
         owner_claim = str(payload.get("owner") or "")
         if wire_meta is not None and not owner_claim:
             owner_claim = str(
@@ -3669,6 +3679,7 @@ class SyncRuntime:
         members.add(device_id)
         if owner:
             members.add(owner)
+        policy = announced_policy(host, ws, policy, members)
         try:
             # label rides the same desired-state frame: a rename on the
             # owner re-announces through the hub instead of freezing the
@@ -3995,6 +4006,15 @@ class SyncRuntime:
                 self._dirty.set()
         except Exception as exc:  # noqa: BLE001 - ownership reconcile retries next tick
             log.warning("ownership reconcile failed: %s", exc)
+        try:
+            from agents_workspace import Host
+
+            from .wsprivacy import settle_own_workspaces
+
+            with _MEMBERS_LOCK:
+                settle_own_workspaces(Host.from_env())
+        except Exception as exc:  # noqa: BLE001 - workspaces stay shared, next tick retries
+            log.warning("ws privacy settle failed: %s", exc)
         if self._hub is not None:
             # The paired-device registry is authoritative only for devices
             # that paired TO this relay. A host that is itself a spoke carries
