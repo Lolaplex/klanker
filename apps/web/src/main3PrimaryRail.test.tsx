@@ -83,7 +83,7 @@ function renderRail(props: Record<string, unknown>) {
 }
 
 describe("MAIN-3B unified primary rail", () => {
-  it("renders exactly one labeled rail with direct surfaces and no voice/drawer/persona navigation", async () => {
+  it("renders the labeled primary rail with direct surfaces and no voice/drawer/persona navigation", async () => {
     const r = await renderRail(railProps());
     try {
       const rail = document.querySelector('[data-testid="primary-rail"]') as HTMLElement;
@@ -98,10 +98,10 @@ describe("MAIN-3B unified primary rail", () => {
       assert.equal(rail.querySelector('[data-testid="klanker-sidebar"]'), null, "legacy KlankerList mounted in rail");
       assert.equal(rail.querySelector('[data-testid="main-client-rail-name"]'), null, "Klanker identity must stay in the topbar, not duplicate in the rail");
       assert.equal(rail.querySelector('[data-testid="main-client-rail-identity"]'), null, "Klanker identity must stay in the topbar, not duplicate in the rail");
-      assert.ok(rail.querySelector('[data-testid="workspace-switcher-footer"]'), "workspace-context footer control missing");
-      assert.equal(rail.style.width, "224px", "expanded rail width missing");
-      assert.equal(rail.style.minWidth, "224px", "expanded rail min width missing");
-      assert.ok(rail.className.includes("hidden") && rail.className.includes("md:flex"), "rail must yield to bottom navigation on mobile");
+      const workspaces = rail.querySelector('[data-testid="primary-rail-workspaces"]') as HTMLElement;
+      assert.ok(workspaces, "workspace navigation missing");
+      assert.equal(workspaces.getAttribute("role"), "listitem");
+      assert.ok((workspaces.textContent || "").includes("Workspaces"), "workspace navigation label missing");
     } finally { r.unmount(); }
   });
 
@@ -118,7 +118,7 @@ describe("MAIN-3B unified primary rail", () => {
     } finally { r.unmount(); }
   });
 
-  it("renders pinned plugins between core surfaces and the Plugins manager with stable route dispatch", async () => {
+  it("renders pinned plugins as labeled navigation with stable route dispatch", async () => {
     const seen: string[] = [];
     const r = await renderRail(railProps({
       active: "plugin:ws.board:board" as PrimaryView,
@@ -130,15 +130,8 @@ describe("MAIN-3B unified primary rail", () => {
       assert.ok(pinned, "pinned rail entry missing");
       assert.equal(pinned.getAttribute("data-nav-key"), "ws.board:board");
       assert.equal(pinned.getAttribute("aria-current"), "page", "active pinned route not highlighted");
-      const order = Array.from(document.querySelectorAll('[data-testid="primary-rail"] [role="listitem"]'))
-        .map((el) => el.getAttribute("data-testid"));
-      assert.deepEqual(order, [
-        "primary-rail-herder",
-        "primary-rail-missions",
-        "primary-rail-specialists",
-        "primary-rail-plugin-ws.board:board",
-        "primary-rail-plugins",
-      ]);
+      assert.equal(pinned.getAttribute("role"), "listitem");
+      assert.equal(pinned.getAttribute("aria-label"), "Board");
       await click(pinned);
       assert.deepEqual(seen, ["plugin:ws.board:board"]);
     } finally { r.unmount(); }

@@ -21,6 +21,7 @@ async function renderInDom(el: React.ReactElement): Promise<{ html: () => string
     },
   };
 }
+import { until } from "./testing/until.ts";
 import { api, notifyWhenUnfocused } from "./services/api.ts";
 import { PersonaEditorModal } from "./components/PersonaEditorModal.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
@@ -180,9 +181,10 @@ describe("PersonaEditorModal structure", () => {
     try {
       // Let the manifest-load effect settle (fetch rejects in tests — the
       // form fields render regardless).
-      await act(async () => {
-        await new Promise((res) => setTimeout(res, 20));
-      });
+      await until(() => {
+        const html = r.html();
+        return html.includes("Klanker name") && html.includes("Klanker role") && html.includes("Klanker system prompt");
+      }, "the persona form fields");
       const html = r.html();
       assert.ok(html.includes("Klanker name"), "name field missing");
       assert.ok(html.includes("Klanker role"), "role field missing");
@@ -208,10 +210,10 @@ describe("PersonaEditorModal legacy unnamed persona", () => {
       } as never)
     );
     try {
-      await act(async () => {
-        await new Promise((res) => setTimeout(res, 30));
-      });
-      const input = document.querySelector('input[aria-label="Klanker name"]') as HTMLInputElement | null;
+      const input = await until(() => {
+        const el = document.querySelector('input[aria-label="Klanker name"]') as HTMLInputElement | null;
+        return el && el.placeholder === "no name — shown as Klanker" ? el : null;
+      }, "the loaded name input");
       assert.ok(input, "name input missing");
       assert.equal(input.value, "");
       assert.equal(input.placeholder, "no name — shown as Klanker");
@@ -247,12 +249,6 @@ describe("PersonaEditorModal allow_peers wire contract", () => {
     return { stub, posted: () => posted };
   }
 
-  async function settle(ms = 40) {
-    await act(async () => {
-      await new Promise((res) => setTimeout(res, ms));
-    });
-  }
-
   async function renderModal(initialAllow: unknown) {
     const fx = modalFetch(initialAllow);
     const r = await renderInDom(
@@ -264,14 +260,13 @@ describe("PersonaEditorModal allow_peers wire contract", () => {
         onClose: () => {},
       } as never)
     );
-    await settle();
+    await until(() => !document.body.textContent?.includes("loading manifest…"), "the persona manifest to load");
     return { r, fx };
   }
 
   async function click(el: Element) {
     await act(async () => {
       el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-      await new Promise((res) => setTimeout(res, 20));
     });
   }
 
@@ -279,7 +274,6 @@ describe("PersonaEditorModal allow_peers wire contract", () => {
     const button = Array.from(document.querySelectorAll("button")).find((el) => (el.textContent || "").trim().toLowerCase() === "save");
     assert.ok(button, "save button missing");
     await click(button);
-    await settle();
   }
 
   it("sends an empty allowlist array when peer handoffs are toggled off", async () => {
@@ -289,8 +283,10 @@ describe("PersonaEditorModal allow_peers wire contract", () => {
       assert.ok(toggle, "allow peer handoffs switch missing");
       assert.equal(toggle.getAttribute("aria-checked"), "true");
       await click(toggle);
+      await until(() => toggle.getAttribute("aria-checked") === "false", "the peer handoffs switch to toggle off");
       assert.equal(toggle.getAttribute("aria-checked"), "false");
       await saveModal();
+      await until(() => fx.posted(), "the persona save POST");
       assert.deepEqual(fx.posted()?.allow_peers, []);
     } finally {
       r.unmount();
@@ -301,8 +297,10 @@ describe("PersonaEditorModal allow_peers wire contract", () => {
   it("preserves a non-empty string allowlist instead of clobbering it with a boolean", async () => {
     const { r, fx } = await renderModal(["scout", "ops"]);
     try {
+      await until(() => document.body.textContent?.includes("allowlist preserved: scout, ops"), "the allowlist preservation note");
       assert.ok(document.body.textContent?.includes("allowlist preserved: scout, ops"), "allowlist preservation note missing");
       await saveModal();
+      await until(() => fx.posted(), "the persona save POST");
       assert.deepEqual(fx.posted()?.allow_peers, ["scout", "ops"]);
     } finally {
       r.unmount();

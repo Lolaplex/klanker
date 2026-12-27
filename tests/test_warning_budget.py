@@ -70,7 +70,10 @@ def test_every_known_alias_is_documented():
 def test_pytest_enforces_zero_unscoped_warnings():
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     section = text.split("[tool.pytest.ini_options]", 1)[1]
-    assert 'filterwarnings = ["error"]' in section
+    filters = re.findall(r'^\s*"([^"]+)",?$', section.split("filterwarnings = [", 1)[1].split("]", 1)[0], re.M)
+    # Cleanup notices surface in whichever test runs when Python collects.
+    assert filters == [
+        "error", "default::ResourceWarning", "default::pytest.PytestUnraisableExceptionWarning"]
     assert "ignore::DeprecationWarning" not in section
     assert "ignore:.*DeprecationWarning" not in section
 

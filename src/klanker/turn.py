@@ -331,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
     ws = Workspace.from_env()
     os.environ.setdefault("AGENTS_MODULES_DIR", str(ws.modules))
     args = list(sys.argv[1:] if argv is None else argv)
-    apply_turn_mode_policy(args)
+    apply_turn_mode_policy(args, workspace=ws)
     apply_unbounded_env(args)
     apply_actor_plane_env(ws, args)
     apply_orchestrator_mode(ws, args)

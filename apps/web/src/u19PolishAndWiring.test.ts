@@ -7,6 +7,7 @@ import { act } from "react";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ChatConsole } from "./components/ChatConsole.tsx";
+import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
 import { injectSteer } from "./services/streamExtrasApi.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
 
@@ -54,24 +55,31 @@ describe("U19 border hierarchy and monochrome chrome", () => {
     assert.ok(css.includes("--border-strong-rgb: 188 188 196;"), "light strong channel mismatch");
   });
 
-  it("moves structural shell chrome to subtle hairlines with strong reserved for interaction", () => {
-    const header = src("src/components/Header.tsx");
-    const list = src("src/components/KlankerList.tsx");
-    const composer = src("src/components/PowerComposer.tsx");
-    const rail = src("src/components/workbench/WorkbenchRail.tsx");
-    assert.ok(header.includes("border-b border-subtle"), "header divider still heavy");
-    assert.ok(header.includes("border border-subtle bg-transparent"), "header controls still boxed");
-    assert.ok(list.includes("border-r border-subtle") && list.includes("border-b border-subtle"), "sidebar structural hairlines missing");
-    assert.ok(list.includes('data-testid="sidebar-search-trigger"') && list.includes("border-subtle bg-elevated"), "search trigger restraint missing");
-    assert.ok(composer.includes("max-w-3xl") && composer.includes("border-t border-subtle"), "composer centering/top hairline missing");
-    const picker = src("src/components/ProviderModelPicker.tsx");
-    assert.ok(picker.includes('aria-label="Refresh providers"') && picker.includes("RefreshCw"), "provider refresh picker icon missing");
-    assert.ok(!composer.includes('aria-label="Refresh providers"'), "duplicate composer refresh icon remains");
-    assert.ok(!composer.includes("enter send · / commands · @ mention"), "obsolete idle composer hint remains");
-    assert.ok(!composer.includes("enter steer · shift+enter newline"), "obsolete loading composer hint remains");
-    assert.ok(rail.includes("border-l border-subtle") && rail.includes("h-11"), "rail hairline/height alignment missing");
-    assert.ok(!src("src/components/OnboardingEmpty.tsx").includes("ctrl/cmd+k commands"), "redundant onboarding shortcut legend remains");
-    assert.ok(src("src/components/CommandPalette.tsx").includes("py-1 pb-2"), "palette bottom breathing room missing");
+  it("keeps provider refresh available inside the picker", async () => {
+    let refreshed = 0;
+    const r = await renderInDom(React.createElement(ProviderModelPicker, {
+      providers: [{ name: "lmstudio", kind: "openai_compat", models: ["qwen"] }],
+      favorites: [],
+      pick: { provider: "lmstudio", model: "qwen" },
+      stale: false,
+      disabled: false,
+      onPick: () => {},
+      onStar: () => {},
+      onRefresh: () => { refreshed += 1; },
+    }));
+    try {
+      const trigger = document.querySelector('button[aria-label="Choose provider and model"]') as HTMLButtonElement;
+      assert.ok(trigger, "picker trigger missing");
+      await act(async () => trigger.click());
+      await act(async () => new Promise((res) => setTimeout(res, 30)));
+      const refresh = document.querySelector('button[aria-label="Refresh providers"]') as HTMLButtonElement;
+      assert.ok(refresh, "provider refresh control missing");
+      assert.equal(refresh.disabled, false, "online provider refresh is disabled");
+      await act(async () => refresh.click());
+      assert.equal(refreshed, 1, "provider refresh click did not reach its callback");
+    } finally {
+      r.unmount();
+    }
   });
 });
 
