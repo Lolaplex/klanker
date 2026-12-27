@@ -138,24 +138,3 @@ export interface WorkspaceContextMenuProps {
   onWorkspaceDelete?: (ws: string) => void;
   onOpenSync?: () => void;
 }
-
-export interface WorkspaceSwitcherMenuProps extends WorkspaceContextMenuProps {
-  onClose?: () => void;
-  /** Bottom-sheet presentation gets 44px rows; desktop popovers stay dense. */
-  touch?: boolean;
-  onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow, closeSwitcher?: () => void) => void;
-  showSyncPill?: boolean;
-}
-
-const WorkspaceSwitcherMenuContent = React.lazy(async () => {
-  const mod = await import("./WorkspaceSwitcherMenuContent");
-  return { default: mod.WorkspaceSwitcherMenu };
-});
-
-export function WorkspaceSwitcherMenu(props: WorkspaceSwitcherMenuProps) {
-  return (
-    <React.Suspense fallback={null}>
-      <WorkspaceSwitcherMenuContent {...props} />
-    </React.Suspense>
-  );
-}

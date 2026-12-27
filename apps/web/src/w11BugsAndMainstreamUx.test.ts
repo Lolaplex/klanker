@@ -857,28 +857,3 @@ describe("W11 mainstream composer", () => {
     }
   });
 });
-
-describe("W11 header command trigger", () => {
-  it("uses one Search icon plus a platform shortcut label, never duplicate command glyphs", async () => {
-    const r = await renderInDom(React.createElement(Header, {
-      activeInstance: null,
-      selWs: "",
-      onOpenSettings: () => {},
-      onOpenWorkspace: () => {},
-      onOpenNav: () => {},
-      onOpenPalette: () => {},
-      onToggleWorkbench: () => {},
-    }));
-    try {
-      const button = document.querySelector('button[aria-label="Open command palette"]');
-      assert.ok(button, "command palette trigger missing");
-      assert.ok(button.querySelector("svg.lucide-search"), "Search icon missing");
-      assert.ok(!button.querySelector("svg.lucide-command"), "duplicate Command icon remains");
-      assert.ok(!button.textContent?.includes("⌘⌘"), "duplicate command glyphs rendered");
-    } finally {
-      r.unmount();
-    }
-    const src = readFileSync("src/components/Header.tsx", "utf8");
-    assert.ok(!src.includes("<Command"), "Header still imports/renders Command icon");
-  });
-});

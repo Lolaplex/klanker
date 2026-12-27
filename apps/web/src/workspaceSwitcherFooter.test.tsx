@@ -5,7 +5,7 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { WorkspaceSwitcherFooter } from "./components/WorkspaceSwitcherFooter.tsx";
-import { WorkspaceSwitcherMenu } from "./components/WorkspaceSwitcherMenu.tsx";
+import { WorkspaceSwitcherMenu } from "./components/WorkspaceSwitcherMenuContent.tsx";
 import { WORKSPACE_ORDER_STORAGE_KEY } from "./lib/workspaceOrder.ts";
 import type { SyncStatus, WorkspaceRow } from "./types/klanker.ts";
 

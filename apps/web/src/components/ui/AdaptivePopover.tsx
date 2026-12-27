@@ -68,6 +68,7 @@ export function AdaptivePopover({
   widthClass = "w-64",
   align = "end",
   side = "bottom",
+  lockAlign = false,
   title = "Menu",
   onModeChange,
 }: {
@@ -78,6 +79,8 @@ export function AdaptivePopover({
   widthClass?: string;
   align?: "start" | "center" | "end";
   side?: "top" | "bottom" | "left" | "right";
+  /** Never flip start/end — for popovers whose content or trigger resizes. */
+  lockAlign?: boolean;
   title?: string;
   onModeChange?: (isSheet: boolean) => void;
 }) {
@@ -124,7 +127,7 @@ export function AdaptivePopover({
   }
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange} trigger={wiredTrigger} widthClass={widthClass} align={align} side={side}>
+    <Popover open={open} onOpenChange={onOpenChange} trigger={wiredTrigger} widthClass={widthClass} align={align} side={side} lockAlign={lockAlign}>
       {renderChildren(children, helpers)}
     </Popover>
   );

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { Brain, Check, ChevronDown, Monitor, RefreshCw, Star, Zap } from "lucide-react";
+import { Brain, Check, ChevronDown, ChevronRight, Monitor, RefreshCw, Star, Zap } from "lucide-react";
 import type { HostBinding, HostRow } from "../hostPicker";
 import type { ExecutionOptions, ModelPick, ProviderRow } from "../types/klanker";
 import { groupRows, isStarred, parseFreeId, pickerEligible, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
@@ -125,16 +124,11 @@ export function ProviderModelPicker({
   onRefreshRef.current = onRefresh;
   const inputRef = useRef<HTMLInputElement>(null);
   const { openMenu } = useContextMenu();
-  const hoverTimerRef = useRef<number>(0);
-  const pillLeaveRef = useRef<number>(0);
-  const [pillDrill, setPillDrill] = useState<EffortMenuTarget | null>(null);
-  const [pillCardPos, setPillCardPos] = useState<{ left: number; top: number; above: boolean } | null>(null);
 
   useEffect(() => {
     if (open) {
       setFilter("");
       setEffortDrill(null);
-      setPillDrill(null);
       setExpandedAgents({});
       window.setTimeout(() => {
         if (!sheetModeRef.current) inputRef.current?.focus();
@@ -494,46 +488,8 @@ export function ProviderModelPicker({
         }
       : {};
 
-  // Hovering the composer pill surfaces the picked model's drill options as a
-  // viewport-fixed card without opening the list — the pill itself has no
-  // right-click gesture, so hover dwell is the only listless access to
-  // thinking/speed. Same drill sections, same actions (dev-stream pill-hover
-  // card, adapted onto the drill-in architecture; 350ms dwell, 220ms grace).
-  const pillRow: PickRow | null = pick?.provider
-    ? { provider: pick.provider, model: pick.model || "", label: pick.model || "", group: pick.provider }
-    : null;
-  const pillTarget: EffortMenuTarget | null = pillRow ? drillTargetFor(pillRow) : null;
-  const pillHoverProps = {
-    onMouseEnter: (e: React.MouseEvent) => {
-      if (disabled || open || !pillTarget || sheetModeRef.current) return;
-      try {
-        if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
-      } catch {
-        return;
-      }
-      const el = e.currentTarget as HTMLElement;
-      window.clearTimeout(pillLeaveRef.current);
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = window.setTimeout(() => {
-        const r = el.getBoundingClientRect();
-        const above = r.top > 240;
-        setPillCardPos({
-          left: Math.max(8, Math.min(r.left, window.innerWidth - 308)),
-          top: above ? r.top - 8 : r.bottom + 8,
-          above,
-        });
-        setPillDrill(pillTarget);
-      }, 350);
-    },
-    onMouseLeave: () => {
-      window.clearTimeout(hoverTimerRef.current);
-      window.clearTimeout(pillLeaveRef.current);
-      pillLeaveRef.current = window.setTimeout(() => setPillDrill(null), 220);
-    },
-  };
-
-  /** Shared drill-section renderer: the touch sheet drills in place, the
-   *  pill-hover card renders the same item rows in a floating preview. */
+  /** Shared drill-section renderer for the in-place drill view in popover
+   *  and sheet modes. */
   const renderDrillSections = (target: EffortMenuTarget, dismiss: () => void) =>
     drillSectionsFor(target).map((section) => (
       <div key={section.id} data-testid={`drill-section-${section.id}`}>
@@ -556,6 +512,23 @@ export function ProviderModelPicker({
         ))}
       </div>
     ));
+
+  const renderDrillButton = (target: EffortMenuTarget | null, id: string) => {
+    if (!target) return null;
+    return (
+      <button
+        type="button"
+        data-testid="row-drill"
+        aria-label={tr("Thinking and speed for {id}", { id })}
+        title={tr("Thinking and speed for {id}", { id })}
+        disabled={disabled}
+        onClick={() => setEffortDrill(target)}
+        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary disabled:opacity-40 md:h-8 md:w-7"
+      >
+        <ChevronRight className="h-3.5 w-3.5" />
+      </button>
+    );
+  };
 
   const renderRow = (row: PickRow, showProvider: boolean, trailingAction?: ReactNode) => {
     const selected = picksEqual(pick, row);
@@ -597,9 +570,9 @@ export function ProviderModelPicker({
           <span className="w-3.5 shrink-0 text-center">{selected && <Check className="h-3.5 w-3.5" />}</span>
           <VendorBadge provider={row.provider} model={row.model} />
           <span className="min-w-0 flex-1">
-            <span className="block whitespace-normal break-words font-mono text-[12px] leading-snug text-ink-primary">{displayLabel}</span>
+            <span className="block truncate font-mono text-[12px] leading-snug text-ink-primary">{displayLabel}</span>
             {showRawModelId ? (
-              <span className="block break-all font-mono text-[10px] leading-snug text-ink-dim">{compactRawId}</span>
+              <span className="block truncate font-mono text-[10px] leading-snug text-ink-dim">{compactRawId}</span>
             ) : null}
           </span>
           {soloEffort ? (
@@ -629,6 +602,7 @@ export function ProviderModelPicker({
         >
           <Star className="h-3.5 w-3.5" fill={starred ? "currentColor" : "none"} />
         </button>
+        {renderDrillButton(drillTargetFor(row), displayLabel)}
         {trailingAction}
       </div>
     );
@@ -690,6 +664,7 @@ export function ProviderModelPicker({
             <Star className="h-3.5 w-3.5" fill={starred ? "currentColor" : "none"} />
           </button>
         ) : null}
+        {renderDrillButton({ kind: "family", family }, familyLabel)}
       </div>
     );
   };
@@ -774,7 +749,6 @@ export function ProviderModelPicker({
   const tIconCls = placement === "composer" ? "h-3.5 w-3.5 md:h-3 md:w-3" : "h-3 w-3";
 
   return (
-    <>
     <AdaptivePopover
       open={open}
       onOpenChange={setOpen}
@@ -782,16 +756,16 @@ export function ProviderModelPicker({
         sheetModeRef.current = next;
         setSheetMode(next);
       }}
-      widthClass="w-[460px] max-w-[92vw]"
+      widthClass="w-72 max-w-[92vw]"
       side={placement === "composer" ? "top" : "bottom"}
-      align="end"
+      align="start"
+      lockAlign
       trigger={
         <button
           type="button"
           aria-disabled={disabled || undefined}
           aria-label={tr("Choose provider and model")}
           title={disabled ? tr("Host offline — {label} (read-only)", { label: fullLabel }) : fullLabel}
-          {...(placement === "composer" ? pillHoverProps : {})}
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
             placement === "composer"
               ? "h-10 min-w-0 max-w-[140px] sm:max-w-[220px] shrink md:h-8"
@@ -832,6 +806,7 @@ export function ProviderModelPicker({
         </button>
       }
     >
+      <div className={sheetMode ? "" : "flex max-h-[min(24rem,var(--available-height))] flex-col"} data-testid="model-picker-panel">
       {hostSelector && hostSelector.rows.length > 1 ? (
         <div className="border-b border-subtle px-2.5 py-2" data-testid="model-picker-host-section">
           <div className="flex items-center justify-between text-[9px] uppercase tracking-wider text-ink-muted">
@@ -898,7 +873,7 @@ export function ProviderModelPicker({
         ) : null}
       </div>
 
-      <div className={`${effortDrill ? "hidden " : ""}max-h-80 overflow-y-auto overscroll-y-contain py-1`} data-testid="model-picker-scroll">
+      <div className={`${effortDrill ? "hidden " : ""}min-h-0 ${sheetMode ? "max-h-80" : "flex-1"} overflow-y-auto overscroll-y-contain py-1`} data-testid="model-picker-scroll">
         {!searching ? (
           <div className="px-1">
             <button
@@ -996,7 +971,7 @@ export function ProviderModelPicker({
       </div>
 
       {effortDrill ? (
-        <div className="py-1" data-testid="effort-drill">
+        <div className="min-h-0 overflow-y-auto py-1" data-testid="effort-drill">
           <button
             type="button"
             onClick={() => setEffortDrill(null)}
@@ -1020,24 +995,7 @@ export function ProviderModelPicker({
           {tr("+ Manage providers & agents")}
         </button>
       </div>
+      </div>
     </AdaptivePopover>
-    {pillDrill && pillCardPos && !open
-      ? createPortal(
-          <div
-            className="fixed z-[95] w-[300px] rounded-md border border-strong bg-surface py-1 shadow-lg"
-            style={{ left: pillCardPos.left, top: pillCardPos.top, transform: pillCardPos.above ? "translateY(-100%)" : undefined }}
-            data-testid="pill-hover-card"
-            onMouseEnter={() => window.clearTimeout(pillLeaveRef.current)}
-            onMouseLeave={() => {
-              window.clearTimeout(pillLeaveRef.current);
-              pillLeaveRef.current = window.setTimeout(() => setPillDrill(null), 220);
-            }}
-          >
-            {renderDrillSections(pillDrill, () => setPillDrill(null))}
-          </div>,
-          document.body,
-        )
-      : null}
-    </>
   );
 }

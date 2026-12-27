@@ -115,7 +115,7 @@ describe("unified 44px shell header", () => {
       assert.ok(html.includes("Alpha"), "workspace context missing");
       assert.ok(html.includes("Nova"), "Klanker identity missing");
       assert.ok(!html.includes("fix the shell navigation"), "legacy chat breadcrumb resurrected");
-      assert.ok(html.includes("Open command palette"), "palette trigger missing");
+      assert.ok(!html.includes("Open command palette"), "search lives in the sidebar, not in the topbar");
       assert.ok(html.includes("Toggle workbench"), "workbench trigger missing");
       assert.ok(html.includes("provider"), "host/provider controls slot missing");
     } finally {
@@ -265,10 +265,7 @@ describe("MAIN-3B primary navigation", () => {
       }
       assert.ok(!html.includes('data-testid="primary-rail-computer-use"'), "Computer Use must not consume primary rail chrome");
       assert.ok(html.includes('data-testid="missions-active-count"'), "active mission count missing");
-      const workspaces = document.querySelector('[data-testid="primary-rail-workspaces"]') as HTMLElement;
-      assert.ok(workspaces, "workspace navigation missing");
-      assert.equal(workspaces.getAttribute("role"), "listitem");
-      assert.ok((workspaces.textContent || "").includes("Workspaces"), "workspace navigation label missing");
+      assert.ok(!html.includes("workspace-switcher-footer"), "workspaces have their own view in orchestrator mode");
       assert.ok(!html.includes('data-testid="continuum-mode-toggle"'), "continuum toggle must never render");
       assert.ok(!html.includes("+ new chat"), "legacy new-chat affordance still rendered");
     } finally {
@@ -321,7 +318,7 @@ describe("command palette and shortcuts", () => {
     ];
     const r = await renderInDom(React.createElement(CommandPalette, { open: true, onClose: () => {}, items }));
     try {
-      const input = document.querySelector('input[aria-label="Command search"]') as HTMLInputElement;
+      const input = document.querySelector('input[aria-label="Search and commands"]') as HTMLInputElement;
       assert.ok(input, "palette input missing");
       await act(async () => {
         setInputValue(input, "theme");

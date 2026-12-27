@@ -31,3 +31,13 @@ test("ghosts alone do not make the host switcher visible, and self always stays"
   assert.equal(hostPickerVisible(payload([self, row({ device_id: "x", stale: "revoked" })])), false);
   assert.equal(hostPickerRows(payload([{ ...self, stale: "revoked" }])).length, 1);
 });
+
+test("model picker popover fits the window and keeps its alignment", () => {
+  const picker = src("./components/ProviderModelPicker.tsx");
+  // The exact width is a restyle detail; the user-facing contract is that the
+  // popover never overflows the viewport (width is capped at 92vw) and stays
+  // anchored to the picker instead of drifting when it flips sides.
+  assert.match(picker, /widthClass="[^"]*max-w-\[92vw\]/);
+  assert.match(picker, /align="start"\s+lockAlign/);
+  assert.match(src("./components/ui/Popover.tsx"), /align: "shift", fallbackAxisSide: "none"/);
+});
