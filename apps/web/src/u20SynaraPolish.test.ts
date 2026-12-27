@@ -1,4 +1,5 @@
 import "./testing/domSetup.ts";
+import { until } from "./testing/until.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React from "react";
@@ -126,7 +127,7 @@ describe("U20 inline tool timeline discipline", () => {
           detail: { type: "tool_start", id: "t1", tool: "grep", args_preview: "needle" },
         }));
       });
-      await flush(60);
+      await until(() => r.html().includes("tool-timeline"), "the timeline");
       let html = r.html();
       const userAt = html.indexOf("first question");
       const timelineAt = html.indexOf("tool-timeline");
@@ -143,13 +144,10 @@ describe("U20 inline tool timeline discipline", () => {
           detail: { type: "tool_start", id: "t2", tool: "grep", args_preview: "needle" },
         }));
       });
-      await flush(30);
-      html = r.html();
-      assert.ok(html.includes("args: needle"), "live timeline must auto-expand");
+      await until(() => r.html().includes("args: needle"), "the live timeline to expand");
 
       await act(async () => rootRender(r.root, { ...baseChatProps, messages, isLoading: false }));
-      await flush(30);
-      assert.ok(!r.html().includes("args: needle"), "completed timeline must collapse again");
+      await until(() => !r.html().includes("args: needle"), "the completed timeline to collapse again");
     } finally {
       r.unmount();
     }

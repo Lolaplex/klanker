@@ -11,7 +11,7 @@ import { copyText, downloadText } from "./chatExport.ts";
 import { api } from "./services/api.ts";
 import { containsMarkdownMath } from "./markdownMath.ts";
 import { loadMarkdownMath } from "./components/MarkdownRenderer.tsx";
-import { personaToolInfo } from "./components/ToolTimeline.tsx";
+import { personaToolInfo } from "./components/ToolTimelineRows.tsx";
 import { personaFaceToSvg, updateDocumentFavicon } from "./activity/favicon.ts";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
