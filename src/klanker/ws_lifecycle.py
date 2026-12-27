@@ -10,6 +10,7 @@ needed while parallel phases touch that registry.
 
 from __future__ import annotations
 
+import functools
 from datetime import datetime, timezone
 import json
 import logging
@@ -367,6 +368,20 @@ def _write_transition_best_effort(host, root: Path, ws_id: str, meta: dict, *,
         log.warning("ws %s: lifecycle %s truth failed", ws_id, action, exc_info=True)
 
 
+# Archive, delete and restore write the new state first and move the folder
+# second. The sync timer applies that same state, so it has to wait until the
+# move is done, or the folder is gone in the middle of the operation.
+LIFECYCLE_LOCK = threading.RLock()
+
+
+def _one_at_a_time(fn):
+    @functools.wraps(fn)
+    def locked(*args, **kwargs):
+        with LIFECYCLE_LOCK:
+            return fn(*args, **kwargs)
+    return locked
+
+
 def install_workspace_lifecycle_hooks() -> bool:
     """Wrap Host delete/purge/restore in this serve process.
 
@@ -385,6 +400,7 @@ def install_workspace_lifecycle_hooks() -> bool:
     original_purge = getattr(Host, "purge_archived_workspace", None)
 
     if not getattr(Host.delete, "_klanker_ws_lifecycle", False):
+        @_one_at_a_time
         def delete_with_lifecycle(self, ws_id: str, *, hard: bool = False, env=None):
             if not lifecycle_writes_suppressed():
                 root = self._workspaces_dir(env) / ws_id  # suite path contract
@@ -403,6 +419,7 @@ def install_workspace_lifecycle_hooks() -> bool:
         Host.delete = delete_with_lifecycle
 
     if callable(original_restore) and not getattr(original_restore, "_klanker_ws_lifecycle", False):
+        @_one_at_a_time
         def restore_with_lifecycle(self, archive_id: str, *, env=None):
             target = self._archive_target(archive_id, env=env)
             meta = _read_meta(target)
@@ -419,6 +436,7 @@ def install_workspace_lifecycle_hooks() -> bool:
         Host.restore_workspace = restore_with_lifecycle
 
     if callable(original_purge) and not getattr(original_purge, "_klanker_ws_lifecycle", False):
+        @_one_at_a_time
         def purge_with_lifecycle(self, archive_id: str, *, env=None):
             target = self._archive_target(archive_id, env=env)
             meta = _read_meta(target)
