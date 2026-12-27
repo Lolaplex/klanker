@@ -22,6 +22,10 @@ class Conn:
         self.ops = list(ops or [])
         self.calls = []
 
+    def execute(self, _sql):
+        head = len(self.ops)  # one tx per op
+        return SimpleNamespace(fetchone=lambda: (head,))
+
 
 class Worker:
     def __init__(self, *, ops=None, acked=0, node_id="node-a", local_node="node-a",

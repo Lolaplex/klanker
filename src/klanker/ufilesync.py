@@ -83,6 +83,7 @@ from .msgsync import (
     local_node_id,
     next_seq,
 )
+from .migrate import current_rows
 from .store_domains import ensure_domains
 
 log = logging.getLogger(__name__)
@@ -675,9 +676,9 @@ def _render_states(conn, domains: Iterable[UfileDomain]) -> dict[str, dict[str, 
 
     specs = {spec.name: spec for spec in domains}
     attrs_by_entity: dict[str, dict[str, str]] = {}
-    for e, a, v in conn.execute(
-            "SELECT e, a, v FROM v_current"
-            " WHERE e LIKE 'ufile:%' AND a LIKE 'ufile:%'"):
+    for e, a, v in current_rows(conn, "ufile:"):
+        if not str(a).startswith("ufile:"):
+            continue
         parsed = _parse_entity(str(e), specs)
         if parsed is None:
             continue
@@ -685,7 +686,7 @@ def _render_states(conn, domains: Iterable[UfileDomain]) -> dict[str, dict[str, 
     ords: dict[str, str] = {}
     for e, ord_key in conn.execute(
             "SELECT e, MAX(ord) FROM datom"
-            " WHERE e LIKE 'ufile:%' AND a LIKE 'ufile:%' GROUP BY e"):
+            " WHERE e >= 'ufile:' AND e < 'ufile;' AND a LIKE 'ufile:%' GROUP BY e"):
         if str(e) in attrs_by_entity:
             ords[str(e)] = str(ord_key or "")
 
