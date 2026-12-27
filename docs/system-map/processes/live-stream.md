@@ -30,7 +30,7 @@ Live streaming gives every device the same view of an active run without putting
 3. A remote client receives `run.started`, invalidates/probes the active run, and attaches to `/v1/runs/stream` or the relevant remote stream route.
 4. `runResumableTurn` consumes stdout/stderr/progress frames, preserves checkpoint and compaction telemetry, and reattaches after transport loss instead of declaring the turn dead immediately. A stopped turn ends with a `run_canceled` frame, and before each reattach the client asks whether the run still exists; it never reattaches to a finished one.
 5. The app-level `useRelayEvents` client records monotonic SSE ids. On reconnect it sends `after=<cursor>` and dedupes replay overlap without trusting reset sequence numbers blindly.
-6. Trace writes wake sync projection; peers ingest replicated events and expose the same session history.
+6. Trace writes wake sync projection. Chat messages reach peers only as `msg:*` rows in the op log; the trace event lane carries tool calls, other events, room messages and messages whose long body was spilled to a blob, never plain workspace chat messages.
 7. `mergeMessages` overlays local in-flight bubbles on the server transcript, drops accepted duplicates, carries client-only latency/token metadata onto replacement rows, and removes stale non-pending cache rows.
 8. Turn completion releases the lease and publishes `run.done`; clients stop streaming, revalidate session detail, and converge on the durable transcript.
 

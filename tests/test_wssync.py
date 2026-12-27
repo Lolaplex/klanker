@@ -177,6 +177,24 @@ def test_syncable_trace_events_converge_and_ack(link):
     assert link.a2b == []
 
 
+def test_chat_messages_travel_in_the_op_log_only(link):
+    message = {"type": "message", "content": "hello",
+               "metadata": {"role": "user"}}
+    _append_trace(link.a.ws_dir, [
+        _trace_event(event_id="evt_chat", sync_scope="workspace", **message),
+        _trace_event(event_id="evt_tool", sync_scope="workspace",
+                     type="tool_call"),
+        _trace_event(event_id="evt_room", **message),
+    ])
+    link.a.drain_events()
+    link.pump()
+    assert [row["event_id"] for row in _trace_rows(link.b.ws_dir)] == [
+        "evt_tool", "evt_room"]
+
+    # The skipped row is consumed, not retried on every drain.
+    assert link.a.drain_events() == 0
+
+
 def test_trace_event_redelivery_dedupes_then_acks(link):
     _append_trace(link.a.ws_dir, [_trace_event(event_id="evt_retry")])
     assert link.a.drain_events() == 1

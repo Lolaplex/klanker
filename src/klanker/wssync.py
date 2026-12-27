@@ -1516,6 +1516,21 @@ class WsSync:
                 pass
 
     @staticmethod
+    def _covered_by_op_log(event: dict) -> bool:
+        """A plain chat message already travels as signed ``msg:*`` rows.
+
+        Room rows stay: they carry sender details the rows do not. So do rows
+        that point at a spilled body, because a peer fetches the rest of a
+        long message through the digest in its trace row.
+        """
+        if event["type"] != "message" or event.get("sync_scope") != "workspace":
+            return False
+        metadata = event.get("metadata")
+        if not isinstance(metadata, dict) or metadata.get("truncated"):
+            return False
+        return 'digest="' not in str(metadata.get("content") or "")
+
+    @staticmethod
     def _syncable_wire_event(event, syncable_event) -> dict | None:
         if not isinstance(event, dict):
             return None
@@ -1524,6 +1539,8 @@ class WsSync:
         for field in ("ts", "session", "type"):
             if not isinstance(event.get(field), str) or not event[field].strip():
                 return None
+        if WsSync._covered_by_op_log(event):
+            return None
         return syncable_event(event)
 
     def _scan_event_file(
