@@ -5,7 +5,8 @@ The rules under test are deliberately content-following, not hub-authoritative:
 1. same uid -> no identity move (missing DID may be stamped);
 2. exactly one side content-bearing -> the empty side adopts that uid;
 3. neither side content-bearing -> only the spoke adopts the hub uid;
-4. two different content-bearing uids -> no automatic write, loud conflict.
+4. two different content-bearing uids -> the larger uid gives way and is
+   merged; the other side waits and keeps its account.
 """
 
 from __future__ import annotations
