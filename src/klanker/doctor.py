@@ -228,10 +228,33 @@ def _check_relay_secret(env: Mapping[str, str]) -> Check:
     return Check("relay.secret", "warn", "no RELAY_SECRET", "set RELAY_SECRET to gate the HTTP API")
 
 
+def _waiting_agent_mail() -> int:
+    """Messages to agents without an answer, over all workspaces of this host."""
+    from agents_store.db import connect
+    from agents_workspace import Host
+
+    from .a2a_dispatch import list_pending_a2a
+
+    total = 0
+    for ws in Host.from_env().list_workspaces():
+        if not Path(ws.store_db).is_file():
+            continue
+        try:
+            conn = connect(ws.store_db)
+            try:
+                total += len(list_pending_a2a(conn))
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001 - an unreadable store has its own check
+            continue
+    return total
+
+
 def _check_a2a_dispatch() -> Check:
     """Autonomous A2A dispatcher health (klanker#395): the operator truth row.
 
-    Disabled is a pass-with-note (opt-in feature), failed/stale is a warn —
+    Disabled is a pass-with-note (opt-in feature) unless mail is waiting for
+    an answer that will not come, failed/stale is a warn —
     inbound signed mail still lands in the store lane either way, only the
     autonomous turns stop.
     """
@@ -240,6 +263,11 @@ def _check_a2a_dispatch() -> Check:
     except Exception as exc:  # noqa: BLE001
         return Check("a2a_dispatch", "warn", f"health probe unavailable: {exc}")
     if not a2a_dispatch_enabled():
+        waiting = _waiting_agent_mail()
+        if waiting:
+            return Check(
+                "a2a_dispatch", "warn", f"{waiting} message(s) to agents wait: automatic answers are off",
+                hint="set KLANKER_A2A_DISPATCH=1 and restart klanker serve")
         return Check("a2a_dispatch", "pass", "disabled (opt-in KLANKER_A2A_DISPATCH unset)")
     row = a2a_dispatch_health()
     status = str(row.get("status") or "disabled")

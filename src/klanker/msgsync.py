@@ -361,7 +361,7 @@ def _refresh_session(conn, session_id: str, node: str) -> None:
 
     Card-one LWW keeps the newest ord, so a change rewrites both attrs in
     one tx at a fresh ord -- retracts stale values, asserts the wanted
-    ones. No-op when the stored view already matches; converges under
+    ones. A title someone gave the chat stays. No-op when the stored view already matches; converges under
     cross-host op replay because every host recomputes the same wanted.
     """
     live = _live_msgs(conn, session_id)
@@ -373,9 +373,14 @@ def _refresh_session(conn, session_id: str, node: str) -> None:
     last_active = live[-1].get("ts") if live else ""
     want = {"session:title": title or None,
             "session:last_active": str(last_active or "") or None}
-    cur = {a: v for a, v in conn.execute(
-        "SELECT a, v FROM v_current WHERE e = ?"
-        " AND a IN ('session:title', 'session:last_active')", (e,))}
+    cur = {}
+    for a, v, writer in conn.execute(
+            "SELECT c.a, c.v, t.origin_actor FROM v_current c JOIN tx t ON t.id = c.tx"
+            " WHERE c.e = ? AND c.a IN ('session:title', 'session:last_active')", (e,)):
+        cur[a] = v
+        # A rename is written by relay.set_session_title.
+        if a == "session:title" and str(writer or "").startswith("relay@"):
+            want[a] = v
     datoms: list[tuple] = []
     for a, wanted in want.items():
         have = cur.get(a)

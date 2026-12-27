@@ -135,3 +135,30 @@ def test_relay_title_uses_oldest_day_first_user_msg(tmp_path, monkeypatch):
     rows = list_sessions(ws, persona="default")
     assert len(rows) == 1
     assert rows[0]["title"] == "day one opener"
+
+
+def test_a_renamed_chat_keeps_its_title(tmp_path, monkeypatch):
+    from agents_relay.workspaces import set_session_title
+    from agents_workspace import Host
+    from klanker import msgsync
+
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    ws = Host.from_env().create("w1")
+    ws.traces.mkdir(parents=True, exist_ok=True)
+    day = ws.traces / "2026-11-20.jsonl"
+
+    def title_after(ts, text):
+        _append(day, _msg(ts, "user", text))
+        conn = connect(ws.store_db)
+        try:
+            msgsync.project_traces(conn, ws.dir, node="hostA")
+            return conn.execute("SELECT v FROM v_current WHERE e = 'session:s1'"
+                                " AND a = 'session:title'").fetchone()[0]
+        finally:
+            conn.close()
+
+    assert title_after("2026-11-20T09:00:00Z", "first") == "first"
+    set_session_title(ws, "s1", "My name")
+    assert title_after("2026-11-20T09:01:00Z", "second") == "My name"
+    set_session_title(ws, "s1", "")
+    assert title_after("2026-11-20T09:02:00Z", "third") == "first"
