@@ -468,6 +468,8 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "Search missions": "Missionen suchen",
   "Search plugins": "Plugins suchen",
   "Select link {id}": "Link {id} auswählen",
+  "This browser cannot open HEIC photos. Send it as JPEG.": "Dieser Browser kann HEIC-Fotos nicht öffnen. Schick es als JPEG.",
+  "Larger than 20 MB.": "Größer als 20 MB.",
   "Send a message. The reply streams back here.": "Sende eine Nachricht. Die Antwort streamt hier zurück.",
   "Set up": "Einrichten",
   "Share / Invite": "Teilen / Einladen",
