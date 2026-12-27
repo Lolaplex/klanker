@@ -16,11 +16,11 @@ def _stale(rows: list[dict], liveness) -> dict[str, str]:
 
 def test_revoked_and_orphaned_members_are_flagged_not_dropped():
     assert _stale([
-        _row("dev-pc", "FelixPC"),
-        _row("879890fbe06c", "Old PC", online=True),
-        _row("868c308849e7", "868c308849e7"),
-    ], {"dev-pc": True, "879890fbe06c": False}) == {
-        "dev-pc": "", "879890fbe06c": "revoked", "868c308849e7": "orphaned"}
+        _row("dev-pc", "Office PC"),
+        _row("0a1b2c3d4e5f", "Old PC", online=True),
+        _row("5f4e3d2c1b0a", "5f4e3d2c1b0a"),
+    ], {"dev-pc": True, "0a1b2c3d4e5f": False}) == {
+        "dev-pc": "", "0a1b2c3d4e5f": "revoked", "5f4e3d2c1b0a": "orphaned"}
 
 
 def test_self_hub_guests_and_busy_unknowns_stay_live():
@@ -37,8 +37,8 @@ def test_self_hub_guests_and_busy_unknowns_stay_live():
 
 
 def test_unknown_liveness_flags_nothing():
-    assert _stale([_row("868c308849e7")], None) == {"868c308849e7": ""}
-    assert _stale([_row("868c308849e7")], {}) == {"868c308849e7": ""}
+    assert _stale([_row("5f4e3d2c1b0a")], None) == {"5f4e3d2c1b0a": ""}
+    assert _stale([_row("5f4e3d2c1b0a")], {}) == {"5f4e3d2c1b0a": ""}
 
 
 def test_liveness_reads_effective_owner_directory(monkeypatch):
