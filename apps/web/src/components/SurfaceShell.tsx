@@ -7,13 +7,13 @@ import type { ReactNode } from "react";
  *  max-w-4xl breathing column, h-8 compact actions. */
 
 export const surfaceBtnClass =
-  "inline-flex h-8 items-center gap-1.5 rounded-md border border-subtle bg-transparent px-2.5 text-[11px] font-mono text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50";
+  "inline-flex h-8 max-md:h-10 items-center gap-1.5 rounded-md border border-subtle bg-transparent px-2.5 text-[11px] font-mono text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50";
 
 export const surfaceBtnPrimaryClass =
-  "inline-flex h-8 items-center gap-1.5 rounded-md border border-accent bg-accent px-2.5 text-[11px] font-mono text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-50";
+  "inline-flex h-8 max-md:h-10 items-center gap-1.5 rounded-md border border-accent bg-accent px-2.5 text-[11px] font-mono text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-50";
 
 export const surfaceIconBtnClass =
-  "inline-flex h-8 w-8 items-center justify-center rounded-md border border-subtle bg-transparent text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50";
+  "inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-md border border-subtle bg-transparent text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50";
 
 export const surfacePillClass =
   "rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider";

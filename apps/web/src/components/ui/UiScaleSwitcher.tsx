@@ -30,7 +30,7 @@ export function UiScaleSwitcher() {
             title={label}
             data-testid={`ui-scale-${opt.id}`}
             onClick={() => setScale(opt.id)}
-            className={`inline-flex items-baseline gap-1 px-2 py-1 rounded-md text-[10px] transition-colors ${
+            className={`inline-flex items-baseline gap-1 px-2 py-1 max-md:min-h-10 max-md:items-center rounded-md text-[10px] transition-colors ${
               active
                 ? "bg-accent text-accent-ink"
                 : "text-ink-secondary hover:text-ink-primary hover:bg-hover"

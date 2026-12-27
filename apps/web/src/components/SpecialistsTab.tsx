@@ -271,7 +271,7 @@ function SpecialistListRowView({
         aria-label={tr(active ? "Disable specialist {name}" : "Enable specialist {name}", { name: personaVisibleLabel(row) })}
         aria-pressed={active}
         data-specialist-toggle={row.id}
-        className={`inline-flex h-6 items-center rounded-md border px-1.5 font-mono text-[10px] disabled:opacity-50 ${active ? "border-accent text-accent" : "border-strong text-ink-dim hover:text-ink-primary"}`}
+        className={`inline-flex h-6 items-center rounded-md border px-1.5 font-mono text-[10px] max-md:h-10 max-md:px-2.5 disabled:opacity-50 ${active ? "border-accent text-accent" : "border-strong text-ink-dim hover:text-ink-primary"}`}
       >
         {tr(active ? "active" : "off")}
       </button>
@@ -280,7 +280,7 @@ function SpecialistListRowView({
           type="button"
           onClick={() => onEdit(row.id, row.scope)}
           aria-label={tr("Edit specialist {name}", { name: personaVisibleLabel(row) })}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-dim max-md:h-10 max-md:w-10 hover:bg-hover hover:text-ink-primary"
         >
           <Pencil className="h-3 w-3" />
         </button>

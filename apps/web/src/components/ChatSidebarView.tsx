@@ -228,14 +228,14 @@ export function ChatSidebarView({
           if (!onRenameSession && !onDeleteSession) return;
           openMenu(event, menuItems(row));
         }}
-        className={`group flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left transition-colors ${
+        className={`group flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left transition-colors max-md:min-h-11 ${
           active
             ? "bg-surface-active text-ink-primary ring-1 ring-inset ring-subtle"
             : "text-ink-dim hover:bg-surface-hover hover:text-ink-primary"
         }`}
       >
         <MessageSquare className="h-3.5 w-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{row.label || row.session}</span>
+        <span className="min-w-0 flex-1 truncate text-[11px] font-medium max-md:text-[13px]">{row.label || row.session}</span>
         {row.pending ? <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent" aria-label="pending" /> : null}
       </button>
     );
@@ -248,7 +248,7 @@ export function ChatSidebarView({
           type="button"
           data-testid="new-chat-btn"
           onClick={onNewChat}
-          className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-subtle bg-surface px-2 text-left text-[11px] font-medium text-ink-primary transition-colors hover:bg-surface-hover"
+          className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-subtle bg-surface px-2 text-left text-[11px] font-medium max-md:min-h-11 max-md:text-[13px] text-ink-primary transition-colors hover:bg-surface-hover"
         >
           <Plus className="h-4 w-4 shrink-0" />
           <span className="truncate">{t("New chat")}</span>
@@ -285,7 +285,7 @@ export function ChatSidebarView({
                     type="button"
                     data-testid={`ws-section-toggle-${ws.id}`}
                     aria-expanded={isExpanded}
-                    className="flex min-h-7 min-w-0 flex-1 items-center gap-1.5 text-left"
+                    className="flex min-h-7 min-w-0 flex-1 items-center gap-1.5 text-left max-md:min-h-11"
                     onClick={() => {
                       const expanding = !isExpanded;
                       setExpandedIds((prev) =>
@@ -302,7 +302,7 @@ export function ChatSidebarView({
                     ) : (
                       <ChevronRight className="h-3 w-3 shrink-0 text-ink-dim" />
                     )}
-                    <span className="min-w-0 flex-1 truncate text-[11px] font-semibold">{label}</span>
+                    <span className="min-w-0 flex-1 truncate text-[11px] font-semibold max-md:text-[13px]">{label}</span>
                     {badge ? <SyncBadge badge={badge} /> : null}
                   </button>
                   {onNewChatInWorkspace ? (
@@ -311,7 +311,7 @@ export function ChatSidebarView({
                       data-testid={`ws-section-new-chat-${ws.id}`}
                       aria-label={t("New chat in {name}", { name: label })}
                       title={t("New chat in {name}", { name: label })}
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-dim opacity-0 transition-opacity hover:bg-surface-hover hover:text-ink-primary focus-visible:opacity-100 group-hover:opacity-100"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-dim opacity-0 max-md:h-11 max-md:w-10 max-md:opacity-100 transition-opacity hover:bg-surface-hover hover:text-ink-primary focus-visible:opacity-100 group-hover:opacity-100"
                       onClick={(e) => {
                         e.stopPropagation();
                         onNewChatInWorkspace(ws.id);
@@ -326,7 +326,7 @@ export function ChatSidebarView({
                       data-testid={`ws-section-settings-${ws.id}`}
                       aria-label={t("wsSettings")}
                       title={t("wsSettings")}
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-dim opacity-0 transition-opacity hover:bg-surface-hover hover:text-ink-primary focus-visible:opacity-100 group-hover:opacity-100"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-dim opacity-0 max-md:h-11 max-md:w-10 max-md:opacity-100 transition-opacity hover:bg-surface-hover hover:text-ink-primary focus-visible:opacity-100 group-hover:opacity-100"
                       onClick={(e) => {
                         e.stopPropagation();
                         onWorkspaceSettings(ws.id);

@@ -1,9 +1,8 @@
 import React from "react";
-import { FolderPlus, Plus, Settings2, UserPlus } from "lucide-react";
+import { FolderPlus, Search, Settings2, UserPlus } from "lucide-react";
 import { ChatSidebarView } from "./ChatSidebarView";
 import { BottomSheet } from "./ui/BottomSheet";
 import { t as tr, useI18n } from "../i18n";
-import type { ShellMode } from "../shellMode";
 import type { SessionRow } from "./KlankerList";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge } from "../wsTree";
@@ -11,8 +10,7 @@ import type { WsBadge } from "../wsTree";
 export interface MobileWorkspacesChatsSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  shellMode: ShellMode;
-  onChangeShellMode: (mode: ShellMode) => void;
+  onOpenSearch?: () => void;
   workspaces: WorkspaceRow[];
   activeWsId: string;
   sessions: SessionRow[];
@@ -43,8 +41,7 @@ export interface MobileWorkspacesChatsSheetProps {
 export function MobileWorkspacesChatsSheet({
   open,
   onOpenChange,
-  shellMode,
-  onChangeShellMode,
+  onOpenSearch,
   workspaces,
   activeWsId,
   sessions,
@@ -73,23 +70,6 @@ export function MobileWorkspacesChatsSheet({
         }
       : undefined;
 
-  const modeButton = (mode: ShellMode, testid: string, label: string) => (
-    <button
-      key={mode}
-      type="button"
-      data-testid={testid}
-      aria-pressed={shellMode === mode}
-      onClick={() => onChangeShellMode(mode)}
-      className={`min-h-9 flex-1 rounded-lg px-3 text-[11px] font-medium transition-colors ${
-        shellMode === mode
-          ? "bg-surface-active text-ink-primary ring-1 ring-inset ring-subtle"
-          : "text-ink-dim hover:text-ink-primary"
-      }`}
-    >
-      {label}
-    </button>
-  );
-
   const footerButton = (
     testid: string,
     label: string,
@@ -114,28 +94,11 @@ export function MobileWorkspacesChatsSheet({
   return (
     <SheetComponent open={open} onOpenChange={onOpenChange} title={tr("Workspaces & Chats")}>
       <div data-testid="mobile-workspaces-chats-sheet" className="flex flex-col">
-        <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-1">
-          <div
-            role="group"
-            aria-label={tr("Shell mode")}
-            className="flex min-w-0 flex-1 items-center gap-1 rounded-xl border border-subtle bg-surface p-1"
-          >
-            {modeButton("chat", "mobile-sheet-mode-chat", tr("Chat"))}
-            {modeButton("orchestrator", "mobile-sheet-mode-orchestrator", tr("Orchestrator"))}
+        {onOpenSearch ? (
+          <div className="shrink-0 px-2 pb-1">
+            {footerButton("mobile-sheet-search", tr("Search"), <Search className="h-4 w-4 shrink-0" />, onOpenSearch)}
           </div>
-          <button
-            type="button"
-            data-testid="mobile-sheet-new-chat"
-            onClick={() => {
-              onNewChat();
-              close();
-            }}
-            className="flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 text-[11px] font-medium text-ink-primary transition-colors hover:bg-surface-hover"
-          >
-            <Plus className="h-4 w-4 shrink-0" />
-            <span className="whitespace-nowrap">{tr("New chat")}</span>
-          </button>
-        </div>
+        ) : null}
         <div className="min-h-0 px-2" data-testid="mobile-sheet-sidebar-body">
           <ChatSidebarView
             sessions={sessions}

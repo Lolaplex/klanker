@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { t as tr } from "../i18n";
 import { Inbox, Check, X, Clock, MessageSquare } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
 import { actOnNeedsYou, listNeedsYou, type NeedsYouItem } from "../services/needsYouApi";
@@ -95,7 +96,7 @@ export function NeedsYouQueue({ queue }: { queue: NeedsYouQueueController }) {
       <div className="max-h-96 overflow-y-auto">
         {visible.length === 0 && (
           <div className="px-3 py-6 text-center text-ink-dim" data-testid="needsyou-empty">
-            nothing needs you right now
+            {tr("Nothing needs you right now")}
           </div>
         )}
         {visible.map((item) => (

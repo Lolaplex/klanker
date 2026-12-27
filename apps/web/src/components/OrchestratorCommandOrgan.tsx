@@ -95,7 +95,7 @@ export function OrchestratorCommandOrgan(props: OrchestratorCommandOrganProps) {
           {activeTopics.length > 6 && props.onOpenAllTopics ? (
             <button
               type="button"
-              className="rounded border border-subtle px-1.5 py-0.5 text-ink-secondary hover:border-strong hover:text-ink-primary"
+              className="rounded border border-subtle px-1.5 py-0.5 text-ink-secondary hover:border-strong hover:text-ink-primary max-md:min-h-11 max-md:px-3"
               onClick={props.onOpenAllTopics}
             >
               {tr("View all topics")}
@@ -107,12 +107,12 @@ export function OrchestratorCommandOrgan(props: OrchestratorCommandOrganProps) {
             {tr("New instructions automatically create or attach to a topic.")}
           </div>
         ) : (
-          <div className="grid gap-1.5 sm:grid-cols-2">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 sm:grid-cols-2">
             {sortedTopics.map((row) => (
               <button
                 key={row.mission_id}
                 type="button"
-                className="flex items-center gap-2 rounded border border-subtle bg-surface px-2 py-1 text-left hover:border-strong"
+                className="flex min-w-0 items-center gap-2 rounded border border-subtle bg-surface px-2 py-1 text-left hover:border-strong max-md:min-h-11"
                 onClick={() => props.onOpenTopicMission(row.mission_id)}
                 onContextMenu={(event) => {
                   if (!props.onTopicAction) return;

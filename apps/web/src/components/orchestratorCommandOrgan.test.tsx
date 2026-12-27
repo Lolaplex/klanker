@@ -293,7 +293,7 @@ test("uses compact secondary list density while keeping the topics grid two colu
     }),
   );
   assert.match(html, /class="mx-auto w-full max-w-xl space-y-3 text-\[11px\]"/);
-  assert.match(html, /grid gap-1\.5 sm:grid-cols-2/);
+  assert.match(html, /sm:grid-cols-2/);
   assert.match(html, /px-2 py-1 text-left/);
   assert.match(html, /text-\[10px\] text-ink-muted uppercase tracking-wide/);
 });

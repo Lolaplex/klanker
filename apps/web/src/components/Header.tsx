@@ -341,7 +341,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
           aria-label={tr("Switch workspace")}
           data-testid="workspace-context-label"
           data-mobile-workspace-switcher="true"
-          className="inline-flex min-h-[36px] max-w-[160px] items-center gap-1 rounded-md px-1.5 py-1 text-left text-[12px] font-medium transition-colors hover:bg-hover"
+          className="inline-flex min-h-[44px] min-w-0 max-w-[160px] items-center gap-1 rounded-md px-1.5 py-1 text-left text-[12px] font-medium transition-colors hover:bg-hover"
         >
           <span className="min-w-0 truncate text-ink-secondary">{workspaceText}</span>
           <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" aria-hidden="true" />
@@ -360,7 +360,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
             aria-label={tr("Switch workspace")}
             data-testid="workspace-context-label"
             data-mobile-workspace-switcher="true"
-            className="inline-flex min-h-[36px] max-w-[160px] items-center gap-1 rounded-md px-1.5 py-1 text-left text-[12px] font-medium transition-colors hover:bg-hover"
+            className="inline-flex min-h-[44px] min-w-0 max-w-[160px] items-center gap-1 rounded-md px-1.5 py-1 text-left text-[12px] font-medium transition-colors hover:bg-hover"
           >
             <span className="min-w-0 truncate text-ink-secondary">{workspaceText}</span>
             <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" aria-hidden="true" />
@@ -381,7 +381,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
       {/* Mobile native app bar: menu, context title, notifications, host
        *  switch (when a choice exists), overflow. */}
       <div
-        className={`grid h-14 ${showMobileHost ? "grid-cols-[minmax(0,1fr)_auto_44px_44px]" : "grid-cols-[minmax(0,1fr)_auto_44px]"} items-center gap-1 ${macTrafficInset ? "pl-[76px] pr-2" : "px-2"} md:hidden`}
+        className={`grid h-14 ${showMobileHost ? "grid-cols-[minmax(0,1fr)_auto_44px_44px]" : "grid-cols-[minmax(0,1fr)_auto_44px]"} items-center gap-1 ${macTrafficInset ? "pl-[76px] pr-2" : ""} md:hidden`}
         data-tauri-drag-region
       >
         <div className="flex min-w-0 items-center gap-1">
@@ -392,13 +392,40 @@ const HeaderBase: React.FC<HeaderProps> = ({
             {...identityLongPress}
             aria-label={tr("Customize Klanker")}
             data-testid="main-client-topbar-identity"
-            className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
+            className={`flex min-h-[44px] items-center gap-2 rounded-lg py-1 text-left transition-colors hover:bg-hover ${onChangeShellMode ? "w-9 shrink-0 justify-center max-[359px]:hidden" : "min-w-0 px-2"}`}
           >
             <span className="relative flex h-[26px] w-[26px] shrink-0 items-center justify-center">{personaMark}</span>
-            <span className="min-w-0">
-              <span className="block truncate text-[13px] font-semibold leading-5 text-ink-primary">{klankerText}</span>
-            </span>
+            {onChangeShellMode ? null : (
+              <span className="min-w-0">
+                <span className="block truncate text-[13px] font-semibold leading-5 text-ink-primary">{klankerText}</span>
+              </span>
+            )}
           </button>
+          {onChangeShellMode ? (
+            <div
+              role="tablist"
+              aria-label={tr("Interface mode")}
+              data-testid="mobile-shell-mode-switch"
+              className="flex h-11 shrink-0 items-center rounded-lg border border-subtle bg-surface px-0.5 text-[12px] font-medium"
+            >
+              {(["chat", "orchestrator"] as const).map((m) => {
+                const active = (shellMode ?? "chat") === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`mobile-shell-mode-${m}`}
+                    onClick={() => onChangeShellMode(m)}
+                    className={`h-10 rounded-md px-2 transition-colors ${active ? "bg-elevated text-ink-primary" : "text-ink-dim"}`}
+                  >
+                    {tr(m === "chat" ? "Chat" : "Orchestrator")}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
           {renderWorkspaceContext()}
         </div>
 
@@ -547,32 +574,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
 
       <BottomSheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen} title={tr("More actions")}>
         <div className="px-2 pb-2" data-testid="mobile-overflow-menu">
-          {onChangeShellMode ? (
-            <div className="px-2 pb-2 pt-1">
-              <div className="pb-1 text-[10px] uppercase tracking-wider text-ink-muted">{tr("Interface mode")}</div>
-              <div role="tablist" aria-label={tr("Interface mode")} data-testid="mobile-shell-mode-switch" className="grid grid-cols-2 rounded-lg border border-subtle bg-main p-0.5 text-[12px]">
-                {(["chat", "orchestrator"] as const).map((m) => {
-                  const active = (shellMode ?? "chat") === m;
-                  return (
-                    <button
-                      key={m}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      data-testid={`mobile-shell-mode-${m}`}
-                      onClick={() => {
-                        onChangeShellMode(m);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`min-h-[36px] rounded-md px-2 py-1 transition-colors ${active ? "bg-elevated text-ink-primary font-medium shadow-sm" : "text-ink-dim hover:text-ink-primary"}`}
-                    >
-                      {tr(m === "chat" ? "Chat" : "Orchestrator")}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
           <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{tr("More actions")}</div>
           {degraded ? (
             <SheetRow

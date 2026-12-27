@@ -118,8 +118,8 @@ function MissionRow({
           data-mission-status={meta.status}
           className="flex min-w-0 flex-1 flex-col gap-1 text-left"
         >
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary" title={meta.title}>
+          <span className="flex min-w-0 items-center gap-2 max-md:flex-wrap">
+            <span className="min-w-0 flex-1 truncate text-[12px] text-ink-primary max-md:line-clamp-2 max-md:basis-full max-md:whitespace-normal max-md:text-[13px]" title={meta.title}>
               {clipText(meta.title || mission.mission_id, 90)}
             </span>
             {taskCount > 0 && <span className="shrink-0 text-[10px] text-ink-dim">{taskCount} {tr(taskCount === 1 ? "task" : "tasks")}</span>}
@@ -147,7 +147,7 @@ function MissionRow({
             type="button"
             onClick={openPrimaryChat}
             data-testid={`topic-open-chat-${mission.mission_id}`}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-subtle px-2 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-subtle px-2 text-[10px] max-md:h-11 max-md:px-3 text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary"
           >
             <MessageSquare className="h-3 w-3" /> {tr("Open chat")}
           </button>
@@ -164,7 +164,7 @@ function MissionRow({
                 type="button"
                 onClick={() => openSession(sid)}
                 data-testid={`topic-session-${sid}`}
-                className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-subtle bg-surface px-2 py-1 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary"
+                className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-subtle bg-surface px-2 py-1 text-[10px] max-md:min-h-10 max-md:px-3 max-md:text-[12px] text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary"
                 title={sid}
               >
                 <MessageSquare className="h-3 w-3 shrink-0 text-ink-dim" />
@@ -417,7 +417,7 @@ export function MissionsOverview({
             aria-pressed={allWorkspaces}
             data-testid="mission-all-workspaces"
             onClick={() => setAllWorkspaces((v) => !v)}
-            className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors ${
+            className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] max-md:min-h-10 max-md:px-2.5 uppercase tracking-wider transition-colors ${
               allWorkspaces
                 ? "border-strong bg-hover text-ink-primary"
                 : "border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
@@ -425,7 +425,7 @@ export function MissionsOverview({
           >
             {tr("All workspaces")}
           </button>
-          <span className="flex items-center gap-1" role="group" aria-label={tr("Status filter")}>
+          <span className="flex items-center gap-1 no-scrollbar max-md:-mx-5 max-md:w-[calc(100%+2.5rem)] max-md:overflow-x-auto max-md:px-5" role="group" aria-label={tr("Status filter")}>
             {STATUS_FILTERS.map((key) => (
               <button
                 key={key}
@@ -433,7 +433,7 @@ export function MissionsOverview({
                 data-status-filter={key}
                 aria-pressed={statusFilter === key}
                 onClick={() => setStatusFilter(key)}
-                className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors ${
+                className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] max-md:min-h-10 max-md:px-2.5 uppercase tracking-wider transition-colors ${
                   statusFilter === key
                     ? "border-strong bg-hover text-ink-primary"
                     : "border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"

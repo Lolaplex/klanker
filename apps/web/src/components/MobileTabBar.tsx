@@ -1,6 +1,6 @@
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
-import { MessageSquare, PanelLeft, Plus } from "lucide-react";
+import { PanelLeft, Plus } from "lucide-react";
 import { CORE_ENTRIES, PLUGIN_MANAGER_ENTRY, navEntryAssetBase, type PrimaryView } from "./PrimaryRail";
 import { t as tr, useI18n } from "../i18n";
 import type { ShellMode } from "../shellMode";
@@ -31,7 +31,10 @@ export function MobileTabBar({
   pluginEntries = [],
 }: MobileTabBarProps) {
   const { t } = useI18n();
-  const favorite = pluginEntries[0];
+  // Chats, Chat and More keep their place in both modes; only what sits between
+  // them changes. A pinned favorite gets the fifth slot when it is free.
+  const core = shellMode === "chat" ? CORE_ENTRIES.filter((tab) => tab.id === "herder") : CORE_ENTRIES;
+  const favorite = shellMode !== "chat" && onOpenChatsSheet ? undefined : pluginEntries[0];
 
   const renderTab = ({ id, label, icon, navEntry }: {
     id: PrimaryView;
@@ -67,15 +70,23 @@ export function MobileTabBar({
             </span>
           ) : null}
         </span>
-        <span className="max-w-full truncate text-[9px] font-medium leading-none">{label}</span>
+        <span className="max-w-full truncate text-[10px] font-medium leading-none">{label}</span>
       </button>
     );
   };
 
-  const chatSlotClass = (isActive: boolean) =>
-    `relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors ${
-      isActive ? "text-ink-primary" : "text-ink-dim hover:text-ink-secondary"
-    }`;
+  const actionTab = (testid: string, label: string, Icon: typeof Plus, onClick: () => void, short = label) => (
+    <button
+      type="button"
+      data-testid={testid}
+      aria-label={label}
+      onClick={onClick}
+      className="relative flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-ink-dim transition-colors hover:text-ink-secondary"
+    >
+      <Icon className="h-5 w-5" />
+      <span className="max-w-full truncate text-[10px] font-medium leading-none">{short}</span>
+    </button>
+  );
 
   return (
     <nav
@@ -85,55 +96,13 @@ export function MobileTabBar({
       style={{ paddingBottom: "var(--sab, env(safe-area-inset-bottom, 0px))" }}
     >
       <div className="flex h-14 w-full items-stretch">
-        {shellMode === "chat" ? (
-          <>
-            <button
-              type="button"
-              data-testid="mobile-tab-chats"
-              aria-label={tr("Chats")}
-              onClick={() => onOpenChatsSheet?.()}
-              className={chatSlotClass(false)}
-            >
-              <span className="relative inline-flex">
-                <PanelLeft className="h-5 w-5" />
-              </span>
-              <span className="max-w-full truncate text-[9px] font-medium leading-none">{tr("Chats")}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="mobile-tab-herder"
-              aria-label={tr("Chat")}
-              aria-current={active === "herder" ? "page" : undefined}
-              onClick={() => onSelect("herder")}
-              className={chatSlotClass(active === "herder")}
-            >
-              <span className="relative inline-flex">
-                <MessageSquare className="h-5 w-5" />
-              </span>
-              <span className="max-w-full truncate text-[9px] font-medium leading-none">{tr("Chat")}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="mobile-tab-new-chat"
-              aria-label={tr("New chat")}
-              onClick={() => { onNewChat?.(); onSelect("herder"); }}
-              className={chatSlotClass(false)}
-            >
-              <span className="relative inline-flex">
-                <Plus className="h-5 w-5" />
-              </span>
-              <span className="max-w-full truncate text-[9px] font-medium leading-none">{`+ ${tr("New")}`}</span>
-            </button>
-            {favorite ? renderTab({ id: favorite.viewId, label: favorite.label, navEntry: favorite }) : null}
-            {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navMore"), icon: PLUGIN_MANAGER_ENTRY.icon })}
-          </>
-        ) : (
-          <>
-            {CORE_ENTRIES.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
-            {favorite ? renderTab({ id: favorite.viewId, label: favorite.label, navEntry: favorite }) : null}
-            {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navMore"), icon: PLUGIN_MANAGER_ENTRY.icon })}
-          </>
-        )}
+        {onOpenChatsSheet ? actionTab("mobile-tab-chats", tr("Chats"), PanelLeft, onOpenChatsSheet) : null}
+        {core.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
+        {shellMode === "chat"
+          ? actionTab("mobile-tab-new-chat", tr("New chat"), Plus, () => { onNewChat?.(); onSelect("herder"); }, tr("New"))
+          : null}
+        {favorite ? renderTab({ id: favorite.viewId, label: favorite.label, navEntry: favorite }) : null}
+        {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navMore"), icon: PLUGIN_MANAGER_ENTRY.icon })}
       </div>
     </nav>
   );
