@@ -139,6 +139,9 @@ def serve_boot_double(monkeypatch):
                         lambda module: module == "agents_relay")
     monkeypatch.setattr(wssync, "SyncRuntime", _FakeSyncRuntime)
     monkeypatch.setattr(usersync, "UserSyncRuntime", _FakeUserRuntime)
+    # serve stores the runtime it starts in the module; take the fakes back.
+    monkeypatch.setattr(wssync, "_RUNTIME", None)
+    monkeypatch.setattr(usersync, "_RUNTIME", None)
     monkeypatch.setattr("klanker.mgmt.install", lambda: True)
     # serve deliberately exports user-plane env for the entry workspace;
     # agents-workspace warns about those test/debug overrides when scanning
