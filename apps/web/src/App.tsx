@@ -66,8 +66,11 @@ import {
   hostLabelFor,
   hostPickerRows,
   hostPickerVisible,
+  ownerOfflineOf,
+  ownerOfflineText,
   providerScope,
   runHostSwitch,
+  takeBackRefused,
 } from "./hostPicker";
 import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
 import { DEFAULT_MAIN_CLIENT, normalizeMainClientProfile, parseMainClientFace, type MainClientProfile } from "./mainClient";
@@ -2156,6 +2159,48 @@ export function App() {
     }
   };
 
+  // The chat's own computer is off: make the answering one the owner, then
+  // send the refused prompt again. Attachments are not kept in the message,
+  // so such a prompt stays in the composer.
+  const handleTakeOver = async (failedId: string) => {
+    const ws = selWs;
+    const chat = openChat;
+    if (!ws || !chat?.session || hostSwitching) return;
+    setHostSwitching(true);
+    try {
+      const out = await runHostSwitch({
+        ws,
+        session: chat.session,
+        host: "self",
+        hostLabel: tr("this device"),
+        post: (w, s, h, f) => api.switchSessionHost(w, s, h, f),
+        confirm: (msg) => dialogs.confirm(msg, { danger: true }),
+      });
+      if (!out.switched) {
+        if (!out.cancelled) pushToast(out.note, "error");
+        return;
+      }
+      tree.refreshHosts(ws);
+      const { prompt } = takeBackRefused(chat.messages, failedId);
+      const resend = !!prompt?.content && !prompt.attachments?.length;
+      setChats((prev) =>
+        mapChat(prev, selKey, chat.id, (item) => ({
+          ...item,
+          input: resend ? "" : item.input,
+          messages: takeBackRefused(item.messages, failedId).messages,
+        }))
+      );
+      if (resend) window.setTimeout(() => void sendMessageRef.current(prompt.content), 0);
+      else pushToast(tr("This chat now runs here. Attach the files again and send."), "info");
+    } catch (e) {
+      pushToast(`${tr("Taking over failed")}: ${e instanceof Error ? e.message : e}`, "error");
+    } finally {
+      setHostSwitching(false);
+    }
+  };
+  const takeOverRef = useRef(handleTakeOver);
+  takeOverRef.current = handleTakeOver;
+
   /** opts.command: trace slash-commands (/retry, /undo, /compress) ride
    *  the same turn pipeline but never append a user bubble — the command
    *  is not conversation content. opts.reuseAssistant (only with
@@ -2755,6 +2800,9 @@ export function App() {
     } catch (e: unknown) {
       deltas.flush();
       const message = e instanceof Error ? e.message : String(e);
+      const offline = ownerOfflineOf(e);
+      const offlineText = offline ? ownerOfflineText(offline, hostLabelFor(wsHosts, offline.host)) : null;
+      const failure = offlineText ? tr(offlineText.key, offlineText.vars) : `Turn failed: ${message}`;
       setChats((prev) =>
         mapChat(prev, selKey, chatId, (item) => ({
           ...item,
@@ -2763,7 +2811,7 @@ export function App() {
           // TurnError already accepted the user turn, so that transcript owns it.
           input: e instanceof TurnError ? item.input : text,
           messages: item.messages.map((m) =>
-            m.id === assistantId ? { ...m, content: `Turn failed: ${message}`, error: true, thinking: thoughtBuf || undefined } : m
+            m.id === assistantId ? { ...m, content: failure, error: true, ownerOffline: !!offline || undefined, thinking: thoughtBuf || undefined } : m
           ),
         }))
       );
@@ -2791,6 +2839,8 @@ export function App() {
       }
     }
   };
+  const sendMessageRef = useRef(handleSendMessage);
+  sendMessageRef.current = handleSendMessage;
 
   const setOpenChatInput = useCallback((v: string, targetChatId?: string) => {
     if (!selKey) return;
@@ -2956,6 +3006,7 @@ export function App() {
     const listeners: [string, (event: Event) => void][] = [
       ["klanker:open-detail", openDetail],
       ["klanker:fork-session", fork],
+      ["klanker:take-over", (e: Event) => void takeOverRef.current(String(detailOf(e).message || ""))],
       ["klanker:clear-chat", clear],
       ["klanker:clear", clear],
       ["klanker:providers-refreshed", providers],

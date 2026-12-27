@@ -351,18 +351,134 @@ def _execution_policy(ws_id: str) -> dict:
     return pol
 
 
-def _resolve_target(session_id: str, ws_id: str) -> str:
-    """session:host > ws.default_host > "" (local)."""
+def _fleet_route(host_id: str) -> str:
+    """Routable id of one of the owner's machines, "" when it is not one.
+
+    A machine is named by its ``host_id`` in projected messages and by a
+    channel ``device_id`` in bindings, and a re-pairing replaces the latter.
+    The connected credential wins, then an active one.
+    """
+    host_id = str(host_id or "").strip()
+    if not host_id or host_id in _own_device_ids():
+        return host_id
+    try:
+        from agents_workspace import Host
+
+        from .ownership import (list_user_machines, owner_uid,
+                                read_user_devices)
+
+        host = Host.from_env()
+        uid = owner_uid(host, create=False)
+        if not uid:
+            return ""
+        row = next((r for r in list_user_machines(host, uid)
+                    if host_id == str(r.get("host_id") or "")
+                    or host_id in (r.get("credential_ids") or ())), None)
+        if row is None or str(row.get("status") or "active") == "revoked":
+            return ""
+        if row.get("is_self"):
+            return _lease_holder()
+        ids = [str(i) for i in row.get("credential_ids") or () if i]
+        if not ids:
+            return str(row.get("host_id") or "")
+        connected = _connected_channel_devices() or set()
+        active = {str(d.get("device_id") or "")
+                  for d in read_user_devices(host, uid)
+                  if str(d.get("status") or "") == "active"}
+        return next((i for i in ids if i in connected),
+                    next((i for i in ids if i in active),
+                         str(row.get("device_id") or ids[-1])))
+    except Exception:  # noqa: BLE001 - unknown machine, caller decides
+        log.debug("fleet route lookup failed for %s", host_id, exc_info=True)
+        return ""
+
+
+def chat_owner_enforced() -> bool:
+    """``KLANKER_CHAT_OWNER=0`` turns derived owners and claims off."""
+    return os.environ.get("KLANKER_CHAT_OWNER", "").strip().lower() \
+        not in ("0", "off", "false")
+
+
+def _owner_applies(ws) -> bool:
+    """Chat owners cover the owner's own workspaces only.
+
+    In a workspace shared with other people the actor's device decides
+    (``_actor_locality_dispatch``), and an owner row would override it.
+    """
+    try:
+        return ws is not None and chat_owner_enforced() \
+            and not ws.is_shared()
+    except Exception:  # noqa: BLE001 - unknown shape keeps the old routing
+        return False
+
+
+def _last_message_host(session_id: str, ws_id: str) -> str:
+    """Host that projected the newest live message of a session."""
+    from agents_store.db import connect
+
+    from .msgsync import session_messages
+
+    ws = _ws_obj(ws_id)
+    if ws is None:
+        return ""
+    conn = None
+    try:
+        conn = connect(ws.dir / "store.db", check_same_thread=False)
+        rows = session_messages(conn, session_id)
+        return str(rows[-1].get("host") or "") if rows else ""
+    except Exception:  # noqa: BLE001 - no projection, no derived owner
+        return ""
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _resolve_target(session_id: str, ws_id: str, *,
+                    derived: bool = True) -> str:
+    """session:host > host of the last message > ws.default_host > "" (local).
+
+    The second step gives chats from before owners were recorded the machine
+    that holds their history. It only ever names the owner's own machines.
+    """
     state = _session_state(session_id, ws_id)
     bound = str(state.get("host") or "").strip()
     if bound:
-        return bound
+        return _fleet_route(bound) or bound
     ws = _ws_obj(ws_id)
+    if derived and _owner_applies(ws):
+        owner = _fleet_route(_last_message_host(session_id, ws_id))
+        if owner:
+            return owner
     default = str(getattr(ws, "default_host", "") or "").strip() \
         if ws else ""
     if default and default not in _own_device_ids():
         return default
     return ""
+
+
+def _claim_session(ws, session: str) -> None:
+    """Record this host as the owner of a chat nobody owns yet.
+
+    Runs under the turn lease, so two devices cannot claim at once.
+    """
+    if not _owner_applies(ws):
+        return
+    from agents_store.db import connect
+
+    from .session import bind_session, session_view
+
+    conn = None
+    try:
+        conn = connect(ws.dir / "store.db", check_same_thread=False)
+        if not str(session_view(conn, session).get("host") or "").strip():
+            holder = _lease_holder()
+            if holder != "__local__":
+                bind_session(conn, session, holder)
+    except Exception as exc:  # noqa: BLE001 - next turn claims again
+        log.warning("session %s: owner claim failed: %s", session, exc)
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def _hub_lease_snapshot() -> list[dict]:
@@ -473,7 +589,7 @@ def _resolve_query_target(session_id: str, ws_id: str) -> str:
     holder = str(lease.get("holder") or "").strip()
     if holder:
         return "" if holder in _own_device_ids() else holder
-    return _resolve_target(session_id, ws_id)
+    return _resolve_target(session_id, ws_id, derived=False)
 
 
 def _query_route_ids(path: str, query: dict) -> tuple[str, str, str]:
@@ -544,7 +660,7 @@ def own_device_ids() -> set[str]:
 
 
 def resolve_session_host(session_id: str, ws_id: str) -> str:
-    """session:host binding for a session ("" when unbound or local)."""
+    """Owner of a session ("" when nobody owns it yet or it runs here)."""
     return _resolve_target(session_id, ws_id)
 
 
@@ -1618,6 +1734,7 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
         _renew_thread = threading.Thread(
             target=_renew_held, daemon=True, name="klanker-lease-renew")
         _renew_thread.start()
+    _claim_session(ws, session)
     # bound local sessions run inside their session worktree
     workdir_conflict = _inject_workdir(body, ws, session)
     if workdir_conflict is not None:

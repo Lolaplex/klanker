@@ -43,6 +43,28 @@ describe("interrupted turns", () => {
   });
 });
 
+describe("chat owner is off", () => {
+  it("offers to continue here, other failures do not", async () => {
+    const asked: string[] = [];
+    window.addEventListener("klanker:take-over", (e) => asked.push((e as CustomEvent<{ message: string }>).detail.message));
+    const failed = { id: "f1", role: "klanker" as const, content: "off", timestamp: "", error: true };
+    const bubble = (ownerOffline?: boolean) =>
+      <MessageBubble instance={{ id: "local", name: "k" } as KlankerInstance} message={{ ...failed, ownerOffline }} name="k" thinking={false} />;
+    const view = await mount(bubble(true));
+    assert.ok(view.host.querySelector('[data-testid="take-over-here"]'));
+    await view.render(bubble());
+    assert.equal(view.host.querySelector('[data-testid="take-over-here"]'), null);
+    view.unmount();
+    const live = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(live);
+    await act(async () => root.render(bubble(true)));
+    await act(async () => live.querySelector<HTMLButtonElement>('[data-testid="take-over-here"]')?.click());
+    assert.deepEqual(asked, ["f1"]);
+    await act(async () => root.unmount());
+    live.remove();
+  });
+});
+
 describe("useAutoRestart", () => {
   it("restarts once, only when nothing runs, and again only after a recovery", async () => {
     let restarts = 0;

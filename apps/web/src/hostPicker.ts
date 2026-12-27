@@ -8,6 +8,7 @@
  * api/dialog seams are injected so everything runs under node --test.
  */
 import type {
+  ChatMessage,
   RelayEvent,
   SessionHostSwitch,
   WorkspaceHost,
@@ -499,4 +500,48 @@ export function hostEventEffect(ev: RelayEvent): HostEventEffect | null {
     return { sessionBound: bound, refreshHosts: bound.ws ? [bound.ws] : [] };
   }
   return null;
+}
+
+export interface OwnerOffline {
+  reason: "host_offline" | "wip_unpushed";
+  host: string;
+}
+
+/** Read a thrown stream error for owner-offline failure detail. Never
+ *  throws: non-object errors, missing payloads and unrelated statuses all
+ *  map to null. */
+export function ownerOfflineOf(e: unknown): OwnerOffline | null {
+  if (!e || typeof e !== "object") return null;
+  const err = e as { status?: number; payload?: Record<string, unknown> };
+  const payload = err.payload;
+  if (!payload || typeof payload !== "object") return null;
+  const host = String(payload.bound_host || "");
+  if (err.status === 503 && payload.error === "host_offline") {
+    return { reason: "host_offline", host };
+  }
+  if (err.status === 409 && payload.error === "wip_unpushed") {
+    return { reason: "wip_unpushed", host };
+  }
+  return null;
+}
+
+/** Take a refused prompt back out of a chat: the failed bubble and the user
+ *  message before it, which goes out again after the takeover. */
+export function takeBackRefused(messages: ChatMessage[], failedId: string): { messages: ChatMessage[]; prompt?: ChatMessage } {
+  const at = messages.findIndex((m) => m.id === failedId);
+  if (at < 0) return { messages };
+  const prompt = messages[at - 1]?.role === "user" ? messages[at - 1] : undefined;
+  return { messages: messages.filter((m) => m.id !== failedId && m !== prompt), prompt };
+}
+
+/** i18n key + vars for the owner-offline failure copy. */
+export function ownerOfflineText(
+  o: OwnerOffline,
+  hostLabel: string
+): { key: string; vars: { label: string } } {
+  const key =
+    o.reason === "host_offline"
+      ? "This chat lives on {label}, which is offline right now."
+      : "This chat lives on {label}, which is offline and still has unsaved code changes.";
+  return { key, vars: { label: hostLabel || o.host || "another device" } };
 }

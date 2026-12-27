@@ -15,6 +15,9 @@ import {
   hostReplicaGroups,
   friendlyHostName,
   originHostLabel,
+  ownerOfflineOf,
+  ownerOfflineText,
+  takeBackRefused,
   leaseHolderFor,
   presenceDelta,
   providerScope,
@@ -616,4 +619,53 @@ test("compact HostPicker stays inspectable while locked but disables every switc
   } finally {
     r.unmount();
   }
+});
+
+// --- owner-offline failure detail (continue-here surface) ----------------
+
+test("ownerOfflineOf reads 503 host_offline", () => {
+  const err = { status: 503, payload: { error: "host_offline", bound_host: "dev-b" } };
+  assert.deepEqual(ownerOfflineOf(err), { reason: "host_offline", host: "dev-b" });
+});
+
+test("ownerOfflineOf reads 409 wip_unpushed", () => {
+  const err = { status: 409, payload: { error: "wip_unpushed", bound_host: "dev-c" } };
+  assert.deepEqual(ownerOfflineOf(err), { reason: "wip_unpushed", host: "dev-c" });
+});
+
+test("ownerOfflineOf returns null for 409 lease_held", () => {
+  const err = { status: 409, payload: { error: "lease_held", bound_host: "dev-b" } };
+  assert.equal(ownerOfflineOf(err), null);
+});
+
+test("ownerOfflineOf returns null for a string error", () => {
+  assert.equal(ownerOfflineOf("boom"), null);
+});
+
+test("ownerOfflineOf returns null for null", () => {
+  assert.equal(ownerOfflineOf(null), null);
+});
+
+test("ownerOfflineText falls back through label chain", () => {
+  assert.deepEqual(
+    ownerOfflineText({ reason: "host_offline", host: "dev-b" }, "vps"),
+    { key: "This chat lives on {label}, which is offline right now.", vars: { label: "vps" } }
+  );
+  assert.deepEqual(
+    ownerOfflineText({ reason: "wip_unpushed", host: "dev-b" }, ""),
+    { key: "This chat lives on {label}, which is offline and still has unsaved code changes.", vars: { label: "dev-b" } }
+  );
+  assert.deepEqual(
+    ownerOfflineText({ reason: "host_offline", host: "" }, ""),
+    { key: "This chat lives on {label}, which is offline right now.", vars: { label: "another device" } }
+  );
+});
+
+test("a refused prompt is taken back with its failed bubble only", () => {
+  const msg = (id: string, role: "user" | "klanker") => ({ id, role, content: id, timestamp: "" });
+  const chat = [msg("u1", "user"), msg("a1", "klanker"), msg("u2", "user"), msg("a2", "klanker")];
+  const out = takeBackRefused(chat, "a2");
+  assert.deepEqual(out.messages.map((m) => m.id), ["u1", "a1"]);
+  assert.equal(out.prompt?.id, "u2");
+  assert.equal(takeBackRefused(chat, "gone").messages, chat);
 });

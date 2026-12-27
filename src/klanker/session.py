@@ -517,6 +517,10 @@ def switch_host(conn, session_id: str, new_host: str, *,
         result["status"] = 409
         return result
     old = old_host or str(view.get("host") or "")
+    if old:
+        from .remote_dispatch import _fleet_route
+
+        old = _fleet_route(old) or old
     old_is_remote = bool(old) and old not in _own_device_ids_host()
     if old_is_remote:
         remote = _remote_session_op(old, ws_id, session_id, "checkpoint")
@@ -673,6 +677,32 @@ def _bound_workdir(conn, ws, session_id: str) -> str:
     return ""
 
 
+def _coding_checkout(ws, session_id: str) -> tuple[str, str, str]:
+    """(repo slug, branch, worktree) for a turn that starts inside a git
+    checkout, empty strings otherwise."""
+    repo, branch, workdir_out = "", "", ""
+    workdir = os.environ.get("AGENTS_WORKDIR", "").strip()
+    if workdir and _git_ok(Path(workdir), "rev-parse",
+                           "--is-inside-work-tree"):
+        main = _main_repo(Path(workdir))
+        slug = _repo_slug(ws, main)
+        if slug:
+            from .remote_dispatch import write_host_path
+
+            write_host_path(ws.id, slug, str(main))
+            repo = slug
+        branch = session_branch(session_id)
+        # coding sessions get an isolated worktree up front —
+        # ws.repos checkout_mode="shared" opts out (klanker#145 R7)
+        if _checkout_mode(ws, main) == "worktree":
+            try:
+                workdir_out = str(ensure_worktree(main, session_id))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("session worktree create failed: %s", exc)
+                # bind still lands; worktree retries on switch
+    return repo, branch, workdir_out
+
+
 def session_bind_gate(session_id: str, tool: str = "",
                       workspace: object = None) -> dict:
     """Bind ``session_id`` to this host on its first host-local tool.
@@ -708,8 +738,13 @@ def session_bind_gate(session_id: str, tool: str = "",
     try:
         ws.dir.mkdir(parents=True, exist_ok=True)
         conn = connect(ws.dir / "store.db", check_same_thread=False)
-        bound_host = str(session_view(conn, session_id).get("host") or "").strip()
+        view = session_view(conn, session_id)
+        bound_host = str(view.get("host") or "").strip()
         if bound_host and bound_host != "local":
+            from .remote_dispatch import _fleet_route
+
+            # A replaced pairing of this computer still names this computer.
+            bound_host = _fleet_route(bound_host) or bound_host
             if bound_host not in _own_device_ids(host):
                 if _standalone_host():
                     # Single-host desktop, no fleet peers: a foreign
@@ -717,7 +752,6 @@ def session_bind_gate(session_id: str, tool: str = "",
                     # in from a since-revoked device or a reimaged box).
                     # Self-heal by rebinding to this host's canonical id
                     # instead of permanently declining every tool call.
-                    view = session_view(conn, session_id)
                     bind_session(conn, session_id,
                                  _canonical_device_id(host),
                                  branch=str(view.get("branch") or ""),
@@ -732,33 +766,19 @@ def session_bind_gate(session_id: str, tool: str = "",
                 # (klanker#155).
                 return _bind_declined(
                     f"session bound to {bound_host}")
-            out = {"bound": True,
-                   "workdir": _bound_workdir(conn, ws, session_id),
+            workdir_out = _bound_workdir(conn, ws, session_id)
+            if not workdir_out and not view.get("branch"):
+                # Owned since its first message, coding only from now on.
+                repo, branch, workdir_out = _coding_checkout(ws, session_id)
+                if branch:
+                    bind_session(conn, session_id, bound_host,
+                                 branch=branch, repo=repo)
+            out = {"bound": True, "workdir": workdir_out,
                    "already_bound": True}
             _last_bind_result.update(out)
             return dict(out)
         host_id = _canonical_device_id(host)
-        repo, branch, workdir_out = "", "", ""
-        workdir = os.environ.get("AGENTS_WORKDIR", "").strip()
-        if workdir and _git_ok(Path(workdir), "rev-parse",
-                               "--is-inside-work-tree"):
-            main = _main_repo(Path(workdir))
-            slug = _repo_slug(ws, main)
-            if slug:
-                from .remote_dispatch import write_host_path
-
-                write_host_path(ws.id, slug, str(main))
-                repo = slug
-            branch = session_branch(session_id)
-            # coding sessions get an isolated worktree up front —
-            # ws.repos checkout_mode="shared" opts out (klanker#145 R7)
-            if _checkout_mode(ws, main) == "worktree":
-                try:
-                    wt = ensure_worktree(main, session_id)
-                    workdir_out = str(wt)
-                except Exception as exc:  # noqa: BLE001
-                    log.warning("session worktree create failed: %s", exc)
-                    # bind still lands; worktree retries on switch
+        repo, branch, workdir_out = _coding_checkout(ws, session_id)
         bind_session(conn, session_id, host_id, branch=branch, repo=repo)
         out = {"bound": True, "workdir": workdir_out,
                "already_bound": False}
