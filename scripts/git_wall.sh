@@ -75,16 +75,9 @@ collect_candidates() {
 # --- orphan lockfile pairs ---------------------------------------------------
 check_orphan_locks() {
     local path dir base manifest manifest_path
-    local -A staged_set=()
 
     while IFS= read -r path; do
         [ -n "$path" ] || continue
-        staged_set["$path"]=1
-    done < <(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null)
-
-    [ ${#staged_set[@]} -gt 0 ] || return 0
-
-    for path in "${!staged_set[@]}"; do
         base="$(basename "$path")"
         dir="$(dirname "$path")"
         [ "$dir" = . ] && dir=""
@@ -104,15 +97,13 @@ check_orphan_locks() {
             manifest_path="$manifest"
         fi
 
-        if [ -n "${staged_set[$manifest_path]+x}" ]; then
-            continue
-        fi
+        # The index holds staged files too, so this covers both.
         if git ls-files --error-unmatch "$manifest_path" >/dev/null 2>&1; then
             continue
         fi
         echo "  orphan lock: $path (no $manifest_path staged or tracked)"
         fail=1
-    done
+    done < <(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null)
 }
 
 # --- line-growth wall ---------------------------------------------------------
