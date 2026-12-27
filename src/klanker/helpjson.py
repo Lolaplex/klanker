@@ -85,6 +85,7 @@ PACKAGES: tuple[dict[str, Any], ...] = (
     {"alias": "vand", "module": "vand", "read_only": False},
     {"alias": "store", "module": "agents_store", "read_only": False},
     {"alias": "voice", "module": "agents_voice", "read_only": False},
+    {"alias": "design", "module": "agents_design", "read_only": False},
 )
 
 _POS = re.compile(r"[A-Z][A-Z0-9_]*")

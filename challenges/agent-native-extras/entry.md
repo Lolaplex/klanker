@@ -20,3 +20,5 @@ Record a session of two different agents, replay it against the relay and compar
 ## Notes
 
 One interface for all. An extra appears when the agent sends it, there is no second chat design.
+
+Done: the todo list (one row that updates in place, visible in the chat) and the tokens of a turn, built from a recorded Devin session. Open: slash commands, mode changes, the cost (ACP only gives a total for the whole session), the profile in plain chats, and a second agent as proof.

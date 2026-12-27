@@ -222,6 +222,7 @@ export function ToolTimeline({ steps, usage, defaultOpen = false, scopeLabel = "
   // never wrap a zero-tool conversational LLM reply in a "Tool timeline" box.
   const rows = useMemo(() => steps.filter((s) => s.kind !== "llm").slice(-80), [steps]);
   const count = rows.length;
+  const todo = rows.find((s) => s.title === "todo_list")?.result;
   if (!count) return null;
   return (
     <section className="mb-3 rounded-md border border-subtle bg-surface text-[11px]" data-testid="tool-timeline">
@@ -236,6 +237,9 @@ export function ToolTimeline({ steps, usage, defaultOpen = false, scopeLabel = "
           </span>
         ) : null}
       </button>
+      {todo ? (
+        <p className="max-h-40 overflow-y-auto whitespace-pre-line break-words border-t border-subtle px-2.5 py-2 text-ink-secondary" data-testid="agent-todo">{todo}</p>
+      ) : null}
       {open ? (
         <Suspense fallback={null}><ToolTimelineRows rows={rows} /></Suspense>
       ) : null}
