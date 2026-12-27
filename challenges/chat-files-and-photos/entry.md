@@ -20,3 +20,5 @@ Browser test on a phone viewport: add photo, take photo, add file. The turn quot
 ## Notes
 
 External agents get images only when they announce the capability. Files stay blobs of the workspace, never rows in the store.
+
+Done: docx, xlsx and pptx reach the workspace with their ending and can be read; HEIC becomes JPEG in browsers that can decode it (Safari). Open: files over 20 MB, attachments after a reload on another device, a list of the files, and the test on a real phone.

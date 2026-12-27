@@ -31,3 +31,5 @@ The studio is the generative-UI story's front door (§8): it is how an
 agent-authored UI becomes a mounted plugin through the reviewed path
 rather than ad-hoc HTML injection. Depends on plugin-notes' synced
 convergence proof — the design doc itself rides the synced lane.
+
+The commands of agents-design (`check`, `derive`, `learn`) are tools for the model as soon as the package is installed. The tab itself is open.

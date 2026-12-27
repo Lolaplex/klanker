@@ -74,6 +74,7 @@ const HUMAN_TOOL_LABELS: Record<string, string> = {
   "specialist.delegate": "Give task to specialist",
   "specialist.list": "List specialists",
   "specialist.spawn": "Create specialist",
+  "todo_list": "Todo list",
 };
 
 type ToolTr = (key: string, vars?: Record<string, string | number>) => string;

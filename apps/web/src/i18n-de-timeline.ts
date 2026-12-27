@@ -78,6 +78,7 @@ export const deTimelineTranslations: Record<string, string> = {
   "Configure specialist": "Spezialist einstellen",
   "Give task to specialist": "Aufgabe an Spezialist",
   "Create specialist": "Spezialist anlegen",
+  "Todo list": "Aufgabenliste",
   "{count} topics with news": "{count} Themen mit Neuem",
   "Stopping failed": "Stoppen fehlgeschlagen",
 };
