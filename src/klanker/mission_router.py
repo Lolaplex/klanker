@@ -26,6 +26,7 @@ turn counter is only ever needed for the pre-mission tail.
 """
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -54,11 +55,17 @@ _GROUPABLE_STATUSES = {"active", "waiting"}
 # (ws_id, session_id) -> [timestamps]; process-local, pre-mission only.
 _TURN_CHAIN: dict[tuple[str, str], list[float]] = {}
 
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_TOKEN_RE = re.compile(r"[^\W_]+")
 _STOPWORDS = {
     "the", "and", "for", "with", "this", "that", "from", "have", "about",
     "can", "you", "your", "bitte", "und", "der", "die", "das", "mit",
     "ist", "ich", "nicht", "eine", "einen", "auch",
+    # Request filler: shared by unrelated asks, so never topic evidence.
+    "ein", "einem", "einer", "den", "dem", "des", "für", "von", "auf", "wie",
+    "was", "mir", "mich", "dir", "mal", "noch", "jetzt", "soll", "kannst",
+    "neu", "neue", "neuen", "neues", "neuer", "mach", "mache", "machen",
+    "bau", "baue", "bauen", "erstelle", "erstellen",
+    "please", "new", "make", "build", "create", "add", "need", "want",
 }
 
 
@@ -194,6 +201,46 @@ def suggest_missions(conn, text: str, *, limit: int = 5,
                 "title": str((mission.get("meta") or {}).get("title") or "")}
         out.append(item)
     return out
+
+
+_QUOTED_RE = re.compile(r"[\u201e\u201c\u201d\u00ab\u00bb\"]([^\u201e\u201c\u201d\u00ab\u00bb\"]{3,120})[\u201e\u201c\u201d\u00ab\u00bb\"]")
+_AFTER_TOPIC_RE = re.compile(r"\b(?:thema|topic)\s+(.{3,120})", re.IGNORECASE)
+_NEW_CHAT_RE = re.compile(r"\b(?:neue[nrs]?|new|another|weitere[nr]?)\s+chat\b", re.IGNORECASE)
+_NAME_MATCH = 0.85
+
+
+def named_mission(conn, text: str, workspace_id: str = "") -> dict | None:
+    """The topic the user calls by name, quoted or after "topic"/"Thema".
+
+    A name may be mistyped or cut short, but it must cover the whole title or
+    its first two words. Two equally good titles are no answer.
+    """
+    names = [name.casefold().split() for name in _QUOTED_RE.findall(str(text or ""))]
+    for rest in _AFTER_TOPIC_RE.findall(str(text or "")):
+        words = re.sub(r"[^\w\s-]", " ", rest.casefold()).split()
+        names.extend(words[:n] for n in range(1, len(words) + 1))
+    names = [name for name in names if name]
+    if not names:
+        return None
+    best: list[tuple[int, float, dict]] = []
+    for mission in mission_store.list_missions(conn):
+        if not _groupable(mission, workspace_id):
+            continue
+        title = str((mission.get("meta") or {}).get("title") or "").casefold().split()
+        hits = []
+        for name in names:
+            if not title or len(name) > len(title) or len(name) < min(2, len(title)):
+                continue
+            ratio = difflib.SequenceMatcher(
+                None, " ".join(name), " ".join(title[:len(name)])).ratio()
+            if ratio >= _NAME_MATCH:
+                hits.append((len(name), ratio))
+        if hits:
+            best.append((*max(hits), mission))
+    best.sort(key=lambda row: (-row[0], -row[1]))
+    if not best or (len(best) > 1 and best[0][:2] == best[1][:2]):
+        return None
+    return best[0][2]
 
 
 def _exact_refs(thread_id: str, task_ref: str, repo_ref: str,
@@ -527,6 +574,21 @@ def route_orchestrator_input(
     stripped = str(text or "").strip()
     tokens = _tokens(stripped)
     words = stripped.split()
+
+    # Stage 0: a topic called by name always wins.
+    named = named_mission(conn, stripped, ws_id) if stripped else None
+    if named is not None:
+        mission_id = str(named["mission_id"])
+        if _NEW_CHAT_RE.search(stripped):
+            session_id, changed = f"ses_{uuid.uuid4().hex[:12]}", True
+            attach_ref(conn, mission_id, session_id, kind="thread", actor=actor)
+        else:
+            session_id, changed = _ensure_thread_session(conn, named, actor=actor)
+        if changed:
+            emit_current_mission_changed(conn, ws_id, mission_id, reason="named-topic")
+        return _orch_result(
+            "attach", mission_id, _mission_title(named), session_id, "named-topic", "heuristic",
+        )
 
     suggestions = suggest_missions(conn, stripped, limit=5, workspace_id=ws_id) if stripped else []
     strong = None
