@@ -36,3 +36,5 @@ not evidence.
   through a documented one-way adapter, never kept as a second live truth.
 - Cursor/health visibility belongs in the workspace/device sync UX and must not
   become another hidden diagnostics-only surface.
+
+Progress: plain chat messages no longer use the event lane (klanker#383), every chat has one owner (klanker#384). Left: the copy of all chats in the user store, `union_events`, and the health display.
