@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Voice has one path (`speech.py`): agents-ears listens, agents-voice speaks, for the voice verbs, the setup check, Telegram and the web. The provider chosen in the setup is saved in these packages, so it applies everywhere.
 
 ### Fixed
+- Screen readers get the name of the text size switch instead of an internal key.
 - A renamed chat keeps its name. The next message used to put the first message back as title.
 - `klanker doctor` warns when messages to agents are waiting while automatic answers are off (`KLANKER_A2A_DISPATCH`), instead of reporting a pass.
 
