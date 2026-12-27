@@ -422,7 +422,7 @@ def write_user_split_epoch(conn, node: str = "") -> tuple[str, bool]:
 
 class _ImportTx:
     """One file/config-key's datoms — one deterministic tx unit."""
-    __slots__ = ("domain", "relpath", "line", "datoms", "applied")
+    __slots__ = ("domain", "relpath", "line", "datoms", "applied", "note")
 
     def __init__(self, domain: str, relpath: str, line: str, datoms):
         self.domain = domain
@@ -430,6 +430,7 @@ class _ImportTx:
         self.line = line
         self.datoms = datoms
         self.applied = False
+        self.note = None
 
 
 def current_rows(conn, prefix: str):
@@ -536,14 +537,14 @@ class _Importer:
         for u in sorted(
                 self.units, key=lambda u: (u.domain, u.relpath, u.line)):
             if _all_current(self.conn, u.datoms) or (
-                    u.domain == "memory"
+                    u.domain == "memory" and u.note is None
                     and _file_unchanged_since_import(
                         self.conn, self.origin, u.datoms)):
                 u.applied = False
                 continue
             res = ingest(
                 self.conn, self.origin, self.seq,
-                self._ord(), u.datoms)
+                self._ord(), u.datoms, note=u.note)
             self.seq += 1
             u.applied = bool(res.applied)
 
@@ -995,8 +996,13 @@ def _retract_missing_memory(conn, imp: _Importer, seen: set[str],
 
 
 def _migrate_memory(conn, ws_dir: Path, imp: _Importer,
-                    max_bytes: int | None, warnings: list | None):
-    """Collect memory units. Returns (stats, pending)."""
+                    max_bytes: int | None, warnings: list | None,
+                    follow: bool = False):
+    """Collect memory units. Returns (stats, pending).
+
+    ``follow`` keeps the files themselves in line with the store
+    (:mod:`klanker.memfollow`) before the changed ones are imported.
+    """
     root = ws_dir / "memory"
     stats = {"imported": 0, "dupes": 0, "archived": 0, "redacted": 0,
              "skipped_large": 0, "retracted": 0, "epoch_skipped": 0}
@@ -1010,6 +1016,21 @@ def _migrate_memory(conn, ws_dir: Path, imp: _Importer,
     else:
         _matches_split_path = None
     seen: set[str] = set()
+    current: dict[str, str] = {}
+    settled: set[str] = set()
+    if follow and root.is_dir():
+        from .memfollow import follow_store, note_for
+
+        def importable(src, rel):
+            if limit > 0 and src.stat().st_size > limit:
+                return None
+            unit = _memory_unit(src, rel, {"redacted": 0})
+            return unit and (unit[1][0][0], unit[1][1][2])
+
+        current = {e: v for e, a, v in current_rows(conn, "mem:") if a == "mem:text"}
+        settled = follow_store(
+            conn, ws_dir, list(_memory_files(root)), importable, current,
+            imp.origin)
     if root.is_dir():
         for src, rel in list(_memory_files(root)):
             seen.add(rel.as_posix())
@@ -1041,8 +1062,14 @@ def _migrate_memory(conn, ws_dir: Path, imp: _Importer,
             if unit is None:
                 continue
             slug, datoms = unit
+            entity = datoms[0][0]
+            if entity in settled:
+                stats["dupes"] += 1
+                continue
             u = imp.submit("memory", f"memory/{rel.as_posix()}", slug,
                            datoms)
+            if follow:
+                u.note = note_for(current.get(entity))
             pending.append((u, src))
     _retract_missing_memory(conn, imp, seen, stats)
     return stats, pending
@@ -1057,17 +1084,19 @@ def migrate_memory(conn, ws_dir: Path, archive: bool,
     return _settle(stats, pending, archive, ws_dir)
 
 
-def project_memory(conn, ws_dir: Path, node: str = "") -> dict:
+def project_memory(conn, ws_dir: Path, node: str = "", *,
+                   follow: bool = False) -> dict:
     """Fold live ``<ws>/memory`` writes into ``mem:*`` datoms.
 
     Incremental bridge leg (files -> store): unchanged files dedupe on
     content, new/edited files transact under the next import seq.
     The generated ``memory/projection/`` tree and marker files are never
-    projected back — the store->files leg is one-way.
+    projected back. With ``follow`` (the user's own memory) a file whose
+    newer version came from another device is updated in place.
     """
     ensure_domains(conn)
     imp = _Importer(conn, node)
-    stats, _pending = _migrate_memory(conn, Path(ws_dir), imp, None, None)
+    stats, _pending = _migrate_memory(conn, Path(ws_dir), imp, None, None, follow)
     imp.flush()
     out = {"projected": 0, "dupes": 0}
     for u in imp.units:
