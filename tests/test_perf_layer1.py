@@ -5,6 +5,7 @@ import gc
 import http.server
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -349,3 +350,32 @@ def test_urlopen_unary_honors_proxy_and_installed_opener_boundaries(monkeypatch)
     assert http_pool.urllib_transport_needs_legacy_path("http://example.test/v1/x") is False
     monkeypatch.setattr(urllib.request, "_opener", object())
     assert http_pool.urllib_transport_needs_legacy_path("http://example.test/v1/x") is True
+
+
+def test_read_handles_of_finished_threads_are_closed(tmp_path):
+    """A server thread lives for one request; its read handle must not outlive it."""
+    path = tmp_path / "store.db"
+    sqlite3.connect(path).close()
+    opened: list[sqlite3.Connection] = []
+
+    def request():
+        opened.append(store_pool.get_connection(path))
+
+    try:
+        kept = store_pool.get_connection(path)
+        for _ in range(20):
+            thread = threading.Thread(target=request)
+            thread.start()
+            thread.join()
+
+        def usable(conn):
+            try:
+                conn.execute("SELECT 1")
+                return True
+            except sqlite3.ProgrammingError:
+                return False
+
+        assert sum(map(usable, opened)) <= 1
+        assert usable(kept), "the handle of a running thread stays open"
+    finally:
+        store_pool.close_all(path)
