@@ -1837,6 +1837,11 @@ def _get(h: Any, path: str, q: dict[str, str]) -> None:
             return
         h._write_json({"ok": True, "routines": _routine_rows(ws, scope=scope)}, 200)
         return
+    if path == f"{_PREFIX}/apps":
+        from agents_workspace.apps import list_apps
+
+        h._write_json({"ok": True, "apps": list_apps()}, 200)
+        return
     if path == f"{_PREFIX}/user/conflicts":
         from .usersync import owner_identity_conflicts
 
@@ -2140,6 +2145,19 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
         return
     if path == "/v1/onboarding":
         _onboarding_post(h, q, body)
+        return
+    if path == f"{_PREFIX}/apps":
+        from agents_workspace.apps import set_connected
+
+        if not isinstance(body.get("connected"), bool):
+            h.send_error(400, "connected must be true or false")
+            return
+        try:
+            rows = set_connected(str(body.get("app") or ""), body["connected"])
+        except KeyError as exc:
+            h.send_error(404, str(exc).strip("'"))
+            return
+        h._write_json({"ok": True, "apps": rows}, 200)
         return
     if path in (f"{_PREFIX}/sessions/checkpoint",
                 f"{_PREFIX}/sessions/prepare",
