@@ -496,8 +496,9 @@ cfg = RelayConfig(
     web_token="",
     web_user="",
 )
-server = serve_http(cfg)
 host = Host.from_env()
+host.resolve_entry_workspace().ensure()
+server = serve_http(cfg)
 rt = UserSyncRuntime()
 rt.attach_hub(channel.hub(), sync_users(), str(host.host_id()))
 _set_runtime(rt)
