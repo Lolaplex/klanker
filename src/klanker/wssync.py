@@ -73,7 +73,9 @@ FORWARD_LOG_KEY = "__forward__"
 # several peer workers; one process-wide lock keeps seq/offset commits sane.
 _EVENT_STATE_LOCK = threading.Lock()
 
-_LIFECYCLE_APPLY_LOCK = threading.RLock()
+# An invite and an owner's announce both read, change and write the member
+# list of a workspace on the hub; one at a time, or one of them is lost.
+_MEMBERS_LOCK = threading.RLock()
 
 
 def _event_state_dir(ws_dir: Path) -> Path:
@@ -2110,6 +2112,7 @@ class SyncRuntime:
         # RLock: worker spawn paths hold the lock while calling
         # _book_for/_ws_member, which re-enter it (klanker#146).
         self._lock = threading.RLock()
+        self._attach_lock = threading.Lock()  # one live client per hub
         self._stop = threading.Event()
         self._dirty = threading.Event()  # notify() wakes the tick early
         self._client_workers: dict[str, list[WsSync]] = {}   # hub_id -> [WsSync]
@@ -2969,7 +2972,9 @@ class SyncRuntime:
         ws_id = str(ws_id)
         with self._lock:
             self._lifecycle_timers.pop(ws_id, None)
-        with _LIFECYCLE_APPLY_LOCK:
+        from .ws_lifecycle import LIFECYCLE_LOCK
+
+        with LIFECYCLE_LOCK:
             return self._apply_workspace_lifecycle_locked(ws_id)
 
     def _apply_workspace_lifecycle_locked(self, ws_id: str) -> bool:
@@ -3382,7 +3387,8 @@ class SyncRuntime:
                 if not ws_id:
                     return
                 if kind == "ws:announce":
-                    self._hub_announce(hub, device_id, ws_id, payload)
+                    with _MEMBERS_LOCK:
+                        self._hub_announce(hub, device_id, ws_id, payload)
                 elif kind == "ws:revoke":
                     self._hub_revoke(hub, device_id, ws_id)
             except Exception as exc:  # noqa: BLE001
@@ -3645,6 +3651,13 @@ class SyncRuntime:
         offered = payload.get("sync_hosts")
         members = set(old_members if offered is None else
                       (str(d) for d in offered))
+        with self._lock:
+            known = _fp_parts(self._announce_sent.get((device_id, ws_id)))[0]
+        if exists and known:
+            # Someone who joined by invite after the sender last heard from
+            # us is missing from its list because it cannot know them yet.
+            # Only members the sender knew about can be removed by it.
+            members |= existing_members - known
         members.add(device_id)
         if owner:
             members.add(owner)
@@ -4257,7 +4270,15 @@ class SyncRuntime:
     def _attach_new_hubs(self) -> None:
         """hubs.json rows that appeared after serve boot (e.g. a fresh
         `workspace join`) get a live ChannelClient + all registered
-        client hooks — no serve restart needed (klanker#147)."""
+        client hooks — no serve restart needed (klanker#147).
+
+        Pairing and the sync tick call this at the same moment. Two clients
+        for one hub kick each other off the stream forever and lose frames,
+        so only one caller attaches at a time."""
+        with self._attach_lock:
+            self._attach_new_hubs_locked()
+
+    def _attach_new_hubs_locked(self) -> None:
         try:
             from agents_relay import channel_client as _cc
 
@@ -4585,6 +4606,15 @@ def ws_invite_auth(device_id: str, ws_id: str) -> bool:
 
 def ws_grant_apply(device_id: str, ws_id: str, granted_by: str,
                    *, origin: str = "", payload: dict | None = None) -> None:
+    """Redeemed ws invite on the hub; never interleaved with an announce."""
+    with _MEMBERS_LOCK:
+        _ws_grant_apply_locked(device_id, ws_id, granted_by,
+                               origin=origin, payload=payload)
+
+
+def _ws_grant_apply_locked(device_id: str, ws_id: str, granted_by: str,
+                           *, origin: str = "",
+                           payload: dict | None = None) -> None:
     """Redeemed ws invite on the hub (klanker#145): provision the ws if
     unseen, add new device + inviter to the member set, keep/record
     ownership — and close the multi-party privacy boundary.
