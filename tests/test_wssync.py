@@ -396,6 +396,41 @@ def test_hub_announce_revokes_removed_member(tmp_path, monkeypatch):
     assert set(host.workspace("w1").sync_hosts) == {"dev-a", "dev-b"}
 
 
+@_POLICY
+def test_owner_announce_from_before_an_invite_keeps_the_new_member(
+        tmp_path, monkeypatch):
+    """The owner's list is complete only for what the owner knew. A frame
+    written before a guest joined must not throw that guest out again."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime, ws_grant_apply
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "sync_hosts": ["dev-a"], "seq": 1})
+    ws_grant_apply("dev-guest", "w1", "dev-a")
+    hub.published.clear()
+
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "sync_hosts": ["dev-a"], "seq": 2})
+    assert set(host.workspace("w1").sync_hosts) == {"dev-a", "dev-guest"}
+    told = [p["sync_hosts"] for d, k, p in hub.published
+            if (d, k) == ("dev-a", "ws:announce")]
+    assert told[-1] == ["dev-a", "dev-guest"]      # now the owner knows
+    assert ("dev-guest", "ws:announce") in [
+        (d, k) for d, k, _ in hub.published]
+
+    hub.ws_handler("dev-a", "ws:announce", {
+        "ws": "w1", "sync_hosts": ["dev-a"], "seq": 3})
+    assert set(host.workspace("w1").sync_hosts) == {"dev-a"}
+    assert ("dev-guest", "ws:revoke") in [
+        (d, k) for d, k, _ in hub.published]
+
+
 class _OfflineShareHub(_FakeShareHub):
     """Share hub whose link to chosen devices is down: publish() -1."""
 

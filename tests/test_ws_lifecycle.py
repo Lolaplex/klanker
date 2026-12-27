@@ -6,6 +6,8 @@ import concurrent.futures
 from contextlib import contextmanager
 from pathlib import Path
 import threading
+
+import pytest
 import time
 
 from agents_store import connect
@@ -184,6 +186,35 @@ def test_concurrent_lifecycle_applies_converge_idempotently(tmp_path, monkeypatc
             assert [first.result(), second.result()] == [True, True]
     assert host.workspace_exists("wsx") is False
     assert len(host.list_archived_workspaces()) == 1
+
+
+@pytest.mark.parametrize("hard", [True, False])
+def test_sync_timer_waits_until_a_delete_has_moved_the_folder(
+        tmp_path, monkeypatch, hard):
+    host = _host(tmp_path, monkeypatch)
+    _create_pair(host)
+    host.update_workspace("wsx", sync_policy="synced", sync_hosts=["dev-a"])
+    import klanker.ws_lifecycle as lifecycle
+    from klanker.wssync import SyncRuntime
+
+    timers = []
+
+    def timer_fires_now(_ws_id):
+        if timers:
+            return
+        # the new state is written, the folder has not moved yet
+        timers.append(threading.Thread(
+            target=SyncRuntime().apply_workspace_lifecycle, args=("wsx",)))
+        timers[-1].start()
+        timers[-1].join(1)
+
+    monkeypatch.setattr(lifecycle, "_quiesce_workspace_workers", timer_fires_now)
+    with _lifecycle_hooks():
+        host.delete("wsx", hard=hard)
+        for timer in timers:
+            timer.join(5)
+    assert host.workspace_exists("wsx") is False
+    assert len(host.list_archived_workspaces()) == (0 if hard else 1)
 
 
 def test_hard_delete_mints_terminal_lifecycle_truth_before_removal(tmp_path, monkeypatch):

@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The approval command runs through the current interpreter, so desktop-launched relays without a venv on PATH show approval popups again.
 - After archive/restore a workspace's sync acknowledgements reach the new worker again; before, the same changes were sent forever.
 - Fast turns never write `<ts>` markers.
+- Someone who just joined a shared workspace by invite is no longer thrown out again (`wssync.py`): a message the owner had sent moments earlier carried the old member list and the hub took it as a removal.
+- Deleting or archiving a workspace no longer fails with "unknown workspace id" when the sync timer applies the same change in between (`ws_lifecycle.py`, `wssync.py`).
+- A newly paired computer opens one connection to its hub, not two (`wssync.py`): two connections kept throwing each other out, which showed as "connection lost" and could swallow the message that sets up a shared workspace.
 - Stop works in every chat: the server now ends a stopped turn with its own frame (`run_canceled`), and the app no longer keeps reconnecting to a turn that has already ended. The stop button also covers turns started elsewhere or before a reload.
 - The chat no longer flips between two states after an answer, and finished tool calls are shown the same live and after reopening.
 - Archiving or restoring a workspace no longer fails when two sync timers apply the same change at once (`wssync.py`); the web test script finds its files by pattern, so 13 test files that CI skipped now run (`apps/web/package.json`).
