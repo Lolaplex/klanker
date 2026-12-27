@@ -109,6 +109,9 @@ jobs:
           # The two-host gate polls each check; a broken one must fail with its
           # name instead of eating the whole step.
           KLANKER_GATE_TIMEOUT: "45"
+          # This job checks sync between hosts. The main chat may not touch files
+          # in orchestrator mode yet, so the turns under test run without it.
+          KLANKER_ORCHESTRATOR_INLINE: "1"
         run: |
           pytest tests/test_two_host_gate.py
 
