@@ -722,7 +722,10 @@ def hub_disconnect(hub_id: str) -> dict:
 
 def session_host_switch(ws_id: str, session_id: str, new_host: str,
                         *, force: bool = False) -> dict:
-    """POST /v1/workspaces/<ws>/sessions/<sid>/host."""
+    """POST /v1/workspaces/<ws>/sessions/<sid>/host.
+
+    ``new_host`` may be ``self``: the serve answering this request.
+    """
     from agents_store.db import connect
     from agents_workspace import Host
 
@@ -737,6 +740,10 @@ def session_host_switch(ws_id: str, session_id: str, new_host: str,
         ws = host.workspace(ws_id)
     except Exception:  # noqa: BLE001
         return {"error": "unknown workspace", "status": 404}
+    if new_host == "self":
+        from .remote_dispatch import _lease_holder
+
+        new_host = _lease_holder()
     conn = None
     try:
         conn = connect(ws.dir / "store.db", check_same_thread=False)

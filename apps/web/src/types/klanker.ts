@@ -242,6 +242,8 @@ export interface ChatMessage {
   model?: string;
   /** Client-side turn failure annotation — never a model answer. */
   error?: boolean;
+  /** The send was refused because the computer that owns the chat is off. */
+  ownerOffline?: boolean;
   /** The turn ended without a full answer; this row holds what arrived. */
   interrupted?: "stopped" | "failed" | "restart";
   /** Why the turn failed, in the server's words. */

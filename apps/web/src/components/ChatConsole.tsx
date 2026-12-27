@@ -1169,6 +1169,16 @@ export const MessageBubble = React.memo(function MessageBubble({
           {message.error ? (
             <div className="rounded-md border border-danger/50 bg-main px-2.5 py-2 text-[12px] leading-relaxed text-danger" data-testid="turn-error-message">
               {message.content}
+              {message.ownerOffline ? (
+                <button
+                  type="button"
+                  data-testid="take-over-here"
+                  onClick={() => window.dispatchEvent(new CustomEvent("klanker:take-over", { detail: { message: message.id } }))}
+                  className="mt-2 flex min-h-8 items-center rounded-md border border-strong bg-elevated px-3 text-ink-primary hover:bg-hover [@media(hover:none)]:min-h-11"
+                >
+                  {tr("Continue here")}
+                </button>
+              ) : null}
             </div>
           ) : message.interrupted && !message.content ? null : streaming && !message.content ? (
             <TurnStatusInline status={streamStatus} mark={thinkingMark} />
