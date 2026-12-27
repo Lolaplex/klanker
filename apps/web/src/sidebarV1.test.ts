@@ -1,4 +1,5 @@
 import "./testing/domSetup.ts";
+import { until } from "./testing/until.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { useState } from "react";
@@ -111,9 +112,8 @@ describe("Sidebar V1 workspace chrome", () => {
       assert.ok(switcher.textContent?.includes("Alpha"), "workspace label is outside the popover trigger");
       assert.equal(document.querySelectorAll('button[aria-label="Switch workspace"]').length, 1, "workspace switcher has more than one trigger");
       await click(switcher);
+      const beta = await until(() => document.querySelector<HTMLButtonElement>('button[aria-label="Switch to workspace Beta"]'), "the workspace menu");
       assert.equal(document.querySelector('[aria-label="local — never leaves this host"]'), null, "local workspace lock badge rendered");
-      const beta = document.querySelector('button[aria-label="Switch to workspace Beta"]') as HTMLButtonElement;
-      assert.ok(beta, "workspace popover row missing");
       assert.ok(beta.className.includes("outline-none"), "popover item keeps mouse click outline suppression");
       assert.ok(beta.className.includes("focus-visible:ring-inset"), "popover item lost keyboard focus ring");
       await click(beta);
