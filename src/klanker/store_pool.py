@@ -77,6 +77,7 @@ class _ConnEntry:
     conn: sqlite3.Connection
     identity: tuple[int, int]
     opened_at: float
+    owner: threading.Thread
     closed: bool = False
 
     def close(self) -> None:
@@ -99,6 +100,21 @@ _REGISTRY: dict[str, list[_ConnEntry]] = {}
 # the thread-local pool, preserving connection ownership for actual scans.
 _VALIDATOR_LOCK = threading.RLock()
 _VALIDATORS: dict[str, tuple[tuple[int, int], sqlite3.Connection]] = {}
+
+
+def _drop_dead_owners() -> None:
+    """Close handles whose thread has ended (call with ``_REGISTRY_LOCK`` held).
+
+    The HTTP server runs one short-lived thread per connection.  A dead thread
+    can never use its handle again, and the registry would keep it open forever.
+    """
+    for key, bucket in list(_REGISTRY.items()):
+        for row in bucket:
+            if not row.owner.is_alive():
+                row.close()
+        bucket[:] = [row for row in bucket if not row.closed]
+        if not bucket:
+            del _REGISTRY[key]
 
 
 def _entries() -> dict[str, _ConnEntry]:
@@ -135,12 +151,11 @@ def get_connection(path: str | Path, *, timeout: float = 3.0) -> sqlite3.Connect
     if entry is not None:
         entry.close()
     conn = _open_readonly(resolved, timeout=timeout)
-    entry = _ConnEntry(key, conn, identity, time.monotonic())
+    entry = _ConnEntry(key, conn, identity, time.monotonic(), threading.current_thread())
     entries[key] = entry
     with _REGISTRY_LOCK:
-        bucket = _REGISTRY.setdefault(key, [])
-        bucket[:] = [row for row in bucket if row is not entry and not row.closed]
-        bucket.append(entry)
+        _drop_dead_owners()
+        _REGISTRY.setdefault(key, []).append(entry)
     return conn
 
 

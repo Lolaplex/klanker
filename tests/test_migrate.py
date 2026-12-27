@@ -1084,3 +1084,38 @@ def test_synced_persona_shim_real_lww_newer_synced_wins_no_writeback(
     row = harness_personas.load_persona(pid, workspace=workspace)
     assert row["source"] == "workspace"
     assert row["system_append"] == "disk newest"
+
+
+def test_different_memory_files_of_two_hosts_do_not_overwrite_each_other_forever(tmp_path):
+    from agents_store import connect
+    from klanker.migrate import current_rows, project_memory
+
+    host_a, host_b = tmp_path / "a", tmp_path / "b"
+    for host, text in ((host_a, "from a\n"), (host_b, "from b\n")):
+        (host / "memory").mkdir(parents=True)
+        (host / "memory" / "USER.md").write_text(text, encoding="utf-8")
+    conn = connect(tmp_path / "store.db")
+
+    def sync(host):
+        return project_memory(conn, host, node=host.name)["projected"]
+
+    def note():
+        return {a: v for _e, a, v in current_rows(conn, "mem:USER")}.get("mem:text")
+
+    try:
+        assert (sync(host_a), sync(host_b)) == (1, 1)
+        assert [sync(host) for host in (host_a, host_b) * 3] == [0] * 6
+        assert note().strip() == "from b"
+
+        (host_a / "memory" / "USER.md").write_text("edited on a\n", encoding="utf-8")
+        assert (sync(host_a), sync(host_b), sync(host_a)) == (1, 0, 0)
+        assert note().strip() == "edited on a"
+
+        # a deletes its file: the note of b is still there and comes back
+        (host_a / "memory" / "USER.md").unlink()
+        sync(host_a)
+        assert note() is None
+        assert (sync(host_b), sync(host_a), sync(host_b)) == (1, 0, 0)
+        assert note().strip() == "from b"
+    finally:
+        conn.close()

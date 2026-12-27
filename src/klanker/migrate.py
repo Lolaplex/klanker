@@ -466,6 +466,31 @@ def _all_current(conn, datoms) -> bool:
     return True
 
 
+def _file_unchanged_since_import(conn, origin: str, datoms) -> bool:
+    """True when this host already imported exactly this memory text.
+
+    Two hosts can hold different files of the same name. If each one put its
+    unchanged file back whenever the other's was current, both would write
+    forever. Only an edit of the file is a new write; until then the newest
+    write wins. A note that is gone from the store is imported again.
+    """
+    text = next(((e, v) for e, a, v, added in datoms
+                 if a == "mem:text" and added), None)
+    if text is None:
+        return False
+    entity, value = text
+    if not any(e == entity and a == "mem:text"
+               for e, a, _v in current_rows(conn, entity)):
+        return False
+    row = conn.execute(
+        "SELECT d.tx FROM datom d JOIN tx t ON t.id = d.tx"
+        " WHERE d.e = ? AND d.a = 'mem:text' AND t.origin_actor = ?"
+        " ORDER BY d.tx DESC LIMIT 1", (entity, origin)).fetchone()
+    return row is not None and conn.execute(
+        "SELECT 1 FROM datom WHERE tx = ? AND e = ? AND a = 'mem:text'"
+        " AND added = 1 AND v = ?", (row[0], entity, value)).fetchone() is not None
+
+
 class _Importer:
     """Deterministic import sequencer.
 
@@ -510,7 +535,10 @@ class _Importer:
     def flush(self) -> None:
         for u in sorted(
                 self.units, key=lambda u: (u.domain, u.relpath, u.line)):
-            if _all_current(self.conn, u.datoms):
+            if _all_current(self.conn, u.datoms) or (
+                    u.domain == "memory"
+                    and _file_unchanged_since_import(
+                        self.conn, self.origin, u.datoms)):
                 u.applied = False
                 continue
             res = ingest(
