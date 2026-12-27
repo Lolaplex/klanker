@@ -1215,7 +1215,7 @@ export function ProvidersPanel({
               {agent.custom ? <span className="whitespace-nowrap shrink-0 rounded-md border border-subtle px-1.5 py-0.5 text-[9px] uppercase text-ink-muted">{tr("custom")}</span> : null}
             </div>
             <div className="mt-1 truncate font-mono text-[10px] text-ink-dim" title={agent.command}>{agent.command || tr("no spawn command configured")}</div>
-            <div className="mt-1 text-[10px] text-ink-dim">{agent.detectionUnavailable ? tr("Restart local relay to refresh CLI detection") : agent.hint}</div>
+            <div className="mt-1 text-[10px] text-ink-dim">{agent.detectionUnavailable ? tr("Restart Klanker to refresh CLI detection") : agent.hint}</div>
             {installBlocked ? <div className="mt-1 text-[10px] text-ink-dim">{agent.installBlockedReason}</div> : null}
             {installState?.status === "error" ? <div className="mt-1 text-[10px] text-danger">{tr("Install failed:")} {installState.error}</div> : null}
             {agent.error ? <div className="mt-1 text-[10px] text-danger">{agent.error}</div> : null}

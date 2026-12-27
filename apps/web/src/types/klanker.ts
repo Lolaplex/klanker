@@ -805,6 +805,9 @@ export interface WorkspaceHost {
   last_seen: number;
   status: string;
   leases: WorkspaceHostLease[];
+  /** Ghost member per the canonical machine directory: revoked/dismissed, or
+   *  unknown to it. Still a configured member, never an execution target. */
+  stale?: "revoked" | "orphaned";
 }
 
 export interface WorkspaceHostLease {

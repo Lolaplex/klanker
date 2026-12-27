@@ -133,7 +133,7 @@ describe("Wave 6 SSE poller consolidation", () => {
     const tree = readFileSync("src/hooks/useSidebarTree.ts", "utf-8");
     const app = readFileSync("src/App.tsx", "utf-8");
     assert.ok(approvals.includes("sseHealthy ? 120_000 : 3_000"), "approval fallback did not relax to 120s");
-    assert.ok(instances.includes("sseHealthy ? 120_000 : 8_000"), "instance health fallback did not relax to 120s");
+    assert.ok(instances.includes("sseHealthy ? Date.now() + 115_000 : 0"), "instance health fallback did not relax to 120s");
     assert.ok(instances.includes("sseHealthy ? 120_000 : 10_000"), "serve fallback did not relax to 120s");
     assert.ok(tree.includes("sseHealthy ? 120_000 : 30_000"), "sidebar fallback did not relax to 120s");
     assert.ok(app.includes('ev.kind === "run.started" || ev.kind === "run.done"'), "run SSE invalidation missing");

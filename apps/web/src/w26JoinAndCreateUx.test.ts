@@ -313,6 +313,6 @@ describe("W26 shell wiring", () => {
 
   it("ConnectDeviceModal tells guests the connect form accepts ws invites", () => {
     const src = readFileSync("src/components/ConnectDeviceModal.tsx", "utf-8");
-    assert.ok(src.includes("Joining a shared workspace instead?"), "guest invite hint missing");
+    assert.ok(src.includes("Workspace invites work here too."), "guest invite hint missing");
   });
 });

@@ -4,6 +4,9 @@ import { api, caps, ensureLocalServePort, localInstance, rememberSecret, secretA
 import { DESKTOP_EVENTS } from "../services/desktopApi";
 import type { AuthState } from "../components/AuthGate";
 
+/** An unreachable computer is asked again after at most this long. */
+const MAX_RETRY_MS = 30_000;
+
 /** Order connected channel instances as one authenticated-user replica
  *  fleet. Rows with a relay-supplied `user_id` cluster under that uid; rows
  *  without user-plane metadata keep their device identity and never merge
@@ -300,10 +303,10 @@ export function useInstances(args: {
           const fails = (backoff.get(inst.id)?.fails ?? 0) + 1;
           backoff.set(inst.id, {
             fails,
-            nextDue: Date.now() + Math.min(120_000, 8_000 * 2 ** (fails - 1)),
+            nextDue: Date.now() + Math.min(MAX_RETRY_MS, 8_000 * 2 ** (fails - 1)),
           });
         } else {
-          backoff.delete(inst.id);
+          backoff.set(inst.id, { fails: 0, nextDue: sseHealthy ? Date.now() + 115_000 : 0 });
         }
         setHerd((prev) => {
           if (
@@ -322,13 +325,17 @@ export function useInstances(args: {
     };
     void tick();
     const onHealthVisible = () => {
-      if (!document.hidden) void tick();
+      if (document.hidden) return;
+      backoff.clear();
+      void tick();
     };
     document.addEventListener("visibilitychange", onHealthVisible);
-    const timer = window.setInterval(() => void tick(), sseHealthy ? 120_000 : 8_000);
+    window.addEventListener("online", onHealthVisible);
+    const timer = window.setInterval(() => void tick(), 8_000);
     return () => {
       stop = true;
       document.removeEventListener("visibilitychange", onHealthVisible);
+      window.removeEventListener("online", onHealthVisible);
       window.clearInterval(timer);
     };
   }, [herdKey, sseHealthy]);

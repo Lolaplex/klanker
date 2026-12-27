@@ -1003,22 +1003,6 @@ function specialistWireFields(scope: SpecialistScope, fields: SpecialistWriteFie
 
 export type { OwnerDeviceFleet, OwnerDeviceRow } from "../types/klanker";
 
-export type DevicePairResult = {
-  code?: string;
-  pair_code?: string;
-  qr?: string;
-  url?: string;
-  pair_url?: string;
-  token?: string;
-  device_id?: string;
-  expires_at?: string | number;
-  expires_in?: number;
-  advertised_url?: string;
-  loopback_warning?: boolean;
-  loopback_substituted?: boolean;
-  loopback_only?: boolean;
-};
-
 export interface OrchestratorRouteResult {
   action: "inline" | "attach" | "create";
   mission_id: string | null;
@@ -1797,11 +1781,6 @@ export const api = {
   /** GET /v1/devices — authenticated owner's devices/replicas. */
   async listOwnerDevices(inst: KlankerInstance): Promise<OwnerDeviceRow[]> {
     return (await this.listOwnerDeviceFleet(inst)).devices;
-  },
-
-  /** POST /v1/devices/pair — mint a short-lived owner-device pairing code. */
-  async pairOwnerDevice(inst: KlankerInstance, ttlSec = 300, options: ApiRequestOptions = {}): Promise<DevicePairResult> {
-    return jsonReq<DevicePairResult>(inst, "/v1/devices/pair", { ttl_sec: ttlSec }, options);
   },
 
   /** POST /v1/devices/<device_id>/revoke — revoke one authenticated-user device. */
@@ -3433,7 +3412,7 @@ export const api = {
 
   async createPairCode(
     inst: KlankerInstance,
-    mode: "web" | "remote" = "web",
+    mode: "web" | "remote" | "any" = "web",
     ttlSec = 60
   ): Promise<PairCreateResult> {
     return jsonReq<PairCreateResult>(inst, "/v1/pair/create", {

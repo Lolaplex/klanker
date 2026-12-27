@@ -120,15 +120,15 @@ describe("W30 #176 startup trace marks", () => {
   });
 });
 
-describe("W30 #179 explicit stop serve", () => {
-  it("Settings renders a Stop serve button and calls serve_stop", async () => {
+describe("W30 #179 restart klanker", () => {
+  it("Settings renders no Stop button and the restart button calls serve_restart", async () => {
     const calls: string[] = [];
     installTauriInvoke(async (cmd) => {
       calls.push(cmd);
       if (cmd === "autostart_is_enabled") return false;
       if (cmd === "klanker_version") return { klanker_version: "0.0.0" };
       if (cmd === "get_quick_ask_config") return { enabled: false, shortcut: "Alt+Space" };
-      if (cmd === "serve_stop") return { state: "stopped", owned: false, port: 8787 };
+      if (cmd === "serve_restart") return { state: "ready", owned: true, port: 8787 };
       return null;
     });
     const originalFetch = globalThis.fetch;
@@ -143,12 +143,14 @@ describe("W30 #179 explicit stop serve", () => {
     }));
     try {
       await flush(80);
-      const button = document.querySelector('[data-testid="settings-stop-serve"]') as HTMLButtonElement | null;
-      assert.ok(button, "Stop serve button missing");
+      assert.ok(!document.querySelector('[data-testid="settings-stop-serve"]'), "Stop serve button must be gone");
+      const button = document.querySelector('[data-testid="settings-restart"]') as HTMLButtonElement | null;
+      assert.ok(button, "Restart button missing");
       await act(async () => button.click());
       await flush(40);
-      assert.ok(calls.includes("serve_stop"), `serve_stop not invoked: ${calls.join(",")}`);
-      assert.ok(document.body.textContent?.includes("local relay stopped"), "stop status note missing");
+      assert.ok(calls.includes("serve_restart"), `serve_restart not invoked: ${calls.join(",")}`);
+      const note = document.querySelector('[data-testid="settings-desktop-advanced"] p');
+      assert.ok(note && note.textContent && note.textContent.trim().length > 0, "restart done note missing");
     } finally {
       r.unmount();
       globalThis.fetch = originalFetch;

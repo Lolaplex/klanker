@@ -4,7 +4,7 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
-import { DevicesPanel } from "./components/DevicesPanel.tsx";
+import { DevicesSyncTab } from "./components/DevicesSyncTab.tsx";
 import { FoldersPicker, folderBaseName, mergeFolder } from "./components/FoldersPicker.tsx";
 import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
@@ -12,7 +12,7 @@ import { clearSWRCache } from "./services/swrCache.ts";
 import type { KlankerInstance, WorkspaceRow } from "./types/klanker.ts";
 
 // Wave 22 oracle (klanker#175/#176 + sidebar logo menu + hub copy):
-// logo-bar right-click menu, DevicesPanel herd/guests split with hub
+// logo-bar right-click menu, DevicesSyncTab owner/guest split with hub
 // badges, Antigravity FoldersPicker, forced workdir lock on shared
 // workspaces, and the guest execution mode patching contract.
 
@@ -107,10 +107,20 @@ function sidebarProps(overrides: Record<string, unknown> = {}) {
   } as never;
 }
 
-// --- 2. DevicesPanel herd/guest split -----------------------------------------
+// --- 2. DevicesSyncTab owner/guest split -----------------------------------------
 
-describe("DevicesPanel herd vs guests", () => {
+describe("DevicesSyncTab owner devices vs guests", () => {
   const payloads = (url: string) => {
+    if (url.endsWith("/v1/devices")) {
+      return {
+        uid: "u_owner",
+        devices: [
+          { device_id: "dev-phone", host_id: "host-phone", label: "phone", status: "active", online: true, sync_mode: "full", excluded_workspaces: [] },
+          { device_id: "dev-hub", host_id: "host-hub", label: "vps", status: "active", online: true, sync_mode: "full", excluded_workspaces: [], is_hub: true },
+        ],
+        workspaces: [],
+      };
+    }
     if (url.includes("/v1/hub/links")) {
       return { links: [{ hub_id: "hub1", hub_url: "https://hub.example", device_id: "dev-me", label: "vps", connected_at: 1, connected: true }] };
     }
@@ -127,31 +137,28 @@ describe("DevicesPanel herd vs guests", () => {
     return { ok: true };
   };
 
+  const renderDevices = () => renderInDom(
+    React.createElement(DevicesSyncTab, { instance: localInst, workspaces: [] } as never)
+  );
+
   it("renders hub badges and separates own herd from workspace guests", async () => {
     const fx = stubFetch(payloads);
-    const r = await renderInDom(
-      React.createElement(DevicesPanel, {
-        instance: localInst,
-        status: { is_running: true, port: 8787, state: "running" },
-        instances: [localInst],
-        onEditInstance: () => {},
-        onConnect: () => {},
-      } as never)
-    );
+    const r = await renderDevices();
     try {
       await flush(80);
       const html = r.html();
-      assert.ok(html.includes(">hub</span>"), "hub badge missing");
+      const hubRow = document.querySelector('[data-device-row="dev-hub"]');
+      assert.ok(hubRow?.innerHTML.includes(">Hub</span>"), "hub badge missing");
       assert.ok(!html.includes(">relay</span>"), "stale relay badge remains");
-      assert.ok(html.includes("your instances"), "instances heading missing");
-      assert.ok(html.includes("workspace guests"), "guests heading missing");
-      assert.ok(html.includes("never other workspaces"), "guest restriction subtitle missing");
-      const herd = document.querySelector('[data-testid="devices-herd"]');
-      const guests = document.querySelector('[data-testid="devices-guests"]');
-      assert.ok(herd, "herd section missing");
+      assert.ok(html.includes("Your devices"), "owner devices heading missing");
+      assert.ok(html.includes("Workspace guests"), "guests heading missing");
+      assert.ok(html.includes("other users — restricted access"), "guest restriction subtitle missing");
+      const herd = document.querySelector('section[aria-label="Your devices"]');
+      const guests = document.querySelector('section[aria-label="Workspace guests"]');
+      assert.ok(herd, "owner devices section missing");
       assert.ok(guests, "guests section missing");
-      assert.ok(herd.textContent?.includes("phone"), "own device must be in herd");
-      assert.ok(!herd.textContent?.includes("friend-laptop"), "guest leaked into herd");
+      assert.ok(herd.textContent?.includes("phone"), "own device must be in owner devices");
+      assert.ok(!herd.textContent?.includes("friend-laptop"), "guest leaked into owner devices");
       assert.ok(guests.textContent?.includes("friend-laptop"), "guest missing from guests section");
       assert.ok(guests.textContent?.includes("Revoke"), "guest revoke missing");
     } finally {
@@ -167,18 +174,10 @@ describe("DevicesPanel herd vs guests", () => {
       }
       return payloads(url);
     });
-    const r = await renderInDom(
-      React.createElement(DevicesPanel, {
-        instance: localInst,
-        status: { is_running: true, port: 8787, state: "running" },
-        instances: [localInst],
-        onEditInstance: () => {},
-        onConnect: () => {},
-      } as never)
-    );
+    const r = await renderDevices();
     try {
       await flush(80);
-      assert.equal(document.querySelector('[data-testid="devices-guests"]'), null, "empty guests section rendered");
+      assert.equal(document.querySelector('section[aria-label="Workspace guests"]'), null, "empty guests section rendered");
     } finally {
       r.unmount();
       fx.restore();
@@ -199,22 +198,12 @@ describe("DevicesPanel herd vs guests", () => {
       if (url.includes("/v1/host")) return { ok: true, host_id: "host_local_1", host_label: "devbox" };
       return payloads(url);
     });
-    const r = await renderInDom(
-      React.createElement(DevicesPanel, {
-        instance: localInst,
-        status: { is_running: true, port: 8787, state: "running" },
-        instances: [localInst],
-        onEditInstance: () => {},
-        onConnect: () => {},
-      } as never)
-    );
+    const r = await renderDevices();
     try {
       await flush(80);
-      const herd = document.querySelector('[data-testid="devices-herd"]');
-      assert.ok(herd, "herd section missing");
-      assert.ok(!herd.textContent?.includes("klanker-desktop-WORKSTATION"), "self-host device rendered as duplicate row");
-      assert.ok(herd.textContent?.includes("phone"), "unrelated device with different host_id must still render");
-      assert.ok(herd.textContent?.includes("browser-tab"), "device without host_id must still render");
+      assert.equal(document.querySelector('[data-transport-device-row="dev-self"]'), null, "self-host device rendered as duplicate row");
+      assert.ok(document.querySelector('[data-transport-device-row="dev-phone"]'), "unrelated device with different host_id must still render");
+      assert.ok(document.querySelector('[data-transport-device-row="dev-nohost"]'), "device without host_id must still render");
     } finally {
       r.unmount();
       fx.restore();
