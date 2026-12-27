@@ -2687,6 +2687,10 @@ def reconcile_user_wide_state(host=None, *, node: str = "local") -> dict:
                 stats["changed"] = True
         except Exception as exc:  # noqa: BLE001 - one bad ws must not stop fleet reconciliation
             log.warning("ws %s: ownership reconcile failed: %s", ws_id, exc)
+    from .account_merge import settle_merges
+
+    stats["accounts_merged"] = settle_merges(host, node=node)
+    stats["changed"] = bool(stats["accounts_merged"]) or stats["changed"]
     return stats
 
 

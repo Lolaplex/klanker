@@ -4,6 +4,7 @@ name: user-plane
 repos: [klanker, agents-store, agents-sync, agents-workspace]
 anchors:
   - klanker:src/klanker/usersync.py:UserSyncRuntime
+  - klanker:src/klanker/account_merge.py:settle_merges
   - klanker:src/klanker/ownership.py:upsert_main_client_record
   - klanker:src/klanker/ownership.py:project_user_specialist_records
   - klanker:src/klanker/notifsync.py:project_notif_prefs
@@ -26,6 +27,7 @@ The user plane is one private per-human root at `<host>/users/<uid>/`. It carrie
 ## Writers & Readers
 
 - `UserSyncRuntime` drains `<host>/users/<uid>/store.db` over `user:op` and `user:ack` relay frames. It re-reads admission for every frame and retires workers when access disappears.
+- When two own computers with different accounts are paired, the larger uid gives way (`account_merge.py`): the device takes the other uid at once, moves chats and memberships on the next reconcile, and copies files after the kept account has arrived. The old folder stays.
 - User-plane migrations and reconciliation write machine/device/workspace catalogs. Notification save hooks write only allowlisted portable `notif_pref` state.
 - Turn construction reads an explicitly resolved actor plane through `user_plane_memory`; shared workspaces, containers, and unresolved actors are planeless.
 - `NEVER_SYNC_PREFIXES` (`local:`, `secret:`, `vault:`, `host:`) are filtered in both directions before datoms cross the wire.

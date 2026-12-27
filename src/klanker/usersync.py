@@ -814,6 +814,41 @@ def _record_owner_identity_conflict(
     return row
 
 
+def _forget_owner_conflict(peer_device_id: str, host=None) -> None:
+    """The paired computer now has our account, so its conflict is over."""
+    if not peer_device_id:
+        return
+    try:
+        with _OWNER_CONFLICT_LOCK:
+            book = _read_owner_conflict_book(host)
+            left = {k: row for k, row in book["conflicts"].items()
+                    if (row or {}).get("peer_device_id") != peer_device_id}
+            if len(left) != len(book["conflicts"]):
+                _write_owner_conflict_book({**book, "conflicts": left}, host)
+    except Exception as exc:  # noqa: BLE001 - stale diagnostics only
+        log.warning("owner conflict cleanup failed: %s", exc)
+
+
+def _merge_own_accounts(local_uid: str, peer_uid: str, peer_did: str,
+                        host=None) -> bool:
+    """Let the local account give way to the paired computer's account."""
+    from .account_merge import gives_way, record_merge
+
+    if not gives_way(local_uid, peer_uid):
+        return False  # the other computer moves
+    try:
+        host = _conflict_host(host)
+        record_merge(host, local_uid, peer_uid)
+        host.set_owner_user(peer_uid)
+        user = host.ensure_owner_user()
+        if peer_did and not str(getattr(user, "did", "") or ""):
+            host.update_user(peer_uid, did=peer_did)
+        return True
+    except Exception as exc:  # noqa: BLE001 - recorded as a conflict instead
+        log.warning("account merge into %s failed: %s", peer_uid, exc)
+        return False
+
+
 def converge_owner_hello(
         payload: dict,
         *,
@@ -868,6 +903,14 @@ def converge_owner_hello(
     out["peer_device_id"] = str(peer_device_id or "")
     out["peer_uid"] = peer_uid
 
+    if out.get("reason") == "same-owner":
+        _forget_owner_conflict(str(peer_device_id or ""), host)
+    if out.get("action") == "conflict":
+        merged = _merge_own_accounts(
+            str(out.get("local_uid") or ""), peer_uid, peer_did, host)
+        if merged:
+            out.update({"action": "adopted", "reason": "accounts-merged",
+                        "adopted_uid": peer_uid})
     if out.get("action") == "conflict":
         out["conflict"] = _record_owner_identity_conflict(
             out, body, side=side_clean,
