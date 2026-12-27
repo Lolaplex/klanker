@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 - The copy of every chat message in the user store. Nothing read it, but it was written and synced a second time with each message. Existing rows stay until they are cleaned up; they no longer count as own content when two computers of one person meet.
 
+### Changed
+- Voice has one path (`speech.py`): agents-ears listens, agents-voice speaks, for the voice verbs, the setup check, Telegram and the web. The provider chosen in the setup is saved in these packages, so it applies everywhere.
+
 ### Added
 - Two computers of one person that were both in use before they were paired now end up with one account. The account with the larger id gives way; its chats, memberships, notes, rules, skills and specialists move to the other one. Its folder stays as a copy (`account_merge.py`).
 - Settings, Providers: a switch per app gives other agent apps on the computer (Claude Code, Cursor, Zed, Codex and others) the suite's memory, browser and other tools, and takes them back (`/v1/klanker/apps`).

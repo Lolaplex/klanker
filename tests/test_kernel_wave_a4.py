@@ -218,12 +218,11 @@ def test_secret_get_declared_forbidden(kernel):
     assert err["code"] == "missing_capability"
 
 
-def test_voice_transports_missing_without_groq_key(kernel):
-    # relay_config=None -> no groq_api_key -> batch STT/TTS honestly absent.
+def test_voice_transports_missing_when_voice_is_not_set_up(kernel):
     for verb in ("voice.transcribe", "voice.synthesize"):
         row = _verb_row(kernel, "voice", verb)
         assert row["availability"] == "missing", verb
-        assert "GROQ_API_KEY" in row["reason"]
+        assert row["reason"], verb
         assert _ok(_resolve(kernel, verb))["status"] == "missing"
         err = _err(_cap_invoke(kernel, verb, {"text": "hi", "path": "a.wav"}))
         assert err["code"] == "missing_capability", verb

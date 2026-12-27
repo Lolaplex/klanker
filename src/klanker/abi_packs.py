@@ -38,11 +38,10 @@ import base64
 import json
 import os
 import shutil
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from . import speech
 from .kernel.errors import VerbError, missing_capability
 
 _KERNEL_GRANT = "operator:control-plane"
@@ -133,31 +132,6 @@ def _importable(*modules: str) -> str | None:
     return None
 
 
-def _groq_probe(kernel) -> str | None:
-    missing = _importable("agents_relay.voice")
-    if missing:
-        return missing
-    cfg = kernel.relay_config
-    if not str(getattr(cfg, "groq_api_key", "") or "").strip():
-        return "voice STT/TTS needs a configured GROQ_API_KEY in the relay config"
-    return None
-
-
-STT_PROVIDERS = ("groq", "openai", "local-whisper", "faster-whisper")
-TTS_PROVIDERS = ("groq", "openai", "azure", "local")
-
-
-def _secret_value(name: str) -> str:
-    if os.environ.get(name, "").strip():
-        return os.environ[name].strip()
-    try:
-        from agents_workspace import resolve_secret
-
-        return resolve_secret(name, scope="host").strip()
-    except Exception:  # noqa: BLE001
-        return ""
-
-
 def _ws_media_choice(ws, key: str, env_name: str, default: str) -> str:
     env = os.environ.get(env_name, "").strip().lower()
     if env:
@@ -182,63 +156,20 @@ def _ws_media_choice(ws, key: str, env_name: str, default: str) -> str:
     return default
 
 
-def _canonical_stt(provider: str) -> str:
-    return "local-whisper" if provider == "faster-whisper" else provider
+def _stt_choice(ws=None) -> str:
+    return _ws_media_choice(ws, "stt_provider", "KLANKER_STT_PROVIDER", "")
 
 
-def _stt_provider(ws=None) -> str:
-    return _canonical_stt(_ws_media_choice(ws, "stt_provider", "KLANKER_STT_PROVIDER", "groq"))
+def _tts_choice(ws=None) -> str:
+    return _ws_media_choice(ws, "tts_provider", "KLANKER_TTS_PROVIDER", "")
 
 
-def _tts_provider(ws=None) -> str:
-    return _ws_media_choice(ws, "tts_provider", "KLANKER_TTS_PROVIDER", "groq")
+def _probe_stt(_kernel) -> str | None:
+    return speech.listening(_stt_choice())["reason"] or None
 
 
-def _agents_voice_key(provider: str) -> str:
-    try:
-        from agents_voice.config import load_config
-
-        return load_config().get_key(provider).strip()
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-def _voice_probe(kernel, kind: str) -> str | None:
-    provider = _stt_provider(None) if kind == "stt" else _tts_provider(None)
-    if provider == "groq":
-        return _groq_probe(kernel)
-    if kind == "stt":
-        if provider == "openai":
-            return None if _secret_value("OPENAI_API_KEY") else "STT provider openai needs OPENAI_API_KEY in the host vault or environment"
-        if provider == "local-whisper":
-            missing = _importable("faster_whisper")
-            return missing or None
-        return f"unknown STT provider {provider!r}; expected one of {', '.join(STT_PROVIDERS)}"
-    missing = _importable("agents_voice")
-    if missing:
-        return missing
-    if provider == "openai":
-        return None if (_secret_value("OPENAI_API_KEY") or _agents_voice_key("openai")) else "TTS provider openai needs OPENAI_API_KEY in the host vault or environment"
-    if provider == "azure":
-        return None if (_secret_value("AZURE_SPEECH_KEY") or _secret_value("AZURE_TTS_KEY") or _agents_voice_key("azure")) else "TTS provider azure needs AZURE_SPEECH_KEY in the host vault or environment"
-    if provider == "local":
-        try:
-            from .onboarding import _local_tts_base_url, _openai_models_probe
-
-            url = _local_tts_base_url()
-            ok, detail = _openai_models_probe(url, timeout=0.8)
-        except Exception as exc:  # noqa: BLE001
-            return f"local TTS probe failed: {type(exc).__name__}: {exc}"
-        return None if ok else f"TTS provider local endpoint {url} is not ready: {detail}"
-    return f"unknown TTS provider {provider!r}; expected one of {', '.join(TTS_PROVIDERS)}"
-
-
-def _probe_stt(kernel) -> str | None:
-    return _voice_probe(kernel, "stt")
-
-
-def _probe_tts(kernel) -> str | None:
-    return _voice_probe(kernel, "tts")
+def _probe_tts(_kernel) -> str | None:
+    return speech.speaking(_tts_choice())["reason"] or None
 
 
 def _confined(root: Path, rel: str, *, surface: str) -> Path:
@@ -1243,74 +1174,21 @@ def _b_onboarding_providers(kernel, _params, _caller, _scope):
 
 
 # ---------------------------------------------------------------------------
-# voice.* — agents-relay Groq batch seams; duplex stays honestly missing
+# voice.* — agents-ears and agents-voice; duplex stays honestly missing
 
 
-def _b_voice_status(kernel, _params, _caller, _scope):
-    cfg = kernel.relay_config
-    groq = bool(str(getattr(cfg, "groq_api_key", "") or "").strip())
-    out: dict[str, Any] = {
-        "stt": groq,
-        "tts": groq,
+def _b_voice_status(_kernel, _params, _caller, _scope):
+    stt, tts = speech.listening(_stt_choice()), speech.speaking(_tts_choice())
+    return {
+        "stt": stt["ready"],
+        "stt_provider": stt["provider"],
+        "tts": tts["ready"],
         "duplex": False,
         "duplex_reason": "abi/v1 SSE cannot carry live browser microphone upstream; v1 voice is push-to-talk/batch",
+        "provider": tts["provider"],
+        "model": tts.get("model", ""),
+        "voice": tts.get("voice", ""),
     }
-    try:
-        from agents_voice.config import load_config
-
-        voice_cfg = load_config()
-        out["provider"] = str(getattr(voice_cfg, "provider", "") or "")
-        out["model"] = str(getattr(voice_cfg, "model", "") or "")
-        out["voice"] = str(getattr(voice_cfg, "voice", "") or "")
-    except Exception:  # noqa: BLE001 - voice.json may not exist yet
-        out["provider"] = ""
-    return out
-
-
-def _transcribe_openai(target: Path, key: str) -> str:
-    from agents_relay.voice import _multipart
-
-    body, boundary = _multipart({"model": os.environ.get("KLANKER_OPENAI_STT_MODEL", "whisper-1"), "response_format": "json"}, "file", target)
-    req = urllib.request.Request(
-        "https://api.openai.com/v1/audio/transcriptions",
-        data=body,
-        headers={
-            "Authorization": f"Bearer {key}",
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return str(data.get("text") or "").strip()
-
-
-def _transcribe_local_whisper(target: Path) -> str:
-    try:
-        from faster_whisper import WhisperModel
-    except ImportError as exc:
-        raise VerbError(
-            "provider_unavailable",
-            "STT provider local-whisper requires the faster-whisper package",
-            {"provider": "local-whisper", "surface": "voice.transcribe"},
-        ) from exc
-    model_name = os.environ.get("KLANKER_STT_MODEL", "").strip() or os.environ.get("KLANKER_WHISPER_MODEL", "").strip() or "small"
-    model = WhisperModel(model_name, device="cpu", compute_type="int8")
-    segments, _info = model.transcribe(str(target))
-    return " ".join(str(getattr(seg, "text", "") or "").strip() for seg in segments).strip()
-
-
-def _ears_eureka_url() -> str:
-    """Configured eureka --ear base URL for STT, or '' when unset/uninstalled."""
-    try:
-        from agents_ears.config import load_config
-
-        cfg = load_config()
-        if cfg.stt_backend.lower() == "eureka" and cfg.eureka_url.strip():
-            return cfg.eureka_url.strip()
-    except Exception:  # noqa: BLE001 — agents-ears absent or config unreadable
-        pass
-    return ""
 
 
 def _b_voice_transcribe(kernel, params, _caller, scope):
@@ -1319,119 +1197,29 @@ def _b_voice_transcribe(kernel, params, _caller, scope):
     target = _confined(Path(ws.dir), rel, surface="voice.transcribe")
     if not target.is_file():
         raise VerbError("not_found", "audio file not found in workspace", {"path": rel})
-    eureka_url = _ears_eureka_url()
-    if eureka_url:
-        from agents_ears.engine import EurekaAsr
-
-        try:
-            text = EurekaAsr(eureka_url).transcribe_file(target)
-        except Exception as e:  # noqa: BLE001 — surface the real lane failure
-            raise VerbError("unavailable", f"eureka ASR lane failed: {e}", {"surface": "voice.transcribe"})
-        return {"text": text, "path": rel, "engine": "eureka-ear"}
-    provider = _stt_provider(ws)
-    if provider not in STT_PROVIDERS:
-        raise VerbError(
-            "provider_unavailable",
-            f"unknown STT provider {provider!r}; configure KLANKER_STT_PROVIDER or onboarding stt_provider",
-            {"provider": provider, "surface": "voice.transcribe"},
-        )
-    if provider == "groq":
-        from agents_relay.voice import transcribe_audio
-
-        key = str(kernel.relay_config.groq_api_key or "").strip()
-        if not key:
-            raise VerbError("provider_unavailable", "STT provider groq needs a configured GROQ_API_KEY", {"provider": provider})
-        text = transcribe_audio(target, key)
-        if not text:
-            raise VerbError("provider_unavailable", "Groq transcription failed", {"provider": provider, "surface": "voice.transcribe"})
-    elif provider == "openai":
-        key = _secret_value("OPENAI_API_KEY")
-        if not key:
-            raise VerbError("provider_unavailable", "STT provider openai needs OPENAI_API_KEY in the host vault or environment", {"provider": provider})
-        try:
-            text = _transcribe_openai(target, key)
-        except Exception as exc:  # noqa: BLE001
-            raise VerbError("provider_unavailable", f"OpenAI transcription failed: {exc}", {"provider": provider, "surface": "voice.transcribe"}) from exc
-    else:
-        text = _transcribe_local_whisper(target)
-    if not text:
-        raise VerbError("provider_unavailable", f"STT provider {provider} returned no transcript", {"provider": provider, "surface": "voice.transcribe"})
-    return {"text": text, "path": rel, "provider": provider}
-
-
-def _tts_audio_format(blob: bytes) -> str:
-    if blob.startswith(b"RIFF"):
-        return "wav"
-    if blob.startswith(b"ID3") or (len(blob) > 2 and blob[0] == 0xFF and (blob[1] & 0xE0) == 0xE0):
-        return "mp3"
-    return "bin"
-
-
-def _synthesize_with_agents_voice(text: str, provider: str, *, model: str = "", voice: str = "") -> bytes:
+    choice = _stt_choice(ws)
     try:
-        from agents_voice.config import PROVIDER_DEFAULTS, load_config
-        from agents_voice.providers import synthesize_azure, synthesize_openai_compatible
-    except ImportError as exc:
-        raise VerbError("provider_unavailable", "TTS provider routing requires agents-voice", {"provider": provider, "surface": "voice.synthesize"}) from exc
-    cfg = load_config()
-    target = "custom" if provider == "local" else provider
-    defaults = PROVIDER_DEFAULTS.get(target, PROVIDER_DEFAULTS["openai"])
-    saved_for_target = str(cfg.provider or "").strip().lower() == target
-    saved_model = str(cfg.model or "") if saved_for_target else ""
-    saved_voice = str(cfg.voice or "") if saved_for_target else ""
-    saved_base_url = str(cfg.base_url or "") if saved_for_target else ""
-    cfg.provider = target
-    cfg.model = model or saved_model or str(defaults.get("model") or "")
-    cfg.voice = voice or saved_voice or str(defaults.get("voice") or "")
-    cfg.base_url = (
-        os.environ.get("KLANKER_TTS_BASE_URL", "").strip()
-        or os.environ.get("VOICE_BASE_URL", "").strip()
-        or saved_base_url
-        or str(defaults.get("base_url") or "")
-    ).rstrip("/")
-    if target == "azure":
-        cfg.azure_region = os.environ.get("KLANKER_AZURE_SPEECH_REGION", "").strip() or cfg.azure_region or str(defaults.get("region") or "")
-    if target != "custom" and not cfg.get_key(target):
-        raise VerbError(
-            "provider_unavailable",
-            f"TTS provider {provider} is missing its API key in the host vault or environment",
-            {"provider": provider, "surface": "voice.synthesize"},
-        )
-    try:
-        if target == "azure":
-            return synthesize_azure(text, cfg)
-        return synthesize_openai_compatible(text, cfg, provider_override=target)
-    except VerbError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        raise VerbError("provider_unavailable", f"TTS provider {provider} failed: {exc}", {"provider": provider, "surface": "voice.synthesize"}) from exc
+        out = speech.transcribe(target, choice)
+    except RuntimeError as exc:
+        raise VerbError("provider_unavailable", str(exc), {"provider": choice, "surface": "voice.transcribe"}) from exc
+    return {"text": out["text"], "path": rel, "provider": out["provider"]}
 
 
 def _b_voice_synthesize(kernel, params, _caller, scope):
     text = _require_str(params, "text", "voice.synthesize")
-    ws = _scope_workspace(kernel, scope)
-    provider = _tts_provider(ws)
-    if provider not in TTS_PROVIDERS:
-        raise VerbError(
-            "provider_unavailable",
-            f"unknown TTS provider {provider!r}; configure KLANKER_TTS_PROVIDER or onboarding tts_provider",
-            {"provider": provider, "surface": "voice.synthesize"},
-        )
-    model = str(params.get("model") or "")
-    voice = str(params.get("voice") or "")
-    if provider == "groq":
-        from agents_relay.voice import TTS_MODEL, TTS_VOICE, synthesize_speech
-
-        key = str(kernel.relay_config.groq_api_key or "").strip()
-        if not key:
-            raise VerbError("provider_unavailable", "TTS provider groq needs a configured GROQ_API_KEY", {"provider": provider, "surface": "voice.synthesize"})
-        blob = synthesize_speech(text, key, model=model or TTS_MODEL, voice=voice or TTS_VOICE)
-    else:
-        blob = _synthesize_with_agents_voice(text, provider, model=model, voice=voice)
-    if not blob:
-        raise VerbError("provider_unavailable", f"TTS provider {provider} returned no audio", {"provider": provider, "surface": "voice.synthesize"})
-    fmt = "mp3" if provider == "groq" else _tts_audio_format(blob)
-    return {"audio_base64": base64.b64encode(blob).decode("ascii"), "format": fmt, "bytes": len(blob), "provider": provider}
+    choice = _tts_choice(_scope_workspace(kernel, scope))
+    try:
+        out = speech.synthesize(
+            text, choice, model=str(params.get("model") or ""), voice=str(params.get("voice") or ""))
+    except Exception as exc:  # noqa: BLE001 - each provider raises its own errors
+        raise VerbError("provider_unavailable", str(exc), {"provider": choice, "surface": "voice.synthesize"}) from exc
+    blob = out["audio"]
+    return {
+        "audio_base64": base64.b64encode(blob).decode("ascii"),
+        "format": out["format"],
+        "bytes": len(blob),
+        "provider": out["provider"],
+    }
 
 
 def _probe_voice_local(kernel) -> str | None:
@@ -1890,18 +1678,6 @@ def _probe_modules(*modules: str) -> Callable[[Any], str | None]:
         return _importable(*modules)
 
     return probe
-
-
-def _probe_groq(kernel) -> str | None:
-    return _groq_probe(kernel)
-
-
-def _probe_voice_transcribe(kernel) -> str | None:
-    # Local-first: a configured eureka --ear lane satisfies STT; otherwise
-    # the STT provider registry probe decides (groq, openai, local-whisper).
-    if _ears_eureka_url():
-        return None
-    return _probe_stt(kernel)
 
 
 def _probe_always(_kernel) -> str | None:
@@ -2375,9 +2151,9 @@ PACKS: list[dict[str, Any]] = [
             {
                 "verb": "voice.transcribe",
                 "binding": _b_voice_transcribe,
-                "probe": _probe_voice_transcribe,
+                "probe": _probe_stt,
                 "affordances": ["sync", "batch"],
-                "description": "Batch STT over a workspace-confined audio file — eureka --ear lane when configured, else the configured provider registry (groq, openai, or local-whisper). Loudly refuses missing providers instead of falling back.",
+                "description": "Turn a workspace audio file into text through agents-ears (local eureka or whisper, groq, openai). A named provider that is not ready is refused.",
                 "signature": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}},
             },
             {
@@ -2385,7 +2161,7 @@ PACKS: list[dict[str, Any]] = [
                 "binding": _b_voice_synthesize,
                 "probe": _probe_tts,
                 "affordances": ["sync", "batch"],
-                "description": "Batch TTS returning audio bytes as base64 through the configured provider registry (groq, openai, azure, or local). Loudly refuses missing providers instead of falling back.",
+                "description": "Speak text through agents-voice and return the audio as base64. A named provider that is not ready is refused.",
                 "signature": {
                     "type": "object",
                     "required": ["text"],

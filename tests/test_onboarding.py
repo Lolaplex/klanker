@@ -631,13 +631,14 @@ def test_an_old_setup_record_without_setup_fields_still_opens():
 def test_setup_items_reports_real_host_capabilities_and_route(tmp_path, monkeypatch):
     monkeypatch.delenv("KLANKER_STT_PROVIDER", raising=False)
     monkeypatch.delenv("KLANKER_TTS_PROVIDER", raising=False)
+    monkeypatch.delenv("AGENTS_EUREKA_URL", raising=False)
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     host = _host(tmp_path)
     host.create("default")
     host.mcp_json.write_text(json.dumps({"servers": {"docs": {}, "browser": {}}}), encoding="utf-8")
 
     class _FakeCfg:
-        groq_api_key = "gsk_test"
         telegram_bot_token = "123:abc"
         discord_bot_token = ""
 

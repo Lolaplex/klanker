@@ -1,6 +1,7 @@
 """Phase 6 capability instructions, provider choice, secrets, and lifecycle hooks."""
 from __future__ import annotations
 
+import sys
 import types
 from pathlib import Path
 
@@ -214,11 +215,8 @@ def test_abi_voice_pack_is_provider_aware_and_secret_wire_verbs_are_safe():
 
     packs = {pack["name"]: pack for pack in abi_packs.PACKS}
     voice = {row["verb"]: row for row in packs["voice"]["verbs"]}
-    # voice.transcribe chains the eureka --ear lane onto the provider probe
-    # — the eureka-aware probe supersedes the plain STT probe.
-    assert voice["voice.transcribe"]["probe"] is abi_packs._probe_voice_transcribe
+    assert voice["voice.transcribe"]["probe"] is abi_packs._probe_stt
     assert voice["voice.synthesize"]["probe"] is abi_packs._probe_tts
-    assert "configured provider registry" in voice["voice.transcribe"]["description"]
     secret = {row["verb"]: row for row in packs["secret"]["verbs"]}
     assert secret["secret.redact"]["binding"] is abi_packs._b_secret_redact
     assert secret["secret.detect"]["binding"] is abi_packs._b_secret_detect
@@ -227,32 +225,40 @@ def test_abi_voice_pack_is_provider_aware_and_secret_wire_verbs_are_safe():
 
 
 def test_voice_bindings_refuse_missing_chosen_provider_loudly(tmp_path, monkeypatch):
+    from agents_voice.config import VoiceConfig
     from klanker import abi_packs
     from klanker.kernel.errors import VerbError
 
-    audio = tmp_path / "note.wav"
-    audio.write_bytes(b"RIFFfake")
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    (tmp_path / "note.wav").write_bytes(b"RIFFfake")
     ws = types.SimpleNamespace(dir=str(tmp_path), id="default", config=str(tmp_path / "config.json"))
-    kernel = types.SimpleNamespace(
-        relay_config=types.SimpleNamespace(groq_api_key=""),
-        _workspace=lambda _workspace_id: ws,
-    )
+    kernel = types.SimpleNamespace(_workspace=lambda _workspace_id: ws)
     monkeypatch.setenv("KLANKER_STT_PROVIDER", "openai")
-    monkeypatch.setattr(abi_packs, "_secret_value", lambda _name: "")
+    import agents_ears  # noqa: F401
+    monkeypatch.setattr(sys.modules["agents_ears.transcribe"], "_secret", lambda _name: "")
     with pytest.raises(VerbError, match="OPENAI_API_KEY") as stt_error:
         abi_packs._b_voice_transcribe(kernel, {"path": "note.wav"}, {}, {"workspace_id": "default"})
     assert stt_error.value.code == "provider_unavailable"
 
     monkeypatch.setenv("KLANKER_TTS_PROVIDER", "azure")
-    try:
-        from agents_voice.config import VoiceConfig
-
-        monkeypatch.setattr(VoiceConfig, "get_key", lambda _self, _provider=None: "")
-    except ImportError:
-        pass
-    with pytest.raises(VerbError, match="missing its API key") as tts_error:
+    monkeypatch.setattr(VoiceConfig, "get_key", lambda _self, _provider=None: "")
+    with pytest.raises(VerbError, match="azure") as tts_error:
         abi_packs._b_voice_synthesize(kernel, {"text": "hello"}, {}, {"workspace_id": "default"})
     assert tts_error.value.code == "provider_unavailable"
+
+
+def test_the_setup_choice_reaches_every_voice_caller(tmp_path, monkeypatch):
+    from agents_ears.config import load_config as ears
+    from agents_voice.config import load_config as voice
+    from klanker import speech
+
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    for name in ("VOICE_PROVIDER", "VOICE_MODEL", "VOICE_NAME", "AZURE_VOICE", "VOICE_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    speech.save_choice("openai", "local")
+    speech.save_choice("", "")
+    assert ears().transcribe_provider == "openai"
+    assert (voice().provider, voice().base_url) == ("custom", "http://127.0.0.1:8880/v1")
 
 
 def test_secret_redact_binding_returns_names_without_values(tmp_path, monkeypatch):
@@ -419,15 +425,14 @@ def test_local_tts_probe_checks_models_endpoint_and_refuses_unreachable(tmp_path
         return Resp()
 
     monkeypatch.setattr(onboarding.urllib.request, "urlopen", good)
-    ok, detail = onboarding._tts_probe(None, {"setup": {"tts_provider": "local"}})
+    ok, detail = onboarding._tts_probe({"setup": {"tts_provider": "local"}})
     assert ok is True
     assert calls == ["http://127.0.0.1:8899/v1/models"]
-    assert "endpoint reachable" in detail
 
     def bad(req, timeout=0):
         raise urllib.error.URLError("connection refused")
 
     monkeypatch.setattr(onboarding.urllib.request, "urlopen", bad)
-    ok, detail = onboarding._tts_probe(None, {"setup": {"tts_provider": "local"}})
+    ok, detail = onboarding._tts_probe({"setup": {"tts_provider": "local"}})
     assert ok is False
     assert "endpoint unreachable" in detail
