@@ -661,7 +661,8 @@ class UserSync:
                     conn = None
                     try:
                         conn = _connect_db(self.user_dir / "store.db")
-                        project_memory(conn, self.user_dir, node=self.local_node)
+                        project_memory(
+                            conn, self.user_dir, node=self.local_node, follow=True)
                         render_memory_projection(conn, self.user_dir)
                     finally:
                         if conn is not None:
@@ -1748,7 +1749,8 @@ class UserSyncRuntime:
             from .ufilesync import project_user_ufiles, render_user_ufiles
 
             ensure_domains(conn)
-            project_memory(conn, Path(user_dir), node=self.local_node())
+            project_memory(
+                conn, Path(user_dir), node=self.local_node(), follow=True)
             project_user_ufiles(conn, Path(user_dir), node=self.local_node())
             try:
                 from agents_workspace import Host
