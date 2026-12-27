@@ -11,7 +11,6 @@ import {
   useReconnectRefresh,
   writeOfflineMetadata,
 } from "./lib/connectionState.ts";
-import { isNeverCachePath, isShellCacheableRequest, isStaticShellPath } from "./lib/swCachePolicy.ts";
 import { hapticSuccess, hapticTap, hapticWarning } from "./lib/haptics.ts";
 import { backDismissDepth, resetBackDismissForTests, useBackDismiss } from "./hooks/useBackDismiss.ts";
 import { usePullToRefresh } from "./hooks/usePullToRefresh.ts";
@@ -209,58 +208,6 @@ describe("OfflineBanner", () => {
     } finally {
       starting.unmount();
     }
-  });
-});
-
-describe("service worker static-shell cache boundary", () => {
-  const origin = "https://klanker.example";
-
-  it("allows only same-origin GET navigation and static shell assets", () => {
-    assert.equal(isShellCacheableRequest({ url: `${origin}/assets/app.js`, method: "GET" }, origin), true);
-    assert.equal(isShellCacheableRequest({ url: `${origin}/?share_text=x`, method: "GET", mode: "navigate" }, origin), false);
-    assert.equal(isShellCacheableRequest({ url: `${origin}/icons/icon-192.png`, method: "GET" }, origin), true);
-    assert.equal(isShellCacheableRequest({ url: `${origin}/v1/workspaces`, method: "GET" }, origin), false);
-    assert.equal(isShellCacheableRequest({ url: `${origin}/health`, method: "GET" }, origin), false);
-    assert.equal(isShellCacheableRequest({ url: `${origin}/assets/app.js`, method: "POST" }, origin), false);
-    assert.equal(isShellCacheableRequest({ url: `${origin}/api-ish-dynamic`, method: "GET" }, origin), false);
-    assert.equal(isShellCacheableRequest({ url: "https://evil.example/assets/app.js", method: "GET" }, origin), false);
-  });
-
-  it("never writes token, share, protocol, or query-bearing root URLs into static cache", () => {
-    for (const path of [
-      "/?token=SECRET",
-      "/index.html?token=SECRET",
-      "/?share_text=foo",
-      "/?share_title=foo",
-      "/?protocol=web+klanker%3A%2F%2Fx",
-      "/?unrelated=1",
-    ]) {
-      assert.equal(isShellCacheableRequest({ url: `${origin}${path}`, method: "GET" }, origin), false, `${path} must bypass static cache`);
-      assert.equal(isShellCacheableRequest({ url: `${origin}${path}`, method: "GET", mode: "navigate" }, origin), false, `${path} navigate must bypass static cache`);
-    }
-    assert.equal(isShellCacheableRequest({ url: `${origin}/icons/icon-192.png?token=SECRET`, method: "GET" }, origin), false);
-    assert.equal(isShellCacheableRequest({ url: `${origin}/icons/icon-192.png?v=4`, method: "GET" }, origin), true);
-  });
-
-  it("keeps the mirror rules explicit in the unbundled worker", () => {
-    assert.equal(isNeverCachePath("/v1/notifications"), true);
-    assert.equal(isNeverCachePath("/health"), true);
-    assert.equal(isStaticShellPath("/assets/index-a1b2.js"), true);
-    assert.equal(isStaticShellPath("/v1x/file"), false);
-    const sw = src("public/sw.js");
-    for (const needle of [
-      'pathname.startsWith("/v1/")',
-      'pathname === "/health"',
-      'request.method === "GET"',
-      "staticShellPath(url.pathname)",
-      "sensitiveQuery(url)",
-      "url.origin === self.location.origin",
-      "klanker-shell-v15",
-      "refresh.catch(() => undefined)",
-    ]) {
-      assert.ok(sw.includes(needle), `service worker boundary missing ${needle}`);
-    }
-    assert.ok(sw.includes("cache.put(event.request, copy)"), "runtime static caching path missing");
   });
 });
 

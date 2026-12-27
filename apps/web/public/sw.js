@@ -1,10 +1,10 @@
-// Klanker PWA shell. Precaches the app shell only; /v1/* and /health are
-// auth/live data and must never touch the cache. There is no local runtime,
-// so offline means "the shell opens, data calls fail" — not a working app.
-const CACHE = "klanker-shell-v15";
-const SHELL = [
-  "/",
-  "/index.html",
+// Klanker PWA shell. The app itself always opens from this cache, so a start
+// never waits for the network; a new build is fetched whole in the background
+// and only then replaces the old one. /v1/* and /health are auth/live data and
+// must never touch the cache: offline means "the shell opens, data calls fail".
+const CACHE = "klanker-shell-v16";
+const PAGE = "/index.html";
+const STATICS = [
   "/manifest.webmanifest?v=4",
   "/klanker.svg?v=4",
   "/favicon.ico?v=4",
@@ -18,57 +18,109 @@ const cacheable = (res) => res && res.status === 200 && res.type === "basic";
 
 // Security boundary: the worker exists for the static shell only. Live relay
 // data, auth-bearing API routes, mutations, and cross-origin requests never
-// enter respondWith/cache storage. Keep in sync with src/lib/swCachePolicy.ts.
+// enter respondWith/cache storage.
 const neverCachePath = (pathname) => pathname.startsWith("/v1/") || pathname === "/health";
 const staticShellPath = (pathname) =>
-  pathname === "/"
-  || pathname === "/index.html"
-  || pathname === "/manifest.webmanifest"
+  pathname === "/manifest.webmanifest"
   || pathname === "/klanker.svg"
   || pathname === "/favicon.ico"
   || pathname.startsWith("/assets/")
   || pathname.startsWith("/icons/");
-// Query-bearing root/index URLs are navigation intents, never cache keys:
-// auth tokens and share/protocol launch parameters must not persist in
-// Cache Storage. Versioned static asset query strings (?v=4) stay cacheable.
-const sensitiveQuery = (url) => {
-  for (const key of url.searchParams.keys()) {
-    if (key === "token" || key === "protocol" || key === "klanker_uri" || key === "title" || key === "text" || key === "url" || key.startsWith("share_")) return true;
-  }
-  return (url.pathname === "/" || url.pathname === "/index.html") && url.search !== "";
-};
-const cacheableRequest = (request, url) =>
+// Launch parameters (share target, deep links, protocol) are read by the page
+// itself, so the cached page can answer them; the address is never a cache
+// key. Only a login token has to reach the server.
+const appPageRequest = (request, url) =>
   request.method === "GET"
+  && request.mode === "navigate"
+  && url.origin === self.location.origin
+  && (url.pathname === "/" || url.pathname === PAGE)
+  && !url.searchParams.has("token");
+const staticRequest = (request, url) =>
+  request.method === "GET"
+  && request.mode !== "navigate"
   && url.origin === self.location.origin
   && !neverCachePath(url.pathname)
-  && !sensitiveQuery(url)
-  && (request.mode === "navigate" || staticShellPath(url.pathname));
+  && !url.searchParams.has("token")
+  && staticShellPath(url.pathname);
+
+const pageAssets = (html) =>
+  [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]))];
+
+// A CDN may add a script of its own that differs on every request. It is not
+// part of the build and would make each start look like a new version.
+const appHtml = (html) => html.replace(/<script\b[^>]*>(?:(?!<\/script>)[^])*?<\/script>/g,
+  (script) => script.includes("/cdn-cgi/") ? "" : script);
+
+async function store(cache, path) {
+  const res = await fetch(path);
+  if (!cacheable(res)) throw new Error(`${path}: ${res.status}`);
+  await cache.put(path, res);
+}
+
+// Bring the cached build up to date. The page is written last: until every
+// file of the new build is here, the old page and its files stay in charge.
+async function updateShell() {
+  const cache = await caches.open(CACHE);
+  const res = await fetch(PAGE, { cache: "no-store" });
+  if (!cacheable(res)) return;
+  const html = appHtml(await res.text());
+  const old = await cache.match(PAGE);
+  if (old && await old.text() === html) return;
+  // assets.json lists every chunk of the build, also those loaded on demand:
+  // after a deploy the server no longer has the old ones.
+  let files = pageAssets(html);
+  try {
+    const list = await fetch("/assets.json", { cache: "no-store" });
+    if (cacheable(list)) files = [...new Set([...files, ...await list.json()])];
+  } catch { /* a server without the list: chunks are cached on first use */ }
+  const missing = [];
+  for (const path of files) if (!(await cache.match(path))) missing.push(path);
+  const next = async () => {
+    for (let path = missing.shift(); path; path = missing.shift()) await store(cache, path);
+  };
+  await Promise.all(Array.from({ length: 6 }, next));
+  await cache.put(PAGE, new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
+  // Open windows still run the build before this one, so its files stay for
+  // one more round; anything older goes.
+  const keep = new Set([...files, ...(old ? await previousFiles(cache) : [])]);
+  for (const request of await cache.keys()) {
+    const path = new URL(request.url, self.location.origin).pathname;
+    if (path.startsWith("/assets/") && !keep.has(path)) await cache.delete(request);
+  }
+  await cache.put("/assets.json", new Response(JSON.stringify(files)));
+  if (old) for (const client of await self.clients.matchAll({ type: "window" })) {
+    client.postMessage({ type: "klanker:new-build" });
+  }
+}
+
+async function previousFiles(cache) {
+  const res = await cache.match("/assets.json");
+  return res ? res.json() : [];
+}
+
+let updating = null;
+const updateOnce = () => {
+  updating ??= updateShell().catch(() => undefined).finally(() => { updating = null; });
+  return updating;
+};
+
+// The cached page, but only when the files it needs to start are there too:
+// a page without its script would be a blank window.
+async function startPage(cache) {
+  const page = await cache.match(PAGE);
+  if (!page) return undefined;
+  const files = pageAssets(await page.clone().text());
+  const hits = await Promise.all(files.map((path) => cache.match(path)));
+  return hits.every(Boolean) ? page : undefined;
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     // Tolerant install: one missing file must not fail the whole install —
     // the runtime fetch rules fill gaps on first use.
-    await Promise.all(SHELL.map(async (path) => {
-      try {
-        const res = await fetch(new Request(path, { cache: "reload" }));
-        if (cacheable(res)) await cache.put(path, res);
-      } catch { /* offline at install: runtime rules fill the cache later */ }
-    }));
-    // Precache the hashed bundle index.html names so install→offline is one
-    // pass instead of "offline after the first asset fetch".
-    try {
-      const html = await (await cache.match("/index.html"))?.text();
-      const assets = [...new Set(
-        [...(html ?? "").matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1])
-      )];
-      await Promise.all(assets.map(async (path) => {
-        try {
-          const res = await fetch(path);
-          if (cacheable(res)) await cache.put(path, res);
-        } catch { /* runtime rules cache them on first use */ }
-      }));
-    } catch { /* runtime rules cache them on first use */ }
+    await Promise.all(STATICS.map((path) => store(cache, path).catch(() => undefined)));
+    await updateOnce();
     await self.skipWaiting();
   })());
 });
@@ -83,36 +135,27 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (!cacheableRequest(event.request, url)) return;
-  if (event.request.mode === "navigate") {
-    event.respondWith(
-      fetch(event.request)
-        .then((res) => {
-          if (cacheable(res)) {
-            const copy = res.clone();
-            caches.open(CACHE).then((cache) => cache.put("/index.html", copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match("/index.html"))
-    );
+  if (appPageRequest(event.request, url)) {
+    const page = caches.open(CACHE).then(startPage);
+    event.respondWith(page.then((hit) => hit || fetch(event.request)));
+    event.waitUntil(page.then(updateOnce));
     return;
   }
-  // Hashed /assets/* are immutable: serve cache instantly, revalidate in
-  // background so a poisoned or stale entry self-heals on next load.
-  event.respondWith(
-    caches.match(event.request).then((hit) => {
-      const refresh = fetch(event.request).then((res) => {
-        if (cacheable(res)) {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(event.request, copy));
-        }
-        return res;
-      });
-      if (hit) refresh.catch(() => undefined);
-      return hit || refresh;
-    })
-  );
+  if (!staticRequest(event.request, url)) return;
+  // /assets/* carry a content hash: a cached copy is never asked for again.
+  // The few unhashed files answer from cache and refresh in the background.
+  const hashed = url.pathname.startsWith("/assets/");
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const hit = await cache.match(event.request);
+    if (hit && hashed) return hit;
+    const refresh = fetch(event.request).then(async (res) => {
+      if (cacheable(res)) await cache.put(event.request, res.clone());
+      return res;
+    });
+    if (hit) event.waitUntil(refresh.catch(() => undefined));
+    return hit || refresh;
+  })());
 });
 
 // Web Push (VAPID). Payload contract with the relay: JSON

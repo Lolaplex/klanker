@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { classifyPairHash } from "../pairLink";
 import type { KlankerInstance, ProcessStatus } from "../types/klanker";
 import { api, caps, ensureLocalServePort, localInstance, rememberSecret, secretAccount, serveToProcess, setAuthExpiredHandler, setLocalServePort } from "../services/api";
 import { DESKTOP_EVENTS } from "../services/desktopApi";
@@ -6,6 +7,29 @@ import type { AuthState } from "../components/AuthGate";
 
 /** An unreachable computer is asked again after at most this long. */
 const MAX_RETRY_MS = 30_000;
+
+const LS_SIGNED_IN = "klanker.web.signed_in";
+
+/** A browser that was signed in last time does not wait for the server to say
+ *  so again. A pairing link always goes through the gate, which redeems it. */
+function startsSignedIn(): boolean {
+  if (caps.spawn) return false;
+  try {
+    return localStorage.getItem(LS_SIGNED_IN) === "1" && classifyPairHash(window.location.hash).kind === "none";
+  } catch {
+    return false;
+  }
+}
+
+function rememberSignedIn(signedIn: boolean): void {
+  if (caps.spawn) return;
+  try {
+    if (signedIn) localStorage.setItem(LS_SIGNED_IN, "1");
+    else localStorage.removeItem(LS_SIGNED_IN);
+  } catch {
+    // Private mode without storage: the next start asks the server first.
+  }
+}
 
 /** Order connected channel instances as one authenticated-user replica
  *  fleet. Rows with a relay-supplied `user_id` cluster under that uid; rows
@@ -56,7 +80,11 @@ export function useInstances(args: {
   refreshInstances: () => Promise<void>;
 } {
   const { onSelectInstance, loadSettings, setWsNote, sseHealthy = false } = args;
-  const [auth, setAuth] = useState<AuthState>("checking");
+  const [auth, setAuthState] = useState<AuthState>(() => (startsSignedIn() ? "ok" : "checking"));
+  const setAuth = useCallback((next: AuthState) => {
+    rememberSignedIn(next === "ok");
+    setAuthState(next);
+  }, []);
   const [instances, setInstances] = useState<KlankerInstance[]>([]);
   const [managedId, setManagedId] = useState<string | null>(null);
   const [herd, setHerd] = useState<Record<string, ProcessStatus>>({});
@@ -118,6 +146,12 @@ export function useInstances(args: {
           }
         })();
       } else {
+        // Signed in last time: show the app with its stored state right away
+        // and ask the server alongside. A dead session still ends at the gate.
+        if (startsSignedIn() && !didSelectRef.current) {
+          didSelectRef.current = true;
+          selectRef.current(localInstance());
+        }
         try {
           const st = await api.authStatus(localInstance());
           if (st.enabled && !st.authenticated) {
