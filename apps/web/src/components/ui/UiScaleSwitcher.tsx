@@ -12,7 +12,7 @@ export function UiScaleSwitcher() {
   return (
     <div
       role="radiogroup"
-      aria-label={tr("uiScaleTitle")}
+      aria-label={tr("Display & font size")}
       data-testid="ui-scale-switcher"
       className="inline-flex items-center gap-0.5 bg-transparent border border-subtle rounded-md p-0.5"
     >
