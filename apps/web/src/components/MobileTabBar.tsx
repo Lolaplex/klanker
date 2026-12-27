@@ -11,8 +11,6 @@ interface MobileTabBarProps {
   shellMode?: ShellMode;
   onOpenChatsSheet?: () => void;
   onNewChat?: () => void;
-  /** Live background work shown as the Chat status dot. */
-  herderActive?: boolean;
   /** Active/blocked mission count badge. */
   activeMissionCount?: number;
   /** Pinned plugin entries. Mobile intentionally uses at most one favorite so
@@ -29,7 +27,6 @@ export function MobileTabBar({
   shellMode,
   onOpenChatsSheet,
   onNewChat,
-  herderActive = false,
   activeMissionCount = 0,
   pluginEntries = [],
 }: MobileTabBarProps) {
@@ -63,9 +60,6 @@ export function MobileTabBar({
             <RibbonGlyph icon={navEntry.icon} className="h-5 w-5" assetBase={navEntryAssetBase(navEntry)} />
           ) : Icon ? (
             <Icon className="h-5 w-5" />
-          ) : null}
-          {id === "herder" && herderActive ? (
-            <span aria-label="background work active" data-testid="mobile-herder-active-dot" className="absolute -right-1 -top-0.5 h-1.5 w-1.5 rounded-full bg-accent" />
           ) : null}
           {id === "missions" && activeMissionCount > 0 ? (
             <span aria-label={`${activeMissionCount} active missions`} data-testid="mobile-missions-active-count" className="absolute -right-2 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-[8px] font-semibold leading-3 text-accent-ink">
@@ -115,9 +109,6 @@ export function MobileTabBar({
             >
               <span className="relative inline-flex">
                 <MessageSquare className="h-5 w-5" />
-                {active === "herder" && herderActive ? (
-                  <span aria-label="background work active" data-testid="mobile-herder-active-dot" className="absolute -right-1 -top-0.5 h-1.5 w-1.5 rounded-full bg-accent" />
-                ) : null}
               </span>
               <span className="max-w-full truncate text-[9px] font-medium leading-none">{tr("Chat")}</span>
             </button>

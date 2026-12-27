@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - All suite tools have readable names, unknown ones are made readable.
+- Sidebar: search over chats, workspaces and commands on top in both modes (moved out of the top bar), one "+ Workspace" button whose dialog has a Create and a Join tab (`AddWorkspaceModal.tsx`), plugins at the very bottom in chat mode.
 - Orchestrator input routes across all workspaces (`workspace="auto"`, `workspace_router.py`) and asks when unsure.
 - Interrupted turns stay usable (`interrupted_turns.py`): the partial answer and its tool calls are kept after a stop, failure or restart, and turns cut off by a crash continue once by themselves.
 - The desktop app restarts its local host once by itself when it is unreachable for 30 seconds or its login is stale, never while a turn runs (`useAutoRestart`).
@@ -50,6 +51,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fleet pubkey trust distribution & user-plane signer pinning (klanker#339, klanker#340): Hubs now idempotently publish active paired-device pubkeys and roles into replicated `fleet_key:*` datoms (`store_domains.py`, `oplog_auth.py`), and spokes automatically pin `trusted_signers` plus enforce `role == "host"` on privileged ops (`scrub`, `signer_rev:*`, `fleet_key:*`, `user_key:*`) against the directory so a compromised hub cannot inject throwaway keys or guest-signed privileged ops. `UserSync` now wires `expected_did` productively (local user key → replicated `user_key:<uid>` → `user.json` `did` → atomic TOFU `signer_pin.json`) so wrong-key (`signer_mismatch`) and stripped-signature (`unsigned_downgrade`) user-plane frames refuse loudly.
 
 ### Fixed
+- Someone who just joined a shared workspace by invite is no longer thrown out again (`wssync.py`): a message the owner had sent moments earlier carried the old member list and the hub took it as a removal.
+- Deleting or archiving a workspace no longer fails with "unknown workspace id" when the sync timer applies the same change in between (`ws_lifecycle.py`, `wssync.py`).
+- A newly paired computer opens one connection to its hub, not two (`wssync.py`): two connections kept throwing each other out, which showed as "connection lost" and could swallow the message that sets up a shared workspace.
+- Auto mode runs ordinary work again without asking (`turn_modes.py`): since #349 every file or terminal change in a chat asked for approval, and a chat that moved to another computer left its uncommitted work behind. High-risk commands still ask, and a workspace set to ask or strict keeps asking.
+- The model picker always fits the window; its list scrolls.
+- The unexplained dot on the Klanker face is gone.
+- A topic called by name is used, even when the name is cut short or mistyped, and "new chat in topic X" opens a second chat there instead of a new topic (`mission_router.py`, `workspace_router.py`).
+- Stop works in every chat: the server now ends a stopped turn with its own frame (`run_canceled`), and the app no longer keeps reconnecting to a turn that has already ended. The stop button also covers turns started elsewhere or before a reload.
+- The chat no longer flips between two states after an answer, and finished tool calls are shown the same live and after reopening.
 - The approval command runs through the current interpreter, so desktop-launched relays without a venv on PATH show approval popups again.
 - After archive/restore a workspace's sync acknowledgements reach the new worker again; before, the same changes were sent forever. Unreachable computers are asked again after at most 30 seconds, and at once when the network or window comes back.
 - Settings offer one "Restart Klanker" button.

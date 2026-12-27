@@ -40,19 +40,17 @@ function renderView(overrides: Partial<Parameters<typeof OrchestratorWorkspacesV
       onShareWorkspace={noop}
       onDeleteWorkspace={noop}
       onNewWorkspace={noop}
-      onJoinWorkspace={noop}
       {...overrides}
     />,
   );
 }
 
-test("renders header, New and Join buttons", () => {
+test("renders the header with one add button", () => {
   const html = renderView();
   assert.match(html, /data-testid="orchestrator-workspaces-view"/);
   assert.match(html, /data-testid="ws-view-new"/);
-  assert.match(html, /data-testid="ws-view-join"/);
-  assert.match(html, /New workspace/);
-  assert.match(html, /Join workspace/);
+  assert.match(html, /aria-label="Add workspace"/);
+  assert.ok(!html.includes("ws-view-join"));
 });
 
 test("renders one card per workspace with active indicator only on the active one", () => {

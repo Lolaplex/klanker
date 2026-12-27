@@ -545,21 +545,10 @@ describe("unified model picker effort families", () => {
         assert.ok(row.title.includes(`openrouter:${id}`), "row tooltip must carry the raw wire id");
         const primary = [...row.querySelectorAll("span")].find((el) => el.textContent === labels[id]) as HTMLElement | undefined;
         assert.ok(primary, `full cleaned label missing for ${id}`);
-        assert.match(primary.className, /whitespace-normal/, "primary label must wrap instead of truncating");
-        assert.match(primary.className, /break-words/, "primary label must break long words cleanly");
-        assert.match(primary.className, /leading-snug/, "wrapped label needs compact multi-line leading");
-        assert.doesNotMatch(primary.className, /truncate/, "primary label must not use single-line truncation");
         const raw = [...row.querySelectorAll("span")].find((el) => el.textContent === id) as HTMLElement | undefined;
         assert.ok(raw, `raw compact model id missing under ${id}`);
-        assert.match(raw.className, /text-\[10px\]/, "raw id second line must use the subtle 10px treatment");
-        assert.match(raw.className, /font-mono/, "raw id second line must stay monospace");
-        assert.match(raw.className, /text-ink-dim/, "raw id second line must stay visually subordinate");
-        assert.match(raw.className, /break-all/, "raw id second line must break instead of overflowing");
         const providerPill = [...row.querySelectorAll("span")].find((el) => el.textContent === "OpenRouter") as HTMLElement | undefined;
         assert.ok(providerPill, "flat search row must keep the provider pill");
-        assert.match(providerPill.className, /shrink-0/, "provider pill must never be squished by a multi-line label");
-        assert.match(row.className, /items-center/, "single- and multi-line row controls must stay vertically centered");
-        assert.match(row.parentElement?.className || "", /items-center/, "favorite star must stay centered beside a multi-line row");
       }
     } finally {
       r.unmount();

@@ -172,7 +172,6 @@ describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar
         selWs: "mainpc",
         workspaceLabel: "mainpc",
         mainClientName: "Klanker",
-        mainClientActive: true,
         status: null as never,
         onOpenDevices: () => {},
         onOpenSettings: () => {},
@@ -185,7 +184,7 @@ describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar
       assert.ok(document.querySelector('[data-testid="topbar-identity-slot"]'), "desktop topbar identity slot missing");
       assert.equal((document.querySelector('[data-testid="klanker-identity-name"]')?.textContent || "").trim(), "Klanker");
       assert.ok(document.querySelector('[data-testid="main-client-topbar-identity"]'), "mobile Klanker identity entry missing");
-      assert.ok(document.querySelector('[data-testid="herder-active-dot"]'), "background-work status dot missing from topbar identity");
+      assert.equal(document.querySelector('[data-testid="herder-active-dot"]'), null, "no unexplained dot on the Klanker face");
       const ctx = document.querySelector('[data-testid="workspace-context-label"]') as HTMLElement;
       assert.ok(ctx, "passive workspace context missing");
       assert.ok(ctx.textContent?.includes("mainpc"), "workspace missing in passive context");

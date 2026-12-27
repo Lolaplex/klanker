@@ -2,8 +2,12 @@ import React, { useLayoutEffect, useState } from "react";
 import { ChevronsUpDown, LayoutGrid, Plus } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import { AdaptivePopover, type AdaptivePopoverHelpers } from "./ui/AdaptivePopover";
-import { SyncBadge, SyncProgressPill, WorkspaceSwitcherMenu, syncProgressActive, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
+import { SyncBadge, SyncProgressPill, syncProgressActive, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
 import { useI18n } from "../i18n";
+
+const WorkspaceSwitcherMenu = React.lazy(() =>
+  import("./WorkspaceSwitcherMenuContent").then((m) => ({ default: m.WorkspaceSwitcherMenu })),
+);
 
 export { SyncBadge } from "./WorkspaceSwitcherMenu";
 export type { WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
@@ -70,24 +74,26 @@ export function WorkspaceSwitcherFooter({
   }, [open, iconMode]);
 
   const menu = ({ close, isSheet }: AdaptivePopoverHelpers) => (
-    <WorkspaceSwitcherMenu
-      workspaces={workspaces}
-      activeWs={activeWs}
-      syncStatus={syncStatus}
-      badgeOf={badgeOf}
-      onSwitchWorkspace={onSwitchWorkspace}
-      onNewWorkspace={onNewWorkspace}
-      onJoinWorkspace={onJoinWorkspace}
-      onWorkspaceSettings={onWorkspaceSettings}
-      onWorkspaceShare={onWorkspaceShare}
-      onWorkspaceRename={onWorkspaceRename}
-      onWorkspaceDelete={onWorkspaceDelete}
-      onOpenSync={onOpenSync}
-      onWorkspaceMenu={onWorkspaceMenu}
-      onClose={close}
-      touch={isSheet}
-      showSyncPill={iconMode || !fullChrome || isSheet}
-    />
+    <React.Suspense fallback={null}>
+      <WorkspaceSwitcherMenu
+        workspaces={workspaces}
+        activeWs={activeWs}
+        syncStatus={syncStatus}
+        badgeOf={badgeOf}
+        onSwitchWorkspace={onSwitchWorkspace}
+        onNewWorkspace={onNewWorkspace}
+        onJoinWorkspace={onJoinWorkspace}
+        onWorkspaceSettings={onWorkspaceSettings}
+        onWorkspaceShare={onWorkspaceShare}
+        onWorkspaceRename={onWorkspaceRename}
+        onWorkspaceDelete={onWorkspaceDelete}
+        onOpenSync={onOpenSync}
+        onWorkspaceMenu={onWorkspaceMenu}
+        onClose={close}
+        touch={isSheet}
+        showSyncPill={iconMode || !fullChrome || isSheet}
+      />
+    </React.Suspense>
   );
 
   const contextMenu = (e: React.MouseEvent) => {

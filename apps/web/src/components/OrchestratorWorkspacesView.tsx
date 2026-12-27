@@ -1,4 +1,4 @@
-import { FolderKanban, Home, Plus, Settings2, Share2, Trash2, UserPlus } from "lucide-react";
+import { FolderKanban, Home, Plus, Settings2, Share2, Trash2 } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge } from "../wsTree";
 import { useI18n, t as tr } from "../i18n";
@@ -13,7 +13,6 @@ export interface OrchestratorWorkspacesViewProps {
   onShareWorkspace?: (wsId: string) => void;
   onDeleteWorkspace?: (wsId: string) => void;
   onNewWorkspace: () => void;
-  onJoinWorkspace: () => void;
 }
 
 const iconBtn =
@@ -32,7 +31,6 @@ export function OrchestratorWorkspacesView({
   onShareWorkspace,
   onDeleteWorkspace,
   onNewWorkspace,
-  onJoinWorkspace,
 }: OrchestratorWorkspacesViewProps) {
   useI18n();
   return (
@@ -46,26 +44,16 @@ export function OrchestratorWorkspacesView({
             </h1>
             <p className="mt-0.5 text-ink-dim">{tr("Manage workspaces, sharing, and folder access.")}</p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              data-testid="ws-view-new"
-              onClick={onNewWorkspace}
-              className="inline-flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1.5 text-[11px] font-medium text-ink-primary transition-colors hover:border-strong hover:bg-hover"
-            >
-              <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span>{tr("New workspace")}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="ws-view-join"
-              onClick={onJoinWorkspace}
-              className="inline-flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1.5 text-[11px] font-medium text-ink-primary transition-colors hover:border-strong hover:bg-hover"
-            >
-              <UserPlus className="h-3.5 w-3.5 shrink-0" />
-              <span>{tr("Join workspace")}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            data-testid="ws-view-new"
+            aria-label={tr("Add workspace")}
+            title={tr("Add workspace")}
+            onClick={onNewWorkspace}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-subtle bg-surface text-ink-primary transition-colors hover:border-strong hover:bg-hover"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
         </div>
         <div className="space-y-2">
           {workspaces.map((w) => {

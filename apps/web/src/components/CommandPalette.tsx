@@ -4,6 +4,7 @@ import type { KlankerInstance } from "../types/klanker";
 import { omnisearchWorkspace, type OmnisearchResult } from "../services/missionControl";
 import { Dialog } from "./ui/Dialog";
 import { inputClass } from "./ui/inputClass";
+import { useI18n } from "../i18n";
 
 export interface PaletteItem {
   id: string;
@@ -37,6 +38,7 @@ export function CommandPalette({
   instance?: KlankerInstance | null;
   workspace?: string;
 }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [omniResults, setOmniResults] = useState<OmnisearchResult[]>([]);
@@ -85,7 +87,11 @@ export function CommandPalette({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return items;
+    if (!q) {
+      // Nothing typed: a few of each kind, so commands stay in sight.
+      const seen: Record<string, number> = {};
+      return items.filter((i) => (seen[i.section] = (seen[i.section] || 0) + 1) <= 6);
+    }
     return items.filter((i) => `${i.label} ${i.section} ${i.keywords || ""}`.toLowerCase().includes(q));
   }, [items, query]);
 
@@ -113,7 +119,7 @@ export function CommandPalette({
   }, [filtered]);
 
   return (
-    <Dialog open={open} onClose={onClose} title="Command palette" wide>
+    <Dialog open={open} onClose={onClose} title={t("Search and commands")} wide>
       <div className="border-b border-subtle p-2">
         <input
           ref={inputRef}
@@ -135,18 +141,18 @@ export function CommandPalette({
             }
           }}
           className={inputClass}
-          placeholder="Type a command or search chats…"
-          aria-label="Command search"
+          placeholder={t("Search chats, topics, workspaces and commands…")}
+          aria-label={t("Search and commands")}
         />
       </div>
       <div className="max-h-[26rem] overflow-y-auto py-1 pb-2" role="listbox" aria-label="Commands">
         {query.trim().length >= 2 && instance && workspace && (
           <div data-testid="omnisearch-section">
-            <div className="px-3 pb-1 pt-3 text-[10px] uppercase tracking-wider text-ink-dim">omnisearch</div>
-            {omniState === "loading" && <div className="px-3 py-2 text-[11px] text-ink-dim">searching memory, tree, traces and docs…</div>}
-            {omniState === "error" && <div className="px-3 py-2 text-[11px] text-red-500">omnisearch unavailable</div>}
+            <div className="px-3 pb-1 pt-3 text-[10px] uppercase tracking-wider text-ink-dim">{t("Knowledge")}</div>
+            {omniState === "loading" && <div className="px-3 py-2 text-[11px] text-ink-dim">{t("Searching memory, files and history…")}</div>}
+            {omniState === "error" && <div className="px-3 py-2 text-[11px] text-red-500">{t("Search unavailable")}</div>}
             {omniState !== "loading" && omniState !== "error" && omniResults.length === 0 && (
-              <div className="px-3 py-2 text-[11px] text-ink-dim">no omnisearch hits</div>
+              <div className="px-3 py-2 text-[11px] text-ink-dim">{t("No matches here")}</div>
             )}
             {omniResults.map((row, index) => (
               <div key={`${row.source}:${row.path}:${index}`} className="flex min-w-0 flex-col gap-1 px-3 py-2 text-left" data-omnisource={row.source}>
@@ -162,7 +168,7 @@ export function CommandPalette({
             ))}
           </div>
         )}
-        {filtered.length === 0 && <div className="px-4 py-8 text-center text-ink-dim">no matching command</div>}
+        {filtered.length === 0 && <div className="px-4 py-8 text-center text-ink-dim">{t("No matches")}</div>}
         {grouped.map((g) => (
           <div key={g.section}>
             <div className="px-3 pb-1 pt-3 text-[10px] uppercase tracking-wider text-ink-dim">{g.section}</div>

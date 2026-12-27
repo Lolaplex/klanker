@@ -1,5 +1,5 @@
 import React, { Suspense } from "react";
-import { Archive, FolderKanban, MessageSquare, Pencil, Plus, Puzzle, Rocket, Settings2, Share2, UserPlus, Users } from "lucide-react";
+import { Archive, FolderKanban, MessageSquare, Pencil, Plus, Puzzle, Rocket, Search, Settings2, Share2, Users } from "lucide-react";
 import type { SyncStatus, WorkspaceRow } from "../types/klanker";
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
@@ -57,7 +57,8 @@ export interface PrimaryRailProps {
   badgeOf: (ws: WorkspaceRow) => WsBadge;
   onSwitchWorkspace: (ws: string) => void;
   onNewWorkspace: () => void;
-  onJoinWorkspace?: () => void;
+  /** Search over chats, topics, workspaces and commands. */
+  onOpenSearch?: () => void;
   onOpenSyncSettings?: () => void;
   onWorkspaceSettings: (ws: string) => void;
   onWorkspaceShare?: (ws: string) => void;
@@ -81,6 +82,8 @@ export const PLUGIN_MANAGER_ENTRY: { id: CorePrimaryView; key: "navPlugins"; ico
   key: "navPlugins",
   icon: Puzzle,
 };
+
+const SEARCH_SHORTCUT = typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform || "") ? "⌘K" : "Ctrl K";
 
 export function navEntryAssetBase(entry: Pick<NavEntry, "pluginId">): string | undefined {
   return entry.pluginId.startsWith("builtin.") ? `/builtin/${entry.pluginId}` : undefined;
@@ -111,7 +114,7 @@ export function PrimaryRail({
   badgeOf,
   onSwitchWorkspace,
   onNewWorkspace,
-  onJoinWorkspace,
+  onOpenSearch,
   onOpenSyncSettings,
   onWorkspaceSettings,
   onWorkspaceShare,
@@ -341,8 +344,6 @@ export function PrimaryRail({
         disabled: !onNewChat,
       })}
       {renderNavItem({ id: "herder", label: t("navChat"), icon: MessageSquare })}
-      {pluginEntries.map((entry) => renderNavItem({ id: entry.viewId, label: entry.label, navEntry: entry }))}
-      {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
     </>
   ) : (
     <Suspense fallback={null}>
@@ -382,48 +383,55 @@ export function PrimaryRail({
       className="hidden md:flex shrink-0 flex-col overflow-hidden border-r border-subtle bg-main select-none"
     >
       {modeHeader}
+      {onOpenSearch ? (
+        <div className={`shrink-0 pt-2 ${collapsed ? "flex justify-center" : "px-2"}`}>
+          <button
+            type="button"
+            aria-label={t("Search and commands")}
+            title={`${t("Search and commands")} (${SEARCH_SHORTCUT})`}
+            data-testid="rail-search"
+            onClick={onOpenSearch}
+            className={collapsed
+              ? "flex h-10 w-10 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary"
+              : "flex min-h-9 w-full items-center gap-2 rounded-lg border border-subtle bg-surface px-2 text-left text-[11px] text-ink-dim transition-colors hover:border-strong hover:text-ink-primary"}
+          >
+            <Search className="h-4 w-4 shrink-0" />
+            {collapsed ? null : (
+              <>
+                <span className="min-w-0 flex-1 truncate">{t("Search")}</span>
+                <kbd className="shrink-0 text-[10px] text-ink-dim">{SEARCH_SHORTCUT}</kbd>
+              </>
+            )}
+          </button>
+        </div>
+      ) : null}
       <div className={`flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-2 ${collapsed ? "items-center px-0" : "px-2"}`} role="list">
         {effectiveMode === "chat" ? chatEntries : orchestratorEntries}
       </div>
-      {effectiveMode === "chat" && !collapsed ? (
-        <div className="flex shrink-0 flex-col gap-1 border-t border-subtle px-2 py-2" data-testid="chat-mode-plugins-slot">
-          {pluginEntries.map((entry) => renderNavItem({ id: entry.viewId, label: entry.label, navEntry: entry }))}
-          {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
+      {syncProgressActive(syncStatus) || effectiveMode === "chat" ? (
+        <div className={`flex shrink-0 flex-col gap-1 border-t border-subtle py-2 ${collapsed ? "items-center" : "px-2"}`} data-testid="rail-workspace-actions">
+          {syncProgressActive(syncStatus) ? (
+            <SyncProgressPill syncStatus={syncStatus} onClick={onOpenSyncSettings} />
+          ) : null}
+          {effectiveMode === "chat" ? (
+            <button
+              type="button"
+              aria-label={t("Add workspace")}
+              title={t("Add workspace")}
+              data-testid="rail-new-workspace"
+              onClick={onNewWorkspace}
+              className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{t("Workspace")}</span>}
+            </button>
+          ) : null}
         </div>
       ) : null}
-      {(syncProgressActive(syncStatus) || (effectiveMode === "chat" && (onNewWorkspace || onJoinWorkspace))) ? (
-        <div className="mt-auto flex w-full flex-col items-stretch" data-testid="primary-rail-footer">
-          <div className="border-t border-subtle p-2 flex flex-col gap-1" data-testid="rail-workspace-actions">
-            {syncProgressActive(syncStatus) ? (
-              <SyncProgressPill syncStatus={syncStatus} onClick={onOpenSyncSettings} />
-            ) : null}
-            {effectiveMode === "chat" && onNewWorkspace ? (
-              <button
-                type="button"
-                aria-label={t("New workspace")}
-                title={t("New workspace")}
-                data-testid="rail-new-workspace"
-                onClick={onNewWorkspace}
-                className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center self-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
-              >
-                <Plus className="h-4 w-4 shrink-0" />
-                {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{t("New workspace")}</span>}
-              </button>
-            ) : null}
-            {effectiveMode === "chat" && onJoinWorkspace ? (
-              <button
-                type="button"
-                aria-label={t("Join")}
-                title={t("Join")}
-                data-testid="rail-join-workspace"
-                onClick={onJoinWorkspace}
-                className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center self-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
-              >
-                <UserPlus className="h-4 w-4 shrink-0" />
-                {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{t("Join")}</span>}
-              </button>
-            ) : null}
-          </div>
+      {effectiveMode === "chat" ? (
+        <div className={`flex shrink-0 flex-col gap-1 border-t border-subtle py-2 ${collapsed ? "items-center" : "px-2"}`} data-testid="chat-mode-plugins-slot">
+          {pluginEntries.map((entry) => renderNavItem({ id: entry.viewId, label: entry.label, navEntry: entry }))}
+          {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
         </div>
       ) : null}
     </nav>

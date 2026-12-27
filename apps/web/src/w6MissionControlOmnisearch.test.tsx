@@ -81,19 +81,13 @@ describe("Wave 6 Ctrl+K omnisearch", () => {
     );
     try {
       const input = await until(
-        () => document.querySelector('input[aria-label="Command search"]') as HTMLInputElement | null,
+        () => document.querySelector<HTMLInputElement>('input[aria-label="Search and commands"]'),
         "palette input"
       );
       await act(async () => setInputValue(input, "re"));
-      await settle(20);
-      assert.equal(stub.calls.filter((call) => call.url.includes("omnisearch")).length, 0, "search fired without debounce");
-      await until(
-        () => stub.calls.filter((call) => call.url.includes("omnisearch") && call.url.includes("q=re")).length === 1,
-        "omnisearch call with q=re"
-      );
-      const searches = stub.calls.filter((call) => call.url.includes("omnisearch"));
-      assert.equal(searches.length, 1, "omnisearch did not fire exactly once");
-      assert.ok(searches[0].url.includes("q=re"), "query missing from endpoint");
+      await act(async () => setInputValue(input, "rel"));
+      await until(() => stub.calls.some((call) => call.url.includes("omnisearch") && call.url.includes("q=rel")), "omnisearch call with q=rel");
+      assert.equal(stub.calls.filter((call) => call.url.includes("omnisearch")).length, 1, "rapid typing did not debounce to a single omnisearch");
       await until(() => document.querySelector('[data-testid="omnisearch-section"]'), "omnisearch section");
       assert.ok(document.querySelector('[data-testid="omnisearch-section"]'), "omnisearch section missing");
       assert.ok(await until(() => document.querySelector('[data-omnisource="memory"]'), "memory source badge"), "memory source badge missing");
@@ -112,7 +106,7 @@ describe("Wave 6 Ctrl+K omnisearch", () => {
     );
     try {
       const input = await until(
-        () => document.querySelector('input[aria-label="Command search"]') as HTMLInputElement | null,
+        () => document.querySelector<HTMLInputElement>('input[aria-label="Search and commands"]'),
         "palette input"
       );
       await act(async () => setInputValue(input, "r"));

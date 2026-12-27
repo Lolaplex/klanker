@@ -309,7 +309,7 @@ describe("W9A header declutter", () => {
     assert.ok(!headerSrc.includes("ThemeSwitcher compact"), "Header still owns the compact three-way pill");
     assert.ok(!headerSrc.includes("useThemeMode"), "Header still owns theme state");
     assert.ok(settingsSrc.includes("<ThemeSwitcher />"), "Settings three-way ThemeSwitcher missing");
-    assert.ok(src("src/App.tsx").includes('label: "Toggle dark / white theme"'), "palette theme command missing");
+    assert.ok(src("src/App.tsx").includes('"Toggle dark / white theme"'), "palette theme command missing");
   });
 
   it("renders uniform icons on every Klanker identity menu action", async () => {

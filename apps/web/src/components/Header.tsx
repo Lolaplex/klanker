@@ -5,7 +5,10 @@ import { BottomSheet } from "./ui/BottomSheet";
 import type { HostBinding, HostRow } from "../hostPicker";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 const HostPicker = React.lazy(() => import("./HostPicker").then((m) => ({ default: m.HostPicker })));
-import { WorkspaceSwitcherMenu, type WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
+const WorkspaceSwitcherMenu = React.lazy(() =>
+  import("./WorkspaceSwitcherMenuContent").then((m) => ({ default: m.WorkspaceSwitcherMenu })),
+);
+import type { WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { t as tr, useI18n } from "../i18n";
@@ -53,7 +56,6 @@ interface HeaderProps {
   } | null;
   /** Klanker identity and customization entry. */
   mainClientName?: string;
-  mainClientActive?: boolean;
   onCustomizeMainClient?: () => void;
   /** Persona cube for the open chat. The shell owns the state. */
   personaMark?: React.ReactNode;
@@ -189,7 +191,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
   onToggleSidebar,
   pendingApprovals = 0,
   mainClientName,
-  mainClientActive = false,
   onCustomizeMainClient,
   controls,
   workspaceMenu,
@@ -292,9 +293,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
     openIdentityMenuAt(point.x, point.y);
   }, { ms: 450 });
   const identityLongPress = bindIdentityLongPress(true);
-  const identityActiveDot = mainClientActive ? (
-    <span aria-label={tr("background work active")} data-testid="herder-active-dot" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent" />
-  ) : null;
   const macTrafficInset = tauriMac && !macFullscreen;
   const topbarSidebarWidth = sidebarCollapsed ? (macTrafficInset ? 128 : 52) : 224;
   const topbarIdentityBorder = sidebarCollapsed && macTrafficInset ? "" : "border-r border-subtle";
@@ -369,7 +367,11 @@ const HeaderBase: React.FC<HeaderProps> = ({
           </button>
         }
       >
-        {({ close, isSheet }) => <WorkspaceSwitcherMenu {...workspaceMenu} onClose={close} touch={isSheet} />}
+        {({ close, isSheet }) => (
+          <React.Suspense fallback={null}>
+            <WorkspaceSwitcherMenu {...workspaceMenu} onClose={close} touch={isSheet} />
+          </React.Suspense>
+        )}
       </AdaptivePopover>
     );
   };
@@ -392,7 +394,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
             data-testid="main-client-topbar-identity"
             className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
           >
-            <span className="relative flex h-[26px] w-[26px] shrink-0 items-center justify-center">{personaMark}{identityActiveDot}</span>
+            <span className="relative flex h-[26px] w-[26px] shrink-0 items-center justify-center">{personaMark}</span>
             <span className="min-w-0">
               <span className="block truncate text-[13px] font-semibold leading-5 text-ink-primary">{klankerText}</span>
             </span>
@@ -463,7 +465,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
           >
             <span className="relative flex h-11 w-[52px] shrink-0 items-center justify-center">
               {personaMark}
-              {identityActiveDot}
             </span>
             {!sidebarCollapsed ? (
               <span className="min-w-0 flex-1 truncate pr-2 text-left font-mono text-[12px] font-semibold text-ink-primary" data-testid="klanker-identity-name">
@@ -503,9 +504,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
               )}
             </AdaptivePopover>
           ) : null}
-          <button type="button" onClick={onOpenPalette} aria-label={tr("Open command palette")} title={tr("Command palette (Ctrl/⌘ K)")} className={iconBtn}>
-            <Search className="h-3.5 w-3.5" />
-          </button>
           {degraded && (
             <button
               type="button"

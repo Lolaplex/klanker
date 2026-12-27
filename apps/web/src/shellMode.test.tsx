@@ -181,4 +181,34 @@ describe("two-mode PrimaryRail", () => {
       view.unmount();
     }
   });
+
+  it("has search on top in both modes and plugins below the one workspace button", async () => {
+    for (const shellMode of ["chat", "orchestrator"]) {
+      for (const collapsed of [false, true]) {
+        const calls: string[] = [];
+        const view = await renderRail(railProps({
+          shellMode,
+          collapsed,
+          onChangeShellMode: () => {},
+          onOpenSearch: () => calls.push("search"),
+          onNewWorkspace: () => calls.push("workspace"),
+        }));
+        try {
+          const ids = [...document.querySelectorAll('[data-testid="primary-rail"] button')].map((b) => b.getAttribute("data-testid") || "");
+          await click(document.querySelector('[data-testid="rail-search"]') as HTMLElement);
+          const entries = ids.filter((id) => !id.startsWith("shell-mode"));
+          assert.equal(entries[0], "rail-search");
+          if (shellMode === "chat") {
+            assert.deepEqual(entries.slice(-2), ["rail-new-workspace", "primary-rail-plugins"]);
+            await click(document.querySelector('[data-testid="rail-new-workspace"]') as HTMLElement);
+          } else {
+            assert.ok(!ids.includes("rail-new-workspace"));
+          }
+          assert.deepEqual(calls, shellMode === "chat" ? ["search", "workspace"] : ["search"]);
+        } finally {
+          view.unmount();
+        }
+      }
+    }
+  });
 });

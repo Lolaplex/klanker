@@ -190,7 +190,7 @@ describe("U20 keyboard shortcuts sheet", () => {
     const app = readFileSync("src/App.tsx", "utf-8");
     assert.ok(app.includes('e.key === "?"'), "? key trigger missing");
     assert.ok(app.includes("isEditableTarget(e.target)"), "editable-target guard missing");
-    assert.ok(app.includes('label: "Keyboard shortcuts"'), "palette shortcut action missing");
+    assert.ok(app.includes('"Keyboard shortcuts"'), "palette shortcut action missing");
     assert.ok(app.includes("setShortcutsOpen(true)"), "palette action does not open the sheet");
     assert.ok(app.includes("<ShortcutsModal"), "shortcuts sheet not mounted");
   });

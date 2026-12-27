@@ -7,8 +7,7 @@ import { createRoot } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { slugifyPersonaId, uniquePersonaId } from "./firstPersona.ts";
 import { FirstPersonaCard } from "./components/FirstPersonaCard.tsx";
-import { JoinWorkspaceModal } from "./components/JoinWorkspaceModal.tsx";
-import { NewWorkspaceModal } from "./components/NewWorkspaceModal.tsx";
+import { AddWorkspaceModal } from "./components/AddWorkspaceModal.tsx";
 import { WorkspaceSwitcherFooter } from "./components/WorkspaceSwitcherFooter.tsx";
 import type { KlankerInstance, WorkspaceRow } from "./types/klanker.ts";
 
@@ -133,7 +132,7 @@ describe("W26 FirstPersonaCard create mode derives the id in the background", ()
   });
 });
 
-describe("W26 JoinWorkspaceModal", () => {
+describe("W26 workspace dialog, join tab", () => {
   it("redeems a pasted ws invite link through hub connect", async () => {
     let joined: string | null = null;
     const stub = stubFetch((url) => {
@@ -143,7 +142,9 @@ describe("W26 JoinWorkspaceModal", () => {
       return jsonRes({ ok: true });
     });
     const r = await renderInDom(
-      React.createElement(JoinWorkspaceModal, {
+      React.createElement(AddWorkspaceModal, {
+        instance: inst,
+        initialTab: "join",
         open: true,
         onClose: () => {},
         onJoined: (ws) => {
@@ -177,7 +178,7 @@ describe("W26 JoinWorkspaceModal", () => {
 
   it("refuses input that is neither a link nor code@host", async () => {
     const stub = stubFetch(() => jsonRes({ ok: true }));
-    const r = await renderInDom(React.createElement(JoinWorkspaceModal, { open: true, onClose: () => {} }));
+    const r = await renderInDom(React.createElement(AddWorkspaceModal, { instance: inst, initialTab: "join", open: true, onClose: () => {} }));
     try {
       await act(async () => {
         setInput('input[aria-label="Invite link"]', "not a link");
@@ -200,7 +201,7 @@ describe("W26 JoinWorkspaceModal", () => {
       if (url.includes("/v1/hub/connect")) return jsonRes({ ok: true, ws: "shared-ws" });
       return jsonRes({ ok: true });
     });
-    const r = await renderInDom(React.createElement(JoinWorkspaceModal, { open: true, onClose: () => {} }));
+    const r = await renderInDom(React.createElement(AddWorkspaceModal, { instance: inst, initialTab: "join", open: true, onClose: () => {} }));
     try {
       await act(async () => {
         setInput('input[aria-label="Invite link"]', "ABCD-1234@klanker.example.com");
@@ -222,7 +223,7 @@ describe("W26 JoinWorkspaceModal", () => {
   });
 });
 
-describe("W26 NewWorkspaceModal", () => {
+describe("W26 workspace dialog, create tab", () => {
   it("creates a workspace from a plain name — no id input anywhere", async () => {
     let created: string | null = null;
     const stub = stubFetch((url, init) => {
@@ -232,7 +233,7 @@ describe("W26 NewWorkspaceModal", () => {
       return jsonRes({ ok: true });
     });
     const r = await renderInDom(
-      React.createElement(NewWorkspaceModal, {
+      React.createElement(AddWorkspaceModal, {
         instance: inst,
         open: true,
         onClose: () => {},
@@ -302,12 +303,11 @@ describe("W26 sidebar join entry", () => {
 });
 
 describe("W26 shell wiring", () => {
-  it("App never prompts for internal ids and mounts both modals", () => {
+  it("App never prompts for internal ids and mounts the workspace dialog", () => {
     const src = readFileSync("src/App.tsx", "utf-8");
     assert.ok(!src.includes("Enter an id for the new Klanker"), "persona id prompt remains");
     assert.ok(!src.includes('dialogs.prompt("New workspace name")'), "workspace mini prompt remains");
-    assert.ok(src.includes("JoinWorkspaceModal"), "join modal not mounted");
-    assert.ok(src.includes("NewWorkspaceModal"), "create modal not mounted");
+    assert.ok(src.includes("AddWorkspaceModal"), "workspace dialog not mounted");
     assert.ok(src.includes("onJoinWorkspace"), "join entry not wired into the sidebar");
   });
 

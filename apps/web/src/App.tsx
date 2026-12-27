@@ -84,8 +84,7 @@ const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) =
 const WorkspaceModal = lazy(() => import("./components/WorkspaceModal").then((m) => ({ default: m.WorkspaceModal })));
 const PersonaEditorModal = lazy(() => import("./components/PersonaEditorModal").then((m) => ({ default: m.PersonaEditorModal })));
 const InstanceSheet = lazy(() => import("./components/InstanceSheet").then((m) => ({ default: m.InstanceSheet })));
-const JoinWorkspaceModal = lazy(() => import("./components/JoinWorkspaceModal").then((m) => ({ default: m.JoinWorkspaceModal })));
-const NewWorkspaceModal = lazy(() => import("./components/NewWorkspaceModal").then((m) => ({ default: m.NewWorkspaceModal })));
+const AddWorkspaceModal = lazy(() => import("./components/AddWorkspaceModal").then((m) => ({ default: m.AddWorkspaceModal })));
 const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
 const OrchestratorTargetChip = lazy(() =>
   import("./components/OrchestratorWorkspacesStrip").then((mod) => ({ default: mod.OrchestratorTargetChip })),
@@ -271,8 +270,7 @@ export function App() {
     });
   }, []);
   const [wsModal, setWsModal] = useState<{ id: string; tab?: WorkspaceTab } | null>(null);
-  const [newWsOpen, setNewWsOpen] = useState(false);
-  const [joinWsOpen, setJoinWsOpen] = useState(false);
+  const [addWorkspace, setAddWorkspace] = useState<"create" | "join" | null>(null);
   const [mobileChatsSheetOpen, setMobileChatsSheetOpen] = useState(false);
   const [sseHealthy, setSseHealthy] = useState(false);
   const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string; specialistScope?: "workspace" | "personal" } | null>(null);
@@ -2870,27 +2868,14 @@ export function App() {
   }, [isLoadingTurn, pushToast]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
-    const rows: PaletteItem[] = [
-      { id: "new-chat", section: "chat", label: "New chat", shortcut: "⌘N", keywords: "create session", run: () => selWs && newChat(selWs, selPersona || "default") },
-      { id: "fork-chat", section: "chat", label: "Fork current chat", keywords: "branch session copy", disabled: !openChat?.session, run: () => openChat?.session && forkChat(selWs, selPersona || "default", { chatId: openChat.id, session: openChat.session, label: headerChatTitle || openChat.session, pending: false }) },
-      { id: "export-md", section: "chat", label: "Export chat as Markdown", keywords: "download transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md") },
-      { id: "export-diagnostic", section: "chat", label: "Diagnostic export", keywords: "download diagnostics json debug", run: () => exportOpenChat("diagnostic") },
-      { id: "copy-md", section: "chat", label: "Copy chat as Markdown", keywords: "clipboard transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md", "copy") },
-      { id: "stop-turn", section: "chat", label: "Stop current turn", shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
-      { id: "toggle-workshop", section: "shell", label: workshopOpen ? "Back to chat" : "Open workshop", keywords: "map room floor", run: toggleWorkshop },
-      { id: "toggle-workbench", section: "shell", label: workbenchOpen ? "Hide workbench" : "Show workbench", shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
-      { id: "toggle-theme", section: "shell", label: "Toggle dark / white theme", keywords: "light inverted mode", run: toggleTheme },
-      { id: "settings", section: "shell", label: "Open app settings", run: () => openSettings() },
-      { id: "devices", section: "shell", label: "Open devices and presence", run: () => openSettings("devices") },
-      { id: "shortcuts", section: "shell", label: "Keyboard shortcuts", shortcut: "?", run: () => setShortcutsOpen(true) },
-    ];
+    const rows: PaletteItem[] = [];
     for (const w of tree.workspaces) {
       const personas = tree.personasOf(w.id) || [];
       for (const persona of personas) {
         for (const row of (tree.sessionRowsOf(w.id, persona.id) || []).slice(0, 8)) {
           rows.push({
             id: `open-${w.id}-${persona.id}-${row.chatId}`,
-            section: "chats",
+            section: tr("Chats"),
             label: row.label,
             hint: `${w.label || w.id} / ${personaVisibleLabel(persona)}`,
             keywords: `${w.id} ${persona.id} ${row.session} ${row.branch || ""} ${row.repo || ""}`,
@@ -2899,6 +2884,24 @@ export function App() {
         }
       }
     }
+    for (const w of tree.workspaces) {
+      rows.push({ id: `ws-${w.id}`, section: tr("Workspaces"), label: w.label || w.id, run: () => { switchWorkspaceContext(w.id); selectPrimaryView("herder"); } });
+    }
+    rows.push({ id: "add-workspace", section: tr("Workspaces"), label: tr("Add workspace"), keywords: "new create join invite", run: () => setAddWorkspace("create") });
+    rows.push(
+      { id: "new-chat", section: tr("Actions"), label: tr("New chat"), shortcut: "⌘N", keywords: "create session", run: () => selWs && newChat(selWs, selPersona || "default") },
+      { id: "fork-chat", section: tr("Actions"), label: tr("Fork current chat"), keywords: "branch session copy", disabled: !openChat?.session, run: () => openChat?.session && forkChat(selWs, selPersona || "default", { chatId: openChat.id, session: openChat.session, label: headerChatTitle || openChat.session, pending: false }) },
+      { id: "export-md", section: tr("Actions"), label: tr("Export chat as Markdown"), keywords: "download transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md") },
+      { id: "export-diagnostic", section: tr("Actions"), label: tr("Diagnostic export"), keywords: "download diagnostics json debug", run: () => exportOpenChat("diagnostic") },
+      { id: "copy-md", section: tr("Actions"), label: tr("Copy chat as Markdown"), keywords: "clipboard transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md", "copy") },
+      { id: "stop-turn", section: tr("Actions"), label: tr("Stop current turn"), shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
+      { id: "toggle-workshop", section: tr("App"), label: workshopOpen ? tr("Back to chat") : tr("Open workshop"), keywords: "map room floor", run: toggleWorkshop },
+      { id: "toggle-workbench", section: tr("App"), label: workbenchOpen ? tr("Hide workbench") : tr("Show workbench"), shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
+      { id: "toggle-theme", section: tr("App"), label: tr("Toggle dark / white theme"), keywords: "light inverted mode", run: toggleTheme },
+      { id: "settings", section: tr("App"), label: tr("Open app settings"), run: () => openSettings() },
+      { id: "devices", section: tr("App"), label: tr("Open devices and presence"), run: () => openSettings("devices") },
+      { id: "shortcuts", section: tr("App"), label: tr("Keyboard shortcuts"), shortcut: "?", run: () => setShortcutsOpen(true) },
+    );
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree.workspaces, tree.personasOf, tree.sessionRowsOf, openChat?.id, openChat?.session, messages.length, isLoadingTurn, workbenchOpen, selWs, selPersona, headerChatTitle, exportOpenChat, forkChat, toggleTheme, pushToast]);
@@ -3237,8 +3240,8 @@ export function App() {
       onShare: (ws: string) => setWsModal({ id: ws, tab: "sharing" }),
       onSettings: (ws: string) => setWsModal({ id: ws }),
       onArchive: handleArchiveWorkspace,
-      onNewWorkspace: () => setNewWsOpen(true),
-      onJoinWorkspace: () => setJoinWsOpen(true),
+      onNewWorkspace: () => setAddWorkspace("create"),
+      onJoinWorkspace: () => setAddWorkspace("join"),
       onAssignHost: workshopAssignHost,
       onClose: () => setActivePluginTab(null),
     },
@@ -3321,8 +3324,8 @@ export function App() {
       setSelWs(ws);
       setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
     },
-    onNewWorkspace: () => setNewWsOpen(true),
-    onJoinWorkspace: () => setJoinWsOpen(true),
+    onNewWorkspace: () => setAddWorkspace("create"),
+    onJoinWorkspace: () => setAddWorkspace("join"),
     onWorkspaceSettings: (ws: string) => setWsModal({ id: ws }),
     onWorkspaceShare: (ws: string) => setWsModal({ id: ws, tab: "sharing" }),
     onWorkspaceRename: (ws: string) => void handleRenameWorkspace(ws),
@@ -3422,7 +3425,6 @@ export function App() {
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
           mainClientName={mainClient.name}
-          mainClientActive={activeMissionCount > 0}
           onCustomizeMainClient={() => setMainClientEditorOpen(true)}
           onOpenPalette={() => setPaletteOpen(true)}
           onToggleWorkbench={() => setWorkbenchOpen((v) => !v)}
@@ -3460,6 +3462,7 @@ export function App() {
         <PrimaryRail
           active={railActiveView}
           onSelect={selectPrimaryView}
+          onOpenSearch={() => setPaletteOpen(true)}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
           mainClientName={mainClient.name}
@@ -3560,8 +3563,7 @@ export function App() {
                         onOpenSettings={(wsId) => setWsModal({ id: wsId, tab: "general" })}
                         onShareWorkspace={(wsId) => setWsModal({ id: wsId, tab: "sharing" })}
                         onDeleteWorkspace={(wsId) => void handleArchiveWorkspace(wsId)}
-                        onNewWorkspace={() => setNewWsOpen(true)}
-                        onJoinWorkspace={() => setJoinWsOpen(true)}
+                        onNewWorkspace={() => setAddWorkspace("create")}
                       />
                     </Suspense>
                   ) : primaryView === "specialists" ? (
@@ -3699,7 +3701,7 @@ export function App() {
                             setOpenChatInput(text);
                             window.dispatchEvent(new Event("klanker:focus-composer"));
                           }}
-                          onNewWorkspace={() => tree.workspaces.length === 0 && setNewWsOpen(true)}
+                          onNewWorkspace={() => tree.workspaces.length === 0 && setAddWorkspace("create")}
                           onOpenInbox={() => {
                             if (!selWs) return;
                             setWsModal({ id: selWs, tab: "inbox" });
@@ -3755,7 +3757,6 @@ export function App() {
         shellMode={shellMode}
         onOpenChatsSheet={() => setMobileChatsSheetOpen(true)}
         onNewChat={() => { setActiveTopic(null); if (selWs) newChat(selWs, selPersona || "default"); }}
-        herderActive={activeMissionCount > 0}
         activeMissionCount={activeMissionCount}
         pluginEntries={pinnedPluginEntries}
       />
@@ -3779,8 +3780,7 @@ export function App() {
             onSwitchWorkspace={switchWorkspaceContext}
             onExpandWorkspace={(wsId) => tree.expandWs(wsId)}
             onWorkspaceSettings={(wsId) => setWsModal({ id: wsId, tab: "general" })}
-            onNewWorkspace={() => setNewWsOpen(true)}
-            onJoinWorkspace={() => setJoinWsOpen(true)}
+            onNewWorkspace={() => setAddWorkspace("create")}
           />
         </Suspense>
       )}
@@ -3844,28 +3844,18 @@ export function App() {
         );
       })}
 
-      {newWsOpen && activeInstance && (
+      {addWorkspace && activeInstance && (
         <Suspense fallback={null}>
-          <NewWorkspaceModal
+          <AddWorkspaceModal
             instance={activeInstance}
-            open={newWsOpen}
-            onClose={() => setNewWsOpen(false)}
+            open
+            initialTab={addWorkspace}
+            onClose={() => setAddWorkspace(null)}
             onCreated={(wsId) => {
               setSelWs(wsId);
               void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
             }}
-          />
-        </Suspense>
-      )}
-      {joinWsOpen && (
-        <Suspense fallback={null}>
-          <JoinWorkspaceModal
-            open={joinWsOpen}
-            onClose={() => setJoinWsOpen(false)}
-            onJoined={() => {
-              if (!activeInstance) return;
-              void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
-            }}
+            onJoined={() => void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {})}
           />
         </Suspense>
       )}
