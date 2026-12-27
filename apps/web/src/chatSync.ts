@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { api } from "./services/api";
 import { mergeArtifacts, normalizeArtifactList } from "./artifacts";
 import type { ChatActor, ChatMessage, ChatMessageReaction, KlankerInstance, SessionEvent } from "./types/klanker";
@@ -118,10 +119,16 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
         normalizeArtifactList((event as Record<string, unknown>).artifacts),
         normalizeArtifactList(metadata.binary_refs)
       );
+      const body = String(metadata.content ?? "");
+      const interrupted = metadata.role !== "user"
+        ? (["stopped", "failed", "restart"] as const).find((state) => state === metadata.interrupted)
+        : undefined;
       const message: ChatMessage = {
         id: eventId || crypto.randomUUID(),
         role: metadata.role === "user" ? "user" : "klanker",
-        content: String(metadata.content ?? ""),
+        content: interrupted ? body.replace(/\s*\[interrupted\]$/, "") : body.replace(/^\[resume\] .*$/s, t("Continued after the restart")),
+        interrupted,
+        reason: interrupted && String(metadata.error || "") || undefined,
         timestamp: event.ts || new Date().toISOString(),
         eventId: eventId || undefined,
         conversation: conversation || undefined,

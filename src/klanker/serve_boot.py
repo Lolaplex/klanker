@@ -228,6 +228,9 @@ def _serve_relay_process(
             return
         stopping.set()
         log.info("shutting down")
+        from .interrupted_turns import note_shutdown
+
+        note_shutdown()
         if tg_stop is not None:
             tg_stop.set()
         if discord_stop is not None:
@@ -902,6 +905,13 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 log.warning("teleport hooks unavailable: %s", exc)
             ready_event.set()
             log.info("klanker serve ready")
+            from .interrupted_turns import recover_on_boot
+
+            local = {
+                "base_url": f"http://127.0.0.1:{bind_port}",
+                "token": os.environ.get("RELAY_WEB_TOKEN", "").strip(),
+            }
+            recover_on_boot(host, **local)
         except BaseException as exc:  # noqa: BLE001 - loud warming failure
             init_error.append(exc)
             log.exception("klanker serve background init failed; relay stays warming")

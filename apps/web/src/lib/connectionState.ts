@@ -182,3 +182,31 @@ export function readOfflineMetadata(storage?: StorageLike): OfflineMetadataV1 | 
     return null;
   }
 }
+
+export const AUTO_RESTART_AFTER_MS = 30_000;
+
+/** Restart a broken local host once by itself, never while a turn runs. If it
+ *  does not recover, the banner with the manual button stays. */
+export function useAutoRestart(input: {
+  broken: boolean;
+  busy: boolean;
+  restart: () => Promise<unknown> | unknown;
+  afterMs?: number;
+}): void {
+  const { broken, busy, afterMs = AUTO_RESTART_AFTER_MS } = input;
+  const tried = useRef(false);
+  const restart = useRef(input.restart);
+  restart.current = input.restart;
+  useEffect(() => {
+    if (!broken) {
+      tried.current = false;
+      return;
+    }
+    if (busy || tried.current) return;
+    const timer = window.setTimeout(() => {
+      tried.current = true;
+      void restart.current();
+    }, afterMs);
+    return () => window.clearTimeout(timer);
+  }, [broken, busy, afterMs]);
+}

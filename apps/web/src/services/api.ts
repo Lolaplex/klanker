@@ -2830,8 +2830,10 @@ export const api = {
     } as { run?: string; run_id?: string; active_run_id?: string; session?: string; workspace?: string; active?: boolean };
   },
 
-  async stopRun(inst: KlankerInstance, run: string): Promise<void> {
-    await jsonReq(inst, "/v1/chat/stop", { run });
+  /** The run ids the server really stopped; empty when it knows none. */
+  async stopRun(inst: KlankerInstance, run: string): Promise<string[]> {
+    const out = await jsonReq<{ stopped?: string[] }>(inst, "/v1/chat/stop", { run });
+    return out?.stopped || [];
   },
 
   /**
