@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 from contextlib import contextmanager
 from pathlib import Path
 import threading
@@ -156,6 +157,33 @@ def test_sync_runtime_applies_replicated_archive_and_restore_truth(tmp_path, mon
         assert rt.apply_workspace_lifecycle("wsx") is True
         assert host.workspace_exists("wsx") is True
         assert host.list_archived_workspaces() == []
+
+
+def test_concurrent_lifecycle_applies_converge_idempotently(tmp_path, monkeypatch):
+    host = _host(tmp_path, monkeypatch)
+    ws = _create_pair(host)
+    host.update_workspace("wsx", sync_policy="synced", sync_hosts=["dev-a"])
+
+    from klanker.wssync import SyncRuntime
+
+    rt1 = SyncRuntime()
+    rt2 = SyncRuntime()
+    assert write_workspace_lifecycle(
+        ws.dir, "wsx", label="wsx", archived=True, node="nodeA")
+    barrier = threading.Barrier(3)
+
+    def apply(rt):
+        barrier.wait()
+        return rt.apply_workspace_lifecycle("wsx")
+
+    with _lifecycle_hooks():
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(apply, rt1)
+            second = pool.submit(apply, rt2)
+            barrier.wait()
+            assert [first.result(), second.result()] == [True, True]
+    assert host.workspace_exists("wsx") is False
+    assert len(host.list_archived_workspaces()) == 1
 
 
 def test_hard_delete_mints_terminal_lifecycle_truth_before_removal(tmp_path, monkeypatch):
