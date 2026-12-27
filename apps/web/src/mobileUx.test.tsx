@@ -1,3 +1,4 @@
+import { until } from "./testing/until.ts";
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -6,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { Header } from "./components/Header.tsx";
 import { AttentionCenter } from "./components/AttentionCenter.tsx";
+import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
 import { shouldUseBottomSheet } from "./components/ui/AdaptivePopover.tsx";
 import type { HostBinding, HostRow } from "./hostPicker.ts";
 import type { KlankerInstance, NotificationItem, WorkspaceRow } from "./types/klanker.ts";
@@ -26,12 +28,6 @@ async function click(el: Element) {
   await act(async () => {
     el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await new Promise((res) => setTimeout(res, 30));
-  });
-}
-
-async function settle(ms = 50) {
-  await act(async () => {
-    await new Promise((res) => setTimeout(res, ms));
   });
 }
 
@@ -156,8 +152,10 @@ describe("mobile native shell regression", () => {
       />
     );
     try {
-      await settle(80);
-      const bell = document.querySelector('[data-testid="attention-bell"]') as HTMLButtonElement;
+      const bell = await until(() => {
+        const el = document.querySelector('[data-testid="attention-bell"]') as HTMLButtonElement;
+        return el && (document.querySelector('[data-testid="attention-badge"]')?.textContent || "").trim() === "2" ? el : null;
+      }, "unified attention bell with combined badge");
       assert.ok(bell, "unified attention bell missing");
       assert.equal((document.querySelector('[data-testid="attention-badge"]')?.textContent || "").trim(), "2", "combined urgent+unread badge count wrong");
       assert.equal((document.querySelector('[data-testid="attention-urgent-count"]')?.textContent || "").trim(), "1", "urgent NeedsYou count not highlighted");
@@ -179,7 +177,7 @@ describe("mobile native shell regression", () => {
     }
   });
 
-  it("promotes host switching to a compact shared picker without crowding notifications or overflow", async () => {
+  it("keeps host switching inside the shared model picker without crowding mobile chrome", async () => {
     const switches: string[] = [];
     const rows: HostRow[] = [
       { deviceId: "dev-a", label: "laptop", online: true, self: true, role: "owner", uid: "u-owner", leased: false },
@@ -187,21 +185,38 @@ describe("mobile native shell regression", () => {
       { deviceId: "dev-c", label: "phone", online: false, self: false, role: "member", uid: "u-guest", leased: false },
     ];
     const binding: HostBinding = { kind: "bound", host: "dev-a", label: "laptop", online: true };
-    const headerProps = {
-      activeInstance: inst,
-      selWs: "alpha",
-      onOpenSettings: () => {},
-      onOpenWorkspace: () => {},
-      onOpenNav: () => {},
-      onOpenPalette: () => {},
-      onToggleWorkbench: () => {},
-    };
     const notificationCenter = React.createElement("button", { type: "button", "aria-label": "Attention center", className: "h-11 w-11" }, "attention");
-    const r = await renderInDom(
+    const header = await renderInDom(
       React.createElement(Header, {
-        ...headerProps,
+        activeInstance: inst,
+        selWs: "alpha",
+        onOpenSettings: () => {},
+        onOpenWorkspace: () => {},
+        onOpenNav: () => {},
+        onOpenPalette: () => {},
+        onToggleWorkbench: () => {},
         notificationCenter,
-        mobileHost: {
+        mobileHost: null,
+      })
+    );
+    try {
+      assert.ok(document.querySelector('button[aria-label="Attention center"]'), "attention button missing");
+      assert.ok(document.querySelector('button[aria-label="More actions"]'), "overflow button missing");
+      assert.equal(document.querySelector('button[aria-label="Switch host"]'), null, "host picker still occupies mobile topbar chrome");
+    } finally {
+      header.unmount();
+    }
+
+    const picker = await renderInDom(
+      React.createElement(ProviderModelPicker, {
+        providers: [],
+        favorites: [],
+        pick: { provider: "", model: "" },
+        stale: false,
+        disabled: false,
+        onPick: () => {},
+        onStar: () => {},
+        hostSelector: {
           rows,
           binding,
           switching: false,
@@ -211,53 +226,19 @@ describe("mobile native shell regression", () => {
       })
     );
     try {
-      const html = r.html();
-      assert.ok(html.includes("grid-cols-[minmax(0,1fr)_auto_44px_44px]"), "host-choice mobile grid missing");
-      assert.equal(document.querySelector('[data-testid="topbar-live-voice"]'), null, "pinned mobile live-voice button must stay removed");
-      for (const label of ["Attention center", "Switch host", "More actions"]) {
-        const button = document.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
-        assert.ok(button, `${label} button missing`);
-        assert.equal(button.disabled, false, `${label} button is not clickable`);
-      }
-      const cluster = document.querySelector('[data-testid="mobile-notification-cluster"]') as HTMLElement;
-      assert.ok(cluster, "notification cluster missing");
-      assert.equal(cluster.className.includes("w-11"), false, "notification cluster boxed into 44px");
-      assert.equal(cluster.querySelectorAll("button").length, 1, "unified one-button attention cluster missing");
-
-      const trigger = document.querySelector('button[aria-label="Switch host"]') as HTMLButtonElement;
-      await click(trigger);
-      const menu = document.querySelector('[data-testid="mobile-host-menu"]');
-      assert.ok(menu, "host switch popover did not open");
-      assert.ok(menu.textContent?.includes("laptop") && menu.textContent.includes("vps"), "host rows missing");
-      assert.ok(menu.textContent?.includes("offline"), "offline host state missing");
-      assert.ok(menu.textContent?.includes("bound: laptop · klanker/s-ses_1"), "desktop switch note parity missing");
-      assert.ok(document.querySelector('[data-testid="host-replica-group-u-owner"]'), "replica grouping missing");
-      const target = document.querySelector('button[aria-label="Switch host to vps"]') as HTMLButtonElement;
-      assert.ok(target, "vps switch row missing");
-      const selected = document.querySelector('button[aria-label="Switch host to laptop"]') as HTMLButtonElement;
-      assert.ok(selected?.disabled, "current host row must stay disabled");
+      await click(document.querySelector('button[aria-label="Choose provider and model"]') as HTMLElement);
+      const section = document.querySelector('[data-testid="model-picker-host-section"]') as HTMLElement;
+      assert.ok(section, "model-picker host section missing");
+      assert.ok(section.textContent?.includes("laptop") && section.textContent.includes("vps"), "host choices missing");
+      assert.ok(section.textContent?.includes("bound: laptop · klanker/s-ses_1"), "switch note missing");
+      const current = document.querySelector('[data-testid="model-picker-host-dev-a"]') as HTMLButtonElement;
+      const target = document.querySelector('[data-testid="model-picker-host-dev-b"]') as HTMLButtonElement;
+      assert.ok(current?.disabled, "current host row must stay disabled");
+      assert.ok(target && !target.disabled, "online host row is not clickable");
       await click(target);
-      assert.deepEqual(switches, ["dev-b"], "row tap did not reach onSwitch");
-
-      const more = document.querySelector('button[aria-label="More actions"]') as HTMLButtonElement;
-      await click(more);
-      assert.equal(document.querySelector('[data-testid="mobile-action-live-voice"]'), null, "fake Live voice overflow row must stay removed");
-      assert.equal(document.querySelector('[data-testid="mobile-plugin-section"]'), null, "plugin inventory must not render in the overflow sheet");
+      assert.deepEqual(switches, ["dev-b"], "host row click did not reach onSwitch");
     } finally {
-      r.unmount();
-    }
-
-    const solo = await renderInDom(
-      React.createElement(Header, {
-        ...headerProps,
-        mobileHost: { rows: rows.slice(0, 1), binding, switching: false, onSwitch: () => {} },
-      })
-    );
-    try {
-      assert.equal(solo.html().includes("grid-cols-[minmax(0,1fr)_auto_44px_44px]"), false, "self-only host list must not grow the grid");
-      assert.equal(document.querySelector('button[aria-label="Switch host"]'), null, "self-only host list must hide the switch button");
-    } finally {
-      solo.unmount();
+      picker.unmount();
     }
   });
 

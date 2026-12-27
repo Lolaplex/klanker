@@ -56,4 +56,10 @@ klanker = ["modules/*.json", "_web/**/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
-filterwarnings = ["error"]
+filterwarnings = [
+  "error",
+  # Raised whenever Python cleans up, so they would fail whichever test happens
+  # to run at that moment. Shown in the summary, never a red test.
+  "default::ResourceWarning",
+  "default::pytest.PytestUnraisableExceptionWarning",
+]
