@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Orchestrator with one lead per topic (`docs/ORCHESTRATION.md`): the lead hands out jobs to specialists, wakes up by itself when all of them are done, checks the results and either sends a job back or answers. Specialists may ask each other short questions; work is only given out by the lead.
+- External agents (Devin, Claude Code and others over ACP) lead topics and work as specialists like built-in models (`turn.py`): they get the same rules, their role text and the tools to hand out work.
 - Specialists keep what they learned in their role, `helper`, `researcher` and `reviewer` are built in, and an existing role is reused instead of created twice.
 - A topic shows its field: who works on it, what is running and what came back. Jobs appear as rows in the chat, their approvals too, with the name of the specialist who asks.
 - When the orchestrator is unsure which workspace a message belongs to, it asks in a popup. Topics are listed across workspaces, have a right-click menu (open, rename, done, archive), and the badge counts topics with news.

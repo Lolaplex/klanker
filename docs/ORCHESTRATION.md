@@ -13,6 +13,7 @@ you
 ```
 
 - **Lead.** Every ordinary chat turn is a lead turn (`AGENTS_ORCHESTRATOR_MODE=lead`). It has all tools, does small work itself and hands out the rest.
+- **External agents.** An agent over ACP (Devin, Claude Code) never sees our system prompt. `klanker.turn.prepare` sets its turn up, the relay sends the rules and the role text once per agent session, and the tool server offers `specialist_delegate` to a lead only.
 - **Topic.** A topic has one main chat: the first `thread` link of the mission. More chats are possible, never needed.
 - **Home.** The home session is an ordinary lead session with the router in front. A routed message leaves a `[route]` line at home and runs in the topic's main chat. There is no second engine.
 - **Job.** One delegated brief: a signed A2A message, a supervisor process, a job manifest `relay/runs/<task_id>/meta.json`, and the session `a2a-<task_id>`.

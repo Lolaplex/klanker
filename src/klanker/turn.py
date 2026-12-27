@@ -333,6 +333,41 @@ def apply_unbounded_env(args: list[str]) -> list[str]:
     return args
 
 
+def arm_job_tools(args: list[str]) -> None:
+    """Commands the harness tools of this turn call back into klanker with."""
+    # Gate env is armed unconditionally: the in-process hook covers this
+    # process, and delegate/persona children read the env template — a
+    # missing var runs their first host-local tool unbound (klanker#155).
+    os.environ.setdefault(
+        "AGENTS_SESSION_BIND_CMD",
+        f'"{sys.executable}" -m klanker.session _session-gate '
+        "{session} {tool}")
+    # The harness specialist tool runs in a fresh subprocess and cannot
+    # import klanker's canonical delegation lane. This argv-template seam
+    # hands every serve/web/Telegram/CLI turn the durable signed dispatcher.
+    os.environ.setdefault(
+        "AGENTS_SPECIALIST_DISPATCH_CMD",
+        f'"{sys.executable}" -m klanker.delegate_tool')
+    os.environ.setdefault("AGENTS_JOB_CMD", f'"{sys.executable}" -m klanker.job_cmd')
+    _sess = session_from_argv(args)
+    if _sess:
+        os.environ.setdefault("AGENTS_PARENT_SESSION", _sess)
+
+
+def prepare(args: list[str]) -> None:
+    """Set up a turn that a foreign ACP agent runs (``AGENTS_ACP_PREPARE``).
+
+    Such a turn never reaches :func:`main`; without this the agent does not
+    know that it leads a chat or works on a job, and has no tools for it.
+    """
+    from agents_workspace import Workspace
+
+    ws = Workspace.from_env()
+    os.environ.setdefault("AGENTS_MODULES_DIR", str(ws.modules))
+    apply_orchestrator_mode(ws, args)
+    arm_job_tools(args)
+
+
 def main(argv: list[str] | None = None) -> int:
     from pathlib import Path
 
@@ -373,23 +408,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: --system is not a readable file: {system}", file=sys.stderr)
         return 2
     propagate_turn_context(args)
-    # Gate env is armed unconditionally: the in-process hook covers this
-    # process, and delegate/persona children read the env template — a
-    # missing var runs their first host-local tool unbound (klanker#155).
-    os.environ.setdefault(
-        "AGENTS_SESSION_BIND_CMD",
-        f'"{sys.executable}" -m klanker.session _session-gate '
-        "{session} {tool}")
-    # The harness specialist tool runs in a fresh subprocess and cannot
-    # import klanker's canonical delegation lane. This argv-template seam
-    # hands every serve/web/Telegram/CLI turn the durable signed dispatcher.
-    os.environ.setdefault(
-        "AGENTS_SPECIALIST_DISPATCH_CMD",
-        f'"{sys.executable}" -m klanker.delegate_tool')
-    os.environ.setdefault("AGENTS_JOB_CMD", f'"{sys.executable}" -m klanker.job_cmd')
-    _sess = session_from_argv(args)
-    if _sess:
-        os.environ.setdefault("AGENTS_PARENT_SESSION", _sess)
+    arm_job_tools(args)
     apply_approval_env(telegram=False)
     try:
         from runner.loop import main as loop_main

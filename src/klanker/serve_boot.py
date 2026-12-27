@@ -360,6 +360,9 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
         "AGENTS_SPECIALIST_DISPATCH_CMD",
         f'"{sys.executable}" -m klanker.delegate_tool')
 
+    # Turns run by a foreign ACP agent get the same roles and tools.
+    os.environ.setdefault("AGENTS_ACP_PREPARE", "klanker.turn")
+
     if "AGENTS_RELAY_WEB_DIR" not in os.environ and "RELAY_STATIC_DIR" not in os.environ:
         from .web_assets import default_web_dir
 
