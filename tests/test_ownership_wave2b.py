@@ -410,7 +410,7 @@ def test_two_host_user_ws_catalog_auto_materializes_workspace(tmp_path):
     assert str(host_a.workspace("wsbeta").sync_policy) == "synced"
 
 
-def test_chat_projection_is_uid_stamped_user_plane_only(host_env):
+def test_chat_messages_are_not_copied_into_the_user_plane(host_env):
     from agents_store.db import connect
 
     from klanker.msgsync import project_traces
@@ -420,90 +420,49 @@ def test_chat_projection_is_uid_stamped_user_plane_only(host_env):
     ws = host.create("chatws")
     tdir = ws.dir / "traces"
     tdir.mkdir(parents=True)
-    day = tdir / "2026-11-22.jsonl"
-
-    def line(ts, content, actor_uid=""):
-        meta = {"role": "user", "content": content}
-        if actor_uid:
-            meta["actor"] = {"uid": actor_uid}
-        return {"ts": ts, "session": "s1", "type": "message", "metadata": meta}
-
-    day.write_text(
-        json.dumps(line("2026-11-22T10:00:00Z", "hello owner")) + "\n",
-        encoding="utf-8")
-    ws_conn = connect(ws.dir / "store.db")
-    try:
-        stats = project_traces(ws_conn, ws.dir, node="dev-a", ws_id=ws.id)
-        assert stats["projected"] == 1
-        assert not list(ws_conn.execute(
-            "SELECT e FROM v_current WHERE e LIKE 'chat_msg:%'"))
-    finally:
-        ws_conn.close()
-
-    user_conn = connect(host.users_dir / owner.id / "store.db")
-    try:
-        rows = {str(a): str(v) for a, v in user_conn.execute(
-            "SELECT a, v FROM v_current WHERE e LIKE 'chat_msg:%'")}
-        assert rows["chat_msg:uid"] == owner.id
-        assert rows["chat_msg:workspace_id"] == "chatws"
-        assert rows["chat_msg:content"] == "hello owner"
-        count_before = user_conn.execute(
-            "SELECT COUNT(DISTINCT e) FROM v_current WHERE e LIKE 'chat_msg:%'").fetchone()[0]
-    finally:
-        user_conn.close()
-    assert count_before == 1
-
-    # A foreign actor in the same shared workspace must never enter the
-    # owner's private continuum store.
-    with day.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(line(
-            "2026-11-22T10:01:00Z", "foreign", "u_other123456")) + "\n")
-    ws_conn = connect(ws.dir / "store.db")
-    try:
-        project_traces(ws_conn, ws.dir, node="dev-a", ws_id=ws.id)
-    finally:
-        ws_conn.close()
-    user_conn = connect(host.users_dir / owner.id / "store.db")
-    try:
-        count_after = user_conn.execute(
-            "SELECT COUNT(DISTINCT e) FROM v_current WHERE e LIKE 'chat_msg:%'").fetchone()[0]
-        assert count_after == 1
-    finally:
-        user_conn.close()
-
-
-def test_legacy_msg_rows_migrate_to_owner_user_plane(host_env):
-    from agents_store.db import connect
-
-    from klanker.msgsync import migrate_workspace_legacy_chat, project_session
-
-    host = host_env
-    owner = host.ensure_owner_user()
-    ws = host.create("legacychat")
+    (tdir / "2026-11-22.jsonl").write_text(json.dumps({
+        "ts": "2026-11-22T10:00:00Z", "session": "s1", "type": "message",
+        "metadata": {"role": "user", "content": "hello owner"},
+    }) + "\n", encoding="utf-8")
     conn = connect(ws.dir / "store.db")
     try:
-        project_session(conn, ws.dir, "legacy-session", [
-            type("Ev", (), {
-                "ts": "2026-11-22T10:00:00Z",
-                "session": "legacy-session",
-                "type": "message",
-                "metadata": {"role": "user", "content": "legacy hello"},
-            })(),
-        ], node="dev-a")
+        assert project_traces(conn, ws.dir, node="dev-a", ws_id=ws.id)["projected"] == 1
     finally:
         conn.close()
+    store = host.users_dir / owner.id / "store.db"
+    if store.is_file():
+        conn = connect(store)
+        try:
+            assert not conn.execute(
+                "SELECT 1 FROM datom WHERE v LIKE '%hello owner%'").fetchone()
+        finally:
+            conn.close()
 
-    stats = migrate_workspace_legacy_chat(host, ws, node="dev-a", uid=owner.id)
-    assert stats["projected"] == 1
-    user_conn = connect(host.users_dir / owner.id / "store.db")
+
+def test_a_leftover_chat_copy_is_not_owner_content(host_env):
+    """It must not turn two computers of one person into a conflict."""
+    from agents_store.db import connect
+
+    from klanker.ownership import user_store_only_derivable_control_plane
+    from klanker.store_domains import ensure_domains
+
+    owner = host_env.ensure_owner_user()
+    path = host_env.users_dir / owner.id / "store.db"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = connect(path)
     try:
-        rows = {str(a): str(v) for a, v in user_conn.execute(
-            "SELECT a, v FROM v_current WHERE e LIKE 'chat_msg:%'")}
-        assert rows["chat_msg:uid"] == owner.id
-        assert rows["chat_msg:workspace_id"] == "legacychat"
-        assert rows["chat_msg:content"] == "legacy hello"
+        ensure_domains(conn)
+        tx = conn.execute(
+            "INSERT INTO tx (op, agent, wrapper) VALUES ('assert','old','sync')").lastrowid
+        entity = "chat_msg:u/w/s/k"
+        conn.execute("INSERT INTO entity (id, created_tx) VALUES (?, ?)", (entity, tx))
+        conn.execute(
+            "INSERT INTO datom (e, a, v, tx, added, ord)"
+            " VALUES (?, 'chat_msg:content', 'old', ?, 1, '000000000001')", (entity, tx))
+        conn.commit()
     finally:
-        user_conn.close()
+        conn.close()
+    assert user_store_only_derivable_control_plane(owner) is True
 
 
 def test_uid_turn_lease_is_workspace_wide_across_sessions(host_env, monkeypatch, tmp_path):
@@ -602,48 +561,6 @@ def test_user_sync_replicates_main_client_profile(tmp_path):
     assert replicated["system_prompt"] == "terse"
     assert replicated["voice_profile"] == {"voice": "v"}
     assert replicated["created_at"] == profile["created_at"]
-
-
-def test_user_sync_replicates_canonical_chat_datoms(tmp_path):
-    from agents_store.db import connect
-
-    from klanker.msgsync import project_chat_message
-    from klanker.store_domains import ensure_domains
-    from klanker.usersync import UserSync
-
-    uid = "u_test"
-    dir_a = tmp_path / "chat-user-a"
-    dir_b = tmp_path / "chat-user-b"
-    dir_a.mkdir()
-    dir_b.mkdir()
-    conn = connect(dir_a / "store.db")
-    try:
-        ensure_domains(conn)
-        assert project_chat_message(
-            conn, "dev-a", uid, "ws1", "s1", "k1", "user", "hello",
-            "2026-11-22T10:00:00Z", {}) == "projected"
-    finally:
-        conn.close()
-
-    a2b, b2a = [], []
-    a = UserSync(uid, dir_a, "dev-a", "dev-b",
-                 lambda k, p: a2b.append((k, p)), origin_only=True)
-    b = UserSync(uid, dir_b, "dev-b", "dev-a",
-                 lambda k, p: b2a.append((k, p)))
-    try:
-        pump_user_sync(a, b, a2b, b2a)
-    finally:
-        a.close()
-        b.close()
-    conn = connect(dir_b / "store.db")
-    try:
-        row = {str(a): str(v) for a, v in conn.execute(
-            "SELECT a, v FROM v_current WHERE e LIKE 'chat_msg:%'")}
-        assert row["chat_msg:uid"] == uid
-        assert row["chat_msg:workspace_id"] == "ws1"
-        assert row["chat_msg:content"] == "hello"
-    finally:
-        conn.close()
 
 
 def test_derivable_control_plane_rows_do_not_count_as_owner_content(host_env):
