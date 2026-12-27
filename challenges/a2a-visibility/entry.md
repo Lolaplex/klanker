@@ -20,3 +20,5 @@ Send one with the dispatcher off and look at interface and doctor.
 ## Notes
 
 Routing telemetry from the same card exists.
+
+Progress: the doctor now warns when mail waits while the dispatcher is off (`doctor._waiting_agent_mail`). Open: the same in the interface.
