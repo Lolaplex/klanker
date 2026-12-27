@@ -176,9 +176,6 @@ test("runHostSwitch: 409 wip_unpushed prompts confirm, retries with force:true",
     { host: "dev-b", force: true },
   ]);
   assert.equal(confirmed.length, 1);
-  assert.match(confirmed[0], /unpushed wip/i);
-  assert.match(confirmed[0], /switch/i);
-  assert.match(confirmed[0], /anyway/i);
   assert.equal(out.switched, true);
   assert.equal(out.forced, true);
   assert.equal(out.note, "bound: vps · klanker/s-s1");
@@ -213,7 +210,7 @@ test("runHostSwitch: lease_held refuses without a confirm", async () => {
   assert.equal(confirmFired, false);
   assert.equal(out.switched, false);
   assert.equal(out.refused?.reason, "lease_held");
-  assert.match(out.note, /lease held by dev-a/);
+  assert.doesNotMatch(out.note, /dev-a|lease/, "no device id or internal word");
 });
 
 test("classifySwitch: host_offline under failover none is confirmable, standby refuses", () => {
@@ -230,15 +227,11 @@ test("classifySwitch: host_offline under failover none is confirmable, standby r
   assert.equal(classifySwitch(null).kind, "refused");
 });
 
-test("confirmMessage + checkpointBranch carry the contract phrases", () => {
+test("confirmMessage names the target and the branch that keeps the work", () => {
   assert.equal(checkpointBranch("ses_abc123"), "klanker/s-ses_abc123");
   const wip = confirmMessage("wip_unpushed", "s1", "vps");
-  assert.match(wip, /unpushed wip/i);
-  assert.match(wip, /switch.*anyway/i);
-  assert.match(wip, /klanker\/s-s1/);
-  const off = confirmMessage("host_offline", "s1", "vps");
-  assert.match(off, /host offline/i);
-  assert.match(off, /switch.*anyway/i);
+  assert.ok(wip.includes("vps") && wip.includes("klanker/s-s1"));
+  assert.ok(confirmMessage("host_offline", "s1", "vps").includes("vps"));
 });
 
 // --- provider scope: never mix host A's providers into host B's chat ------

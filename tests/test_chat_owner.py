@@ -240,7 +240,9 @@ def test_own_part_of_a_taken_over_chat_becomes_a_chat(ws, pair, monkeypatch):
     _say(ws.traces, "assistant", "late answer", at(2))
 
     here.settle_takeovers()
-    assert _texts(here.conn) == ["together", "peer"]
+    from klanker.fork import BRANCH_NOTE
+
+    assert _texts(here.conn) == ["together", BRANCH_NOTE, "peer"]
     (branch, title), = announced
     assert title == "together"
     assert _texts(here.conn, branch) == ["together", "mine", "answer", "late answer"]
@@ -319,3 +321,13 @@ def test_fork_includes_messages_written_on_another_computer(ws, pair):
             TraceStore(ws.traces).get_events_for_session(sid)]
     assert [r["metadata"]["content"] for r in union_events(ws, sid, rows)] \
         == ["together", "from-peer"]
+
+
+def test_unreadable_store_refuses_instead_of_guessing(ws, monkeypatch):
+    def broken(*_a, **_k):
+        raise RuntimeError("database is locked")
+
+    (ws.dir / "store.db").touch()
+    monkeypatch.setattr(msgsync, "session_messages", broken)
+    with pytest.raises(RuntimeError):
+        rd._resolve_target(SID, "w1")

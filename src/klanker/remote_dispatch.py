@@ -388,9 +388,11 @@ def _fleet_route(host_id: str) -> str:
         return next((i for i in ids if i in connected),
                     next((i for i in ids if i in active),
                          str(row.get("device_id") or ids[-1])))
-    except Exception:  # noqa: BLE001 - unknown machine, caller decides
-        log.debug("fleet route lookup failed for %s", host_id, exc_info=True)
-        return ""
+    except Exception:  # noqa: BLE001 - unreadable is not "unknown"
+        # The id itself is not reachable, so the prompt is refused with
+        # host_offline instead of running here unnoticed.
+        log.warning("fleet route lookup failed for %s", host_id, exc_info=True)
+        return host_id
 
 
 def chat_owner_enforced() -> bool:
@@ -413,21 +415,23 @@ def _owner_applies(ws) -> bool:
 
 
 def _last_message_host(session_id: str, ws_id: str) -> str:
-    """Host that projected the newest live message of a session."""
+    """Host that projected the newest live message of a session.
+
+    A store that cannot be read raises: a guess here would run the prompt on
+    the wrong computer and record that one as the owner.
+    """
     from agents_store.db import connect
 
     from .msgsync import session_messages
 
     ws = _ws_obj(ws_id)
-    if ws is None:
+    if ws is None or not (ws.dir / "store.db").is_file():
         return ""
     conn = None
     try:
         conn = connect(ws.dir / "store.db", check_same_thread=False)
         rows = session_messages(conn, session_id)
         return str(rows[-1].get("host") or "") if rows else ""
-    except Exception:  # noqa: BLE001 - no projection, no derived owner
-        return ""
     finally:
         if conn is not None:
             conn.close()

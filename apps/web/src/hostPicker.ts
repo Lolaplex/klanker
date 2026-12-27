@@ -7,6 +7,7 @@
  * workspace did not grant. Pure functions only: no DOM, no fetch — the
  * api/dialog seams are injected so everything runs under node --test.
  */
+import { t } from "./i18n";
 import type {
   ChatMessage,
   RelayEvent,
@@ -343,14 +344,14 @@ export function confirmMessage(
   session: string,
   hostLabel: string
 ): string {
-  const target = hostLabel ? ` to ${hostLabel}` : "";
+  const label = hostLabel || t("another computer");
   if (reason === "wip_unpushed") {
-    return (
-      `Unpushed WIP on the current host — switch${target} anyway? ` +
-      `The ${checkpointBranch(session)} checkpoint keeps the work on the old host.`
+    return t(
+      "The computer of this chat has code changes that were not uploaded. Move the chat to {label} anyway? They stay there in the branch {branch}.",
+      { label, branch: checkpointBranch(session) }
     );
   }
-  return `Host offline — switch${target} anyway? Any unpushed work stays on the old host.`;
+  return t("The computer of this chat is off. Move the chat to {label} anyway? Code changes that were not uploaded stay there.", { label });
 }
 
 export interface SwitchRunResult {
@@ -383,8 +384,10 @@ export async function runHostSwitch(args: {
     refused: { kind: "refused", reason: o.reason, holder: o.holder },
     note:
       o.reason === "lease_held"
-        ? `lease held by ${o.holder || "another device"} — try again when the run ends`
-        : `switch refused: ${o.reason}`,
+        ? t("An answer is still running on the other computer. Try again when it is done.")
+        : o.reason === "checkpoint_failed"
+          ? t("The code changes of this chat could not be saved, so it stays where it is.")
+          : t("This chat could not be moved: {reason}", { reason: o.reason.replace(/_/g, " ") }),
   });
 
   const first = classifySwitch(await args.post(ws, session, host, false));

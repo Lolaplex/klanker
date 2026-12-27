@@ -19,6 +19,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("klanker")
 
+#: Left in the original chat. The web client translates this exact text.
+BRANCH_NOTE = ("Part of this chat was written on another computer without "
+               "contact. It is now a chat of its own, marked with \u21b3.")
+
 
 def fork_session(
     source: str,
@@ -114,7 +118,8 @@ def branch_diverged(conn, ws, session_id: str, *,
     Returns (new session id, title of the original) or two empty strings.
     """
     from .msgsync import (_fresh_ord, _ms, _refresh_session, actor, ingest,
-                          next_seq, project_traces, session_messages)
+                          next_seq, project_event, project_traces,
+                          session_messages)
     from .remote_dispatch import _fleet_route, _lease_holder, _own_device_ids
     from .session import bind_session
 
@@ -129,7 +134,8 @@ def branch_diverged(conn, ws, session_id: str, *,
     project_traces(conn, ws.dir, traces_dir=ws.traces, node=node,
                    ws_id=str(ws.id))
     late = [m for m in session_messages(conn, session_id)
-            if (_ms(str(m.get("ts") or "")) or 0) > since]
+            if (_ms(str(m.get("ts") or "")) or 0) > since
+            and m.get("text") != BRANCH_NOTE]
     mine = [m for m in late if m.get("host") == node]
     if not mine:
         return "", ""
@@ -152,6 +158,11 @@ def branch_diverged(conn, ws, session_id: str, *,
     origin = actor("proj", node, session_id)
     ingest(conn, origin, next_seq(conn, origin), _fresh_ord(conn, node),
            [(m["e"], "msg:deleted", "true", True) for m in mine])
+    from agents_traces.models import TraceEvent
+
+    project_event(conn, node, TraceEvent(
+        ts=str(mine[0]["ts"]), session=session_id, type="message",
+        metadata={"role": "system", "content": BRANCH_NOTE}))
     _refresh_session(conn, session_id, node)
     return sid, title
 
