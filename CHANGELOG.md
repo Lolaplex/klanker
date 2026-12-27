@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Every chat belongs to one computer: the first message decides, and older chats belong to the computer that wrote their last message. Messages from other devices run there. If it is off, the chat says so and offers "Continue here" (`remote_dispatch.py`, `hostPicker.ts`). `KLANKER_CHAT_OWNER=0` turns it off.
+- If a chat went on at two computers without contact, the part written on the replaced one becomes its own chat, with a notice (`fork.py`). The original chat keeps a line that says so. Forking a chat now also copies messages written on another device.
+- The "Continue here" button stays until it is used; the next sync used to remove it together with the refused prompt.
+- Moving a chat to another computer explains a refusal in plain words. If the owner of a chat cannot be looked up, the prompt is refused instead of running on the wrong computer.
 - Phone: the Chat/Orchestrator switch is always visible in the header, and Chats, Chat and More keep their place in the tab bar in both modes, so the chat list is reachable from the orchestrator too. Search sits in the chat list. Rows and buttons are finger-sized, topic titles are readable and topic rows no longer run off the screen.
 - Orchestrator with one lead per topic (`docs/ORCHESTRATION.md`): the lead hands out jobs to specialists, wakes up by itself when all of them are done, checks the results and either sends a job back or answers. Specialists may ask each other short questions; work is only given out by the lead.
 - External agents (Devin, Claude Code and others over ACP) lead topics and work as specialists like built-in models (`turn.py`): they get the same rules, their role text and the tools to hand out work.

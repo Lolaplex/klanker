@@ -186,6 +186,16 @@ describe("eventsToMessages", () => {
 });
 
 describe("mergeMessages", () => {
+  it("keeps a refused prompt and its bubble until the chat moves on", () => {
+    const row = (id: string, role: "user" | "klanker", content: string, minute: number, more = {}) =>
+      ({ id, role, content, timestamp: `2026-12-27T10:0${minute}:00Z`, ...more }) as ChatMessage;
+    const server = [row("s1", "user", "hello", 0), row("s2", "klanker", "hi", 1)];
+    const local = [...server, row("u", "user", "next", 2), row("e", "klanker", "offline", 2, { error: true, ownerOffline: true })];
+    assert.deepEqual(mergeMessages(local, server).map((m) => m.id), ["s1", "s2", "u", "e"]);
+    const later = [...server, row("s3", "user", "from the phone", 3)];
+    assert.deepEqual(mergeMessages(local, later).map((m) => m.id), ["s1", "s2", "s3"]);
+  });
+
   it("does not collapse identical text from two attributed humans", () => {
     const alice: ChatMessage = {
       id: "evt_a",

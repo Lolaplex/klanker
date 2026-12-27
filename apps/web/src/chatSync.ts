@@ -151,7 +151,8 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
         normalizeArtifactList((event as Record<string, unknown>).artifacts),
         normalizeArtifactList(metadata.binary_refs)
       );
-      const body = String(metadata.content ?? "");
+      const raw = String(metadata.content ?? "");
+      const body = metadata.role === "system" ? t(raw) : raw;
       const interrupted = metadata.role !== "user"
         ? (["stopped", "failed", "restart"] as const).find((state) => state === metadata.interrupted)
         : undefined;
@@ -277,7 +278,13 @@ export function mergeMessages(local: ChatMessage[], server: ChatMessage[]): Chat
     }
     return m.content.length > 0 || state.streaming;
   };
-  const extra = local.filter(keepTransient);
+  // A prompt the chat's own computer could not take never reaches a server.
+  // The last one stays with its "Continue here" bubble until the chat moves on.
+  const refusedAt = local.map((m) => !!m.ownerOffline).lastIndexOf(true);
+  const refused = refusedAt < 0 ? [] : local.slice(Math.max(0, refusedAt - 1), refusedAt + 1);
+  const refusedTs = Date.parse(refused[0]?.timestamp || "");
+  const movedOn = server.some((m) => Date.parse(m.timestamp || "") > refusedTs);
+  const extra = local.filter((m) => keepTransient(m) || (!movedOn && refused.includes(m)));
   if (!server.length) return extra;
   // Client-side per-message metadata (latency, thinking, token usage) is
   // never re-emitted by the server sync — carry it over onto the replacing

@@ -329,7 +329,7 @@ def _b_session_fork(kernel, params, _caller, scope):
     from .fork import fork_session
 
     try:
-        sid = fork_session(source, new_id or "", traces_dir=Path(ws.traces), through_message=through)
+        sid = fork_session(source, new_id or "", ws=ws, through_message=through)
     except ValueError as exc:
         msg = str(exc)
         code = "not_found" if "unknown or empty" in msg else "invalid_request"

@@ -11,6 +11,7 @@ anchors:
   - klanker:src/klanker/remote_dispatch.py:turn_lease_guard
   - klanker:src/klanker/warm_worker.py:execute_turn
   - klanker:src/klanker/interrupted_turns.py:recover_on_boot
+  - klanker:src/klanker/fork.py:branch_diverged
   - agents-harness:runner/delegate.py:spawn
   - agents-harness:runner/personas.py:list_personas
   - agents-relay:src/agents_relay/run_supervisor.py:RunSupervisor
@@ -41,8 +42,11 @@ Turn dispatch chooses the execution host for a prompt, forwards only to the auth
 10. A turn that ends without an answer (stopped, failed, serve gone) is closed by `interrupted_turns`: the streamed part becomes an assistant row marked `interrupted`. After a crash or restart the next boot records it and lets a turn younger than 30 minutes continue once; a turn the user stopped is never continued.
 11. A turn may start others (`persona.ask`, `specialist.delegate`). They inherit provider, model and reasoning of the starting turn through `AGENTS_TURN_*`. Specialists are found on disk and as synced `persona:*` rows, so one made on another device answers here too.
 
+12. When a synced `session:host` names a new owner, the losing device settles it on its next sync tick (`WsSync.settle_takeovers`). Messages it wrote after the takeover move into a chat of their own (`fork.py:branch_diverged`), after a turn that still runs there has ended. Pending ones are kept on disk per peer, so a restart does not lose them. What it wrote before the takeover stays in the chat, because it owned the chat then.
+
 ## Invariants
 
+- A chat has one history. Work done in parallel on a replaced owner becomes a branch, never an interleaved transcript and never lost.
 - A bound but unreachable host is `503 host_offline` or `409 wip_unpushed`, never silent local execution.
 - Takeover happens only through an explicit host switch, not inference. A refused prompt offers it in the chat ("Continue here"), which posts `host: "self"`.
 - Forwarded caller role and actor tuples narrow authority; crossing a hub can never widen a guest into host execution.
