@@ -167,3 +167,123 @@ def test_claimed_chat_gets_its_worktree_at_the_first_coding_tool(
         conn.close()
     assert (view["host"], view["repo"]) == ("dev-self", "repo")
     assert view["branch"]
+
+
+# -- one chat continued on two computers --------------------------------------
+
+def _say(traces, role, text, ts):
+    from agents_traces.models import TraceEvent
+    from agents_traces.store import TraceStore
+
+    TraceStore(traces).append(TraceEvent(
+        session=SID, type="message", ts=ts, event_id=f"evt_{text}",
+        origin_class="first_party", transport="local",
+        sync_scope="workspace", metadata={"role": role, "content": text}))
+
+
+def _texts(conn, sid=SID):
+    return [m["text"] for m in msgsync.session_messages(conn, sid)]
+
+
+@pytest.fixture
+def pair(ws, tmp_path, monkeypatch):
+    """This computer ("host_me") and a peer, linked by the real sync code."""
+    from datetime import datetime, timedelta, timezone
+
+    from klanker import wssync
+
+    ws.host.update_workspace("w1", sync_policy="synced")
+    monkeypatch.setattr(rd, "_hub_lease_snapshot", lambda: [])
+    frames = []
+    here = wssync.WsSync("w1", ws.dir, "host_me", "hub", lambda *_f: None)
+    here.local_node = "host_me"
+    peer_dir = tmp_path / "peer"
+    peer = wssync.WsSync("w1", peer_dir, PEER, "host_me",
+                         lambda kind, p: frames.append((kind, p)))
+    now = datetime.now(timezone.utc)
+
+    def at(seconds):
+        return (now + timedelta(seconds=seconds)).isoformat()
+
+    _say(ws.traces, "user", "together", at(-60))
+    msgsync.project_traces(here.conn, ws.dir, traces_dir=ws.traces,
+                           node="host_me", ws_id="w1")
+    bind_session(here.conn, SID, "dev-self", node="host_me")
+
+    def deliver():
+        peer.drain()
+        for kind, payload in frames:
+            if kind == "op":
+                here.on_op(payload)
+        frames.clear()
+
+    yield here, peer, at, deliver
+    here.conn.close()
+    peer.conn.close()
+
+
+def test_own_part_of_a_taken_over_chat_becomes_a_chat(ws, pair, monkeypatch):
+    here, peer, at, deliver = pair
+    announced = []
+    monkeypatch.setattr("klanker.fork.announce_branch",
+                        lambda _ws, sid, title: announced.append((sid, title)))
+    # The peer takes over; both computers go on writing without contact.
+    msgsync.ensure_domain(peer.conn)
+    bind_session(peer.conn, SID, "dev-new", node=PEER)
+    _say(peer.ws_dir / "traces", "user", "peer", at(1))
+    msgsync.project_traces(peer.conn, peer.ws_dir, node=PEER, ws_id="w1")
+    _say(ws.traces, "user", "mine", at(0.5))
+    _say(ws.traces, "assistant", "answer", at(0.6))
+    deliver()
+    learned = at(2)
+    here._takeovers = dict.fromkeys(here._takeovers, learned)
+    assert here._takeovers == {SID: learned}
+
+    here.settle_takeovers()
+    assert _texts(here.conn) == ["together", "peer"]
+    (branch, title), = announced
+    assert title == "together"
+    assert _texts(here.conn, branch) == ["together", "mine", "answer"]
+    assert session_view(here.conn, branch)["host"] == "dev-self"
+    assert session_view(here.conn, SID)["host"] == "dev-new"
+
+    here._takeovers = {SID: learned}
+    here.settle_takeovers()
+    assert len(announced) == 1
+
+
+def test_takeover_without_own_messages_changes_nothing(ws, pair):
+    here, peer, _at, deliver = pair
+    msgsync.ensure_domain(peer.conn)
+    bind_session(peer.conn, SID, "dev-new", node=PEER)
+    deliver()
+    here.settle_takeovers()
+    assert _texts(here.conn) == ["together"]
+    assert msgsync.list_sessions(here.conn) == [SID]
+
+
+def test_running_turn_postpones_the_branch(ws, pair, monkeypatch):
+    here, _peer, at, _deliver = pair
+    here._takeovers = {SID: at(0)}
+    monkeypatch.setattr(rd, "_active_lease",
+                        lambda *_a: {"holder": "dev-self"})
+    here.settle_takeovers()
+    assert SID in here._takeovers
+
+
+def test_fork_includes_messages_written_on_another_computer(ws, pair):
+    from agents_relay.storeproj import union_events
+
+    from klanker.fork import fork_session
+
+    here, peer, at, deliver = pair
+    _say(peer.ws_dir / "traces", "assistant", "from-peer", at(1))
+    msgsync.project_traces(peer.conn, peer.ws_dir, node=PEER, ws_id="w1")
+    deliver()
+    sid = fork_session(SID, ws=ws.host.workspace("w1"))
+    from agents_traces.store import TraceStore
+
+    rows = [e.to_dict() for e in
+            TraceStore(ws.traces).get_events_for_session(sid)]
+    assert [r["metadata"]["content"] for r in union_events(ws, sid, rows)] \
+        == ["together", "from-peer"]

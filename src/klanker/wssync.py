@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 
 from agents_store.db import connect
@@ -969,6 +970,14 @@ def _batch_touches(envelopes, prefixes: tuple[str, ...]) -> bool:
     return False
 
 
+def _batch_entities(envelopes, attr: str) -> set[str]:
+    """Entities a batch writes ``attr`` on."""
+    return {str(d.get("e") or "")
+            for env in envelopes if isinstance(env, dict)
+            for d in (env.get("datoms") or [])
+            if isinstance(d, dict) and d.get("a") == attr}
+
+
 def _batch_scrubs(envelopes, entity_prefixes: tuple[str, ...]) -> bool:
     """True when a replicated hard-scrub envelope targets these entities.
 
@@ -1049,6 +1058,8 @@ class WsSync:
         # each other's acked state (klanker#146).
         self.book = book or PeerBook(Path(ws_dir) / "sync_peers.json")
         self.seen = BoundedSeen()
+        # session -> when this device learned that another one took it over
+        self._takeovers: dict[str, str] = {}
         self.event_seen = BoundedSeen()
         self._forward_events = forward_events
         # Scrub authority hook (klanker#325): None = unrestricted (spoke
@@ -1515,6 +1526,37 @@ class WsSync:
             except OSError:
                 pass
 
+    def settle_takeovers(self) -> None:
+        """Give this device's own part of a taken-over chat its own chat.
+
+        Runs from the tick, never from the receive path, and waits for a turn
+        that is still running here.
+        """
+        if not self._takeovers:
+            return
+        from .fork import announce_branch, branch_diverged
+        from .remote_dispatch import (_active_lease, _own_device_ids,
+                                      _owner_applies, _ws_obj)
+
+        ws = _ws_obj(self.ws_id)
+        if not _owner_applies(ws):
+            self._takeovers.clear()
+            return
+        for session_id, learned in list(self._takeovers.items()):
+            holder = str(_active_lease(self.ws_id, session_id)
+                         .get("holder") or "")
+            if holder and holder in _own_device_ids():
+                continue
+            with self._db:
+                sid, title = branch_diverged(
+                    self.conn, ws, session_id,
+                    node=self.local_node, until=learned)
+            self._takeovers.pop(session_id, None)
+            if sid:
+                log.info("ws %s: %s continued on two devices, branched %s",
+                         self.ws_id, session_id, sid)
+                announce_branch(ws, sid, title)
+
     @staticmethod
     def _covered_by_op_log(event: dict) -> bool:
         """A plain chat message already travels as signed ``msg:*`` rows.
@@ -1904,6 +1946,10 @@ class WsSync:
                               ("msg:", "session:")):
                 _emit_local_event("session.changed", {"source": "sync"},
                                   workspace=self.ws_id)
+            for entity in _batch_entities(
+                    payload.get("envelopes") or [], "session:host"):
+                self._takeovers[entity.split(":", 1)[-1]] = \
+                    datetime.now(timezone.utc).isoformat()
             if _batch_touches(payload.get("envelopes") or [],
                               ("persona:",)):
                 _emit_local_event("persona.changed", {"source": "sync"},
@@ -3993,6 +4039,12 @@ class SyncRuntime:
                 self._project_msgs(w)
             except Exception as exc:  # noqa: BLE001
                 log.warning("ws %s: msg projection failed: %s", w.ws_id, exc)
+        for w in workers:
+            try:
+                w.settle_takeovers()
+            except Exception as exc:  # noqa: BLE001 - next tick retries
+                log.warning("ws %s: takeover settling failed: %s",
+                            w.ws_id, exc)
         drain_workers = list(workers)
         if len(drain_workers) > 1:
             with concurrent.futures.ThreadPoolExecutor(

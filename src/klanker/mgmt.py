@@ -2164,7 +2164,7 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
             sid = fork_session(
                 src,
                 new_id,
-                traces_dir=ws.traces,
+                ws=ws,
                 through_message=body.get("through_message"),
             )
         except ValueError as exc:
