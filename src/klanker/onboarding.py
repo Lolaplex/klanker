@@ -53,6 +53,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from . import speech
+
 ONBOARDING_ATTR = "user:onboarding"
 USER_ID_ATTR = "user:id"
 STEPS = ("intro", "questionnaire", "setup", "persona")
@@ -68,8 +70,6 @@ GOAL_LIMIT = 500
 PROVIDER_LIMIT = 80
 MODEL_LIMIT = 120
 URL_LIMIT = 300
-STT_PROVIDERS = ("groq", "openai", "local-whisper", "faster-whisper")
-TTS_PROVIDERS = ("groq", "openai", "azure", "local")
 EMBED_PROVIDERS = ("off", "local-http", "fastembed")
 _USER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
 _KEY_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
@@ -346,21 +346,6 @@ def _importable(module: str) -> bool:
         return False
 
 
-def _secret_present(*names: str) -> bool:
-    for name in names:
-        if os.environ.get(name, "").strip():
-            return True
-    try:
-        from agents_workspace import resolve_secret
-
-        for name in names:
-            if resolve_secret(name, scope="host").strip():
-                return True
-    except Exception:  # noqa: BLE001 - vault absence means not configured
-        return False
-    return False
-
-
 def _setup_values(record: dict[str, Any] | None) -> dict[str, Any]:
     setup = (record or {}).get("setup")
     return setup if isinstance(setup, dict) else {}
@@ -374,38 +359,12 @@ def _choice(record: dict[str, Any] | None, key: str, env_name: str, default: str
     return value or default
 
 
-def _canonical_stt(provider: str) -> str:
-    return "local-whisper" if provider == "faster-whisper" else provider
+def _speech_probe(state: dict[str, Any]) -> tuple[bool, str]:
+    return state["ready"], f"{state['provider']} ready" if state["ready"] else state["reason"]
 
 
-def _stt_probe(cfg, record: dict[str, Any] | None = None) -> tuple[bool, str]:
-    provider = _canonical_stt(_choice(record, "stt_provider", "KLANKER_STT_PROVIDER", "groq"))
-    if provider == "groq":
-        ok = bool(cfg is not None and str(getattr(cfg, "groq_api_key", "") or "").strip()) or _secret_present("GROQ_API_KEY")
-        return ok, "Groq Whisper key saved" if ok else "Groq Whisper needs GROQ_API_KEY"
-    if provider == "openai":
-        ok = _secret_present("OPENAI_API_KEY")
-        return ok, "OpenAI transcription key saved" if ok else "OpenAI transcription needs OPENAI_API_KEY"
-    if provider == "local-whisper":
-        ok = _importable("faster_whisper")
-        model = os.environ.get("KLANKER_STT_MODEL", "").strip() or os.environ.get("KLANKER_WHISPER_MODEL", "").strip() or "small"
-        return ok, f"local faster-whisper {model}" if ok else "local-whisper needs the faster_whisper package"
-    return False, f"Unknown STT provider {provider!r}"
-
-
-def _local_tts_base_url() -> str:
-    explicit = os.environ.get("KLANKER_TTS_BASE_URL", "").strip() or os.environ.get("VOICE_BASE_URL", "").strip()
-    if explicit:
-        return explicit.rstrip("/")
-    try:
-        from agents_voice.config import load_config
-
-        configured = str(load_config().base_url or "").strip()
-        if configured:
-            return configured.rstrip("/")
-    except Exception:  # noqa: BLE001 - config absence means the packaged default
-        pass
-    return "http://127.0.0.1:8880/v1"
+def _stt_probe(record: dict[str, Any] | None = None) -> tuple[bool, str]:
+    return _speech_probe(speech.listening(_choice(record, "stt_provider", "KLANKER_STT_PROVIDER", "")))
 
 
 def _openai_models_probe(base_url: str, *, timeout: float = 1.5) -> tuple[bool, str]:
@@ -426,24 +385,8 @@ def _openai_models_probe(base_url: str, *, timeout: float = 1.5) -> tuple[bool, 
         return False, f"endpoint unreachable · {exc}"
 
 
-def _tts_probe(cfg, record: dict[str, Any] | None = None) -> tuple[bool, str]:
-    provider = _choice(record, "tts_provider", "KLANKER_TTS_PROVIDER", "groq")
-    if provider == "groq":
-        ok = bool(cfg is not None and str(getattr(cfg, "groq_api_key", "") or "").strip()) or _secret_present("GROQ_API_KEY")
-        return ok, "Groq TTS key saved" if ok else "Groq TTS needs GROQ_API_KEY"
-    if not _importable("agents_voice"):
-        return False, f"{provider} TTS needs agents-voice installed"
-    if provider == "openai":
-        ok = _secret_present("OPENAI_API_KEY")
-        return ok, "OpenAI TTS key saved" if ok else "OpenAI TTS needs OPENAI_API_KEY"
-    if provider == "azure":
-        ok = _secret_present("AZURE_SPEECH_KEY", "AZURE_TTS_KEY")
-        return ok, "Azure Speech key saved" if ok else "Azure TTS needs AZURE_SPEECH_KEY"
-    if provider == "local":
-        url = _local_tts_base_url()
-        ok, detail = _openai_models_probe(url)
-        return ok, f"local OpenAI-compatible endpoint {url} · {detail}"
-    return False, f"Unknown TTS provider {provider!r}"
+def _tts_probe(record: dict[str, Any] | None = None) -> tuple[bool, str]:
+    return _speech_probe(speech.speaking(_choice(record, "tts_provider", "KLANKER_TTS_PROVIDER", "")))
 
 
 def _fts5_available() -> bool:
@@ -596,8 +539,8 @@ def _setup_descriptors() -> dict[str, list[tuple[str, str, Any]]]:
                     _llm_detail(providers),
                 ),
             ),
-            ("stt", "STT", lambda cfg, _h, _p: _secret_probe(cfg, "groq_api_key", "Groq key")),
-            ("tts", "TTS", lambda cfg, _h, _p: _secret_probe(cfg, "groq_api_key", "Groq key")),
+            ("stt", "STT", lambda _c, _h, _p: _stt_probe()),
+            ("tts", "TTS", lambda _c, _h, _p: _tts_probe()),
             ("vectordb", "Vector DB", lambda _c, _h, _p: (False, "Not set up")),
             ("mcp", "MCP / Skills", lambda _c, host, _p: _mcp_probe(host)),
             (
@@ -656,9 +599,9 @@ def setup_items(*, workspace: str = "", record: dict[str, Any] | None = None) ->
         rows = []
         for item_id, label, probe in descriptors:
             if item_id == "stt":
-                configured, detail = _stt_probe(cfg, record)
+                configured, detail = _stt_probe(record)
             elif item_id == "tts":
-                configured, detail = _tts_probe(cfg, record)
+                configured, detail = _tts_probe(record)
             elif item_id == "vectordb":
                 configured, detail = _vectordb_probe(record)
             elif item_id == "mcp":
@@ -826,8 +769,8 @@ def submit_setup(
         if not skip:
             stored["provider"] = _provider(answers.get("provider"))
             stored["provider_model"] = _model_name(answers.get("provider_model"))
-            stored["stt_provider"] = _provider_choice(answers.get("stt_provider"), STT_PROVIDERS, "STT")
-            stored["tts_provider"] = _provider_choice(answers.get("tts_provider"), TTS_PROVIDERS, "TTS")
+            stored["stt_provider"] = _provider_choice(answers.get("stt_provider"), speech.STT_PROVIDERS, "STT")
+            stored["tts_provider"] = _provider_choice(answers.get("tts_provider"), speech.TTS_PROVIDERS, "TTS")
             stored["vectordb_provider"] = _provider_choice(answers.get("vectordb_provider"), EMBED_PROVIDERS, "embedding")
             stored["vectordb_url"] = _vectordb_url(answers.get("vectordb_url"))
             stored["vectordb_model"] = _model_name(answers.get("vectordb_model"))
@@ -994,6 +937,8 @@ def apply_progress(
     nxt = apply_action(current, action, page=page, answers=answers, host=host, workspace=workspace)
     _save(host, nxt)
     apply_setup_env(nxt)
+    if action == "answer" and page == "model":
+        speech.save_choice(nxt["setup"]["stt_provider"], nxt["setup"]["tts_provider"])
     return public_view(nxt)
 
 
@@ -1220,8 +1165,8 @@ def _setup(raw: Any) -> dict[str, Any]:
         base["host_place"] = _host_place(place)
     base["host_url"] = _host_url(raw.get("host_url", ""))
     base["host_did"] = _host_did(raw.get("host_did", ""))
-    base["stt_provider"] = _provider_choice(raw.get("stt_provider", ""), STT_PROVIDERS, "STT")
-    base["tts_provider"] = _provider_choice(raw.get("tts_provider", ""), TTS_PROVIDERS, "TTS")
+    base["stt_provider"] = _provider_choice(raw.get("stt_provider", ""), speech.STT_PROVIDERS, "STT")
+    base["tts_provider"] = _provider_choice(raw.get("tts_provider", ""), speech.TTS_PROVIDERS, "TTS")
     base["vectordb_provider"] = _provider_choice(raw.get("vectordb_provider", ""), EMBED_PROVIDERS, "embedding")
     base["vectordb_url"] = _vectordb_url(raw.get("vectordb_url", ""))
     base["vectordb_model"] = _model_name(raw.get("vectordb_model", ""))

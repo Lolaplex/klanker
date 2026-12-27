@@ -4,7 +4,7 @@ area: relay
 needs: []
 accept: in one chat the model changes from built-in to external agent A to external agent B and back; each answer refers correctly to something said under the previous one
 surface: any
-status: open
+status: landed
 evidence: V
 provenance: agents-relay acp.py run path: a new agent session starts without earlier messages
 ---
@@ -20,3 +20,5 @@ Before a turn the relay compares the last message the agent session has seen wit
 ## Notes
 
 This makes agents interchangeable, so no chat has to be locked to one agent. What the agent keeps for itself, such as files it has read or its own subagents, cannot move and is re-read.
+
+Landed in agents-relay#163 (`acp.py`): each agent keeps its own session per chat and gets the messages it missed once before its next turn. Tested with fake agents (`TestAgentsTakeTurns`), not with two real ones yet.
