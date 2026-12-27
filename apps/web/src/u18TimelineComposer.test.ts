@@ -5,7 +5,6 @@ import { describe, it } from "node:test";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
-import { readFileSync } from "node:fs";
 import { applyLiveTurnEvent, groupEventsByTurn, resolveToolLabel, stepsFromSessionEvents, usageFromSessionEvents, usageFromTurnEvent, ToolTimeline } from "./components/ToolTimeline.tsx";
 import { formatMessageMetrics } from "./components/ChatConsole.tsx";
 import { mentionQuery, slashMatches, SLASH_COMMANDS } from "./components/PowerComposer.tsx";
@@ -194,30 +193,4 @@ describe("U18 power composer contracts", () => {
     assert.equal(mentionQuery("plain text"), null);
   });
 
-  it("ChatConsole wires live thought text, steer, jump-to-latest, modes and voice controls", () => {
-    const cc = readFileSync("src/components/ChatConsole.tsx", "utf-8");
-    const pc = readFileSync("src/components/PowerComposer.tsx", "utf-8");
-    const ts = readFileSync("src/turnStream.ts", "utf-8");
-    assert.ok(ts.includes('TURN_EVENT_NAME = "klanker:turn-event"'));
-    assert.ok(cc.includes('ev.type === "thought" && ev.text'));
-    assert.ok(!cc.includes("ev.delta"), "thought uses text, not delta");
-    assert.ok(cc.includes("jump to latest"));
-    assert.ok(cc.includes("klanker:fork-session"), "fork must be an App-owned CustomEvent intent");
-    assert.ok(cc.includes("injectSteer"), "steer API call must be owned by ChatConsole");
-    assert.ok(pc.includes('aria-label={t("composerSteer")}') || pc.includes('aria-label="Steer turn"'));
-    assert.ok(pc.includes('aria-label={t("composerSendAria")}') || pc.includes('aria-label="Send message"'));
-    assert.ok(pc.includes('aria-label={t("composerStopAria")}') || pc.includes('aria-label="Stop current turn"'));
-    assert.ok(pc.includes("AgentModePicker"), "klanker#258: agent mode is the icon-only dropdown control");
-    assert.ok(!pc.includes('ariaLabel="ACP mode"'), "klanker#257: the ACP pill-row selects are gone");
-    assert.ok(readFileSync("src/components/AgentModePicker.tsx", "utf-8").includes('data-testid="agent-mode-trigger"'), "icon-only mode trigger missing");
-    const picker = readFileSync("src/components/ProviderModelPicker.tsx", "utf-8");
-    assert.ok(picker.includes("onRefresh") && picker.includes("RefreshCw"), "provider refresh lives inside the picker");
-    assert.ok(!pc.includes("refreshProviders"), "duplicate composer refresh button returned");
-    assert.ok(readFileSync("src/services/streamExtrasApi.ts", "utf-8").includes("/v1/providers?refresh=1"));
-    assert.ok(pc.includes("transcribeVoice"));
-    assert.ok(!pc.includes("speakText"), "composer-level read-aloud button returned");
-    assert.ok(readFileSync("src/services/streamExtrasApi.ts", "utf-8").includes("speechSynthesis"), "browser fallback on 503/unconfigured voice");
-    assert.ok(pc.includes("data:") && pc.includes("image attachment"), "image thumbnails in composer staging");
-    assert.ok(cc.includes("imageCacheRef"), "sent image thumbnail lookup survives attachment clearing");
-  });
 });

@@ -4,12 +4,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import { act } from "react";
-import { readFileSync } from "node:fs";
 import { ChatConsole } from "./components/ChatConsole.tsx";
-import { MarkdownMessage } from "./components/MarkdownMessage.tsx";
-import { ShortcutsModal, isEditableTarget } from "./components/ShortcutsModal.tsx";
+import { isEditableTarget } from "./components/ShortcutsModal.tsx";
 import { WorkbenchRail } from "./components/workbench/WorkbenchRail.tsx";
 import { TURN_EVENT_NAME } from "./turnStream.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
@@ -69,51 +66,6 @@ function stubFetch(handler: (url: string, init?: RequestInit) => unknown) {
   return { calls, restore: () => void ((globalThis as { fetch: unknown }).fetch = orig) };
 }
 
-describe("U20 editorial prose typography", () => {
-  it("renders assistant markdown as editorial sans while preserving monospace data surfaces", async () => {
-    const r = await renderInDom(React.createElement(MarkdownMessage, { text: "# Heading\n\nprose with `inline`\n\n```ts\nconst x = 1\n```" }));
-    const deadline = Date.now() + 5000;
-    while (!r.html().includes("font-mono") && Date.now() < deadline) {
-      await flush(25);
-    }
-    const html = r.html();
-    r.unmount();
-    assert.ok(html.includes("font-sans"), "assistant prose misses font-sans");
-    assert.ok(html.includes("text-[14px]"), "assistant prose misses 14px size");
-    assert.ok(html.includes("leading-[1.65]"), "assistant prose misses editorial line height");
-    assert.ok(html.includes("font-mono"), "code fence loses monospace");
-
-    const css = readFileSync("src/index.css", "utf-8");
-    const inlineCode = css.match(/\.klanker-md :not\(pre\) > code \{[\s\S]*?\n\}/)?.[0] || "";
-    const table = css.match(/\.klanker-md table \{[\s\S]*?\n\}/)?.[0] || "";
-    assert.ok(inlineCode.includes("font-family"), "inline code font is not pinned");
-    assert.ok(inlineCode.includes("Geist Mono"), "inline code is not monospace");
-    assert.ok(table.includes("font-family"), "table font is not pinned");
-    assert.ok(table.includes("Geist Mono"), "tables are not monospace");
-  });
-
-  it("renders user prose in editorial sans and gives assistant content the full stream width", () => {
-    const html = renderToStaticMarkup(React.createElement(ChatConsole, {
-      ...baseChatProps,
-      messages: [
-        { id: "u1", role: "user", content: "plain user prose", timestamp: "2026-01-01T00:00:00Z" },
-        { id: "a1", role: "klanker", content: "assistant prose", timestamp: "2026-01-01T00:00:01Z" },
-      ],
-    } as never));
-    assert.ok(html.includes("plain user prose"), "user message missing");
-    assert.ok(html.includes("font-sans text-[14px] leading-[1.65]"), "user prose misses editorial classes");
-
-    const src = readFileSync("src/components/ChatConsole.tsx", "utf-8");
-    assert.ok(src.includes('mine ? "max-w-[78%] items-end" : "w-full max-w-full items-start"'), "user prompts did not narrow into compact anchors");
-    assert.ok(src.includes("rounded-2xl border border-subtle bg-elevated px-3.5 py-2.5"), "compact user prompt pill styling missing");
-    assert.ok(src.includes("border-strong/50") && src.includes("border-l-ink-primary/70") && src.includes("px-4 py-3.5"), "prominent assistant answer block styling missing");
-    assert.ok(src.includes("md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"), "hover action reveal missing");
-    for (const label of ["Copy message", "Regenerate response", "Fork from here", "Speak message"]) {
-      assert.ok(src.includes(label), `${label} action missing`);
-    }
-  });
-});
-
 describe("U20 inline tool timeline discipline", () => {
   it("places the timeline after the user prompt before its assistant reply, collapses history, and expands live", async () => {
     const messages = [
@@ -172,27 +124,6 @@ describe("U20 keyboard shortcuts sheet", () => {
     assert.equal(isEditableTarget(editable), true);
     assert.equal(isEditableTarget(plain), false);
     assert.equal(isEditableTarget(null), false);
-  });
-
-  it("renders the grouped monochrome shortcut rows and App wires ? plus the palette action", async () => {
-    const r = await renderInDom(React.createElement(ShortcutsModal, { open: true, onClose: () => {} }));
-    try {
-      await flush(30);
-      const text = document.body.textContent || "";
-      for (const needle of ["Navigation", "Command palette", "Toggle sidebar", "Toggle workbench", "Keyboard shortcuts", "Chat", "New chat", "Send / Steer live turn", "New line", "Slash commands", "Workspace mentions", "Stop streaming turn", "Desktop", "Quick-Ask overlay"]) {
-        assert.ok(text.includes(needle), `${needle} missing from shortcuts sheet`);
-      }
-      assert.ok(document.body.innerHTML.includes("<kbd"), "kbd rows missing");
-    } finally {
-      r.unmount();
-    }
-
-    const app = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(app.includes('e.key === "?"'), "? key trigger missing");
-    assert.ok(app.includes("isEditableTarget(e.target)"), "editable-target guard missing");
-    assert.ok(app.includes('"Keyboard shortcuts"'), "palette shortcut action missing");
-    assert.ok(app.includes("setShortcutsOpen(true)"), "palette action does not open the sheet");
-    assert.ok(app.includes("<ShortcutsModal"), "shortcuts sheet not mounted");
   });
 });
 

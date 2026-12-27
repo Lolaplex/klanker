@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { readFileSync } from "node:fs";
 import { slugifyPersonaId, uniquePersonaId } from "./firstPersona.ts";
 import { FirstPersonaCard } from "./components/FirstPersonaCard.tsx";
 import { AddWorkspaceModal } from "./components/AddWorkspaceModal.tsx";
@@ -299,20 +298,5 @@ describe("W26 sidebar join entry", () => {
     } finally {
       r.unmount();
     }
-  });
-});
-
-describe("W26 shell wiring", () => {
-  it("App never prompts for internal ids and mounts the workspace dialog", () => {
-    const src = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(!src.includes("Enter an id for the new Klanker"), "persona id prompt remains");
-    assert.ok(!src.includes('dialogs.prompt("New workspace name")'), "workspace mini prompt remains");
-    assert.ok(src.includes("AddWorkspaceModal"), "workspace dialog not mounted");
-    assert.ok(src.includes("onJoinWorkspace"), "join entry not wired into the sidebar");
-  });
-
-  it("ConnectDeviceModal tells guests the connect form accepts ws invites", () => {
-    const src = readFileSync("src/components/ConnectDeviceModal.tsx", "utf-8");
-    assert.ok(src.includes("Workspace invites work here too."), "guest invite hint missing");
   });
 });

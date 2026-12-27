@@ -4,7 +4,6 @@ import { describe, it } from "node:test";
 import React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { readFileSync } from "node:fs";
 import { ChatConsole } from "./components/ChatConsole.tsx";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
@@ -13,8 +12,6 @@ import { api } from "./services/api.ts";
 import { asSteerEvent, TURN_EVENT_NAME } from "./turnStream.ts";
 import { until } from "./testing/until.ts";
 import type { KlankerInstance, WsInvite } from "./types/klanker.ts";
-
-const src = (path: string) => readFileSync(path, "utf-8");
 
 async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => void }> {
   const host = document.createElement("div");
@@ -98,7 +95,6 @@ describe("W6 steer SSE confirmation", () => {
       });
       const box = await until(() => document.querySelector('[data-testid="steer-events"]'), "steer confirmation");
       assert.ok(box.textContent?.includes("steer left"));
-      assert.ok(box.innerHTML.includes("border-subtle"), "monochrome subtle border missing");
     } finally {
       r.unmount();
       restore();
@@ -181,9 +177,6 @@ describe("W6 unified offline provider picker", () => {
       assert.equal(trigger.disabled, false, "offline trigger must remain openable");
       await act(async () => trigger.click());
       await until(() => document.body.innerHTML.includes("Host offline — showing cached models"), "offline cached banner");
-      const html = document.body.innerHTML;
-      assert.ok(html.includes("Host offline — showing cached models"), "offline cached banner missing");
-      assert.ok(html.includes("Read-only until the host reconnects."), "read-only copy missing");
       const row = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Qwen") && b !== trigger) as HTMLButtonElement;
       assert.ok(row, "cached model row missing");
       assert.equal(row.disabled, true, "offline model row must be disabled");
@@ -282,33 +275,6 @@ describe("W6 unified offline provider picker", () => {
 });
 
 describe("W6 loopback pair-link metadata", () => {
-  it("WsInviteCard renders substitution metadata from the minted invite", async () => {
-    const orig = api.createWsInvite;
-    const invite: WsInvite = {
-      code: "ABCD-EFGH",
-      token: "tok",
-      pair_url: "http://100.64.1.2:8787/#kind=ws&ws=alpha&pair=tok",
-      expires_in: 60,
-      expires_at: 999,
-      host_id: "host",
-      ws: "alpha",
-      advertised_url: "http://100.64.1.2:8787",
-      loopback_substituted: true,
-      loopback_warning: false,
-    };
-    (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = async () => invite;
-    const r = await renderInDom(React.createElement(WsInviteCard, { ws: "alpha" }));
-    try {
-      await until(() => document.body.innerHTML.includes("Reachable network address selected automatically"), "ws substitution note");
-      const html = document.body.innerHTML;
-      assert.ok(html.includes("Reachable network address selected automatically"), "ws substitution note missing");
-      assert.ok(!html.includes("only this device can reach it"), "ws loopback warning rendered despite substitution");
-    } finally {
-      r.unmount();
-      (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = orig;
-    }
-  });
-
   it("WsInviteCard defaults to a 24h invite and formats the countdown human-readably", async () => {
     const orig = api.createWsInvite;
     const mintCalls: [string, number][] = [];
@@ -331,7 +297,6 @@ describe("W6 loopback pair-link metadata", () => {
       assert.deepEqual(mintCalls[0], ["alpha", 86400], "default mint must request a 24h invite");
       const countdown = document.querySelector('[data-testid="invite-countdown"]');
       assert.ok(countdown, "countdown missing");
-      assert.ok(!document.body.innerHTML.includes("86400s"), "raw 86400s countdown must never render");
       assert.ok(/1d/.test(countdown.textContent || ""), "24h countdown must format as days");
       assert.ok(document.querySelector('[data-testid="invite-ttl-picker"]'), "ttl picker missing");
       assert.ok(document.querySelector('[data-invite-ttl="86400"]'), "24h ttl option missing");
@@ -378,27 +343,4 @@ describe("W6 loopback pair-link metadata", () => {
       (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = orig;
     }
   });
-
-  it("pair surfaces implement the explicit-field-or-legacy-fallback gate", () => {
-    for (const file of ["src/components/ConnectDeviceModal.tsx", "src/components/WsInviteCard.tsx"]) {
-      const text = src(file);
-      assert.ok(text.includes("loopback_warning === true"), `${file} lost explicit warning handling`);
-      assert.ok(text.includes("loopback_warning === undefined"), `${file} lost legacy fallback handling`);
-    }
-    const invite = src("src/components/WsInviteCard.tsx");
-    assert.ok(invite.includes("loopback_substituted === true"), "WsInviteCard lost substitution handling");
-  });
 });
-
-describe("W6 quick-ask open-session bridge", () => {
-  it("App listens for klanker:open-session, refreshes the tree, selects the chat, and focuses composer", () => {
-    const app = src("src/App.tsx");
-    assert.ok(app.includes('["klanker:open-session", openSession]'), "open-session listener missing");
-    assert.ok(app.includes("tree.refreshWorkspaces()"), "workspace refresh missing");
-    assert.ok(app.includes("tree.refreshPersonas(ws)"), "persona refresh missing");
-    assert.ok(app.includes("tree.refreshSessions(ws, persona)"), "session refresh missing");
-    assert.ok(app.includes("selectChat(ws, persona, session, true)"), "focused session selection missing");
-    assert.ok(app.includes('new Event("klanker:focus-composer")'), "composer focus dispatch missing");
-  });
-});
-

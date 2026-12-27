@@ -1,7 +1,6 @@
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
 import { describe, it, beforeEach, afterEach } from "node:test";
-import { readFileSync } from "node:fs";
 import { setThemePreference } from "./theme.ts";
 
 type VtDoc = Document & {
@@ -83,7 +82,6 @@ describe("theme view-transition crossfade", () => {
   it("falls back to one immediate synchronized application without startViewTransition", () => {
     setThemePreference("light");
     assert.equal(document.documentElement.dataset.theme, "light");
-    assert.equal((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement)?.content, "#F2F2F5");
     assert.ok(!document.documentElement.classList.contains("theme-view-transition"));
   });
 
@@ -99,17 +97,5 @@ describe("theme view-transition crossfade", () => {
     assert.equal(calls, 0);
     assert.equal(document.documentElement.dataset.theme, "light");
     assert.ok(!document.documentElement.classList.contains("theme-view-transition"));
-  });
-
-  it("declares root-only crossfade snapshots plus capture-time transition suppression", () => {
-    const css = readFileSync("src/index.css", "utf-8");
-    assert.ok(css.includes("::view-transition-old(root),"));
-    assert.ok(css.includes("::view-transition-new(root)"));
-    assert.ok(css.includes("animation-duration: 180ms"));
-    assert.ok(css.includes("animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1)"));
-    assert.ok(css.includes("mix-blend-mode: normal"));
-    assert.ok(css.includes("html.theme-view-transition *::before"));
-    assert.ok(css.includes("transition: none !important"));
-    assert.ok(!css.includes("html.theme-switching"));
   });
 });

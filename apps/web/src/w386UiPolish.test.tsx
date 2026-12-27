@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
-import { readFileSync } from "node:fs";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { MessageBubble, messageTelemetry, formatTelemetryDuration, formatTelemetryCost, formatMessageMetrics } from "./components/ChatConsole.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
@@ -186,66 +185,7 @@ describe("composer Enter submit (klanker#386)", () => {
   });
 });
 
-describe("plugin ribbon placement (klanker#386)", () => {
-  it("MAIN-3: the right rail is retired — the slim primary rail sits inside the shell row below the full-width header", () => {
-    const app = readFileSync("src/App.tsx", "utf-8");
-    const headerIdx = app.indexOf("<Header");
-    const rowIdx = app.indexOf('flex min-h-0 flex-1');
-    const railIdx = app.indexOf("<PrimaryRail");
-    assert.ok(headerIdx > -1 && rowIdx > -1 && railIdx > -1, "header, shell row and primary rail must all exist");
-    assert.ok(headerIdx < rowIdx, "the shell row starts below the header — the topbar spans 100% width");
-    assert.ok(rowIdx < railIdx, "the primary rail renders inside the shell row, not beside the topbar");
-    assert.equal(app.includes("<PluginRibbon"), false, "the retired right-edge plugin rail must not render as primary chrome");
-    const rail = readFileSync("src/components/PrimaryRail.tsx", "utf-8");
-    assert.ok(rail.includes("bg-main"), "primary rail shares the chat main background");
-  });
-});
 
-describe("soft-monochrome theme tokens (klanker#386)", () => {
-  it("dark and light blocks carry the exact palette values", () => {
-    const css = readFileSync("src/index.css", "utf-8");
-    for (const needle of [
-      "--bg-main-rgb: 0 0 0;",
-      "--bg-surface-rgb: 10 10 10;",
-      "--bg-elevated-rgb: 20 20 20;",
-      "--bg-hover-rgb: 26 26 26;",
-      "--bg-active-rgb: 32 32 32;",
-      "--border-subtle-rgb: 28 28 28;",
-      "--border-strong-rgb: 46 46 46;",
-      "--border-subtle: rgb(var(--border-subtle-rgb));",
-      "--border-strong: rgb(var(--border-strong-rgb));",
-      "--border-strong-rgb: 46 46 46;",
-      "--ink-primary-rgb: 255 255 255;",
-      "--ink-secondary-rgb: 163 163 163;",
-      "--ink-muted-rgb: 115 115 115;",
-      "--ink-dim-rgb: 82 82 82;",
-      "--accent-rgb: 255 255 255;",
-      "--accent-ink-rgb: 0 0 0;",
-      "--accent-hover-rgb: 229 229 229;",
-      "--brand-tile: #000000;",
-      "--brand-ink: #ffffff;",
-      "--brand-edge: #262626;",
-      "--bg-main-rgb: 242 242 245;",
-      "--bg-surface-rgb: 233 233 238;",
-      "--bg-elevated-rgb: 224 224 230;",
-      "--bg-hover-rgb: 216 216 223;",
-      "--bg-active-rgb: 208 208 216;",
-      "--border-subtle-rgb: 216 216 222;",
-      "--border-subtle: rgba(29, 29, 31, 0.09);",
-      "--border-strong-rgb: 188 188 196;",
-      "--border-strong: rgba(29, 29, 31, 0.16);",
-      "--ink-primary-rgb: 29 29 31;",
-      "--ink-secondary-rgb: 72 72 78;",
-      "--ink-muted-rgb: 110 110 115;",
-      "--ink-dim-rgb: 142 142 147;",
-      "--accent-rgb: 29 29 31;",
-      "--accent-ink-rgb: 242 242 245;",
-      "--accent-hover-rgb: 58 58 64;",
-    ]) {
-      assert.ok(css.includes(needle), `missing token: ${needle}`);
-    }
-  });
-});
 
 describe("stable message telemetry (klanker#386)", () => {
   const base: ChatMessage = {

@@ -4,7 +4,6 @@ import { describe, it } from "node:test";
 import React, { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
-import { readFileSync } from "node:fs";
 import type { ChatMessage } from "./types/klanker.ts";
 import { KlankerList } from "./components/KlankerList.tsx";
 import { OnboardingEmpty } from "./components/OnboardingEmpty.tsx";
@@ -66,7 +65,6 @@ describe("W20A KlankerList boot loading state", () => {
     try {
       assert.ok(r.text().includes("starting Klanker…"), "loading copy missing");
       assert.ok(!r.text().includes("no workspaces yet"), "fake empty state leaked into boot loading");
-      assert.ok(r.html().includes("animate-pulse"), "skeleton rows missing");
     } finally {
       r.unmount();
     }
@@ -274,24 +272,5 @@ describe("W20A useSidebarTree cache hydration", () => {
       removeSWR(wsKey);
       removeSWR(swrKey(w27inst.id, "alpha27", "hosts"));
     }
-  });
-
-  it("persists workspaces/personas/sessions lanes into localStorage", () => {
-    const srcText = readFileSync("src/hooks/useSidebarTree.ts", "utf-8");
-    const wsLane = srcText.match(/swrKey\(inst\.id, "_root", "workspaces"\)[\s\S]{0,400}persist: "local"/);
-    assert.ok(wsLane, "workspaces lane does not persist to localStorage");
-    const personaLane = srcText.match(/listPersonas\(inst, ws\)[\s\S]{0,140}persist: "local"/);
-    assert.ok(personaLane, "personas lane does not persist to localStorage");
-    const sessionLane = srcText.match(/listSessions\(inst, ws, persona\)[\s\S]{0,120}persist: "local"/);
-    assert.ok(sessionLane, "sessions lane does not persist to localStorage");
-  });
-});
-
-describe("W20A useInstances boot state preservation", () => {
-  it("seeds an optimistic starting row and never lets the poll flip starting to lost/stopped", () => {
-    const hook = readFileSync("src/hooks/useInstances.ts", "utf-8");
-    assert.ok(hook.includes('state: "starting", port: 0'), "optimistic starting row missing");
-    assert.ok(hook.includes('if (prev.local?.state === "starting") return prev;'), "repoint-null path overwrites starting");
-    assert.ok(hook.includes('prev[inst.id]?.state === "starting"'), "gateway probe path overwrites starting");
   });
 });

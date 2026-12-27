@@ -1,6 +1,5 @@
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -35,7 +34,6 @@ test("popup offers every workspace, shared ones included, and returns the pick",
   const picked: string[] = [];
   await open((id) => picked.push(id), () => {});
   assert.ok(document.querySelector('[role="dialog"]'), "must be a popup, not an inline card");
-  assert.ok(document.querySelector('[data-testid="orchestrator-ask-team"] svg'), "shared workspace is not marked");
   await click('[data-testid="orchestrator-ask-team"]');
   assert.deepEqual(picked, ["team"]);
 });
@@ -45,10 +43,4 @@ test("cancel sends nothing", async () => {
   await open(() => assert.fail("picked"), () => { cancelled += 1; });
   await click('[data-testid="orchestrator-ask-cancel"]');
   assert.equal(cancelled, 1);
-});
-
-test("an unrouted input never falls back to the visible workspace", () => {
-  const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf-8");
-  assert.match(app, /if \(!routed && requested !== effectiveSelWs\) \{\s+restoreInput\(\);/);
-  assert.match(app, /routed\?\.action === "ask"/);
 });

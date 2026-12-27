@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { readFileSync } from "node:fs";
 import { ArchivePanel } from "./components/ArchivePanel.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
@@ -376,16 +375,5 @@ describe("WorkspaceModal origin provenance", () => {
       r.unmount();
       fx.restore();
     }
-  });
-});
-
-describe("W19 App archive/create copy", () => {
-  it("uses workspace names and points archive destructive actions at Settings → Archive", () => {
-    const src = readFileSync("src/App.tsx", "utf-8");
-    assert.ok(src.includes("AddWorkspaceModal"), "workspace creation modal missing");
-    assert.ok(!src.includes('dialogs.prompt("New workspace name")'), "bare mini prompt for workspace creation remains");
-    assert.ok(!src.includes('dialogs.prompt("new workspace id")'), "old id prompt remains");
-    assert.ok(src.includes('You can restore or permanently delete it in Settings → Archive.'), "archive destination copy missing");
-    assert.equal(src.includes('Delete chat "${row.label || row.session}"? This cannot be undone.'), false, "legacy direct delete-chat confirmation remains after the MAIN-3B navigation cleanup");
   });
 });

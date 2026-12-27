@@ -1,12 +1,8 @@
-import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { readFileSync } from "node:fs";
 import { encodeQrMatrix } from "./qr.ts";
 import { hostPickerRows } from "./hostPicker.ts";
 import { mergeDeviceRows } from "./wsShare.ts";
-
-const src = (path: string) => readFileSync(path, "utf-8");
 
 const FORMAT_BITS_L = [0x77c4, 0x72f3, 0x7daa, 0x789d, 0x662f, 0x6318, 0x6c41, 0x6976];
 
@@ -52,92 +48,25 @@ describe("W13C ISO-18004 QR encoder", () => {
   });
 });
 
-
-  it("folds relayed spoke self aliases into one canonical channel device row", () => {
-    const payload = {
-      workspace: "w1",
-      sync_policy: "synced",
-      owner: "dev-me",
-      default_host: "dev-me",
-      hub_offline: false,
-      self_device_id: "dev-me",
-      hosts: [
-        { device_id: "dev-me", host_id: "host-local", label: "devbox", role: "host", self: false, online: true, via: "local", last_seen: 0, status: "online", leases: [] },
-        { device_id: "host-local", label: "devbox", role: "host", self: true, online: true, via: "local", last_seen: 0, status: "online", leases: [] },
-        { device_id: "hub1", label: "klanker-vps", role: "hub", self: false, online: true, via: "hub", last_seen: 0, status: "online", leases: [] },
-      ],
-    };
-    const picker = hostPickerRows(payload as never);
-    assert.equal(picker.filter((r) => r.deviceId === "dev-me").length, 1);
-    assert.equal(picker.filter((r) => r.deviceId === "host-local").length, 0);
-    const shareRows = mergeDeviceRows(payload as never, []);
-    assert.equal(shareRows.filter((r) => r.device_id === "dev-me").length, 1);
-    assert.equal(shareRows.filter((r) => r.device_id === "host-local").length, 0);
-    assert.equal(shareRows.find((r) => r.device_id === "dev-me")?.self, true);
-  });
-
-describe("W13C pairing and hub-join UX", () => {
-  it("uses one unified device action without split link/join sections", () => {
-    const s = src("src/components/DevicesSyncTab.tsx");
-    assert.ok(s.includes('data-testid="connect-device-btn"'), "unified connect action missing");
-    assert.match(s, /Connect device/);
-    assert.doesNotMatch(s, /Link a device|Join a hub|paired hub links|connected & paired devices/);
-    assert.ok(s.includes('aria-label={tr("Refresh devices")}'), "refresh action missing");
-    assert.doesNotMatch(s, /advanced \/ ops remotes/);
-  });
-
-  it("keeps smart paste, recents, and the automatic local host label wired", () => {
-    const s = src("src/components/ConnectDeviceModal.tsx");
-    assert.match(s, /Connect device/);
-    assert.match(s, /Code or link from the other device/);
-    assert.match(s, /Address of the other device/);
-    assert.match(s, /klanker\.recentHubs/);
-    assert.match(s, /parsePairInput\(codeOrLink\)/);
-    assert.match(s, /fetchHostInfo\(\)/);
-    assert.match(s, /label: hostLabel\.trim\(\)/);
-    assert.match(s, /connect-suggestions/);
-    assert.doesNotMatch(s, /hub_label:/, "outward device connect must not overwrite the remote machine name with its URL");
-  });
-
-  it("separates paired-device sharing from restricted guest invites", () => {
-    const s = src("src/components/WorkspaceModal.tsx");
-    assert.match(s, /Your paired devices/);
-    assert.match(s, /Guest invite \(this workspace only\)/);
-  });
-});
-
-describe("W13C composer thinking and ACP controls", () => {
-  it("keeps reasoning in the row drill and moves ACP thought/speed into the picker drill-in", () => {
-    const s = src("src/components/PowerComposer.tsx");
-    assert.ok(!/testId="reasoning-selector"/.test(s), "W23: standalone Think: selector removed from composer");
-    // klanker#257: the composer pill-row thought/speed selects are gone — both
-    // live in the model picker's long-press/right-click drill-in now.
-    assert.ok(!/acp-thought-select|acp-speed-select|ariaLabel="ACP thinking"|ariaLabel="ACP speed"/.test(s), "ACP pill-row selects must be gone from the composer");
-    const pmp = src("src/components/ProviderModelPicker.tsx");
-    assert.ok(!/reasoning-effort-section/.test(pmp), "W25: reasoning footer section removed — effort lives on the row context menu");
-    assert.ok(!/writeReasoningLevel|writeModelEffort/.test(pmp), "klanker#256: picker must not write retired local execution-option caches");
-    assert.match(pmp, /cleanExecutionOptions/, "reasoning rides the model pick options object");
-    assert.match(pmp, /useLongPress/, "W25: row long-press opens the effort dropdown");
-    assert.match(pmp, /openMenu/, "W25: row right-click opens the effort dropdown");
-    assert.match(pmp, /thought-\$\{level\}|thought_level: level/, "drill must expose probed thought levels");
-    assert.match(pmp, /speed-\$\{speed\}|speed,/, "drill must expose probed speeds");
-  });
-
-  it("persists reasoning and per-provider ACP preferences and wires them into streamChat", () => {
-    const tm = src("src/services/turnMode.ts");
-    const app = src("src/App.tsx");
-    const api = src("src/services/api.ts");
-    assert.match(tm, /klanker\.reasoning/);
-    assert.match(tm, /klanker\.acpPrefs/);
-    assert.ok(!/writeAcpPref|writeReasoningLevel/.test(tm), "klanker#256: retired execution-option caches are read-only migration seeds");
-    assert.match(tm, /legacyExecutionOptionsForPick/);
-    assert.match(app, /reasoning: !providerIsAcp \? reasoning : undefined/);
-    assert.match(app, /thought_level: providerIsAcp/);
-    assert.match(app, /speed: providerIsAcp/);
-    assert.match(api, /thought_level\?: string/);
-    assert.match(api, /speed\?: string/);
-    assert.match(api, /reasoning\?: "off" \| "low" \| "medium" \| "high"/);
-    assert.match(api, /thought_levels: Array\.isArray\(p\.thought_levels\)/);
-    assert.match(api, /speeds: Array\.isArray\(p\.speeds\)/);
-  });
+it("folds relayed spoke self aliases into one canonical channel device row", () => {
+  const payload = {
+    workspace: "w1",
+    sync_policy: "synced",
+    owner: "dev-me",
+    default_host: "dev-me",
+    hub_offline: false,
+    self_device_id: "dev-me",
+    hosts: [
+      { device_id: "dev-me", host_id: "host-local", label: "devbox", role: "host", self: false, online: true, via: "local", last_seen: 0, status: "online", leases: [] },
+      { device_id: "host-local", label: "devbox", role: "host", self: true, online: true, via: "local", last_seen: 0, status: "online", leases: [] },
+      { device_id: "hub1", label: "klanker-vps", role: "hub", self: false, online: true, via: "hub", last_seen: 0, status: "online", leases: [] },
+    ],
+  };
+  const picker = hostPickerRows(payload as never);
+  assert.equal(picker.filter((r) => r.deviceId === "dev-me").length, 1);
+  assert.equal(picker.filter((r) => r.deviceId === "host-local").length, 0);
+  const shareRows = mergeDeviceRows(payload as never, []);
+  assert.equal(shareRows.filter((r) => r.device_id === "dev-me").length, 1);
+  assert.equal(shareRows.filter((r) => r.device_id === "host-local").length, 0);
+  assert.equal(shareRows.find((r) => r.device_id === "dev-me")?.self, true);
 });

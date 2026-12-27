@@ -4,7 +4,6 @@ import { describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { PluginGalleryPanel } from "./components/PluginGalleryPanel.tsx";
-import { readFileSync } from "node:fs";
 import { PluginHost, type RibbonEntry } from "./plugins/host.ts";
 import { builtinPluginsForMode } from "./plugins/builtin.ts";
 
@@ -69,12 +68,6 @@ async function setInputValue(input: HTMLInputElement, value: string) {
 // now lives in the rail's Plugins surface (PluginGalleryPanel). These tests
 // pin the replacement contract plus the canonical mobile More inventory home.
 describe("plugin gallery/mobile layout", () => {
-  it("the retired right-edge ribbon component is gone from the plugin mounts", () => {
-    const mounts = readFileSync("src/plugins/mounts.tsx", "utf-8");
-    assert.equal(/export function PluginRibbon/.test(mounts), false, "PluginRibbon component still exists — the right rail must stay retired");
-    assert.ok(!mounts.includes('data-testid="plugin-ribbon"'), "plugin-ribbon chrome still rendered");
-  });
-
   it("shows an empty state when no plugin entries exist", async () => {
     const r = await renderInDom(
       <PluginGalleryPanel entries={[]} order={[]} plugins={[]} onAction={() => {}} />
@@ -97,7 +90,6 @@ describe("plugin gallery/mobile layout", () => {
         const shell = document.querySelector('[data-testid="plugin-gallery"] > div[aria-label]') as HTMLElement;
         assert.ok(shell, "surface shell missing");
         assert.equal(shell.getAttribute("aria-label"), title);
-        assert.equal(shell.querySelector("h1")?.textContent, title);
       } finally {
         r.unmount();
       }

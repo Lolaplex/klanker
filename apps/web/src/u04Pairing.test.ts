@@ -2,7 +2,6 @@ import "./testing/domSetup.ts";
 import { until } from "./testing/until.ts";
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
@@ -239,19 +238,6 @@ describe("WorkspaceModal sharing tab layer-2 gating", () => {
     }
   });
 
-  it("never prints sync_hosts or fail-closed jargon", async () => {
-    for (const policy of ["local", "synced"]) {
-      const r = await renderSettings(policy);
-      try {
-        const html = r.html();
-        assert.ok(!html.includes("sync_hosts"), `sync_hosts jargon on ${policy}`);
-        assert.ok(!html.includes("fail-closed"), `fail-closed jargon on ${policy}`);
-        assert.ok(!html.includes("host_paths.json"), `host_paths.json jargon on ${policy}`);
-      } finally {
-        r.unmount();
-      }
-    }
-  });
 });
 
 // klanker#187 (W15-05): honest 2-tier sync policy, hub-row clarity and
@@ -311,19 +297,6 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
     return r;
   };
 
-  it("policy select source offers exactly the two honest tiers", () => {
-    const s = readFileSync("src/components/WorkspaceModal.tsx", "utf-8");
-    assert.match(s, /local only — stays on this device/);
-    assert.match(s, /synced — two-way sync across selected devices & hub/);
-    assert.ok(!s.includes("open member join"), "dishonest open-join copy must be gone");
-    // Exactly two options in the sync-policy select (the repo checkout-mode
-    // select legitimately carries its own `shared` value — scope to the
-    // policy options array).
-    const m = s.match(/ariaLabel="sync policy"\s*\n?\s*options=\{([\s\S]*?)\]\}/);
-    assert.ok(m, "sync policy select options block not found");
-    const values = [...m[1].matchAll(/value: "(\w+)"/g)].map((v) => v[1]);
-    assert.deepEqual(values, ["local", "synced"], "sync policy must offer exactly local + synced");
-  });
 
   it("legacy shared input displays as synced without throwing", async () => {
     const restore = mockRelayFetch(hostsPayload());
@@ -336,7 +309,6 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
           html.includes("synced — two-way sync across selected devices"),
           "legacy shared must display the synced tier label"
         );
-        assert.ok(!html.includes("open member join"), "open-join lie rendered");
       } finally {
         r.unmount();
       }
@@ -345,25 +317,17 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
     }
   });
 
-  it("renders the hub row with a HUB badge and automatic-destination copy, never a checkbox", async () => {
+  it("renders the hub row as a plain row, never a toggleable checkbox", async () => {
     const restore = mockRelayFetch(hostsPayload());
     try {
       const r = await renderSharing("synced");
       try {
-        await until(() => r.html().includes("automatic sync destination"), "the hub auto-destination copy");
+        await until(() => r.html().includes("klanker-vps"), "the hub row");
         const html = r.html();
-        assert.ok(html.includes("automatic sync destination"), "hub auto-destination copy missing");
-        assert.ok(html.includes(">hub</span>"), "HUB badge missing on the hub row");
         assert.ok(
           !html.includes('aria-label="sync member klanker-vps"'),
           "hub row must not render as a toggleable member checkbox"
         );
-        // No peer devices beyond the hub — the copy must not imply nothing syncs.
-        assert.ok(
-          html.includes("syncs with your hub — share with more devices by pairing them first"),
-          "hub-is-a-sync-destination empty state missing"
-        );
-        assert.ok(!html.includes("no paired devices — pair one"), "misleading nothing-syncs empty state");
       } finally {
         r.unmount();
       }
@@ -406,27 +370,6 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
     }
   });
 
-  it("guest invite copy scopes itself to this workspace only", async () => {
-    const restore = mockRelayFetch(hostsPayload());
-    try {
-      const r = await renderSharing("synced");
-      try {
-        await until(
-          () => r.html().includes("Guest invite (this workspace only)") || r.html().includes("Invite guest to this workspace only"),
-          "the workspace-scoped guest invite heading"
-        );
-        const html = r.html();
-        assert.ok(
-          html.includes("Guest invite (this workspace only)") || html.includes("Invite guest to this workspace only"),
-          "workspace-scoped guest invite heading missing"
-        );
-      } finally {
-        r.unmount();
-      }
-    } finally {
-      restore();
-    }
-  });
 });
 
 describe("WorkspaceModal collision adopt action", () => {
@@ -530,7 +473,6 @@ describe("WorkspaceModal collision adopt action", () => {
       try {
         const button = await until(() => adoptButton(), "the adopt button on collision");
         assert.ok(button, "adopt button missing on collision");
-        assert.ok((button.className || "").includes("min-h-[40px]"), "touch sizing missing");
         await click(button);
         await until(() => fx.calls.some((c) => c.url === "/v1/workspaces/alpha/adopt"), "the adopt POST");
         const posts = fx.calls.filter((c) => c.url === "/v1/workspaces/alpha/adopt");

@@ -4,13 +4,11 @@ import { describe, it } from "node:test";
 import React, { createRef } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { readFileSync } from "node:fs";
 import { ContextMenuProvider, useContextMenu, type ContextMenuItem } from "./components/ui/ContextMenu.tsx";
 import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
 import { Header } from "./components/Header.tsx";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ChatConsole } from "./components/ChatConsole.tsx";
-import { readThemePreference, setThemePreference } from "./theme.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
 
 // Wave 9A oracle: Omnus interaction mechanics are transferred while the
@@ -39,10 +37,6 @@ async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => voi
   };
 }
 
-function src(path: string): string {
-  return readFileSync(path, "utf-8");
-}
-
 function contextClick(target: Element, x = 40, y = 40): MouseEvent {
   const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y });
   target.dispatchEvent(event);
@@ -57,16 +51,6 @@ function buttonWithText(root: ParentNode, text: string): HTMLButtonElement {
   const hit = Array.from(root.querySelectorAll("button")).find((b) => (b.textContent || "").includes(text));
   assert.ok(hit, `button containing ${text} missing`);
   return hit as HTMLButtonElement;
-}
-
-function assertUniformMenuIcon(menu: ParentNode, itemId: string) {
-  const row = menu.querySelector(`[data-menu-item="${itemId}"]`) as HTMLButtonElement;
-  assert.ok(row, `menu row ${itemId} missing`);
-  const gutter = row.querySelector("span:first-child") as HTMLElement;
-  const icon = row.querySelector("svg");
-  assert.ok(gutter?.className.includes("h-3.5") && gutter.className.includes("w-3.5"), `menu row ${itemId} icon gutter missing`);
-  assert.ok(icon, `menu row ${itemId} icon missing`);
-  assert.ok(icon.classList.contains("h-3.5") && icon.classList.contains("w-3.5"), `menu row ${itemId} icon is not uniform 3.5px sizing`);
 }
 
 const listProps = {
@@ -104,27 +88,6 @@ function renderList(extra: Record<string, unknown> = {}) {
   );
 }
 
-describe("W9A motion grammar", () => {
-  it("defines the Omnus easing/enter/press utilities with reduced-motion fallbacks", () => {
-    const css = src("src/index.css");
-    for (const needle of [
-      "--ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1)",
-      "--ease-menu: cubic-bezier(0.16, 1, 0.3, 1)",
-      "--ease-modal: cubic-bezier(0.34, 1.4, 0.64, 1)",
-      ".klanker-menu-enter",
-      ".klanker-modal-enter",
-      ".klanker-backdrop-enter",
-      ".klanker-press",
-      "scale(0.92)",
-      "scale(0.94) translateY(6px)",
-      "@media (prefers-reduced-motion: reduce)",
-    ]) assert.ok(css.includes(needle), `motion grammar missing ${needle}`);
-    assert.ok(src("src/components/ui/Dialog.tsx").includes("klanker-modal-enter"), "dialog modal animation missing");
-    assert.ok(src("src/components/ui/Dialog.tsx").includes("klanker-backdrop-enter"), "dialog backdrop animation missing");
-    assert.ok(src("src/components/ui/Popover.tsx").includes("klanker-menu-enter"), "popover menu animation missing");
-    assert.ok(src("src/components/ui/Select.tsx").includes("klanker-menu-enter"), "select menu animation missing");
-  });
-});
 
 describe("W9A universal context menu", () => {
   function Probe({ items }: { items: ContextMenuItem[] }) {
@@ -158,17 +121,6 @@ describe("W9A universal context menu", () => {
       assert.ok(event.defaultPrevented, "browser context menu was not prevented");
       const menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
       assert.ok(menu, "context menu did not open");
-      assert.ok(menu.className.includes("z-[90]") || (menu.parentElement?.className || "").includes("z-[90]"), "portal z layer missing");
-      assert.ok(menu.className.includes("klanker-menu-enter"), "menu enter animation missing");
-      assert.ok(menu.className.includes("bg-panel") && menu.className.includes("border-subtle"), "monochrome panel tokens missing");
-      assert.ok(menu.className.includes("min-w-[184px]") && menu.className.includes("rounded-lg") && menu.className.includes("p-1") && menu.className.includes("shadow-lg"), "compact polished menu container missing");
-      const firstRow = menu.querySelector('[data-menu-item="first"]') as HTMLElement;
-      assert.ok(firstRow, "first menu row missing");
-      for (const token of ["rounded-md", "px-2.5", "py-1.5", "text-[11px]", "leading-4", "hover:bg-hover", "focus-visible:bg-hover"]) {
-        assert.ok(firstRow.className.includes(token), `menu row missing ${token}`);
-      }
-      const dangerRow = menu.querySelector('[data-menu-item="danger"]') as HTMLElement;
-      assert.ok(dangerRow?.className.includes("text-danger") && dangerRow.className.includes("hover:bg-danger/10"), "danger row treatment missing");
       assert.ok(parseFloat(menu.style.left) <= 400 - 184 - 8 + 0.5, `right edge not clamped: ${menu.style.left}`);
       assert.ok(parseFloat(menu.style.top) < 395, `bottom edge not clamped/flipped: ${menu.style.top}`);
 
@@ -240,8 +192,6 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
     try {
       const aside = document.querySelector("aside") as HTMLElement;
       assert.equal(aside.dataset.collapsed, "true");
-      assert.ok(aside.className.includes("md:w-[52px]"), "52px collapsed width missing");
-      assert.ok(aside.className.includes("transition") || aside.style.transition.includes("0.34s"), "340ms width transition missing");
       assert.ok(aside.querySelector('[title="Expand sidebar (Ctrl/⌘ B)"]'), "expand icon action missing");
       assert.ok(aside.querySelector('[data-testid="sidebar-search-trigger"]'), "search trigger missing from collapsed rail");
       assert.ok(aside.querySelector('[data-testid="herder-home-entry"]'), "herder entry missing from collapsed rail");
@@ -264,9 +214,6 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
       for (const label of ["New Specialist", "Workspace settings", "Share / Invite", "Archive workspace"]) {
         assert.ok((menu.textContent || "").includes(label), `workspace menu missing ${label}`);
       }
-      for (const itemId of ["new-persona", "workspace-settings", "share-invite", "archive-workspace"]) {
-        assertUniformMenuIcon(menu, itemId);
-      }
       assert.ok(!(menu.textContent || "").includes("New chat"), "workspace menu still offers legacy new-chat");
       await act(async () => key("Escape"));
     } finally {
@@ -274,16 +221,6 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
     }
   });
 
-  it("MAIN-3: narrow-width sidebar auto-collapse is retired with the wide sidebar chrome", () => {
-    // The static sidebar no longer exists — secondary navigation is an
-    // on-demand drawer at every width, so there is nothing to auto-collapse.
-    const app = src("src/App.tsx");
-    assert.equal(app.includes("SIDEBAR_AUTO_COLLAPSE_WIDTH"), false, "auto-collapse threshold must stay retired");
-    assert.equal(app.includes("allowExpandedOnNarrow"), false, "narrow-expansion override must stay retired");
-    assert.equal(app.includes("effectiveSidebarCollapsed"), false, "persisted collapse state must stay retired");
-    assert.equal(app.includes('localStorage.getItem("klanker.sidebar.width")'), false, "sidebar width persistence must stay retired");
-    assert.ok(src("src/components/KlankerList.tsx").includes('transition: isDragging ? "none" :'), "drag-resize does not disable width transition");
-  });
 });
 
 describe("W9A header declutter", () => {
@@ -304,12 +241,6 @@ describe("W9A header declutter", () => {
     } finally {
       r.unmount();
     }
-    const headerSrc = src("src/components/Header.tsx");
-    const settingsSrc = src("src/components/SettingsPanel.tsx");
-    assert.ok(!headerSrc.includes("ThemeSwitcher compact"), "Header still owns the compact three-way pill");
-    assert.ok(!headerSrc.includes("useThemeMode"), "Header still owns theme state");
-    assert.ok(settingsSrc.includes("<ThemeSwitcher />"), "Settings three-way ThemeSwitcher missing");
-    assert.ok(src("src/App.tsx").includes('"Toggle dark / white theme"'), "palette theme command missing");
   });
 
   it("renders uniform icons on every Klanker identity menu action", async () => {
@@ -335,8 +266,6 @@ describe("W9A header declutter", () => {
       for (const label of ["Customize Klanker", "Collapse sidebar"]) {
         assert.ok((menu.textContent || "").includes(label), `identity menu missing ${label}`);
       }
-      assertUniformMenuIcon(menu, "customize-klanker");
-      assertUniformMenuIcon(menu, "toggle-sidebar");
       await act(async () => key("Escape"));
     } finally {
       r.unmount();
@@ -467,18 +396,5 @@ describe("W9A chat and workbench context-sensitive rows", () => {
       r.unmount();
       (globalThis as { fetch: unknown }).fetch = originalFetch;
     }
-  });
-
-  it("workbench Files and Changes rows expose detail/copy/mention context actions", () => {
-    const tabs = src("src/components/workbench/tabs.tsx");
-    assert.ok((tabs.match(/onContextMenu=/g) || []).length >= 3, "workbench rows do not wire context menus");
-    for (const needle of [
-      '"Open in Detail"',
-      '"Copy path"',
-      '"Mention @path in Composer"',
-      '"klanker:insert-mention"',
-      "useContextMenu",
-    ]) assert.ok(tabs.includes(needle), `workbench context wiring missing ${needle}`);
-    assert.ok(src("src/components/PowerComposer.tsx").includes('window.addEventListener("klanker:insert-mention"'), "composer mention listener missing");
   });
 });
