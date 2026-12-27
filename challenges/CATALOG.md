@@ -20,6 +20,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | agent-teams | brain | — | any | open | D |
 | agents-ears | cli | — | daemon | landed | M |
 | apps-reorg | serve | — | web | open | D |
+| board-followups | docs | — | any | open | D |
 | cfg-dead-lane-removal | serve | — | any | landed | M |
 | chat-files-and-photos | serve | — | web | open | M |
 | chat-temporary | serve | — | web | open | M |
@@ -114,7 +115,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```a2a-persona-room, a2a-visibility, agent-identity-github-app, agent-native-extras, agent-switch-mid-chat, agent-teams, apps-reorg, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, deepseek-chat-demo-harvest, exec-backends, generative-spaces, git-guards-terminal, goblin-harvest, icm-workspace-router-and-staged-missions, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, pairing-challenge-response, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-invocation-bridge, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, portable-actor-identity, pull-request-tool, sandboxed-desktop-stream, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, voice-one-path, ws-signing-keys
+```a2a-persona-room, a2a-visibility, agent-identity-github-app, agent-native-extras, agent-switch-mid-chat, agent-teams, apps-reorg, board-followups, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, deepseek-chat-demo-harvest, exec-backends, generative-spaces, git-guards-terminal, goblin-harvest, icm-workspace-router-and-staged-missions, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, pairing-challenge-response, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-invocation-bridge, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, portable-actor-identity, pull-request-tool, sandboxed-desktop-stream, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, voice-one-path, ws-signing-keys
 ```
 
 <!-- board:end -->
