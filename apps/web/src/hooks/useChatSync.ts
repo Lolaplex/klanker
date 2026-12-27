@@ -9,6 +9,9 @@ import { sessionEventsKey } from "../services/sessionCache";
 import { httpStatusOf, publishTurnEvent } from "../turnStream";
 import { subscribeRelayEventFanout } from "./useRelayEvents";
 
+/** Trace rows that say whether a turn is still open. */
+const TURN_EVENT_TYPES = new Set(["message", "tool_call", "file_edit"]);
+
 /**
  * Session history sync for the open chat: reconcile against server trace
  * events on open + visibility regain, attach the relay SSE fan-out while a
@@ -95,7 +98,9 @@ export function useChatSync(args: {
       // A foreign turn is in flight when the newest trace event is anything
       // but an assistant message (user msg awaiting reply, tool_call, …) and
       // is recent. Stale tails don't pretend a dead turn still runs.
-      const lastEv = events[events.length - 1];
+      // Bookkeeping rows (route.decided, memory_context, llm_call, …) land
+      // after the answer too and must not reopen a finished turn.
+      const lastEv = [...events].reverse().find((ev) => TURN_EVENT_TYPES.has(String(ev.type)));
       const lastTs = lastEv ? Date.parse(String(lastEv.ts || "")) : NaN;
       const settled =
         !lastEv || (lastEv.type === "message" && lastEv.metadata?.role === "assistant");
@@ -248,7 +253,7 @@ export function useChatSync(args: {
               );
             } else if (ev.type === "status" && ev.text) {
               setStreamStatus(`${ws}::${session}`, ev.text);
-            } else if (ev.type === "trailer" || ev.type === "error") {
+            } else if (ev.type === "trailer" || ev.type === "error" || ev.type === "run_canceled") {
               ended = true;
               streamedTurnEnd = true;
               break;
@@ -267,6 +272,9 @@ export function useChatSync(args: {
         attachLive = false;
         dropRemoteBubble();
         setStreamStatus(`${ws}::${session}`, null);
+        // A stream that closes without a trailer is not re-attached at once:
+        // the run may be gone, and an instant retry would spin and flicker.
+        if (!ended) attachUnavailable = true;
         if (ended || remoteActiveRef.current) void run(true);
       })();
     };

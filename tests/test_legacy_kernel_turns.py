@@ -253,7 +253,11 @@ def test_abi_cancel_cancels_legacy_chat_submitted_turn(kernel_server, monkeypatc
     assert not worker.is_alive()
     assert result["status"] == 200
     frames = _sse_frames(result["body"])
-    assert frames == [{"type": "start", "run": "r-legacy-cancel"}]
+    # The end frame tells the browser this was a stop, not a lost connection.
+    assert frames == [
+        {"type": "start", "run": "r-legacy-cancel"},
+        {"type": "run_canceled", "run": "r-legacy-cancel"},
+    ]
     _wait_for(
         lambda: kernel.turns.peek(record["turn_id"]).get("status") == "cancelled",
         message="legacy turn did not settle cancelled",

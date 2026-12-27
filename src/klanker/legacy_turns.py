@@ -27,6 +27,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from . import interrupted_turns
 from .abi_wiring import _LEGACY_INPUT_KEY
 from .actorplane import merge_actor_tuple, resolve_request_actor
 
@@ -530,6 +531,11 @@ def _drive_kernel_chat_run(
         try:
             sub.close()
         finally:
+            interrupted_turns.settle(run, entry, status=status)
+            if status == "canceled":
+                # Without an end frame the browser takes a stop for a lost
+                # connection and re-attaches for half a minute.
+                web._publish(entry, {"type": "run_canceled", "run": run})
             _finalize_kernel_run(run, entry, status=status)
 
 
@@ -545,6 +551,7 @@ def chat_driver_factory(run: str, entry: dict[str, Any], params, config, handler
     # Approval tokens in the legacy browser surface are bound to the client
     # supplied run id; the kernel operation id is internal identity only.
     legacy["run_id"] = str(run or "")
+    interrupted_turns.remember(run, entry, params, getattr(handler, "_klanker_last_body", None))
     kernel, sub, response, _workspace, _scope_session = _submit_legacy_turn(
         handler,
         text=params.message,

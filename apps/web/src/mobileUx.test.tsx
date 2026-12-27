@@ -264,8 +264,7 @@ describe("mobile native shell regression", () => {
       assert.ok(trigger.textContent?.includes("mainpc"), "trigger must render the workspace label");
       assert.equal(trigger.textContent?.includes(rows[0].id), false, "trigger leaked the raw workspace id");
       await click(trigger);
-      const list = document.querySelector('[data-testid="workspace-switcher-list"]');
-      assert.ok(list, "shared workspace switcher menu did not open");
+      const list = await until(() => document.querySelector('[data-testid="workspace-switcher-list"]'), "the workspace menu");
       assert.ok(list.textContent?.includes("mainpc") && list.textContent.includes("Beta"), "workspace labels missing");
       assert.equal(list.textContent?.includes("ws_0458a6092b45"), false, "workspace row leaked the raw id when a label exists");
       const activeRow = document.querySelector(`[data-workspace-id="${rows[0].id}"]`) as HTMLElement;
