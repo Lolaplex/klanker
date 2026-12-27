@@ -1,4 +1,5 @@
 import "./testing/domSetup.ts";
+import { until } from "./testing/until.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act } from "react";
@@ -100,7 +101,7 @@ describe("two-mode PrimaryRail", () => {
     try {
       assert.ok(document.querySelector('[data-testid="shell-mode-switch"]'), "shell mode switch missing");
       assert.equal(document.querySelector('[data-testid="shell-mode-chat"]')?.getAttribute("aria-selected"), "true");
-      assert.ok(document.querySelector('[data-testid="new-chat-btn"]'), "lazy ChatSidebarView did not render");
+      await until(() => document.querySelector('[data-testid="new-chat-btn"]'), "the chat sidebar");
       assert.ok(document.querySelector('[data-testid="chat-sidebar-row-chat-1"]'), "chat session row missing");
       assert.equal(document.querySelector('[data-testid="primary-rail-missions"]'), null, "orchestrator navigation rendered in chat mode");
 
@@ -165,7 +166,7 @@ describe("two-mode PrimaryRail", () => {
       assert.equal(document.querySelector('[data-testid="shell-mode-orchestrator"]')?.getAttribute("aria-selected"), "true");
       assert.ok(document.querySelector('[data-testid="primary-rail-missions"]'), "Topics navigation missing");
       assert.ok(document.querySelector('[data-testid="primary-rail-specialists"]'), "Specialists navigation missing");
-      assert.ok(document.querySelector('[data-testid="orchestrator-topics-list"]'), "lazy OrchestratorTopicsList did not render");
+      await until(() => document.querySelector('[data-testid="orchestrator-topics-list"]'), "the topics list");
       assert.equal(document.querySelector('[data-testid="topics-tab-chats"]'), null, "redundant All chats mini-toggle should be gone");
       assert.equal(document.querySelector('[data-testid="new-chat-btn"]'), null, "chat sidebar rendered in orchestrator mode");
 

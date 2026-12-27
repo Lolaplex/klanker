@@ -1,4 +1,5 @@
 import "./testing/domSetup.ts";
+import { until } from "./testing/until.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React from "react";
@@ -155,9 +156,7 @@ describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar
     const switches: string[] = [];
     const r = await renderRail(railProps({ shellMode: "chat", onSwitchWorkspace: (ws: string) => switches.push(ws) }));
     try {
-      await act(async () => new Promise((res) => setTimeout(res, 40)));
-      const item = document.querySelector('[data-testid="ws-section-toggle-veadio"]') as HTMLElement;
-      assert.ok(item, "veadio workspace row missing");
+      const item = await until(() => document.querySelector<HTMLElement>('[data-testid="ws-section-toggle-veadio"]'), "the veadio workspace row");
       await click(item);
       assert.deepEqual(switches, ["veadio"]);
     } finally {
