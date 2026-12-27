@@ -73,6 +73,8 @@ FORWARD_LOG_KEY = "__forward__"
 # several peer workers; one process-wide lock keeps seq/offset commits sane.
 _EVENT_STATE_LOCK = threading.Lock()
 
+_LIFECYCLE_APPLY_LOCK = threading.RLock()
+
 
 def _event_state_dir(ws_dir: Path) -> Path:
     return Path(ws_dir) / "sync_events"
@@ -2967,6 +2969,10 @@ class SyncRuntime:
         ws_id = str(ws_id)
         with self._lock:
             self._lifecycle_timers.pop(ws_id, None)
+        with _LIFECYCLE_APPLY_LOCK:
+            return self._apply_workspace_lifecycle_locked(ws_id)
+
+    def _apply_workspace_lifecycle_locked(self, ws_id: str) -> bool:
         try:
             from agents_store import connect
             from agents_workspace import Host
@@ -3059,9 +3065,10 @@ class SyncRuntime:
                 with self._lock:
                     self._lifecycle_attempts.pop(ws_id, None)
                 return True
+            converged = bool(state) and archived != active
             with self._lock:
                 self._lifecycle_attempts.pop(ws_id, None)
-            return False
+            return converged
         except Exception as exc:  # noqa: BLE001 - bounded retry below
             log.warning("ws %s: lifecycle apply failed: %s", ws_id, exc)
             self._retry_workspace_lifecycle(ws_id)
