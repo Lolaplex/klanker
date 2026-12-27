@@ -4,8 +4,6 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ConnectDeviceModal } from "./components/ConnectDeviceModal.tsx";
-import { DevicesPanel } from "./components/DevicesPanel.tsx";
 import { FirstPersonaCard } from "./components/FirstPersonaCard.tsx";
 import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
 import { PersonaEditorModal } from "./components/PersonaEditorModal.tsx";
@@ -22,12 +20,6 @@ const localInst = {
   name: "klanker",
   workspace: "",
   endpoint: { base_url: "http://127.0.0.1:8787" },
-} as unknown as KlankerInstance;
-
-const publicInst = {
-  ...localInst,
-  id: "public",
-  endpoint: { base_url: "https://klanker.example.com" },
 } as unknown as KlankerInstance;
 
 async function renderInDom(el: React.ReactElement): Promise<{ html: () => string; unmount: () => void }> {
@@ -100,79 +92,6 @@ function clickButton(text: string) {
   assert.ok(button, `${text} button missing`);
   button.click();
 }
-
-describe("W19 unified devices surface", () => {
-  it("renders one connect action and one merged devices list", async () => {
-    const fx = stubFetch(genericPayload);
-    const r = await renderInDom(
-      React.createElement(DevicesPanel, {
-        instance: localInst,
-        status: { is_running: true, port: 8787, state: "running" },
-        instances: [localInst],
-        onEditInstance: () => {},
-        onConnect: () => {},
-      } as never)
-    );
-    try {
-      await flush(80);
-      const html = r.html();
-      assert.equal((html.match(/\+ Connect device/g) || []).length, 1, "exactly one unified connect action expected");
-      assert.ok(html.includes('aria-label="Refresh devices"'), "refresh action missing");
-      assert.ok(html.includes("your instances"), "instances heading missing");
-      assert.ok(html.includes("This Device"), "this-device row missing");
-      assert.ok(html.includes("this device"), "this-device badge missing");
-      assert.ok(html.includes("Relay"), "outbound relay link missing");
-      assert.ok(html.includes("Device A"), "inbound paired device missing");
-      assert.ok(html.includes(">hub</span>"), "hub badge missing");
-      assert.ok(html.includes("Disconnect"), "relay disconnect missing");
-      assert.ok(html.includes("Revoke"), "device revoke missing");
-      assert.ok(!html.includes("paired hub links"), "split hub-link heading remains");
-      assert.ok(!html.includes("connected &amp; paired devices"), "split paired-device heading remains");
-      assert.ok(!html.includes("Link a device") && !html.includes("Join a hub"), "split connect actions remain");
-      for (const path of ["/v1/hub/links", "/v1/hub/devices", "/v1/hub/leases", "/v1/host"]) {
-        assert.ok(fx.calls.some((c) => c.url.includes(path)), `${path} never fetched`);
-      }
-    } finally {
-      r.unmount();
-      fx.restore();
-    }
-  });
-
-  it("defaults to connect on loopback and switches cleanly to add", async () => {
-    const fx = stubFetch(genericPayload);
-    const r = await renderInDom(React.createElement(ConnectDeviceModal, { instance: localInst, onClose: () => {} }));
-    try {
-      await flush();
-      assert.ok(r.html().includes('aria-label="Device address"'), "loopback default did not open the connect form");
-      assert.ok(!r.html().includes("Desktop / Host"), "add form visible before tab switch");
-      await act(async () => clickButton("Add another device"));
-      await flush();
-      assert.ok(r.html().includes("Phone / Browser"), "phone/browser mode missing after switching to add");
-      assert.ok(r.html().includes("Desktop / Host"), "desktop/host mode missing after switching to add");
-      assert.ok(fx.calls.some((c) => c.url.includes("/v1/pair/create")), "add tab never minted a pair code");
-    } finally {
-      r.unmount();
-      fx.restore();
-    }
-  });
-
-  it("defaults to add on a public origin and switches cleanly to connect", async () => {
-    const fx = stubFetch(genericPayload);
-    const r = await renderInDom(React.createElement(ConnectDeviceModal, { instance: publicInst, onClose: () => {} }));
-    try {
-      await flush();
-      assert.ok(r.html().includes("Phone / Browser"), "public default did not open the add form");
-      assert.ok(!r.html().includes('aria-label="Device address"'), "connect form visible before tab switch");
-      await act(async () => clickButton("Connect to a device"));
-      await flush();
-      assert.ok(r.html().includes('aria-label="Device address"'), "connect form missing after tab switch");
-      assert.ok(r.html().includes("Nearby Tailscale devices"), "tailscale discovery missing after tab switch");
-    } finally {
-      r.unmount();
-      fx.restore();
-    }
-  });
-});
 
 describe("W19 Klanker terminology", () => {
   it("FirstPersonaCard uses Klanker copy without persona leakage", () => {

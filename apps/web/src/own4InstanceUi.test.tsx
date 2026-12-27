@@ -373,7 +373,7 @@ describe("OWN-4 devices and sync settings", () => {
     const stub = stubFetch((url, init) => {
       if (url.endsWith("/v1/devices") && !init?.method) return jsonRes({ ok: true, uid: "u_owner", devices });
       if (url.endsWith("/v1/workspaces")) return jsonRes({ ok: true, workspaces: [{ id: "alpha", label: "Alpha" }] });
-      if (url.endsWith("/v1/devices/pair")) return jsonRes({ ok: true, code: "ABCD-EFGH", pair_url: "/#kind=remote&pair=tok", expires_in: 60 }, 201);
+      if (url.endsWith("/v1/pair/create")) return jsonRes({ ok: true, code: "ABCD-EFGH", pair_url: "/#kind=remote&pair=tok", expires_in: 60 }, 201);
       if (url.endsWith("/v1/devices/dev-laptop/revoke")) return jsonRes({ ok: true, status: "revoked" });
       if (url.endsWith("/v1/devices/dev-laptop") && init?.method === "PATCH") return jsonRes({ ok: true, device_id: "dev-laptop", sync_mode: "metadata-only", excluded_workspaces: ["alpha"] });
       return null;
@@ -386,13 +386,10 @@ describe("OWN-4 devices and sync settings", () => {
       assert.ok(!(document.body.textContent || "").includes("u_owner"), "raw uid jargon leaked into the canonical devices surface");
       assert.ok(document.querySelector("[data-device-row='dev-laptop']"), "device row missing");
 
-      await click(document.querySelector("[data-testid='pair-device-btn']") as Element);
-      await until(
-        () => (document.body.textContent || "").includes("ABCD-EFGH") && document.querySelector("[data-testid='owner-device-pair-qr']"),
-        "the pair code and QR payload"
-      );
-      assert.ok((document.body.textContent || "").includes("ABCD-EFGH"), "pair code missing");
-      assert.ok(document.querySelector("[data-testid='owner-device-pair-qr']"), "QR payload missing");
+      await click(document.querySelector("[data-testid='connect-device-btn']") as Element);
+      await until(() => (document.body.textContent || "").includes("ABCD-EFGH"), "the pair code");
+      assert.ok(document.querySelector("[data-testid='pair-qr']"), "QR payload missing");
+      assert.match(document.querySelector("[role='progressbar']")?.getAttribute("aria-label") || "", /expires in \d+s/, "live countdown missing");
 
       const metadata = document.querySelector("[aria-label='Metadata-only sync for Laptop']") as HTMLElement;
       await click(metadata);

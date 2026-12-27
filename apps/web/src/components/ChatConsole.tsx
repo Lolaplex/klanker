@@ -344,7 +344,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       if (events && !dead) setSessionEvents(events);
     }).catch(() => {});
     return () => { dead = true; off(); };
-  }, [instance, activeSession, wsId, personaId]);
+    // Keyed by id: a health refresh swaps the instance object, not the host.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instance.id, activeSession, wsId, personaId]);
 
   /** Per-turn tool/usage projections keyed by assistant message ts. */
   const turnTimelines = useMemo(() => groupEventsByTurn(sessionEvents), [sessionEvents]);

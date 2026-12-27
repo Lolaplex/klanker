@@ -1,19 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Laptop, Link2, Pencil, Plus, RefreshCw, ShieldOff, Smartphone, Trash2 } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { AlertTriangle, Laptop, Link2, Pencil, RefreshCw, ShieldOff, Smartphone, Trash2 } from "lucide-react";
 import type { HubDevice, HubLink, KlankerInstance, WorkspaceRow } from "../types/klanker";
 import {
   api,
-  caps,
-  localRelayBaseUrl,
   MANAGEMENT_REQUEST_TIMEOUT_MS,
-  type DevicePairResult,
   type OwnerDeviceFleet,
   type OwnerDeviceRow,
 } from "../services/api";
-import { CopyButton } from "./CopyButton";
 import { Switch } from "./ui/Switch";
-import { encodeQrMatrix, qrSvgPath } from "../qr";
-import { isLoopbackOrigin } from "../pairLink";
 import { deviceBadge, deviceLeases, deviceRoleBadge, deviceWsPills, linkBadge } from "../wsShare";
 import { surfaceBtnClass, surfaceBtnPrimaryClass, SurfaceEmpty, SurfaceSection } from "./SurfaceShell";
 import { ConnectDeviceModal } from "./ConnectDeviceModal";
@@ -39,63 +33,6 @@ function active(device: OwnerDeviceRow): boolean {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function absoluteHttp(url: string): boolean {
-  return /^https?:\/\//i.test(url);
-}
-
-function cleanOrigin(url: string): string {
-  return (url || "").trim().replace(/\/+$/, "");
-}
-
-function instancePairOrigin(instance: KlankerInstance): string {
-  if (instance.kind === "local" && caps.spawn) return localRelayBaseUrl();
-  const explicit = cleanOrigin(instance.endpoint?.base_url || instance.base_url || "");
-  if (explicit) return explicit;
-  if (caps.spawn) return localRelayBaseUrl();
-  if (typeof window !== "undefined" && /^https?:$/.test(window.location.protocol)) {
-    if (window.location.port === "1420" && isLoopbackOrigin(window.location.origin)) {
-      const viteRelay = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_RELAY_URL || "";
-      return cleanOrigin(viteRelay || localRelayBaseUrl());
-    }
-    return cleanOrigin(window.location.origin);
-  }
-  return "";
-}
-
-function pairPayload(pair: DevicePairResult, instance: KlankerInstance): string {
-  const raw = (pair.pair_url || pair.url || "").trim();
-  const advertised = cleanOrigin(pair.advertised_url || "");
-  if (raw && absoluteHttp(raw)) return raw;
-  if (advertised && advertised.includes("pair=")) return advertised;
-  if (raw.startsWith("/")) {
-    const base = advertised || instancePairOrigin(instance);
-    return base ? `${base}${raw}` : raw;
-  }
-  if (raw) return raw;
-  if (advertised && pair.token) return `${advertised}/#kind=remote&pair=${encodeURIComponent(pair.token)}`;
-  return pair.code || pair.pair_code || "";
-}
-
-function hostOrigin(payload: string): string {
-  try {
-    return new URL(payload).origin;
-  } catch {
-    return "";
-  }
-}
-
-function expiryDeadlineMs(pair: DevicePairResult, mintedAt: number): number {
-  const raw = pair.expires_at;
-  const numeric = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() && /^\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw) : NaN;
-  if (Number.isFinite(numeric) && numeric > 0) return numeric > 1e12 ? numeric : numeric * 1000;
-  if (typeof raw === "string") {
-    const parsed = Date.parse(raw);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  const ttl = Number(pair.expires_in ?? 60);
-  return mintedAt + (Number.isFinite(ttl) ? Math.max(0, ttl) : 60) * 1000;
 }
 
 function deviceDisplayName(device: OwnerDeviceRow): string {
@@ -152,42 +89,18 @@ function syncProgressRatio(synced: number, total: number): number {
   return Math.max(0, Math.min(1, synced / total));
 }
 
-function PairQr({ payload, expired = false }: { payload: string; expired?: boolean }) {
-  const qr = useMemo(() => {
-    if (!payload) return null;
-    try {
-      const mat = encodeQrMatrix(payload);
-      const quiet = 4;
-      return { total: mat.length + quiet * 2, d: qrSvgPath(mat, quiet) };
-    } catch {
-      return null;
-    }
-  }, [payload]);
-  if (!qr) return null;
-  return (
-    <div
-      className={`self-start rounded-md bg-white p-2 transition-opacity ${expired ? "opacity-35 grayscale" : ""}`}
-      data-testid="owner-device-pair-qr"
-      data-expired={expired ? "true" : undefined}
-    >
-      <svg width="112" height="112" viewBox={`0 0 ${qr.total} ${qr.total}`} role="img" aria-label={tr(expired ? "Expired device pairing QR code" : "Device pairing QR code")}>
-        <rect width={qr.total} height={qr.total} fill="#ffffff" />
-        <path d={qr.d} fill="#000000" />
-      </svg>
-    </div>
-  );
-}
-
 /** Owner-fleet Devices & Sync settings plus the hub-link/transport credential
  *  visibility that used to live in the legacy ops-remotes drawer. */
 export function DevicesSyncTab({
   instance,
   workspaces,
   onChanged,
+  onEnableLan,
 }: {
   instance: KlankerInstance;
   workspaces?: WorkspaceRow[];
   onChanged?: () => void;
+  onEnableLan?: () => Promise<void>;
 }) {
   useI18n();
   const ownerFleetKey = devicesOwnerFleetKey(instance.id);
@@ -218,9 +131,6 @@ export function DevicesSyncTab({
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
   const [transportNote, setTransportNote] = useState("");
-  const [pair, setPair] = useState<DevicePairResult | null>(null);
-  const [pairDeadline, setPairDeadline] = useState(0);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [connectOpen, setConnectOpen] = useState(false);
   const [renameKey, setRenameKey] = useState("");
   const [renameDraft, setRenameDraft] = useState("");
@@ -248,34 +158,6 @@ export function DevicesSyncTab({
     workspaceRowsSwr.revalidate,
     workspaces,
   ]);
-
-  useEffect(() => {
-    if (!pair || !pairDeadline) return;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => {
-      const now = Date.now();
-      setNowMs(now);
-      if (now >= pairDeadline) window.clearInterval(id);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [pair, pairDeadline]);
-
-  const mintPair = useCallback(async () => {
-    if (busy) return;
-    setBusy("pair");
-    setNote("");
-    try {
-      const minted = await api.pairOwnerDevice(instance, 60, managementOptions);
-      const mintedAt = Date.now();
-      setPair(minted);
-      setPairDeadline(expiryDeadlineMs(minted, mintedAt));
-      setNowMs(mintedAt);
-    } catch (e) {
-      setNote(messageOf(e));
-    } finally {
-      setBusy("");
-    }
-  }, [busy, instance]);
 
   const patchDevice = useCallback(async (device: OwnerDeviceRow, patch: { sync_mode?: string; excluded_workspaces?: string[] }) => {
     if (busy) return;
@@ -457,13 +339,6 @@ export function DevicesSyncTab({
   const syncBannerVisible = localOnly
     ? true
     : syncPhase === "bootstrapping" || syncPhase === "syncing" || syncPhase === "stalled" || syncPhase === "error" || (syncPhase === "offline" && hasSyncTarget);
-  const payload = pair ? pairPayload(pair, instance) : "";
-  const pairLink = payload.includes("pair=") ? payload : "";
-  const pairHost = hostOrigin(pairLink || payload);
-  const pairSecondsLeft = pair && pairDeadline ? Math.max(0, Math.ceil((pairDeadline - nowMs) / 1000)) : 0;
-  const pairExpired = Boolean(pair && pairDeadline && pairSecondsLeft <= 0);
-  const pairLoopback = Boolean(payload && isLoopbackOrigin(payload));
-  const showLoopbackWarning = Boolean(pair && payload && (pair.loopback_only === true || pair.loopback_warning === true || pairLoopback));
   const fetchErrors = [
     ownerFleetSwr.error,
     !workspaces && workspaceRowsSwr.error ? `workspaces: ${workspaceRowsSwr.error}` : "",
@@ -685,11 +560,8 @@ export function DevicesSyncTab({
           <button type="button" onClick={() => void refresh()} aria-label={tr("Refresh devices")} className={surfaceBtnClass}>
             <RefreshCw className="h-3.5 w-3.5" /> {tr("Refresh")}
           </button>
-          <button type="button" onClick={() => void mintPair()} disabled={busy === "pair"} data-testid="pair-device-btn" className={surfaceBtnPrimaryClass}>
-            <Plus className="h-3.5 w-3.5" /> {tr("Add Device")}
-          </button>
           <button type="button" onClick={() => setConnectOpen(true)} data-testid="connect-device-btn" className={surfaceBtnPrimaryClass}>
-            <Link2 className="h-3.5 w-3.5" /> {tr("Connect Device")}
+            <Link2 className="h-3.5 w-3.5" /> {tr("Connect device")}
           </button>
         </div>
       </div>
@@ -757,63 +629,6 @@ export function DevicesSyncTab({
                     : Math.round(syncProgressRatio(syncDone, syncTotal) * 100)}%`,
                 }}
               />
-            </div>
-          )}
-        </div>
-      )}
-
-      {pair && (
-        <div className="flex flex-col gap-2 rounded-lg border border-accent bg-surface/70 p-3" data-testid="owner-device-pair-card" data-expired={pairExpired ? "true" : undefined}>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-ink-secondary">{tr("Pair code")}</span>
-            <code className="rounded-md border border-subtle px-2 py-1 text-[15px] tracking-[0.2em] text-ink-primary">{pair.code || pair.pair_code || "—"}</code>
-            {(pair.code || pair.pair_code) && <CopyButton text={pair.code || pair.pair_code || ""} label={tr("Copy pair code")} borderless />}
-            <span className={`text-[10px] ${pairExpired ? "text-danger" : "text-ink-dim"}`} data-testid="owner-device-expiry">
-              {pairExpired ? tr("expired") : tr("expires in {seconds}s", { seconds: pairSecondsLeft })}
-            </span>
-            <button type="button" onClick={() => { setPair(null); setPairDeadline(0); }} className="ml-auto text-[10px] text-ink-dim hover:text-ink-primary">{tr("hide")}</button>
-          </div>
-
-          {showLoopbackWarning && (
-            <div className="flex flex-col gap-2 rounded-md border border-strong bg-elevated px-3 py-2.5" data-testid="owner-pair-loopback-warning">
-              <div className="flex items-center gap-2 text-[11px] font-semibold text-ink-primary">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-ink-secondary" />
-                {tr("Local-only pairing link")}
-              </div>
-              <p className="text-[10px] leading-relaxed text-ink-secondary">
-                {tr("This host is bound to localhost only, so another device cannot scan or open this link until Hub mode, a LAN bind, Tailscale, or a public relay URL is enabled. You can still copy the short code for a local connection, or connect this device outward to a reachable hub.")}
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => setConnectOpen(true)} className="rounded-md border border-strong px-2 py-1 text-[10px] text-ink-secondary hover:text-ink-primary">
-                  {tr("Connect Device")}
-                </button>
-                {pairHost && <CopyButton text={pairHost} label={tr("Copy host URL")} borderless />}
-              </div>
-            </div>
-          )}
-
-          {pairHost && (
-            <div className="flex items-center gap-2 rounded-md border border-subtle bg-elevated px-2.5 py-1.5">
-              <span className="shrink-0 text-[10px] uppercase tracking-wider text-ink-dim">{tr("Host")}</span>
-              <code className="min-w-0 flex-1 truncate text-[10px] text-ink-secondary">{pairHost}</code>
-              <CopyButton text={pairHost} label={tr("Copy host URL")} borderless />
-            </div>
-          )}
-
-          <PairQr payload={pairLink || payload} expired={pairExpired} />
-          {payload && (
-            <div className="flex items-center gap-2 rounded-md border border-subtle bg-elevated px-2.5 py-1.5">
-              <div className="min-w-0 flex-1 break-all font-mono text-[10px] text-ink-dim" data-testid="owner-device-qr-payload">{payload}</div>
-              <CopyButton text={payload} label={tr("Copy pair link")} borderless />
-            </div>
-          )}
-          {pair.loopback_substituted === true && <p className="text-[10px] text-ink-muted">{tr("Reachable network address selected automatically")}</p>}
-          {pairExpired && (
-            <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger px-2.5 py-2">
-              <span className="min-w-0 flex-1 text-[10px] text-danger">{tr("This single-use code expired. Generate a fresh code before pairing.")}</span>
-              <button type="button" onClick={() => void mintPair()} disabled={busy === "pair"} data-testid="regenerate-pair-btn" className={surfaceBtnPrimaryClass}>
-                {tr("Generate new code")}
-              </button>
             </div>
           )}
         </div>
@@ -913,12 +728,12 @@ export function DevicesSyncTab({
       {connectOpen && (
         <ConnectDeviceModal
           instance={instance}
-          initialMode="connect"
           onClose={() => setConnectOpen(false)}
           onConnected={() => {
             void refresh();
             onChanged?.();
           }}
+          onEnableLan={onEnableLan}
         />
       )}
     </div>

@@ -18,13 +18,14 @@ Two-sided pairing connects either a browser/client or a compute machine to a hub
 
 ## Source of Truth
 
-- In-memory `PairingStore` mints short-lived single-use codes/tokens in `web`, `remote`, or `ws` mode, with per-IP failure rate limiting.
+- In-memory `PairingStore` mints short-lived single-use codes/tokens in `web`, `remote`, `ws`, or `any` mode (`any` is decided at redeem: a device key pairs a device, no key signs in a browser), with per-IP failure rate limiting.
 - `redeem_device` presents the pair credential, local label, canonical client host id, and when available the device `did:key` plus a signature over the pair credential.
 - `devices.json` stores metadata and roles; bearer tokens live only in the host vault and are emitted once in the redeem response.
 - `connect_hub` persists `<host>/clients/hubs.json` and preserves an already pinned `hub_did` across relinks.
 
 ## Sequence
 
+0. Any computer can show the code, no server needed. If its serve only listens on loopback, the desktop app switches it to the network (`hub_mode`, auth stays on), restarts it and then shows the code.
 1. The operator creates a pair on the hub. `remote` means owner-fleet compute host; `ws` means workspace-scoped guest grant; `web` is browser access.
 2. The joining side redeems the code/token. Pairing v2 binds redemption to the joining device's private key, so an intercepted code alone is worthless.
 3. The hub re-verifies ws invite authority at redeem time, validates signed workspace grants when present, and mints or reuses a device row.

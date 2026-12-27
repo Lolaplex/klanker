@@ -1724,6 +1724,13 @@ export function App() {
     openRoutedSession(sessionId, missionId, row?.title || missionId);
   };
 
+  // Pairing from this computer: listen on the network from now on, so the
+  // other device still reaches it after the code was used.
+  const enableLan = async () => {
+    await updateSettings((current) => ({ ...current, hub_mode: true }));
+    await api.serveRestart(true);
+  };
+
   const backToOrchestrator = () => {
     const ws = selWsRef.current || effectiveSelWs;
     const persona = selPersonaRef.current || "default";
@@ -3487,7 +3494,7 @@ export function App() {
               state={connectionState}
               onRetry={() => void retryConnection()}
               retrying={serveRetrying}
-              retryLabel={retryRestartsServe ? "Restart serve" : "Retry now"}
+              retryLabel={retryRestartsServe ? tr("restartKlanker") : tr("Retry now")}
               cachedMeta={offlineShell ? offlineMeta : null}
             />
             <UpdateBanner hidden={settingsOpen} />
@@ -3913,6 +3920,7 @@ export function App() {
           onToggleVoice={voiceSupported ? toggleVoice : undefined}
           initialTab={settingsInitialTab}
           devicesInstance={devicesInst}
+          onEnableLan={caps.spawn && devicesInst?.kind === "local" ? enableLan : undefined}
           onDevicesChanged={() => void inst.refreshInstances()}
           workspaces={tree.workspaces}
           onboardingHint={onboardingHandoff === "providers"

@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Interrupted turns stay usable (`interrupted_turns.py`): the partial answer and its tool calls are kept after a stop, failure or restart, and turns cut off by a crash continue once by themselves.
 - The desktop app restarts its local host once by itself when it is unreachable for 30 seconds or its login is stale, never while a turn runs (`useAutoRestart`).
 - Orchestrator input routes across all workspaces (`workspace="auto"`, `workspace_router.py`) and asks when unsure.
+- Every computer can show a pairing code: "Show a code" makes a loopback-only host reachable on the network.
+- One "Connect device" button and one dialog without tabs replace the duplicated pairing screens.
 - Living ICM Cross-Repo System Map & CI Freshness Gate (`docs/system-map/`, `scripts/check_system_map.py`, `.github/workflows/ci.yml`): added compact router `INDEX.md` plus 8 core domain objects and 6 end-to-end cross-repo processes (111 verified `repo:path:symbol` anchors across `klanker` and sibling `agents-*` repos), deterministic CI validator with `--check-diff` impact reporting and 21 unit tests (`tests/test_system_map.py`), plus roadmap card `icm-workspace-router-and-staged-missions`.
 - Sync v2 Canonical Machine Identity, Snapshot Bootstrap & Calm Fleet UI (`src/klanker`, `apps/web`, `apps/desktop`):
   - Replaced 4-namespace device duplication with canonical `user_machine:<uid>/<host_id>` records (`store_domains.py`, `ownership.py`) with automatic legacy migration: hubs (e.g. VPS) self-register as first-class machines, Tauri desktop loopback RPC credentials (`host_rpc.rs` `local_ipc: true` / same `host_id`) are excluded from fleet replicas and retired cleanly on migration, and raw-hex / `"This device via…"` label synthesis is removed.
@@ -47,7 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The approval command runs through the current interpreter, so desktop-launched relays without a venv on PATH show approval popups again.
-- After archive/restore a workspace's sync acknowledgements reach the new worker again; before, the same changes were sent forever.
+- After archive/restore a workspace's sync acknowledgements reach the new worker again; before, the same changes were sent forever. Unreachable computers are asked again after at most 30 seconds, and at once when the network or window comes back.
+- Settings offer one "Restart Klanker" button.
 - Fast turns never write `<ts>` markers.
 - Someone who just joined a shared workspace by invite is no longer thrown out again (`wssync.py`): a message the owner had sent moments earlier carried the old member list and the hub took it as a removal.
 - Deleting or archiving a workspace no longer fails with "unknown workspace id" when the sync timer applies the same change in between (`ws_lifecycle.py`, `wssync.py`).

@@ -25,11 +25,9 @@ async function renderInDom(el: React.ReactElement): Promise<{ html: () => string
     },
   };
 }
-import { PairModal, PairMintedBlock } from "./components/PairModal.tsx";
-import { DevicesPanel } from "./components/DevicesPanel.tsx";
+import { ConnectDeviceModal } from "./components/ConnectDeviceModal.tsx";
 import { Header } from "./components/Header.tsx";
 import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
-import { NewKlankerModal } from "./components/NewKlankerModal.tsx";
 import { fullInviteUrl, pairLinkView, relayMountError, deviceConnectLabel, parsePairInput } from "./pairLink.ts";
 import { api } from "./services/api.ts";
 import { clearSWRCache } from "./services/swrCache.ts";
@@ -54,38 +52,7 @@ const inst: KlankerInstance = {
 } as unknown as KlankerInstance;
 
 // jsdom-less shell: components touch window/localStorage at render time.
-describe("PairModal compatibility wrapper", () => {
-  const renderModal = () =>
-    renderInDom(React.createElement(PairModal, { instance: inst, onClose: () => {} } as never));
-
-  it("opens the unified connect/add surface on the add tab", async () => {
-    const r = await renderModal();
-    try {
-      const html = r.html();
-      assert.ok(html.includes("Connect to a device"), "connect tab missing");
-      assert.ok(html.includes("Add another device"), "add tab missing");
-      assert.ok(html.includes("Desktop / Host"), "desktop tab missing");
-      assert.ok(html.includes("Phone / Browser"), "browser tab missing");
-      assert.ok(!html.includes("share ws"), "share ws tab must be gone — layer 2 lives in workspace settings");
-    } finally {
-      r.unmount();
-    }
-  });
-
-  it("titles itself CONNECT DEVICE, not pair · instance", async () => {
-    const r = await renderModal();
-    try {
-      const html = r.html();
-      assert.ok(html.includes("CONNECT DEVICE"), "title missing");
-      assert.ok(!html.includes("LINK A DEVICE"), "retired standalone title still present");
-      assert.ok(!html.includes("pair ·"), "legacy instance-scoped title still present");
-    } finally {
-      r.unmount();
-    }
-  });
-});
-
-describe("PairMintedBlock remote link surface", () => {
+describe("pairLinkView remote link surface", () => {
   const remotePair = {
     code: "ABCD-1234",
     token: "tok",
@@ -97,40 +64,81 @@ describe("PairMintedBlock remote link surface", () => {
     const { linkUrl, loopback } = pairLinkView(remotePair.pair_url);
     assert.equal(linkUrl, remotePair.pair_url, "remote pair link must survive key-only matching");
     assert.equal(loopback, true, "127.0.0.1 is loopback");
+    assert.equal(pairLinkView("http://100.64.1.2:8787/#kind=remote&pair=tok").loopback, false, "tailnet ipv4 is not loopback");
   });
+});
 
-  it("guards loopback links behind an explicit local-link reveal for mode=remote", () => {
-    const { linkUrl, loopback } = pairLinkView(remotePair.pair_url);
-    const html = renderToStaticMarkup(
-      React.createElement(PairMintedBlock, {
-        pair: remotePair,
-        linkUrl,
-        linkLoopback: loopback,
-        secondsLeft: 42,
-        totalTtl: 60,
-        mode: "remote",
-      } as never)
-    );
-    assert.ok(html.includes("Local-only link"), "loopback warning missing");
-    assert.ok(html.includes("Show local link anyway"), "explicit reveal missing");
-    assert.ok(!html.includes("pair-qr"), "loopback QR must not render by default");
-  });
+describe("ConnectDeviceModal loopback metadata", () => {
+  const settle = async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        await new Promise((res) => setTimeout(res, 0));
+      });
+    }
+  };
 
-  it("hides the loopback warning for a reachable tailnet url", () => {
-    const url = "http://100.64.1.2:8787/#kind=remote&pair=tok";
-    const { linkUrl, loopback } = pairLinkView(url);
-    assert.equal(loopback, false, "tailnet ipv4 is not loopback");
-    const html = renderToStaticMarkup(
-      React.createElement(PairMintedBlock, {
-        pair: { ...remotePair, pair_url: url },
-        linkUrl,
-        linkLoopback: loopback,
-        secondsLeft: 42,
-        totalTtl: 60,
-        mode: "remote",
-      } as never)
-    );
-    assert.ok(!html.includes("Local-only link"), "loopback warning must not render for reachable urls");
+  it("honors explicit loopback_warning true and false over URL fallback", async () => {
+    const origCreate = api.createPairCode;
+    const origHost = api.fetchHostInfo;
+    const origDiscover = api.discoverPeers;
+    (api as { fetchHostInfo: typeof api.fetchHostInfo }).fetchHostInfo = async () => ({ ok: true, host_id: "host-me", host_label: "devbox" } as never);
+    (api as { discoverPeers: typeof api.discoverPeers }).discoverPeers = async () => [];
+    try {
+      (api as { createPairCode: typeof api.createPairCode }).createPairCode = async () => ({
+        mode: "any",
+        code: "ABCD-1234",
+        token: "tok",
+        pair_url: "http://127.0.0.1:8787/#kind=remote&pair=tok",
+        expires_in: 60,
+        loopback_warning: false,
+      } as never);
+      const quiet = await renderInDom(React.createElement(ConnectDeviceModal, { instance: inst, onClose: () => {} }));
+      try {
+        await settle();
+        assert.equal(document.querySelector('[data-testid="loopback-warning"]'), null, "explicit false must suppress URL fallback");
+        assert.ok(document.querySelector('[data-testid="pair-code"]'), "reachable minted code missing");
+      } finally {
+        quiet.unmount();
+      }
+
+      (api as { createPairCode: typeof api.createPairCode }).createPairCode = async () => ({
+        mode: "any",
+        code: "ABCD-1234",
+        token: "tok",
+        pair_url: "http://100.64.1.2:8787/#kind=remote&pair=tok",
+        expires_in: 60,
+        loopback_warning: true,
+      } as never);
+      const warned = await renderInDom(React.createElement(ConnectDeviceModal, { instance: inst, onClose: () => {} }));
+      try {
+        await settle();
+        assert.ok(document.querySelector('[data-testid="loopback-warning"]'), "explicit warning missing");
+        assert.equal(document.querySelector('[data-testid="pair-code"]'), null, "warning did not suppress the code");
+      } finally {
+        warned.unmount();
+      }
+
+      // Relays without the field: a loopback URL alone must hide the code.
+      (api as { createPairCode: typeof api.createPairCode }).createPairCode = async () => ({
+        mode: "any",
+        code: "ABCD-1234",
+        token: "tok",
+        pair_url: "http://127.0.0.1:8787/#pair=tok",
+        expires_in: 60,
+      } as never);
+      const legacy = await renderInDom(React.createElement(ConnectDeviceModal, { instance: inst, onClose: () => {} }));
+      try {
+        await settle();
+        assert.ok(document.querySelector('[data-testid="loopback-warning"]'), "URL fallback warning missing");
+        assert.equal(document.querySelector('[data-testid="pair-code"]'), null, "fallback did not suppress the code");
+      } finally {
+        legacy.unmount();
+      }
+    } finally {
+      (api as { createPairCode: typeof api.createPairCode }).createPairCode = origCreate;
+      (api as { fetchHostInfo: typeof api.fetchHostInfo }).fetchHostInfo = origHost;
+      (api as { discoverPeers: typeof api.discoverPeers }).discoverPeers = origDiscover;
+    }
   });
 });
 
@@ -151,7 +159,7 @@ describe("AuthGate invite copy payload", () => {
   });
 });
 
-describe("NewKlankerModal redeem side", () => {
+describe("redeem-side link helpers", () => {
   it("relayMountError rejects ws and web modes, passes remote", () => {
     assert.ok(relayMountError("ws")?.includes("joins a workspace"), "ws must be rejected");
     assert.ok(relayMountError("web")?.includes("pairs a browser"), "web must be rejected");
@@ -163,65 +171,6 @@ describe("NewKlankerModal redeem side", () => {
     assert.equal(deviceConnectLabel("dev-laptop", "peerhost"), "dev-laptop");
     assert.equal(deviceConnectLabel("  ", "peerhost"), "peerhost");
     assert.equal(deviceConnectLabel("", null), "");
-  });
-
-  it("renders automatic host identity and Nearby Tailscale devices title", async () => {
-    const r = await renderInDom(
-      React.createElement(NewKlankerModal, {
-        instance: inst,
-        isOpen: true,
-        onClose: () => {},
-        onConnected: () => {},
-      } as never)
-    );
-    try {
-      const html = r.html();
-      assert.ok(html.includes("Connecting as"), "automatic host identity missing");
-      assert.ok(html.includes("Nearby Tailscale devices"), "tailscale discovery title missing");
-      assert.ok(!html.includes("advanced / ops remote"), "dead legacy ops toggle still renders");
-      assert.ok(!html.includes("RELAY_SECRET"), "manual relay secret form still renders");
-      assert.ok(!html.includes("Pair remote"), "legacy direct pair form still renders");
-      assert.ok(!html.includes("Add manually"), "manual remote form still renders");
-    } finally {
-      r.unmount();
-    }
-  });
-});
-
-describe("DevicesPanel action bar", () => {
-  it("always renders one unified Connect device action", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(DevicesPanel, {
-        instance: inst,
-        status: null,
-        instances: [inst],
-        onEditInstance: () => {},
-        onConnect: () => {},
-        onPair: () => {},
-      } as never)
-    );
-    assert.ok(html.includes("+ Connect device"), "connect button missing");
-    assert.ok(!html.includes("Link a device"), "split pair button must be retired");
-    assert.ok(!html.includes("Join a hub"), "split join button must be retired");
-    assert.ok(!html.includes("hub on LAN"), "duplicate hub checkbox must be gone");
-    assert.ok(!html.includes("PROVIDERS"), "read-only providers card must be gone");
-  });
-
-  it("is embedded inline content — no sheet overlay, no close button (klanker#188 W15-06)", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(DevicesPanel, {
-        instance: inst,
-        status: null,
-        instances: [inst],
-        onEditInstance: () => {},
-        onConnect: () => {},
-        onPair: () => {},
-      } as never)
-    );
-    assert.ok(!html.includes("fixed inset-0"), "sheet overlay chrome must be gone");
-    assert.ok(!html.includes("bg-black/70"), "sheet backdrop must be gone");
-    // The manual refresh affordance survives the move into settings.
-    assert.ok(html.includes("Refresh devices"), "refresh button missing");
   });
 });
 

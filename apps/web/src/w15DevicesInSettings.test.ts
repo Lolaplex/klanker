@@ -58,6 +58,18 @@ const waitFor = async (check: () => boolean, timeoutMs = 1200): Promise<boolean>
   return true;
 };
 
+function setInput(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+async function clickButtonText(text: string) {
+  const button = [...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === text) as HTMLButtonElement | undefined;
+  assert.ok(button, `${text} button missing`);
+  await act(async () => button.click());
+}
+
 function stubFetch(handler: (url: string, init?: RequestInit) => unknown) {
   const calls: { url: string; init?: RequestInit }[] = [];
   const orig = globalThis.fetch;
@@ -143,10 +155,8 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
       assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="devices-sync-tab"]'))), "lazy devices surface did not mount");
       assert.ok(await waitFor(() => r.html().includes("phone")), "transport device row did not load");
       const html = r.html();
-      assert.ok(document.querySelector('[data-testid="pair-device-btn"]'), "add-device action missing");
       assert.ok(document.querySelector('[data-testid="connect-device-btn"]'), "connect-device action missing");
-      assert.ok(html.includes("Add Device"), "add-device label missing");
-      assert.ok(html.includes("Connect Device"), "connect-device label missing");
+      assert.ok(html.includes("Connect device"), "connect-device label missing");
       assert.ok(!html.includes("Link a device"), "split link action remains");
       assert.ok(!html.includes("Join a hub"), "split join action remains");
       assert.ok(html.includes("Refresh"), "manual refresh missing");
@@ -190,45 +200,45 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     }
   });
 
-  it("Connect Device opens the existing connect/redeem modal in manual-entry mode", async () => {
-    const fx = stubFetch(hubPayloads);
+  it("shows a connect failure in the unified dialog", async () => {
+    const fx = stubFetch((url) => {
+      if (url.includes("/v1/hub/connect")) return { ok: false, error: "bad invite" };
+      return hubPayloads(url);
+    });
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
       const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Sync") as HTMLElement;
       await act(async () => devicesTab.click());
       assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="connect-device-btn"]'))), "connect button missing");
       await act(async () => (document.querySelector('[data-testid="connect-device-btn"]') as HTMLButtonElement).click());
-      assert.ok(await waitFor(() => Boolean(document.querySelector('input[aria-label="Device address"]'))), "device address input missing");
-      assert.ok(document.querySelector('input[aria-label="Pair code"]'), "pair-code input missing");
-      assert.ok((document.body.textContent || "").includes("Connect to a device"), "connect mode is not selected");
-      assert.match(document.body.textContent || "", /paste the invite link|full invite link/i, "manual paste/link guidance missing");
-      assert.equal(fx.calls.some((c) => c.url.includes("/v1/pair/create")), false, "connect mode must not mint an add-side pair");
+      const codeInput = document.querySelector('input[aria-label="Code or link from the other device"]') as HTMLInputElement | null;
+      assert.ok(codeInput, "code/link input missing");
+      await act(async () => setInput(codeInput, "https://hub.example/#kind=remote&pair=tok123"));
+      await clickButtonText("Connect");
+      assert.ok(await waitFor(() => (document.body.textContent || "").includes("bad invite")), "connect failure missing");
+      assert.ok(document.querySelector('input[aria-label="Code or link from the other device"]'), "dialog closed despite the failure");
     } finally {
       r.unmount();
       fx.restore();
     }
   });
 
-  it("owner pairing uses the relay origin, warns for loopback, and expires with a live countdown", async () => {
-    const fx = stubFetch((url, init) => {
-      if (url.includes("/v1/devices/pair")) {
-        return { code: "LPW9-VCAB", token: "tok", pair_url: "/#kind=remote&pair=tok", expires_in: 1 };
+  it("owner pairing resolves relay-origin links and refuses loopback disclosure", async () => {
+    const fx = stubFetch((url) => {
+      if (url.includes("/v1/pair/create")) {
+        return { mode: "any", code: "LPW9-VCAB", token: "tok", pair_url: "/#kind=remote&pair=tok", expires_in: 60 };
       }
       return hubPayloads(url);
     });
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "devices" }) as never));
     try {
-      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="pair-device-btn"]'))), "pair button missing");
-      await act(async () => (document.querySelector('[data-testid="pair-device-btn"]') as HTMLButtonElement).click());
-      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="owner-device-pair-card"]'))), "pair card missing");
-      const payload = document.querySelector('[data-testid="owner-device-qr-payload"]')?.textContent || "";
-      assert.ok(payload.startsWith("http://127.0.0.1:8787/#kind=remote&pair=tok"), `pair payload used the wrong origin: ${payload}`);
-      assert.ok(!payload.startsWith("http://localhost:1420"), "Vite/Tauri webview origin leaked into pair link");
-      assert.ok(document.querySelector('[data-testid="owner-pair-loopback-warning"]'), "loopback warning missing");
-      assert.match(document.querySelector('[data-testid="owner-device-expiry"]')?.textContent || "", /expires in \ds/);
-      assert.ok(await waitFor(() => (document.querySelector('[data-testid="owner-device-expiry"]')?.textContent || "") === "expired", 2200), "countdown never expired");
-      assert.equal(document.querySelector('[data-testid="owner-device-pair-qr"]')?.getAttribute("data-expired"), "true", "expired QR is not marked");
-      assert.ok(document.querySelector('[data-testid="regenerate-pair-btn"]'), "Generate new code button missing");
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="connect-device-btn"]'))), "connect button missing");
+      await act(async () => (document.querySelector('[data-testid="connect-device-btn"]') as HTMLButtonElement).click());
+      assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="loopback-warning"]'))), "loopback warning missing");
+      assert.ok(fx.calls.some((c) => c.url.includes("/v1/pair/create")), "pair mint missing");
+      assert.equal(document.querySelector('[data-testid="pair-qr"]'), null, "loopback QR rendered");
+      assert.equal(document.querySelector('[data-testid="pair-code"]'), null, "loopback code rendered");
+      assert.ok(!(document.body.textContent || "").includes("http://127.0.0.1:8787/#kind=remote&pair=tok"), "loopback link rendered");
     } finally {
       r.unmount();
       fx.restore();

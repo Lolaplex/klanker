@@ -96,6 +96,13 @@ export function isComputeHostRow(row: Pick<WorkspaceHost, "role"> | null | undef
   return String(row?.role || "member").trim().toLowerCase() !== "guest_sync_only";
 }
 
+/** Selectable execution target: compute-capable and not a ghost member the
+ *  relay flagged against the canonical machine directory. The caller's own
+ *  machine always qualifies. */
+function isSelectableHostRow(row: WorkspaceHost): boolean {
+  return isComputeHostRow(row) && (!!row.self || !row.stale);
+}
+
 /** The host chip is execution information, not ambient presence chrome.
  *  Hidden whenever there is 0 or 1 configured compute host — solo-device
  *  users never see multi-device host switcher chrome, even when a local
@@ -106,7 +113,7 @@ export function hostPickerVisible(
   _opts: { repoPinned?: boolean } = {}
 ): boolean {
   if (!hosts) return false;
-  const rows = canonicalWorkspaceHostRows(hosts).filter(isComputeHostRow);
+  const rows = canonicalWorkspaceHostRows(hosts).filter(isSelectableHostRow);
   return rows.length > 1;
 }
 
@@ -157,7 +164,7 @@ export function canonicalWorkspaceHostRows(payload: WorkspaceHosts | null | unde
  *  Display order: self, then online members, then offline — alphabetical
  *  inside each tier. */
 export function hostPickerRows(payload: WorkspaceHosts | null | undefined): HostRow[] {
-  const hosts = canonicalWorkspaceHostRows(payload).filter(isComputeHostRow);
+  const hosts = canonicalWorkspaceHostRows(payload).filter(isSelectableHostRow);
   const rows: HostRow[] = hosts.map((h: WorkspaceHost) => ({
     deviceId: h.device_id,
     label: friendlyHostName(h.device_id, h.label),

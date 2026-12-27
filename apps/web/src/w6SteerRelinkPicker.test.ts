@@ -4,17 +4,15 @@ import { describe, it } from "node:test";
 import React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { ChatConsole } from "./components/ChatConsole.tsx";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
-import { PairMintedBlock } from "./components/PairModal.tsx";
 import { WsInviteCard } from "./components/WsInviteCard.tsx";
 import { api } from "./services/api.ts";
 import { asSteerEvent, TURN_EVENT_NAME } from "./turnStream.ts";
 import { until } from "./testing/until.ts";
-import type { KlankerInstance, PairCreateResult, WsInvite } from "./types/klanker.ts";
+import type { KlankerInstance, WsInvite } from "./types/klanker.ts";
 
 const src = (path: string) => readFileSync(path, "utf-8");
 
@@ -284,52 +282,6 @@ describe("W6 unified offline provider picker", () => {
 });
 
 describe("W6 loopback pair-link metadata", () => {
-  const basePair: PairCreateResult = {
-    mode: "remote",
-    code: "ABCD-1234",
-    token: "tok",
-    pair_url: "http://100.64.1.2:8787/#kind=remote&pair=tok",
-    expires_in: 60,
-    expires_at: 999,
-    host_id: "host",
-  };
-  const renderPair = (pair: PairCreateResult, loopback: boolean) => renderToStaticMarkup(
-    React.createElement(PairMintedBlock, {
-      pair,
-      linkUrl: pair.pair_url,
-      linkLoopback: loopback,
-      secondsLeft: 42,
-      totalTtl: 60,
-      mode: "remote",
-    })
-  );
-
-  it("shows the monochrome substitution note instead of a warning", () => {
-    const html = renderPair({ ...basePair, loopback_substituted: true, loopback_warning: false }, false);
-    assert.ok(html.includes("Reachable network address selected automatically"));
-    assert.ok(!html.includes("loopback-warning"), "warning rendered despite successful substitution");
-    assert.ok(!html.includes("amber-"), "warning chrome must stay monochrome");
-  });
-
-  it("honors explicit loopback_warning true and false over URL fallback", () => {
-    const warned = renderPair({ ...basePair, loopback_warning: true }, false);
-    assert.ok(warned.includes('data-testid="loopback-warning"'), "explicit warning missing");
-    const quiet = renderPair({
-      ...basePair,
-      pair_url: "http://127.0.0.1:8787/#kind=remote&pair=tok",
-      loopback_warning: false,
-    }, true);
-    assert.ok(!quiet.includes("loopback-warning"), "explicit false must suppress URL fallback");
-  });
-
-  it("keeps loopback URL fallback for older relays without the fields", () => {
-    const legacy = renderPair({
-      ...basePair,
-      pair_url: "http://127.0.0.1:8787/#kind=remote&pair=tok",
-    }, true);
-    assert.ok(legacy.includes('data-testid="loopback-warning"'), "legacy loopback fallback missing");
-  });
-
   it("WsInviteCard renders substitution metadata from the minted invite", async () => {
     const orig = api.createWsInvite;
     const invite: WsInvite = {
@@ -427,13 +379,14 @@ describe("W6 loopback pair-link metadata", () => {
     }
   });
 
-  it("both pair surfaces implement the explicit-field-or-legacy-fallback gate", () => {
+  it("pair surfaces implement the explicit-field-or-legacy-fallback gate", () => {
     for (const file of ["src/components/ConnectDeviceModal.tsx", "src/components/WsInviteCard.tsx"]) {
       const text = src(file);
       assert.ok(text.includes("loopback_warning === true"), `${file} lost explicit warning handling`);
       assert.ok(text.includes("loopback_warning === undefined"), `${file} lost legacy fallback handling`);
-      assert.ok(text.includes("loopback_substituted === true"), `${file} lost substitution handling`);
     }
+    const invite = src("src/components/WsInviteCard.tsx");
+    assert.ok(invite.includes("loopback_substituted === true"), "WsInviteCard lost substitution handling");
   });
 });
 

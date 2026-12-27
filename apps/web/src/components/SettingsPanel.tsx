@@ -63,6 +63,8 @@ interface SettingsPanelProps {
   onMainClientNamed?: (name: string) => void;
   /** First-launch handoff note pinned above the settings sections. */
   onboardingHint?: string | null;
+  /** Make this computer reachable on the network so it can show a pairing code. */
+  onEnableLan?: () => Promise<void>;
 }
 
 export type SettingsTab = "providers" | "profile" | "host" | "devices" | "archive" | "notifications";
@@ -111,6 +113,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onRestartStart,
   onProvidersChanged,
   onboardingHint = null,
+  onEnableLan,
 }) => {
   const { t } = useI18n();
   const [tab, setTab] = useState<Tab>(() => initialTab ?? readLastSettingsTab() ?? "host");
@@ -124,6 +127,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     if (initialTab) selectTab(initialTab);
   }, [initialTab, selectTab]);
   const [draft, setDraft] = useState<DesktopSettings>({ ...settings });
+  // The devices tab can switch this on while the panel is open; a stale draft
+  // would switch it off again on the next save.
+  useEffect(() => {
+    setDraft((d) => (d.hub_mode === settings.hub_mode ? d : { ...d, hub_mode: settings.hub_mode }));
+  }, [settings.hub_mode]);
   const hostInfoKey = swrKey("local", "host-info");
   const hostInfoSwr = useSWR(hostInfoKey, () => api.fetchHostInfo(), { ttlMs: 30_000, persist: "session" });
   const [hostLabel, setHostLabel] = useState<string | null>(() => hostInfoSwr.data?.host_label || null);
@@ -138,8 +146,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const quickAskShortcutInputRef = useRef<HTMLInputElement | null>(null);
   const [relayRestartBusy, setRelayRestartBusy] = useState(false);
   const [relayRestartNote, setRelayRestartNote] = useState<string | null>(null);
-  const [relayStopBusy, setRelayStopBusy] = useState(false);
-  const [relayStopNote, setRelayStopNote] = useState<string | null>(null);
   const desktop = typeof window !== "undefined" && ("__TAURI__" in window || "__TAURI_INTERNALS__" in window);
   const deviceMgmtInstance = devicesInstance ?? instance ?? null;
   const deviceMgmtWorkspaces = deviceMgmtInstance && instance && deviceMgmtInstance.id === instance.id ? workspaces : undefined;
@@ -248,25 +254,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     setRelayRestartNote(null);
     try {
       await api.serveRestart(draft.hub_mode);
-      setRelayRestartNote("local relay restarted");
+      setRelayRestartNote(t("restartDone"));
     } catch (e) {
-      setRelayRestartNote(`restart failed: ${e instanceof Error ? e.message : e}`);
+      setRelayRestartNote(`${t("restartFailed")}: ${e instanceof Error ? e.message : e}`);
     } finally {
       setRelayRestartBusy(false);
-    }
-  };
-
-  const stopLocalRelay = async () => {
-    if (relayStopBusy) return;
-    setRelayStopBusy(true);
-    setRelayStopNote(null);
-    try {
-      await api.serveStop();
-      setRelayStopNote("local relay stopped — it stays off until started again");
-    } catch (e) {
-      setRelayStopNote(`stop failed: ${e instanceof Error ? e.message : e}`);
-    } finally {
-      setRelayStopBusy(false);
     }
   };
 
@@ -397,6 +389,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             {(desktop || caps.spawn) && (
               <div className="border border-subtle rounded-md p-3 space-y-3" data-testid="settings-desktop-advanced">
                 <div className="text-[10px] text-ink-muted uppercase tracking-wider">{t("desktopAdvancedSummary")}</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="settings-restart"
+                    onClick={() => void restartLocalRelay()}
+                    disabled={relayRestartBusy}
+                    className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
+                  >
+                    {relayRestartBusy ? t("restarting") : t("restartKlanker")}
+                  </button>
+                  {relayRestartNote ? <p className="w-full pt-1 text-[10px] text-ink-dim">{relayRestartNote}</p> : null}
+                </div>
                 {desktop && (
                   <div className="space-y-1">
                     <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
@@ -409,27 +413,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </label>
                   </div>
                 )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void restartLocalRelay()}
-                    disabled={relayRestartBusy || relayStopBusy}
-                    className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
-                  >
-                    {relayRestartBusy ? t("restarting") : t("restartLocalRelay")}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="settings-stop-serve"
-                    onClick={() => void stopLocalRelay()}
-                    disabled={relayStopBusy || relayRestartBusy}
-                    className="inline-flex min-h-9 items-center rounded-md border border-subtle bg-surface px-3 py-1.5 text-[11px] text-ink-secondary hover:border-strong hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
-                  >
-                    {relayStopBusy ? t("stopping") : t("stopServe")}
-                  </button>
-                  {relayRestartNote ? <p className="w-full pt-1 text-[10px] text-ink-dim">{relayRestartNote}</p> : null}
-                  {relayStopNote ? <p className="w-full pt-1 text-[10px] text-ink-dim">{relayStopNote}</p> : null}
-                </div>
                 {desktop && (
                   <div className="space-y-2 border-t border-subtle pt-2">
                     <label className="inline-flex min-h-9 items-center gap-2 px-3 py-1.5 bg-surface border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary cursor-pointer">
@@ -544,7 +527,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           deviceMgmtInstance ? (
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain" data-testid="settings-devices-scroll">
               <Suspense fallback={<p className="p-4 text-[10px] text-ink-dim">{t("loadingDevices")}</p>}>
-                <DevicesSyncTab instance={deviceMgmtInstance} workspaces={deviceMgmtWorkspaces} onChanged={onDevicesChanged} />
+                <DevicesSyncTab instance={deviceMgmtInstance} workspaces={deviceMgmtWorkspaces} onChanged={onDevicesChanged} onEnableLan={onEnableLan} />
               </Suspense>
             </div>
           ) : (

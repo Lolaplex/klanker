@@ -78,37 +78,25 @@ describe("W13C ISO-18004 QR encoder", () => {
 
 describe("W13C pairing and hub-join UX", () => {
   it("uses one unified device action without split link/join sections", () => {
-    const s = src("src/components/DevicesPanel.tsx");
-    assert.match(s, /\+ Connect device/);
+    const s = src("src/components/DevicesSyncTab.tsx");
+    assert.ok(s.includes('data-testid="connect-device-btn"'), "unified connect action missing");
+    assert.match(s, /Connect device/);
     assert.doesNotMatch(s, /Link a device|Join a hub|paired hub links|connected & paired devices/);
-    assert.match(s, /isLoopbackOrigin\(serveUrl\)/);
-    assert.match(s, /aria-label="Refresh devices"/);
+    assert.ok(s.includes('aria-label={tr("Refresh devices")}'), "refresh action missing");
     assert.doesNotMatch(s, /advanced \/ ops remotes/);
   });
 
-  it("separates phone QR-first pairing from desktop code-first pairing and guards loopback QR", () => {
+  it("keeps smart paste, recents, and the automatic local host label wired", () => {
     const s = src("src/components/ConnectDeviceModal.tsx");
-    assert.match(s, /CONNECT DEVICE/);
-    assert.match(s, /Phone \/ Browser/);
-    assert.match(s, /Desktop \/ Host/);
-    assert.match(s, /data-testid="loopback-warning"/);
-    assert.match(s, /Show local link anyway/);
-    assert.match(s, /Scan with your phone camera to open Klanker signed in\./);
-    assert.match(s, /data-testid="desktop-code-card"/);
-    assert.match(s, /mode !== "web" \|\| guarded/, "remote mode must not render the phone QR");
-  });
-
-  it("connects outward through two clear fields, smart paste, recents, and an automatic local host label", () => {
-    const s = src("src/components/ConnectDeviceModal.tsx");
-    assert.match(s, /CONNECT DEVICE/);
-    assert.match(s, /Connect to a device/);
-    assert.match(s, /aria-label="Device address"/);
-    assert.match(s, /aria-label="Pair code"/);
+    assert.match(s, /Connect device/);
+    assert.match(s, /Code or link from the other device/);
+    assert.match(s, /Address of the other device/);
     assert.match(s, /klanker\.recentHubs/);
-    assert.match(s, /parsePairInput\(raw\)/);
-    assert.match(s, /Connecting as \{connectingAs\}/);
+    assert.match(s, /parsePairInput\(codeOrLink\)/);
+    assert.match(s, /fetchHostInfo\(\)/);
+    assert.match(s, /label: hostLabel\.trim\(\)/);
+    assert.match(s, /connect-suggestions/);
     assert.doesNotMatch(s, /hub_label:/, "outward device connect must not overwrite the remote machine name with its URL");
-    assert.match(s, /Nearby Tailscale devices/);
   });
 
   it("separates paired-device sharing from restricted guest invites", () => {
