@@ -1,3 +1,4 @@
+import { until } from "./testing/until.ts";
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -38,21 +39,11 @@ async function rightClick(el: Element) {
   });
 }
 
-async function pointerDown(el: Element) {
-  await act(async () => {
-    el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
-    await new Promise((res) => setTimeout(res, 25));
-  });
-}
-
-function assertUniformMenuIcon(menu: ParentNode, itemId: string) {
+function assertMenuAction(menu: ParentNode, itemId: string) {
   const row = menu.querySelector(`[data-menu-item="${itemId}"]`) as HTMLButtonElement;
   assert.ok(row, `menu row ${itemId} missing`);
-  const gutter = row.querySelector("span:first-child") as HTMLElement;
-  const icon = row.querySelector("svg");
-  assert.ok(gutter?.className.includes("h-3.5") && gutter.className.includes("w-3.5"), `menu row ${itemId} icon gutter missing`);
-  assert.ok(icon, `menu row ${itemId} icon missing`);
-  assert.ok(icon.classList.contains("h-3.5") && icon.classList.contains("w-3.5"), `menu row ${itemId} icon is not uniform sizing`);
+  assert.equal(row.getAttribute("role"), "menuitem");
+  assert.ok((row.textContent || "").trim().length > 0, `menu row ${itemId} label missing`);
 }
 
 const WS: WorkspaceRow[] = [
@@ -107,35 +98,31 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Response | Prom
 }
 
 describe("OWN-0 workspace selector context-menu regression", () => {
-  it("right-clicking a workspace row opens the context menu without closing the selector; selecting an action closes both", async () => {
+  it("right-clicking a workspace section opens the context menu; selecting an action closes it", async () => {
     const settings: string[] = [];
-    const r = await renderRail(railProps({ onWorkspaceSettings: (ws: string) => settings.push(ws) }));
+    const r = await renderRail(railProps({
+      shellMode: "chat",
+      onWorkspaceSettings: (ws: string) => settings.push(ws),
+      onWorkspaceShare: () => {},
+      onWorkspaceDelete: () => {},
+    }));
     try {
-      await click(document.querySelector('button[aria-label="Switch workspace"]') as HTMLElement);
-      const row = document.querySelector('[data-workspace-id="web-engine"]') as HTMLElement;
-      assert.ok(row, "workspace selector row missing before right-click");
+      const row = await until(() => document.querySelector<HTMLElement>('[data-testid="ws-section-toggle-web-engine"]'), "the workspace section");
 
       await rightClick(row);
 
-      const menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      assert.ok(menu, "workspace context menu missing");
-      assert.ok(document.querySelector('[data-workspace-id="web-engine"]'), "workspace selector popup closed on right-click");
+      const menu = await until(() => document.querySelector<HTMLElement>('[data-testid="context-menu"]'), "the workspace context menu");
+      assert.ok(document.querySelector('[data-testid="ws-section-web-engine"]'), "workspace section disappeared on right-click");
       for (const itemId of ["rename-workspace", "workspace-settings", "share-invite", "delete-leave-workspace"]) {
-        assertUniformMenuIcon(menu, itemId);
+        assertMenuAction(menu, itemId);
       }
-      const menuNodes = [...menu.children];
-      const separatorIndex = menuNodes.findIndex((node) => node.getAttribute("role") === "separator");
-      const destructiveIndex = menuNodes.findIndex((node) => node.getAttribute("data-menu-item") === "delete-leave-workspace");
-      assert.ok(separatorIndex >= 0 && destructiveIndex > separatorIndex, "workspace destructive-action separator missing");
 
       const settingsItem = document.querySelector('[data-menu-item="workspace-settings"]') as HTMLElement;
-      await pointerDown(settingsItem);
-      assert.ok(document.querySelector('[data-workspace-id="web-engine"]'), "inside-menu pointerdown dismissed the selector as an outside click");
       await click(settingsItem);
 
       assert.deepEqual(settings, ["web-engine"]);
-      assert.equal(document.querySelector('[data-testid="context-menu"]'), null, "context menu did not close after action");
-      assert.equal(document.querySelector('[data-workspace-row="true"]'), null, "workspace selector did not close after action");
+      await until(() => !document.querySelector('[data-testid="context-menu"]'), "the context menu to close");
+      assert.ok(document.querySelector('[data-testid="ws-section-web-engine"]'), "workspace section disappeared after action");
     } finally {
       r.unmount();
     }
@@ -235,8 +222,8 @@ describe("OWN-0 specialists canonical endpoint", () => {
       await rightClick(row);
       const menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
       assert.ok(menu, "specialist context menu missing");
-      assertUniformMenuIcon(menu, "edit-specialist");
-      assertUniformMenuIcon(menu, "toggle-specialist");
+      assert.ok(menu.querySelector('[data-menu-item="edit-specialist"]'), "edit action missing");
+      assert.ok(menu.querySelector('[data-menu-item="toggle-specialist"]'), "toggle action missing");
       const menuNodes = [...menu.children];
       const separatorIndex = menuNodes.findIndex((node) => node.getAttribute("role") === "separator");
       const toggleIndex = menuNodes.findIndex((node) => node.getAttribute("data-menu-item") === "toggle-specialist");

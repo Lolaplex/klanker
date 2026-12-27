@@ -757,7 +757,7 @@ class TestGatingAndDocs(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as tmp:
-            host_dir = Path(tmp) / "host"
+            host_dir = Path(tmp).resolve() / "host"  # macOS: /var is a link
             ws_dir = host_dir / "workspaces"
             ws_allowlist = ws_dir / "demo" / "approval-allowlist.json"
             with patch.dict(

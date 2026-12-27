@@ -1,4 +1,5 @@
 import "./testing/domSetup.ts";
+import { until } from "./testing/until.ts";
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { readFileSync } from "node:fs";
@@ -358,13 +359,6 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
         onClose: () => {},
       } as never)
     );
-    // Flush the hosts/devices fetch chains into state.
-    await act(async () => {
-      await new Promise((res) => setTimeout(res, 0));
-    });
-    await act(async () => {
-      await new Promise((res) => setTimeout(res, 0));
-    });
     return r;
   };
 
@@ -387,6 +381,7 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
     try {
       const r = await renderSharing("shared");
       try {
+        await until(() => r.html().includes("synced — two-way sync across selected devices"), "the synced tier label");
         const html = r.html();
         assert.ok(
           html.includes("synced — two-way sync across selected devices"),
@@ -406,6 +401,7 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
     try {
       const r = await renderSharing("synced");
       try {
+        await until(() => r.html().includes("automatic sync destination"), "the hub auto-destination copy");
         const html = r.html();
         assert.ok(html.includes("automatic sync destination"), "hub auto-destination copy missing");
         assert.ok(html.includes(">hub</span>"), "HUB badge missing on the hub row");
@@ -432,6 +428,7 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
     try {
       const r = await renderSharing("synced");
       try {
+        await until(() => r.html().includes("peer list unavailable — hub link is live"), "the peers_degraded copy");
         const html = r.html();
         assert.ok(html.includes("peer list unavailable — hub link is live"), "peers_degraded copy missing");
         assert.ok(!html.includes("hub offline — member devices are unreachable"), "degraded must not read as offline");
@@ -448,6 +445,7 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
     try {
       const r = await renderSharing("synced");
       try {
+        await until(() => r.html().includes("hub offline — member devices are unreachable"), "the hub_offline copy");
         const html = r.html();
         assert.ok(html.includes("hub offline — member devices are unreachable"), "hub_offline copy missing");
         assert.ok(!html.includes("peer list unavailable — hub link is live"), "offline must not read as degraded");
@@ -464,6 +462,10 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
     try {
       const r = await renderSharing("synced");
       try {
+        await until(
+          () => r.html().includes("Guest invite (this workspace only)") || r.html().includes("Invite guest to this workspace only"),
+          "the workspace-scoped guest invite heading"
+        );
         const html = r.html();
         assert.ok(
           html.includes("Guest invite (this workspace only)") || html.includes("Invite guest to this workspace only"),
@@ -559,16 +561,13 @@ describe("WorkspaceModal collision adopt action", () => {
         onClose: () => {},
       } as never)
     );
-    await settle();
     return rendered;
   }
 
   async function click(el: Element) {
     await act(async () => {
       el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-      await new Promise((res) => setTimeout(res, 10));
     });
-    await settle();
   }
 
   const adoptButton = () =>
@@ -580,17 +579,20 @@ describe("WorkspaceModal collision adopt action", () => {
     try {
       const r = await renderSharing((savedRow) => saved.push(savedRow));
       try {
-        const button = adoptButton();
+        const button = await until(() => adoptButton(), "the adopt button on collision");
         assert.ok(button, "adopt button missing on collision");
         assert.ok((button.className || "").includes("min-h-[40px]"), "touch sizing missing");
         await click(button);
+        await until(() => fx.calls.some((c) => c.url === "/v1/workspaces/alpha/adopt"), "the adopt POST");
         const posts = fx.calls.filter((c) => c.url === "/v1/workspaces/alpha/adopt");
         assert.equal(posts.length, 1);
         assert.equal(posts[0].method, "POST");
         assert.deepEqual(posts[0].body, { hub: "hub1" });
         assert.ok(fx.calls.some((c) => c.url === "/v1/workspaces" && c.method === "GET"), "workspace list not refreshed");
-        assert.ok(fx.calls.filter((c) => c.url === "/v1/workspaces/alpha/hosts").length >= 2, "sync status not refreshed");
+        await until(() => fx.calls.filter((c) => c.url === "/v1/workspaces/alpha/hosts").length >= 2, "the sync status refresh");
+        await until(() => saved.length > 0, "the onSaved callback");
         assert.equal(saved[0]?.label, "adopted alpha");
+        await until(() => !adoptButton(), "the adopt button to disappear");
         assert.equal(adoptButton(), undefined, "adopt button remains after successful adoption");
       } finally {
         r.unmount();
@@ -605,10 +607,10 @@ describe("WorkspaceModal collision adopt action", () => {
     try {
       const r = await renderSharing();
       try {
-        const button = adoptButton();
+        const button = await until(() => adoptButton(), "the adopt button on collision");
         assert.ok(button, "adopt button missing on collision");
         await click(button);
-        const err = document.querySelector('[data-testid="ws-adopt-error"]');
+        const err = await until(() => document.querySelector('[data-testid="ws-adopt-error"]'), "the inline adoption error");
         assert.ok(err, "inline adoption error missing");
         assert.ok((err.textContent || "").includes("409: pending collision exists"), "backend error not surfaced");
         assert.ok(adoptButton(), "adopt action must remain available after failure");
@@ -625,9 +627,10 @@ describe("WorkspaceModal collision adopt action", () => {
     try {
       const r = await renderSharing(() => {}, "local");
       try {
-        const button = adoptButton();
+        const button = await until(() => adoptButton(), "the adopt button for local-policy pending collision");
         assert.ok(button, "adopt button missing for local-policy pending collision");
         await click(button);
+        await until(() => fx.calls.some((c) => c.url === "/v1/workspaces/alpha/adopt"), "the adopt POST");
         const posts = fx.calls.filter((c) => c.url === "/v1/workspaces/alpha/adopt");
         assert.equal(posts.length, 1);
         assert.deepEqual(posts[0].body, { hub: "hub1" });
@@ -644,6 +647,7 @@ describe("WorkspaceModal collision adopt action", () => {
     try {
       const r = await renderSharing();
       try {
+        await until(() => document.querySelector('[data-testid="ws-sync-rejected"]'), "the sync rejection warning");
         assert.ok(document.querySelector('[data-testid="ws-sync-rejected"]'), "sync rejection warning missing");
         assert.ok((document.body.textContent || "").includes("No adoptable remote workspace announcement"), "honest no-adopt copy missing");
         assert.equal(adoptButton(), undefined, "sync rejection without a stored collision rendered a 404ing adopt button");
@@ -660,6 +664,9 @@ describe("WorkspaceModal collision adopt action", () => {
     try {
       const r = await renderSharing();
       try {
+        // Negative proof: a fixed wait is correct here — the test asserts
+        // the adopt action never appears on a healthy workspace.
+        await settle();
         assert.equal(adoptButton(), undefined, "healthy workspace rendered adopt action");
         assert.equal(document.querySelector('[data-testid="ws-sync-rejected"]'), null, "healthy workspace rendered collision banner");
       } finally {

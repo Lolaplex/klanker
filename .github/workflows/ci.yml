@@ -51,7 +51,7 @@ jobs:
           AGENTS_DESIGN_REF: main
         run: |
           python -m pip install --upgrade pip
-          pip install build twine pytest httpx "jsonschema>=4.20"
+          pip install build twine pytest pytest-xdist httpx "jsonschema>=4.20"
           if [ "${GITHUB_BASE_REF:-}" != "main" ] && [ "${GITHUB_REF_NAME:-}" != "main" ]; then
             python scripts/dev-suite.py
           else
@@ -61,7 +61,56 @@ jobs:
       - name: Run test suite
         timeout-minutes: 12
         run: |
-          pytest
+          # One worker per core, one file per worker. Real servers run in two-host.
+          pytest -n auto --dist loadfile --durations=15 --ignore=tests/test_two_host_gate.py
+
+      - name: Post error to CI webhook
+        if: failure()
+        env:
+          CI_WEBHOOK_URL: ${{ secrets.CI_WEBHOOK_URL }}
+        run: |
+          if [ -z "$CI_WEBHOOK_URL" ]; then
+            echo "::warning::CI_WEBHOOK_URL unset; skip notification"
+            exit 0
+          fi
+          PAYLOAD=$(python3 -c "import json, os; repo=os.environ['GITHUB_REPOSITORY']; server=os.environ['GITHUB_SERVER_URL']; repo_url=f'{server}/{repo}'; ref=os.environ.get('GITHUB_HEAD_REF') or os.environ.get('GITHUB_REF_NAME'); run_url=f'{server}/{repo}/actions/runs/{os.environ[\"GITHUB_RUN_ID\"]}'; print(json.dumps({'embeds':[{'title':f'🔴 CI Failure: {repo}','url':run_url,'description':f\"Workflow **{os.environ['GITHUB_WORKFLOW']}** failed on \`{ref}\`\\n[View run]({run_url}) · [Repository]({repo_url})\",'color':15158332}]}))")
+          curl -fsS -X POST -H 'Content-Type: application/json' -d "$PAYLOAD" "$CI_WEBHOOK_URL"
+
+  two-host:
+    name: Two hosts end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools & dependencies
+        env:
+          READ_REPO_TOKEN: ${{ secrets.READ_REPO_TOKEN }}
+          SUITE_EXTRA_DEPS: agents-design
+          AGENTS_DESIGN_REF: main
+        run: |
+          python -m pip install --upgrade pip
+          pip install build twine pytest httpx "jsonschema>=4.20"
+          if [ "${GITHUB_BASE_REF:-}" != "main" ] && [ "${GITHUB_REF_NAME:-}" != "main" ]; then
+            python scripts/dev-suite.py
+          else
+            KLANKER_RELEASE=1 pip install -e .
+          fi
+
+      - name: Run test suite
+        timeout-minutes: 12
+        env:
+          # The two-host gate polls each check; a broken one must fail with its
+          # name instead of eating the whole step.
+          KLANKER_GATE_TIMEOUT: "45"
+        run: |
+          pytest tests/test_two_host_gate.py
 
       - name: Post error to CI webhook
         if: failure()

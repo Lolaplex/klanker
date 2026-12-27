@@ -265,7 +265,10 @@ describe("MAIN-3B primary navigation", () => {
       }
       assert.ok(!html.includes('data-testid="primary-rail-computer-use"'), "Computer Use must not consume primary rail chrome");
       assert.ok(html.includes('data-testid="missions-active-count"'), "active mission count missing");
-      assert.ok(html.includes('data-testid="workspace-switcher-footer"'), "workspace footer missing");
+      const workspaces = document.querySelector('[data-testid="primary-rail-workspaces"]') as HTMLElement;
+      assert.ok(workspaces, "workspace navigation missing");
+      assert.equal(workspaces.getAttribute("role"), "listitem");
+      assert.ok((workspaces.textContent || "").includes("Workspaces"), "workspace navigation label missing");
       assert.ok(!html.includes('data-testid="continuum-mode-toggle"'), "continuum toggle must never render");
       assert.ok(!html.includes("+ new chat"), "legacy new-chat affordance still rendered");
     } finally {

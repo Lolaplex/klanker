@@ -216,6 +216,44 @@ def test_devices_pair_uses_relay_lan_advertisement_for_loopback_request(
     host_env.ensure_owner_user()
     monkeypatch.delenv("AGENTS_RELAY_PUBLIC_URL", raising=False)
     monkeypatch.delenv("AGENTS_RELAY_URL", raising=False)
+    monkeypatch.setenv("RELAY_HOST", "0.0.0.0")
+
+    import agents_relay.http_adapter as ha
+
+    monkeypatch.setattr(ha, "detect_non_loopback_ipv4", lambda: "192.168.1.23")
+    h = HttpDouble("/v1/devices/pair", body={"ttl_sec": 30})
+    h.headers = {"Host": "127.0.0.1:8787"}
+    h.server = SimpleNamespace(
+        relay_url="http://127.0.0.1:8787",
+        relay_url_explicit=False,
+        server_address=("0.0.0.0", 8787),
+    )
+    h._cfg = lambda: SimpleNamespace(
+        relay_url="http://127.0.0.1:8787",
+        relay_host="0.0.0.0",
+        relay_port=8787,
+    )
+
+    h = call(h, "POST")
+
+    assert h.error is None
+    status, payload = h.json_body
+    assert status == 201
+    assert payload["pair_url"].startswith("http://192.168.1.23:8787/#kind=remote&pair=")
+    assert payload["advertised_url"] == "http://192.168.1.23:8787"
+    assert payload["loopback_substituted"] is True
+    assert payload["loopback_only"] is False
+    assert payload["bind_host"] == "0.0.0.0"
+
+
+def test_devices_pair_never_advertises_lan_when_bound_to_loopback(
+    host_env, authed, monkeypatch
+):
+    from types import SimpleNamespace
+
+    host_env.ensure_owner_user()
+    monkeypatch.delenv("AGENTS_RELAY_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("AGENTS_RELAY_URL", raising=False)
     monkeypatch.setenv("RELAY_HOST", "127.0.0.1")
 
     import agents_relay.http_adapter as ha
@@ -239,9 +277,9 @@ def test_devices_pair_uses_relay_lan_advertisement_for_loopback_request(
     assert h.error is None
     status, payload = h.json_body
     assert status == 201
-    assert payload["pair_url"].startswith("http://192.168.1.23:8787/#kind=remote&pair=")
-    assert payload["advertised_url"] == "http://192.168.1.23:8787"
-    assert payload["loopback_substituted"] is True
+    assert "192.168.1.23" not in payload["pair_url"]
+    assert payload["loopback_warning"] is True
+    assert payload["loopback_substituted"] is False
     assert payload["loopback_only"] is True
     assert payload["bind_host"] == "127.0.0.1"
 

@@ -5,7 +5,9 @@ can surface through its required suite packages. New code uses the replacement.
 Tests that intentionally exercise an alias must capture and assert its
 `DeprecationWarning`; they must not leak it into the pytest summary.
 
-`pyproject.toml` sets `filterwarnings = ["error"]`. That is a zero-warning
+`pyproject.toml` sets `filterwarnings` to `error`, except for cleanup notices
+(`ResourceWarning`, unraisable exceptions): Python raises those in whichever
+test runs at that moment, so they are shown but never fail one. That is a zero-warning
 budget for the klanker test suite, not a suppression rule: an accidental
 warning fails the test that emits it. Intentional deprecation coverage uses
 `warnings.catch_warnings`, `pytest.warns`, or `assertWarns` locally.
