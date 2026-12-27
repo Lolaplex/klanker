@@ -19,6 +19,8 @@ import { api, fetchArtifact } from "../../services/api";
 import { cancelMissionJob, listMissionJobs, type MissionJob } from "../../services/missionControl";
 import { clipText, groupLinks, missionStatusClass, missionTimeText, transcriptEvidenceSnippet } from "./missionFormat";
 import { JobTimeline } from "./JobTimeline";
+import { TopicField, type FieldNode } from "../TopicField";
+import { jobNode, jobSessionOf } from "../../services/jobRows";
 import { SurfaceShell, surfaceBtnClass, surfaceIconBtnClass } from "../SurfaceShell";
 import { t as tr, useI18n } from "../../i18n";
 import type { SessionRow } from "../KlankerList";
@@ -38,7 +40,7 @@ type Props = {
   workspaceLabel?: string;
   workspaceLabelOf?: (workspaceId: string) => string;
   sessions?: SessionRow[];
-  onOpenSession?: (sessionId: string, missionId?: string, missionTitle?: string) => void;
+  onOpenSession?: (sessionId: string, missionId?: string, missionTitle?: string, workspace?: string, specialist?: string) => void;
   onOpenTopicChat?: (missionId: string, primarySession?: string) => void;
 };
 
@@ -341,7 +343,8 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
   const missionWorkspaceLabel = resolveWorkspaceLabel(missionWorkspace, workspace, workspaceLabel, workspaceLabelOf);
   const jobsKey = swrKey(instance.id, missionWorkspace, `missions:detail:jobs:${missionId}`);
   const jobsSwr = useSWR(jobsKey, () => listMissionJobs(instance, missionWorkspace), {
-    ttlMs: 15_000,
+    ttlMs: 4_000,
+    refreshIntervalMs: 4_000,
     persist: "session",
     enabled: !!missionWorkspace,
   });
@@ -446,9 +449,16 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
       .finally(() => setBusyJob(""));
   }, [busyJob, instance, missionWorkspace, jobsSwr.refresh]);
 
-  const inspectJob = useCallback((_job: MissionJob) => {
-    onOpenJobs?.();
-  }, [onOpenJobs]);
+  const inspectJob = useCallback((job: MissionJob) => {
+    if (job.specialist_id && onOpenSession) onOpenSession(jobSessionOf(job), missionId, job.title || job.id, workspace, job.specialist_id);
+    else onOpenJobs?.();
+  }, [onOpenJobs, onOpenSession, missionId]);
+  const lights = useMemo<FieldNode[]>(() => [
+    ...missionJobs.map(jobNode),
+    ...(mission ? missionSessionIds(mission) : [])
+      .filter((id) => !id.startsWith("a2a-") && !missionJobs.some((job) => job.id === id))
+      .map((id) => ({ id, label: tr("Chat"), state: "idle" as const })),
+  ], [missionJobs, mission]);
 
   const toggleLink = useCallback((id: string) => {
     setSelectedLinks((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
@@ -605,6 +615,21 @@ export function MissionDetail({ instance, workspace, missionId, onBack, onChange
     >
 
       {error && <div className="rounded-md border border-red-500 bg-surface-raised px-2 py-1.5 text-[11px] text-red-500" role="alert">{error}</div>}
+
+      {lights.length > 0 ? (
+        <TopicField
+          nodes={lights}
+          label={tr("{done} of {total} jobs finished", {
+            done: missionJobs.filter((job) => job.status === "done").length,
+            total: missionJobs.length,
+          })}
+          onOpen={(id) => {
+            const job = missionJobs.find((row) => row.id === id);
+            if (job) inspectJob(job);
+            else openSession(id);
+          }}
+        />
+      ) : null}
 
       {/* Executive brief */}
       <section className="flex flex-col gap-2 rounded-md border border-strong bg-surface p-2.5" aria-label={tr("Executive brief")}>

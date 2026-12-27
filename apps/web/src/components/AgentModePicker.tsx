@@ -41,7 +41,8 @@ export function AgentModePicker({
       onOpenChange={setOpen}
       widthClass="w-56 max-w-[92vw]"
       side="top"
-      align="end"
+      align="start"
+      lockAlign
       title={tr("Agent mode")}
       trigger={
         <button

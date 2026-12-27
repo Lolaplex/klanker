@@ -179,7 +179,7 @@ def test_turn_orchestrator_mode_interactive_inline_and_background(ws, monkeypatc
     monkeypatch.delenv("KLANKER_SPECIALIST_ID", raising=False)
     args = ["--message", "hi", "--session", "ses_main"]
 
-    assert turn.apply_orchestrator_mode(ws, args) == "1"
+    assert turn.apply_orchestrator_mode(ws, args) == "lead"
     assert turn.is_dispatched_specialist_turn(ws, args) is False
 
     monkeypatch.setenv("KLANKER_ORCHESTRATOR_INLINE", "1")

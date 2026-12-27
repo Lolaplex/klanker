@@ -1,0 +1,235 @@
+"""Results of handed-out jobs come back to the chat that ordered them.
+
+``origin.json`` next to a job manifest means: this result still has to reach
+its chat. It is host-local, so exactly one computer wakes the lead, and it
+survives a restart. When no job of a chat is open any more, the lead gets one
+turn with all results. See ``docs/ORCHESTRATION.md``.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from .jobs import TERMINAL_JOB_STATUSES, finish_job, supervisor_for
+
+log = logging.getLogger("klanker.job_results")
+
+MARK = "[job-results]"
+JOB_LINE = "[job]"
+_ORIGIN_FILE = "origin.json"
+_REQUEST_FILE = "request.json"
+_MARK_RE = re.compile(re.escape(MARK) + r" round (\d+)")
+_SPAWN_GRACE_SEC = 60.0
+_GIVE_UP_SEC = 24 * 3600.0
+_RESULT_CAP = 8000
+
+
+def limit(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ.get(name, "") or default))
+    except ValueError:
+        return default
+
+
+def max_waves() -> int:
+    return limit("KLANKER_MAX_LEAD_WAVES", 8)
+
+
+def _runs_dir(ws) -> Path:
+    return Path(getattr(ws, "relay_state", "") or (Path(ws.dir) / "relay")) / "runs"
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        row = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return row if isinstance(row, dict) else {}
+
+
+def running_request(ws, session: str) -> dict[str, Any]:
+    """The request of the turn that runs in ``session`` right now, or ``{}``."""
+    session = str(session or "").strip()
+    if not session:
+        return {}
+    rows = [row for path in _runs_dir(ws).glob(f"*/{_REQUEST_FILE}")
+            if (row := _read(path)).get("session") == session]
+    return max(rows, key=lambda row: float(row.get("started_at") or 0), default={})
+
+
+def wave_of(request: dict[str, Any]) -> int:
+    """How many automatic lead turns in a row led to this one."""
+    found = _MARK_RE.match(str(request.get("text") or ""))
+    return int(found.group(1)) if found else 0
+
+
+def remember_origin(ws, task_id: str, request: dict[str, Any]) -> None:
+    """Order the result of ``task_id`` back into the chat of ``request``."""
+    row = {key: value for key, value in request.items() if key not in ("text", "started_at")}
+    row.update({"task_id": str(task_id), "wave": wave_of(request) + 1, "created_at": time.time()})
+    path = _runs_dir(ws) / str(task_id) / _ORIGIN_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(row, ensure_ascii=False), "utf-8")
+    os.replace(tmp, path)
+
+
+def forget_origin(ws, task_id: str) -> None:
+    (_runs_dir(ws) / str(task_id) / _ORIGIN_FILE).unlink(missing_ok=True)
+
+
+def result_text(job: dict[str, Any]) -> str:
+    for turn in reversed(job.get("turns") or []):
+        if isinstance(turn, dict) and turn.get("kind") == "result":
+            return str(turn.get("text") or turn.get("summary") or "")
+    return str(job.get("error") or job.get("step_summary") or "")
+
+
+def _settle_dead(ws, job: dict[str, Any], origin: dict[str, Any]) -> dict[str, Any]:
+    """A job whose process is gone is over; it must not block its chat."""
+    from agents_relay.run_supervisor import pid_alive
+
+    if str(job.get("status") or "") in TERMINAL_JOB_STATUSES:
+        return job
+    pid = int(job.get("pid") or 0)
+    if pid > 0 and pid_alive(pid):
+        return job
+    if time.time() - float(origin.get("created_at") or 0) < _SPAWN_GRACE_SEC and pid <= 0:
+        return job
+    text = "The specialist's process ended before it could report."
+    return finish_job(
+        ws, str(job.get("run_id") or origin["task_id"]), status="failed", error=text, exit_code=1,
+        turn_entry={"kind": "result", "status": "failed", "text": text},
+    ) or job
+
+
+def message_for(jobs: list[dict[str, Any]], wave: int) -> str:
+    lines = [
+        f"{MARK} round {wave}",
+        "All jobs of this chat are finished. Check them against the request. If something is "
+        "missing, continue that job with continue_task; otherwise answer the user.",
+    ]
+    if wave >= max_waves():
+        lines.append("This was the last automatic round. Hand out no more work now: tell the "
+                     "user where things stand and what you need.")
+    for job in jobs:
+        head = {
+            "task_id": str(job.get("run_id") or ""),
+            "specialist": str(job.get("specialist_id") or ""),
+            "status": str(job.get("status") or ""),
+            "title": str(job.get("title") or ""),
+        }
+        text = result_text(job).strip()
+        if len(text) > _RESULT_CAP:
+            text = text[:_RESULT_CAP] + f"\n(cut; job.status {head['task_id']} has the rest)"
+        lines += ["", f"{JOB_LINE} {json.dumps(head, ensure_ascii=False)}", text or "(no text)"]
+    return "\n".join(lines)
+
+
+def _send(origin: dict[str, Any], text: str, base_url: str, token: str) -> int:
+    """Start the lead turn; HTTP status, 0 when the server did not answer."""
+    from .interrupted_turns import _REQUEST_KEYS
+
+    body = {key: origin[key] for key in _REQUEST_KEYS if origin.get(key)}
+    body["text"] = text
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(
+        f"{base_url}/v1/chat/stream", data=json.dumps(body).encode("utf-8"), headers=headers)
+    try:
+        # The turn keeps running after the reader leaves.
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            resp.readline()
+            return int(resp.status)
+    except urllib.error.HTTPError as exc:
+        return int(exc.code)
+    except OSError:
+        return 0
+
+
+def deliver_ready(host, send) -> int:
+    """Wake every lead whose jobs are all finished; returns how many."""
+    chats: dict[tuple[str, str], list[tuple[Any, dict, dict]]] = {}
+    for ws in host.list_workspaces():
+        supervisor = supervisor_for(ws)
+        for path in _runs_dir(ws).glob(f"*/{_ORIGIN_FILE}"):
+            origin = _read(path)
+            if not origin.get("session") or not origin.get("task_id"):
+                log.error("unreadable job origin dropped: %s", path)
+                path.unlink(missing_ok=True)
+                continue
+            job = supervisor.get_run(path.parent.name) or {"run_id": path.parent.name, "status": "failed"}
+            job = _settle_dead(ws, job, origin)
+            key = (str(origin.get("workspace") or ""), str(origin["session"]))
+            chats.setdefault(key, []).append((ws, origin, job))
+    woken = 0
+    for (_ws_id, session), rows in chats.items():
+        if any(str(job.get("status") or "") not in TERMINAL_JOB_STATUSES for _w, _o, job in rows):
+            continue
+        rows.sort(key=lambda row: float(row[1].get("created_at") or 0))
+        origin = rows[-1][1]
+        # The user stopped them all: nothing to report back.
+        if any(job.get("status") != "canceled" for _w, _o, job in rows):
+            wave = max(int(row[1].get("wave") or 1) for row in rows)
+            status = send(origin, message_for([job for _w, _o, job in rows], wave))
+            if status != 200:
+                if status not in (0, 409, 503):
+                    log.error("job results for %s refused: HTTP %s", session, status)
+                if time.time() - float(origin.get("created_at") or 0) < _GIVE_UP_SEC:
+                    continue
+                log.error("job results for %s dropped after a day", session)
+            else:
+                woken += 1
+        for ws, _origin, job in rows:
+            forget_origin(ws, str(_origin["task_id"]))
+    return woken
+
+
+class ResultDelivery:
+    """Serve-side loop; one per host process."""
+
+    def __init__(self, host, *, base_url: str, token: str, interval_sec: float = 2.0) -> None:
+        self._host = host
+        self._interval = interval_sec
+        self._base_url, self._token = base_url, token
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="klanker-job-results", daemon=True)
+        self._pause: dict[str, tuple[float, float]] = {}
+
+    def start(self) -> "ResultDelivery":
+        self._thread.start()
+        return self
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self._stop.set()
+        self._thread.join(timeout=timeout)
+
+    def _paced_send(self, origin: dict[str, Any], text: str) -> int:
+        """A chat that refuses is asked again later and later, up to a minute."""
+        session = str(origin["session"])
+        due, wait = self._pause.get(session, (0.0, 0.0))
+        if time.monotonic() < due:
+            return 409
+        status = _send(origin, text, self._base_url, self._token)
+        if status == 200:
+            self._pause.pop(session, None)
+        else:
+            wait = min(60.0, max(2.0, wait * 2))
+            self._pause[session] = (time.monotonic() + (2.0 if status == 409 else wait), wait)
+        return status
+
+    def _run(self) -> None:
+        while not self._stop.wait(self._interval):
+            try:
+                deliver_ready(self._host, self._paced_send)
+            except Exception:  # noqa: BLE001 - one bad round never ends delivery
+                log.exception("job result delivery failed")

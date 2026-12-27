@@ -250,7 +250,8 @@ def is_dispatched_specialist_turn(ws: object, args: list[str]) -> bool:
     try:
         from .specialists import get_specialist, main_client_persona_id
 
-        if persona == main_client_persona_id(ws):
+        # "default" is the plain chat of a workspace; old manifests call it a specialist.
+        if persona in ("default", main_client_persona_id(ws)):
             return False
         return get_specialist(ws, persona) is not None
     except Exception:  # noqa: BLE001 - unproven specialist identity stays orchestrator-side
@@ -264,9 +265,18 @@ def apply_orchestrator_mode(ws: object, args: list[str]) -> str:
     jobs and background execution always receive full execution tools. The
     explicit inline escape hatch is for emergency/CLI debugging only.
     """
-    specialist = is_dispatched_specialist_turn(ws, args)
-    enabled = not specialist and not _flag_enabled("KLANKER_ORCHESTRATOR_INLINE")
-    mode = "1" if enabled else "0"
+    if os.environ.get("AGENTS_JOB_TASK_ID", "").strip():
+        mode = "worker"
+    elif is_dispatched_specialist_turn(ws, args) or _flag_enabled("KLANKER_ORCHESTRATOR_INLINE"):
+        mode = "0"
+    else:
+        mode = "lead"
+        from .staff import introduce
+
+        try:
+            introduce(ws)
+        except OSError as exc:
+            log.warning("built-in roles not written: %s", exc)
     os.environ["AGENTS_ORCHESTRATOR_MODE"] = mode
     return mode
 
@@ -281,9 +291,14 @@ def route_completed_turn(ws: object, args: list[str], returncode: int) -> dict:
     """
     if int(returncode or 0) != 0 or is_dispatched_specialist_turn(ws, args):
         return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
+    from .job_results import MARK
+    from .orchestrator_home import is_home_session
+
     channel = channel_from_argv(args).strip().lower()
     session = session_from_argv(args).strip()
     message = message_from_argv(args).strip()
+    if is_home_session(session) or message.startswith(MARK):
+        return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
     if not session or not message or session.startswith("routine:") or channel in {"bg", "routine", "delegation"}:
         return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
     conn = None
@@ -371,6 +386,7 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.setdefault(
         "AGENTS_SPECIALIST_DISPATCH_CMD",
         f'"{sys.executable}" -m klanker.delegate_tool')
+    os.environ.setdefault("AGENTS_JOB_CMD", f'"{sys.executable}" -m klanker.job_cmd')
     _sess = session_from_argv(args)
     if _sess:
         os.environ.setdefault("AGENTS_PARENT_SESSION", _sess)

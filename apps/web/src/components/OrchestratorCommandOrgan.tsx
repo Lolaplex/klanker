@@ -1,5 +1,7 @@
 import { t as tr, useI18n } from "../i18n";
 import type { ChatMessage } from "../types/klanker";
+import { topicMenuItems, type OnTopicAction } from "./OrchestratorTopicsList";
+import { useContextMenu } from "./ui/ContextMenu";
 
 /** Topic mission row shape mirrored from the orchestrator topic index
  *  (App.tsx keeps its own local copy — this export is the component-facing
@@ -11,15 +13,18 @@ export interface TopicMissionRow {
   primary_session?: string;
   active?: boolean;
   running_jobs?: number;
+  workspace?: string;
+  workspace_label?: string;
+  running?: boolean;
 }
 
 export interface OrchestratorCommandOrganProps {
   messages: ChatMessage[];
   topicMissions: TopicMissionRow[];
-  workspaceLabel?: string;
   onOpenTopicMission: (missionId: string) => void;
-  onOpenRoutedSession?: (sessionId: string, missionId?: string, missionTitle?: string) => void;
+  onOpenRoutedSession?: (sessionId: string, missionId?: string, missionTitle?: string, workspace?: string) => void;
   onOpenAllTopics?: () => void;
+  onTopicAction?: OnTopicAction;
 }
 
 function truncate(text: string, max: number): string {
@@ -27,38 +32,42 @@ function truncate(text: string, max: number): string {
 }
 
 export function OrchestratorCommandOrgan(props: OrchestratorCommandOrganProps) {
-  useI18n();
+  const { t } = useI18n();
+  const { openMenu } = useContextMenu();
   const routed = props.messages.filter((m) => Boolean(m.routeCard)).slice(-3).reverse();
   const latestReply = [...props.messages]
     .reverse()
     .find((m) => m.role === "klanker" && m.content.trim().length > 0 && !m.routeCard);
 
-  const sortedTopics = [...props.topicMissions]
-    .sort((a, b) => Number(b.active) - Number(a.active))
-    .slice(0, 6);
+  // Done and archived topics leave this list; the topics view keeps them.
+  const activeTopics = props.topicMissions.filter((row) => row.active);
+  const sortedTopics = activeTopics.slice(0, 6);
 
   return (
-    <div className="w-full space-y-4 font-mono text-xs" data-testid="orchestrator-command-organ">
+    <div className="mx-auto w-full max-w-xl space-y-3 text-[11px]" data-testid="orchestrator-command-organ">
       <section data-testid="orchestrator-recent-dispatches" className="space-y-1.5">
         {routed.length > 0 ? (
           <>
-            <div className="text-ink-muted uppercase tracking-wide">{tr("Recent dispatches")}</div>
+            <div className="text-[10px] text-ink-muted uppercase tracking-wide">{tr("Recent dispatches")}</div>
             {routed.map((m) => {
               const card = m.routeCard!;
               return (
                 <div
                   key={m.id}
-                  className="flex items-center gap-2 rounded border border-subtle bg-surface px-2 py-1.5"
+                  className="flex items-center gap-2 rounded border border-subtle bg-surface px-2 py-1"
                 >
                   <span className="shrink-0 rounded border border-subtle px-1 py-0.5 text-[10px] uppercase text-ink-secondary">
                     {card.action === "create" ? tr("Created topic") : tr("Attached topic")}
                   </span>
+                  {card.workspace_label ? (
+                    <span className="shrink-0 text-[10px] text-ink-dim" data-testid="route-card-workspace">{card.workspace_label}</span>
+                  ) : null}
                   <span className="min-w-0 flex-1 truncate text-ink-primary">{card.mission_title}</span>
                   <button
                     type="button"
                     className="shrink-0 rounded border border-subtle px-1.5 py-0.5 text-ink-secondary hover:border-strong hover:text-ink-primary"
                     onClick={() =>
-                      props.onOpenRoutedSession?.(card.session_id, card.mission_id, card.mission_title)
+                      props.onOpenRoutedSession?.(card.session_id, card.mission_id, card.mission_title, card.workspace)
                     }
                   >
                     {tr("Open chat")}
@@ -70,9 +79,9 @@ export function OrchestratorCommandOrgan(props: OrchestratorCommandOrganProps) {
         ) : latestReply ? (
           <div
             data-testid="orchestrator-latest-reply"
-            className="rounded border border-subtle bg-surface px-2 py-1.5"
+            className="rounded border border-subtle bg-surface px-2 py-1"
           >
-            <div className="mb-1 text-ink-muted uppercase tracking-wide">{tr("Latest response")}</div>
+            <div className="mb-1 text-[10px] text-ink-muted uppercase tracking-wide">{tr("Latest response")}</div>
             <div className="whitespace-pre-wrap text-ink-secondary">
               {truncate(latestReply.content.trim(), 240)}
             </div>
@@ -82,8 +91,8 @@ export function OrchestratorCommandOrgan(props: OrchestratorCommandOrganProps) {
 
       <section data-testid="orchestrator-active-topics" className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <div className="text-ink-muted uppercase tracking-wide">{tr("Active topics")}</div>
-          {props.topicMissions.length > 6 && props.onOpenAllTopics ? (
+          <div className="text-[10px] text-ink-muted uppercase tracking-wide">{tr("Active topics")}</div>
+          {activeTopics.length > 6 && props.onOpenAllTopics ? (
             <button
               type="button"
               className="rounded border border-subtle px-1.5 py-0.5 text-ink-secondary hover:border-strong hover:text-ink-primary"
@@ -93,7 +102,7 @@ export function OrchestratorCommandOrgan(props: OrchestratorCommandOrganProps) {
             </button>
           ) : null}
         </div>
-        {props.topicMissions.length === 0 ? (
+        {activeTopics.length === 0 ? (
           <div className="text-ink-muted">
             {tr("New instructions automatically create or attach to a topic.")}
           </div>
@@ -103,22 +112,41 @@ export function OrchestratorCommandOrgan(props: OrchestratorCommandOrganProps) {
               <button
                 key={row.mission_id}
                 type="button"
-                className="flex items-center gap-2 rounded border border-subtle bg-surface px-2 py-1.5 text-left hover:border-strong"
+                className="flex items-center gap-2 rounded border border-subtle bg-surface px-2 py-1 text-left hover:border-strong"
                 onClick={() => props.onOpenTopicMission(row.mission_id)}
+                onContextMenu={(event) => {
+                  if (!props.onTopicAction) return;
+                  openMenu(
+                    event,
+                    topicMenuItems(
+                      { mission_id: row.mission_id, title: row.title, workspace: row.workspace },
+                      t,
+                      () => props.onOpenTopicMission(row.mission_id),
+                      props.onTopicAction,
+                    ),
+                  );
+                }}
               >
                 <span
+                  data-state={
+                    row.running || (row.running_jobs ?? 0) > 0
+                      ? "running"
+                      : row.status === "blocked" || row.status === "waiting"
+                        ? "waiting"
+                        : "idle"
+                  }
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    row.active
-                      ? row.status === "blocked" || row.status === "waiting"
-                        ? "bg-amber-400"
-                        : "bg-emerald-400"
-                      : "bg-ink-muted"
+                    row.running || (row.running_jobs ?? 0) > 0
+                      ? "bg-emerald-400 animate-pulse"
+                      : row.status === "blocked" || row.status === "waiting"
+                        ? "bg-amber-500"
+                        : "bg-ink-muted"
                   }`}
                 />
                 <span className="min-w-0 flex-1 truncate text-ink-primary">{row.title}</span>
-                {props.workspaceLabel ? (
+                {row.workspace_label ? (
                   <span className="shrink-0 rounded border border-subtle px-1 py-0.5 text-[10px] text-ink-muted">
-                    {props.workspaceLabel}
+                    {row.workspace_label}
                   </span>
                 ) : null}
                 {(row.running_jobs ?? 0) > 0 ? (

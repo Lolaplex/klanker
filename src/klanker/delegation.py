@@ -20,6 +20,7 @@ closed), so a policy-resolution error can never leak the plane.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -89,12 +90,13 @@ def _emit(kind: str, ws_id: str, *, mission_id: str, task_id: str,
         pass
 
 
-def scoped_brief_text(task_brief: str, *, mission_id: str = "", task_id: str = "") -> str:
+def scoped_brief_text(task_brief: str, *, mission_id: str = "", task_id: str = "",
+                      context: str = "", learned: list[str] | None = None) -> str:
     """The exact self-contained brief text a specialist receives.
 
     The brief is the contract: everything the specialist may know about
-    the task lives inside it. Context headers carry ids only — never
-    user-plane content.
+    the task lives inside it. Context comes from the workspace store and the
+    role's own notes — never from the user plane.
     """
     lines = ["[task-brief]"]
     if mission_id:
@@ -103,6 +105,14 @@ def scoped_brief_text(task_brief: str, *, mission_id: str = "", task_id: str = "
         lines.append(f"task: {task_id}")
     lines.append("")
     lines.append(str(task_brief or "").strip())
+    if context:
+        lines += ["", "[topic]", context]
+    if learned:
+        lines += ["", "[what you learned here before]", *(f"- {note}" for note in learned)]
+    if context or learned:
+        lines += ["", "If this job taught you something that will help your next job in this "
+                  "workspace, end your report with up to 3 lines 'LEARNED: ...'. Only lasting "
+                  "facts, no news about this job."]
     return "\n".join(lines)
 
 
@@ -160,7 +170,7 @@ def _coerce_result(res: Any) -> tuple[str, int]:
 
 def finalize_delegation(conn, ws, *, mission_id: str, task_id: str,
                         specialist: str, state: str, reply: str = "",
-                        message_id: str = "") -> dict:
+                        message_id: str = "", tokens: int = 0) -> dict:
     """Emit and distill one terminal delegation outcome exactly here.
 
     HTTP/in-process supervision and the detached supervisor share this final
@@ -168,8 +178,13 @@ def finalize_delegation(conn, ws, *, mission_id: str, task_id: str,
     deliberately best-effort: the signed claim row remains the authority.
     """
     ws_id = str(getattr(ws, "id", "") or "")
-    status = "done" if str(state or "") == "done" else "failed"
-    summary = (str(reply or "") or status)[:200]
+    status = str(state or "") if str(state or "") in ("done", "canceled") else "failed"
+    text = str(reply or "").strip()
+    if status == "done":
+        from .staff import learn
+
+        text = learn(ws, specialist, text)
+    summary = " ".join(text.split())[:200] or status
     kind = "delegation.done" if status == "done" else "delegation.failed"
     try:
         from .jobs import finish_job
@@ -179,13 +194,13 @@ def finalize_delegation(conn, ws, *, mission_id: str, task_id: str,
             error="" if status == "done" else summary,
             exit_code=0 if status == "done" else 1,
             turn_entry={
+                "kind": "result",
                 "task_id": str(task_id), "specialist": str(specialist),
-                "status": status, "summary": summary,
+                "status": status, "summary": summary, "text": text,
+                "tokens": int(tokens or 0), "ts": time.time(),
             })
     except Exception:  # noqa: BLE001 - job visibility never masks the outcome
         pass
-    _emit(kind, ws_id, mission_id=mission_id, task_id=task_id,
-          specialist=specialist, summary=summary, message_id=message_id)
     try:
         from . import mission_distiller
 
@@ -194,8 +209,67 @@ def finalize_delegation(conn, ws, *, mission_id: str, task_id: str,
             status=status, summary=summary, actor="delegation")
     except Exception:  # noqa: BLE001 - distillation never fails the run
         pass
+    # Last, so whoever reacts to it finds the topic already up to date.
+    _emit(kind, ws_id, mission_id=mission_id, task_id=task_id,
+          specialist=specialist, summary=summary, message_id=message_id)
     return {"status": status, "summary": summary,
             "mission_id": str(mission_id), "task_id": str(task_id)}
+
+
+class JobWatch:
+    """What a running job is doing: current step, questions, tokens, its process."""
+
+    def __init__(self, ws, task_id: str) -> None:
+        self._ws, self._task_id = ws, str(task_id)
+        self._shown_at = 0.0
+        self.tokens = 0
+        self.child_pid = 0
+        self.canceled = False
+
+    def on_pid(self, pid: int) -> None:
+        self.child_pid = int(pid or 0)
+
+    def on_status(self, line: str) -> None:
+        import json
+
+        from agents_relay.turn import SIDEBAND_PREFIX
+
+        if not line.startswith(SIDEBAND_PREFIX.strip()):
+            return
+        try:
+            event = json.loads(line[len(SIDEBAND_PREFIX.strip()):])
+        except ValueError:
+            return
+        if event.get("type") == "usage":
+            self.tokens += int(event.get("tokens_in") or 0) + int(event.get("tokens_out") or 0)
+        elif event.get("type") == "tool_start":
+            self._show(str(event.get("tool") or ""), str(event.get("args_preview") or ""))
+
+    def _show(self, tool: str, args: str) -> None:
+        from .jobs import progress_job
+
+        entry = None
+        if tool == "call_job":  # the generic caller; name the tool behind it
+            inner = re.search(r'"name"\s*:\s*"([^"]+)"', args)
+            tool = inner.group(1) if inner else tool
+        if tool.replace("_", ".", 1) == "persona.ask":
+            asked = re.search(r'"(?:to|persona)"\s*:\s*"([^"]+)"', args)
+            text = re.search(r'"(?:prompt|text|message)"\s*:\s*"((?:[^"\\]|\\.)*)', args)
+            entry = {"kind": "ask", "to": asked.group(1) if asked else "",
+                     "text": text.group(1) if text else "", "ts": time.time()}
+        now = time.monotonic()
+        if entry is None and now - self._shown_at < 1.0:
+            return
+        self._shown_at = now
+        progress_job(self._ws, self._task_id, status="running", step_summary=tool, turn_entry=entry)
+
+    def cancel(self) -> None:
+        """Stop the specialist's whole process tree; the supervisor then reports."""
+        self.canceled = True
+        if self.child_pid:
+            from agents_relay.jobs import kill_process_tree
+
+            kill_process_tree(self.child_pid)
 
 
 def supervise_delegation(
@@ -212,6 +286,7 @@ def supervise_delegation(
     workdir: str = "",
     timeout_sec: int = 3600,
     claimer_identity: tuple[str, bytes, str] | None = None,
+    watch: "JobWatch | None" = None,
 ) -> dict:
     """Synchronously claim-dispatch once, watch the fence, and finalize.
 
@@ -238,7 +313,7 @@ def supervise_delegation(
 
             progress_job(
                 ws, task_id, status="running",
-                step_summary="claiming delegated specialist run")
+                step_summary="starting")
         except Exception:  # noqa: BLE001 - job visibility never blocks execution
             pass
 
@@ -290,11 +365,15 @@ def supervise_delegation(
 
         state, result_msg_id = _resolve_claim(
             conn, message_id, result, timeout_sec=timeout_sec)
+        if watch is not None and watch.canceled:
+            state = "canceled"
         reply = captured.get("reply") or _reply_text(conn, result_msg_id)
+        if not reply and state != "done":
+            reply = str(result.get("executor_error") or result.get("error") or "")
         outcome = finalize_delegation(
             conn, ws, mission_id=mission_id, task_id=task_id,
             specialist=specialist, state=state, reply=reply,
-            message_id=message_id)
+            message_id=message_id, tokens=watch.tokens if watch is not None else 0)
         outcome["message_id"] = str(message_id)
         outcome["claim_state"] = str(state or "")
         outcome["result_msg_id"] = str(result_msg_id or "")
@@ -304,6 +383,22 @@ def supervise_delegation(
             conn.close()
         except Exception:  # noqa: BLE001
             pass
+
+
+def _execution_choice(row: dict, request: dict, provider: str, model: str,
+                      reasoning: str) -> dict[str, str]:
+    """Model and effort of one job: the call, else the role, else the lead's turn."""
+    if provider or model:
+        pick = {"provider": provider or str(row.get("provider") or request.get("provider") or ""),
+                "model": model}
+    elif row.get("provider") or row.get("model"):
+        pick = {"provider": str(row.get("provider") or ""), "model": str(row.get("model") or "")}
+    else:
+        pick = {key: str(request.get(key) or "") for key in ("provider", "model")}
+    acp = pick["provider"].startswith("acp")
+    effort = reasoning or str(request.get("thought_level" if acp else "reasoning") or "")
+    pick["thought_level" if acp else "reasoning"] = effort
+    return {key: value for key, value in pick.items() if value}
 
 
 def delegate_task(
@@ -319,6 +414,14 @@ def delegate_task(
     timeout_sec: int = 3600,
     now: float | None = None,
     supervise: bool = True,
+    title: str = "",
+    provider: str = "",
+    model: str = "",
+    reasoning: str = "",
+    turn_mode: str = "",
+    continue_task: str = "",
+    origin_session: str = "",
+    origin_ws=None,
 ) -> dict:
     """Dispatch one scoped delegation; returns the dispatch receipt.
 
@@ -339,8 +442,37 @@ def delegate_task(
     task_id = str(task_id or "").strip() or f"task-{uuid.uuid4().hex[:16]}"
     if not brief:
         raise DelegationError(400, "task_brief is required")
+    from . import job_results, orchestrator_home, staff
+    from .jobs import TERMINAL_JOB_STATUSES, job_title, progress_job, register_job, supervisor_for
+
+    supervisor = supervisor_for(ws)
+    earlier = None
+    rounds = 1
+    if continue_task:
+        earlier = supervisor.get_run(continue_task)
+        if earlier is None:
+            raise DelegationError(404, f"unknown job to continue: {continue_task}")
+        if str(earlier.get("status") or "") not in TERMINAL_JOB_STATUSES:
+            raise DelegationError(409, f"job {continue_task} is still running; wait for its result")
+        specialist = specialist or str(earlier.get("specialist_id") or "")
+        if specialist != str(earlier.get("specialist_id") or ""):
+            raise DelegationError(
+                409, f"job {continue_task} belongs to {earlier.get('specialist_id')}, not {specialist}")
+        mission_id = mission_id or str(earlier.get("mission_id") or "")
+        room = str(earlier.get("session_id") or "")
+        rounds += sum(1 for row in supervisor.list_runs(ws_id=ws_id) if row.get("session_id") == room)
+        top = job_results.limit("KLANKER_MAX_JOB_ROUNDS", 5)
+        if rounds > top:
+            raise DelegationError(
+                429, f"{top} rounds with {specialist} on this job are used up; "
+                "finish it yourself or tell the user what is stuck")
     if not specialist:
         raise DelegationError(400, "specialist is required")
+    staff.ensure_builtin(ws, specialist)
+    request = job_results.running_request(origin_ws or ws, origin_session)
+    if job_results.wave_of(request) >= job_results.max_waves():
+        raise DelegationError(
+            429, "no more automatic rounds without the user; report where things stand and ask")
 
     # Mission grouping comes first so even a blocked delegation event
     # carries a real mission context (the contract requires non-empty ids).
@@ -351,19 +483,36 @@ def delegate_task(
         if mission is None:
             raise DelegationError(404, f"mission not found: {mission_id}")
     else:
+        # The chat that orders the work owns the topic; its main chat is the
+        # lead. The home session only routes, so it never becomes a topic.
+        thread = "" if orchestrator_home.is_home_session(origin_session) or (
+            origin_ws is not None and str(origin_ws.id) != ws_id) else origin_session
+        asked = str(request.get("text") or "")
         routed = mission_router.route_event(
-            conn, ws, text=brief, task_ref=task_id, delegation=True, now=now)
+            conn, ws, text=("" if asked.startswith("[") else asked) or title or brief,
+            thread_id=thread, task_ref=task_id, delegation=True, now=now)
         mission_id = str(routed.get("mission_id") or "")
         if not mission_id:
             raise DelegationError(500, "mission routing failed for delegation")
 
-    from .jobs import job_title, progress_job, register_job
-
+    open_jobs = [
+        row for row in supervisor.list_runs(ws_id=ws_id)
+        if str(row.get("mission_id") or "") == mission_id and row.get("specialist_id")
+        and str(row.get("status") or "") not in TERMINAL_JOB_STATUSES
+    ]
+    most = job_results.limit("KLANKER_MAX_TOPIC_JOBS", 6)
+    if len(open_jobs) >= most:
+        raise DelegationError(
+            429, f"{most} jobs of this topic are already open; end your turn, their results come by themselves")
+    # One conversation per job line: a later round lands in the same session.
+    conversation = str((earlier or {}).get("session_id") or "").removeprefix("a2a-") or task_id
     register_job(
         ws, task_id, mission_id=mission_id, specialist_id=specialist,
-        title=job_title(brief, fallback=f"delegation {task_id}"),
-        persona=specialist, session_id=task_id, mode="background",
+        title=title or job_title(brief, fallback=f"delegation {task_id}"),
+        persona=specialist, session_id=f"a2a-{conversation}", mode="background",
         status="queued", pid=0)
+    progress_job(ws, task_id, turn_entry={
+        "kind": "order", "session": origin_session, "round": rounds, "text": brief, "ts": time.time()})
 
     def _job_blocked(summary: str) -> None:
         progress_job(ws, task_id, status="blocked", step_summary=summary,
@@ -394,14 +543,21 @@ def delegate_task(
             conn, ws,
             to_persona=specialist,
             from_persona=main_client_persona_id(ws),
-            body=scoped_brief_text(brief, mission_id=mission_id, task_id=task_id),
+            body=scoped_brief_text(
+                brief, mission_id=mission_id, task_id=task_id,
+                context="" if earlier else staff.topic_context(
+                    conn, mission_id, task_id=task_id, jobs=open_jobs),
+                learned=[] if earlier else staff.learned(ws, specialist)),
             kind="request",
+            conversation_id=conversation,
             root_task_id=task_id,
             payload_metadata={
                 "delegation": True,
                 "mission_id": mission_id,
                 "task_id": task_id,
                 "privacy": "brief-only",
+                **_execution_choice(row, request, provider, model, reasoning),
+                **({"turn_mode": turn_mode} if turn_mode else {}),
             },
             now=now,
         )
@@ -420,7 +576,10 @@ def delegate_task(
         "message_id": str(msg.get("message_id") or ""),
         "workspace": ws_id,
         "job_id": task_id,
+        "round": rounds,
     }
+    if request:
+        job_results.remember_origin(ws, task_id, request)
     _emit("delegation.started", ws_id, mission_id=mission_id, task_id=task_id,
           specialist=specialist, summary=brief[:200], message_id=receipt["message_id"])
 
@@ -628,6 +787,11 @@ def delegate_route(h: Any, method: str, path: str, query: dict[str, str]) -> boo
             mission_id=str(body.get("mission_id") or ""),
             task_id=str(body.get("task_id") or ""),
             workdir=str(body.get("workdir") or ""),
+            title=str(body.get("title") or ""),
+            provider=str(body.get("provider") or ""),
+            model=str(body.get("model") or ""),
+            reasoning=str(body.get("reasoning") or ""),
+            continue_task=str(body.get("continue_task") or ""),
         )
     except DelegationError as exc:
         h.send_error(exc.status, exc.message)

@@ -1,4 +1,7 @@
-import type { PendingApproval } from "../types/klanker";
+import { t as tr } from "../i18n";
+import type { KlankerInstance, PendingApproval } from "../types/klanker";
+import { jobSessionOf, listMissionJobs } from "../services/missionControl";
+import { swrKey, useSWR } from "../services/swrCache";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
 /**
@@ -97,6 +100,8 @@ export function ApprovalReview({
   decideError,
   remoteApprovalLabel = null,
   onDecide,
+  instance,
+  workspace = "",
 }: {
   pending: PendingApproval;
   deciding: boolean;
@@ -105,13 +110,26 @@ export function ApprovalReview({
   remoteApprovalLabel?: string | null;
   /** (allow, remember) — remember:true is the Allow-always wire flag. */
   onDecide: (allow: boolean, remember?: boolean) => void;
+  /** Chat context: a job's ask carries its a2a turn session — the matching
+   *  specialist's name goes in front of the ask. */
+  instance?: KlankerInstance;
+  workspace?: string;
 }) {
   const preview = pending.preview;
+  const jobsSwr = useSWR(
+    instance && workspace && pending.session ? swrKey(instance.id, workspace, "mission-jobs:chat") : "",
+    () => (instance ? listMissionJobs(instance, workspace) : Promise.resolve([])),
+    { ttlMs: 2_000, enabled: !!instance && !!workspace && !!pending.session },
+  );
+  const specialist = pending.session
+    ? (jobsSwr.data || []).find((job) => jobSessionOf(job) === pending.session)?.specialist_id
+    : "";
+  const ask = [specialist, pending.summary || pending.tool].filter(Boolean).join(": ");
 
   return (
     <div className="mx-3 mt-3 border border-strong bg-surface rounded-md p-3">
       <div className="text-[10px] uppercase tracking-wider text-ink-muted">
-        Approval
+        {tr("Approval")}
         {remoteApprovalLabel && (
           <span className="normal-case"> · remote turn on {remoteApprovalLabel} paused — decide here to resume</span>
         )}
@@ -131,13 +149,13 @@ export function ApprovalReview({
         <CommandPreview argv={preview.argv} cwd={preview.cwd} risk={preview.risk} />
       ) : (
         <div className="mt-1 text-ink-primary whitespace-pre-wrap break-words select-text">
-          {pending.summary || pending.tool}
+          {ask}
         </div>
       )}
 
       {(pending.summary || pending.tool) && preview && (
         <div className="mt-1.5 text-[11px] text-ink-muted whitespace-pre-wrap break-words select-text">
-          {pending.summary || pending.tool}
+          {ask}
         </div>
       )}
       {decideError && <div className="mt-1 text-[11px] text-ink-secondary break-words">{decideError}</div>}
@@ -149,7 +167,7 @@ export function ApprovalReview({
           onClick={() => onDecide(false)}
           className="inline-flex h-11 items-center px-4 bg-elevated hover:bg-hover border border-strong rounded-md text-[11px] text-ink-secondary hover:text-ink-primary transition-colors disabled:opacity-50"
         >
-          Deny
+          {tr("Deny")}
         </button>
         <button
           type="button"
@@ -157,16 +175,16 @@ export function ApprovalReview({
           onClick={() => onDecide(true)}
           className="inline-flex h-11 items-center px-4 bg-accent hover:bg-accent-hover disabled:bg-hover disabled:text-ink-dim text-accent-ink rounded-md text-[11px] transition-colors"
         >
-          Allow once
+          {tr("Allow once")}
         </button>
         <button
           type="button"
           disabled={deciding}
           onClick={() => onDecide(true, true)}
-          title="Allow and remember this rule — matching future asks skip the prompt"
+          title={tr("Allow and do not ask again for this")}
           className="inline-flex h-11 items-center px-4 bg-elevated hover:bg-hover border border-strong rounded-md text-[11px] text-ink-primary transition-colors disabled:opacity-50"
         >
-          Allow always
+          {tr("Allow always")}
         </button>
       </div>
     </div>

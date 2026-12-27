@@ -413,7 +413,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     init_error: list[BaseException] = []
     relay_init_error: list[str] = []
     init_done = threading.Event()
-    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": [], "a2a_dispatcher": None, "delegation_watcher": None, "mission_watcher": None, "mission_sweeper": None}
+    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": [], "a2a_dispatcher": None, "delegation_watcher": None, "job_results": None, "mission_watcher": None, "mission_sweeper": None}
 
     def _cleanup_init() -> None:
         try:
@@ -498,6 +498,10 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             except Exception:
                 log.exception("delegation watcher shutdown failed")
             cleanup_state["delegation_watcher"] = None
+        job_results = cleanup_state.get("job_results")
+        if job_results is not None:
+            job_results.stop()  # type: ignore[attr-defined]
+            cleanup_state["job_results"] = None
         mission_watcher = cleanup_state.get("mission_watcher")
         if mission_watcher is not None:
             try:
@@ -906,12 +910,14 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             ready_event.set()
             log.info("klanker serve ready")
             from .interrupted_turns import recover_on_boot
+            from .job_results import ResultDelivery
 
             local = {
                 "base_url": f"http://127.0.0.1:{bind_port}",
                 "token": os.environ.get("RELAY_WEB_TOKEN", "").strip(),
             }
             recover_on_boot(host, **local)
+            cleanup_state["job_results"] = ResultDelivery(host, **local).start()
         except BaseException as exc:  # noqa: BLE001 - loud warming failure
             init_error.append(exc)
             log.exception("klanker serve background init failed; relay stays warming")

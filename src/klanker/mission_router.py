@@ -65,6 +65,8 @@ _STOPWORDS = {
     "was", "mir", "mich", "dir", "mal", "noch", "jetzt", "soll", "kannst",
     "neu", "neue", "neuen", "neues", "neuer", "mach", "mache", "machen",
     "bau", "baue", "bauen", "erstelle", "erstellen",
+    # Where something belongs is not what it is about.
+    "workspace", "projekt", "project", "thema", "topic", "bereich",
     "please", "new", "make", "build", "create", "add", "need", "want",
 }
 

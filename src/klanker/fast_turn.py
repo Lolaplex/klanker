@@ -1102,16 +1102,19 @@ def try_fast_turn(
         sink.cancelled()
         return True
 
+    def _hand_off(reason: str) -> bool:
+        if isinstance(escalate_out, dict):
+            escalate_out["escalated"] = True
+            escalate_out["reason"] = reason
+            escalate_out["session"] = session_id
+        sink.event("status", {"stage": "escalate", "text": "switching to agent tools..."})
+        return False
+
     # 6. Handle sentinel escalation cleanly before any user-visible text was emitted.
     if use_sentinel and not emitted_parts:
         esc_reason = _calls_escalate(getattr(result, "tool_calls", None), getattr(result, "text", ""))
         if esc_reason is not None:
-            if isinstance(escalate_out, dict):
-                escalate_out["escalated"] = True
-                escalate_out["reason"] = esc_reason
-                escalate_out["session"] = session_id
-            sink.event("status", {"stage": "escalate", "text": "switching to agent tools..."})
-            return False
+            return _hand_off(esc_reason)
         # Flush any buffered non-tool text (e.g. a very short reply starting with `<`).
         if pending_buf:
             leftover = "".join(pending_buf)
@@ -1130,6 +1133,9 @@ def try_fast_turn(
         final_text = _TS_MARKER_RE.sub("", str(result.text))
         if final_text:
             sink.token(final_text)
+    if not final_text.strip():
+        # No words, only a tool call or nothing: never end that as "done".
+        return _hand_off("the quick answer was empty")
 
     usage = getattr(result, "usage", None)
     if usage is None and isinstance(getattr(result, "raw", None), dict):

@@ -32,6 +32,16 @@ test("ghosts alone do not make the host switcher visible, and self always stays"
   assert.equal(hostPickerRows(payload([{ ...self, stale: "revoked" }])).length, 1);
 });
 
+test("composer strip order: mode, model | attach, live voice, mic, send", () => {
+  const all = src("./components/PowerComposer.tsx");
+  const strip = all.slice(all.indexOf('<div className="composer-strip'));
+  const order = ["<AgentModePicker", "<ProviderModelPicker", "ml-auto", "composerAttach", "composer-live-voice", "composerVoiceInput", "{sendButton}"]
+    .map((needle) => strip.indexOf(needle));
+  assert.ok(!all.includes("hostControl"), "workspace picker is back in the composer");
+  assert.ok(order.every((at) => at >= 0), `missing control: ${order}`);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
 test("model picker popover fits the window and keeps its alignment", () => {
   const picker = src("./components/ProviderModelPicker.tsx");
   // The exact width is a restyle detail; the user-facing contract is that the

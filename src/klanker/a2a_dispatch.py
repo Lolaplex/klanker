@@ -776,7 +776,7 @@ def sweep_workspace(
             conn.close()
 
 
-def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900) -> Callable:
+def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900, watch=None) -> Callable:
     """Build the production executor over agents-relay's loop client."""
 
     def _execute(msg_envelope: dict, prompt_text: str, claim_env: dict) -> dict:
@@ -785,7 +785,7 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900) -> Callab
         target = str((msg_envelope.get("to") or {}).get("persona") or "")
         sender = str((msg_envelope.get("from") or {}).get("persona") or "a2a")
         conversation = str(msg_envelope.get("conversation_id") or "")
-        room = f"a2a:{conversation}"
+        room = f"a2a-{conversation}"
         payload = msg_envelope.get("payload") if isinstance(msg_envelope.get("payload"), dict) else {}
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         delegated = metadata.get("delegation") is True
@@ -795,7 +795,12 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900) -> Callab
         turn_mode = str(metadata.get("turn_mode") or "").strip().lower()
         if turn_mode not in ("ask", "plan", "bypass"):
             turn_mode = ""
-        turn_kwargs: dict = {}
+        turn_kwargs: dict = {
+            key: str(metadata[key]) for key in ("provider", "model", "reasoning", "thought_level")
+            if delegated and metadata.get(key)
+        }
+        if watch is not None:
+            turn_kwargs.update(on_status=watch.on_status, on_pid=watch.on_pid)
         if turn_mode:
             import inspect as _inspect
 
@@ -808,7 +813,8 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900) -> Callab
             persona=target,
             workspace=workspace,
             session=room,
-            conversation=room,
+            # platform:space:channel — the harness refuses any shorter key.
+            conversation=f"a2a:{workspace}:{conversation}",
             timeout_sec=timeout_sec,
             # Delegated specialists receive the explicit fenced brief plus
             # workspace context only. Room mode keeps host-private recall and
@@ -818,6 +824,8 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900) -> Callab
                 "AGENTS_PERSONA": target,
                 "KLANKER_RUN_MODE": "background" if delegated else "",
                 "KLANKER_SPECIALIST_ID": target if delegated else "",
+                "AGENTS_JOB_TASK_ID": str(metadata.get("task_id") or "") if delegated else "",
+                "AGENTS_MISSION_ID": str(metadata.get("mission_id") or "") if delegated else "",
                 "AGENTS_A2A_MESSAGE_ID": str(msg_envelope.get("message_id") or ""),
                 "AGENTS_A2A_CLAIM_ID": str(claim_env.get("claim_id") or ""),
                 # Blanket the resolver's solo-owner fallback before the child

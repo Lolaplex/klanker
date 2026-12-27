@@ -62,7 +62,7 @@ export function MobileTabBar({
             <Icon className="h-5 w-5" />
           ) : null}
           {id === "missions" && activeMissionCount > 0 ? (
-            <span aria-label={`${activeMissionCount} active missions`} data-testid="mobile-missions-active-count" className="absolute -right-2 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-[8px] font-semibold leading-3 text-accent-ink">
+            <span aria-label={tr("{count} topics with news", { count: activeMissionCount })} data-testid="mobile-missions-active-count" className="absolute -right-2 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-[8px] font-semibold leading-3 text-accent-ink">
               {activeMissionCount}
             </span>
           ) : null}

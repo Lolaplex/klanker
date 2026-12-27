@@ -192,7 +192,10 @@ def distill_task_transition(
     if auto_close and fresh is not None and str(fresh["meta"].get("status")) not in ("done", "archived"):
         task_refs = [str(l.get("ref") or "") for l in fresh.get("links") or []
                      if str(l.get("kind") or "") == "task"]
-        if task_refs and status in TERMINAL_TASK_STATUSES:
+        # A topic with its own chat is led there: the lead checks the results and
+        # may order another round, so finished jobs alone never close it.
+        led = any(str(l.get("kind") or "") == "thread" for l in fresh.get("links") or [])
+        if task_refs and not led and status in TERMINAL_TASK_STATUSES:
             milestones = list(fresh.get("milestones") or [])
 
             def _latest_terminal(ref: str) -> str:

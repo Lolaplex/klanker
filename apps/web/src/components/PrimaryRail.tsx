@@ -48,8 +48,9 @@ export interface PrimaryRailProps {
   onNewChat?: () => void;
   onRenameSession?: (row: SessionRow, title: string) => void;
   onDeleteSession?: (row: SessionRow) => void;
-  topicMissions?: { mission_id: string; title: string; status: string; primary_session?: string; active?: boolean; running_jobs?: number }[];
+  topicMissions?: { mission_id: string; title: string; status: string; primary_session?: string; active?: boolean; running_jobs?: number; workspace?: string; workspace_label?: string; running?: boolean }[];
   onOpenTopicMission?: (missionId: string, primarySession?: string) => void;
+  onTopicAction?: (action: "rename" | "done" | "archive", topic: { mission_id: string; title: string; workspace?: string }) => void;
   /** Workspace-context footer control state, forwarded to the switcher. */
   workspaces: WorkspaceRow[];
   activeWs: WorkspaceRow | null;
@@ -108,6 +109,7 @@ export function PrimaryRail({
   onDeleteSession,
   topicMissions = [],
   onOpenTopicMission,
+  onTopicAction,
   workspaces,
   activeWs,
   syncStatus,
@@ -215,7 +217,7 @@ export function PrimaryRail({
         {!collapsed ? <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{label}</span> : null}
         {id === "missions" && activeMissionCount > 0 ? (
           <span
-            aria-label={`${activeMissionCount} active missions`}
+            aria-label={t("{count} topics with news", { count: activeMissionCount })}
             data-testid="missions-active-count"
             className={collapsed
               ? "absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-accent px-1 text-center text-[9px] font-semibold leading-4 text-accent-ink"
@@ -318,6 +320,7 @@ export function PrimaryRail({
                   missions={topicMissions}
                   activeSession={activeSession}
                   onOpenTopicMission={onOpenTopicMission}
+                  onTopicAction={onTopicAction}
                 />
               </Suspense>
             </div>

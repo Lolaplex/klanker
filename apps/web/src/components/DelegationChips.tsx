@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, CircleDot, CircleSlash, ExternalLink, MessageSquareReply, PauseCircle, ThumbsUp } from "lucide-react";
 import type { DelegationChip } from "../services/delegationChips";
+import type { ChatMessage, KlankerInstance } from "../types/klanker";
+import { listMissionJobs } from "../services/missionControl";
+import { jobIdsShownInChat } from "../services/jobRows";
+import { swrKey, useSWR } from "../services/swrCache";
 
 function chipMeta(row: DelegationChip): { label: string; className: string; iconClassName: string; Icon: typeof CircleDot } {
   const status = (row.status || "").toLowerCase();
@@ -157,18 +161,50 @@ function DispatchCard({
  *  collapsed row, inspect/cancel plus blocked approve/reply actions in the
  *  expanded card, and automatic collapse once the job reaches a terminal state. */
 export function DelegationChips({
-  rows,
+  rows: allRows,
   onOpen,
   onCancel,
   onApprove,
   onReply,
+  instance,
+  workspace = "",
+  session = "",
+  messages,
 }: {
   rows: DelegationChip[];
   onOpen?: (row: DelegationChip) => void;
   onCancel?: (row: DelegationChip) => void;
   onApprove?: (row: DelegationChip) => void;
   onReply?: (row: DelegationChip) => void;
+  /** Chat context: jobs this chat ordered render as JobRows/result cards,
+   *  so their chips drop out; chips of other jobs stay. */
+  instance?: KlankerInstance;
+  workspace?: string;
+  session?: string;
+  messages?: ChatMessage[];
 }) {
+  const jobsSwr = useSWR(
+    instance && workspace && session ? swrKey(instance.id, workspace, "mission-jobs:chat") : "",
+    () => (instance ? listMissionJobs(instance, workspace) : Promise.resolve([])),
+    { ttlMs: 2_000, refreshIntervalMs: 8_000, enabled: !!instance && !!workspace && !!session },
+  );
+  const shown = session && messages ? jobIdsShownInChat(jobsSwr.data || [], session, messages) : null;
+  // The event of a new job arrives before the job list has it: ask again and
+  // wait for the answer, so its chip does not flash next to its row.
+  const listed = new Set((jobsSwr.data || []).map((job) => job.id));
+  const unlisted = shown ? allRows.map((row) => row.jobId || row.taskId).filter((id) => !listed.has(id)).join(" ") : "";
+  const [asked, setAsked] = useState("");
+  useEffect(() => {
+    if (!unlisted || unlisted === asked) return;
+    let live = true;
+    const done = () => { if (live) setAsked(unlisted); };
+    void jobsSwr.refresh().then(done, done);
+    return () => { live = false; };
+  }, [unlisted, asked]);
+  const waiting = new Set(unlisted === asked ? [] : unlisted.split(" "));
+  const rows = shown
+    ? allRows.filter((row) => !shown.has(row.jobId || "") && !shown.has(row.taskId) && !waiting.has(row.jobId || row.taskId))
+    : allRows;
   const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({});
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

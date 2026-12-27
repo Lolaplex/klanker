@@ -2,6 +2,7 @@ import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { humanToolDisplay, personaToolInfo } from "./components/ToolTimelineRows.tsx";
+import { isSessionUnread, markSessionRead } from "./readState.ts";
 import { deTimelineTranslations } from "./i18n-de-timeline.ts";
 
 const de = (key: string) => deTimelineTranslations[key] ?? key;
@@ -20,5 +21,16 @@ describe("tool names", () => {
   it("makes unknown tools readable and leaves plain words alone", () => {
     assert.equal(humanToolDisplay("mcp.gitea.open_pull-request", {}, de).label, "Gitea: open pull request");
     assert.equal(humanToolDisplay("Bash", {}, de).label, "Bash");
+  });
+});
+
+describe("topic news", () => {
+  it("is over once the topic was opened, until something new arrives", () => {
+    const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+    assert.equal(isSessionUnread("ws", "s", later(50)), true);
+    markSessionRead("ws", "s", Date.now() + 100);
+    assert.equal(isSessionUnread("ws", "s", later(50)), false);
+    assert.equal(isSessionUnread("ws", "s", later(5000)), true);
+    assert.equal(isSessionUnread("ws", "s", later(5000), "ws::s"), false, "the open topic never counts");
   });
 });

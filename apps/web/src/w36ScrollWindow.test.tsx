@@ -175,4 +175,27 @@ describe("W36 bounded chat scroll window", () => {
       r.unmount();
     }
   });
+
+  it("keeps following when rows arrive below, lets go only when the reader scrolls up", async () => {
+    const view = await mount(makeMessages(6));
+    const list = view.host.querySelector(".overflow-y-auto") as HTMLElement;
+    let height = 1000;
+    Object.defineProperty(list, "scrollHeight", { configurable: true, get: () => height });
+    Object.defineProperty(list, "clientHeight", { configurable: true, get: () => 400 });
+    const scrollTo = (top: number) => act(async () => {
+      list.scrollTop = top;
+      list.dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+    const jump = () => /Jump to latest/i.test(view.host.textContent || "");
+    try {
+      await scrollTo(600);
+      height = 1300; // job rows arrived below, the scroll event of the old position comes late
+      await scrollTo(600);
+      assert.equal(jump(), false, "growing content was taken for scrolling up");
+      await scrollTo(300);
+      assert.equal(jump(), true, "scrolling up must offer the way back");
+    } finally {
+      view.unmount();
+    }
+  });
 });

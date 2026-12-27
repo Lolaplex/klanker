@@ -1,6 +1,18 @@
 import type { KlankerInstance } from "../types/klanker";
 import { apiJson, apiRequest } from "./api";
 
+/** The conversation of a job; later rounds share the first one's. */
+export const jobSessionOf = (job: MissionJob): string => String(job.session_id || `a2a-${job.id}`);
+
+/** Turn sessions of the jobs this chat ordered — the approvals filter treats
+ *  them as owned by the chat so their asks land in its approval card. */
+export function jobSessionsOrderedByChat(jobs: MissionJob[], session: string): string[] {
+  if (!session) return [];
+  return jobs
+    .filter((job) => (job.turns || []).some((turn) => turn.kind === "order" && turn.session === session))
+    .map((job) => jobSessionOf(job));
+}
+
 export interface MissionJobTurn {
   id?: string;
   ts?: string | number;

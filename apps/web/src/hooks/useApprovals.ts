@@ -21,6 +21,9 @@ export function useApprovals(args: {
    *  state is declared after this hook. */
   sessionRef?: MutableRefObject<string>;
   deviceRef?: MutableRefObject<string>;
+  /** Turn sessions of jobs the open chat ordered — their asks belong in
+   *  this chat's approval card even though they are not the chat session. */
+  sessionsRef?: MutableRefObject<string[]>;
 }): {
   pending: PendingApproval | null;
   /** Rows visible to the open chat/device after the decide-safety filter. */
@@ -35,7 +38,7 @@ export function useApprovals(args: {
   refresh: () => void;
   reset: () => void;
 } {
-  const { activeInstance, status, workspaceId = "", sseHealthy = false, sessionRef, deviceRef } = args;
+  const { activeInstance, status, workspaceId = "", sseHealthy = false, sessionRef, deviceRef, sessionsRef } = args;
   const [pending, setPending] = useState<PendingApproval | null>(null);
   const [pendingRows, setPendingRows] = useState<PendingApproval[]>([]);
   const [allPendingRows, setAllPendingRows] = useState<PendingApproval[]>([]);
@@ -76,6 +79,7 @@ export function useApprovals(args: {
         const visibleRows = filterPendingApprovals(rows, {
           session: sessionRef?.current || "",
           device: deviceRef?.current || "",
+          sessions: sessionsRef?.current || [],
         });
         const next = visibleRows[0] ?? null;
         if (!stop && mine === pollSeq.current) {

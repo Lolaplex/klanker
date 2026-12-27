@@ -429,6 +429,30 @@ def test_inject_workdir_skips_git_fetch_when_worktree_already_exists(
     assert Path(body["workdir"]).resolve() == wt.resolve()
 
 
+@pytest.mark.parametrize("message", ["What is TCP?", "thanks"])
+def test_a_quick_answer_without_words_goes_to_the_full_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, message: str
+) -> None:
+    from runner.providers import CompletionResult
+
+    host, _ws = _setup_host(tmp_path, monkeypatch)
+    call = {"id": "c1", "type": "function", "function": {"name": "call_job", "arguments": "{}"}}
+    sink = _FakeSink()
+    escalate_out: dict[str, Any] = {}
+    handled = fast_turn.try_fast_turn(
+        _make_params(message=message),
+        _make_config(),
+        threading.Event(),
+        sink,
+        host=host,
+        provider_override=_FakeProvider(lambda req: CompletionResult(text="", tool_calls=[call])),
+        escalate_out=escalate_out,
+    )
+    assert handled is False
+    assert escalate_out["escalated"] is True
+    assert sink.completed is None
+
+
 def test_text_tool_call_escalate_sentinel_buffers_cleanly_without_leaking(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

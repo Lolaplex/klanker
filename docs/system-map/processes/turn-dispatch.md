@@ -11,6 +11,8 @@ anchors:
   - klanker:src/klanker/remote_dispatch.py:turn_lease_guard
   - klanker:src/klanker/warm_worker.py:execute_turn
   - klanker:src/klanker/interrupted_turns.py:recover_on_boot
+  - agents-harness:runner/delegate.py:spawn
+  - agents-harness:runner/personas.py:list_personas
   - agents-relay:src/agents_relay/run_supervisor.py:RunSupervisor
 ---
 # Turn Dispatch
@@ -36,6 +38,7 @@ Turn dispatch chooses the execution host for a prompt, forwards only to the auth
 8. Execution uses a warm worker when enabled, otherwise the classic one-shot turn subprocess. stdout/stderr frames become the live turn stream and durable trace events.
 9. Completion releases the lease, wakes sync projection, publishes `run.done`, and lets waiting clients reconcile the server transcript.
 10. A turn that ends without an answer (stopped, failed, serve gone) is closed by `interrupted_turns`: the streamed part becomes an assistant row marked `interrupted`. After a crash or restart the next boot records it and lets a turn younger than 30 minutes continue once; a turn the user stopped is never continued.
+11. A turn may start others (`persona.ask`, `specialist.delegate`). They inherit provider, model and reasoning of the starting turn through `AGENTS_TURN_*`. Specialists are found on disk and as synced `persona:*` rows, so one made on another device answers here too.
 
 ## Invariants
 
