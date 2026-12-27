@@ -1,0 +1,22 @@
+---
+name: coding-comfort
+area: serve
+needs: []
+accept: a real multi-file change is planned, built, reviewed and turned into a pull request inside Klanker without opening another tool
+surface: web
+status: open
+evidence: C
+provenance: wish 2026-12-27: Klanker should replace the coding CLI
+---
+
+# coding-comfort
+
+The parts exist: worktree per chat, terminal, git, lead and specialists. Missing against a dedicated coding tool: a live todo list, a diff to accept or reject by file, commands and skills by slash, usage per chat, and a pull request view.
+
+## Acceptance
+
+Side-by-side run of the same task in Klanker and in a coding CLI, with a list of every moment that felt worse.
+
+## Notes
+
+Umbrella for agent-native-extras, git-guards-terminal, coding-context and pull-request-tool.

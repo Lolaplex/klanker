@@ -13,32 +13,46 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | slot | area | needs | surface | status | evidence |
 |---|---|---|---|---|---|
 | a2a-persona-room | relay | room-conversation-context | relay | open | D |
+| a2a-visibility | relay | — | any | open | V |
 | agent-identity-github-app | wire | — | any | open | D |
+| agent-native-extras | relay | — | any | open | V |
+| agent-switch-mid-chat | relay | — | any | open | V |
 | agent-teams | brain | — | any | open | D |
 | agents-ears | cli | — | daemon | landed | M |
 | apps-reorg | serve | — | web | open | D |
 | cfg-dead-lane-removal | serve | — | any | landed | M |
+| chat-files-and-photos | serve | — | web | open | M |
+| chat-temporary | serve | — | web | open | M |
+| coding-comfort | serve | — | web | open | C |
+| coding-context | brain | — | any | open | D |
 | cold-start-auth | serve | — | web | open | M |
 | deepseek-chat-demo-harvest | serve | — | web | open | D |
 | design-per-actor-user-planes | docs | — | any | landed | D |
 | desktop-updater-and-bundled-runtime | serve | — | any | landed | M |
 | e2e-oplog-encryption | wire | oplog-frame-signing, pairing-challenge-response, ws-invite-signed-grants | any | open | M |
+| exec-backends | brain | — | daemon | open | D |
 | explore-memory-retrieval-engine | brain | memory-index-plane-ownership | any | landed | D |
 | explore-store-integration | docs | — | any | landed | D |
 | generative-spaces | serve | — | web | open | D |
+| git-guards-terminal | brain | — | any | open | D |
 | goblin-harvest | serve | — | desktop | open | D |
 | icm-ecosystem-system-map | docs | — | daemon | landed | M |
 | icm-workspace-router-and-staged-missions | brain | icm-ecosystem-system-map | daemon | open | D |
+| image-generation | serve | plugin-invocation-bridge | any | open | M |
 | intent-ui | serve | — | web | open | D |
 | jarvis-continuum-threads | serve | — | web | open | D |
 | macos-keychain-read-cache | serve | — | daemon | open | M |
+| mail-and-connectors | serve | plugin-invocation-bridge | any | open | M |
+| memory-abi-conformance | brain | — | any | open | D |
 | memory-index-plane-ownership | brain | — | any | landed | M |
 | mixed-host-privacy-heal | serve | — | cli | landed | D |
 | mobile-header-ws-host-parity | cli | — | web | landed | M |
 | mobile-more-plugin-inventory | cli | — | web | landed | M |
 | mobile-secondary-surface-geometry | cli | — | web | landed | M |
 | mobile-surface-labels-density | cli | — | web | landed | M |
+| monorepo-one-release | docs | — | any | open | D |
 | onboarding-host-step-redesign | cli | — | web | open | D |
+| onboarding-interview | cli | — | web | open | D |
 | oplog-frame-signing | wire | pairing-challenge-response | any | landed | M |
 | pairing-challenge-response | wire | — | any | open | M |
 | perf-l1-pooled-http-client | relay | — | relay | landed | M |
@@ -55,6 +69,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | plugin-design-studio | serve | plugin-notes, plugin-web-shell-host | web | open | D |
 | plugin-dwa | serve | plugin-web-shell-host | web | open | D |
 | plugin-home | serve | plugin-web-shell-host | web | open | D |
+| plugin-invocation-bridge | serve | — | any | open | V |
 | plugin-issues-board | serve | plugin-web-shell-host | web | open | D |
 | plugin-meet | serve | plugin-web-shell-host | any | claimed | M |
 | plugin-node-flow | serve | plugin-web-shell-host | web | open | D |
@@ -63,12 +78,16 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | plugin-studio | serve | plugin-web-shell-host | any | open | D |
 | plugin-terminal | serve | plugin-web-shell-host | web | open | D |
 | plugin-voxry-remote-desktop | serve | plugin-web-shell-host | web | open | D |
+| plugin-way | docs | plugin-invocation-bridge | web | open | V |
 | plugin-web-shell-host | serve | — | web | landed | M |
 | plugin-workshop-migration | serve | plugin-web-shell-host | web | claimed | D |
 | plugin-world-map | serve | plugin-web-shell-host | web | open | D |
+| portable-actor-identity | brain | — | any | open | V |
+| pull-request-tool | brain | — | any | open | D |
 | room-conversation-context | relay | — | relay | landed | M |
 | sandboxed-desktop-stream | serve | — | web | open | D |
 | scrub-tombstone-metadata | cli | — | any | open | D |
+| self-host-templates | cli | — | any | open | D |
 | share-remote-role-lookup | cli | — | cli | landed | D |
 | shell-ia-wave-s1-host-ios | cli | — | web | landed | M |
 | shell-ia-wave-s2-attention-topbar | cli | shell-ia-wave-s1-host-ios | web | landed | M |
@@ -85,14 +104,17 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | sync-v2-snapshot-bootstrap | serve | — | daemon | landed | M |
 | sync-v2-telemetry-state | serve | sync-v2-snapshot-bootstrap | daemon | landed | M |
 | sync-workspace-metadata | wire | store-oplog-scrub-redelivery-defects | any | landed | M |
+| tasks-and-triggers | cron | — | any | open | M |
 | unified-session-history | serve | — | web | landed | D |
 | user-identity-convergence | wire | — | any | landed | D |
 | user-sync-operator-ux | serve | — | web | landed | D |
+| voice-one-path | serve | — | any | open | V |
 | ws-invite-signed-grants | wire | — | any | landed | M |
+| ws-signing-keys | wire | — | any | open | D |
 
 ## Unblocked now (all needs landed/waived)
 
-```a2a-persona-room, agent-identity-github-app, agent-teams, apps-reorg, cold-start-auth, deepseek-chat-demo-harvest, generative-spaces, goblin-harvest, icm-workspace-router-and-staged-missions, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, onboarding-host-step-redesign, pairing-challenge-response, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, sandboxed-desktop-stream, scrub-tombstone-metadata, sync-single-chat-truth
+```a2a-persona-room, a2a-visibility, agent-identity-github-app, agent-native-extras, agent-switch-mid-chat, agent-teams, apps-reorg, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, deepseek-chat-demo-harvest, exec-backends, generative-spaces, git-guards-terminal, goblin-harvest, icm-workspace-router-and-staged-missions, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, pairing-challenge-response, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-invocation-bridge, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, portable-actor-identity, pull-request-tool, sandboxed-desktop-stream, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, voice-one-path, ws-signing-keys
 ```
 
 <!-- board:end -->
