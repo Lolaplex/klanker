@@ -703,3 +703,40 @@ def test_workspace_jobs_include_supervised_orchestrator_rows(host, monkeypatch):
     terminal = supervisor.get_run("orch-job-1")
     assert terminal is not None
     assert terminal["status"] == "canceled"
+
+
+def test_other_agent_apps_are_listed_and_switched(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    (tmp_path / ".cursor").mkdir()
+
+    class _Request:
+        def __init__(self, body=None):
+            self.body, self.status, self.payload = body, 0, None
+
+        def _read_json(self):
+            return self.body
+
+        def _write_json(self, payload, status):
+            self.payload, self.status = payload, status
+
+        def send_error(self, status, message=""):
+            self.status = status
+
+    def post(body):
+        h = _Request(body)
+        mgmt._post(h, "/v1/klanker/apps", {})
+        return h
+
+    h = _Request()
+    mgmt._get(h, "/v1/klanker/apps", {})
+    cursor = next(a for a in h.payload["apps"] if a["id"] == "cursor")
+    assert cursor["connected"] is False
+
+    out = post({"app": "cursor", "connected": True})
+    assert out.payload["apps"][0]["connected"] is True
+    assert "agents-memory" in (tmp_path / ".cursor" / "mcp.json").read_text()
+    assert post({"app": "cursor", "connected": False}).payload["apps"][0]["tools"] == []
+    assert post({"app": "cursor", "connected": "no"}).status == 400
+    assert post({"app": "nothing", "connected": True}).status == 404

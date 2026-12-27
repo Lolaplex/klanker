@@ -17,6 +17,7 @@ import {
   type ProviderPreset,
 } from "../services/providerCatalog";
 import { providerDisplayName } from "../providerDisplay";
+import { AgentAppsSection } from "./AgentAppsSection";
 import { inputClass } from "./ui/inputClass";
 import { t as tr, useI18n } from "../i18n";
 
@@ -1343,6 +1344,8 @@ export function ProvidersPanel({
           ) : null}
         </section>
       </section>
+
+      <AgentAppsSection instance={instance} />
     </div>
   );
 }
