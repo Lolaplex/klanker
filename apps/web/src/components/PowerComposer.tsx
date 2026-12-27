@@ -113,6 +113,8 @@ export function PowerComposer(props: {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   fileRef: React.RefObject<HTMLInputElement | null>;
   isLoading: boolean;
+  /** Also true for a turn this window only watches (reload, other device). */
+  canStop?: boolean;
   sendHold: boolean;
   displaySpeaker: string;
   session: string;
@@ -139,7 +141,7 @@ export function PowerComposer(props: {
 }) {
   const {
     instance, input: externalInput, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
-    files, setFiles, textareaRef, fileRef, isLoading, sendHold, displaySpeaker,
+    files, setFiles, textareaRef, fileRef, isLoading, canStop = isLoading, sendHold, displaySpeaker,
     session, workspace, persona, providers = [], pickProvider, onSteer, onStop, onOpenLiveVoice, steerNote,
     executionOptions, onExecutionOptionsChange,
     favorites = [], pick, providersStale = false, providersDisabled = false,
@@ -641,7 +643,7 @@ export function PowerComposer(props: {
     : transcribing
       ? "Transkribiere..."
       : t("composerVoiceInput");
-  const sendButton = isLoading && !input.trim() ? (
+  const sendButton = canStop && !input.trim() ? (
     <button
       type="button"
       onClick={onStop}

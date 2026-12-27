@@ -179,6 +179,7 @@ import {
   resolveConnectionState,
   useReconnectRefresh,
   writeOfflineMetadata,
+  useAutoRestart,
 } from "./lib/connectionState";
 
 const DEFAULT_SETTINGS: DesktopSettings = { workspace: "", autostart: false, hub_mode: false };
@@ -339,6 +340,8 @@ export function App() {
   const modelPickWritesRef = useRef(new Map<string, Promise<unknown>>());
   const turnBusyRef = useRef(turnBusy);
   turnBusyRef.current = turnBusy;
+  /** Ends the local stream of a run the user stopped, by run id. */
+  const stopTurnRef = useRef(new Map<string, () => void>());
   const selWsRef = useRef(selWs);
   selWsRef.current = selWs;
   const selPersonaRef = useRef(selPersona);
@@ -1332,6 +1335,20 @@ export function App() {
     caps.spawn && activeInstance && (activeInstance.kind === "local" || isMounted(activeInstance))
   );
   const connectionState = resolveConnectionState({ deviceOnline, status: herdStatus });
+  useAutoRestart({
+    broken: retryRestartsServe && (connectionState === "relay_unreachable"
+      || (activeInstance?.kind === "local" && herdStatus?.detail === "unauthorized")),
+    busy: serveRetrying || Object.keys(turnBusy).length > 0,
+    restart: async () => {
+      // The badge can be older than the host: ask once more before restarting.
+      const now = activeInstance ? await api.getGatewayStatus(activeInstance).catch(() => null) : null;
+      if (activeInstance && now && now.state === "running" && now.detail !== "unauthorized") {
+        inst.setHerd((prev) => ({ ...prev, [activeInstance.id]: now }));
+        return;
+      }
+      await retryConnection();
+    },
+  });
 
   useEffect(() => {
     if (!tree.workspaces.length) return;
@@ -1958,9 +1975,31 @@ export function App() {
     const chat = openChat;
     if (!chat) return;
     const busy = busyForChat(turnBusyRef.current, chat.id);
-    if (!busy) return;
-    const inst0 = inst.instancesRef.current.find((i) => i.id === busy.instanceId);
-    if (inst0) void api.stopRun(inst0, busy.run).catch(() => undefined);
+    const inst0 = busy ? inst.instancesRef.current.find((i) => i.id === busy.instanceId) : activeInstance;
+    if (!inst0) return;
+    const ws = selWs;
+    const persona = selPersona;
+    void (async () => {
+      try {
+        const stopped = busy ? await api.stopRun(inst0, busy.run) : [];
+        const activeRun = async () => chat.session
+          ? (await api.getActiveRun(inst0, { workspace: ws, persona, session: chat.session }))?.run
+          : undefined;
+        if (!stopped.length) {
+          // Started elsewhere or before a reload: only the server knows its id.
+          const run = await activeRun();
+          if (run) await api.stopRun(inst0, run);
+        }
+        // The partial answer is stored just before the run ends. Waiting for
+        // that keeps it on screen and the next message from being refused.
+        for (let i = 0; i < 20 && await activeRun().catch(() => undefined); i++) {
+          await new Promise((resolve) => window.setTimeout(resolve, 250));
+        }
+        if (busy) stopTurnRef.current.get(busy.run)?.();
+      } catch (e) {
+        pushToast(`${tr("Stopping failed")}: ${e instanceof Error ? e.message : e}`, "error");
+      }
+    })();
   };
 
   // Per-chat host switch (klanker#152): checkpoint → rebind via
@@ -2298,13 +2337,18 @@ export function App() {
       const STREAM_IDLE_MS = 45_000;
       let lastEventAt = Date.now();
       const kicker = new Kicker();
+      let stopPressed = false;
+      stopTurnRef.current.set(busy.run, () => {
+        stopPressed = true;
+        kicker.kick("stopped");
+      });
       const onVisible = () => {
         if (document.visibilityState === "visible" && Date.now() - lastEventAt > 15_000) {
           kicker.kick();
         }
       };
       document.addEventListener("visibilitychange", onVisible);
-      let outcome: "done" | "detached";
+      let outcome: "done" | "detached" | "stopped";
       try {
         outcome = await runResumableTurn({
           open: () => api.streamChat(inst0, sendBody),
@@ -2448,6 +2492,8 @@ export function App() {
           idleMs: STREAM_IDLE_MS,
           maxReattach: 6,
           kicker,
+          stopped: () => stopPressed,
+          stillRunning: async () => Boolean(await api.getActiveRun(inst0, { workspace: selWs || undefined, persona: selPersona || undefined, session })),
           waitVisible: () =>
             document.visibilityState === "visible"
               ? Promise.resolve()
@@ -2465,6 +2511,17 @@ export function App() {
         document.removeEventListener("visibilitychange", onVisible);
       }
       deltas.flush();
+      if (outcome === "stopped") {
+        setChats((prev) =>
+          mapChat(prev, selKey, chatId, (item) => ({
+            ...item,
+            messages: item.messages.map((m) => m.id === assistantId
+              ? { ...m, interrupted: "stopped" as const, thinking: thoughtBuf || undefined, elapsed_ms: Date.now() - started }
+              : m),
+          }))
+        );
+        return;
+      }
       if (outcome === "detached") {
         // The run is no longer attachable (finished + reaped, relay restart,
         // or an old relay without /v1/runs/stream). Reconcile once right now;
@@ -2560,6 +2617,7 @@ export function App() {
       );
     } finally {
       deltaFlush.current.delete(deltas.flush);
+      stopTurnRef.current.delete(busy.run);
       flushPersist();
       turnBusyRef.current = Object.fromEntries(
         Object.entries(turnBusyRef.current).filter(([, b]) => !(b.chatId === chatId && b.run === busy.run))

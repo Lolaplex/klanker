@@ -28,4 +28,5 @@ export const deTimelineTranslations: Record<string, string> = {
   turn: "Durchlauf",
   "{count} step": "{count} Schritt",
   "{count} steps": "{count} Schritte",
+  "Stopping failed": "Stoppen fehlgeschlagen",
 };

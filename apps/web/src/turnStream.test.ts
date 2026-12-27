@@ -173,3 +173,63 @@ test("kicker forces a reattach (visibility regain)", async () => {
   assert.equal(res, "done");
   assert.deepEqual(h.seen.map((e) => e.text ?? e.type), ["done", "trailer"]);
 });
+
+test("a stop ends the turn at once instead of re-attaching", async () => {
+  const h = harness();
+  let stopped = false;
+  let reattached = 0;
+  const kicker = new Kicker();
+  const run = runResumableTurn({
+    ...h.base,
+    kicker,
+    stopped: () => stopped,
+    open: async function* () {
+      yield { type: "delta", text: "Hal" };
+      await new Promise(() => {});
+    },
+    reattach: () => { reattached += 1; return gen([]); },
+  });
+  await new Promise((r) => setTimeout(r, 5));
+  stopped = true;
+  kicker.kick("stopped");
+  assert.equal(await run, "stopped");
+  assert.equal(reattached, 0);
+  assert.deepEqual(h.seen.map((e) => e.text), ["Hal"]);
+});
+
+test("the server's cancel frame ends a watched turn", async () => {
+  const h = harness();
+  const res = await runResumableTurn({
+    ...h.base,
+    open: () => gen([{ type: "delta", text: "a" }, { type: "run_canceled" }]),
+    reattach: () => { throw new Error("must not re-attach"); },
+  });
+  assert.equal(res, "stopped");
+});
+
+test("a lost line gives up as soon as the server says nothing runs", async () => {
+  const h = harness();
+  let reattached = 0;
+  const res = await runResumableTurn({
+    ...h.base,
+    maxReattach: 6,
+    stillRunning: async () => false,
+    open: () => gen([{ type: "delta", text: "a" }], new TypeError("Load failed")),
+    reattach: () => { reattached += 1; return gen([]); },
+  });
+  assert.equal(res, "detached");
+  assert.equal(reattached, 0);
+});
+
+test("an unreachable server still gets every re-attach attempt", async () => {
+  const h = harness();
+  let reattached = 0;
+  const res = await runResumableTurn({
+    ...h.base,
+    stillRunning: async () => { throw new TypeError("Failed to fetch"); },
+    open: () => failing(new TypeError("Load failed")),
+    reattach: () => { reattached += 1; return failing(new TypeError("Load failed")); },
+  });
+  assert.equal(res, "detached");
+  assert.equal(reattached, 3);
+});

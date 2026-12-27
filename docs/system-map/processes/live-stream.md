@@ -28,7 +28,7 @@ Live streaming gives every device the same view of an active run without putting
 1. Lease acquisition succeeds and the executor publishes `run.started` with workspace, session, run id, host id, and timestamp.
 2. The local relay bus emits immediately. `publish_run_control` also forwards the control payload through hub channels to other workspace members without entering the durable datom log.
 3. A remote client receives `run.started`, invalidates/probes the active run, and attaches to `/v1/runs/stream` or the relevant remote stream route.
-4. `runResumableTurn` consumes stdout/stderr/progress frames, preserves checkpoint and compaction telemetry, and reattaches after transport loss instead of declaring the turn dead immediately.
+4. `runResumableTurn` consumes stdout/stderr/progress frames, preserves checkpoint and compaction telemetry, and reattaches after transport loss instead of declaring the turn dead immediately. A stopped turn ends with a `run_canceled` frame, and before each reattach the client asks whether the run still exists; it never reattaches to a finished one.
 5. The app-level `useRelayEvents` client records monotonic SSE ids. On reconnect it sends `after=<cursor>` and dedupes replay overlap without trusting reset sequence numbers blindly.
 6. Trace writes wake sync projection; peers ingest replicated events and expose the same session history.
 7. `mergeMessages` overlays local in-flight bubbles on the server transcript, drops accepted duplicates, carries client-only latency/token metadata onto replacement rows, and removes stale non-pending cache rows.
@@ -40,6 +40,7 @@ Live streaming gives every device the same view of an active run without putting
 - SSE ids are resume cursors within one relay process, not global truth. Replay overlap is deduped; missed durable data is healed through sync, not SSE.
 - `uidlease` visibility means another device can attach or wait, but not start a competing run.
 - Server transcript state wins over localStorage. A stale laptop cannot resurrect divergent messages.
+- Only `message`, `tool_call` and `file_edit` rows decide whether a turn is still open; bookkeeping rows such as `route.decided` land after the answer and must not reopen it.
 - Stream failure is distinct from turn failure; reattach/reconcile decides before showing an error.
 
 ## What Breaks If Changed

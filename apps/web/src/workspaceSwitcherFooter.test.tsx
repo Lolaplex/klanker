@@ -1,4 +1,5 @@
 import "./testing/domSetup.ts";
+import { until } from "./testing/until.ts";
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
@@ -57,6 +58,7 @@ async function openSwitcher() {
   const trigger = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
   assert.ok(trigger, "workspace switcher trigger missing");
   await click(trigger);
+  await until(() => document.querySelector('[data-testid="workspace-switcher-list"]'), "the workspace menu");
 }
 
 function rowIds(): string[] {

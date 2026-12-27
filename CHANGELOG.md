@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Interrupted turns stay usable (`interrupted_turns.py`): the partial answer and its tool calls are kept after a stop, failure or restart, and turns cut off by a crash continue once by themselves.
+- The desktop app restarts its local host once by itself when it is unreachable for 30 seconds or its login is stale, never while a turn runs (`useAutoRestart`).
 - Orchestrator input routes across all workspaces (`workspace="auto"`, `workspace_router.py`) and asks when unsure.
 - Living ICM Cross-Repo System Map & CI Freshness Gate (`docs/system-map/`, `scripts/check_system_map.py`, `.github/workflows/ci.yml`): added compact router `INDEX.md` plus 8 core domain objects and 6 end-to-end cross-repo processes (111 verified `repo:path:symbol` anchors across `klanker` and sibling `agents-*` repos), deterministic CI validator with `--check-diff` impact reporting and 21 unit tests (`tests/test_system_map.py`), plus roadmap card `icm-workspace-router-and-staged-missions`.
 - Sync v2 Canonical Machine Identity, Snapshot Bootstrap & Calm Fleet UI (`src/klanker`, `apps/web`, `apps/desktop`):
@@ -47,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The approval command runs through the current interpreter, so desktop-launched relays without a venv on PATH show approval popups again.
 - After archive/restore a workspace's sync acknowledgements reach the new worker again; before, the same changes were sent forever.
 - Fast turns never write `<ts>` markers.
+- Stop works in every chat: the server now ends a stopped turn with its own frame (`run_canceled`), and the app no longer keeps reconnecting to a turn that has already ended. The stop button also covers turns started elsewhere or before a reload.
+- The chat no longer flips between two states after an answer, and finished tool calls are shown the same live and after reopening.
 - Archiving or restoring a workspace no longer fails when two sync timers apply the same change at once (`wssync.py`); the web test script finds its files by pattern, so 13 test files that CI skipped now run (`apps/web/package.json`).
 - A topic called by name is used, even when the name is cut short or mistyped, and "new chat in topic X" opens a second chat there instead of a new topic (`mission_router.py`, `workspace_router.py`).
 - Auto mode runs ordinary work again without asking (`turn_modes.py`): since #349 every file or terminal change in a chat asked for approval, and a chat that moved to another computer left its uncommitted work behind. High-risk commands still ask, and a workspace set to ask or strict keeps asking.
