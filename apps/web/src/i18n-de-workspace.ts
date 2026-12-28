@@ -35,7 +35,7 @@ export const deWorkspaceTranslations: Record<string, string> = {
   "synced — two-way sync across selected devices & hub": "synchronisiert — Zwei-Wege-Sync über ausgewählte Geräte & Hub",
   "Local workspace — data stays on this device only. Switch to Synced to share with paired devices.": "Lokaler Workspace — Daten bleiben nur auf diesem Gerät. Wechsle zu „Synchronisiert“, um sie mit gekoppelten Geräten zu teilen.",
   "switching to local freezes sync — member devices stop receiving updates and keep their last synced copy.": "Der Wechsel auf lokal friert die Synchronisierung ein — Mitgliedsgeräte erhalten keine Updates mehr und behalten ihre zuletzt synchronisierte Kopie.",
-  "hub offline — member devices are unreachable right now.": "Hub offline — Mitgliedsgeräte sind gerade nicht erreichbar.",
+  "Your other devices cannot be reached right now. Changes are sent as soon as they are back.": "Deine anderen Geräte sind gerade nicht erreichbar. Änderungen werden gesendet, sobald sie wieder da sind.",
   "A remote workspace with this ID is waiting on your hub. Adopt it explicitly to replace this local shell with the shared workspace.": "Ein entfernter Workspace mit dieser ID wartet auf deinem Hub. Übernimm ihn explizit, um diese lokale Hülle durch den geteilten Workspace zu ersetzen.",
   "adopting…": "wird übernommen…",
   "Adopt remote workspace": "Entfernten Workspace übernehmen",

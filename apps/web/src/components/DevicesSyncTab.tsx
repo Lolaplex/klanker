@@ -603,7 +603,7 @@ export function DevicesSyncTab({
             )}
             <div className="min-w-0 flex-1">
               <div className={`text-[11px] ${syncPhase === "offline" || syncPhase === "error" ? "text-danger" : stalledAlert ? "text-amber-500" : syncPhase === "stalled" ? "text-ink-dim" : "text-ink-primary"}`}>
-                {syncPhase === "offline" && tr("Sync offline — changes stay local until the hub reconnects.")}
+                {syncPhase === "offline" && tr("Not connected. Changes stay here and are sent later.")}
                 {syncPhase === "error" && (syncStatus?.user_plane?.error || tr("Sync error — replication needs attention."))}
                 {syncPhase === "stalled" && (syncStatus?.user_plane?.error || tr("Sync stalled — waiting for acknowledgement"))}
                 {(syncPhase === "bootstrapping" || syncPhase === "syncing") && (
