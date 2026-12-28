@@ -158,6 +158,7 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
         </span>
       </div>
       <div className="text-ink-muted truncate mt-0.5">
+        {r.watch ? `watches ${r.watch} · ` : ""}
         {r.at ? `at ${r.at}` : `cron ${r.cron || "?"}`}
         {showAllWs && r.workspace ? ` · ${r.workspace}` : ""}
         {r.last_run?.fired_at ? ` · ${fmtRunTime(r.last_run.fired_at)}` : " · never run"}

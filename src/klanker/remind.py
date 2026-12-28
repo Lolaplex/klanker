@@ -141,6 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_p.add_argument("--cron", default="", help="Optional 5-part cron")
     add_p.add_argument("--timezone", default="", dest="timezone_name")
     add_p.add_argument("--prompt", default="", help="Routine prompt (full LLM turn) instead of fixed text")
+    add_p.add_argument("--watch", default="", help="Web address, file or folder to watch. The prompt runs only after a change")
     add_p.add_argument("--timeout", type=int, default=None, dest="timeout_sec", help="Routine job timeout in seconds (default: approval wait + 330s)")
     add_p.add_argument("--one-shot", action="store_true")
     return parser
@@ -153,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 2
     try:
-        if (args.prompt or "").strip():
+        if (args.prompt or "").strip() or args.watch.strip():
             if (args.text or "").strip():
                 print("Error: pass either --text or --prompt", file=sys.stderr)
                 return 2
@@ -169,6 +170,11 @@ def main(argv: list[str] | None = None) -> int:
                 timeout_sec=args.timeout_sec,
                 channel=args.channel,
                 chat_target=args.chat_target,
+                watch=args.watch,
+                provider=os.environ.get("LLM_PROVIDER", ""),
+                model=os.environ.get("LLM_MODEL", ""),
+                # A watch answers in the chat that asked for it.
+                session=os.environ.get("AGENTS_SESSION_ID", "") if args.watch.strip() else "",
             )
         else:
             row = add_reminder(

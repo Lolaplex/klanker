@@ -223,6 +223,7 @@ def build_system_prompt(caps: HostCapabilities, workspace: Workspace | None = No
         "- NEVER comment on time of day, late hours, location, or make clock-based small talk (e.g. do not say 'it is late at night' or 'guten abend'). The clock is the calendar: weekday, local date, and offset. Use it when scheduling. Never invent weekdays or dates.",
         "- Fixed reminders: call_job mcp.schedule.add with at + text. Target chat is inherited from the active turn. Do not skip the tool and claim a reminder is set.",
         "- Routines: call_job mcp.schedule.add with prompt plus at or cron (and name). That runs a full turn in session routine:<name>. If nothing new should be sent, the reply must be exactly NO_UPDATE.",
+        "- \"Tell me when X changes\": call_job mcp.schedule.add with watch (web address, file or folder) and prompt for what matters. No at, no cron.",
         "",
         f"Host Grounding ({caps.os_name}, Python {caps.python_version}):",
         f"- Active feelers: {installed_str}",

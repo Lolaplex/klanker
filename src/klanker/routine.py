@@ -411,7 +411,19 @@ def add_routine(
     scope: str = "workspace",
     mission_id: str = "",
     specialist_id: str = "",
+    watch: str = "",
+    session: str = "",
+    provider: str = "",
+    model: str = "",
 ) -> dict[str, Any]:
+    watch = (watch or "").strip()
+    if watch:
+        from .watch import DEFAULT_CRON, DEFAULT_TASK
+
+        prompt = (prompt or "").strip() or DEFAULT_TASK
+        cron = cron or DEFAULT_CRON
+        if at or scope != "workspace":
+            raise ValueError("a watch looks regularly and belongs to a workspace")
     if not (prompt or "").strip():
         raise ValueError("prompt is required")
     scope = str(scope or "workspace").strip().lower()
@@ -426,7 +438,7 @@ def add_routine(
     if at and cron:
         raise ValueError("pass either at or cron")
     slug = slugify(name) if (name or "").strip() else slugify(f"routine_{int(datetime.now(timezone.utc).timestamp())}")
-    session = f"routine:{slug}"
+    session = (session or "").strip() or f"routine:{slug}"
     zone = (timezone_name or "").strip() or configured_timezone_name()
     manifest: dict[str, Any] = {
         "name": slug,
@@ -453,6 +465,9 @@ def add_routine(
         manifest["mission_id"] = str(mission_id).strip()
     if (specialist_id or "").strip():
         manifest["specialist_id"] = str(specialist_id).strip()
+    for key, value in (("provider", provider), ("model", model)):
+        if (value or "").strip():
+            manifest[key] = value.strip()
     target = default_routine_target(chat_target)
     if target:
         manifest["chat_target"] = target
@@ -481,6 +496,19 @@ def add_routine(
             target.mkdir(parents=True, exist_ok=True)
         else:
             target = schedules_dir()
+    if watch:
+        from .watch import forget, look
+
+        manifest["watch"] = watch
+        # Look now: a wrong address fails here, and later changes are
+        # compared with this moment.
+        home = _ws_or_env(resolved if ws is None and (workspace or "").strip() else ws)
+        if "://" not in watch and not execution_owner_allows(home):
+            raise ValueError(
+                f"schedules of this workspace run on {_execution_owner_label(home)}, which does not see this file; "
+                "a web address can be watched")
+        forget(slug, home)
+        look(slug, watch, home)
     path = target / f"{slug}.json"
     path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     manifest["_file"] = str(path)
@@ -686,6 +714,10 @@ def remove_routine(name: str, ws: "Workspace | None" = None, *, scope: str = "wo
     path.unlink()
     _unlink_quiet(_stamp_path(path))
     _unlink_quiet(path.with_suffix(".lock"))
+    if data.get("watch"):
+        from .watch import forget
+
+        forget(str(data.get("name") or name), _ws_or_env(ws))
     return True
 
 
@@ -700,7 +732,8 @@ def default_turn(
     channel = resolve_channel(str(job.get("channel") or ""))
     session = str(job.get("session") or f"routine:{job.get('name')}")
     message = str(job.get("prompt") or "")
-    provider = os.environ.get("LOOP_PROVIDER", "openai.default") or "openai.default"
+    # The model of the chat that asked, else the default of this computer.
+    provider = str(job.get("provider") or "") or os.environ.get("LOOP_PROVIDER", "") or "openai.default"
     timeout = turn_timeout_sec(job)
     cmd = [
         sys.executable,
@@ -722,6 +755,8 @@ def default_turn(
         "--deliver",
         "buffered",
     ]
+    if job.get("model"):
+        cmd.extend(["--model", str(job["model"])])
     if loop_supports_detached_session():
         cmd.append("--detached-session")
     specialist_id = str(job.get("specialist_id") or job.get("specialist") or "").strip()
@@ -1690,6 +1725,22 @@ def perform_routine(
         }
     if not claim_minute(path, minute, force=force):
         return {"status": "skipped", "reply": "", "name": job.get("name")}
+    watched, seen = str(job.get("watch") or "").strip(), ""
+    if watched:
+        from . import watch
+
+        home, name = _ws_or_env(ws), str(job.get("name") or "")
+        still = {"status": "SUCCESS", "reply": "", "name": name, "reason": "unchanged"}
+        try:
+            change, seen = watch.look(name, watched, home)
+        except watch.WatchError as exc:
+            log.info("watch %s: %s", name, exc)
+            if watch.unreadable_too_long(name, home):
+                _emit_routine_failure(job, f"{watched} could not be read for a day: {exc}", 1, minute, ws)
+            return {**still, "reason": str(exc)}
+        if not change:
+            return still
+        job = {**job, "prompt": watch.prompt_for(watched, str(job.get("prompt") or ""), change)}
     if turn is None:
         runner = lambda j: default_turn(j, ws)
     else:
@@ -1738,6 +1789,9 @@ def perform_routine(
             _consume_one_shot(job, path, read_path=read_path, workspace=schedule_owner)
         _release()
         return {"status": "failed", "reply": reply, "name": job.get("name"), "artifact": artifact, "memory_context": memory_context, **job_context}
+    if watched:
+        # Only now: a failed run sees the same change again next time.
+        watch.remember(str(job.get("name") or ""), seen, _ws_or_env(ws))
     if is_no_update(reply) or not reply.strip():
         quiet = "no_update" if reply.strip() else "empty"
         artifact = _record_run(job, minute, quiet, reply, workspace=ws, memory_context=memory_context)

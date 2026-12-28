@@ -4,7 +4,7 @@
   "when": "on_request",
   "cadence": "on_request",
   "verb": "python -m klanker remind add",
-  "rests_on": "Klanker reminder add: fixed text or a routine prompt, exit 0 = added",
+  "rests_on": "Klanker reminder add: fixed text, a routine prompt, or a watch on a web page, file or folder, exit 0 = added",
   "expected_exit": 0,
   "timeout_sec": 30,
   "as_tool": true,
@@ -12,6 +12,10 @@
   "parameters": {
     "type": "object",
     "properties": {
+      "watch": {
+        "type": "string",
+        "description": "Use this for every 'tell me when X changes': a public web address, or a file or folder of this workspace. No at and no cron needed: it is compared every 15 minutes without a model. After a change, prompt runs once in this chat and gets the old and new lines, so prompt only says what matters ('only when the price changes'), not how to compare. Goes on until it is removed."
+      },
       "text": {
         "type": "string",
         "description": "Reminder text. Delivered on the job channel when that channel can send; otherwise kept local."
@@ -42,7 +46,7 @@
       },
       "prompt": {
         "type": "string",
-        "description": "Routine prompt. Runs a full Klanker turn in session routine:<name>. Reply NO_UPDATE to stay quiet. Omit for a fixed-text reminder (use text instead)."
+        "description": "Routine prompt. To notice changes of a page or file set watch too, never compare by prompt. Runs a full Klanker turn in session routine:<name>. Reply NO_UPDATE to stay quiet. Omit for a fixed-text reminder (use text instead)."
       },
       "timeout": {
         "type": "integer",

@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `klanker doctor` warns when messages to agents are waiting while automatic answers are off (`KLANKER_A2A_DISPATCH`), instead of reporting a pass.
 
 ### Added
+- "Tell me when this changes": a routine can watch a public web page, a file or a folder. It is compared without a model, and only a change starts one run, which answers in the chat that asked.
+- Routines set up in a chat run with the model of that chat. Before, they needed a default model on the computer.
 - The changes of a chat show the pull request of its branch: checks, the end of failed logs, and comments. Needs the signed-in `gh` program on the computer of the workspace.
 - Changes of a chat can be kept or discarded file by file. Keeping stages the file, discarding puts it into git's stash first. New files now show their content, and names with umlauts or spaces work.
 - Installed packages can bring a plugin (entry point `klanker.plugins`). The plugin page offers it, adds it with one click and says when the package has another version. The first one is the calendar of `agents-calendar`.
