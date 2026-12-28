@@ -1177,7 +1177,7 @@ def render_memory_projection(conn, ws_dir: Path) -> dict:
                     continue
                 if p.is_file() and p.resolve() not in keep:
                     p.unlink()
-                stats["removed"] += 1
+                    stats["removed"] += 1
     return stats
 
 
