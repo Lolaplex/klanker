@@ -76,6 +76,22 @@ export interface GitDirtyFile {
   kept?: boolean;
 }
 
+export interface PullRequest {
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+  checks: { passed: number; failed: number; running: number };
+  not_passed: { name: string; state: string; log?: string }[];
+  comments: { by: string; text: string; file?: string; line?: number }[];
+}
+
+/** The pull request of the branch a chat works on. */
+export async function getPullRequest(inst: KlankerInstance, workspace: string, session: string): Promise<PullRequest | null> {
+  const r = await request<{ pull_request?: PullRequest | null }>(inst, `/v1/klanker/files/pull-request${qs({ workspace, session })}`);
+  return r.pull_request ?? null;
+}
+
 export type ChangeDecision = "keep" | "unkeep" | "discard";
 
 export async function decideChange(inst: KlankerInstance, workspace: string, session: string, path: string, action: ChangeDecision): Promise<void> {

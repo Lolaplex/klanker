@@ -67,6 +67,21 @@ def diff_target(repo: Path, path: str) -> tuple[Path, list[str], bool] | None:
     return top(repo), [p for p in (row.get("old_path"), row["path"]) if p], row["status"] == "??"
 
 
+def pull_request(repo: Path) -> dict[str, Any]:
+    """The pull request of the current branch, or why there is none to show."""
+    from runner import pr_tool
+    from runner.git_tool import GitToolError, current_branch, default_branch
+
+    try:
+        branch = current_branch(repo)
+        if not branch or branch == default_branch(repo):
+            return {"pull_request": None}
+        return {"pull_request": pr_tool.view(repo)}
+    except GitToolError as exc:
+        text = exc.message.removeprefix("refused: ")
+        return {"pull_request": None} if "no pull requests found" in text else {"pull_request": None, "reason": text}
+
+
 def decide(repo: Path, action: str, path: str) -> None:
     """``keep``, ``unkeep`` or ``discard`` one changed file."""
     row = next((r for r in changed_files(repo) if r["path"] == path), None)

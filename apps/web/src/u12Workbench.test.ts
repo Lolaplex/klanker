@@ -194,6 +194,24 @@ describe("changes and detail slot", () => {
     }
   });
 
+  it("shows the pull request of the branch with its failed checks", async () => {
+    const fx = stubFetch((url) => url.includes("/files/pull-request")
+      ? { ok: true, pull_request: { number: 7, title: "Better", url: "https://example.test/7", state: "OPEN", checks: { passed: 2, failed: 1, running: 0 }, not_passed: [{ name: "tests", state: "failed", log: "assert 1 == 2" }], comments: [] } }
+      : { ok: true, is_git: true, branch: "feat/x", dirty_files: [], diff: "" });
+    const r = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "pr", session: "ses_pr", onClose: () => {}, notify: () => {} }));
+    try {
+      await flush(80);
+      const row = document.querySelector('[data-testid="pull-request"]');
+      assert.equal(row?.querySelector("a")?.getAttribute("href"), "https://example.test/7");
+      await act(async () => row?.querySelector("button")?.click());
+      await flush(60);
+      assert.ok(r.html().includes("assert 1 == 2"));
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
+
   it("keeps a file at once and discards one only after a second click", async () => {
     let kept = false;
     const sent: unknown[] = [];

@@ -1949,6 +1949,16 @@ def _get(h: Any, path: str, q: dict[str, str]) -> None:
         report = collect_checks().to_dict()
         h._write_json({"ok": True, **report}, 200)
         return
+    if path == f"{_PREFIX}/files/pull-request":
+        from .changes import pull_request
+
+        session = (q.get("session") or "").strip()
+        found = _session_git_target(h, session, q.get("workspace", "")) if session else (
+            _workspace_git_target(_resolve_ws(q.get("workspace", ""))), {}, "")
+        if found is None:
+            return
+        h._write_json({"ok": True, **(pull_request(found[0]) if found[0] else {"pull_request": None})}, 200)
+        return
     if path == f"{_PREFIX}/git":
         ws = _resolve_ws(q.get("workspace", ""))
         _write_git_status(h, _workspace_git_target(ws), (q.get("file") or "").strip())

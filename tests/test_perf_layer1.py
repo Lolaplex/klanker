@@ -351,6 +351,7 @@ def test_pooled_http_error_is_resource_closed_but_body_readable():
     exc = http_pool._closed_http_error("http://example.test/x", 503, {}, body)
     assert isinstance(exc, urllib.error.HTTPError)
     assert exc.read() == body
+    gc.collect()  # what other tests left behind does not count here
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         del exc

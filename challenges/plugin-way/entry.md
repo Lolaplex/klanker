@@ -20,3 +20,5 @@ The way: a capability lives in its own package (`agents-ears`, `agents-voice`, `
 ## Notes
 
 Eight of the unused views are groundwork for planned plugins and stay. Only `pluginMeet`, the double of the mounted view, goes. Order: Meet, Calendar, Terminal, Browser. Terminal and browser stay packages that get a view.
+
+The way exists: a package names a folder with `plugin.json` and `dist/` under the entry point `klanker.plugins`, the plugin page offers it, and its tools run through one MCP server. The calendar follows it, `pluginMeet` is gone. Open: Voice and Meet are still built in, then Terminal and Browser.
