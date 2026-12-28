@@ -11,6 +11,8 @@ export interface DeskChat {
   /** Last known session:host binding (klanker#152) — server session rows
    *  win when present; this covers drafts the server never listed. */
   host?: string;
+  /** Kept nowhere: not in this browser, and the server deletes it on leaving. */
+  temporary?: boolean;
 }
 
 export interface ChatBucket {
@@ -53,8 +55,9 @@ export function sendHeld(
   return !!b && b.chatId !== chatId;
 }
 
-export function mintSessionId(): string {
-  return `ses_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+/** The id itself tells the server that nothing of this chat may be kept. */
+export function mintSessionId(temporary = false): string {
+  return `ses_${temporary ? "tmp" : ""}${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 }
 
 export function clipTitle(text: string): string {
@@ -115,7 +118,7 @@ export function loadBucket(sel: string, storage: Storage = localStorage): ChatBu
 
 export function saveBucket(sel: string, bucket: ChatBucket, storage: Storage = localStorage): void {
   try {
-    const items = bucket.items.slice(-30).map((i) => ({ ...i, messages: i.messages.slice(-300) }));
+    const items = bucket.items.filter((i) => !i.temporary).slice(-30).map((i) => ({ ...i, messages: i.messages.slice(-300) }));
     storage.setItem(chatsKey(sel), JSON.stringify({ ...bucket, items }));
   } catch {}
 }

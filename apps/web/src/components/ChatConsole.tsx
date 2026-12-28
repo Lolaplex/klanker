@@ -96,6 +96,8 @@ interface ChatConsoleProps {
   /** Rich workspace-aware empty state rendered instead of the fallback. */
   emptyState?: React.ReactNode;
   /** Topic-session context strip; absent inside the orchestrator command stream. */
+  /** Switch and note of a temporary chat. */
+  temporaryNote?: React.ReactNode;
   topicBanner?: { title: string; back?: string; onBackToOrchestrator: () => void } | null;
   /** Open the topic session referenced by an orchestrator routing card. */
   onOpenRoutedSession?: (sessionId: string, missionId?: string, missionTitle?: string, workspace?: string, specialist?: string) => void;
@@ -171,6 +173,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   decideError,
   onDecide,
   emptyState,
+  temporaryNote = null,
   topicBanner = null,
   onOpenRoutedSession,
   delegationRows = [],
@@ -737,10 +740,11 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
             ))}
           </div>
         ) : null}
+        {messages.length > 0 ? temporaryNote : null}
         {messages.length === 0 && jobChat ? (
           <p className="my-auto text-center text-[11px] text-ink-muted">{tr("The specialist is starting. The conversation appears here.")}</p>
         ) : messages.length === 0 && emptyState ? (
-          <div className="my-auto w-full">{emptyState}</div>
+          <div className="my-auto w-full space-y-4">{emptyState}{temporaryNote}</div>
         ) : messages.length === 0 ? (
           <div className="my-auto flex flex-col items-center justify-center text-center p-6 text-ink-dim">
             <div className="w-12 h-12 border border-subtle rounded-full flex items-center justify-center mb-3">

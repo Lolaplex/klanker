@@ -2064,12 +2064,13 @@ export const api = {
     inst: KlankerInstance,
     workspace: string,
     persona: string,
-    session: string
+    session: string,
+    keepalive = false
   ): Promise<void> {
     await req(
       inst,
       `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/sessions/${encodeURIComponent(session)}`,
-      { method: "DELETE", headers: headers(inst) }
+      { method: "DELETE", headers: headers(inst), keepalive }
     );
   },
 

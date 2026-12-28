@@ -81,6 +81,30 @@ def _merge_rule_env(action: str, decision: str) -> None:
     os.environ["AGENTS_APPROVAL_RULES"] = json.dumps(rules, separators=(",", ":"))
 
 
+# Tools that would keep something of a temporary chat beyond its end.
+_KEEPS_SOMETHING = (
+    "mcp.memory", "mcp.memory.add", "mcp.memory.delete", "mcp.schedule.add",
+    "specialist.delegate", "specialist.spawn", "specialist.configure",
+)
+
+
+TEMPORARY_NOTE = (
+    "This is a temporary chat. It is deleted when the person closes it. Memory, reminders and handing "
+    "out work are off here; asked to remember something, say that it lasts only for this chat."
+)
+
+
+def turn_is_temporary() -> bool:
+    return os.environ.get("AGENTS_TEMPORARY", "").strip() == "1"
+
+
+def apply_temporary_policy() -> None:
+    """Nothing said in a temporary chat outlives it, so these tools are off."""
+    if turn_is_temporary():
+        for name in _KEEPS_SOMETHING:
+            _merge_rule_env(f"tool:{name}", "deny")
+
+
 def _workspace_requires_approval(workspace) -> bool:
     """Explicit workspace approval modes stay stronger than auto's default."""
     if workspace is None:

@@ -24,3 +24,5 @@ Umbrella for agent-native-extras, git-guards-terminal, coding-context and pull-r
 Done: the todo list, commands by slash, a decision per changed file, and the pull request of the branch with its checks. The details of an answer show the usage of the whole chat, where the provider reports it. Open: the side-by-side run.
 
 First moment that felt worse than a coding CLI: a request for four files produced none, because every model call was limited to 4096 output tokens. Fixed in agents-harness.
+
+Second one: commands for a subfolder ran through a shell with `cd` and asked for an approval each time. The terminal takes `cwd` now; a real agent used it by itself.

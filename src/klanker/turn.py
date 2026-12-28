@@ -14,6 +14,8 @@ import re
 import subprocess
 import sys
 
+from .turn_modes import TEMPORARY_NOTE, turn_is_temporary
+
 log = logging.getLogger("klanker.turn")
 _SAFE_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -179,7 +181,9 @@ def apply_actor_plane_env(ws: object, args: list[str]) -> dict:
             from agents_traces.models import TraceEvent
             from agents_traces.store import TraceStore
 
-            TraceStore(ws.traces).append(TraceEvent(
+            from agents_relay.temporary import traces_dir
+
+            TraceStore(traces_dir(ws, session)).append(TraceEvent(
                 session=session,
                 type="memory_context",
                 metadata={"memory_context": ctx},
@@ -267,7 +271,11 @@ def apply_orchestrator_mode(ws: object, args: list[str]) -> str:
     """
     if os.environ.get("AGENTS_JOB_TASK_ID", "").strip():
         mode = "worker"
-    elif is_dispatched_specialist_turn(ws, args) or _flag_enabled("KLANKER_ORCHESTRATOR_INLINE"):
+    elif (
+        is_dispatched_specialist_turn(ws, args)
+        or _flag_enabled("KLANKER_ORCHESTRATOR_INLINE")
+        or turn_is_temporary()
+    ):
         mode = "0"
     else:
         mode = "lead"
@@ -289,7 +297,7 @@ def route_completed_turn(ws: object, args: list[str], returncode: int) -> dict:
     routine, delegation, and background job turns are already routed by
     their owning execution surface and are skipped here.
     """
-    if int(returncode or 0) != 0 or is_dispatched_specialist_turn(ws, args):
+    if int(returncode or 0) != 0 or is_dispatched_specialist_turn(ws, args) or turn_is_temporary():
         return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
     from .job_results import MARK
     from .orchestrator_home import is_home_session
@@ -374,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
     from agents_workspace import Workspace
 
     from .gating import apply_approval_env
-    from .turn_modes import apply_turn_mode_policy
+    from .turn_modes import apply_temporary_policy, apply_turn_mode_policy
 
     # Per-turn context: resolve the workspace this process was spawned for and
     # point the harness at its module overlay. Never mutates a parent process.
@@ -382,10 +390,12 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.setdefault("AGENTS_MODULES_DIR", str(ws.modules))
     args = list(sys.argv[1:] if argv is None else argv)
     apply_turn_mode_policy(args, workspace=ws)
+    apply_temporary_policy()
     apply_unbounded_env(args)
     apply_actor_plane_env(ws, args)
     apply_orchestrator_mode(ws, args)
-    os.environ["AGENTS_STORE_DB"] = str(ws.store_db)
+    if not turn_is_temporary():
+        os.environ["AGENTS_STORE_DB"] = str(ws.store_db)
     if not os.environ.get("AGENTS_ACTOR_DID", "").strip():
         os.environ["AGENTS_ACTOR_DID"] = resolve_actor_did(
             ws, persona=persona_from_argv(args)
@@ -401,6 +411,8 @@ def main(argv: list[str] | None = None) -> int:
             from .prompt import system_prompt_file
 
             prompt_file = system_prompt_file(workspace=ws)
+            if turn_is_temporary():
+                prompt_file = f"{Path(prompt_file).read_text(encoding='utf-8')}\n\n{TEMPORARY_NOTE}"
             args = ["--system", str(prompt_file)] + args
         except Exception:
             log.warning("dynamic system prompt unavailable", exc_info=True)
