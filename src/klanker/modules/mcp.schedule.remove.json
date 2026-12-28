@@ -1,0 +1,37 @@
+{
+  "name": "mcp.schedule.remove",
+  "kind": "mcp",
+  "when": "on_request",
+  "cadence": "on_request",
+  "verb": "python -m klanker remind remove",
+  "rests_on": "Delete a reminder, routine or watch on every computer, only when the person asked for it; prints what was deleted, exit 0 = deleted",
+  "expected_exit": 0,
+  "timeout_sec": 30,
+  "as_tool": true,
+  "approval_ask": false,
+  "mutates": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Name from mcp.schedule.list"
+      },
+      "workspace": {
+        "type": "string",
+        "description": "Only when the name exists more than once: the workspace id from the list"
+      },
+      "scope": {
+        "type": "string",
+        "enum": [
+          "workspace",
+          "user"
+        ],
+        "description": "Only when the name exists more than once"
+      }
+    },
+    "required": [
+      "name"
+    ]
+  }
+}

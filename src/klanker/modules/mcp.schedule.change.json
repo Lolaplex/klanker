@@ -1,0 +1,65 @@
+{
+  "name": "mcp.schedule.change",
+  "kind": "mcp",
+  "when": "on_request",
+  "cadence": "on_request",
+  "verb": "python -m klanker remind change",
+  "rests_on": "Change an existing reminder, routine or watch and keep all other fields, exit 0 = changed. Never delete and add again to change something.",
+  "expected_exit": 0,
+  "timeout_sec": 30,
+  "as_tool": true,
+  "approval_ask": false,
+  "mutates": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Name from mcp.schedule.list"
+      },
+      "text": {
+        "type": "string",
+        "description": "The full new text of a reminder, or the full new prompt of a routine or watch. Read the old one with mcp.schedule.list first and keep what was not asked to change."
+      },
+      "at": {
+        "type": "string",
+        "description": "New single time: ISO datetime or relative like '+10m'"
+      },
+      "cron": {
+        "type": "string",
+        "description": "New repeating time, five cron fields"
+      },
+      "timezone": {
+        "type": "string",
+        "description": "IANA timezone of cron"
+      },
+      "watch": {
+        "type": "string",
+        "description": "New address of a watch"
+      },
+      "paused": {
+        "type": "string",
+        "enum": [
+          "true",
+          "false"
+        ],
+        "description": "true pauses, false resumes"
+      },
+      "workspace": {
+        "type": "string",
+        "description": "Only when the name exists more than once: the workspace id from the list"
+      },
+      "scope": {
+        "type": "string",
+        "enum": [
+          "workspace",
+          "user"
+        ],
+        "description": "Only when the name exists more than once"
+      }
+    },
+    "required": [
+      "name"
+    ]
+  }
+}

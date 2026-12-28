@@ -83,7 +83,8 @@ def _merge_rule_env(action: str, decision: str) -> None:
 
 # Tools that would keep something of a temporary chat beyond its end.
 _KEEPS_SOMETHING = (
-    "mcp.memory", "mcp.memory.add", "mcp.memory.delete", "mcp.schedule.add",
+    "mcp.memory", "mcp.memory.add", "mcp.memory.delete", "mcp.schedule.add", "mcp.schedule.change",
+    "mcp.schedule.remove",
     "specialist.delegate", "specialist.spawn", "specialist.configure",
 )
 

@@ -1867,6 +1867,11 @@ def _get(h: Any, path: str, q: dict[str, str]) -> None:
         recall = cfg.get("recall") if isinstance(cfg.get("recall"), dict) else {}
         h._write_json({"ok": True, "recall": {"enabled": bool(recall.get("enabled"))}}, 200)
         return
+    if path == f"{_PREFIX}/planned":
+        from . import planned
+
+        h._write_json({"ok": True, "planned": planned.rows()}, 200)
+        return
     if path == f"{_PREFIX}/routines":
         ws_filter = (q.get("workspace") or "").strip()
         ws = _resolve_ws(ws_filter) if ws_filter else None
@@ -2324,6 +2329,9 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
             return
         h._write_json({"ok": True, "routine": {k: v for k, v in job.items() if not k.startswith("_")}}, 200)
         return
+    if path == f"{_PREFIX}/planned" or path.startswith(f"{_PREFIX}/planned/"):
+        _post_planned(h, path, body)
+        return
     if path.startswith(f"{_PREFIX}/routines/"):
         name = path.rsplit("/", 1)[-1]
         from agents_relay.turn import valid_id
@@ -2369,6 +2377,36 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
         h.send_error(400, f"unknown action: {action!r}")
         return
     h.send_error(404)
+
+
+def _post_planned(h: Any, path: str, body: dict[str, Any]) -> None:
+    """Add an entry, or change, delete or run the one named in the path."""
+    from urllib.parse import unquote
+
+    from . import planned
+
+    where = {key: str(body.get(key) or "") for key in ("workspace", "scope")}
+    name, action = unquote(path[len(f"{_PREFIX}/planned"):].strip("/")), str(body.get("action") or "")
+    try:
+        if not name:
+            result = {"entry": planned.add(body)}
+        elif action == "change":
+            result = {"entry": planned.change(name, dict(body.get("fields") or {}), **where)}
+        elif action == "remove":
+            result = {"removed": planned.remove(name, **where)}
+        else:
+            raise ValueError(f"unknown action: {action!r}")
+    except PermissionError as exc:
+        h.send_error(403, str(exc))
+        return
+    except FileNotFoundError as exc:
+        h.send_error(404, str(exc))
+        return
+    except (ValueError, KeyError) as exc:
+        h.send_error(400, str(exc))
+        return
+    _notify_user_plane()
+    h._write_json({"ok": True, **result}, 200)
 
 
 def _put(h: Any, path: str, q: dict[str, str]) -> None:
