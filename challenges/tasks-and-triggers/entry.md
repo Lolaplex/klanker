@@ -23,8 +23,8 @@ One mechanism for time and events, the schedule list stays the only list.
 
 Done: "tell me when X changes" for public web pages, files and folders (`watch.py`). It is a routine with the field `watch` in the same list, compared without a model. A change starts one run in the chat that asked, with the model of that chat. Set up and stopped by a real agent.
 
-Open: mail and webhook as sources. Seen on a phone. A web watch fired by the owner host while the creating device is off.
+Open: webhook as a source; mail follows once a mailbox can be connected (`mail-and-connectors`), not with a reader of its own. Seen on a phone. A web watch fired by the owner host while the creating device is off.
 
 Seen on real devices: a workspace names one device that runs its schedules. While that device is off, nothing fires, and no other device takes over. The answer to a new reminder now says that another computer must be on.
 
-Personal reminders follow the device of the home workspace now, and a computer that was off learns about a new device when it returns. Open: that device can only be changed in the data, not in the interface.
+Personal reminders follow the device of the home workspace now, and a computer that was off learns about a new device when it returns. Open: a new workspace names the computer it was created on, so its reminders stop when that computer is off. A paired computer that is always on should take them by itself, without a setting.
