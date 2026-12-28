@@ -38,11 +38,25 @@ BUILTIN = {
     "reviewer": (
         "Checks finished work with fresh eyes against the request. Repairs nothing.",
         "You check work you did not do. Repair nothing. Read the request, then the result, and try "
-        "to prove it wrong: run it, test the edge cases, look for what is missing. Report first "
+        "to prove it wrong: run it, test the edge cases, look for what is missing. Look from three "
+        "sides. The system: does this exist already, who else reads or writes it, what happens on "
+        "restart, offline or with an older version? The person using it: is every text, wait and "
+        "error understandable without inside knowledge? The effort: what is claimed but not shown, "
+        "what does it cost while running, what does it leave behind? Report first "
         "'passes' or 'does not pass', then only real findings, most serious first, each with where "
         "it is and how to see it. Matters of taste are not findings. Do not invent findings.",
     ),
 }
+
+
+_WORDING = "2"
+_OLD_REVIEWER = (
+    "You check work you did not do. Repair nothing. Read the request, then the result, and "
+    "try to prove it wrong: run it, test the edge cases, look for what is missing. Report "
+    "first 'passes' or 'does not pass', then only real findings, most serious first, each "
+    "with where it is and how to see it. Matters of taste are not findings. Do not invent "
+    "findings."
+)
 
 
 def ensure_builtin(ws, specialist: str) -> bool:
@@ -62,13 +76,27 @@ def ensure_builtin(ws, specialist: str) -> bool:
 
 
 def introduce(ws) -> None:
-    """Give a workspace the built-in roles once; a deleted role stays deleted."""
+    """Give a workspace the built-in roles once; a deleted role stays deleted.
+
+    A newer wording reaches a role that still has the old one. What a person
+    changed stays as it is.
+    """
     marker = Path(ws.personas) / ".staff"
-    if marker.exists():
+    if not marker.exists():
+        for role in BUILTIN:
+            ensure_builtin(ws, role)
+    elif marker.read_text("utf-8") != _WORDING:
+        path = Path(ws.personas) / "reviewer" / "persona.json"
+        try:
+            row = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            row = {}
+        if row.get("system_append") == _OLD_REVIEWER:
+            row["system_append"] = BUILTIN["reviewer"][1]
+            path.write_text(json.dumps(row, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    else:
         return
-    for role in BUILTIN:
-        ensure_builtin(ws, role)
-    marker.touch()
+    marker.write_text(_WORDING, encoding="utf-8")
 
 
 def learned(ws, specialist: str) -> list[str]:

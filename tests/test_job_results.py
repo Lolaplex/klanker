@@ -242,3 +242,14 @@ def test_helpers_run_on_the_model_a_person_set_for_them(host, ws, conn, monkeypa
         "thought_level": "high", "speed": "standard"})
     sent = _metadata(conn, _order(ws, conn, brief="and another"))["metadata"]
     assert (sent["provider"], sent["thought_level"], sent["speed"]) == ("acp.devin", "high", "standard")
+
+
+def test_a_newer_wording_reaches_a_role_nobody_changed(ws):
+    staff.introduce(ws)
+    path = ws.personas / "reviewer" / "persona.json"
+    row = json.loads(path.read_text())
+    for text, wanted in ((staff._OLD_REVIEWER, staff.BUILTIN["reviewer"][1]), ("my own rules", "my own rules")):
+        path.write_text(json.dumps({**row, "system_append": text}))
+        (ws.personas / ".staff").write_text("")
+        staff.introduce(ws)
+        assert json.loads(path.read_text())["system_append"] == wanted

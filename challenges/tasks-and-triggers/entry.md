@@ -24,3 +24,5 @@ One mechanism for time and events, the schedule list stays the only list.
 Done: "tell me when X changes" for public web pages, files and folders (`watch.py`). It is a routine with the field `watch` in the same list, compared without a model. A change starts one run in the chat that asked, with the model of that chat. Set up and stopped by a real agent.
 
 Open: mail and webhook as sources. Seen on a phone. A web watch fired by the owner host while the creating device is off.
+
+Seen on real devices: a workspace names one device that runs its schedules. While that device is off, nothing fires, and no other device takes over. The answer to a new reminder now says that another computer must be on.
