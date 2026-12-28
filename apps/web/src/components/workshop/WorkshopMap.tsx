@@ -17,6 +17,7 @@ import {
 import type { HubLink, WorkspaceRow, WsInboxPersona } from "../../types/klanker";
 import { PersonaActivityAvatar } from "../PersonaActivityAvatar";
 import { useContextMenu } from "../ui/ContextMenu";
+import { t as tr } from "../../i18n";
 
 /**
  * Workshop map (klanker workshop, docs/plans/klanker-workshop.md) — the home
@@ -426,7 +427,7 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
     <div className="flex-1 flex flex-col min-h-0 bg-main">
       <div className="shrink-0 flex items-center gap-2 border-b border-subtle px-4 py-2">
         <LayoutGrid className="h-4 w-4 text-ink-dim" />
-        <span className="font-mono text-[11px] uppercase tracking-widest text-ink-dim">Workshop</span>
+        <span className="font-mono text-[11px] uppercase tracking-widest text-ink-dim">{tr("Map")}</span>
         {coachmark && (
           <div className="ml-3 flex items-center gap-2 rounded-md border border-subtle bg-elevated px-2.5 py-1 font-mono text-[11px] text-ink-muted">
             Drag a workspace onto a machine to move where it runs — click a plate for its actions.

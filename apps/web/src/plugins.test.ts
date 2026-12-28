@@ -85,7 +85,7 @@ test("PluginHost contribution views: ribbon defaults + sidebarItems", () => {
   assert.equal(auto?.action, "tab:board");
 
   const tabs = host.tabs([WS_PLUGIN, ...BUILTIN_PLUGINS]);
-  assert.deepEqual(tabs.map((t) => t.key).sort(), ["builtin.meet:meet", "builtin.missions:missions", "builtin.probe:probe", "builtin.workshop:workshop", "ws.board:board"]);
+  assert.deepEqual(tabs.map((t) => t.key).sort(), ["builtin.map:map", "builtin.meet:meet", "builtin.missions:missions", "builtin.probe:probe", "builtin.workshop:workshop", "ws.board:board"]);
   const overlays = host.overlays([WS_PLUGIN]);
   assert.equal(overlays[0]?.title, "Mini board");
 });

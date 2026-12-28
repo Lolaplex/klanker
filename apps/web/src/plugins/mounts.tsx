@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Activity, BookOpen, Calendar, Globe, LayoutGrid, Map as MapIcon,
+  Activity, BookOpen, Calendar, Globe, Hammer, LayoutGrid, Mail, Map as MapIcon,
   Monitor, PenTool, Puzzle, Terminal, Mic, X,
 } from "lucide-react";
 import type { PluginHost, OverlayEntry, RibbonEntry } from "./host";
@@ -8,7 +8,7 @@ import { nativeTabMount } from "./nativeMounts";
 import type { LoadedPlugin, PluginIcon } from "./types";
 
 const SYMBOL_ICONS: Record<string, typeof Activity> = {
-  activity: Activity, "book-open": BookOpen, calendar: Calendar, globe: Globe,
+  activity: Activity, "book-open": BookOpen, calendar: Calendar, globe: Globe, hammer: Hammer, mail: Mail,
   "layout-grid": LayoutGrid, map: MapIcon, monitor: Monitor, "pen-tool": PenTool,
   terminal: Terminal, mic: Mic,
 };
@@ -38,7 +38,7 @@ export function ribbonAssetBase(entry: RibbonEntry, plugins: LoadedPlugin[]): st
 }
 
 /** MAIN-3: the right-edge PluginRibbon is retired as shell chrome. Plugin
- *  entries surface in the rail's Plugins/More panel (PluginGalleryPanel);
+ *  entries surface in the rail's Plugins panel (PluginGalleryPanel);
  *  pinned entries additionally use the primary rail/mobile navigation
  *  registry — same actions, same ordering helpers. */
 

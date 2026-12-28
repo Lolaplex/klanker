@@ -98,8 +98,8 @@ export function MobileTabBar({
         {shellMode === "chat"
           ? actionTab("mobile-tab-new-chat", tr("New chat"), Plus, () => { onNewChat?.(); onSelect("herder"); }, tr("New"))
           : null}
-        {favorite ? renderTab({ id: favorite.viewId, label: favorite.label, navEntry: favorite }) : null}
-        {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navMore"), icon: PLUGIN_MANAGER_ENTRY.icon })}
+        {favorite ? renderTab({ id: favorite.viewId, label: tr(favorite.label), navEntry: favorite }) : null}
+        {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navPlugins"), icon: PLUGIN_MANAGER_ENTRY.icon })}
       </div>
     </nav>
   );

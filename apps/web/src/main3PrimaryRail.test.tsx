@@ -149,7 +149,7 @@ describe("MAIN-3B unified primary rail", () => {
 });
 
 describe("MAIN-3B mobile bottom navigation", () => {
-  it("renders Chat, Missions, Specialists and More only", async () => {
+  it("renders Chat, Missions, Specialists and Plugins only", async () => {
     const r = await renderInDom(React.createElement(MobileTabBar, { active: "herder" as PrimaryView, onSelect: () => {} }));
     try {
       const bar = document.querySelector('[data-testid="mobile-tabbar"]') as HTMLElement;
@@ -157,7 +157,6 @@ describe("MAIN-3B mobile bottom navigation", () => {
       for (const id of ["herder", "missions", "specialists", "plugins"]) assert.ok(bar.querySelector(`[data-testid="mobile-tab-${id}"]`), `mobile tab ${id} missing`);
       assert.equal(bar.querySelector('[data-testid="mobile-tab-voice"]'), null, "voice must not be a mobile tab");
       assert.equal(bar.querySelector('[data-testid="mobile-tab-nav"]'), null, "drawer/menu tab present");
-      assert.equal(bar.querySelector('[data-testid="mobile-tab-plugins"]')?.getAttribute("aria-label"), "More", "mobile plugins destination is not truthfully labelled More");
     } finally { r.unmount(); }
   });
 

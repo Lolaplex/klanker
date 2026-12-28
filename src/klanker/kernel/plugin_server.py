@@ -8,6 +8,10 @@ that: agreeing copies the manifest and the files of its window to
 manifest has to be agreed to again, and a server may not point into the
 workspace.
 
+A self-made plugin can bring its program along in ``server/``. ``{plugin}`` in
+the arguments stands for the agreed copy, so an agent that edits the file later
+changes nothing until a person agreed again.
+
 The server also goes into the host's MCP file for the workspace
 (``<host>/mcp/ws-<id>.json``). From there the agent gets the tools like those
 of any other MCP server, approvals included. ``"agent_tools": false`` leaves
@@ -28,6 +32,8 @@ from typing import Any
 from .errors import VerbError
 
 _SECRET = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)")
+# Stands for the folder of the agreed copy in a server's arguments.
+HERE = "{plugin}"
 _FILE_LOCK = threading.RLock()
 
 
@@ -69,27 +75,27 @@ def server_spec(manifest: dict[str, Any]) -> dict[str, Any] | None:
     return spec
 
 
-def _bound(workspace, spec: dict[str, Any]) -> dict[str, Any]:
+def _bound(workspace, spec: dict[str, Any], plugin_id: str) -> dict[str, Any]:
     """The server entry, tied to its workspace. One klanker process serves
     many workspaces, so the process environment names the wrong one."""
     if "command" not in spec:
         return spec
-    return {**spec, "env": {**spec.get("env", {}), "AGENTS_WORKSPACE": workspace.id}}
+    here = str(copy_dir(workspace, plugin_id))
+    args = [arg.replace(HERE, here) for arg in spec.get("args", [])]
+    return {**spec, "args": args, "env": {**spec.get("env", {}), "AGENTS_WORKSPACE": workspace.id}}
 
 
 def _files(folder: Path) -> dict[str, bytes]:
-    """The files of the plugin's window. Links are refused, they could lead
-    anywhere."""
-    dist = folder / "dist"
+    """The files of the plugin's window and of its own program. Links are
+    refused, they could lead anywhere."""
     out: dict[str, bytes] = {}
-    if dist.is_symlink():
-        raise VerbError("forbidden", "a plugin may not contain links", {"path": "dist"})
-    for path in sorted(dist.rglob("*")):
-        rel = path.relative_to(folder).as_posix()
-        if path.is_symlink():
-            raise VerbError("forbidden", "a plugin may not contain links", {"path": rel})
-        if path.is_file():
-            out[rel] = path.read_bytes()
+    for part in (folder / "dist", folder / "server"):
+        for path in [part, *sorted(part.rglob("*"))]:
+            rel = path.relative_to(folder).as_posix()
+            if path.is_symlink():
+                raise VerbError("forbidden", "a plugin may not contain links", {"path": rel})
+            if path.is_file() and "__pycache__" not in path.parts:
+                out[rel] = path.read_bytes()
     return out
 
 
@@ -97,6 +103,11 @@ def _digest(manifest: dict[str, Any], files: dict[str, bytes]) -> str:
     rows = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
     text = json.dumps([manifest, server_spec(manifest), rows], sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def digest(manifest: dict[str, Any], folder: Path) -> str:
+    """What an agreement is tied to, for a plugin that lies in ``folder``."""
+    return _digest(manifest, _files(folder))
 
 
 def permissions(workspace, manifest: dict[str, Any]) -> dict[str, Any] | None:
@@ -131,6 +142,9 @@ def _check_target(workspace, spec: dict[str, Any]) -> None:
     command = spec["command"]
     if not os.path.isabs(command) and ("/" in command or "\\" in command):
         raise _invalid("plugin server command must be a program name or an absolute path")
+    for part in spec.get("args", []):
+        if HERE in part and (not part.startswith(f"{HERE}/server/") or ".." in Path(part).parts):
+            raise _invalid(f"a plugin's own program lies in {HERE}/server/", path=part)
     root = Path(workspace.dir).resolve()
     for part in [command, *spec.get("args", [])]:
         path = Path(part.split("=", 1)[-1]).expanduser()
@@ -190,6 +204,13 @@ def is_confirmed(workspace, manifest: dict[str, Any]) -> bool:
     return copy == manifest
 
 
+def is_changed(workspace, manifest: dict[str, Any]) -> bool:
+    """The plugin runs something, and its files are not those agreed to."""
+    if server_spec(manifest) is None:
+        return False
+    return digest(manifest, _source(workspace, manifest["id"])) != digest(manifest, copy_dir(workspace, manifest["id"]))
+
+
 def confirm(workspace, manifest: dict[str, Any], accept: Any, caller_class: str) -> None:
     """Keep the agreed copy once a person agreed to exactly this plugin."""
     spec = server_spec(manifest)
@@ -205,13 +226,15 @@ def confirm(workspace, manifest: dict[str, Any], accept: Any, caller_class: str)
     target = copy_dir(workspace, plugin_id)
     config = _config_path(workspace)
     with _FILE_LOCK:
+        # Stops the program of an earlier version.
+        revoke(workspace, plugin_id)
         data = _read(config)
         shutil.rmtree(target, ignore_errors=True)
         for name, content in files.items():
             (target / name).parent.mkdir(parents=True, exist_ok=True)
             (target / name).write_bytes(content)
         if manifest.get("agent_tools") is not False:
-            data.setdefault("mcpServers", {})[server_name(plugin_id)] = _bound(workspace, spec)
+            data.setdefault("mcpServers", {})[server_name(plugin_id)] = _bound(workspace, spec, plugin_id)
             _write(config, data)
         # Written last: without the manifest there is no agreement.
         _write(target / "plugin.json", manifest)
@@ -233,13 +256,13 @@ def revoke(workspace, plugin_id: str) -> None:
     if spec is not None:
         from runner import mcp_client
 
-        mcp_client.close_mcp_wire(_expanded(workspace, spec))
+        mcp_client.close_mcp_wire(_expanded(workspace, spec, plugin_id))
 
 
-def _expanded(workspace, spec: dict[str, Any]) -> dict[str, Any]:
+def _expanded(workspace, spec: dict[str, Any], plugin_id: str) -> dict[str, Any]:
     from agents_workspace import expand_secrets
 
-    return expand_secrets(_bound(workspace, spec), ws=workspace, host=workspace.host, trusted=True)
+    return expand_secrets(_bound(workspace, spec, plugin_id), ws=workspace, host=workspace.host, trusted=True)
 
 
 def call(workspace, manifest: dict[str, Any], tool: str, params: dict[str, Any], caller: dict[str, Any]) -> Any:
@@ -260,7 +283,7 @@ def call(workspace, manifest: dict[str, Any], tool: str, params: dict[str, Any],
         if not mcp_client.tool_allowed(name, tool, _read(path)):
             raise VerbError("forbidden", "this tool is blocked in the MCP settings", {"plugin_id": plugin_id, "tool": tool})
     try:
-        return mcp_client._wire_session(_expanded(workspace, spec), lambda session: session.call_tool(tool, params))
+        return mcp_client._wire_session(_expanded(workspace, spec, plugin_id), lambda session: session.call_tool(tool, params))
     except Exception as exc:  # noqa: BLE001 - every wire failure reads the same to the caller
         raise VerbError(
             "provider_unavailable",

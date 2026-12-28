@@ -1,0 +1,26 @@
+{
+  "name": "mcp.plugin.open",
+  "kind": "mcp",
+  "when": "on_request",
+  "cadence": "on_request",
+  "verb": "python -m klanker plugin open",
+  "rests_on": "Fetch one of the person's own plugins into your working folder to change it, with the guide; exit 0 = there",
+  "expected_exit": 0,
+  "timeout_sec": 30,
+  "as_tool": true,
+  "approval_ask": false,
+  "mutates": true,
+  "host_local": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "Short id: small letters, digits, hyphens"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  }
+}

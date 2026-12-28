@@ -66,7 +66,7 @@ async function setInputValue(input: HTMLInputElement, value: string) {
 
 // MAIN-3: the docked right-edge PluginRibbon is retired — the plugin list
 // now lives in the rail's Plugins surface (PluginGalleryPanel). These tests
-// pin the replacement contract plus the canonical mobile More inventory home.
+// pin the replacement contract plus the mobile home of the inventory.
 describe("plugin gallery/mobile layout", () => {
   it("shows an empty state when no plugin entries exist", async () => {
     const r = await renderInDom(
@@ -77,22 +77,6 @@ describe("plugin gallery/mobile layout", () => {
       assert.equal(document.querySelector('[data-testid="plugin-gallery-list"]'), null, "list rendered without entries");
     } finally {
       r.unmount();
-    }
-  });
-
-  it("labels the same surface More below md and Plugins at md+", async () => {
-    for (const [desktop, title] of [[false, "More"], [true, "Plugins"]] as const) {
-      setDesktopMode(desktop);
-      const r = await renderInDom(
-        <PluginGalleryPanel entries={entries} order={[]} plugins={[]} onAction={() => {}} />
-      );
-      try {
-        const shell = document.querySelector('[data-testid="plugin-gallery"] > div[aria-label]') as HTMLElement;
-        assert.ok(shell, "surface shell missing");
-        assert.equal(shell.getAttribute("aria-label"), title);
-      } finally {
-        r.unmount();
-      }
     }
   });
 
@@ -109,7 +93,7 @@ describe("plugin gallery/mobile layout", () => {
     }
   });
 
-  it("groups the mobile inventory into Surfaces and Installed plugins when the debug surface escape hatch is enabled", async () => {
+  it("groups the mobile inventory into Surfaces and plugins when the debug surface escape hatch is enabled", async () => {
     setDesktopMode(false);
     const opened: string[] = [];
     const r = await renderInDom(
@@ -117,7 +101,7 @@ describe("plugin gallery/mobile layout", () => {
     );
     try {
       assert.ok(document.querySelector('section[aria-label="Surfaces"]'), "Surfaces section missing");
-      assert.ok(document.querySelector('section[aria-label="Installed plugins"]'), "Installed plugins section missing");
+      assert.ok(document.querySelector('section[aria-label="All plugins"]'), "plugin list missing");
       assert.equal(document.querySelectorAll('[data-testid="plugin-gallery-open-computer-use"]').length, 1, "Computer Use shortcut count wrong");
       assert.equal(document.querySelector('[data-testid="plugin-gallery-open-specialists"]'), null, "duplicate Specialists shortcut rendered");
       await act(async () => {
@@ -213,7 +197,7 @@ describe("plugin gallery/mobile layout", () => {
       await setInputValue(input, "beta");
       assert.equal(document.querySelector('[data-testid="plugin-gallery-one:alpha"]'), null, "non-matching entry still visible");
       assert.ok(document.querySelector('[data-testid="plugin-gallery-two:beta"]'), "matching entry missing");
-      assert.ok(document.querySelector('section[aria-label="Installed plugins"]')?.textContent?.includes("(1)"), "filtered count missing");
+      assert.ok(document.querySelector('section[aria-label="All plugins"]')?.textContent?.includes("(1)"), "filtered count missing");
     } finally {
       r.unmount();
     }

@@ -8,12 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Workshop: say what you need, and an agent builds it as an app inside Klanker (`mcp.plugin.new`, `open`, `save`, with a working example and a guide). The person switches it on, and agrees first when it brings a program. A changed program runs only after a new yes.
 - "Planned" in the bell shows every reminder, routine and watch of all workspaces and computers, the next one first. Entries are added, changed, paused and deleted there with normal time controls. The same works in a chat (`mcp.schedule.list`, `.change`, `.remove`), in the terminal (`klanker remind list|change|remove`) and over `/v1/klanker/planned`.
 - A server runs the schedules of every workspace its owner makes on another computer (`KLANKER_ALWAYS_ON=1`, set in the image). Before, they stopped whenever that computer was off. Its owner still names, changes and shares the workspace from there.
 - The goal a person names in setup reaches the first chat. It was stored and never read.
 - Mail: connect a mailbox under Plugins (IMAP and SMTP, app password, kept in the vault of this computer). A chat finds and reads mails and writes drafts into the drafts folder. Only the person sends, in the Mail window, after seeing recipients and text. There is no send tool and no send command.
 
 ### Changed
+- One list of plugins, each once and with its icon, whether it is on, off or only offered. The Workshop stands above it. The former workshop view is called Map. The tab on phones is called Plugins.
+- Where the model button is narrow, the thinking level shows as bars, so the name of the model keeps the room.
 - Settings → Devices shows each device once, and one table with a tick per workspace and device instead of a list of switches under every device. Ids and connections are in the diagnostics only.
 
 ### Fixed

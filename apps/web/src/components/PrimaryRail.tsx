@@ -330,7 +330,7 @@ export function PrimaryRail({
       {renderNavItem({ id: "workspaces", label: t("Workspaces"), icon: FolderKanban })}
       {pluginEntries.map((entry) => renderNavItem({
         id: entry.viewId,
-        label: entry.label,
+        label: t(entry.label),
         navEntry: entry,
       }))}
       {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
@@ -433,7 +433,7 @@ export function PrimaryRail({
       ) : null}
       {effectiveMode === "chat" ? (
         <div className={`flex shrink-0 flex-col gap-1 border-t border-subtle py-2 ${collapsed ? "items-center" : "px-2"}`} data-testid="chat-mode-plugins-slot">
-          {pluginEntries.map((entry) => renderNavItem({ id: entry.viewId, label: entry.label, navEntry: entry }))}
+          {pluginEntries.map((entry) => renderNavItem({ id: entry.viewId, label: t(entry.label), navEntry: entry }))}
           {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
         </div>
       ) : null}

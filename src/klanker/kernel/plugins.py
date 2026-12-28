@@ -21,6 +21,7 @@ plugin without a server answers ``missing_capability`` when invoked.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -34,6 +35,8 @@ from .capabilities import CapabilityRegistry
 from .compiled_ir import L1_RUNTIME_URL_PREFIXES, verify_compiled_ir
 from .errors import VerbError
 from .events import deepcopy_json
+
+log = logging.getLogger(__name__)
 
 _PLUGIN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _TRUST_TIERS = {"L0", "L1", "L2"}
@@ -54,6 +57,17 @@ def _atomic_write_json(path: Path, obj: dict[str, Any]) -> None:
     tmp = path.with_name(path.name + f".tmp-{os.getpid()}-{threading.get_ident()}")
     tmp.write_bytes(json.dumps(obj, separators=(",", ":"), sort_keys=True).encode("utf-8"))
     os.replace(tmp, path)
+
+
+def _icon(manifest: dict[str, Any]) -> str:
+    """The name of the symbol, "" when the plugin names none."""
+    icon = manifest.get("icon")
+    if isinstance(icon, dict):
+        return str(icon.get("value") or "") if icon.get("kind") == "symbol" else ""
+    contributions = manifest.get("contributions")
+    tabs = contributions.get("tabs") if isinstance(contributions, dict) else None
+    first = tabs[0] if isinstance(tabs, list) and tabs and isinstance(tabs[0], dict) else {}
+    return first["icon"] if isinstance(first.get("icon"), str) else ""
 
 
 class PluginManager:
@@ -431,21 +445,61 @@ class PluginManager:
 
     def list(self, workspace) -> dict[str, Any]:
         """Installed plugins, and those an installed package offers."""
+        self._sync(workspace)
         table = self._table(workspace)
         rows, offered = [], []
         packaged = plugin_packages.packaged()
         for plugin_id, record in sorted(table.items()):
             row = deepcopy_json(record["row"])
             row["name"] = str(record["manifest"].get("name") or plugin_id)
+            row["icon"] = _icon(record["manifest"])
             source = packaged.get(plugin_id)
+            row["packaged"] = source is not None
+            if row["enabled"] and source is None:
+                try:
+                    row["changed"] = plugin_server.is_changed(workspace, record["manifest"])
+                except (VerbError, OSError):
+                    row["changed"] = True
             if source is not None and str(source["manifest"]["version"]) != row["version"]:
                 row["update"] = str(source["manifest"]["version"])
             rows.append(row)
         for plugin_id, source in sorted(packaged.items()):
             if plugin_id not in table:
                 manifest = source["manifest"]
-                offered.append({"id": plugin_id, "name": str(manifest.get("name") or plugin_id), "version": str(manifest["version"])})
+                offered.append({"id": plugin_id, "name": str(manifest.get("name") or plugin_id), "version": str(manifest["version"]), "icon": _icon(manifest)})
         return {"plugins": rows, "available": offered}
+
+    def _sync(self, workspace) -> None:
+        """Take in what an agent built or changed in the plugins folder."""
+        table = self._table(workspace)
+        for plugin_id, found in self._scan_workspace(workspace).items():
+            known = table.get(plugin_id)
+            if known is not None and known["manifest"] == found["manifest"]:
+                continue
+            try:
+                if known is not None:
+                    self.reload(workspace, plugin_id)
+                    continue
+                manifest = self.validate_manifest(found["manifest"])
+                declarations = self._capability_declarations(manifest)
+                if not (_plugins_root(workspace) / plugin_id / MANIFEST_FILENAME).is_file():
+                    continue  # the folder has another name than the plugin
+                if manifest["trust_tier"] == "L1":
+                    self._reverify_l1(_plugins_root(workspace) / plugin_id, manifest)
+                workspace_id = str(getattr(workspace, "id", "") or "")
+                self._check_provides_collisions(workspace_id, declarations)
+            except VerbError as exc:
+                log.warning("plugin %s in workspace %s ignored: %s", plugin_id, workspace.id, exc)
+                continue
+            table[plugin_id] = found
+            self._register_provides(
+                workspace,
+                plugin_id,
+                declarations,
+                enabled=found["row"]["enabled"],
+                provides=self._provides[workspace_id],
+                owners=self._provides_owners[workspace_id],
+            )
 
     def install_packaged(self, workspace, plugin_id: Any, audit=None) -> dict[str, Any]:
         """Install a plugin from its package, or bring it to the package's

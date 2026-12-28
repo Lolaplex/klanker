@@ -15,6 +15,7 @@ BUNDLED = Path(__file__).resolve().parent / "modules"
 OVERLAY_ALWAYS = frozenset({
     "mcp.schedule.add.json", "mcp.schedule.change.json", "mcp.schedule.list.json", "mcp.schedule.remove.json",
     "mcp.mail.list.json", "mcp.mail.read.json", "mcp.mail.draft.json",
+    "mcp.plugin.new.json", "mcp.plugin.open.json", "mcp.plugin.save.json",
 })
 _done: set[Path] = set()
 

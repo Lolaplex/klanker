@@ -1,0 +1,35 @@
+{
+  "name": "mcp.plugin.new",
+  "kind": "mcp",
+  "when": "on_request",
+  "cadence": "on_request",
+  "verb": "python -m klanker plugin new",
+  "rests_on": "Start an app for the person inside Klanker (a plugin): puts a working example into your working folder and returns the guide; exit 0 = started",
+  "expected_exit": 0,
+  "timeout_sec": 30,
+  "as_tool": true,
+  "approval_ask": false,
+  "mutates": true,
+  "host_local": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "Short id: small letters, digits, hyphens"
+      },
+      "name": {
+        "type": "string",
+        "description": "Name the person sees"
+      },
+      "program": {
+        "type": "boolean",
+        "description": "True only when it needs files, programs or the network of the computer. The person must then agree to it"
+      }
+    },
+    "required": [
+      "id",
+      "name"
+    ]
+  }
+}

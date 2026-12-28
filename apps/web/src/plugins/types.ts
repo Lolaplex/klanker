@@ -15,6 +15,8 @@ export interface PluginIcon {
 export interface TabContribution {
   id: string;
   title: string;
+  /** Name of a symbol, for a plugin without an icon of its own. */
+  icon?: string;
   retainWhenHidden?: boolean;
 }
 
@@ -86,6 +88,12 @@ export interface PluginRow {
   enabled: boolean;
   origin?: string;
   name?: string;
+  /** Name of its symbol. */
+  icon?: string;
+  /** It came with an installed package, not from this person. */
+  packaged?: boolean;
+  /** It runs something, and its files are no longer those agreed to. */
+  changed?: boolean;
   /** Another version its package offers. */
   update?: string;
 }
