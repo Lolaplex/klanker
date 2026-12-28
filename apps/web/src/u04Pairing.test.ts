@@ -344,7 +344,7 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
         await until(() => r.html().includes("peer list unavailable — hub link is live"), "the peers_degraded copy");
         const html = r.html();
         assert.ok(html.includes("peer list unavailable — hub link is live"), "peers_degraded copy missing");
-        assert.ok(!html.includes("hub offline — member devices are unreachable"), "degraded must not read as offline");
+        assert.ok(!html.includes("Your other devices cannot be reached right now"), "degraded must not read as offline");
       } finally {
         r.unmount();
       }
@@ -358,9 +358,9 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
     try {
       const r = await renderSharing("synced");
       try {
-        await until(() => r.html().includes("hub offline — member devices are unreachable"), "the hub_offline copy");
+        await until(() => r.html().includes("Your other devices cannot be reached right now"), "the hub_offline copy");
         const html = r.html();
-        assert.ok(html.includes("hub offline — member devices are unreachable"), "hub_offline copy missing");
+        assert.ok(html.includes("Your other devices cannot be reached right now"), "hub_offline copy missing");
         assert.ok(!html.includes("peer list unavailable — hub link is live"), "offline must not read as degraded");
       } finally {
         r.unmount();

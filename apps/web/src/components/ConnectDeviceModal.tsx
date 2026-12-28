@@ -224,6 +224,11 @@ const ThisDeviceSection: React.FC<{
             <p className="text-[11px] leading-relaxed text-ink-secondary">
               {t("Klanker restarts briefly and is then reachable in your network. Only devices with a code get in.")}
             </p>
+            {/^win/i.test(navigator.platform || "") && (
+              <p className="text-[11px] leading-relaxed text-ink-secondary" data-testid="connect-firewall-hint">
+                {t("If Windows asks about the firewall, allow private networks.")}
+              </p>
+            )}
             {lanNoNetwork && (
               <p className="text-[11px] leading-relaxed text-danger">
                 {t("No network connection found. Connect both devices to the same network or Tailscale.")}

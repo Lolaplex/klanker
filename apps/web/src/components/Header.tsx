@@ -229,7 +229,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
   const relayDown = linkDegraded(status);
   const degradedReasons: string[] = [];
   if (relayDown) degradedReasons.push(status?.detail ? `${tr(label)}: ${status.detail}` : tr(label));
-  if (hubOffline) degradedReasons.push(tr("hub offline — synced members unreachable"));
+  if (hubOffline) degradedReasons.push(tr("Your other devices cannot be reached"));
   const degraded = Boolean(activeInstance) && degradedReasons.length > 0;
   const [exportOpen, setExportOpen] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);

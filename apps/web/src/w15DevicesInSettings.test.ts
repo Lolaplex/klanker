@@ -413,7 +413,7 @@ describe("Header degraded-only indicator (klanker#188 W15-06)", () => {
     try {
       const degraded = document.querySelector('button[aria-label="Connection degraded"]') as HTMLButtonElement | null;
       assert.ok(degraded, "hub-offline indicator missing");
-      assert.match(degraded.title, /hub offline/);
+      assert.match(degraded.title, /other devices cannot be reached/);
     } finally {
       r.unmount();
     }

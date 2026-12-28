@@ -506,7 +506,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                 </p>
               )}
               {wsHosts?.hub_offline && (
-                <p className="text-[10px] text-amber-500">{t("hub offline — member devices are unreachable right now.")}</p>
+                <p className="text-[10px] text-amber-500">{t("Your other devices cannot be reached right now. Changes are sent as soon as they are back.")}</p>
               )}
               {pendingCollisions.length > 0 && (
                 <div className="flex flex-col gap-2 rounded-md border border-danger/50 px-2.5 py-2" data-testid="ws-pending-collisions">
