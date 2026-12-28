@@ -184,7 +184,7 @@ describe("DevicesSyncTab owner devices vs guests", () => {
     }
   });
 
-  it("filters out self-host device rows that duplicate the this-device row", async () => {
+  it("shows no device twice, but every access that belongs to none", async () => {
     const fx = stubFetch((url) => {
       if (url.includes("/v1/hub/devices")) {
         return {
@@ -202,7 +202,7 @@ describe("DevicesSyncTab owner devices vs guests", () => {
     try {
       await flush(80);
       assert.equal(document.querySelector('[data-transport-device-row="dev-self"]'), null, "self-host device rendered as duplicate row");
-      assert.ok(document.querySelector('[data-transport-device-row="dev-phone"]'), "unrelated device with different host_id must still render");
+      assert.equal(document.querySelector('[data-transport-device-row="dev-phone"]'), null, "a listed device came up a second time");
       assert.ok(document.querySelector('[data-transport-device-row="dev-nohost"]'), "device without host_id must still render");
     } finally {
       r.unmount();

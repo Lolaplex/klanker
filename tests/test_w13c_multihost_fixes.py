@@ -213,6 +213,21 @@ def test_ws_invite_proxy_announces_then_mints_through_hub(host, monkeypatch):
     ws.dir
 
 
+def test_an_invite_leaves_the_workspace_with_the_server(host, monkeypatch):
+    host.create("w1")
+    host.update_workspace("w1", execution={"owner": "hub1"}, sync_policy="synced", sync_hosts=["dev-me", "hub1"])
+    _write_hubs(host, {"hub1": {"hub_url": "http://hub", "device_id": "dev-me"}})
+    import agents_relay.channel_client as cc
+    import klanker.wshare as wshare
+
+    monkeypatch.setattr(cc, "hub_token", lambda _hid: "tok")
+    announced = []
+    monkeypatch.setattr(wshare, "_post_ws_announce", lambda row, dev, token, payload: announced.append(payload))
+    monkeypatch.setattr(mgmt, "_http_json", lambda url, **kw: (200, {"ok": True}))
+    assert mgmt.ws_invite_proxy("w1")["ok"] is True
+    assert announced[0]["owner"] == host.workspace("w1").execution["owner"] == "hub1"
+
+
 def test_ws_policy_changed_stamps_spoke_device_owner(host, monkeypatch):
     host.create("w1")
     host.update_workspace("w1", sync_policy="synced")

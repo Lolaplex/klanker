@@ -27,7 +27,7 @@ Open: webhook as a source; mail follows once a mailbox can be connected (`mail-a
 
 Seen on real devices: a workspace names one device that runs its schedules. While that device is off, nothing fires, and no other device takes over. The answer to a new reminder now says that another computer must be on.
 
-Personal reminders follow the device of the home workspace now, and a computer that was off learns about a new device when it returns. Open: a new workspace names the computer it was created on, so its reminders stop when that computer is off. A paired computer that is always on should take them by itself, without a setting.
+Personal reminders follow the device of the home workspace now, and a computer that was off learns about a new device when it returns. A server (`KLANKER_ALWAYS_ON`) takes the schedules of a new workspace by itself.
 
 First real run on the server: every reminder that did not come from a chat had failed since 20 November, on every computer, because the history refused its session id. Fixed in agents-traces; a failed run now says why.
 

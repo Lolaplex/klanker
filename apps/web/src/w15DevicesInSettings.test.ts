@@ -124,7 +124,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const fx = stubFetch(hubPayloads);
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Sync") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
       assert.ok(devicesTab, "devices tab missing");
       await act(async () => devicesTab.click());
       assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="devices-sync-tab"]'))), "lazy devices surface did not mount");
@@ -135,8 +135,6 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
       assert.ok(document.querySelector('[data-device-row="dev-laptop"]'), "owner replica row missing");
       assert.ok(document.querySelector('[data-hub-link-row="hub1"]'), "outbound hub link row missing");
       assert.ok(document.querySelector('[data-transport-device-row="dev-phone"]'), "paired transport device row missing");
-      assert.ok(document.querySelector('[data-testid="transport-this-host"]'), "this-relay transport row missing");
-      assert.ok(html.includes("devbox"), "host label missing");
       assert.ok(html.includes("phone"), "paired device row missing");
       for (const path of ["/v1/devices", "/v1/hub/links", "/v1/hub/devices", "/v1/hub/leases", "/v1/host"]) {
         assert.ok(fx.calls.some((c) => c.url.includes(path)), `${path} never fetched`);
@@ -175,7 +173,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     });
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps() as never));
     try {
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Sync") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
       await act(async () => devicesTab.click());
       assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="connect-device-btn"]'))), "connect button missing");
       await act(async () => (document.querySelector('[data-testid="connect-device-btn"]') as HTMLButtonElement).click());
@@ -218,7 +216,7 @@ describe("Settings devices tab (klanker#188 W15-06)", () => {
     const r = await renderInDom(React.createElement(SettingsPanel, settingsProps({ initialTab: "devices" }) as never));
     try {
       assert.ok(await waitFor(() => Boolean(document.querySelector('[data-testid="connect-device-btn"]'))), "devices surface not mounted on open");
-      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Sync") as HTMLElement;
+      const devicesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Devices") as HTMLElement;
       assert.equal(devicesTab.getAttribute("aria-selected"), "true", "devices tab not selected");
     } finally {
       r.unmount();

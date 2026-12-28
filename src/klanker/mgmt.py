@@ -874,11 +874,12 @@ def ws_invite_proxy(ws_id: str, ttl_sec: int = 86400) -> dict | None:
     owner = str(ex.get("owner") or "")
     prev_owner = owner
     local_host = str(host.host_id() or "")
-    if owner not in ("", local_host, own):
+    if owner not in ("", local_host, own, hub_id):
         return {"ok": False, "error": "not the workspace owner",
                 "status": 403}
     members = set(getattr(ws, "sync_hosts", None) or ()) | {own}
-    ex["owner"] = own
+    # The server keeps a workspace it runs the schedules for.
+    ex["owner"] = owner = hub_id if owner == hub_id else own
     try:
         policy = str(getattr(ws, "sync_policy", "local")
                      or "local").strip().lower()
@@ -905,7 +906,7 @@ def ws_invite_proxy(ws_id: str, ttl_sec: int = 86400) -> dict | None:
         payload = {
             "ws": ws_id,
             "label": str(getattr(ws, "label", "") or ""),
-            "owner": own,
+            "owner": owner,
             "sync_hosts": sorted(members),
             "sync_policy": _effective_policy(ws),
             **_metadata_payload_fields(_workspace_metadata(ws)),

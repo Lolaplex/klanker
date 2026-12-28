@@ -126,3 +126,11 @@ def test_the_tools_of_a_chat_reach_the_command():
     install_argv_shim()
     argv = cordis_tools._arguments_to_argv({"name": "mcp.schedule.change"}, {"cron": "0 9 * * *", "name": "tea"})
     assert argv == ["tea", "--cron", "0 9 * * *"]
+
+
+def test_a_workspace_on_one_computer_alone_runs_there(home):
+    host = Host.from_env()
+    ws = host.update_workspace(home.id, sync_policy="synced", sync_hosts=[host.host_id()], execution={})
+    assert routine.execution_owner_allows(ws)
+    ws = host.update_workspace(home.id, sync_hosts=[host.host_id(), "another"])
+    assert not routine.execution_owner_allows(ws)

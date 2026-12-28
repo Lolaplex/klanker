@@ -1418,24 +1418,29 @@ def execution_owner_allows(ws: "Workspace | None") -> bool:
         # A replicated-capable workspace without an owner has no execution
         # authority at all; running the same manifest on every peer would be
         # the silent multi-execution hazard this boundary exists to prevent.
+        # A workspace that is on this host alone has nobody to collide with.
         policy = str(getattr(ws, "sync_policy", "local") or "local").strip().lower()
-        return policy == "local"
+        members = {str(x).strip() for x in (getattr(ws, "sync_hosts", None) or ())} - {""}
+        return policy == "local" or (bool(members) and members <= _own_ids(ws))
+    return owner in _own_ids(ws)
+
+
+def _own_ids(ws: "Workspace") -> set[str]:
+    """Every id of this host; empty when its identity cannot be proven."""
     host = getattr(ws, "host", None)
     if host is None:
         try:
             from agents_workspace import Host
 
             host = Host.from_env()
-        except Exception:  # noqa: BLE001 - owner exists but identity cannot be proven
-            return False
+        except Exception:  # noqa: BLE001
+            return set()
     ids = _own_channel_device_ids(host)
     try:
-        hid = str(host.host_id() or "")
+        ids.add(str(host.host_id() or ""))
     except Exception:  # noqa: BLE001
-        hid = ""
-    if hid:
-        ids.add(hid)
-    return owner in ids
+        pass
+    return ids - {""}
 
 
 def _assert_execution_owner(ws: "Workspace | None") -> None:

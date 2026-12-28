@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { AlertTriangle, Laptop, Link2, Pencil, RefreshCw, ShieldOff, Smartphone, Trash2 } from "lucide-react";
+import { AlertTriangle, Laptop, Link2, Pencil, RefreshCw, Smartphone, Trash2 } from "lucide-react";
 import type { HubDevice, HubLink, KlankerInstance, WorkspaceRow } from "../types/klanker";
 import {
   api,
@@ -7,7 +7,6 @@ import {
   type OwnerDeviceFleet,
   type OwnerDeviceRow,
 } from "../services/api";
-import { Switch } from "./ui/Switch";
 import { deviceBadge, deviceLeases, deviceRoleBadge, deviceWsPills, linkBadge } from "../wsShare";
 import { surfaceBtnClass, surfaceBtnPrimaryClass, SurfaceEmpty, SurfaceSection } from "./SurfaceShell";
 import { ConnectDeviceModal } from "./ConnectDeviceModal";
@@ -87,6 +86,65 @@ function canonicalMachineRows(rows: readonly OwnerDeviceRow[]): OwnerDeviceRow[]
 function syncProgressRatio(synced: number, total: number): number {
   if (total <= 0) return 0;
   return Math.max(0, Math.min(1, synced / total));
+}
+
+/** One row per workspace, one column per device. A tick means: kept there. */
+function SyncTable({ devices, workspaces, busy, onWorkspace, onContents }: {
+  devices: OwnerDeviceRow[];
+  workspaces: { id: string; label?: string }[];
+  busy: boolean;
+  onWorkspace: (device: OwnerDeviceRow, workspace: string, exclude: boolean) => void;
+  onContents: (device: OwnerDeviceRow, on: boolean) => void;
+}) {
+  const cell = (device: OwnerDeviceRow, label: string, on: boolean, set: (on: boolean) => void) => (
+    <td key={canonicalMachineKey(device)} className="p-0 text-center">
+      <label className="flex min-h-11 cursor-pointer items-center justify-center hover:bg-hover md:min-h-9">
+        <input
+          type="checkbox"
+          className="h-4 w-4 accent-current"
+          checked={on}
+          disabled={busy}
+          onChange={(e) => set(e.target.checked)}
+          aria-label={tr("{what} on {name}", { what: label, name: deviceDisplayName(device) })}
+        />
+      </label>
+    </td>
+  );
+  const contents = tr("Files and memory");
+  const head = "sticky left-0 z-10 max-w-40 truncate bg-surface px-3 text-left font-normal text-ink-secondary";
+  return (
+    <div className="overflow-x-auto rounded-lg border border-subtle bg-surface" data-testid="sync-table">
+      <table className="w-full border-collapse text-[11px]">
+        <thead>
+          <tr className="border-b border-subtle">
+            <th className={head} scope="col">{tr("Workspace")}</th>
+            {devices.map((device) => (
+              <th key={canonicalMachineKey(device)} scope="col" title={deviceDisplayName(device)} className="max-w-28 truncate px-2 py-2 font-normal text-ink-primary">
+                {deviceDisplayName(device)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {workspaces.map((ws) => (
+            <tr key={ws.id} className="border-b border-subtle last:border-b-0">
+              <th className={head} scope="row" title={ws.label || ws.id}>{ws.label || ws.id}</th>
+              {devices.map((device) => cell(device, ws.label || ws.id, !(device.excluded_workspaces || []).includes(ws.id), (on) => onWorkspace(device, ws.id, !on)))}
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="border-t border-strong">
+            <th className={head} scope="row">{contents}</th>
+            {devices.map((device) => cell(device, contents, device.sync_mode !== "metadata-only", (on) => onContents(device, on)))}
+          </tr>
+        </tfoot>
+      </table>
+      <p className="sticky left-0 border-t border-subtle px-3 py-2 text-[10px] text-ink-dim">
+        {tr("Without files and memory a device gets only the list of chats and workspaces.")}
+      </p>
+    </div>
+  );
 }
 
 /** Owner-fleet Devices & Sync settings plus the hub-link/transport credential
@@ -242,7 +300,7 @@ export function DevicesSyncTab({
 
   const revoke = useCallback(async (device: OwnerDeviceRow) => {
     if (busy) return;
-    if (!window.confirm(`Revoke ${device.label || device.device_id}? This device loses sync and control access.`)) return;
+    if (!(await dialogs.confirm(tr("Remove {name}? It gets nothing any more and cannot control anything here.", { name: deviceDisplayName(device) }), { danger: true }))) return;
     setBusy(device.device_id);
     setNote("");
     try {
@@ -276,7 +334,7 @@ export function DevicesSyncTab({
   const disconnectLink = useCallback(async (link: HubLink) => {
     const key = `hub:${link.hub_id}`;
     if (busy) return;
-    if (!window.confirm(`Disconnect from device ${link.label || link.hub_id}?`)) return;
+    if (!(await dialogs.confirm(tr("Disconnect from {name}?", { name: link.label || link.hub_id }), { danger: true }))) return;
     setBusy(key);
     setTransportNote("");
     try {
@@ -293,7 +351,7 @@ export function DevicesSyncTab({
   const revokeTransportDevice = useCallback(async (device: HubDevice) => {
     const key = `transport:${device.id}`;
     if (busy) return;
-    if (!window.confirm(`Revoke ${device.label || device.id}? This removes its access and disconnects its channel.`)) return;
+    if (!(await dialogs.confirm(tr("Remove {name}? It gets nothing any more and cannot control anything here.", { name: device.label || device.id }), { danger: true }))) return;
     setBusy(key);
     setTransportNote("");
     try {
@@ -351,22 +409,24 @@ export function DevicesSyncTab({
   const transportSettled = !hubLinksSwr.isLoading && !hubDevicesSwr.isLoading;
   const visibleTransportDevices = hubDevices.filter((device) => !(hostInfo?.host_id && device.host_id && device.host_id === hostInfo.host_id));
   const guestTransportDevices = visibleTransportDevices.filter((device) => String(device.role || "").toLowerCase() === "ws_member");
-  const ownTransportDevices = visibleTransportDevices.filter((device) => String(device.role || "").toLowerCase() !== "ws_member");
+  // Access that belongs to a device of the list is removed there, not here.
+  const listedIds = new Set(activeDevices.flatMap((device) => [device.host_id, device.device_id, ...(device.credential_ids || [])]).filter(Boolean));
+  const otherAccess = visibleTransportDevices.filter((device) => (
+    String(device.role || "").toLowerCase() !== "ws_member" && !listedIds.has(device.id) && !listedIds.has(device.host_id || "")
+  ));
 
   const renderDevice = (device: OwnerDeviceRow) => {
     const revoked = !active(device);
     const key = canonicalMachineKey(device) || device.device_id;
     const name = deviceDisplayName(device);
-    const metadataOnly = (device.sync_mode || "full") === "metadata-only";
-    const excluded = new Set(device.excluded_workspaces || []);
     const isSelf = device.is_self === true;
     const isHub = device.is_hub === true || device.role === "hub";
     const renaming = renameKey === key;
     const renameBusy = busy === `rename:${key}`;
     const platformText = `${device.platform || ""} ${device.os || ""}`.toLowerCase();
     return (
-      <article key={key} data-device-row={device.device_id} data-machine-key={key} data-device-status={device.status || "active"} className="flex flex-col gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
+      <article key={key} data-device-row={device.device_id} data-machine-key={key} data-device-status={device.status || "active"} className="border-b border-subtle px-3 py-2 last:border-b-0">
+        <div className="flex min-h-8 min-w-0 items-center gap-2">
           {platformText.includes("phone") || platformText.includes("ios") || platformText.includes("android") ? <Smartphone className="h-4 w-4 shrink-0 text-ink-dim" /> : <Laptop className="h-4 w-4 shrink-0 text-ink-dim" />}
           <div className="min-w-0 flex-1">
             {renaming && !revoked ? (
@@ -409,7 +469,7 @@ export function DevicesSyncTab({
               </form>
             ) : (
               <div className="flex min-w-0 items-center gap-1.5">
-                <div className="min-w-0 flex-1 truncate text-[12px] text-ink-primary" data-testid={`device-name-${key}`}>{name}</div>
+                <div className="min-w-0 truncate text-[12px] text-ink-primary" data-testid={`device-name-${key}`}>{name}</div>
                 {!revoked && (
                   <button
                     type="button"
@@ -426,13 +486,13 @@ export function DevicesSyncTab({
           </div>
           {isSelf && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-primary">{tr("This device")}</span>}
           {isHub && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-primary">{tr("Hub")}</span>}
-          {typeof device.online === "boolean" && (
-            <span className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${device.online ? "border-subtle text-ink-primary" : "border-subtle text-ink-dim"}`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${device.online ? "bg-accent" : "bg-ink-dim"}`} aria-hidden />
+          {!revoked && typeof device.online === "boolean" && (
+            <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-ink-dim">
+              <span className={`h-1.5 w-1.5 rounded-full ${device.online ? "bg-accent" : "border border-ink-dim"}`} aria-hidden />
               {tr(device.online ? "Online" : "Offline")}
             </span>
           )}
-          {device.os && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim">{device.os}</span>}
+          {device.os && <span className="hidden shrink-0 text-[10px] text-ink-dim sm:inline">{device.os}</span>}
           {revoked && (
             <span className="shrink-0 rounded-md border border-danger px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-danger">
               {tr("revoked")}
@@ -457,53 +517,13 @@ export function DevicesSyncTab({
               onClick={() => void revoke(device)}
               disabled={busy === device.device_id}
               aria-label={tr("Revoke device {name}", { name })}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-danger px-2 text-[10px] text-danger hover:bg-elevated disabled:opacity-50"
+              title={tr("Remove device")}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-danger disabled:opacity-50"
             >
-              <ShieldOff className="h-3 w-3" /> {tr("revoke")}
+              <Trash2 className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
-
-        {!revoked && (
-          <>
-            <label className="flex items-center justify-between gap-3 rounded-md border border-subtle px-2 py-1.5 text-[11px] text-ink-secondary">
-              <span>
-                <span className="block">{tr("Metadata-only sync")}</span>
-                <span className="block text-[10px] text-ink-dim">{tr("Workspace memory and file contents stay off this device.")}</span>
-              </span>
-              <Switch
-                checked={metadataOnly}
-                disabled={busy === device.device_id}
-                onCheckedChange={(on) => void patchDevice(device, { sync_mode: on ? "metadata-only" : "full" })}
-                ariaLabel={tr("Metadata-only sync for {name}", { name })}
-              />
-            </label>
-            {workspaceOptions.length > 0 && (
-              <div className="flex flex-col gap-1 rounded-md border border-subtle px-2 py-1.5" data-testid={`device-workspaces-${device.device_id}`}>
-                <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("workspaces")}</div>
-                {workspaceOptions.map((ws) => {
-                  const id = ws.id;
-                  const isExcluded = excluded.has(id);
-                  return (
-                    <label key={id} className="flex min-h-7 items-center justify-between gap-2 text-[11px] text-ink-secondary">
-                      <span className="min-w-0 truncate">{ws.label || id}</span>
-                      <span className="inline-flex items-center gap-2 text-[10px] text-ink-dim">
-                        {tr("Exclude on this device")}
-                        <input
-                          type="checkbox"
-                          checked={isExcluded}
-                          disabled={busy === device.device_id}
-                          onChange={(e) => toggleWorkspace(device, id, e.target.checked)}
-                          aria-label={tr("Exclude {workspace} on {name}", { workspace: ws.label || id, name })}
-                        />
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-          </>
-        )}
       </article>
     );
   };
@@ -640,13 +660,19 @@ export function DevicesSyncTab({
             <SurfaceEmpty icon={<Laptop className="h-5 w-5" />} title={tr("No active devices")} description={tr("Pair another device to replicate your user plane.")} />
           ) : null
         ) : (
-          <div className="flex flex-col gap-2">{activeDevices.map(renderDevice)}</div>
+          <div className="rounded-lg border border-subtle bg-surface/60">{activeDevices.map(renderDevice)}</div>
         )}
       </SurfaceSection>
 
-      {revokedDevices.length > 0 && (
-        <SurfaceSection label={tr("revoked devices")} count={revokedDevices.length}>
-          <div className="flex flex-col gap-2">{revokedDevices.map(renderDevice)}</div>
+      {activeDevices.length > 1 && (
+        <SurfaceSection label={tr("What each device gets")}>
+          <SyncTable
+            devices={activeDevices}
+            workspaces={workspaceOptions}
+            busy={busy !== ""}
+            onWorkspace={toggleWorkspace}
+            onContents={(device, on) => void patchDevice(device, { sync_mode: on ? "full" : "metadata-only" })}
+          />
         </SurfaceSection>
       )}
 
@@ -659,26 +685,27 @@ export function DevicesSyncTab({
         </SurfaceSection>
       )}
 
+      {revokedDevices.length > 0 && (
+        <details className="group rounded-lg border border-subtle bg-surface/40" data-testid="revoked-devices">
+          <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between px-3 text-[11px] text-ink-dim hover:text-ink-primary">
+            {tr("Removed devices")} ({revokedDevices.length}) <span className="transition-transform group-open:rotate-180">⌄</span>
+          </summary>
+          <div className="border-t border-subtle">{revokedDevices.map(renderDevice)}</div>
+        </details>
+      )}
+
       <details className="group rounded-lg border border-subtle bg-surface/40" data-testid="connection-diagnostics">
         <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-[11px] text-ink-secondary hover:text-ink-primary">
           <span>
             <span className="block text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("Connection & Diagnostics")}</span>
-            <span className="block text-[10px] text-ink-dim">{tr("hub links, transport credentials, raw ids")}</span>
+            <span className="block text-[10px] text-ink-dim">{tr("Connections and ids, for troubleshooting")}</span>
           </span>
           <span className="text-ink-dim transition-transform group-open:rotate-180">⌄</span>
         </summary>
         <div className="flex flex-col gap-2 border-t border-subtle px-3 py-3">
-          {hostInfo && (
-            <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2" data-testid="transport-this-host">
-              <span className="text-[11px] text-ink-primary">{hostInfo.host_label || hostInfo.host_id || instance.name}</span>
-              <span className="ml-2 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-muted">{tr("this relay")}</span>
-              <div className="mt-0.5 truncate font-mono text-[10px] text-ink-dim">{hostInfo.host_id || tr("host id unavailable")}</div>
-            </div>
-          )}
-
           {activeDevices.length > 0 && (
             <div className="rounded-lg border border-subtle bg-surface/60 px-3 py-2" data-testid="canonical-machine-ids">
-              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("canonical machine ids")}</div>
+              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("Ids")}</div>
               {activeDevices.map((device) => (
                 <div key={`ids-${canonicalMachineKey(device) || device.device_id}`} className="mt-1 truncate font-mono text-[10px] text-ink-dim">
                   {deviceDisplayName(device)} {tr("· host")} {device.host_id || "—"} {tr("· device")} {device.device_id}
@@ -710,10 +737,10 @@ export function DevicesSyncTab({
             </article>
           ))}
 
-          {ownTransportDevices.length > 0 && (
+          {otherAccess.length > 0 && (
             <div className="flex flex-col gap-2">
-              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("inbound transport credentials")}</div>
-              {ownTransportDevices.map(renderTransportDevice)}
+              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("Other access")}</div>
+              {otherAccess.map(renderTransportDevice)}
             </div>
           )}
 

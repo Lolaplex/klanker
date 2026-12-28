@@ -387,10 +387,10 @@ describe("sync v2 canonical devices surface", () => {
       assert.equal(document.querySelector('[aria-label="Revoke device VPS"]'), null, "hub revoke lockout control rendered");
       assert.equal(document.querySelector('[aria-label="Revoke device MacBook"]'), null, "self revoke lockout control rendered");
 
-      const vpsWorkspaces = document.querySelector('[data-testid="device-workspaces-dev-vps"]');
-      assert.ok(vpsWorkspaces, "workspace exclusion list missing");
+      const table = document.querySelector('[data-testid="sync-table"]');
+      assert.ok(table, "workspace table missing");
       for (const label of ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Omega"]) {
-        assert.ok(vpsWorkspaces.textContent?.includes(label), `${label} missing from full workspace union`);
+        assert.ok(table.textContent?.includes(label), `${label} missing from full workspace union`);
       }
 
       await click(document.querySelector('[aria-label="Rename device VPS"]') as Element);
