@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Header } from "./components/Header.tsx";
 import { ChatConsole } from "./components/ChatConsole.tsx";
 import { KlankerList } from "./components/KlankerList.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
@@ -22,31 +21,6 @@ const inst: KlankerInstance = {
 Object.defineProperty(globalThis, "window", {
   value: { location: { hostname: "localhost", host: "localhost:8787" }, matchMedia: undefined },
   configurable: true,
-});
-
-describe("Header workspace label", () => {
-  const renderHeader = (props: Record<string, unknown>) =>
-    renderToStaticMarkup(
-      React.createElement(Header, {
-        activeInstance: inst,
-        selWs: "alpha",
-        onOpenSettings: () => {},
-        onOpenManage: () => {},
-        onOpenNav: () => {},
-        ...props,
-      } as never)
-    );
-
-  it("renders workspace.label over the raw workspace id", () => {
-    const html = renderHeader({ workspaceLabel: "Research" });
-    assert.ok(html.includes("Research"), `label missing: ${html.slice(0, 400)}`);
-    // The raw id must not be the headline — only the fallback without a label is.
-    const without = renderHeader({});
-    assert.ok(without.includes("alpha"), "raw id fallback missing");
-    const idx = html.indexOf("Research");
-    const rawIdx = html.indexOf(">alpha<");
-    assert.ok(rawIdx === -1 || rawIdx > idx, "raw id must not headline over the label");
-  });
 });
 
 describe("ChatConsole cleanup", () => {

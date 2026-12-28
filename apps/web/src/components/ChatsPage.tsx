@@ -1,15 +1,13 @@
 import React from "react";
 import { FolderPlus, Search, Settings2, UserPlus } from "lucide-react";
 import { ChatSidebarView } from "./ChatSidebarView";
-import { BottomSheet } from "./ui/BottomSheet";
+import { SurfaceShell } from "./SurfaceShell";
 import { t as tr, useI18n } from "../i18n";
 import type { SessionRow } from "./KlankerList";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge } from "../wsTree";
 
-export interface MobileWorkspacesChatsSheetProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+export interface ChatsPageProps {
   onOpenSearch?: () => void;
   workspaces: WorkspaceRow[];
   activeWsId: string;
@@ -26,21 +24,10 @@ export interface MobileWorkspacesChatsSheetProps {
   onWorkspaceSettings?: (wsId: string) => void;
   onNewWorkspace?: () => void;
   onJoinWorkspace?: () => void;
-  /** Test seam: override the sheet shell. Defaults to the real BottomSheet —
-   *  portal-based sheets render nothing under react-dom/server, so static
-   *  markup tests inject a plain inline wrapper here. Production callers
-   *  never pass this. */
-  SheetComponent?: React.ComponentType<{
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-    title?: string;
-    children: React.ReactNode;
-  }>;
 }
 
-export function MobileWorkspacesChatsSheet({
-  open,
-  onOpenChange,
+/** The chats of all workspaces as a page of the mobile footer. */
+export function ChatsPage({
   onOpenSearch,
   workspaces,
   activeWsId,
@@ -57,19 +44,8 @@ export function MobileWorkspacesChatsSheet({
   onWorkspaceSettings,
   onNewWorkspace,
   onJoinWorkspace,
-  SheetComponent = BottomSheet,
-}: MobileWorkspacesChatsSheetProps) {
+}: ChatsPageProps) {
   useI18n();
-  const close = () => onOpenChange(false);
-
-  const wrap = <Args extends unknown[]>(fn: ((...args: Args) => void) | undefined) =>
-    fn
-      ? (...args: Args) => {
-          fn(...args);
-          close();
-        }
-      : undefined;
-
   const footerButton = (
     testid: string,
     label: string,
@@ -80,10 +56,7 @@ export function MobileWorkspacesChatsSheet({
       key={testid}
       type="button"
       data-testid={testid}
-      onClick={() => {
-        onClick();
-        close();
-      }}
+      onClick={onClick}
       className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-[12px] font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
     >
       {icon}
@@ -92,14 +65,14 @@ export function MobileWorkspacesChatsSheet({
   );
 
   return (
-    <SheetComponent open={open} onOpenChange={onOpenChange} title={tr("Workspaces & Chats")}>
-      <div data-testid="mobile-workspaces-chats-sheet" className="flex flex-col">
+    <div data-testid="chats-page" className="flex min-h-0 flex-1 flex-col">
+      <SurfaceShell title={tr("Chats")} ariaLabel={tr("Chats")}>
         {onOpenSearch ? (
           <div className="shrink-0 px-2 pb-1">
-            {footerButton("mobile-sheet-search", tr("Search"), <Search className="h-4 w-4 shrink-0" />, onOpenSearch)}
+            {footerButton("chats-page-search", tr("Search"), <Search className="h-4 w-4 shrink-0" />, onOpenSearch)}
           </div>
         ) : null}
-        <div className="min-h-0 px-2" data-testid="mobile-sheet-sidebar-body">
+        <div className="min-h-0 px-2" data-testid="chats-page-list">
           <ChatSidebarView
             sessions={sessions}
             activeSession={activeSession}
@@ -107,23 +80,20 @@ export function MobileWorkspacesChatsSheet({
             activeWsId={activeWsId}
             sessionsByWorkspace={sessionsByWorkspace}
             badgeOf={badgeOf}
-            onSelectSession={wrap(onSelectSession)!}
-            onSelectWorkspaceSession={wrap(onSelectWorkspaceSession)}
-            onNewChat={() => {
-              onNewChat();
-              close();
-            }}
-            onNewChatInWorkspace={wrap(onNewChatInWorkspace)}
-            onWorkspaceSettings={wrap(onWorkspaceSettings)}
+            onSelectSession={onSelectSession}
+            onSelectWorkspaceSession={onSelectWorkspaceSession}
+            onNewChat={onNewChat}
+            onNewChatInWorkspace={onNewChatInWorkspace}
+            onWorkspaceSettings={onWorkspaceSettings}
             onSwitchWorkspace={onSwitchWorkspace}
             onExpandWorkspace={onExpandWorkspace}
           />
         </div>
         {onNewWorkspace || onJoinWorkspace || onWorkspaceSettings ? (
-          <div className="shrink-0 border-t border-subtle px-2 pt-1" data-testid="mobile-sheet-footer">
+          <div className="shrink-0 border-t border-subtle px-2 pt-1" data-testid="chats-page-footer">
             {onNewWorkspace
               ? footerButton(
-                  "mobile-sheet-new-workspace",
+                  "chats-page-new-workspace",
                   tr("New workspace"),
                   <FolderPlus className="h-4 w-4 shrink-0" />,
                   onNewWorkspace,
@@ -131,7 +101,7 @@ export function MobileWorkspacesChatsSheet({
               : null}
             {onJoinWorkspace
               ? footerButton(
-                  "mobile-sheet-join-workspace",
+                  "chats-page-join-workspace",
                   tr("Join workspace"),
                   <UserPlus className="h-4 w-4 shrink-0" />,
                   onJoinWorkspace,
@@ -139,7 +109,7 @@ export function MobileWorkspacesChatsSheet({
               : null}
             {onWorkspaceSettings
               ? footerButton(
-                  "mobile-sheet-workspace-settings",
+                  "chats-page-workspace-settings",
                   tr("wsSettings"),
                   <Settings2 className="h-4 w-4 shrink-0" />,
                   () => onWorkspaceSettings(activeWsId),
@@ -147,7 +117,7 @@ export function MobileWorkspacesChatsSheet({
               : null}
           </div>
         ) : null}
-      </div>
-    </SheetComponent>
+      </SurfaceShell>
+    </div>
   );
 }

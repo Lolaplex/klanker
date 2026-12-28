@@ -4,9 +4,9 @@ import { test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  MobileWorkspacesChatsSheet,
-  type MobileWorkspacesChatsSheetProps,
-} from "./MobileWorkspacesChatsSheet.tsx";
+  ChatsPage,
+  type ChatsPageProps,
+} from "./ChatsPage.tsx";
 import { EXPANDED_WS_STORAGE_KEY } from "./ChatSidebarView.tsx";
 import type { SessionRow } from "./KlankerList.tsx";
 import type { WorkspaceRow } from "../types/klanker";
@@ -25,26 +25,6 @@ if (!globalThis.localStorage) {
 }
 
 const noop = () => {};
-
-// Portal-based BottomSheet renders nothing under react-dom/server — inject an
-// inline sheet shell that mirrors BottomSheet's open/closed contract.
-function InlineSheet({
-  open,
-  children,
-  title,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  title?: string;
-  children: React.ReactNode;
-}) {
-  if (!open) return null;
-  return (
-    <div data-testid="inline-sheet" data-sheet-title={title}>
-      {children}
-    </div>
-  );
-}
 
 function chatRow(session: string, label: string, lastActive: string): SessionRow {
   return {
@@ -66,10 +46,8 @@ const alphaChats = [
 ];
 const betaChats = [chatRow("s-beta-1", "Beta first chat", new Date().toISOString())];
 
-function sheetProps(overrides: Partial<MobileWorkspacesChatsSheetProps> = {}): MobileWorkspacesChatsSheetProps {
+function pageProps(overrides: Partial<ChatsPageProps> = {}): ChatsPageProps {
   return {
-    open: true,
-    onOpenChange: noop,
     workspaces: [wsAlpha, wsBeta],
     activeWsId: "ws-alpha",
     sessions: alphaChats,
@@ -84,28 +62,27 @@ function sheetProps(overrides: Partial<MobileWorkspacesChatsSheetProps> = {}): M
     onWorkspaceSettings: noop,
     onNewWorkspace: noop,
     onJoinWorkspace: noop,
-    SheetComponent: InlineSheet,
     ...overrides,
   };
 }
 
-function renderSheet(overrides: Partial<MobileWorkspacesChatsSheetProps> = {}): string {
+function renderPage(overrides: Partial<ChatsPageProps> = {}): string {
   // Expand both workspace sections synchronously — expansion otherwise
   // happens in an effect, which never runs during server rendering.
   globalThis.localStorage.setItem(EXPANDED_WS_STORAGE_KEY, JSON.stringify(["ws-alpha", "ws-beta"]));
-  return renderToStaticMarkup(React.createElement(MobileWorkspacesChatsSheet, sheetProps(overrides)));
+  return renderToStaticMarkup(React.createElement(ChatsPage, pageProps(overrides)));
 }
 
-test("the sheet lists the chats once, with one way to start a new one and to search", () => {
-  const html = renderSheet({ onOpenSearch: () => {} });
-  assert.match(html, /mobile-workspaces-chats-sheet/);
+test("the page lists the chats once, with one way to start a new one and to search", () => {
+  const html = renderPage({ onOpenSearch: () => {} });
+  assert.match(html, /chats-page/);
   assert.equal(html.match(/New chat</g)?.length, 1);
-  assert.match(html, /mobile-sheet-search/);
+  assert.match(html, /chats-page-search/);
   assert.doesNotMatch(html, /mode-orchestrator/, "the mode switch lives in the header");
 });
 
-test("open sheet renders multiple workspace sections with their chats", () => {
-  const html = renderSheet();
+test("the page shows multiple workspace sections with their chats", () => {
+  const html = renderPage();
   assert.match(html, /ws-section-ws-alpha/);
   assert.match(html, /ws-section-ws-beta/);
   assert.match(html, /Alpha/);
@@ -115,25 +92,20 @@ test("open sheet renders multiple workspace sections with their chats", () => {
   assert.match(html, /Beta first chat/);
 });
 
-test("open sheet renders footer actions for new/join workspace and settings", () => {
-  const html = renderSheet();
-  assert.match(html, /mobile-sheet-footer/);
-  assert.match(html, /mobile-sheet-new-workspace/);
-  assert.match(html, /mobile-sheet-join-workspace/);
-  assert.match(html, /mobile-sheet-workspace-settings/);
+test("the page shows footer actions for new/join workspace and settings", () => {
+  const html = renderPage();
+  assert.match(html, /chats-page-footer/);
+  assert.match(html, /chats-page-new-workspace/);
+  assert.match(html, /chats-page-join-workspace/);
+  assert.match(html, /chats-page-workspace-settings/);
   assert.match(html, /New workspace/);
   assert.match(html, /Join workspace/);
   assert.match(html, /Workspace settings/);
 });
 
 test("footer actions hide when their handlers are absent", () => {
-  const html = renderSheet({ onNewWorkspace: undefined, onJoinWorkspace: undefined, onWorkspaceSettings: undefined });
-  assert.doesNotMatch(html, /mobile-sheet-new-workspace/);
-  assert.doesNotMatch(html, /mobile-sheet-join-workspace/);
-  assert.doesNotMatch(html, /mobile-sheet-footer/);
-});
-
-test("closed sheet renders nothing", () => {
-  const html = renderSheet({ open: false });
-  assert.equal(html, "");
+  const html = renderPage({ onNewWorkspace: undefined, onJoinWorkspace: undefined, onWorkspaceSettings: undefined });
+  assert.doesNotMatch(html, /chats-page-new-workspace/);
+  assert.doesNotMatch(html, /chats-page-join-workspace/);
+  assert.doesNotMatch(html, /chats-page-footer/);
 });

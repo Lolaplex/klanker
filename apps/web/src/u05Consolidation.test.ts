@@ -36,12 +36,11 @@ describe("Header topbar trim", () => {
     } as never)
   );
 
-  it("renders passive workspace context and Settings but no permanent devices pill (klanker#188 W15-06)", () => {
+  it("renders Settings but no workspace picker and no permanent devices pill (klanker#188 W15-06)", () => {
     assert.ok(!html.includes('aria-label="Devices"'), "permanent devices pill must be retired — devices live in settings now");
     assert.ok(!html.includes('aria-label="Connection degraded"'), "degraded indicator must not render in the healthy state");
-    assert.ok(html.includes('data-testid="workspace-context-label"'), "passive workspace context missing");
+    assert.ok(!html.includes('data-testid="workspace-context-label"'), "the workspaces are in the sidebar and on the Chats page");
     assert.ok(!html.includes('data-testid="workspace-context-pill"'), "legacy workspace context pill resurrected");
-    assert.ok(html.includes("alpha"), "workspace context missing");
     assert.ok(html.includes('aria-label="App settings"'), "app settings button missing");
   });
 

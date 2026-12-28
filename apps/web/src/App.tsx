@@ -98,8 +98,8 @@ const OrchestratorAskDialog = lazy(() =>
 const OrchestratorWorkspacesView = lazy(() =>
   import("./components/OrchestratorWorkspacesView").then((mod) => ({ default: mod.OrchestratorWorkspacesView })),
 );
-const MobileWorkspacesChatsSheet = lazy(() =>
-  import("./components/MobileWorkspacesChatsSheet").then((mod) => ({ default: mod.MobileWorkspacesChatsSheet })),
+const ChatsPage = lazy(() =>
+  import("./components/ChatsPage").then((mod) => ({ default: mod.ChatsPage })),
 );
 const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })));
 const OnboardingFrame = lazy(() => import("./components/OnboardingFrame").then((m) => ({ default: m.OnboardingFrame })));
@@ -299,7 +299,6 @@ export function App() {
   }, []);
   const [wsModal, setWsModal] = useState<{ id: string; tab?: WorkspaceTab } | null>(null);
   const [addWorkspace, setAddWorkspace] = useState<"create" | "join" | null>(null);
-  const [mobileChatsSheetOpen, setMobileChatsSheetOpen] = useState(false);
   const [sseHealthy, setSseHealthy] = useState(false);
   const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string; specialistScope?: "workspace" | "personal" } | null>(null);
   const [startRecord, setStartRecord] = useState<StartRecord | null>(null);
@@ -3621,10 +3620,6 @@ export function App() {
        *  MAIN-3B has no drawer or second tree navigation. */}
       <Header
           activeInstance={activeInstance}
-          selWs={selWs}
-          workspaceLabel={shownWorkspaceLabel || undefined}
-          workspaceMenu={workspaceContextMenu}
-          onOpenMobileWorkspaces={() => setMobileChatsSheetOpen(true)}
           selPersona={selPersona}
           personaLabel={personaLabel || undefined}
           chatTitle={headerChatTitle}
@@ -3766,6 +3761,30 @@ export function App() {
                         onTogglePin={togglePluginPin}
                         onReorder={reorderPluginEntry}
                         onOpenSurface={shellDebugMode ? selectPrimaryView : undefined}
+                      />
+                    </Suspense>
+                  ) : primaryView === "chats" ? (
+                    <Suspense fallback={null}>
+                      <ChatsPage
+                        onOpenSearch={() => setPaletteOpen(true)}
+                        workspaces={tree.workspaces}
+                        activeWsId={effectiveSelWs}
+                        sessions={railSessions}
+                        sessionsByWorkspace={sessionsByWorkspace}
+                        activeSession={openChat?.session}
+                        badgeOf={wsBadgeOf}
+                        onSelectSession={handleRailSelectSession}
+                        onSelectWorkspaceSession={handleRailSelectWorkspaceSession}
+                        onNewChat={() => {
+                          setActiveTopic(null);
+                          setPrimaryView("herder");
+                          if (selWs) newChat(selWs, selPersona || "default");
+                        }}
+                        onNewChatInWorkspace={handleRailNewChatInWorkspace}
+                        onSwitchWorkspace={switchWorkspaceContext}
+                        onExpandWorkspace={(wsId) => tree.expandWs(wsId)}
+                        onWorkspaceSettings={(wsId) => setWsModal({ id: wsId, tab: "general" })}
+                        onNewWorkspace={() => setAddWorkspace("create")}
                       />
                     </Suspense>
                   ) : primaryView === "workspaces" ? (
@@ -3971,35 +3990,10 @@ export function App() {
         active={railActiveView}
         onSelect={selectPrimaryView}
         shellMode={shellMode}
-        onOpenChatsSheet={() => setMobileChatsSheetOpen(true)}
         onNewChat={() => { setActiveTopic(null); if (selWs) newChat(selWs, selPersona || "default"); }}
         activeMissionCount={activeMissionCount}
         pluginEntries={pinnedPluginEntries}
       />
-      {mobileChatsSheetOpen && (
-        <Suspense fallback={null}>
-          <MobileWorkspacesChatsSheet
-            open={mobileChatsSheetOpen}
-            onOpenChange={setMobileChatsSheetOpen}
-            onOpenSearch={() => setPaletteOpen(true)}
-            workspaces={tree.workspaces}
-            activeWsId={effectiveSelWs}
-            sessions={railSessions}
-            sessionsByWorkspace={sessionsByWorkspace}
-            activeSession={openChat?.session}
-            badgeOf={wsBadgeOf}
-            onSelectSession={handleRailSelectSession}
-            onSelectWorkspaceSession={handleRailSelectWorkspaceSession}
-            onNewChat={() => { setActiveTopic(null); if (selWs) newChat(selWs, selPersona || "default"); }}
-            onNewChatInWorkspace={handleRailNewChatInWorkspace}
-            onSwitchWorkspace={switchWorkspaceContext}
-            onExpandWorkspace={(wsId) => tree.expandWs(wsId)}
-            onWorkspaceSettings={(wsId) => setWsModal({ id: wsId, tab: "general" })}
-            onNewWorkspace={() => setAddWorkspace("create")}
-          />
-        </Suspense>
-      )}
-
       {liveVoiceOpen && (
         <Suspense fallback={null}>
           <LiveVoiceOverlay

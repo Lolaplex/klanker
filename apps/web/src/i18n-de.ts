@@ -920,7 +920,6 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   // in this file or the spread partials ("New chat", "New workspace",
   // "Join workspace", "Workspace settings", "host", "running", "Models",
   // "Refresh") are deliberately not duplicated here.
-  "Workspaces & Chats": "Bereiche & Chats",
   "Chats": "Chats",
   "Agent mode": "Agent-Modus",
   "Agent mode: {mode}": "Agent-Modus: {mode}",

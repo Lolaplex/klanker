@@ -1,6 +1,6 @@
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
-import { PanelLeft, Plus } from "lucide-react";
+import { MessagesSquare, Plus } from "lucide-react";
 import { CORE_ENTRIES, PLUGIN_MANAGER_ENTRY, navEntryAssetBase, type PrimaryView } from "./PrimaryRail";
 import { t as tr, useI18n } from "../i18n";
 import type { ShellMode } from "../shellMode";
@@ -9,7 +9,6 @@ interface MobileTabBarProps {
   active: PrimaryView;
   onSelect: (view: PrimaryView) => void;
   shellMode?: ShellMode;
-  onOpenChatsSheet?: () => void;
   onNewChat?: () => void;
   /** Active/blocked mission count badge. */
   activeMissionCount?: number;
@@ -25,16 +24,14 @@ export function MobileTabBar({
   active,
   onSelect,
   shellMode,
-  onOpenChatsSheet,
   onNewChat,
   activeMissionCount = 0,
   pluginEntries = [],
 }: MobileTabBarProps) {
   const { t } = useI18n();
-  // Chats, Chat and More keep their place in both modes; only what sits between
-  // them changes. A pinned favorite gets the fifth slot when it is free.
+  // The list of chats belongs to chat mode; the orchestrator has topics instead.
   const core = shellMode === "chat" ? CORE_ENTRIES.filter((tab) => tab.id === "herder") : CORE_ENTRIES;
-  const favorite = shellMode !== "chat" && onOpenChatsSheet ? undefined : pluginEntries[0];
+  const favorite = pluginEntries[0];
 
   const renderTab = ({ id, label, icon, navEntry }: {
     id: PrimaryView;
@@ -96,7 +93,7 @@ export function MobileTabBar({
       style={{ paddingBottom: "var(--sab, env(safe-area-inset-bottom, 0px))" }}
     >
       <div className="flex h-14 w-full items-stretch">
-        {onOpenChatsSheet ? actionTab("mobile-tab-chats", tr("Chats"), PanelLeft, onOpenChatsSheet) : null}
+        {shellMode === "chat" ? renderTab({ id: "chats", label: tr("Chats"), icon: MessagesSquare }) : null}
         {core.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
         {shellMode === "chat"
           ? actionTab("mobile-tab-new-chat", tr("New chat"), Plus, () => { onNewChat?.(); onSelect("herder"); }, tr("New"))
