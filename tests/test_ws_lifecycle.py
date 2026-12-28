@@ -273,13 +273,16 @@ def test_delete_with_lifecycle_does_not_block_on_slow_worker_drain(tmp_path, mon
     _create_pair(host)
 
     drain_started = threading.Event()
+    release_drain = threading.Event()
+    drain_finished = threading.Event()
 
     class SlowWorker:
         ws_id = "wsx"
 
         def drain(self):
             drain_started.set()
-            time.sleep(1.5)
+            release_drain.wait(10)
+            drain_finished.set()
             return 0
 
         def drain_events(self):
@@ -303,12 +306,13 @@ def test_delete_with_lifecycle_does_not_block_on_slow_worker_drain(tmp_path, mon
     monkeypatch.setattr(wssync, "_runtime", lambda: runtime)
 
     with _lifecycle_hooks():
-        start = time.monotonic()
         host.delete("wsx")
-        elapsed = time.monotonic() - start
+        returned_first = not drain_finished.is_set()
+        started = drain_started.wait(5)
+        release_drain.set()
 
-    assert elapsed < 0.3
-    assert drain_started.wait(0.5)
+    assert returned_first, "delete waited for the drain"
+    assert started
 
 
 def test_quiesce_workspace_workers_is_bounded_when_retire_waits(monkeypatch):
