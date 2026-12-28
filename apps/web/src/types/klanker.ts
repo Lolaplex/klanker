@@ -477,6 +477,7 @@ export interface RoutineRow {
   prompt?: string;
   at?: string;
   cron?: string;
+  watch?: string;
   paused?: boolean;
   last_run?: ScheduleRunRow | null;
   recent_runs?: ScheduleRunRow[];

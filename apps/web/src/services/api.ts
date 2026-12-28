@@ -3124,6 +3124,7 @@ export const api = {
       prompt: wstr(row.prompt),
       at: wstr(row.at),
       cron: wstr(row.cron),
+      watch: wstr(row.watch),
       paused: wbool(row.paused),
       last_run: mapRun(row.last_run),
       recent_runs: Array.isArray(row.recent_runs) ? row.recent_runs.map(mapRun).filter(Boolean) as NonNullable<RoutineRow["last_run"]>[] : [],

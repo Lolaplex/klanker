@@ -93,12 +93,15 @@ def _orig_maps_flags(orig: Callable[..., list[str]]) -> bool:
 
 
 def extend_schedule_argv(out: list[str], arguments: Any) -> list[str]:
-    """Forward prompt/timeout when the harness schedule special-case drops them."""
+    """Forward prompt/watch/timeout when the harness schedule special-case drops them."""
     prompt = prompt_value(arguments)
     if prompt and "--prompt" not in out:
         out.extend(["--prompt", prompt])
+    watch = str(args_dict(arguments).get("watch") or "").strip()
+    if watch and "--watch" not in out:
+        out.extend(["--watch", watch])
     timeout = args_dict(arguments).get("timeout")
-    if timeout in (None, "") and prompt:
+    if timeout in (None, "") and (prompt or watch):
         # The harness defaults LLM jobs to 300s, shorter than the approval wait.
         from .routine import default_routine_timeout_sec
 
