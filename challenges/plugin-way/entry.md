@@ -19,4 +19,4 @@ The way: a capability lives in its own package (`agents-ears`, `agents-voice`, `
 
 ## Notes
 
-Remove or mount each unused view. Terminal and browser stay packages that get a view.
+Eight of the unused views are groundwork for planned plugins and stay. Only `pluginMeet`, the double of the mounted view, goes. Order: Meet, Calendar, Terminal, Browser. Terminal and browser stay packages that get a view.

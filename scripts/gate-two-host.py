@@ -1627,13 +1627,12 @@ class Gate:
         held = poll(lambda: next(
             (l for l in leases(node_h)
              if l.get("ws") == ALPHA and (
-                 l.get("session") == sid_slow
-                 or str(l.get("session") or "").startswith("uidlease:u_"))),
+                 l.get("session") == sid_slow)),
             None), timeout=60)
         lease_key = str((held or {}).get("session") or "")
-        self.check("B run holds the uid-scoped execution lease",
+        self.check("B run holds the lease of its chat",
                    bool(held) and held.get("holder") == self.dev_b
-                   and (lease_key == sid_slow or lease_key.startswith("uidlease:u_")),
+                   and lease_key == sid_slow,
                    f"leases={leases(node_h)}")
         st2, res2 = api(node_b, "POST", "/v1/turn", {
             "message": f"concurrent {SUFFIX}", "session": sid_slow,
@@ -1643,6 +1642,15 @@ class Gate:
                    st2 == 409
                    and str(res2.get("error") or "") == "lease_held",
                    f"rc={st2} {res2}")
+        for node, where in ((node_b, "the same"), (node_a, "another")):
+            sid_side = f"ses_side{where[:4].strip()}{SUFFIX}"
+            st_side, res_side = api(node, "POST", "/v1/turn", {
+                "message": f"beside {SUFFIX}", "session": sid_side,
+                "workspace": ALPHA, "provider": "echo",
+                "user": "gate", "channel": "gate"}, timeout=30)
+            self.check(f"a second chat answers meanwhile on {where} computer",
+                       st_side == 200 and f"beside {SUFFIX}" in str(res_side.get("reply") or ""),
+                       f"rc={st_side} {res_side}")
         st3, res3 = api(node_h, "POST",
                         f"/v1/workspaces/{ALPHA}/sessions/{sid_slow}/host",
                         {"host": self.dev_a})

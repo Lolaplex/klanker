@@ -251,7 +251,7 @@ def test_warm_worker_recovers_after_worker_death(tmp_path, capsys):
     assert warm_worker.execute_turn(
         argv=["before", "0"], env=env, python_exe=sys.executable,
         workdir="wd", workspace="ws", entry_module=entry) == 0
-    with warm_worker.POOL._cond:
+    with warm_worker.POOL._lock:
         workers = [worker for rows in warm_worker.POOL._workers.values() for worker in rows]
         assert len(workers) == 1
         worker = workers[0]
@@ -263,7 +263,7 @@ def test_warm_worker_recovers_after_worker_death(tmp_path, capsys):
     assert warm_worker.execute_turn(
         argv=["after", "4"], env=env, python_exe=sys.executable,
         workdir="wd", workspace="ws", entry_module=entry) == 4
-    with warm_worker.POOL._cond:
+    with warm_worker.POOL._lock:
         workers = [worker for rows in warm_worker.POOL._workers.values() for worker in rows]
         assert len(workers) == 1
         new_pid = workers[0].proc.pid if workers[0].proc is not None else 0
@@ -279,10 +279,35 @@ def test_warm_worker_evicts_idle_lru_for_third_workspace(tmp_path):
         assert warm_worker.execute_turn(
             argv=[workspace, "0"], env=env, python_exe=sys.executable,
             workdir="wd", workspace=workspace, entry_module=entry) == 0
-    with warm_worker.POOL._cond:
+    with warm_worker.POOL._lock:
         keys = {key[2] for key in warm_worker.POOL._workers}
         assert warm_worker.POOL.stats()["workers"] == 2
     assert keys == {"ws-b", "ws-c"}
+
+
+def test_every_parallel_turn_gets_a_worker_and_only_two_stay(monkeypatch):
+    class Fake:
+        def __init__(self, key, *_args):
+            self.key, self.busy, self.last_used, self.closed = key, False, 0.0, False
+
+        def start(self):
+            pass
+
+        def alive(self):
+            return not self.closed
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(warm_worker, "_Worker", Fake)
+    pool = warm_worker.WarmWorkerPool()
+    # Would hang here if a turn had to wait for another one to end.
+    running = [pool.acquire(("chat",), python_exe="python", spawn_env={}) for _ in range(5)]
+    assert len({id(worker) for worker in running}) == 5
+    for worker in running:
+        pool.release(worker)
+    assert pool.stats()["workers"] == 2
+    assert [worker.closed for worker in running].count(False) == 2
 
 
 def test_warm_worker_gate_defaults_and_monkeypatch_bypass(monkeypatch):

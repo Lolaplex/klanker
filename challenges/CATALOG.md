@@ -98,6 +98,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | shell-ia-wave-s1-host-ios | cli | — | web | landed | M |
 | shell-ia-wave-s2-attention-topbar | cli | shell-ia-wave-s1-host-ios | web | landed | M |
 | shell-ia-wave-s3-pinnable-nav | cli | shell-ia-wave-s2-attention-topbar | web | landed | M |
+| specialist-model | relay | — | any | open | V |
 | store-oplog-scrub-redelivery-defects | wire | — | any | landed | M |
 | sync-content-blob-fetch | wire | store-oplog-scrub-redelivery-defects | any | landed | M |
 | sync-inbox-handoffs | serve | store-oplog-scrub-redelivery-defects | any | landed | M |
@@ -120,7 +121,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```a2a-persona-room, a2a-visibility, agent-identity-github-app, agent-native-extras, agent-teams, apps-reorg, board-followups, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, compiled-core, critic-loop, deepseek-chat-demo-harvest, exec-backends, first-word-on-a-server, generative-spaces, goblin-harvest, icm-workspace-router-and-staged-missions, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, pair-without-server, pairing-challenge-response, parallel-chats, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-invocation-bridge, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, portable-actor-identity, pull-request-tool, sandboxed-desktop-stream, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, ws-signing-keys
+```a2a-persona-room, a2a-visibility, agent-identity-github-app, agent-native-extras, agent-teams, apps-reorg, board-followups, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, compiled-core, critic-loop, deepseek-chat-demo-harvest, exec-backends, first-word-on-a-server, generative-spaces, goblin-harvest, icm-workspace-router-and-staged-missions, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, pair-without-server, pairing-challenge-response, parallel-chats, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-invocation-bridge, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-world-map, portable-actor-identity, pull-request-tool, sandboxed-desktop-stream, scrub-tombstone-metadata, self-host-templates, specialist-model, sync-single-chat-truth, tasks-and-triggers, ws-signing-keys
 ```
 
 <!-- board:end -->

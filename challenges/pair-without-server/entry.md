@@ -2,7 +2,7 @@
 name: pair-without-server
 area: wire
 needs: []
-accept: a desktop and a laptop pair with one code in the same network and share a chat, with no server involved
+accept: a desktop and a laptop pair with one code in the same network, share a chat, and still do after one of them got a new address
 surface: any
 status: open
 evidence: M
@@ -19,4 +19,6 @@ Two real computers in one network, no third machine: pair, write on both, switch
 
 ## Notes
 
-Today the local server listens on 127.0.0.1 only, so another computer cannot reach it without extra work. Opening it needs the signed pairing first (pairing-challenge-response).
+Built: "Show a code" makes the local server listen on the network and puts the reachable address into the code. Measured with two servers on one computer over its network address: pairing, takeover, offline and back.
+
+Open: the address of the other computer is stored once, so a new address breaks the pair; the Windows firewall; the words in the interface when the other computer cannot be reached; a run on two real computers.

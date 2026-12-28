@@ -492,30 +492,15 @@ def test_uid_turn_lease_is_workspace_wide_across_sessions(host_env, monkeypatch,
         monkeypatch.setattr(rd, "_own_device_ids", lambda: {"dev-b"})
         body2 = {"session": "s-two", "workspace": "w1", "run": "r-two",
                  "actor": {"uid": owner.id}}
-        conflict = rd.turn_lease_guard(object(), body2, {})
+        assert rd.turn_lease_guard(object(), body2, {}) is None
+        rd._HELD.clear()  # the next request comes from another computer
+        monkeypatch.setattr(rd, "_own_device_ids", lambda: {"dev-c"})
+        conflict = rd.turn_lease_guard(object(), dict(body, run="r-three"), {})
         assert conflict is not None
         assert conflict["error"] == "lease_held"
         rd.turn_lease_release({"session": "s-one", "workspace": "w1"}, {})
     finally:
         rd._HELD.clear()
-
-
-def test_turn_lease_uses_edge_user_id_without_owner_fallback(host_env, monkeypatch, tmp_path):
-    from klanker import remote_dispatch as rd
-
-    owner = host_env.ensure_owner_user()
-    monkeypatch.setattr(rd, "_hub_rows", lambda: {})
-    monkeypatch.setattr(rd, "_own_device_ids", lambda: {"dev-a"})
-    monkeypatch.setattr(rd, "_ws_obj", lambda _w: type("WS", (), {
-        "dir": tmp_path,
-        "id": "w1",
-        "execution": {},
-        "is_syncable": lambda self: False,
-    })())
-    assert rd._lease_uid({"actor": {"user_id": "u_guest123456"}}, {"kind": "device"}) == "u_guest123456"
-    assert rd._lease_uid({"user_id": "u_guest123456"}, {"kind": "device"}) == "u_guest123456"
-    assert rd._lease_uid({}, {"kind": "device"}) == ""
-    assert rd._lease_uid({}, {}) == owner.id
 
 
 def test_user_sync_replicates_main_client_profile(tmp_path):
