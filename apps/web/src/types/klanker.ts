@@ -11,6 +11,12 @@ export interface InstanceTailscale {
 }
 
 /** Host provider manifest row as served by GET /v1/providers. */
+export interface AgentCommand {
+  name: string;
+  description: string;
+  hint: string;
+}
+
 export interface ProviderRow {
   name: string;
   /** Optional display label authored in the manifest. */
@@ -27,6 +33,8 @@ export interface ProviderRow {
   thought_levels?: string[];
   speed?: string;
   speeds?: string[];
+  /** Slash commands an external agent offers in its session. */
+  commands?: AgentCommand[];
   /** "file" = manifest under <host>/providers (deletable); "env" = managed by the host. */
   source?: string;
   configurable?: boolean;

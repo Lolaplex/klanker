@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `klanker doctor` warns when messages to agents are waiting while automatic answers are off (`KLANKER_A2A_DISPATCH`), instead of reporting a pass.
 
 ### Added
+- The slash menu of a chat offers the commands of the external agent that runs it.
 - A model of its own for helpers, chosen in the model switcher; empty means the model of the chat. Works for built-in models and external agents, and a job shows what it runs on.
 - Chat: iPhone photos (HEIC) are turned into JPEG before sending where the browser can open them. A file that cannot be sent, or is larger than 20 MB, is named at once instead of being dropped after the upload.
 - The todo list of an external agent is visible in the chat while it works, without opening the tool timeline.

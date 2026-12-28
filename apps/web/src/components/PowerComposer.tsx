@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, AudioLines, Mic, Paperclip, Square, X } from "lucide-react";
-import type { ExecutionOptions, KlankerInstance, ModelPick, ProviderRow } from "../types/klanker";
+import type { ExecutionOptions, KlankerInstance, ModelPick, ProviderRow, AgentCommand } from "../types/klanker";
 import { api } from "../services/api";
 import {
   TURN_MODES,
@@ -16,7 +16,7 @@ import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi
 import type { OutAttachment } from "./ChatConsole";
 import type { UsageStats } from "./ToolTimeline";
 import { shouldSubmitOnEnter } from "../chatUi";
-import { useI18n } from "../i18n";
+import { t as translate, useI18n } from "../i18n";
 import { AgentModePicker } from "./AgentModePicker";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import type { ModelPickerHostSelector } from "./ProviderModelPicker";
@@ -32,10 +32,16 @@ export const SLASH_COMMANDS = [
 
 type Mention = { kind: "file" | "memory" | "skill" | "persona"; label: string; insert: string };
 
-export function slashMatches(input: string): typeof SLASH_COMMANDS {
+/** Commands that fit what is typed: klanker's own, then those of the external
+ *  agent that runs the chat. klanker's win when both use one name. */
+export function slashMatches(input: string, agent: readonly AgentCommand[] = []): { cmd: string; help: string; hint?: string }[] {
   if (!input.startsWith("/") || input.includes(" ")) return [];
   const q = input.toLowerCase();
-  return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q));
+  const own = new Set(SLASH_COMMANDS.map((c) => c.cmd));
+  const theirs = agent
+    .map((c) => ({ cmd: `/${c.name}`, help: c.description, hint: c.hint }))
+    .filter((c) => !own.has(c.cmd));
+  return [...SLASH_COMMANDS, ...theirs].filter((c) => c.cmd.toLowerCase().startsWith(q));
 }
 
 export function mentionQuery(input: string): string | null {
@@ -236,7 +242,8 @@ export function PowerComposer(props: {
     const t = window.setInterval(() => setRecElapsed((Date.now() - recStartRef.current) / 1000), 250);
     return () => window.clearInterval(t);
   }, [recording]);
-  const slashes = useMemo(() => slashMatches(input), [input]);
+  const agentCommands = providers.find((row) => row.name === (pick?.provider || pickProvider))?.commands;
+  const slashes = useMemo(() => slashMatches(input, agentCommands), [agentCommands, input]);
   const mquery = useMemo(() => mentionQuery(input), [input]);
   const activeProvider = pick?.provider || pickProvider || "";
   const isAcp = activeProvider.toLowerCase().startsWith("acp.");
@@ -392,7 +399,9 @@ export function PowerComposer(props: {
   }, [instance, workspace, persona, mquery]);
 
   const chooseSlash = (cmd: string) => {
-    setDraftValue(cmd === "/compress" ? "/compress " : cmd, true);
+    // A space keeps the menu closed and leaves room for what the command takes.
+    const takesText = cmd === "/compress" || slashes.some((c) => c.cmd === cmd && c.hint);
+    setDraftValue(takesText ? `${cmd} ` : cmd, true);
     setMenuIndex(0);
     textareaRef.current?.focus();
   };
@@ -405,7 +414,9 @@ export function PowerComposer(props: {
 
   const keyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const rows = slashes.length ? slashes : mentions;
-    if (rows.length && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape")) {
+    // A command that is already complete is sent, not chosen once more.
+    const complete = e.key === "Enter" && slashes[Math.min(menuIndex, slashes.length - 1)]?.cmd === input;
+    if (!complete && rows.length && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape")) {
       if (e.key === "Escape") {
         setMentions([]);
         setDraftValue(input.startsWith("/") && !input.includes(" ") ? "" : input, true);
@@ -734,10 +745,10 @@ export function PowerComposer(props: {
         )}
         <div className="relative flex min-h-[46px] items-stretch">
           {(slashes.length > 0 || mentions.length > 0) && (
-            <div className="absolute bottom-full left-2 z-20 mb-1 max-h-56 min-w-56 overflow-y-auto rounded-md border border-strong bg-elevated shadow-lg" data-testid="composer-popup">
+            <div className="absolute bottom-full left-2 z-20 mb-1 max-h-56 min-w-56 max-w-[calc(100%-1rem)] overflow-y-auto rounded-md border border-strong bg-elevated shadow-lg" data-testid="composer-popup">
               {slashes.map((c, i) => (
                 <button key={c.cmd} type="button" onMouseDown={(e) => { e.preventDefault(); chooseSlash(c.cmd); }} className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[11px] ${i === menuIndex ? "bg-hover text-ink-primary" : "text-ink-secondary"}`}>
-                  <span className="font-semibold">{c.cmd}</span><span className="text-ink-muted">{c.help}</span>
+                  <span className="shrink-0 font-semibold">{c.cmd}</span><span className="min-w-0 truncate text-ink-muted">{[c.hint, translate(c.help)].filter(Boolean).join(" · ")}</span>
                 </button>
               ))}
               {mentions.map((m, i) => (

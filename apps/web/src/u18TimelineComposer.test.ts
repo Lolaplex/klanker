@@ -185,6 +185,8 @@ describe("U18 power composer contracts", () => {
     assert.deepEqual(SLASH_COMMANDS.map((c) => c.cmd), ["/retry", "/undo", "/compress", "/plan", "/fork", "/clear"]);
     assert.deepEqual(slashMatches("/re").map((c) => c.cmd), ["/retry"]);
     assert.deepEqual(slashMatches("hello /re"), []);
+    const agent = [{ name: "review", description: "Look at it", hint: "[branch]" }, { name: "retry", description: "theirs", hint: "" }];
+    assert.deepEqual(slashMatches("/re", agent).map((c) => c.help), ["regenerate the last answer", "Look at it"]);
   });
 
   it("mention query recognizes workspace files, memory and skill suffixes", () => {
