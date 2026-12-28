@@ -20,3 +20,5 @@ Side-by-side run of the same task in Klanker and in a coding CLI, with a list of
 ## Notes
 
 Umbrella for agent-native-extras, git-guards-terminal, coding-context and pull-request-tool.
+
+Done: the todo list, commands by slash, a decision per changed file, and the pull request of the branch with its checks. Open: usage per chat for every provider, and the side-by-side run.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AtSign, Check, Copy, ExternalLink, FileText, Folder, GitBranch, MoreHorizontal, Play, RefreshCw, Save, Search, Skull, Trash2, Undo2 } from "lucide-react";
+import { AtSign, Check, Copy, ExternalLink, FileText, Folder, GitBranch, GitPullRequest, MoreHorizontal, Play, RefreshCw, Save, Search, Skull, Trash2, Undo2 } from "lucide-react";
 import type { KlankerInstance } from "../../types/klanker";
 import { api } from "../../services/api";
 import { fetchSWR, invalidateSWR, prefetchSWR, swrKey, useSWR } from "../../services/swrCache";
@@ -10,6 +10,7 @@ import {
   deleteSkill,
   getBgLogs,
   getDoctorReport,
+  getPullRequest,
   getSessionGit,
   getUsageStats,
   getWorkspaceGit,
@@ -29,6 +30,7 @@ import {
   type ChangeDecision,
   type DoctorCheck,
   type MemoryFileRow,
+  type PullRequest,
   type SessionGitStatus,
   type SkillRow,
   type UsageStats,
@@ -68,6 +70,37 @@ function StateLine({ loading, error, empty }: { loading: boolean; error: string;
   if (loading) return <div className="p-4 text-ink-dim">loading…</div>;
   if (empty) return <div className="p-4 text-ink-dim">nothing here yet</div>;
   return null;
+}
+
+function pullRequestText(pr: PullRequest): string {
+  const checks = pr.not_passed.map((check) => `${check.state === "failed" ? "✕" : "…"} ${check.name}${check.log ? `\n${check.log}` : ""}`);
+  const comments = pr.comments.map((c) => `${c.by}${c.file ? ` · ${c.file}:${c.line ?? ""}` : ""}\n${c.text}`);
+  return [...checks, ...comments].join("\n\n");
+}
+
+/** One line for the pull request of this branch. Its answer comes from GitHub
+ *  and takes seconds, so it is asked for rarely. */
+function PullRequestRow({ instance, workspace, session, branch, active, openDetail }: Pick<Props, "instance" | "workspace" | "session" | "active" | "openDetail"> & { branch: string }) {
+  const { data } = useSWR(swrKey(instance.id, workspace, `git:pr:${session || "workspace"}:${branch}`), () => getPullRequest(instance, workspace, session), {
+    ttlMs: 60_000,
+    enabled: !!active && !!branch,
+    refreshIntervalMs: 60_000,
+  });
+  if (!data) return null;
+  const { passed, failed, running } = data.checks;
+  const details = pullRequestText(data);
+  return (
+    <div className="flex items-center gap-2 border-b border-subtle px-3 py-2" data-testid="pull-request">
+      <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
+      <a href={data.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-ink-primary hover:underline">#{data.number} {data.title}</a>
+      <span className="shrink-0 tabular-nums text-ink-secondary" title={tr("Checks: {passed} passed, {failed} failed, {running} running", { passed, failed, running })}>
+        <span className="text-success">✓{passed}</span>
+        {failed ? <span className="ml-1 text-danger">✕{failed}</span> : null}
+        {running ? <span className="ml-1">…{running}</span> : null}
+      </span>
+      {details ? <button type="button" className={btn} onClick={() => openDetail({ title: `#${data.number} ${data.title}`, body: details })}>{tr("Details")}</button> : null}
+    </div>
+  );
 }
 
 export function ChangesTab({ instance, workspace, session, openDetail, notify, active = true }: Props) {
@@ -124,6 +157,7 @@ export function ChangesTab({ instance, workspace, session, openDetail, notify, a
         <RevalidatingPulse show={swr.isRevalidating} />
         <button type="button" className={btn} onClick={() => void reload()}><RefreshCw className="h-3 w-3" />refresh</button>
       </div>
+      <PullRequestRow instance={instance} workspace={workspace} session={session} branch={data.branch} active={active} openDetail={openDetail} />
       <StateLine loading={false} error={error} empty={data.dirty_files.length === 0} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {data.dirty_files.map((f) => (

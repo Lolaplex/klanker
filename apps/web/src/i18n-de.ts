@@ -869,6 +869,8 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "Discard": "Verwerfen",
   "Keep {name}": "{name} behalten",
   "Keep": "Behalten",
+  "Checks: {passed} passed, {failed} failed, {running} running": "Prüfungen: {passed} bestanden, {failed} fehlgeschlagen, {running} laufen",
+  "Details": "Details",
   "Allow and switch on": "Erlauben und einschalten",
   "Update to {version}": "Auf {version} aktualisieren",
   "No plugins installed for this workspace yet.": "Für diesen Workspace sind noch keine Plugins installiert.",

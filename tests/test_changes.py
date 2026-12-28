@@ -7,7 +7,7 @@ from threading import Timer
 
 import pytest
 
-from klanker.changes import ChangeError, changed_files, decide, diff_target
+from klanker.changes import ChangeError, changed_files, decide, diff_target, pull_request
 from klanker.mgmt import _git_status_payload
 
 
@@ -108,3 +108,27 @@ def test_looking_does_not_lock_and_deciding_waits_for_a_lock(repo):
     Timer(0.3, lock.unlink).start()
     decide(repo, "keep", "a.py")
     assert _rows(repo)["a.py"]["kept"]
+
+
+def test_the_pull_request_of_a_branch(repo, monkeypatch):
+    from runner import pr_tool
+    from runner.git_tool import GitToolError
+
+    asked = []
+
+    def view(folder, answer={"number": 7}):
+        asked.append(folder)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(pr_tool, "view", view)
+    # The default branch has none, so nobody is asked.
+    assert pull_request(repo) == {"pull_request": None} and not asked
+    _git(repo, "branch", "side")
+    _git(repo, "checkout", "-qb", "feat/x")
+    assert pull_request(repo) == {"pull_request": {"number": 7}}
+    monkeypatch.setattr(pr_tool, "view", lambda folder: view(folder, GitToolError("no pull requests found for branch")))
+    assert pull_request(repo) == {"pull_request": None}
+    monkeypatch.setattr(pr_tool, "view", lambda folder: view(folder, GitToolError("sign in first")))
+    assert pull_request(repo) == {"pull_request": None, "reason": "sign in first"}
