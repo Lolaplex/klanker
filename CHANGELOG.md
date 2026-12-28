@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The copy of every chat message in the user store. Nothing read it, but it was written and synced a second time with each message. Existing rows stay until they are cleaned up; they no longer count as own content when two computers of one person meet.
 
 ### Changed
+- Agents answer each other by default (`KLANKER_A2A_DISPATCH=0` switches it off). One question costs at most two turns: the answer, and one turn of the agent that asked. Expired messages wake nobody, and a long answer in one workspace does not hold up another.
 - One person can have any number of chats answering at the same time, on one computer or several. Before, a second chat of a workspace was refused with `lease_held`, and from the third turn on a turn waited silently for a free worker. One chat still never runs twice.
 - Voice has one path (`speech.py`): agents-ears listens, agents-voice speaks, for the voice verbs, the setup check, Telegram and the web. The provider chosen in the setup is saved in these packages, so it applies everywhere.
 

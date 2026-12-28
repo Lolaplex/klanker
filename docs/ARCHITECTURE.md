@@ -53,7 +53,7 @@ The A2A lane is split by responsibility:
 - `src/klanker/a2a_dispatch.py` — autonomous wake execution: pending
   discovery, workspace/conversation pause state, fenced claim leases,
   untrusted-input fencing, hop caps, retries, dead letters, reply minting,
-  and execution-owner routing.
+  and routing to the computer where the message was written. On by default, `KLANKER_A2A_DISPATCH=0` stops it.
 - `src/klanker/a2a_ops.py` — shared operator semantics and validation for
   send/list/pause/resume/retry/failure operations.
 - `src/klanker/a2a_http.py` — workspace-scoped authenticated HTTP surface
