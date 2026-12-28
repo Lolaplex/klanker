@@ -63,6 +63,22 @@ def _host(tmp_path: Path, name: str = "host") -> Host:
     return Host.from_env()
 
 
+def test_the_first_chat_knows_the_goal_from_setup(tmp_path, monkeypatch):
+    from klanker.prompt import build_system_prompt
+    from klanker.sensing import probe_host
+
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    ws = _host(tmp_path).create("default")
+    monkeypatch.setenv("AGENTS_WORKSPACE", ws.id)
+    _patch_keys(monkeypatch)
+    apply_progress("advance")
+    apply_progress("answer", page="name", answers={"name": "Ada"})
+    apply_progress("answer", page="goal", answers={"goal": "Learn Spanish,\nplan trips"})
+    assert "Learn Spanish, plan trips" in build_system_prompt(probe_host(), ws)
+    _host(tmp_path).update_workspace(ws.id, sync_policy="shared")
+    assert "Learn Spanish" not in build_system_prompt(probe_host(), ws)
+
+
 def test_question_pages_are_name_and_goal():
     assert QUESTION_PAGES == ("name", "goal")
 

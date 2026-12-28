@@ -81,8 +81,6 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   showStartSteps: "Startschritte erneut anzeigen",
   showStartStepsBlurb: "Zeigt die Einrichtungsschritte vom ersten Start erneut an.",
   capabilitySetupTitle: "Fähigkeiten einrichten",
-  openCapabilityWizard: "Einrichtungsassistent öffnen",
-  openCapabilityWizardBlurb: "Klanker-Benennung und Fähigkeiten-Checkliste — wie beim ersten Start.",
   desktopTitle: "Desktop",
   launchOnLogin: "Klanker beim Anmelden starten",
   hubModeLabel: "Andere Geräte dürfen sich verbinden",

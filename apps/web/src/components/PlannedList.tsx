@@ -3,7 +3,6 @@ import { Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { t } from "../i18n";
 import { EMPTY_WHEN, formatDate, readWhen, whenFields, whenText, type When } from "../lib/planned";
 import { api } from "../services/api";
-import { dialogs } from "../services/dialogs";
 import { swrKey, useSWR } from "../services/swrCache";
 import type { KlankerInstance, PlannedRow } from "../types/klanker";
 import { inputClass } from "./ui/inputClass";
@@ -136,6 +135,8 @@ function EntryForm({ start, isNew, busy, onSave, onCancel, onRun }: {
 export function PlannedList({ instance, workspace = "" }: { instance: KlankerInstance; workspace?: string }) {
   const swr = useSWR(swrKey(instance.id, "_root", "planned"), () => api.listPlanned(instance), { ttlMs: 10_000 });
   const [editing, setEditing] = useState("");
+  // Asked in the row: a dialog would close the popover this list lives in.
+  const [removing, setRemoving] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const rows = (swr.data ?? []).filter((row) => !workspace || row.workspace === workspace);
@@ -168,12 +169,6 @@ export function PlannedList({ instance, workspace = "" }: { instance: KlankerIns
       ...(row.type === "watch" ? (draft.watch !== row.watch ? { watch: draft.watch } : {}) : moved ? whenFields(draft.when) : {}),
     });
   });
-
-  const remove = async (row: PlannedRow) => {
-    if (await dialogs.confirm(t("Delete “{name}” on all computers?", { name: row.text.slice(0, 80) || row.name }), { danger: true })) {
-      await act(() => api.removePlanned(instance, row));
-    }
-  };
 
   return (
     <div className="flex min-h-0 flex-col font-mono text-[11px]" data-testid="planned-list">
@@ -215,6 +210,12 @@ export function PlannedList({ instance, workspace = "" }: { instance: KlankerIns
                 </div>
               ) : null}
             </div>
+            {removing === idOf(row) ? (
+              <div className="flex shrink-0 items-center gap-1" role="group" aria-label={t("Delete on all computers?")}>
+                <button type="button" className={textBtn} onClick={() => setRemoving("")}>{t("Cancel")}</button>
+                <button type="button" autoFocus disabled={busy} className={`${textBtn} !border-danger !text-danger`} onClick={() => void act(() => api.removePlanned(instance, row)).then(() => setRemoving(""))}>{t("Delete")}</button>
+              </div>
+            ) : (
             <div className="flex shrink-0 items-center">
               <button type="button" disabled={busy} className={iconBtn} aria-label={row.paused ? t("Resume") : t("Pause")} title={row.paused ? t("Resume") : t("Pause")} onClick={() => void act(() => api.changePlanned(instance, row, { paused: !row.paused }))}>
                 {row.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
@@ -222,10 +223,11 @@ export function PlannedList({ instance, workspace = "" }: { instance: KlankerIns
               <button type="button" disabled={busy} className={iconBtn} aria-label={t("Edit")} title={t("Edit")} onClick={() => setEditing(idOf(row))}>
                 <Pencil className="h-3.5 w-3.5" />
               </button>
-              <button type="button" disabled={busy} className={iconBtn} aria-label={t("Delete")} title={t("Delete")} onClick={() => void remove(row)}>
+              <button type="button" disabled={busy} className={iconBtn} aria-label={t("Delete")} title={t("Delete")} onClick={() => setRemoving(idOf(row))}>
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
+            )}
           </div>
         ))}
       </div>

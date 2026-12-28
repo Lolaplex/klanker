@@ -250,6 +250,7 @@ def submit_page(
             stored["interests_text"] = _note(answers.get("interests_text"))
     else:
         stored["goal"] = "" if skip else _goal(answers.get("goal"))
+        _write_profile_identity(host, workspace, "", "", goal=stored["goal"], user_id=current["user"])
     answered = list(current["answered"])
     if page not in answered:
         answered.append(page)
@@ -642,15 +643,16 @@ def backfill_profile_identity(host) -> int:
         answers = record.get("answers") or {}
         name = str(answers.get("name") or "").strip()
         did = str(answers.get("did") or "").strip()
-        if name or did:
+        goal = str(answers.get("goal") or "")
+        if name or did or goal:
             _write_profile_identity(
-                host, "", name, did, only_blank=True, user_id=user_id)
+                host, "", name, did, goal=goal, only_blank=True, user_id=user_id)
             folded += 1
     return folded
 
 
 def _write_profile_identity(host, workspace: str, name: str, did: str,
-                            *, only_blank: bool = False, user_id: str = "") -> None:
+                            *, goal: str = "", only_blank: bool = False, user_id: str = "") -> None:
     """Fold the claimed identity into user-plane ``memory/USER.md``.
 
     The submitted name + minted DID are the operator's explicit identity
@@ -661,7 +663,7 @@ def _write_profile_identity(host, workspace: str, name: str, did: str,
     (backfill/replication materialization path).
     """
     channels = _bind_operator_did(host, did) if did else []
-    rows = {"Name": name, "DID": did}
+    rows = {"Name": name, "DID": did, "Goal with Klanker": " ".join(goal.split())}
     if channels:
         rows["Channels"] = ", ".join(channels)
     try:
@@ -705,9 +707,10 @@ def materialize_replicated_identity(host, user_id: str) -> bool:
     answers = record.get("answers") or {}
     name = str(answers.get("name") or "").strip()
     did = str(answers.get("did") or "").strip()
-    if not (name or did):
+    goal = str(answers.get("goal") or "")
+    if not (name or did or goal):
         return False
-    _write_profile_identity(host, "", name, did, only_blank=True, user_id=user_id)
+    _write_profile_identity(host, "", name, did, goal=goal, only_blank=True, user_id=user_id)
     return True
 
 
