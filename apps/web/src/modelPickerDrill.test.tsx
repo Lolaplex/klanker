@@ -126,3 +126,38 @@ describe("model picker drill button", () => {
   });
 
 });
+
+describe("model for helpers", () => {
+  beforeEach(() => { document.body.innerHTML = ""; window.localStorage.clear(); });
+  const names = () => document.querySelector('button[aria-label="Choose provider and model"]')?.textContent;
+  const side = (who: string) => document.querySelector(`[data-model-for="${who}"]`) as HTMLButtonElement;
+  const row = (title: string) => document.querySelector(`[data-testid="model-picker-scroll"] button[title*="${title}"]`) as HTMLButtonElement;
+
+  it("saves for helpers and leaves the chat's model alone", async () => {
+    const chat: unknown[] = [], helpers: { provider: string; model: string }[] = [];
+    const view = await renderPicker({
+      helperPick: { provider: "", model: "" },
+      onPick: (p: unknown) => chat.push(p),
+      onPickHelpers: (p: { provider: string; model: string }) => helpers.push(p),
+      onExecutionOptionsChange: () => chat.push("options"),
+      favorites: [{ provider: "acp.devin", model: "swe-2-1-low" }],
+    });
+    await openPicker();
+    const before = names();
+    await click(side("helpers"));
+    assert.equal(names(), before, "the button keeps naming the chat's model");
+    await click(row("swe-2-1-low"));
+    await openPicker();
+    assert.equal(side("chat").getAttribute("aria-pressed"), "true", "opens for the chat again");
+    assert.deepEqual(helpers.map((p) => [p.provider, p.model]), [["acp.devin", "swe-2-1-low"]]);
+    assert.deepEqual(chat, []);
+    view.unmount();
+  });
+
+  it("hides the switch when the choice cannot be saved", async () => {
+    const view = await renderPicker();
+    await openPicker();
+    assert.equal(side("helpers"), null);
+    view.unmount();
+  });
+});

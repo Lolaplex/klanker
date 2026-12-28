@@ -1526,9 +1526,10 @@ export const api = {
     inst: KlankerInstance,
     workspace: string,
     session = "",
-    opts: { user?: string; remoteDeviceId?: string } = {},
+    opts: { user?: string; remoteDeviceId?: string; scope?: "helpers" } = {},
   ): Promise<ResolvedModelPick> {
     const params = new URLSearchParams();
+    if (opts.scope) params.set("scope", opts.scope);
     if (workspace) params.set("workspace", workspace);
     if (session) params.set("session", session);
     if (opts.user) params.set("user", opts.user);
@@ -1558,7 +1559,7 @@ export const api = {
     provider: string,
     model: string,
     session = "",
-    opts: { user?: string; remoteDeviceId?: string; options?: ExecutionOptions; scope?: "session" | "persona" | "workspace" | "user" | string } = {},
+    opts: { user?: string; remoteDeviceId?: string; options?: ExecutionOptions; scope?: "session" | "persona" | "workspace" | "user" | "helpers" | string } = {},
   ): Promise<ResolvedModelPick> {
     const body: Record<string, unknown> = {
       workspace: workspace || undefined,
