@@ -5,7 +5,6 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { PlannedList } from "./components/PlannedList.tsx";
 import { readWhen, whenFields } from "./lib/planned.ts";
-import { dialogs } from "./services/dialogs.ts";
 import type { KlankerInstance, PlannedRow } from "./types/klanker.ts";
 
 const row = (part: Partial<PlannedRow>): PlannedRow => ({
@@ -29,12 +28,10 @@ describe("time controls", () => {
 
 describe("planned list", () => {
   const originalFetch = globalThis.fetch;
-  const originalConfirm = dialogs.confirm;
   let unmount = () => {};
   afterEach(() => {
     unmount();
     globalThis.fetch = originalFetch;
-    dialogs.confirm = originalConfirm;
   });
 
   const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
@@ -80,11 +77,11 @@ describe("planned list", () => {
 
   it("deletes only after a yes", async () => {
     const view = await show("planned-delete", [row({})]);
-    dialogs.confirm = async () => false;
     await view.press("Delete");
     assert.equal(view.sent.length, 0);
-    dialogs.confirm = async () => true;
-    await view.press("Delete");
+    const yes = [...view.host.querySelectorAll('[role="group"] button')].pop() as HTMLElement;
+    await act(async () => yes.click());
+    await settle();
     assert.equal(view.sent[0].body.action, "remove");
   });
 

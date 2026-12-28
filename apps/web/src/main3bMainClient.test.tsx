@@ -5,7 +5,6 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { PersonaEditorModal } from "./components/PersonaEditorModal.tsx";
 import { LiveVoiceOverlay } from "./components/LiveVoiceOverlay.tsx";
-import { DEFAULT_HERDER_NAME, OnboardingWizard } from "./components/OnboardingWizard.tsx";
 import { DEFAULT_MAIN_CLIENT, parseMainClientFace, type MainClientProfile } from "./mainClient.ts";
 import { api } from "./services/api.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
@@ -79,34 +78,6 @@ describe("MAIN-3C Klanker personalization", () => {
       assert.equal(face.appearance.body?.n, 6, "authentic hexagon Klanker look was not serialized");
       assert.equal(face.avatar, null);
       assert.equal(savedName, "Jarvis", "saved profile did not update shell state");
-    } finally {
-      (api as unknown as { patchMainClient: typeof original }).patchMainClient = original;
-      r.unmount();
-    }
-  });
-});
-
-describe("MAIN-3B onboarding personalization", () => {
-  it("defaults to Klanker and patches the user-wide Klanker on launch", async () => {
-    const original = api.patchMainClient;
-    const patches: Record<string, unknown>[] = [];
-    let launchedName = "";
-    (api as unknown as { patchMainClient: typeof original }).patchMainClient = async (_i, patch) => {
-      patches.push(patch as Record<string, unknown>);
-      return { ...DEFAULT_MAIN_CLIENT, ...patch } as MainClientProfile;
-    };
-    const r = await render(<OnboardingWizard instance={inst} onLaunch={(state) => { launchedName = state.herderName; }} />);
-    try {
-      const nameInput = document.querySelector('[data-testid="wizard-herder-name"]') as HTMLInputElement;
-      assert.ok(nameInput, "Klanker naming input missing");
-      assert.equal(DEFAULT_HERDER_NAME, "Klanker");
-      assert.equal(nameInput.value, "Klanker", "onboarding default is not Klanker");
-      await input(nameInput, "Ava");
-      await click(document.querySelector('[data-testid="wizard-next"]') as HTMLElement);
-      await click(document.querySelector('[data-testid="wizard-next"]') as HTMLElement);
-      await click(document.querySelector('[data-testid="wizard-next"]') as HTMLElement);
-      assert.deepEqual(patches, [{ name: "Ava" }], "onboarding did not PATCH /v1/main-client exactly once");
-      assert.equal(launchedName, "Ava", "launch did not continue after the Klanker save");
     } finally {
       (api as unknown as { patchMainClient: typeof original }).patchMainClient = original;
       r.unmount();

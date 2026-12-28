@@ -72,8 +72,6 @@ export const enTranslations = {
   showStartSteps: "Show the start steps again",
   showStartStepsBlurb: "This shows the start steps from the first page.",
   capabilitySetupTitle: "Capability setup",
-  openCapabilityWizard: "Open the capability setup wizard",
-  openCapabilityWizardBlurb: "Main-Klanker naming and the capability checklist — same flow as first contact.",
   desktopTitle: "Desktop",
   launchOnLogin: "Launch klanker on login",
   hubModeLabel: "Let other devices connect",

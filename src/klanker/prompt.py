@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -149,6 +150,18 @@ def _user_memory_scan_roots(workspace_dir: Path | None) -> list[Path]:
     return out
 
 
+def _stated_goal(workspace_dir: Path | None) -> str:
+    """What the person said in setup they want from Klanker, "" when unknown."""
+    for path in _user_memory_paths(workspace_dir)[0]:
+        try:
+            found = re.search(r"(?m)^\s*-\s*Goal with Klanker:\s*(\S.*)$", path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        if found:
+            return found[1].strip()[:600]
+    return ""
+
+
 def _probe_user_memory_empty(workspace_dir: Path | None) -> bool | None:
     """Fast local memory-state probe; None means the filesystem answer is uncertain."""
     if workspace_dir is None:
@@ -198,8 +211,10 @@ def build_system_prompt(caps: HostCapabilities, workspace: Workspace | None = No
     missing_str = ", ".join(missing) if missing else "none (fully equipped)"
 
     workspace_env = workspace_path().as_posix()
+    goal = ""
     try:
         user_memory_empty = _probe_user_memory_empty(Workspace.from_env().dir)
+        goal = _stated_goal(Workspace.from_env().dir)
     except (OSError, ValueError):
         user_memory_empty = None
     if user_memory_empty is True:
@@ -211,6 +226,9 @@ def build_system_prompt(caps: HostCapabilities, workspace: Workspace | None = No
     else:
         memory_state = "   - If 'memory' is active, use `mcp.memory.search` to ground yourself in user facts, project standards, and rules."
         onboarding_memory = "   - If user memory is empty, do not dump a questionnaire; reply concisely in the user's language."
+
+    if goal:
+        onboarding_memory += f"\n   - In setup the person said what they want from you: \"{goal}\". Let it guide what you suggest; on a first greeting offer one concrete first step towards it."
 
     lines = [
         f"You are Klanker (v{__version__}), an autonomous machine actor.",

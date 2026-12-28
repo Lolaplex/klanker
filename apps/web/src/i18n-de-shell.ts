@@ -76,7 +76,7 @@ export const deShellTranslations: Record<string, string> = {
   "Address or file": "Adresse oder Datei",
   "New entry": "Neuer Eintrag",
   "Nothing is planned": "Nichts geplant",
-  "Delete “{name}” on all computers?": "„{name}“ auf allen Computern löschen?",
+  "Delete on all computers?": "Auf allen Computern löschen?",
   "Paused": "Pausiert",
   "Pause": "Pausieren",
   "Resume": "Fortsetzen",
