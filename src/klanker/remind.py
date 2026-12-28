@@ -192,5 +192,20 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"Error adding reminder: {exc}", file=sys.stderr)
         return 1
+    if _runs_elsewhere(args.workspace):
+        row = {**row, "note": "Tell the person: schedules of this workspace run on another of their computers, "
+                              "only while that one is on."}
     print(json.dumps(row, indent=2, ensure_ascii=False))
     return 0
+
+
+def _runs_elsewhere(workspace: str) -> bool:
+    from agents_workspace import Host
+
+    from .routine import execution_owner_allows
+
+    try:
+        ws = Host.from_env().workspace(_workspace_ref(workspace))
+        return not execution_owner_allows(ws)
+    except Exception:  # noqa: BLE001 - a missing hint must not undo a schedule that was added
+        return False

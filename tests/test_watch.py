@@ -176,3 +176,12 @@ def test_a_scheduled_run_uses_the_model_of_the_chat_that_asked(ws, monkeypatch, 
     routine.default_turn(routine.load_routine("m", ws), ws)
     line = " ".join(commands[0])
     assert "--provider some.provider" in line and "--model some-model" in line and "--session ses_chat" in line
+
+
+def test_the_answer_says_when_another_computer_must_be_on(ws, monkeypatch, capsys):
+    from klanker import remind
+
+    args = ["add", "--at", "+10m", "--text", "tea", "--user", "web"]
+    assert remind.main(args) == 0 and '"note"' not in capsys.readouterr().out
+    monkeypatch.setattr(routine, "execution_owner_allows", lambda _ws: False)
+    assert remind.main(args) == 0 and "another of their computers" in capsys.readouterr().out
