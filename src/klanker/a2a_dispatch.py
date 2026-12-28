@@ -302,7 +302,9 @@ def list_pending_a2a(store, *, now=None, target_personas=None) -> list[dict]:
     Terminal claims never re-fire. Active claimed/running leases and failed
     backoff leases are excluded until expiry; expired leases are eligible for
     fenced takeover except visibly running non-idempotent delegations.
-    Hop-exhausted envelopes are not dispatchable work.
+    Hop-exhausted and expired envelopes are not dispatchable work, and neither
+    are delegated briefs and their results: a job has its own supervisor, which
+    also carries the result back to the chat that asked.
     """
     conn = _conn(store)
     effective_now = _effective_now(now)
@@ -322,10 +324,10 @@ def list_pending_a2a(store, *, now=None, target_personas=None) -> list[dict]:
         claim = claims.get(message_id)
         payload = env.get("payload") if isinstance(env.get("payload"), dict) else {}
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-        if (metadata.get("delegation") is True
-                and str((claim or {}).get("state") or "") == "running"):
-            # Non-idempotent delegated work never gets an expired-running
-            # retry; dispatch_one would refuse it, so don't hot-loop it here.
+        if metadata.get("delegation") is True:
+            continue
+        expires = _float(env.get("expires_at"), 0.0)
+        if expires and expires <= effective_now:
             continue
         if not _claim_pending(claim, effective_now):
             continue
@@ -423,6 +425,11 @@ def _record_update(store, claim: dict, state: str, *, result_msg_id=None, error=
     )
 
 
+def _metadata(envelope: dict) -> dict:
+    payload = envelope.get("payload") if isinstance(envelope.get("payload"), dict) else {}
+    return payload["metadata"] if isinstance(payload.get("metadata"), dict) else {}
+
+
 def _reply_lineage(parent: dict, sender: dict) -> list[str]:
     hop = f"{sender.get('persona')}@{sender.get('ws_id')}"
     lineage = [str(h) for h in (parent.get("lineage") or []) if str(h or "")]
@@ -467,7 +474,10 @@ def _reply_envelope(parent: dict, reply_text: str, *, claimer_device_id: str,
         issued_at=now,
         expires_at=now + ttl,
         nonce=digest[:32],
-        payload={"subject": subject, "text": str(reply_text)},
+        payload={"subject": subject, "text": str(reply_text), "metadata": {
+            "automatic": True,
+            **({"delegation": True} if _metadata(parent).get("delegation") is True else {}),
+        }},
     )
 
 
@@ -623,7 +633,9 @@ def dispatch_one(
         prompt_text = format_a2a_prompt(msg_envelope)
         outcome = executor(msg_envelope, prompt_text, claim)
         reply_text, result_msg_id = _executor_outcome(outcome)
-        if reply_text and not result_msg_id:
+        # An answer wakes the agent that asked, once. Its turn is not sent back
+        # as an answer to the answer: to go on, it writes a message itself.
+        if reply_text and not result_msg_id and not _metadata(msg_envelope).get("automatic"):
             reply = _reply_envelope(
                 msg_envelope,
                 reply_text,
@@ -685,33 +697,19 @@ def _workspace_meta(ws_dir: str | Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def workspace_execution_owner_allows(
-    ws_dir: str | Path,
-    *,
-    local_device_id: str,
-    local_host_id: str = "",
-    local_device_ids=None,
-) -> bool:
-    """True when this host may execute autonomous work for ``ws_dir``.
+def answered_here(ws_dir: str | Path, envelope: dict, *, local_ids) -> bool:
+    """True when this computer runs the turn for ``envelope``.
 
-    Ownerless legacy local workspaces keep local behavior. Once an owner (or
-    legacy default_host) exists, only an exact local host/device representation
-    may execute; standby failover never double-fires autonomously.
+    The computer where the message was written does. It is known on every
+    copy, so nobody answers twice, and it was running a moment ago; a fixed
+    owner of the workspace may be switched off for days. Old messages without
+    a computer are answered in local workspaces only.
     """
+    host = str((envelope.get("from") or {}).get("host_id") or "").strip()
+    if host:
+        return host in {str(x or "").strip() for x in local_ids}
     meta = _workspace_meta(ws_dir)
-    if meta is None:
-        return False
-    execution = meta.get("execution") if isinstance(meta.get("execution"), dict) else {}
-    owner = str(execution.get("owner") or "").strip()
-    if not owner:
-        owner = str(meta.get("default_host") or "").strip()
-    if not owner:
-        policy = str(meta.get("sync_policy") or "local").strip().lower()
-        return policy == "local"
-    allowed = {str(local_device_id or "").strip(), str(local_host_id or "").strip()}
-    allowed.update(str(x or "").strip() for x in (local_device_ids or ()))
-    allowed.discard("")
-    return owner in allowed
+    return meta is not None and str(meta.get("sync_policy") or "local").strip().lower() == "local"
 
 
 def sweep_workspace(
@@ -730,14 +728,12 @@ def sweep_workspace(
     limit: int | None = None,
     store=None,
 ) -> list[dict]:
-    """Sweep one workspace store for pending A2A work on the execution owner."""
+    """Work through the pending messages of one workspace that belong here."""
     ws_path = Path(ws_dir)
-    if not workspace_execution_owner_allows(
-            ws_path,
-            local_device_id=local_device_id,
-            local_host_id=local_host_id,
-            local_device_ids=local_device_ids):
+    if not (ws_path / "workspace.json").is_file() and not (ws_path / "store.db").is_file():
         return []
+
+    local_ids = {local_device_id, local_host_id, *(local_device_ids or ())}
     conn = store
     close = False
     if conn is None:
@@ -753,7 +749,8 @@ def sweep_workspace(
         )
         pending = [
             env for env in pending
-            if not is_a2a_paused(conn, str(env.get("conversation_id") or ""))
+            if answered_here(ws_path, env, local_ids=local_ids)
+            and not is_a2a_paused(conn, str(env.get("conversation_id") or ""))
         ]
         if limit is not None:
             pending = pending[:max(0, int(limit))]
@@ -774,6 +771,23 @@ def sweep_workspace(
     finally:
         if close:
             conn.close()
+
+
+def _owner_model(workspace: str, persona: str) -> dict:
+    """The model the owner uses, for an agent that has none of its own."""
+    from agents_relay.providers_api import user_pick
+    from agents_relay.workspaces import get_persona
+    from agents_workspace import Host
+
+    try:
+        host = Host.from_env()
+        if str((get_persona(host.workspace(workspace), persona) or {}).get("provider") or "").strip():
+            return {}
+        pick = user_pick(str(host.owner_user_id(create=False) or ""))
+    except Exception as exc:  # noqa: BLE001 - the turn itself reports a missing model
+        log.warning("a2a turn for %s: model of the owner unknown: %s", persona, exc)
+        return {}
+    return {key: str(pick[key]) for key in ("provider", "model") if pick.get(key)}
 
 
 def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900, watch=None) -> Callable:
@@ -799,6 +813,8 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900, watch=Non
             key: str(metadata[key]) for key in ("provider", "model", "reasoning", "thought_level")
             if delegated and metadata.get(key)
         }
+        if not delegated:
+            turn_kwargs.update(_owner_model(workspace, target))
         if watch is not None:
             turn_kwargs.update(on_status=watch.on_status, on_pid=watch.on_pid)
         if turn_mode:
@@ -839,7 +855,9 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900, watch=Non
         )
         rc = int(getattr(res, "returncode", 1) or 0)
         if rc != 0:
-            raise RuntimeError(f"a2a persona turn exit {rc}: {str(getattr(res, 'stderr', '') or '')[-300:]}")
+            lines = str(getattr(res, "stderr", "") or "").splitlines()
+            detail = "\n".join(x for x in lines if x.strip() and not x.startswith("__KLANKER_EVT__"))
+            raise RuntimeError(f"a2a persona turn exit {rc}: {detail[-300:]}")
         return {"reply_text": str(getattr(res, "reply", "") or "").strip()}
 
     return _execute
@@ -915,10 +933,10 @@ class A2ADispatcher:
 
 
 def a2a_dispatch_enabled(env=None) -> bool:
-    """Opt-in serve dispatcher gate; absent/false means completely inert."""
+    """Agents answer each other unless this is switched off."""
     source = os.environ if env is None else env
-    return str(source.get("KLANKER_A2A_DISPATCH", "") or "").strip().lower() in (
-        "1", "true", "yes", "on")
+    return str(source.get("KLANKER_A2A_DISPATCH", "") or "").strip().lower() not in (
+        "0", "false", "no", "off")
 
 
 class A2AWakeDispatcherHandle:
@@ -962,7 +980,11 @@ def start_a2a_wake_dispatcher(
     interval_sec: float = 5.0,
     enabled: bool = True,
 ) -> A2AWakeDispatcherHandle | None:
-    """Start the opt-in non-blocking wake sweeper.
+    """Start the non-blocking wake sweeper.
+
+    ``workspaces`` may be a callable, so that a workspace made later counts.
+    Every workspace is worked through on its own: one long answer does not
+    hold up the others.
 
     The relay/SSE worker only emits ``a2a.changed``. This daemon thread owns
     all potentially blocking persona turns, so sync ingest never spawns work
@@ -970,8 +992,13 @@ def start_a2a_wake_dispatcher(
     """
     if not enabled:
         return None
-    entries = _workspace_entries(workspaces)
+    def _entries() -> dict[str, Path]:
+        return _workspace_entries(workspaces() if callable(workspaces) else workspaces)
+
     stop_event = threading.Event()
+    working: set[str] = set()
+    again: set[str] = set()
+    working_lock = threading.Lock()
 
     def _executor_for(ws_id: str, ws_dir: Path):
         if executor_factory is not None:
@@ -1005,11 +1032,33 @@ def start_a2a_wake_dispatcher(
             _health_error(f"sweep ws {ws_id}: {exc}")
             log.exception("a2a dispatcher sweep failed for ws %s", ws_id)
 
+    def _wake(ws_id: str, ws_dir: Path) -> None:
+        with working_lock:
+            if ws_id in working:
+                again.add(ws_id)
+                return
+            working.add(ws_id)
+
+        def _work() -> None:
+            while True:
+                try:
+                    _sweep(ws_id, ws_dir)
+                finally:
+                    with working_lock:
+                        more = ws_id in again and not stop_event.is_set()
+                        again.discard(ws_id)
+                        if not more:
+                            working.discard(ws_id)
+                if not more:
+                    return
+
+        threading.Thread(target=_work, name=f"klanker-a2a-{ws_id[:12]}", daemon=True).start()
+
     def _sweep_all() -> None:
-        for ws_id, ws_dir in entries.items():
+        for ws_id, ws_dir in _entries().items():
             if stop_event.is_set():
                 return
-            _sweep(ws_id, ws_dir)
+            _wake(ws_id, ws_dir)
 
     def _run() -> None:
         sub = None
@@ -1047,12 +1096,13 @@ def start_a2a_wake_dispatcher(
                         return
                     if str(nxt.get("kind") or "") == "a2a.changed":
                         touched.add(str(nxt.get("workspace") or ""))
+                entries = _entries()
                 unknown = touched - set(entries)
                 if unknown or "" in touched:
                     _sweep_all()
                 else:
                     for ws_id in sorted(touched):
-                        _sweep(ws_id, entries[ws_id])
+                        _wake(ws_id, entries[ws_id])
         finally:
             if sub is not None:
                 try:

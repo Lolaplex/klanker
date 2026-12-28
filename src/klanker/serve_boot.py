@@ -744,7 +744,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                         key, device_did, _key_path = load_device_key(DEVICE_KEY_SLUG)
                         secret = key.encode() if hasattr(key, "encode") else bytes(key)
                         cleanup_state["a2a_dispatcher"] = start_a2a_wake_dispatcher(
-                            ws_map,
+                            lambda: [(ws.id, ws.dir) for ws in Workspace.list_all()],
                             executor_factory=lambda ws_id, _ws_dir: make_loop_turn_executor(workspace=ws_id),
                             local_device_id=str(host.host_id()),
                             claimer_secret=secret,
@@ -752,8 +752,8 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                             local_host_id=str(host.host_id()),
                             local_device_ids=sorted(_own_hub_device_ids()),
                         )
-                        log.warning("opt-in autonomous A2A dispatcher enabled")
-                except Exception as exc:  # noqa: BLE001 - opt-in stays fail-closed, serve stays up
+                        log.info("agents answer each other in the background")
+                except Exception as exc:  # noqa: BLE001 - serve stays up without it
                     log.error("autonomous A2A dispatcher unavailable; no a2a turns will run: %s", exc)
             else:
                 log.error("workspace sync disabled for this boot because "

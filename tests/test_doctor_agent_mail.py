@@ -11,7 +11,7 @@ from klanker import a2a_dispatch, doctor
 
 def test_waiting_mail_is_a_warning_while_answers_are_off(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
-    monkeypatch.delenv("KLANKER_A2A_DISPATCH", raising=False)
+    monkeypatch.setenv("KLANKER_A2A_DISPATCH", "0")
     connect(Host.from_env().create("w1").store_db).close()
     assert doctor._check_a2a_dispatch().status == "pass"
 

@@ -284,7 +284,7 @@ def test_kill_switch_pause_skips_without_claiming_or_executor(conn, tmp_path):
     assert done["status"] == "done"
 
 
-def test_non_owner_standby_host_skips_workspace_dispatch(tmp_path):
+def test_another_computer_leaves_the_message_alone(tmp_path):
     ws_dir = tmp_path / "ws"
     ws_dir.mkdir()
     (ws_dir / "workspace.json").write_text(json.dumps({
@@ -342,7 +342,7 @@ def test_hop_exhaustion_is_loop_guarded_before_claim_or_executor(conn):
     assert get_a2a_claim(conn, exhausted["message_id"]) is None
 
 
-def test_owner_sweep_dispatches_and_target_filter_excludes_other_personas(tmp_path):
+def test_sweep_dispatches_and_target_filter_excludes_other_personas(tmp_path):
     ws_dir = tmp_path / "ws-owner"
     ws_dir.mkdir()
     (ws_dir / "workspace.json").write_text(json.dumps({
@@ -377,6 +377,7 @@ def test_owner_sweep_dispatches_and_target_filter_excludes_other_personas(tmp_pa
         local_device_id="device-b",
         claimer_secret=SEED_B,
         claimer_did=DID_B,
+        local_host_id="host-a",
         target_personas=["B"],
         now=1_000,
     )
@@ -434,3 +435,105 @@ def test_takeover_during_execution_makes_terminal_update_lose_cleanly(conn):
     assert row["claimer_device_id"] == "device-a"
     assert row["fence_token"] == 2
     assert row["state"] == "claimed"
+
+
+def _dispatch(conn, env, executor, now=1_000):
+    return dispatch_one(conn, env, executor=executor, claimer_device_id="device-b",
+                        claimer_secret=SEED_B, claimer_did=DID_B, lease_ttl=60, now=now)
+
+
+def test_two_agents_that_always_answer_stop_after_one_question_and_one_answer(conn):
+    append_root(conn)
+    turns = []
+
+    def talkative(env, *_args):
+        turns.append(str(env["to"]["persona"]))
+        return {"reply_text": f"and what do you think? {len(turns)}"}
+
+    for round_no in range(10):
+        pending = list_pending_a2a(conn, now=1_000 + round_no)
+        if not pending:
+            break
+        for env in pending:
+            assert _dispatch(conn, env, talkative, now=1_000 + round_no)["status"] == "done"
+    assert turns == ["B", "A"]
+
+
+def test_expired_messages_wake_nobody(conn):
+    env = append_root(conn)
+    assert [row["message_id"] for row in list_pending_a2a(conn, now=1_999)] == [env["message_id"]]
+    assert list_pending_a2a(conn, now=2_000) == []
+
+
+def test_jobs_and_their_results_are_left_to_the_job(conn):
+    payload = {"subject": "job", "text": "do it", "metadata": {"delegation": True}}
+    env = append_root(conn, msg(payload=payload))
+    assert list_pending_a2a(conn, now=1_000) == []
+    out = _dispatch(conn, env, lambda *_a: {"reply_text": "done"})
+    assert out["status"] == "done" and out["result_msg_id"]
+    assert list_pending_a2a(conn, now=1_001) == []
+
+
+def test_the_computer_where_a_message_was_written_answers_it(tmp_path):
+    from klanker.a2a_dispatch import answered_here
+
+    (tmp_path / "workspace.json").write_text(
+        '{"id": "w", "sync_policy": "synced", "execution": {"owner": "switched-off"}}', encoding="utf-8")
+    env = {"from": {"persona": "A", "host_id": "mac"}}
+    assert answered_here(tmp_path, env, local_ids={"mac", ""})
+    assert not answered_here(tmp_path, env, local_ids={"server"})
+    assert not answered_here(tmp_path, {"from": {}}, local_ids={"mac"})
+
+
+def test_a_long_answer_in_one_workspace_does_not_hold_up_another(monkeypatch):
+    import threading
+
+    from klanker import a2a_dispatch as mod
+
+    release, quick = threading.Event(), threading.Event()
+
+    def sweep(ws_dir, **_kwargs):
+        if str(ws_dir) == "slow":
+            release.wait(10)
+        elif str(ws_dir) == "quick":
+            quick.set()
+        return []
+
+    monkeypatch.setattr(mod, "sweep_workspace", sweep)
+    handle = mod.start_a2a_wake_dispatcher(
+        lambda: [("slow", "slow"), ("quick", "quick")], executor=lambda *_a: {},
+        local_device_id="device-b", claimer_secret=SEED_B, claimer_did=DID_B)
+    try:
+        assert quick.wait(5)
+    finally:
+        release.set()
+        handle.stop()
+
+
+def test_an_agent_without_a_model_answers_with_the_one_the_owner_uses(tmp_path, monkeypatch):
+    import agents_relay.loop_client as loop_client
+    import agents_relay.providers_api as providers_api
+    from agents_workspace import Host
+
+    from klanker.a2a_dispatch import make_loop_turn_executor
+
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    ws = Host.from_env().create("w1")
+    for name, extra in (("plain", {}), ("own", {"provider": "p-own", "model": "m-own"})):
+        folder = ws.personas / name
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "persona.json").write_text(json.dumps({"id": name, "name": name, **extra}), encoding="utf-8")
+    monkeypatch.setattr(providers_api, "user_pick", lambda _user: {"provider": "p", "model": "m"})
+    seen = {}
+
+    class Result:
+        returncode, reply, stderr = 0, "ok", ""
+
+    def turn(**kwargs):
+        seen[kwargs["persona"]] = (kwargs.get("provider"), kwargs.get("model"))
+        return Result()
+
+    monkeypatch.setattr(loop_client, "run_loop_turn", turn)
+    for name in ("plain", "own"):
+        make_loop_turn_executor(workspace="w1")(msg(target=name), "hi", {})
+    assert seen == {"plain": ("p", "m"), "own": (None, None)}

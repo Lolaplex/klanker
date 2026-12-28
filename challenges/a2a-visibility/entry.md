@@ -11,7 +11,7 @@ provenance: board klanker#395; doctor.py reports the opt-in as pass
 
 # a2a-visibility
 
-Agent messages stay pending forever while `KLANKER_A2A_DISPATCH` is not set. The doctor calls that a pass.
+Agents answer each other by default. `KLANKER_A2A_DISPATCH=0` switches it off, then messages wait and the doctor says so.
 
 ## Acceptance
 
@@ -23,4 +23,4 @@ Routing telemetry from the same card exists.
 
 Progress: the doctor now warns when mail waits while the dispatcher is off (`doctor._waiting_agent_mail`). Open: the same in the interface.
 
-Automatic answers are to be on by default. First show with a test that two agents answering each other stop at the hop limit, and what the longest chain costs.
+Rules, each with a test: an answer wakes the agent that asked once and is not answered again, so one question costs at most two turns; to go on, an agent writes a message itself, up to the hop limit. Expired messages wake nobody. Jobs and their results stay with the job. The computer where a message was written answers it, whoever is set as owner of the workspace.

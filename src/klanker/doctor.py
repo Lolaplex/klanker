@@ -253,7 +253,7 @@ def _waiting_agent_mail() -> int:
 def _check_a2a_dispatch() -> Check:
     """Autonomous A2A dispatcher health (klanker#395): the operator truth row.
 
-    Disabled is a pass-with-note (opt-in feature) unless mail is waiting for
+    Switched off is a pass-with-note unless mail is waiting for
     an answer that will not come, failed/stale is a warn —
     inbound signed mail still lands in the store lane either way, only the
     autonomous turns stop.
@@ -267,8 +267,8 @@ def _check_a2a_dispatch() -> Check:
         if waiting:
             return Check(
                 "a2a_dispatch", "warn", f"{waiting} message(s) to agents wait: automatic answers are off",
-                hint="set KLANKER_A2A_DISPATCH=1 and restart klanker serve")
-        return Check("a2a_dispatch", "pass", "disabled (opt-in KLANKER_A2A_DISPATCH unset)")
+                hint="remove KLANKER_A2A_DISPATCH=0 and restart klanker serve")
+        return Check("a2a_dispatch", "pass", "switched off (KLANKER_A2A_DISPATCH=0)")
     row = a2a_dispatch_health()
     status = str(row.get("status") or "disabled")
     if status == "failed":
