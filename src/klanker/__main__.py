@@ -638,6 +638,8 @@ def build_parser() -> argparse.ArgumentParser:
     for _sub, _help in (("enable", "Enable an installed plugin"), ("disable", "Disable a plugin"), ("uninstall", "Remove a plugin"), ("reload", "Re-verify and reload an installed plugin")):
         sp = plugin_sub.add_parser(_sub, help=_help)
         sp.add_argument("plugin_id")
+        if _sub == "enable":
+            sp.add_argument("--yes", action="store_true", help="Agree to what the plugin runs without being asked")
 
     # 4. Run background cron / scheduled flows
     cron_p = sub.add_parser("cron", help="Run scheduled care flows via harness executor")

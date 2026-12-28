@@ -1,4 +1,4 @@
-import { api, type AbiStreamFrame } from "../services/api";
+import { AbiError, api, type AbiStreamFrame } from "../services/api";
 import type { KlankerInstance } from "../types/klanker";
 
 /** The AppBridge handed to every mounted plugin surface (shadow-wc element
@@ -45,28 +45,26 @@ export interface PluginBridge {
 export function createBridge(deps: BridgeDeps): PluginBridge {
   const { inst, workspaceId, pluginId } = deps;
   const scope = { workspace_id: workspaceId };
+  // Every call names the plugin: the server then grants only what is its own.
+  const call = <T,>(verb: string, params: Record<string, unknown>) => api.abiCall<T>(inst, verb, params, scope, pluginId);
 
   const pile = (storageClass: "local-ui" | "synced-store") => ({
     async get(key: string): Promise<StateRow> {
-      const res = await api.abiCall<{ value?: unknown; rev?: number }>(
-        inst, "state.get",
-        { storage_class: storageClass, key, plugin_id: pluginId },
-        scope
-      );
+      const res = await call<{ value?: unknown; rev?: number }>("state.get", { storage_class: storageClass, key, plugin_id: pluginId }).catch((e: unknown) => {
+        // Nothing stored yet is an empty row, not a failure.
+        if (e instanceof AbiError && e.code === "not_found") return null;
+        throw e;
+      });
       return { value: (res?.value ?? null) as StateRow["value"], rev: Number(res?.rev ?? 0) };
     },
     async set(key: string, value: unknown, expectedRev?: number): Promise<{ rev: number }> {
-      const res = await api.abiCall<{ rev?: number }>(
-        inst, "state.set",
-        {
-          storage_class: storageClass,
-          key,
-          value,
-          plugin_id: pluginId,
-          ...(expectedRev === undefined ? {} : { expected_rev: expectedRev }),
-        },
-        scope
-      );
+      const res = await call<{ rev?: number }>("state.set", {
+        storage_class: storageClass,
+        key,
+        value,
+        plugin_id: pluginId,
+        ...(expectedRev === undefined ? {} : { expected_rev: expectedRev }),
+      });
       return { rev: Number(res?.rev ?? 0) };
     },
   });
@@ -83,12 +81,12 @@ export function createBridge(deps: BridgeDeps): PluginBridge {
     },
     jobs: {
       call<T = unknown>(verb: string, params: Record<string, unknown>): Promise<T> {
-        return api.abiCall<T>(inst, "jobs.call", { verb, params }, scope);
+        return call<T>("jobs.call", { verb, params });
       },
     },
     capability: {
       invoke<T = unknown>(capabilityId: string, params: Record<string, unknown>): Promise<T> {
-        return api.abiCall<T>(inst, "capability.invoke", { capability_id: capabilityId, params }, scope);
+        return call<T>("capability.invoke", { capability_id: capabilityId, params });
       },
     },
   };

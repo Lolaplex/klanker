@@ -32,7 +32,7 @@ For waves A1–P5 the ABI mounts through **`klanker`'s existing `mgmt.py` graft 
 | `GET /v1/abi/health` | `system.health` GET-shortcut, unauthenticated probe shape. |
 | `GET /v1/abi/describe` | `system.describe` GET-shortcut. |
 | `/{static}` | The React workbench, served from the relay static root (`RELAY_STATIC_DIR`/`AGENTS_RELAY_WEB_DIR` or the vendored `_web`). Served by `agents_relay`'s own static layer, unchanged. |
-| `/plugins/<id>/dist/*` | Plugin bundle serving with strict CSP headers and canonical path-jailing inside `<ws>/plugins/<id>/dist/`; symlinks/reparse points denied; no `allow-same-origin` for L2 iframes. |
+| `/plugins/<id>@<ws>/dist/*` | Plugin bundle serving (the workspace may also come as `?workspace=`, which relative addresses inside the bundle lose) with strict CSP headers and canonical path-jailing inside `<ws>/plugins/<id>/dist/`; symlinks/reparse points denied; no `allow-same-origin` for L2 iframes. |
 
 Legacy `/v1/*` endpoints become **measured compatibility adapters** over the same dispatcher (§10). Adapter behavior is conformance-tested, not assumed.
 
@@ -88,7 +88,7 @@ Enforced literally (megaplan §4.8, plugin-architecture Rev 4 §7):
 Hard requirements:
 
 1. **`secret_get` is removed from Tauri webview IPC** before any Tier-1 plugin loads in desktop. Rust mediates the OS keyring on behalf of the host vault/daemon directly; only non-secret status/set/delete flows are exposed through operator-authenticated mediation.
-2. **Plugins never receive operator bearer tokens** (`RELAY_WEB_TOKEN`/`RELAY_SECRET`). Every plugin call passes a scoped grant bound to `(plugin_id, workspace_id, approved_capabilities)` enforced server-side.
+2. **Plugins never receive operator bearer tokens** (`RELAY_WEB_TOKEN`/`RELAY_SECRET`). A call from a plugin window carries `plugin_id` in the envelope; the HTTP binding then replaces the caller by that plugin, which may use `state.*` in its own scope and the capabilities it provides itself, nothing of the core. The field only ever narrows. Every plugin call passes a scoped grant bound to `(plugin_id, workspace_id, approved_capabilities)` enforced server-side.
 3. Plugins never receive raw private keys, provider tokens, unrestricted filesystem, shell, network, microphone, or loopback audio. First use of permission-gated providers prompts once per workspace and persists the decision.
 
 ## 4. Error taxonomy and HTTP status projection
@@ -152,7 +152,7 @@ One multiplexed typed event stream; see §8 for the full contract.
 `blob.put`/`blob.get`/`blob.stat`; content-addressed sha256; HTTP binding supports byte ranges. Distinct from workspace files/docs/uploads and turn artifacts (those are `files.*`/`docs.*`).
 
 ### 5.8 `plugin.*` — [plugin.schema.json](schemas/abi-v1/plugin.schema.json)
-`plugin.list`/`get`/`install`/`enable`/`disable`/`uninstall`/`reload`. Core-owned even when rendered through plugin mechanics. Install validates `plugin/v1`, verifies provenance/grants, atomically registers `provides` rows; verb/capability collision (same id, different shape) aborts install loud **before** side effects — identical declarations dedupe. Teardown is reversible: DOM, CSS, listeners, subscriptions, network work all disappear (disposer semantics).
+`plugin.list`/`get`/`install`/`enable`/`disable`/`uninstall`/`reload`. A plugin runs code only through one MCP server named in its manifest (`server`). `plugin.get` returns `permissions` (what runs, which stored keys it receives, a `digest`); `plugin.enable` needs that digest as `accept` and is refused for agents. Agreeing copies manifest and window files to `<host>/mcp/plugins/ws-<id>/<plugin>`; only this copy is run and served, because agents may write to the workspace, and a changed manifest switches the plugin off until it is confirmed again. The harness gets the server through `<host>/mcp/ws-<id>.json`, unless the manifest says `"agent_tools": false`. Core-owned even when rendered through plugin mechanics. Install validates `plugin/v1`, verifies provenance/grants, atomically registers `provides` rows; verb/capability collision (same id, different shape) aborts install loud **before** side effects — identical declarations dedupe. Teardown is reversible: DOM, CSS, listeners, subscriptions, network work all disappear (disposer semantics).
 
 ### 5.9 `approval.*` — [approval.schema.json](schemas/abi-v1/approval.schema.json)
 `approval.list`/`get`/`respond` (+ `remember`/pattern for persistent allowlist). The approval inbox is core control plane; harness-side request ingress stays an internal authenticated channel, never an operator/plugin verb.

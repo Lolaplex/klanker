@@ -834,7 +834,8 @@ class Kernel:
         # ``timeout_ms`` is per-invocation dispatch control, not capability
         # params: it reaches providers (notably host-rpc device invokers)
         # through the invocation scope, never through params["params"].
-        invoke_scope = dict(envelope["scope"])
+        # A provider with several capabilities learns there which one is meant.
+        invoke_scope = {**envelope["scope"], "capability_id": params["capability_id"]}
         if "timeout_ms" in params:
             invoke_scope["timeout_ms"] = params["timeout_ms"]
         output = self.capabilities.invoke(provider_id, params["params"], caller, invoke_scope)
@@ -934,7 +935,8 @@ class Kernel:
             row = self.plugins.get(workspace, result["plugin_id"])["plugin"]
             self._plugin_delta("insert", workspace_id, result["plugin_id"], row)
             return result
-        self._require_keys(params, ["plugin_id"], {"plugin_id"}, verb)
+        accepts = {"plugin_id", "accept"} if verb == "plugin.enable" else {"plugin_id"}
+        self._require_keys(params, ["plugin_id"], accepts, verb)
         plugin_id = params.get("plugin_id")
         if not isinstance(plugin_id, str) or not plugin_id:
             raise VerbError("invalid_request", f"{verb} requires plugin_id")
@@ -942,7 +944,7 @@ class Kernel:
             return self.plugins.get(workspace, plugin_id)
         self._require_operator_control(caller, verb)
         if verb == "plugin.enable":
-            result = self.plugins.enable(workspace, plugin_id)
+            result = self.plugins.enable(workspace, plugin_id, params.get("accept"), caller["class"])
             self._plugin_delta("patch", workspace_id, plugin_id, self.plugins.get(workspace, plugin_id)["plugin"])
             return result
         if verb == "plugin.disable":
@@ -976,6 +978,8 @@ class Kernel:
                 )
             if storage_class == "synced-store" and not grant_allowed(caller, "state:synced-store"):
                 raise VerbError("forbidden", "plugin lacks an explicit synced-store projection grant")
+            if storage_class == "synced-store" and plugin_id != caller["id"]:
+                raise VerbError("forbidden", "plugins may access only their own synced scope", {"plugin_id": plugin_id})
 
     def _state_parts(self, envelope: dict[str, Any], caller: dict[str, Any], transport: str):
         storage_class, key, plugin_id = self.state_store.validate_params(envelope["params"])

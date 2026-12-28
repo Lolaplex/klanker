@@ -52,6 +52,8 @@ def validate_dir(plugin_dir: Path) -> list[str]:
         problems.append(str(exc))
         return problems
 
+    if manifest.get("server") and not manifest.get("contributions"):
+        return problems  # brings tools only, there is nothing to draw
     kind = _render_kind(manifest)
     contributions = manifest.get("contributions") or {}
     if contributions and not isinstance(contributions, dict):
@@ -86,6 +88,23 @@ def _workspace(host, ws_ref: str):
     if ws_ref and not host.workspace_exists(ws_ref):
         raise VerbError("not_found", f"unknown workspace: {ws_ref}")
     return host.workspace(ws_ref) if ws_ref else host.select_workspace()
+
+
+def _enable(mgr, ws, plugin_id: str, yes: bool) -> dict | None:
+    """Show what the plugin runs and switch it on once that is agreed to."""
+    wanted = mgr.get(ws, plugin_id).get("permissions")
+    if wanted is None:
+        return mgr.enable(ws, plugin_id)
+    print(f"  runs      {wanted['runs']}" if "runs" in wanted else f"  connects  {wanted['connects']}")
+    if wanted["secrets"]:
+        print(f"  receives  {', '.join(wanted['secrets'])}")
+    if not yes:
+        if not sys.stdin.isatty():
+            print("Error: add --yes to agree", file=sys.stderr)
+            return None
+        if input("Allow this? [y/N] ").strip().lower() not in ("y", "yes"):
+            return None
+    return mgr.enable(ws, plugin_id, wanted["digest"])
 
 
 def main(args) -> int:
@@ -137,9 +156,14 @@ def main(args) -> int:
                 shutil.copytree(dist_src, dist_dst)
             print(json.dumps(result, indent=2))
             return 0
-        if sub in ("enable", "disable", "uninstall", "reload"):
-            fn = getattr(mgr, sub)
-            result = fn(ws, args.plugin_id) if sub != "reload" else fn(ws, args.plugin_id)
+        if sub == "enable":
+            result = _enable(mgr, ws, args.plugin_id, bool(getattr(args, "yes", False)))
+            if result is None:
+                return 1
+            print(json.dumps(result, indent=2))
+            return 0
+        if sub in ("disable", "uninstall", "reload"):
+            result = getattr(mgr, sub)(ws, args.plugin_id)
             print(json.dumps(result, indent=2))
             return 0
     except VerbError as exc:

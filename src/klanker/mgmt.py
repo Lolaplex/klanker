@@ -2748,7 +2748,10 @@ def _ws_invite_proxy_route(h: Any) -> bool:
 # on ``/v1/*`` + the login cookie); the only gate is ``web_enabled`` —
 # ``--no-auth`` means no static surface at all, so the branch answers a
 # loud 404 rather than silently serving.
-_PLUGIN_DIST_CSP = "default-src 'none'; script-src 'self'; connect-src 'none'"
+_PLUGIN_DIST_CSP = (
+    "default-src 'none'; script-src 'self'; connect-src 'none'; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
+)
 
 # Mirrors agents_relay.web._MIME (which lacks .mjs) — the graft owns its own
 # response so an upstream gap cannot downgrade vendored ESM to octet-stream.
@@ -2833,26 +2836,28 @@ def _handle_token_query(h: Any, token: str) -> bool:
 
 
 def _serve_plugin_dist(h: Any, path: str, query: dict[str, str]) -> bool:
-    """``/plugins/<id>/dist/*`` -> ``<ws>/plugins/<id>/dist/``.
+    """``/plugins/<id>@<ws>/dist/*`` -> ``<ws>/plugins/<id>/dist/``.
 
-    Workspace-resolution ruling (spec is silent): the request maps to the
-    workspace exactly like the rest of the klanker graft — ``?workspace=<id>``
-    when present, else ``Workspace.from_env()`` (the ws ``klanker serve``
-    exported into ``AGENTS_WORKSPACE`` at boot). No ``?ws=`` alias, no host-
-    header magic: one named selector, the same as ``/v1/klanker/*``.
+    The workspace is part of the path, so files a page loads by a relative
+    address come from the same workspace. Without it the request maps like the
+    rest of the klanker graft: ``?workspace=<id>`` when present, else
+    ``Workspace.from_env()`` (the ws ``klanker serve`` exported into
+    ``AGENTS_WORKSPACE`` at boot).
     """
     rest = path[len("/plugins/"):]
-    plugin_id, _, tail = rest.partition("/")
+    folder, _, tail = rest.partition("/")
+    plugin_id, _, ws_ref = folder.partition("@")
     if tail != "dist" and not tail.startswith("dist/"):
         h.send_error(404)
         return True
+    from .kernel.plugin_server import copy_dir
     from .kernel.plugins import MANIFEST_FILENAME, _PLUGIN_ID_RE, _plugins_root
 
     if not _PLUGIN_ID_RE.match(plugin_id):
         h.send_error(400, f"invalid plugin id: {plugin_id!r}")
         return True
     try:
-        ws = _resolve_ws(str(query.get("workspace") or ""))
+        ws = _resolve_ws(urllib.parse.unquote(ws_ref) or str(query.get("workspace") or ""))
     except Exception:  # noqa: BLE001 - unresolvable selector is a 404
         h.send_error(404, "unknown workspace")
         return True
@@ -2863,6 +2868,10 @@ def _serve_plugin_dist(h: Any, path: str, query: dict[str, str]) -> bool:
             or not (plugin_dir / MANIFEST_FILENAME).is_file():
         h.send_error(404, "unknown plugin")
         return True
+    # A plugin that may run something shows only the files that were agreed to.
+    agreed = copy_dir(ws, plugin_id)
+    if (agreed / MANIFEST_FILENAME).is_file():
+        plugin_dir = agreed
     _serve_jailed(h, plugin_dir / "dist", tail[len("dist"):],
                   csp=_PLUGIN_DIST_CSP)
     return True

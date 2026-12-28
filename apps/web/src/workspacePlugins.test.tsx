@@ -1,0 +1,102 @@
+import "./testing/domSetup.ts";
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { WorkspacePlugins } from "./components/WorkspacePlugins.tsx";
+import { createBridge } from "./plugins/bridge.ts";
+import { keepUnchanged } from "./plugins/usePlugins.ts";
+import type { LoadedPlugin } from "./plugins/types.ts";
+import type { KlankerInstance } from "./types/klanker.ts";
+
+const inst = { id: "local", kind: "local", name: "klanker", workspace: "", endpoint: { base_url: "http://127.0.0.1:8787" } } as unknown as KlankerInstance;
+const realFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = realFetch; });
+
+type Call = { verb: string; params: Record<string, unknown>; plugin_id?: string };
+
+function server(permissions?: unknown) {
+  const calls: Call[] = [];
+  let enabled = false;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const call = JSON.parse(String(init?.body)) as Call;
+    calls.push(call);
+    if (call.verb === "plugin.enable") enabled = true;
+    if (call.verb === "plugin.disable") enabled = false;
+    const result = call.verb === "plugin.list"
+      ? { plugins: [{ id: "demo", version: "1", trust_tier: "L2", enabled }] }
+      : call.verb === "plugin.get" ? { plugin: {}, manifest: {}, permissions } : {};
+    return new Response(JSON.stringify({ ok: true, result }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  return calls;
+}
+
+async function mount() {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  await act(async () => { root.render(<WorkspacePlugins inst={inst} workspaceId="w" />); });
+  await settle();
+  const el = (id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+  return {
+    el,
+    click: async (id: string) => { await act(async () => el(id)?.click()); await settle(); },
+    done: () => { act(() => root.unmount()); host.remove(); },
+  };
+}
+
+test("a plugin that runs a program starts only after the person agreed to exactly that", async () => {
+  const calls = server({ runs: "/opt/demo serve", secrets: ["DEMO_KEY"], digest: "abc" });
+  const page = await mount();
+  await page.click("plugin-switch-demo");
+  assert.ok(!calls.some((c) => c.verb === "plugin.enable"));
+  const text = page.el("plugin-permissions")?.textContent ?? "";
+  assert.ok(text.includes("/opt/demo serve") && text.includes("DEMO_KEY"));
+  await page.click("plugin-allow");
+  assert.deepEqual(calls.find((c) => c.verb === "plugin.enable")?.params, { plugin_id: "demo", accept: "abc" });
+  assert.equal(page.el("plugin-switch-demo")?.getAttribute("aria-checked"), "true");
+  assert.equal(page.el("plugin-permissions"), null);
+  await page.click("plugin-switch-demo");
+  assert.equal(page.el("plugin-switch-demo")?.getAttribute("aria-checked"), "false");
+  page.done();
+});
+
+test("a plugin without a program is switched on at once", async () => {
+  const calls = server();
+  const page = await mount();
+  await page.click("plugin-switch-demo");
+  assert.deepEqual(calls.find((c) => c.verb === "plugin.enable")?.params, { plugin_id: "demo" });
+  page.done();
+});
+
+test("every call from a plugin window names its plugin", async () => {
+  const calls = server();
+  const bridge = createBridge({ inst, workspaceId: "w", pluginId: "demo" });
+  await bridge.state.get("dev:x");
+  await bridge.synced.set("a", 1);
+  await bridge.jobs.call("x", {});
+  await bridge.capability.invoke("demo.sum", {});
+  assert.deepEqual(calls.map((c) => c.plugin_id), ["demo", "demo", "demo", "demo"]);
+});
+
+test("a plugin that stored nothing yet reads an empty value", async () => {
+  let code = "not_found";
+  globalThis.fetch = (async () => new Response(JSON.stringify({ ok: false, error: { code, message: "x" } }), { status: 404 })) as typeof fetch;
+  const bridge = createBridge({ inst, workspaceId: "w", pluginId: "demo" });
+  assert.deepEqual(await bridge.state.get("dev:x"), { value: null, rev: 0 });
+  code = "forbidden";
+  await assert.rejects(bridge.state.get("dev:x"));
+});
+
+test("an open plugin window stays when the list is read again", () => {
+  const plugin = (version: string): LoadedPlugin => ({
+    row: { id: "demo", version, trust_tier: "L2", enabled: true },
+    manifest: { schema: "plugin/v1", id: "demo", version, trust_tier: "L2" },
+    origin: "workspace",
+  });
+  const before = [plugin("1")];
+  assert.equal(keepUnchanged(before, [plugin("1")])[0], before[0]);
+  assert.notEqual(keepUnchanged(before, [plugin("2")])[0], before[0]);
+  assert.deepEqual(keepUnchanged(before, []), []);
+});

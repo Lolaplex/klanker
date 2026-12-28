@@ -4,14 +4,14 @@ area: serve
 needs: []
 accept: an installed plugin registers a capability, a chat turn calls it and gets the result, and uninstalling removes it without a restart
 surface: any
-status: open
+status: landed
 evidence: V
 provenance: kernel/plugins.py: a plugin provider has no invoker
 ---
 
 # plugin-invocation-bridge
 
-A plugin can bring a view and declare capabilities, but the kernel cannot run them: calling one answers `missing_capability`. So real functions still live in klanker code, and plugins stay pictures.
+A plugin could bring a view and declare capabilities, but the kernel could not run them. Now it brings one MCP server, which a person confirms once.
 
 ## Acceptance
 
