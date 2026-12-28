@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import React, { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { PowerComposer } from "./components/PowerComposer.tsx";
-import { MessageBubble, messageTelemetry, formatTelemetryDuration, formatTelemetryCost, formatMessageMetrics } from "./components/ChatConsole.tsx";
+import { MessageBubble, chatUsage, messageTelemetry, formatTelemetryDuration, formatTelemetryCost, formatMessageMetrics } from "./components/ChatConsole.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { mergeMessages } from "./chatSync.ts";
 import { readAlwaysShowTelemetry, writeAlwaysShowTelemetry, TELEMETRY_PREF_KEY, TELEMETRY_PREF_EVENT } from "./telemetryPref.ts";
@@ -303,5 +303,24 @@ describe("stable message telemetry (klanker#386)", () => {
     } finally {
       r.unmount();
     }
+  });
+});
+
+describe("usage of a whole chat", () => {
+  const row = (over: Partial<ChatMessage>) => ({ id: String(Math.random()), role: "klanker", content: "x", timestamp: "t", ...over }) as ChatMessage;
+  const usage = (tokensIn: number, tokensOut: number, costUsd: number) => ({ usage: { tokensIn, tokensOut, costUsd } });
+
+  it("adds up the answers and reads the trace where the answer itself lost its numbers", () => {
+    const messages = [
+      row({ role: "user", tokens_in: 999 } as Partial<ChatMessage>),
+      row({ timestamp: "a", tokens_in: 100, tokens_out: 10, cost_usd: 0.5 }),
+      row({ timestamp: "b" }),
+    ];
+    const turns = new Map([["a", usage(7, 7, 7)], ["b", usage(50, 5, 0.25)]]);
+    assert.deepEqual(chatUsage(messages, turns), { tokensIn: 150, tokensOut: 15, costUsd: 0.75 });
+  });
+
+  it("claims nothing when no answer reported usage", () => {
+    assert.equal(chatUsage([row({})], new Map()), null);
   });
 });
