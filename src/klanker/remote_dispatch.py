@@ -249,6 +249,23 @@ def dispatch_query_payload(query) -> dict:
     return {str(k): str(v) for k, v in (query or {}).items() if v}
 
 
+def _received_payload(handler, body: dict) -> dict:
+    """What the sender signed.
+
+    The relay writes the authenticated user into ``body`` before this gate
+    runs, so the digest only matches the bytes as they came in.
+    """
+    raw = getattr(handler, "received_body", None)
+    if isinstance(raw, bytes) and raw:
+        try:
+            received = json.loads(raw)
+        except ValueError:
+            return body
+        if isinstance(received, dict):
+            return received
+    return body
+
+
 def verify_incoming_dispatch(headers, body: dict | None, *,
                              action: str, ws_id: str, session_id: str,
                              nonces=None) -> tuple[bool, str]:
@@ -890,7 +907,7 @@ def remote_turn_dispatch(handler, path: str, body: dict) -> bool:
         # verify the signed envelope fail-closed before any forwarding or
         # execution decision. Missing signatures pass only in grace.
         ok, err = verify_incoming_dispatch(
-            handler.headers, body, action="turn",
+            handler.headers, _received_payload(handler, body), action="turn",
             ws_id=ws_id, session_id=session)
         if not ok:
             return _fail(handler, 403, error="dispatch_auth_failed",

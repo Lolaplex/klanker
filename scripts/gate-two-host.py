@@ -7,9 +7,11 @@ Real-process topology on one machine (loopback, free ports):
     A     -- `klanker serve` paired to hub (role=host device)
     B     -- `klanker serve` joined via ws invite (role=ws_member device)
 
-Scenarios (order matters — 2..5 build on the shared ws "alpha"):
+Scenarios (order matters — all after takeover build on the shared ws "alpha"):
 
     pair-isolation    fresh-pair A->hub; owner-fleet workspaces auto-replicate (OWN-2)
+    takeover          a chat goes on at the other computer; what both wrote
+                      without contact ends up in two chats, nothing is lost
     share-sync        invite->join only; turns on A+B; mem/cfg converge;
                       a 3rd ws-scoped non-member device probes every ACL (W02)
     divergence-scrub  B offline -> concurrent LWW + entity/attr scrubs ->
@@ -910,8 +912,100 @@ class Gate:
                    [d.get("id") for d in devices] == [self.dev_a],
                    f"devices={[d.get('id') for d in devices]}")
 
+    def s_takeover(self) -> None:
+        self.section("scenario 2 — continue a chat on the other computer")
+        node_a, node_h = self.nodes[A], self.nodes[HUB]
+        ws, sid = f"own{SUFFIX}", f"ses_own{SUFFIX}"
+        create_ws(node_a, ws, "own")
+
+        def texts(node: dict, session: str = sid) -> list:
+            return [m.get("text") for m in session_msgs(node, ws, session)]
+
+        def turn(node: dict, text: str) -> bool:
+            st, res = api(node, "POST", "/v1/turn", {
+                "message": text, "session": sid, "workspace": ws,
+                "provider": "echo", "user": "gate", "channel": "gate"},
+                timeout=120)
+            return self.check(f"turn '{text}' sent at {node['name']}",
+                              st == 200 and res.get("reply") == text,
+                              f"rc={st} {str(res)[:160]}")
+
+        def answered_at(node: dict, text: str) -> str:
+            return next((str(m.get("host") or "")
+                         for m in session_msgs(node, ws, sid)
+                         if m.get("text") == text
+                         and m.get("role") == "assistant"), "")
+
+        def take_over(node: dict) -> None:
+            lease_free(node_h, ws, sid, timeout=30)
+            st, res = api(node, "POST",
+                          f"/v1/workspaces/{ws}/sessions/{sid}/host",
+                          {"host": "self", "force": False}, timeout=60)
+            self.check(f"{node['name']} takes the chat over",
+                       st == 200 and not res.get("error"),
+                       f"rc={st} {str(res)[:160]}")
+
+        turn(node_a, "one")
+        self.check("the other computer has the chat", bool(poll(
+            lambda: texts(node_h).count("one") == 2 or None, timeout=60)),
+            f"hub={texts(node_h)}")
+        at_a = answered_at(node_a, "one")
+
+        take_over(node_h)
+        owner = poll(lambda: session_view(node_a, ws, sid).get("host") or None,
+                     timeout=60)
+        poll(lambda: session_view(node_a, ws, sid).get("host")
+             == session_view(node_h, ws, sid).get("host") or None, timeout=60)
+        self.check("both name the same new owner",
+                   session_view(node_a, ws, sid).get("host")
+                   == session_view(node_h, ws, sid).get("host") != "",
+                   f"first seen at A={owner}")
+        turn(node_h, "two")
+        turn(node_a, "three")
+        at_h = poll(lambda: answered_at(node_h, "three") or None, timeout=60)
+        self.check("a prompt typed at the old computer runs at the new one",
+                   bool(at_h) and at_h != at_a, f"ran at {at_h}, A={at_a}")
+        self.check("both show one chat in one order", bool(poll(
+            lambda: texts(node_a) == texts(node_h)
+            == ["one", "one", "two", "two", "three", "three"] or None,
+            timeout=60)), f"A={texts(node_a)} hub={texts(node_h)}")
+
+        # Back to A, then both go on without contact.
+        take_over(node_a)
+        poll(lambda: session_view(node_a, ws, sid).get("host")
+             == session_view(node_h, ws, sid).get("host") or None, timeout=60)
+        stop_serve(node_a)
+        take_over(node_h)
+        time.sleep(0.05)
+        turn(node_h, "at the hub")
+        trace_msg(node_a, ws, sid, "user", "offline question")
+        trace_msg(node_a, ws, sid, "assistant", "offline answer")
+        if not self.check("A is back", start_serve(node_a)):
+            return
+        want = ["one", "one", "two", "two", "three", "three"]
+
+        def branch(node: dict) -> str:
+            rows = _sql(node, ws,
+                        "SELECT DISTINCT e FROM v_current WHERE a='session:host'"
+                        " AND e LIKE 'session:ses_fork_%'", ())
+            return rows[0][0].split(":", 1)[1] if len(rows) == 1 else ""
+
+        for node in (node_a, node_h):
+            sid_b = poll(lambda node=node: branch(node) or None, timeout=90)
+            self.check(f"{node['name']}: the offline part is one chat of its own",
+                       bool(sid_b) and bool(poll(
+                           lambda node=node: texts(node, sid_b)
+                           == want + ["offline question", "offline answer"]
+                           or None, timeout=60)),
+                       f"{sid_b}={texts(node, sid_b) if sid_b else ''}")
+            self.check(f"{node['name']}: the chat itself goes on cleanly",
+                       bool(poll(lambda node=node: (lambda t: t.count("at the hub") == 2
+                                 and "offline question" not in t
+                                 and t[:6] == want or None)(texts(node)),
+                                 timeout=60)), f"{texts(node)}")
+
     def s_share_sync(self) -> None:
-        self.section("scenario 2 — share/invite + convergence")
+        self.section("scenario 3 — share/invite + convergence")
         node_a, node_b, node_h = self.nodes[A], self.nodes[B], self.nodes[HUB]
         if not self.ensure_alpha():
             self.check("alpha shared on all three nodes", False,
@@ -1164,7 +1258,7 @@ class Gate:
         return str(res.get("device_id")), str(res.get("token") or "")
 
     def s_divergence_scrub(self) -> None:
-        self.section("scenario 3 — offline divergence + scrub replay")
+        self.section("scenario 4 — offline divergence + scrub replay")
         node_a, node_b, node_h = self.nodes[A], self.nodes[B], self.nodes[HUB]
         if not self.ensure_alpha():
             self.check("alpha shared on all three nodes", False)
@@ -1363,7 +1457,7 @@ class Gate:
                    bool(refused))
 
     def s_bind_switch(self) -> None:
-        self.section("scenario 4 — bind / worktree / host switch")
+        self.section("scenario 5 — bind / worktree / host switch")
         node_a, node_b, node_h = self.nodes[A], self.nodes[B], self.nodes[HUB]
         if not self.ensure_alpha():
             self.check("alpha shared on all three nodes", False)
@@ -1679,7 +1773,7 @@ class Gate:
         self.check("session:host=dev_A after forced switch", bool(v))
 
     def s_revocation(self) -> None:
-        self.section("scenario 5 — revocation")
+        self.section("scenario 6 — revocation")
         node_a, node_b, node_h = self.nodes[A], self.nodes[B], self.nodes[HUB]
         if not self.ensure_alpha():
             self.check("alpha shared on all three nodes", False)
@@ -1794,6 +1888,7 @@ class Gate:
 
     SCENARIOS = {
         "pair-isolation": s_pair_isolation,
+        "takeover": s_takeover,
         "share-sync": s_share_sync,
         "divergence-scrub": s_divergence_scrub,
         "bind-switch": s_bind_switch,
