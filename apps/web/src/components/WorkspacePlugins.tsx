@@ -11,6 +11,14 @@ export interface PluginPermissions {
   connects?: string;
   secrets: string[];
   digest: string;
+  /** False when only the window may use the tools. */
+  agent_tools?: boolean;
+}
+
+interface OfferedPlugin {
+  id: string;
+  name: string;
+  version: string;
 }
 
 interface WorkspacePluginsProps {
@@ -23,6 +31,7 @@ interface WorkspacePluginsProps {
 export function WorkspacePlugins({ inst, workspaceId }: WorkspacePluginsProps) {
   useI18n();
   const [rows, setRows] = useState<PluginRow[]>([]);
+  const [offered, setOffered] = useState<OfferedPlugin[]>([]);
   const [asking, setAsking] = useState<{ id: string; wanted: PluginPermissions } | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -33,14 +42,16 @@ export function WorkspacePlugins({ inst, workspaceId }: WorkspacePluginsProps) {
   );
 
   const load = useCallback(async () => {
-    const res = await call<{ plugins?: PluginRow[] }>("plugin.list", {});
+    const res = await call<{ plugins?: PluginRow[]; available?: OfferedPlugin[] }>("plugin.list", {});
     setRows(res?.plugins ?? []);
+    setOffered(res?.available ?? []);
   }, [call]);
 
   useEffect(() => {
     setAsking(null);
     setError("");
     setRows([]);
+    setOffered([]);
     // A server without plugins answers with an error: then there are none.
     void load().catch(() => {});
   }, [load]);
@@ -77,7 +88,17 @@ export function WorkspacePlugins({ inst, workspaceId }: WorkspacePluginsProps) {
       await load();
     });
 
-  if (!rows.length) return null;
+  /** Take it from its package, new or in a newer version, and go straight on
+   *  to what it may do. */
+  const add = async (id: string) => {
+    await run(id, async () => {
+      await call("plugin.install", { package: id });
+      await load();
+    });
+    await switchOn(id);
+  };
+
+  if (!rows.length && !offered.length) return null;
   return (
     <SurfaceSection label={tr("In this workspace")} count={rows.length}>
       <ul className="flex flex-col gap-1.5" data-testid="workspace-plugins">
@@ -85,14 +106,19 @@ export function WorkspacePlugins({ inst, workspaceId }: WorkspacePluginsProps) {
           <li key={row.id} className="rounded-lg border border-subtle bg-surface/60 px-3 py-2">
             <div className="flex min-h-9 items-center gap-3">
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[12px] font-medium text-ink-primary">{row.id}</span>
+                <span className="block truncate text-[12px] font-medium text-ink-primary">{row.name || row.id}</span>
                 <span className="block truncate font-mono text-[10px] text-ink-dim">{row.version}</span>
               </span>
+              {row.update ? (
+                <button type="button" data-testid={`plugin-update-${row.id}`} disabled={busy === row.id} onClick={() => void add(row.id)} className={surfaceBtnClass}>
+                  {tr("Update to {version}", { version: row.update })}
+                </button>
+              ) : null}
               <button
                 type="button"
                 role="switch"
                 aria-checked={row.enabled}
-                aria-label={tr("Use {name}", { name: row.id })}
+                aria-label={tr("Use {name}", { name: row.name || row.id })}
                 data-testid={`plugin-switch-${row.id}`}
                 disabled={busy === row.id}
                 onClick={() => void (row.enabled ? switchOff(row.id) : switchOn(row.id))}
@@ -108,7 +134,9 @@ export function WorkspacePlugins({ inst, workspaceId }: WorkspacePluginsProps) {
                 {asking.wanted.secrets.length ? (
                   <p className="mt-1">{tr("It receives these stored keys: {names}", { names: asking.wanted.secrets.join(", ") })}</p>
                 ) : null}
-                <p className="mt-1">{tr("Agents can use its tools. Changes still ask for your approval.")}</p>
+                <p className="mt-1">{asking.wanted.agent_tools === false
+                    ? tr("Only this window uses its tools. Agents do not get them.")
+                    : tr("Agents can use its tools. Changes still ask for your approval.")}</p>
                 <div className="mt-2 flex gap-1.5">
                   <button
                     type="button"
@@ -125,6 +153,17 @@ export function WorkspacePlugins({ inst, workspaceId }: WorkspacePluginsProps) {
                 </div>
               </div>
             ) : null}
+          </li>
+        ))}
+        {offered.map((plugin) => (
+          <li key={plugin.id} className="flex min-h-9 items-center gap-3 rounded-lg border border-dashed border-subtle px-3 py-2">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[12px] font-medium text-ink-primary">{plugin.name}</span>
+              <span className="block truncate font-mono text-[10px] text-ink-dim">{plugin.version}</span>
+            </span>
+            <button type="button" data-testid={`plugin-add-${plugin.id}`} disabled={busy === plugin.id} onClick={() => void add(plugin.id)} className={surfaceBtnClass}>
+              {tr("Add")}
+            </button>
           </li>
         ))}
       </ul>

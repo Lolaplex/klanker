@@ -69,13 +69,16 @@
         "version": {"type": "string"},
         "trust_tier": {"$ref": "#/$defs/trust_tier"},
         "enabled": {"type": "boolean"},
-        "origin": {"type": "string", "enum": ["first-party", "workspace", "third-party"]}
+        "origin": {"type": "string", "enum": ["first-party", "workspace", "third-party"]},
+        "name": {"type": "string"},
+        "update": {"type": "string", "description": "Version the installed package offers, when it differs."}
       }
     },
     "install_params": {
       "type": "object",
-      "required": ["manifest"],
+      "oneOf": [{"required": ["manifest"]}, {"required": ["package"]}],
       "properties": {
+        "package": {"type": "string", "description": "Id of a plugin that an installed package offers, as listed under available in plugin.list. Also brings an installed one to the package's version."},
         "manifest": {"$ref": "#/$defs/manifest"},
         "source": {"type": "string", "description": "Provenance reference; verified before registration."}
       }
@@ -88,6 +91,7 @@
         "runs": {"type": "string"},
         "connects": {"type": "string"},
         "secrets": {"type": "array", "items": {"type": "string"}},
+        "agent_tools": {"type": "boolean", "description": "Whether agents get the tools too."},
         "digest": {"type": "string"}
       }
     },

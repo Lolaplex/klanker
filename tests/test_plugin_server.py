@@ -23,10 +23,14 @@ for line in sys.stdin:
     params = msg.get("params") or {}
     result = {"protocolVersion": "2025-06-18", "capabilities": {}}
     if msg["method"] == "tools/list":
-        result = {"tools": [{"name": n, "inputSchema": {"type": "object"}} for n in ("add", "whoami")]}
+        result = {"tools": [{"name": n, "inputSchema": {"type": "object"}} for n in ("add", "whoami", "where")]}
     if msg["method"] == "tools/call":
         args = params["arguments"]
-        text = str(args["a"] + args["b"]) if params["name"] == "add" else os.environ.get("DEMO_KEY", "")
+        text = {
+            "add": lambda: str(args["a"] + args["b"]),
+            "whoami": lambda: os.environ.get("DEMO_KEY", ""),
+            "where": lambda: os.environ.get("AGENTS_WORKSPACE", ""),
+        }[params["name"]]()
         result = {"content": [{"type": "text", "text": text}]}
     print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}), flush=True)
 '''
@@ -76,7 +80,7 @@ def manifest(tmp_path):
         "id": "demo",
         "version": "1.0.0",
         "trust_tier": "L2",
-        "provides": [{"id": "demo.sum", "tool": "add"}, {"id": "demo.key", "tool": "whoami"}],
+        "provides": [{"id": "demo.sum", "tool": "add"}, {"id": "demo.key", "tool": "whoami"}, {"id": "demo.where", "tool": "where"}],
         "server": {"command": sys.executable, "args": [str(script)], "env": {"DEMO_KEY": "${DEMO_SECRET}"}},
     }
 
@@ -117,7 +121,7 @@ def test_a_tool_runs_after_the_person_agreed(host, manifest, monkeypatch):
     key = _invoke(kernel, "capability.invoke", {"capability_id": "demo.key", "params": {}})
     assert _text(key) == "s3cret"
     # The secret itself is never written down.
-    assert _config(host)["plugin-demo"]["env"] == {"DEMO_KEY": "${DEMO_SECRET}"}
+    assert _config(host)["plugin-demo"]["env"] == {"DEMO_KEY": "${DEMO_SECRET}", "AGENTS_WORKSPACE": WS}
 
 
 def test_the_agent_gets_the_same_tool(host, manifest, monkeypatch):
@@ -150,6 +154,17 @@ def test_one_workspace_does_not_switch_on_another(host, manifest):
     assert _code(_sum(kernel, ws="other")) == "missing_capability"
     _ok(_invoke(kernel, "plugin.uninstall", {"plugin_id": "demo"}, ws="other"))
     assert _text(_sum(kernel)) == "5"
+
+
+def test_the_server_works_in_the_workspace_of_its_plugin(host, manifest, monkeypatch):
+    """One process serves many workspaces, its own environment names only one."""
+    monkeypatch.setenv("AGENTS_WORKSPACE", WS)
+    kernel = _kernel(host)
+    for name in (WS, "other"):
+        _switch_on(kernel, manifest, ws=name)
+    for name in (WS, "other"):
+        assert _text(_invoke(kernel, "capability.invoke", {"capability_id": "demo.where", "params": {}}, ws=name)) == name
+        assert _config(host, name)["plugin-demo"]["env"]["AGENTS_WORKSPACE"] == name
 
 
 def test_a_changed_server_is_never_run(host, manifest):

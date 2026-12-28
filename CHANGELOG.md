@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Voice has one path (`speech.py`): agents-ears listens, agents-voice speaks, for the voice verbs, the setup check, Telegram and the web. The provider chosen in the setup is saved in these packages, so it applies everywhere.
 
 ### Fixed
+- The server of a plugin always works in the workspace of its plugin. Calls from a window went to the default workspace.
 - A plugin window acts only with the rights of its plugin, no longer with those of the person who has it open. Switching a plugin on in one workspace no longer switches it on in others. Files a window loads come from its own workspace.
 - Subscribers of the event stream receive only the topics they asked for. The app read the plugin list again at every event and reloaded open plugin windows.
 - The start log no longer reports kept memory files as dropped.
@@ -26,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `klanker doctor` warns when messages to agents are waiting while automatic answers are off (`KLANKER_A2A_DISPATCH`), instead of reporting a pass.
 
 ### Added
+- Installed packages can bring a plugin (entry point `klanker.plugins`). The plugin page offers it, adds it with one click and says when the package has another version. The first one is the calendar of `agents-calendar`.
+- A plugin window can ask for the language and colours of the app (`ui.context`).
 - A plugin can run code: its manifest names one MCP server (`server`), the plugin page shows what it starts and which stored keys it receives, and after one confirmation agents and the plugin's own window use its tools. Agents cannot confirm, only the files that were confirmed are run and shown, and switching off stops the program. `klanker plugin enable` asks the same, `--yes` agrees.
 - Messages to agents that wait because automatic answers are switched off say so in the inbox, with the setting to remove.
 - Files of any size in the chat: large ones are sent ahead of the message instead of inside it. Sent files stay with their message after a reload and on other devices, and the workbench lists all files of a chat. Before, the real limit was about 12 MB and a reload showed only a path.

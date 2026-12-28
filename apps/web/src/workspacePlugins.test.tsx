@@ -15,16 +15,18 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 type Call = { verb: string; params: Record<string, unknown>; plugin_id?: string };
 
-function server(permissions?: unknown) {
+function server(permissions?: unknown, offered = false) {
   const calls: Call[] = [];
   let enabled = false;
+  let installed = !offered;
   globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
     const call = JSON.parse(String(init?.body)) as Call;
     calls.push(call);
     if (call.verb === "plugin.enable") enabled = true;
     if (call.verb === "plugin.disable") enabled = false;
+    if (call.verb === "plugin.install") installed = true;
     const result = call.verb === "plugin.list"
-      ? { plugins: [{ id: "demo", version: "1", trust_tier: "L2", enabled }] }
+      ? { plugins: installed ? [{ id: "demo", version: "1", trust_tier: "L2", enabled }] : [], available: installed ? [] : [{ id: "demo", name: "Demo", version: "1" }] }
       : call.verb === "plugin.get" ? { plugin: {}, manifest: {}, permissions } : {};
     return new Response(JSON.stringify({ ok: true, result }), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
@@ -99,4 +101,14 @@ test("an open plugin window stays when the list is read again", () => {
   assert.equal(keepUnchanged(before, [plugin("1")])[0], before[0]);
   assert.notEqual(keepUnchanged(before, [plugin("2")])[0], before[0]);
   assert.deepEqual(keepUnchanged(before, []), []);
+});
+
+test("a plugin from a package is added and then asks what it may do", async () => {
+  const calls = server({ runs: "demo mcp", secrets: [], digest: "abc" }, true);
+  const page = await mount();
+  await page.click("plugin-add-demo");
+  assert.deepEqual(calls.find((c) => c.verb === "plugin.install")?.params, { package: "demo" });
+  assert.ok(page.el("plugin-permissions"));
+  assert.ok(!calls.some((c) => c.verb === "plugin.enable"));
+  page.done();
 });

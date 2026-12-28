@@ -1,5 +1,6 @@
 import { api } from "../services/api";
 import type { KlankerInstance } from "../types/klanker";
+import { activeLang } from "../i18n";
 import { createBridge, type PluginBridge } from "./bridge";
 import {
   renderKind,
@@ -291,10 +292,23 @@ export class PluginHost {
   }
 }
 
+/** Language and colours of the app, so a window can look like a part of it. */
+function uiContext(): { lang: string; theme: string; colors: Record<string, string> } {
+  const root = document.documentElement;
+  const style = getComputedStyle(root);
+  const names = ["bg-main", "bg-surface", "bg-hover", "border-subtle", "border-strong", "ink-primary", "ink-secondary", "ink-dim", "accent", "accent-ink", "danger"];
+  return {
+    lang: activeLang(),
+    theme: root.dataset.theme === "light" ? "light" : "dark",
+    colors: Object.fromEntries(names.map((name) => [name, `rgb(${style.getPropertyValue(`--${name}-rgb`).trim()})`])),
+  };
+}
+
 /** postMessage JSON-RPC surface for iframe plugins — same methods as the
  *  shadow-wc bridge, namespaced `state.get`/`stream.subscribe` style. */
 async function bridgeRpc(bridge: PluginBridge, method: string, params: Record<string, unknown>): Promise<unknown> {
   switch (method) {
+    case "ui.context": return uiContext();
     case "state.get": return bridge.state.get(String(params.key ?? ""));
     case "state.set": return bridge.state.set(String(params.key ?? ""), params.value, params.expectedRev as number | undefined);
     case "synced.get": return bridge.synced.get(String(params.key ?? ""));

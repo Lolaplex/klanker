@@ -85,6 +85,9 @@ export interface PluginRow {
   trust_tier: string;
   enabled: boolean;
   origin?: string;
+  name?: string;
+  /** Another version its package offers. */
+  update?: string;
 }
 
 export type PluginOrigin = "first-party" | "workspace";
