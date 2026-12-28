@@ -26,3 +26,5 @@ Done: "tell me when X changes" for public web pages, files and folders (`watch.p
 Open: mail and webhook as sources. Seen on a phone. A web watch fired by the owner host while the creating device is off.
 
 Seen on real devices: a workspace names one device that runs its schedules. While that device is off, nothing fires, and no other device takes over. The answer to a new reminder now says that another computer must be on.
+
+Personal reminders follow the device of the home workspace now, and a computer that was off learns about a new device when it returns. Open: that device can only be changed in the data, not in the interface.

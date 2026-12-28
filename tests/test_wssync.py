@@ -2006,6 +2006,33 @@ def test_hub_echoes_to_sender_when_membership_widened(tmp_path, monkeypatch):
     _close_runtime(rt)
 
 
+@_POLICY
+def test_returning_device_learns_that_the_owner_changed(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_workspace import Host
+    from klanker import wssync
+    from klanker.wssync import SyncRuntime
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(wssync, "_device_role", lambda _device: "host")
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+    frame = {"ws": "w1", "label": "v1", "owner": "dev-a", "sync_hosts": ["dev-a", "dev-b"]}
+    hub.ws_handler("dev-a", "ws:announce", {**frame, "seq": 1})
+    host.update_workspace("w1", execution={"owner": host.host_id()})
+    rt._reconcile_shares()  # dev-a is off and never gets this one
+    hub.published.clear()
+    hub.ws_handler("dev-a", "ws:announce", {
+        **frame, "sync_hosts": ["dev-a", "dev-b", host.host_id()], "seq": 2})
+    assert host.workspace("w1").execution["owner"] == host.host_id()
+    told = [p[2]["owner"] for p in hub.published
+            if p[0] == "dev-a" and p[1] == "ws:announce"]
+    assert told == [host.host_id()]
+    _close_runtime(rt)
+
+
 # ---------- W16E trace-event sync hardening --------------------------------
 
 

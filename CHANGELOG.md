@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Voice has one path (`speech.py`): agents-ears listens, agents-voice speaks, for the voice verbs, the setup check, Telegram and the web. The provider chosen in the setup is saved in these packages, so it applies everywhere.
 
 ### Fixed
+- Personal reminders run on the device that runs the schedules of the home workspace. Before, the first device in the list was chosen, even one that no longer exists, and then none of them ever fired.
+- A computer that was off while the device for the schedules changed learns about it when it comes back. Otherwise both would have run the same schedule.
 - Looking at the changes of a chat no longer locks its repository. The list refreshes every few seconds and could make a git command of an agent fail.
 - The server of a plugin always works in the workspace of its plugin. Calls from a window went to the default workspace.
 - A plugin window acts only with the rights of its plugin, no longer with those of the person who has it open. Switching a plugin on in one workspace no longer switches it on in others. Files a window loads come from its own workspace.
