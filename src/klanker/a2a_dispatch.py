@@ -810,7 +810,7 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900, watch=Non
         if turn_mode not in ("ask", "plan", "bypass"):
             turn_mode = ""
         turn_kwargs: dict = {
-            key: str(metadata[key]) for key in ("provider", "model", "reasoning", "thought_level")
+            key: str(metadata[key]) for key in ("provider", "model", "reasoning", "thought_level", "speed")
             if delegated and metadata.get(key)
         }
         if not delegated:

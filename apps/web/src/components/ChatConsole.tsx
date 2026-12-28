@@ -80,6 +80,8 @@ interface ChatConsoleProps {
   pick?: ChatPick;
   executionOptions?: ExecutionOptions;
   onExecutionOptionsChange?: (patch: Partial<ExecutionOptions>) => void;
+  helperPick?: ChatPick;
+  onPickHelpers?: (p: ChatPick) => void;
   onPick?: (p: ChatPick) => void;
   /** Starred {provider,model} rows shown on top of the picker. */
   favorites?: ModelPick[];
@@ -157,6 +159,8 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   pick,
   executionOptions,
   onExecutionOptionsChange,
+  helperPick,
+  onPickHelpers,
   favorites = [],
   onPick,
   onStar,
@@ -615,6 +619,8 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       pickProvider={pick?.provider}
       executionOptions={executionOptions}
       onExecutionOptionsChange={onExecutionOptionsChange}
+      helperPick={helperPick}
+      onPickHelpers={onPickHelpers}
       sttConfigured={sttConfigured}
       sttReason={sttReason}
       hostSelector={hostSelector}

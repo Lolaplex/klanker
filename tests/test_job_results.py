@@ -222,3 +222,23 @@ def test_built_in_roles_come_once(ws):
     path.unlink()
     staff.introduce(ws)
     assert not path.exists(), "a deleted role stays deleted"
+
+
+def test_helpers_run_on_the_model_a_person_set_for_them(host, ws, conn, monkeypatch):
+    from agents_relay import providers_api
+
+    user = providers_api.resolve_pick_user("")
+    _turn(ws, user_id=user)
+    assert _metadata(conn, _order(ws, conn))["metadata"]["model"] == "m1"
+    providers_api.set_user_pick(providers_api.helper_key(user), "p2", "small", options={"reasoning": "low"})
+    job = _order(ws, conn, brief="something else")
+    sent = _metadata(conn, job)["metadata"]
+    assert (sent["provider"], sent["model"], sent["reasoning"]) == ("p2", "small", "low")
+    order = supervisor_for(ws).get_run(job["task_id"])["turns"][0]
+    assert order["model"] == "small", "the job says what it runs on"
+    asked = _order(ws, conn, brief="a hard one", provider="p3", model="big")
+    assert _metadata(conn, asked)["metadata"]["model"] == "big", "the call wins"
+    providers_api.set_user_pick(providers_api.helper_key(user), "acp.devin", "swe", options={
+        "thought_level": "high", "speed": "standard"})
+    sent = _metadata(conn, _order(ws, conn, brief="and another"))["metadata"]
+    assert (sent["provider"], sent["thought_level"], sent["speed"]) == ("acp.devin", "high", "standard")

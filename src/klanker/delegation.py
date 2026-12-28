@@ -19,6 +19,7 @@ closed), so a policy-resolution error can never leak the plane.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import subprocess
@@ -30,6 +31,8 @@ from typing import Any, Callable
 
 from .a2a_ops import A2AOperationError, create_a2a_message
 from .specialists import get_specialist, main_client_persona_id
+
+log = logging.getLogger(__name__)
 
 
 class DelegationError(Exception):
@@ -385,19 +388,44 @@ def supervise_delegation(
             pass
 
 
+def _helper_pick(request: dict) -> dict:
+    """What the person behind ``request`` chose for helpers, or ``{}``."""
+    from agents_relay import providers_api
+
+    read = getattr(providers_api, "helper_pick", None)
+    if read is None:  # relay without the setting
+        return {}
+    try:
+        pick = read(providers_api.resolve_pick_user(str(request.get("user_id") or request.get("user") or "")))
+    except providers_api.ProviderError as exc:
+        log.warning("model for helpers unknown: %s", exc)
+        return {}
+    return pick if pick.get("provider") else {}
+
+
 def _execution_choice(row: dict, request: dict, provider: str, model: str,
                       reasoning: str) -> dict[str, str]:
-    """Model and effort of one job: the call, else the role, else the lead's turn."""
+    """Model and effort of one job.
+
+    The call wins, then the role, then the model the person set for helpers,
+    then the lead's own turn.
+    """
+    helpers: dict = {}
     if provider or model:
         pick = {"provider": provider or str(row.get("provider") or request.get("provider") or ""),
                 "model": model}
     elif row.get("provider") or row.get("model"):
         pick = {"provider": str(row.get("provider") or ""), "model": str(row.get("model") or "")}
     else:
-        pick = {key: str(request.get(key) or "") for key in ("provider", "model")}
+        helpers = _helper_pick(request)
+        source = helpers or request
+        pick = {key: str(source.get(key) or "") for key in ("provider", "model")}
     acp = pick["provider"].startswith("acp")
-    effort = reasoning or str(request.get("thought_level" if acp else "reasoning") or "")
+    options = helpers.get("options") or {} if helpers else request
+    effort = reasoning or str(options.get("thought_level" if acp else "reasoning") or "")
     pick["thought_level" if acp else "reasoning"] = effort
+    if acp and helpers:
+        pick["speed"] = str(options.get("speed") or "")
     return {key: value for key, value in pick.items() if value}
 
 
@@ -511,14 +539,16 @@ def delegate_task(
         title=title or job_title(brief, fallback=f"delegation {task_id}"),
         persona=specialist, session_id=f"a2a-{conversation}", mode="background",
         status="queued", pid=0)
+    row = get_specialist(ws, specialist)
+    choice = _execution_choice(row or {}, request, provider, model, reasoning)
     progress_job(ws, task_id, turn_entry={
-        "kind": "order", "session": origin_session, "round": rounds, "text": brief, "ts": time.time()})
+        "kind": "order", "session": origin_session, "round": rounds, "text": brief, "ts": time.time(),
+        "model": choice.get("model") or choice.get("provider") or ""})
 
     def _job_blocked(summary: str) -> None:
         progress_job(ws, task_id, status="blocked", step_summary=summary,
                      error=summary)
 
-    row = get_specialist(ws, specialist)
     if row is None:
         summary = f"unknown specialist: {specialist}"
         _job_blocked(summary)
@@ -556,7 +586,7 @@ def delegate_task(
                 "mission_id": mission_id,
                 "task_id": task_id,
                 "privacy": "brief-only",
-                **_execution_choice(row, request, provider, model, reasoning),
+                **choice,
                 **({"turn_mode": turn_mode} if turn_mode else {}),
             },
             now=now,

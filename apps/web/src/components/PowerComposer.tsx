@@ -108,6 +108,8 @@ export function PowerComposer(props: {
   steerNote?: string;
   executionOptions?: ExecutionOptions;
   onExecutionOptionsChange?: (patch: Partial<ExecutionOptions>) => void;
+  helperPick?: ModelPick;
+  onPickHelpers?: (p: ModelPick) => void;
   files: OutAttachment[];
   /** Why a picked file was not attached. */
   fileProblem?: string;
@@ -146,7 +148,7 @@ export function PowerComposer(props: {
     instance, input: externalInput, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
     files, fileProblem, setFiles, textareaRef, fileRef, isLoading, canStop = isLoading, sendHold, displaySpeaker,
     session, workspace, persona, providers = [], pickProvider, onSteer, onStop, onOpenLiveVoice, steerNote,
-    executionOptions, onExecutionOptionsChange,
+    executionOptions, onExecutionOptionsChange, helperPick, onPickHelpers,
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
     sttConfigured = null, sttReason = null, hero = false, hostSelector = null,
@@ -794,6 +796,8 @@ export function PowerComposer(props: {
             onRefresh={onRefreshProviders}
             onOpenSettings={onOpenProviderSettings}
             onExecutionOptionsChange={onExecutionOptionsChange}
+            helperPick={helperPick}
+            onPickHelpers={onPickHelpers}
             hostSelector={hostSelector}
           />
           <div className="ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1.5">
