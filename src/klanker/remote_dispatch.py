@@ -461,6 +461,10 @@ def _resolve_target(session_id: str, ws_id: str, *,
     The second step gives chats from before owners were recorded the machine
     that holds their history. It only ever names the owner's own machines.
     """
+    from agents_relay.temporary import is_temporary
+
+    if is_temporary(session_id):
+        return ""  # never leaves the computer the person talks to
     state = _session_state(session_id, ws_id)
     bound = str(state.get("host") or "").strip()
     if bound:
@@ -482,7 +486,9 @@ def _claim_session(ws, session: str) -> None:
 
     Runs under the turn lease, so two devices cannot claim at once.
     """
-    if not _owner_applies(ws):
+    from agents_relay.temporary import is_temporary
+
+    if is_temporary(session) or not _owner_applies(ws):
         return
     from agents_store.db import connect
 

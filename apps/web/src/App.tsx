@@ -120,6 +120,8 @@ import type { WorkspaceTab } from "./components/WorkspaceModal";
 import { useKeyboardViewport } from "./hooks/useKeyboardViewport";
 import { useInstances } from "./hooks/useInstances";
 import { usePersistChats } from "./hooks/usePersistChats";
+import { useTemporaryChat } from "./hooks/useTemporaryChat";
+import { TemporaryChat } from "./components/TemporaryChat";
 import { useRelayEvents } from "./hooks/useRelayEvents";
 import { useSyncStatus } from "./hooks/useSyncStatus";
 import { applySavedWorkspaceRow, useSidebarTree } from "./hooks/useSidebarTree";
@@ -1040,6 +1042,15 @@ export function App() {
 
   const bucket = selKey ? chats[selKey] : undefined;
   const openChat = bucket?.items.find((item) => item.id === bucket.openId) ?? bucket?.items[0] ?? null;
+  const { setTemporary } = useTemporaryChat({
+    inst: activeInstance,
+    ws: selWs,
+    persona: selPersona || "default",
+    selKey,
+    openChat,
+    setChats,
+    onProblem: (text) => pushToast(text, "error"),
+  });
   // The badge counts topics with news, so opening one lowers it. Older relays
   // have no topic projection: there it falls back to the running jobs.
   const openTopicKey = openChat?.session ? sessionReadKey(selWs, openChat.session) : "";
@@ -1720,7 +1731,9 @@ export function App() {
       const current = normBucket(prev[key] ?? loadBucket(key) ?? EMPTY_BUCKET);
       const draft = current.items.find((i) => i.draft);
       if (draft) {
-        return current.openId === draft.id ? prev : { ...prev, [key]: { ...current, openId: draft.id } };
+        if (current.openId === draft.id && !draft.temporary) return prev;
+        const items = current.items.map((i) => (i.id === draft.id ? { ...i, temporary: undefined } : i));
+        return { ...prev, [key]: { openId: draft.id, items } };
       }
       const id = crypto.randomUUID();
       return {
@@ -2123,6 +2136,10 @@ export function App() {
     const chat = openChat;
     if (!ws || !chat || hostSwitching) return;
     if (chatHostBinding.kind === "locked") return;
+    if (chat.temporary) {
+      pushToast(tr("A temporary chat stays on the computer you are connected to."), "info");
+      return;
+    }
     // Draft chat: mint the session now so the bind has a server-side
     // target — the first send then rides the freshly bound host. The item
     // leaves draft state so normBucket keeps the session on reload.
@@ -2300,6 +2317,7 @@ export function App() {
       shellMode === "orchestrator"
       && primaryView === "herder"
       && !activeTopic
+      && !chat.temporary
       && !asCommand
       && trimmedText
       && !trimmedText.startsWith("/")
@@ -2406,7 +2424,13 @@ export function App() {
     }
 
     const chatId = chat.id;
-    const session = chat.session || mintSessionId();
+    if (chat.temporary && attachments?.some((a) => a.file)) {
+      const own = chat.id;
+      setChats((prev) => mapChat(prev, selKey, own, (item) => ({ ...item, input: text })));
+      pushToast(tr("In a temporary chat, files can have 8 MB together. Larger ones would be stored in the workspace."), "info");
+      return;
+    }
+    const session = chat.session || mintSessionId(chat.temporary);
     // One live turn per (ws, session) — other sessions in the same bucket
     // stay sendable (klanker#150).
     const bk = busyKey(effectiveSelWs, session);
@@ -3856,6 +3880,13 @@ export function App() {
                     onInput={setOpenChatInput}
                     onSendMessage={handleSendMessage}
                     onStop={handleStop}
+                    temporaryNote={!activeTopic && shellMode !== "orchestrator" && (openChat?.temporary || !openChat?.session) ? (
+                      <TemporaryChat
+                        on={!!openChat?.temporary}
+                        agent={(displayedChatPick?.provider || "").startsWith("acp.") ? displayedChatPick!.provider.slice(4) : ""}
+                        onChange={openChat?.session ? undefined : setTemporary}
+                      />
+                    ) : null}
                     topicBanner={activeTopic && openChat?.session === activeTopic.sessionId ? {
                       title: activeTopic.title,
                       ...(jobTopic

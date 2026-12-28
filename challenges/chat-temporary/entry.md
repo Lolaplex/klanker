@@ -20,3 +20,7 @@ Compare store, traces and memory before and after such a chat, on two devices.
 ## Notes
 
 Must also cover the session files of external agents, or say honestly that it does not.
+
+Done: a switch in the empty chat. The id of the chat (`ses_tmp…`) decides where everything goes, so no later answer can store something by accident. Measured with a real model on one computer: after leaving, neither the text nor the chat is in any file of the host folder; only the id is in the request log.
+
+Open: the same look on a second device, and a chat with an external agent. Its own files are not covered, the interface says so.

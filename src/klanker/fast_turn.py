@@ -871,6 +871,12 @@ def try_fast_turn(
     if cancel.is_set():
         return False
 
+    from agents_relay.temporary import is_temporary
+
+    if is_temporary(getattr(params, "session", "")):
+        # This path writes into the workspace; a temporary chat must not.
+        return False
+
     # 1. Cheap pre-checks before touching disk or imports.
     if getattr(params, "attachments", ()):
         return False

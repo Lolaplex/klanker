@@ -719,6 +719,11 @@ def session_bind_gate(session_id: str, tool: str = "",
     session_id = str(session_id or "").strip()
     if not session_id:
         return _bind_declined()
+    from agents_relay.temporary import is_temporary
+
+    if is_temporary(session_id):
+        # It lives and ends on this computer, there is nothing to look up later.
+        return {"bound": True, "workdir": "", "already_bound": True}
     try:
         host = Host.from_env()
         ws_id = os.environ.get("AGENTS_WORKSPACE", "").strip()

@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `klanker doctor` warns when messages to agents are waiting while automatic answers are off (`KLANKER_A2A_DISPATCH`), instead of reporting a pass.
 
 ### Added
+- Temporary chats: a switch in the empty chat. Nothing of it is kept or remembered, it stays on the computer you are connected to, and it is deleted when you leave it. Memory, reminders and handing out work are off in it.
 - The reviewer looks from three sides: the system, the person using it, and the effort. Workspaces with the old wording get the new one, unless somebody changed it.
 - A reminder set in a workspace whose schedules run on another computer says so.
 - The details of an answer also show what the whole chat has used so far.

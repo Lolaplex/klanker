@@ -20,3 +20,5 @@ Run on ten past changes: how many known problems are found, how many findings ar
 ## Notes
 
 Generic roles belong here, the taste of one person stays in their own profile. Built on the reviewer role of the orchestrator, not beside it.
+
+Tried twice with a real model: a line in the prompt of the lead does not make it hand a finished change to the reviewer. The line was removed. If the check should happen by itself, the program has to start it, not the prompt.
