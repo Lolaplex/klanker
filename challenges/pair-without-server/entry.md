@@ -21,4 +21,6 @@ Two real computers in one network, no third machine: pair, write on both, switch
 
 Built: "Show a code" makes the local server listen on the network and puts the reachable address into the code. Measured with two servers on one computer over its network address: pairing, takeover, offline and back.
 
-Open: the address of the other computer is stored once, so a new address breaks the pair; the Windows firewall; the words in the interface when the other computer cannot be reached; a run on two real computers.
+A computer whose partner got a new address looks for it in its own network after a few failed connects (agents-relay `relocate.py`). The partner has to sign the address it was reached at with the key from pairing.
+
+Open: the Windows firewall; the words in the interface when the other computer cannot be reached; a run on two real computers.

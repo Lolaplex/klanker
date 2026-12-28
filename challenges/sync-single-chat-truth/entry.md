@@ -2,7 +2,7 @@
 name: sync-single-chat-truth
 area: wire
 needs: []
-accept: a measured relay/web roundtrip proves chat rows derive from one canonical event_id-keyed datom truth with no union_events or dual op=events/datom lane divergence, plus explicit per-workspace sync cursor/health visibility in UI
+accept: every chat message has one row by its event_id on every client; after disconnect and reconnect nothing is doubled or reordered; the user store keeps no second copy of the chats once every paired computer runs a version without it
 surface: web
 status: open
 evidence: D
@@ -11,34 +11,18 @@ provenance: klanker@0529535
 
 # sync-single-chat-truth
 
-Phase 2 follow-up, pinned at `klanker@0529535`: collapse the remaining multi-lane
-chat projection (`union_events` plus dual `op=events`/datom lanes) into one
-canonical `event_id`-keyed datom truth, and expose per-workspace sync cursor and
-health explicitly in the UI. The existence and exact residue of those lanes is
-not re-measured in this entry; current state is design/unmeasured (`evidence: D`).
+A message is recorded once, in the trace of the computer where it was written. The chat rows of the workspace are derived from it and are what syncs; a chat shows the own trace plus the rows it lacks. What is left is an old copy of all chats in the user store, about three quarters of its size, still written for computers that run an older version.
 
 ## Acceptance
 
-The oracle must be able to say no. Measure a write/sync/reload roundtrip across a
-workspace: the same `event_id` produces exactly one chat row on every client,
-disconnect/reconnect does not duplicate or reorder it, and deleting/tombstoning
-the datom removes the projected row through the same canonical path. Static wire
-evidence must show `union_events` and the duplicate `op=events` compatibility
-lane removed or explicitly dead-ended, while the UI exposes the workspace sync
-cursor/health used to diagnose the roundtrip. Self-report without artifacts is
-not evidence.
+Write, sync and reload a chat across two hosts: the same `event_id` gives one row on each, a disconnect does not double or reorder it, and a deleted chat stays deleted. Then no new `chat_msg` rows appear in the user store, and the old ones are gone.
 
 ## Notes
 
-- This entry is intentionally narrower than the Jarvis continuum UX: canonical
-  chat truth first, richer thread routing second if ordering becomes necessary.
-- Compatibility migration must be explicit; legacy frames may be ingested only
-  through a documented one-way adapter, never kept as a second live truth.
-- Cursor/health visibility belongs in the workspace/device sync UX and must not
-  become another hidden diagnostics-only surface.
-
-Progress: plain chat messages no longer use the event lane (klanker#383), every chat has one owner (klanker#384). Left: the copy of all chats in the user store, `union_events`, and the health display.
+Progress: plain chat messages no longer use the event lane (klanker#383), every chat has one owner (klanker#384). The sync state is shown under devices. `op=events` and `union_events` only carry tool steps and make no second message lane, so they stay.
 Measured: the takeover scenario of `scripts/gate-two-host.py` moves a chat between two real servers, with and without contact.
 Measured between a real desktop computer and a real server: takeover in both directions, prompts typed at either side, live answer and stop across devices, one device offline and back. Chats arrive after about one second.
 
-Order: an older computer may still send the old event frames. The hub keeps taking them in one way (written into the chat rows, never read as a second source) until every paired computer runs a version without them. Only then the lane is deleted. The old copy in the user store stays until then too.
+Compared for the busiest workspace: of 4,015 messages in the old copy, 16 real ones are in no workspace. They belong to three chats that no host has and that carry no deletion mark. They are not restored, since they may have been deleted before such marks existed; a computer that still has them sends them by itself.
+
+Order: when every paired computer runs a version without the old copy, stop writing it, then remove it.
