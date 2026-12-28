@@ -110,6 +110,22 @@ function buttonWithText(text: string): HTMLButtonElement {
 }
 
 describe("AgentThreadsPanel", () => {
+  it("says so when messages wait because agents do not answer here", async () => {
+    const waiting = { ...THREADS.threads[0], status: "pending", messages: [{ ...THREADS.threads[0].messages[0], claim_state: "pending" }] };
+    for (const [answers, shown] of [[false, true], [true, false]] as const) {
+      clearSWRCache();
+      const stub = stubFetch((url) => url.includes("/a2a/threads") ? jsonRes({ ...THREADS, answers, threads: [waiting] }) : null);
+      const r = await renderInDom(React.createElement(AgentThreadsPanel, { instance: inst, workspace: "alpha", personas: [] }));
+      try {
+        await until(() => r.html().includes("inspect the failing job"), "threads shown");
+        assert.equal(!!document.querySelector("[data-testid=a2a-waiting]"), shown);
+      } finally {
+        r.unmount();
+        stub.restore();
+      }
+    }
+  });
+
   it("renders kill switch, thread route, hop badge, status, preview and retry affordance", async () => {
     const stub = stubFetch(a2aHandler);
     const r = await renderInDom(

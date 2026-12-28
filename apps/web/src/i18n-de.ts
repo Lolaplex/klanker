@@ -470,6 +470,7 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "Select link {id}": "Link {id} auswählen",
   "This browser cannot open HEIC photos. Send it as JPEG.": "Dieser Browser kann HEIC-Fotos nicht öffnen. Schick es als JPEG.",
   "Sending {name} ({size})…": "Sende {name} ({size})…",
+  "{count} waiting: agents do not answer on their own here (KLANKER_A2A_DISPATCH=0). Remove the setting and restart Klanker.": "{count} wartend: Agenten antworten hier nicht von selbst (KLANKER_A2A_DISPATCH=0). Entferne die Einstellung und starte Klanker neu.",
   "Files of this chat": "Dateien dieses Chats",
   "Stopped before it was sent.": "Abgebrochen, bevor sie gesendet war.",
   "The connection broke off. Send it again.": "Die Verbindung ist abgebrochen. Schick sie noch einmal.",

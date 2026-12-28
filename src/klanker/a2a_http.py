@@ -7,6 +7,7 @@ from typing import Any
 from agents_store.db import connect
 from agents_wire.a2a import A2AWireError
 
+from .a2a_dispatch import a2a_dispatch_enabled
 from .a2a_ops import (
     A2AOperationError,
     conversation_pause_state,
@@ -97,6 +98,7 @@ def _threads(h: Any, ws, conn) -> None:
         "ok": True,
         "workspace": str(ws.id),
         "paused": conversation_pause_state(conn, "*"),
+        "answers": a2a_dispatch_enabled(),
         "threads": list_a2a_threads(conn),
     }, 200)
 

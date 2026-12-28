@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { ArrowRight, Pause, Play, RefreshCw, RotateCcw, Send } from "lucide-react";
 import type { A2AThread, KlankerInstance } from "../types/klanker";
 import { listA2AThreads, retryA2AMessage, sendA2AMessage, setA2APause } from "../services/a2aApi";
+import { t as tr } from "../i18n";
 import { swrKey, useSWR } from "../services/swrCache";
 import { Select } from "./ui/Select";
 import { inputClass, labelClass } from "./ui/inputClass";
@@ -49,6 +50,8 @@ export function AgentThreadsPanel({
   });
   const data = swr.data;
   const threads = useMemo(() => data?.threads || [], [data]);
+
+  const waiting = threads.flatMap((t) => t.messages).filter((m) => (m.claim_state || "pending") === "pending").length;
 
   const personaName = useCallback(
     (id: string) => personas.find((p) => p.id === id)?.name || id || "unknown",
@@ -145,6 +148,12 @@ export function AgentThreadsPanel({
       {data?.paused && (
         <div className="rounded-md border border-red-500 bg-surface-raised px-2 py-1.5 text-[11px] text-red-500">
           A2A dispatch is paused workspace-wide. Signed messages remain append-only queued work.
+        </div>
+      )}
+
+      {data?.answers === false && waiting > 0 && (
+        <div role="status" data-testid="a2a-waiting" className="rounded-md border border-amber-500 bg-surface-raised px-2 py-1.5 text-[11px] text-amber-500">
+          {tr("{count} waiting: agents do not answer on their own here (KLANKER_A2A_DISPATCH=0). Remove the setting and restart Klanker.", { count: waiting })}
         </div>
       )}
 

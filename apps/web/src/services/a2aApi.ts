@@ -42,7 +42,7 @@ export async function listA2AThreads(
   inst: KlankerInstance,
   workspace: string
 ): Promise<A2AThreadsResult> {
-  const r = await apiRequest<{ ok?: boolean; workspace?: string; paused?: boolean; threads?: Partial<A2AThread>[] }>(
+  const r = await apiRequest<{ ok?: boolean; workspace?: string; paused?: boolean; answers?: boolean; threads?: Partial<A2AThread>[] }>(
     inst,
     wsPath(workspace, "threads")
   );
@@ -50,6 +50,7 @@ export async function listA2AThreads(
     ok: r.ok !== false,
     workspace: text(r.workspace || workspace),
     paused: r.paused === true,
+    answers: r.answers !== false,
     threads: Array.isArray(r.threads) ? r.threads.map(normalizeThread) : [],
   };
 }
