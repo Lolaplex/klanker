@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `klanker doctor` warns when messages to agents are waiting while automatic answers are off (`KLANKER_A2A_DISPATCH`), instead of reporting a pass.
 
 ### Added
+- The details of an answer also show what the whole chat has used so far.
 - "Tell me when this changes": a routine can watch a public web page, a file or a folder. It is compared without a model, and only a change starts one run, which answers in the chat that asked.
 - Routines set up in a chat run with the model of that chat. Before, they needed a default model on the computer.
 - The changes of a chat show the pull request of its branch: checks, the end of failed logs, and comments. Needs the signed-in `gh` program on the computer of the workspace.

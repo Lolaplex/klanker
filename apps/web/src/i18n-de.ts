@@ -836,6 +836,7 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "{label} sign-in code": "{label}-Anmeldecode",
   "{label} {targetLabel}": "{label}: {targetLabel}",
   "{minutes}m ago": "vor {minutes} Min.",
+  "Whole chat": "Ganzer Chat",
   "{tokensIn} in / {tokensOut} out": "{tokensIn} rein / {tokensOut} raus",
   "{type} on Discord": "{type} über Discord",
   "{type} on In-App": "{type} über In-App",

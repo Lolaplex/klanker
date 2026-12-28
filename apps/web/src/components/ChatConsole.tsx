@@ -363,6 +363,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 
   /** Per-turn tool/usage projections keyed by assistant message ts. */
   const turnTimelines = useMemo(() => groupEventsByTurn(sessionEvents), [sessionEvents]);
+  // Read only when a details popover is open, so finished bubbles stay memoized.
+  const chatUsageRef = useRef<() => UsageStats | null>(() => null);
+  chatUsageRef.current = () => chatUsage(messages, turnTimelines);
 
   useEffect(() => {
     if (!steerNote) return;
@@ -779,6 +782,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                 imageFor={(name) => imageCacheRef.current.get(name) || null}
                 onRegenerate={originalIndex === lastAssistantIdx && !isLoading ? regenerate : undefined}
                 onFork={forkFrom(m)}
+                chatUsageRef={chatUsageRef}
                 metricsFallback={turn ? {
                   elapsed_ms: turn.elapsedMs,
                   tokens_in: turn.usage.tokensIn || undefined,
@@ -889,6 +893,20 @@ export function messageTelemetry(m: ChatMessage, fallback?: MessageMetricsFallba
   return out;
 }
 
+/** What the whole chat used so far. Null when no answer reported anything:
+ *  some subscriptions never do, and a zero would be a wrong claim. */
+export function chatUsage(messages: ChatMessage[], turns: Map<string, { usage: UsageStats }>): UsageStats | null {
+  const sum: UsageStats = { tokensIn: 0, tokensOut: 0, costUsd: 0 };
+  for (const m of messages) {
+    if (m.role !== "klanker") continue;
+    const turn = turns.get(m.timestamp)?.usage;
+    sum.tokensIn += m.tokens_in ?? turn?.tokensIn ?? 0;
+    sum.tokensOut += m.tokens_out ?? turn?.tokensOut ?? 0;
+    sum.costUsd += m.cost_usd ?? turn?.costUsd ?? 0;
+  }
+  return sum.tokensIn || sum.tokensOut || sum.costUsd ? sum : null;
+}
+
 export function formatTelemetryDuration(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
 }
@@ -936,6 +954,7 @@ interface MessageBubbleProps {
   /** Turn usage aggregated from session trace events — fills the metrics
    *  line when the message row lost its client-side usage fields. */
   metricsFallback?: MessageMetricsFallback;
+  chatUsageRef?: React.RefObject<() => UsageStats | null>;
 }
 
 /** Allocation-free render oracle for the bounded-window tests. A total-only
@@ -965,6 +984,11 @@ function messageBubblePropsEqual(prev: MessageBubbleProps, next: MessageBubblePr
     && sameMetrics(prev.metricsFallback, next.metricsFallback);
 }
 
+/** Below the last answer the window would open under the edge of the chat. */
+function showWhole(node: HTMLElement | null): void {
+  node?.scrollIntoView?.({ block: "nearest" });
+}
+
 export const MessageBubble = React.memo(function MessageBubble({
   instance,
   message,
@@ -978,6 +1002,7 @@ export const MessageBubble = React.memo(function MessageBubble({
   onRegenerate,
   onFork,
   metricsFallback,
+  chatUsageRef,
 }: MessageBubbleProps) {
   useI18n();
   chatBubbleRenderStats.renders += 1;
@@ -1052,7 +1077,7 @@ export const MessageBubble = React.memo(function MessageBubble({
           <span>•</span>
           <span>{new Date(message.timestamp).toLocaleTimeString()}</span>
           {(message.content || onRegenerate || onFork || telemetry) ? (
-            <div data-testid="message-actions" className="relative ml-1 inline-flex shrink-0 items-center gap-0.5 rounded-md border border-subtle bg-surface px-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+            <div data-testid="message-actions" className={`relative ml-1 inline-flex shrink-0 items-center gap-0.5 rounded-md border border-subtle bg-surface px-0.5 opacity-100 transition-opacity ${telemetryOpen ? "" : "md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"}`}>
               {message.content ? (
                 <CopyButton
                   text={message.content}
@@ -1110,6 +1135,7 @@ export const MessageBubble = React.memo(function MessageBubble({
               {telemetry && telemetryOpen ? (
                 <div
                   data-testid="message-telemetry-popover"
+                  ref={showWhole}
                   className="absolute left-0 top-full z-40 mt-1 w-52 rounded-md border border-strong bg-elevated p-2.5 text-left shadow-lg"
                 >
                   <div className="mb-1.5 flex items-center justify-between">
@@ -1148,6 +1174,18 @@ export const MessageBubble = React.memo(function MessageBubble({
                         <dd className="text-ink-primary">{formatTelemetryCost(telemetry.cost_usd)}</dd>
                       </div>
                     ) : null}
+                    {(() => {
+                      const total = chatUsageRef?.current?.();
+                      return total ? (
+                        <div className="flex items-baseline justify-between gap-2" data-testid="chat-usage">
+                          <dt className="text-ink-muted">{tr("Whole chat")}</dt>
+                          <dd className="text-ink-primary">
+                            {tr("{tokensIn} in / {tokensOut} out", { tokensIn: total.tokensIn, tokensOut: total.tokensOut })}
+                            {total.costUsd > 0 ? ` · ${formatTelemetryCost(total.costUsd)}` : ""}
+                          </dd>
+                        </div>
+                      ) : null;
+                    })()}
                   </dl>
                 </div>
               ) : null}
