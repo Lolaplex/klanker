@@ -280,7 +280,8 @@ class TestKlanker(unittest.TestCase):
         from klanker.__main__ import main as cli_main
         from klanker.sensing import HostCapabilities
 
-        with tempfile.TemporaryDirectory() as td:
+        # A thread of serve may still write while the folder is removed.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             fake_home = Path(td) / "home"
             fake_home.mkdir()
             host_dir = Path(td) / "host"

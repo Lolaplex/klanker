@@ -186,6 +186,42 @@ def test_a_run_without_a_chat_gets_a_session_the_history_accepts(ws):
     assert kept.session.id == job["session"]
 
 
+def test_a_run_without_a_chat_uses_the_model_chosen_in_the_app(ws, monkeypatch):
+    import agents_workspace.runtime as runtime
+    from runner.model import use
+
+    use("openai", "picked-model", workspace=ws)
+    commands = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+
+    monkeypatch.setenv("LOOP_PROVIDER", "openai.default")
+    monkeypatch.setattr(runtime, "run", lambda _ws, cmd, env, **_kw: commands.append(cmd) or Done())
+    job = routine.add_routine(name="tea", prompt="tea", user="web", cron="* * * * *", ws=ws)
+    routine.default_turn(job, ws)
+    line = " ".join(commands[0])
+    assert "--provider openai " in line and "--model picked-model" in line
+
+
+def test_an_external_agent_can_run_a_reminder(ws, monkeypatch):
+    import agents_relay.turn as relay_turn
+
+    asked = {}
+
+    def run(**kwargs):
+        asked.update(kwargs)
+        return relay_turn.LoopTurnResult(
+            reply="done", session="", user_id="", alias="", returncode=0, stderr="", reactions=())
+
+    monkeypatch.setattr(relay_turn, "run_loop_turn", run)
+    job = routine.add_routine(
+        name="tea", prompt="make tea", user="web", cron="* * * * *", ws=ws, provider="acp.some", model="m")
+    assert routine.default_turn(job, ws) == (0, "done")
+    assert (asked["provider"], asked["model"], asked["message"]) == ("acp.some", "m", "make tea")
+    assert asked["workspace"] == ws.id and asked["session"] == job["session"]
+
+
 def test_a_failed_run_says_why(ws, monkeypatch):
     import agents_workspace.runtime as runtime
 
@@ -198,7 +234,9 @@ def test_a_failed_run_says_why(ws, monkeypatch):
     result = routine.perform_routine(dict(job), force=True, workspace=ws)
     assert result["status"] == "failed"
     assert result["reply"] == "ValueError: no such model"
-    assert "no such model" in open(result["artifact"], encoding="utf-8").read()
+    from pathlib import Path
+
+    assert "no such model" in Path(result["artifact"]).read_text(encoding="utf-8")
 
 
 def test_the_answer_says_when_another_computer_must_be_on(ws, monkeypatch, capsys):
