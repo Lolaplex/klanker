@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Voice has one path (`speech.py`): agents-ears listens, agents-voice speaks, for the voice verbs, the setup check, Telegram and the web. The provider chosen in the setup is saved in these packages, so it applies everywhere.
 
 ### Fixed
+- The start log no longer reports kept memory files as dropped.
 - Screen readers get the name of the text size switch instead of an internal key.
 - A prompt typed on one computer in a chat that belongs to another one runs there again. The other computer refused it with `dispatch_auth_failed`, because it compared the signature with a request it had already changed.
 - A renamed chat keeps its name. The next message used to put the first message back as title.

@@ -910,7 +910,11 @@ def test_render_memory_projection(tmp_path):
         assert GENERATED_MARKER in text
         assert "fact one" in text
         # idempotent second render
-        assert render_memory_projection(conn, ws)["unchanged"] == 1
+        stale = ws / "memory" / "projection" / "gone.md"
+        stale.write_text("old", encoding="utf-8")
+        again = render_memory_projection(conn, ws)
+        assert again == {"written": 0, "unchanged": 1, "removed": 1}
+        assert not stale.exists()
         # projection never feeds back through project_memory
         stats = project_memory(conn, ws, node="h")
         assert stats["projected"] == 0
