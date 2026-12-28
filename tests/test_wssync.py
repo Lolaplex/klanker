@@ -2333,6 +2333,34 @@ def test_hub_announce_ws_member_cannot_mutate_existing(
 
 
 @_POLICY
+def test_a_server_takes_the_schedules_of_a_new_workspace(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    monkeypatch.setenv("KLANKER_ALWAYS_ON", "1")
+    from agents_workspace import Host
+    from klanker.routine import execution_owner_allows
+    from klanker.wssync import SyncRuntime, ws_invite_auth
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    _write_devices(host, {"dev-a": {"role": "host"}, "dev-b": {"role": "host"}, "dev-guest": {"role": "ws_member"}})
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+    frame = {"ws": "w1", "label": "new", "owner": "dev-a", "sync_hosts": ["dev-a"]}
+    hub.ws_handler("dev-a", "ws:announce", {**frame, "seq": 1})
+    assert execution_owner_allows(host.workspace("w1"))
+    told = [p[2]["owner"] for p in hub.published if p[:2] == ("dev-a", "ws:announce")]
+    assert told == [host.host_id()]  # so the laptop stops running them
+    # The laptop still names, changes and shares its workspace. Others do not.
+    assert ws_invite_auth("dev-a", "w1")
+    assert not ws_invite_auth("dev-guest", "w1") and not ws_invite_auth("dev-b", "w1")
+    hub.ws_handler("dev-a", "ws:announce", {
+        **frame, "label": "renamed", "owner": host.host_id(), "sync_hosts": ["dev-a", host.host_id()], "seq": 2})
+    assert host.workspace("w1").label == "renamed"
+    assert execution_owner_allows(host.workspace("w1"))
+    _close_runtime(rt)
+
+
 def test_hub_announce_host_coowner_allowed(tmp_path, monkeypatch):
     """Two of the operator's own paired host devices share ownership
     surface: a non-owner host-role device may announce for a ws whose

@@ -329,6 +329,17 @@ def _sender_scrub_authorizer(device_id: str):
     return _authorize
 
 
+def _always_on_host(host) -> str:
+    """The id of this host when it never sleeps (the server image says so).
+
+    Such a host takes the schedules of a workspace its owner makes on another
+    computer. Without one they stay with the computer the workspace came from.
+    """
+    if os.environ.get("KLANKER_ALWAYS_ON", "").strip() != "1":
+        return ""
+    return str(host.host_id() or "")
+
+
 def _coowner_overlap(host, device_id: str, sender_role: str,
                      owner: str, existing_members: set[str]) -> bool:
     """True when a non-owner sender may still announce for an existing
@@ -3726,18 +3737,18 @@ class SyncRuntime:
                 persona=(wire_meta or {}).get("default_persona") or "default",
                 isolation=(wire_meta or {}).get("isolation") or "")
             provision_policy = _payload_policy(payload)
+            owner = _always_on_host(host) or device_id
             if wire_meta is None:
                 try:
                     host.update_workspace(
                         ws_id, sync_policy=provision_policy,
-                        execution={"owner": device_id, "failover": "none"})
+                        execution={"owner": owner, "failover": "none"})
                 except (TypeError, ValueError):
                     pass  # older agents-workspace: owner unenforceable
             # Metadata-bearing frames defer the owner write to the single
             # desired-state update below: no transient failover=none write
             # precedes the owner's real failover/lease claim.
             ws = host.workspace(ws_id)
-            owner = device_id
         ws = _stamp_origin(host, ws_id, ws, origin)
         policy = _payload_policy(payload, current=_effective_policy(ws))
         with self._lock:
@@ -4708,9 +4719,14 @@ def ws_invite_auth(device_id: str, ws_id: str) -> bool:
                     or owner in _own_hub_device_ids()
             claim = str(host.host_id() or "")
         else:
-            if owner:
-                return owner == device_id
-            return False  # over-wire claims stay closed (klanker#146)
+            # A workspace the server took over keeps its owner's computers as
+            # equals: a paired one that is a member may still invite.
+            if owner and owner == str(host.host_id() or ""):
+                return _coowner_overlap(
+                    host, device_id, _device_role(device_id), owner,
+                    set(getattr(ws, "sync_hosts", None) or ()))
+            # over-wire claims stay closed (klanker#146)
+            return bool(owner) and owner == device_id
         if not claim:
             return False
         ex = dict(getattr(ws, "execution", None) or {})

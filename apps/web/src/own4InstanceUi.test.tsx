@@ -10,6 +10,7 @@ import { SpecialistsTab } from "./components/SpecialistsTab.tsx";
 import { DevicesSyncTab } from "./components/DevicesSyncTab.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { clearSWRCache } from "./services/swrCache.ts";
+import { dialogs } from "./services/dialogs.ts";
 import type { KlankerInstance, WorkspaceRow } from "./types/klanker.ts";
 
 const inst = {
@@ -369,7 +370,7 @@ describe("OWN-4 devices and sync settings", () => {
       sync_mode: "full",
       excluded_workspaces: [],
       paired_at: "2026-01-01T00:00:00Z",
-    }];
+    }, { device_id: "dev-desk", label: "Desk", status: "active", sync_mode: "full", excluded_workspaces: [] }];
     const stub = stubFetch((url, init) => {
       if (url.endsWith("/v1/devices") && !init?.method) return jsonRes({ ok: true, uid: "u_owner", devices });
       if (url.endsWith("/v1/workspaces")) return jsonRes({ ok: true, workspaces: [{ id: "alpha", label: "Alpha" }] });
@@ -378,8 +379,8 @@ describe("OWN-4 devices and sync settings", () => {
       if (url.endsWith("/v1/devices/dev-laptop") && init?.method === "PATCH") return jsonRes({ ok: true, device_id: "dev-laptop", sync_mode: "metadata-only", excluded_workspaces: ["alpha"] });
       return null;
     });
-    const confirmOrig = window.confirm;
-    window.confirm = () => true;
+    const confirmOrig = dialogs.confirm;
+    dialogs.confirm = async () => true;
     const r = await renderInDom(<DevicesSyncTab instance={inst} workspaces={[{ id: "alpha", label: "Alpha" } as WorkspaceRow]} />);
     try {
       await until(() => document.querySelector("[data-device-row='dev-laptop']"), "the device row");
@@ -391,7 +392,7 @@ describe("OWN-4 devices and sync settings", () => {
       assert.ok(document.querySelector("[data-testid='pair-qr']"), "QR payload missing");
       assert.match(document.querySelector("[role='progressbar']")?.getAttribute("aria-label") || "", /expires in \d+s/, "live countdown missing");
 
-      const metadata = document.querySelector("[aria-label='Metadata-only sync for Laptop']") as HTMLElement;
+      const metadata = document.querySelector("[aria-label='Files and memory on Laptop']") as HTMLElement;
       await click(metadata);
       const syncPatch = await until(
         () => stub.calls.find((c) => c.url.endsWith("/v1/devices/dev-laptop") && c.init?.method === "PATCH"),
@@ -400,7 +401,7 @@ describe("OWN-4 devices and sync settings", () => {
       assert.ok(syncPatch, "canonical device PATCH missing");
       assert.equal(JSON.parse(String(syncPatch.init?.body || "{}")).sync_mode, "metadata-only");
 
-      const exclude = document.querySelector("[aria-label='Exclude Alpha on Laptop']") as HTMLInputElement;
+      const exclude = document.querySelector("[aria-label='Alpha on Laptop']") as HTMLInputElement;
       await click(exclude);
       await until(
         () => stub.calls.some((c) => c.url.endsWith("/v1/devices/dev-laptop") && c.init?.method === "PATCH" && String(c.init?.body).includes('"excluded_workspaces":["alpha"]')),
@@ -416,7 +417,7 @@ describe("OWN-4 devices and sync settings", () => {
       );
       assert.ok(stub.calls.some((c) => c.url.endsWith("/v1/devices/dev-laptop/revoke") && c.init?.method === "POST"), "revoke POST missing");
     } finally {
-      window.confirm = confirmOrig;
+      dialogs.confirm = confirmOrig;
       r.unmount();
       stub.restore();
     }
