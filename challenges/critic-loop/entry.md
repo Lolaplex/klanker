@@ -15,7 +15,7 @@ The part a person plays today is to raise problems, doubt connections and ask wh
 
 ## Acceptance
 
-Run on ten past changes: how many known problems are found, how many findings are false.
+Run on ten past changes: how many known problems are found, how many findings are false, and how many tokens a review costs.
 
 ## Notes
 
