@@ -32,6 +32,7 @@ import type {
   PairCreateResult,
   PendingApproval,
   ProcessStatus,
+  AgentCommand,
   ProviderRow,
   RelayCapabilities,
   RelayEvent,
@@ -593,6 +594,13 @@ type WireRow = Record<string, unknown>;
 
 const wstr = (v: unknown): string | undefined =>
   typeof v === "string" && v ? v : undefined;
+function agentCommands(raw: unknown): AgentCommand[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .map((row: WireRow | null) => ({ name: wstr(row?.name) || "", description: wstr(row?.description) || "", hint: wstr(row?.hint) || "" }))
+    .filter((row) => row.name);
+}
+
 const wbool = (v: unknown): boolean | undefined =>
   typeof v === "boolean" ? v : undefined;
 const wnum = (v: unknown): number | undefined =>
@@ -2117,6 +2125,7 @@ export const api = {
           speeds: Array.isArray(p.speeds)
             ? p.speeds.filter((m): m is string => typeof m === "string" && m !== "")
             : undefined,
+          commands: agentCommands(p.commands),
           source: wstr(p.source),
           configurable: wbool(p.configurable),
           command: wstr(p.command),
@@ -2201,6 +2210,7 @@ export const api = {
           speeds: Array.isArray(p.speeds)
             ? p.speeds.filter((m): m is string => typeof m === "string" && m !== "")
             : undefined,
+          commands: agentCommands(p.commands),
           source: wstr(p.source),
           configurable: wbool(p.configurable),
           command: wstr(p.command),

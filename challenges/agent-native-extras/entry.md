@@ -11,7 +11,7 @@ provenance: agents-relay acp.py: only message, thought and tool call updates are
 
 # agent-native-extras
 
-External agents over ACP send plans, available commands, mode changes and usage. The relay drops all of them. In a plain chat they are also not told the user's profile; only orchestrator turns get rules and role text.
+External agents over ACP send plans, available commands, mode changes and usage. The relay used to drop all of them.
 
 ## Acceptance
 
@@ -21,4 +21,8 @@ Record a session of two different agents, replay it against the relay and compar
 
 One interface for all. An extra appears when the agent sends it, there is no second chat design.
 
-Done: the todo list (one row that updates in place, visible in the chat) and the tokens of a turn, built from a recorded Devin session. Open: slash commands, mode changes, the cost (ACP only gives a total for the whole session), the profile in plain chats, and a second agent as proof.
+Done, built from recorded Devin sessions: the todo list (one row that updates in place), tokens, the slash commands in the menu of the chat, the cost when the agent reports a session total, a refused model or setting as a failed step, and the user's profile in every chat of that user.
+
+Left out on purpose: a mode the agent switches to by itself. The mode a person picked is set again before every turn, so there is one truth.
+
+Open: a second agent as proof. It needs one that is installed and signed in.
