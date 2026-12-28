@@ -39,6 +39,7 @@ import { createDeltaQueue } from "./chatPersist";
 import { appendComposerDraft } from "./composerDraft";
 import type { ActiveMissionRow, SessionRow } from "./components/KlankerList";
 import { cancelMissionJob, jobSessionsOrderedByChat, listMissionJobs } from "./services/missionControl";
+import { useHelperPick } from "./hooks/useHelperPick";
 import { upsertDelegationChip, upsertJobChip, type DelegationChip } from "./services/delegationChips";
 import { actOnNeedsYou } from "./services/needsYouApi";
 import {
@@ -1170,6 +1171,11 @@ export function App() {
   // a differently-hosted chat (klanker#152 R12).
   const pickKey = `${selWs || "default"}::${openChat?.session || selPersona || "default"}::${chatHostBinding.host || "local"}`;
   const modelPickRemoteDeviceId = chatProviderScope.kind === "remote" ? chatProviderScope.deviceId : undefined;
+
+  const helperModel = useHelperPick(activeInstance, modelPickUser, modelPickRemoteDeviceId, useCallback(
+    (message: string) => pushToast(tr("The model for helpers was not saved: {error}", { error: message }), "error"),
+    [pushToast],
+  ));
 
   const modelPickRouteOpts = useCallback(() => ({
     user: modelPickUserRef.current || undefined,
@@ -3862,6 +3868,8 @@ export function App() {
                     pick={displayedChatPick}
                     executionOptions={displayedChatPick?.options}
                     onExecutionOptionsChange={handleExecutionOptionsChange}
+                    helperPick={helperModel.pick}
+                    onPickHelpers={helperModel.save}
                     favorites={chatFavorites}
                     providersStale={providersStale}
                     providersDisabled={providersDisabled}

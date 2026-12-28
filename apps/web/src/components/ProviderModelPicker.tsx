@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Brain, Check, ChevronDown, ChevronRight, Monitor, RefreshCw, Star, Zap } from "lucide-react";
 import type { HostBinding, HostRow } from "../hostPicker";
 import type { ExecutionOptions, ModelPick, ProviderRow } from "../types/klanker";
@@ -77,20 +77,26 @@ export interface ModelPickerHostSelector {
 export function ProviderModelPicker({
   providers,
   favorites,
-  pick,
+  pick: chatPick,
+  helperPick,
+  onPickHelpers,
   stale = false,
   disabled = false,
   placement = "header",
-  onPick,
+  onPick: onPickChat,
   onStar,
   onRefresh,
   onOpenSettings,
-  onExecutionOptionsChange,
+  onExecutionOptionsChange: onChatOptionsChange,
   hostSelector,
 }: {
   providers: ProviderRow[];
   favorites: ModelPick[];
   pick?: ModelPick;
+  /** The model for helpers; empty means the one of the chat. The switch to it
+   *  only shows when the choice can be saved. */
+  helperPick?: ModelPick;
+  onPickHelpers?: (p: ModelPick) => void;
   /** rows came from the offline cache — show the stale hint. */
   stale?: boolean;
   /** Bound host unreachable — cached rows stay inspectable, but every
@@ -111,6 +117,13 @@ export function ProviderModelPicker({
 }) {
   useI18n();
   const [open, setOpen] = useState(false);
+  const [forHelpers, setForHelpers] = useState(false);
+  const pick = forHelpers ? helperPick : chatPick;
+  const onPick = forHelpers && onPickHelpers ? onPickHelpers : onPickChat;
+  // Options of a helper model are saved with the model itself.
+  const onExecutionOptionsChange = forHelpers ? undefined : onChatOptionsChange;
+  // The button always names the chat's model, also while helpers are chosen.
+  const chatTrigger = useRef<ReactElement | null>(null);
   const [filter, setFilter] = useState("");
   const [effortDrill, setEffortDrill] = useState<EffortMenuTarget | null>(null);
   const [sheetMode, setSheetMode] = useState(false);
@@ -126,6 +139,7 @@ export function ProviderModelPicker({
   const { openMenu } = useContextMenu();
 
   useEffect(() => {
+    if (!open) setForHelpers(false);
     if (open) {
       setFilter("");
       setEffortDrill(null);
@@ -748,6 +762,53 @@ export function ProviderModelPicker({
   // the same sizing the uniform 40px strip uses for labeled pills.
   const tIconCls = placement === "composer" ? "h-3.5 w-3.5 md:h-3 md:w-3" : "h-3 w-3";
 
+  const trigger = forHelpers && chatTrigger.current ? chatTrigger.current : (
+    <button
+      type="button"
+      aria-disabled={disabled || undefined}
+      aria-label={tr("Choose provider and model")}
+      title={disabled ? tr("Host offline — {label} (read-only)", { label: fullLabel }) : fullLabel}
+      className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
+        placement === "composer"
+          ? "h-10 min-w-0 max-w-[140px] sm:max-w-[220px] shrink md:h-8"
+          : "h-8 max-w-[220px]"
+      } ${
+        disabled
+          ? "border-subtle text-ink-dim cursor-pointer"
+          : active
+            ? "border-subtle text-ink-primary cursor-pointer hover:border-strong hover:bg-hover"
+            : "border-subtle text-ink-secondary cursor-pointer hover:border-strong hover:bg-hover hover:text-ink-primary"
+      }`}
+    >
+      {stale ? <RefreshCw className={`${tIconCls} shrink-0 text-ink-dim`} /> : null}
+      {active && pick?.provider ? <VendorBadge provider={pick.provider} model={pick.model || ""} className="cq-hide" /> : null}
+      {isAcpPick && pick?.model ? (
+        // The agent prefix and bot icon drop below ~480px of strip room
+        // (container query, not viewport); the model name ellipsizes and
+        // the effort tag stays pinned. Plain spaces keep the trigger's
+        // textContent literal ("Devin · Swe 2-1") for tests and copy.
+        <>
+          <span className="shrink-0 font-mono cq-hide">{acpAgentLabel}{" · "}</span>
+          <span className="min-w-0 truncate font-mono">{pickModelLabel}</span>
+        </>
+      ) : (
+        <span className="min-w-0 truncate font-mono">{shortLabel}</span>
+      )}
+      {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">{" "}{effortTag}</span> : null}
+      {speedBadge ? (
+        <span
+          className="shrink-0 rounded border border-strong px-1 font-mono text-[9px] font-medium text-ink-primary"
+          data-testid="speed-badge"
+          title={tr("speed: {speed}", { speed: wireSpeed })}
+        >
+          {speedBadge}
+        </span>
+      ) : null}
+      <ChevronDown className={`${tIconCls} shrink-0 text-ink-dim`} />
+    </button>
+  );
+  chatTrigger.current = trigger;
+
   return (
     <AdaptivePopover
       open={open}
@@ -760,51 +821,7 @@ export function ProviderModelPicker({
       side={placement === "composer" ? "top" : "bottom"}
       align="start"
       lockAlign
-      trigger={
-        <button
-          type="button"
-          aria-disabled={disabled || undefined}
-          aria-label={tr("Choose provider and model")}
-          title={disabled ? tr("Host offline — {label} (read-only)", { label: fullLabel }) : fullLabel}
-          className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
-            placement === "composer"
-              ? "h-10 min-w-0 max-w-[140px] sm:max-w-[220px] shrink md:h-8"
-              : "h-8 max-w-[220px]"
-          } ${
-            disabled
-              ? "border-subtle text-ink-dim cursor-pointer"
-              : active
-                ? "border-subtle text-ink-primary cursor-pointer hover:border-strong hover:bg-hover"
-                : "border-subtle text-ink-secondary cursor-pointer hover:border-strong hover:bg-hover hover:text-ink-primary"
-          }`}
-        >
-          {stale ? <RefreshCw className={`${tIconCls} shrink-0 text-ink-dim`} /> : null}
-          {active && pick?.provider ? <VendorBadge provider={pick.provider} model={pick.model || ""} className="cq-hide" /> : null}
-          {isAcpPick && pick?.model ? (
-            // The agent prefix and bot icon drop below ~480px of strip room
-            // (container query, not viewport); the model name ellipsizes and
-            // the effort tag stays pinned. Plain spaces keep the trigger's
-            // textContent literal ("Devin · Swe 2-1") for tests and copy.
-            <>
-              <span className="shrink-0 font-mono cq-hide">{acpAgentLabel}{" · "}</span>
-              <span className="min-w-0 truncate font-mono">{pickModelLabel}</span>
-            </>
-          ) : (
-            <span className="min-w-0 truncate font-mono">{shortLabel}</span>
-          )}
-          {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">{" "}{effortTag}</span> : null}
-          {speedBadge ? (
-            <span
-              className="shrink-0 rounded border border-strong px-1 font-mono text-[9px] font-medium text-ink-primary"
-              data-testid="speed-badge"
-              title={tr("speed: {speed}", { speed: wireSpeed })}
-            >
-              {speedBadge}
-            </span>
-          ) : null}
-          <ChevronDown className={`${tIconCls} shrink-0 text-ink-dim`} />
-        </button>
-      }
+      trigger={trigger}
     >
       <div className={sheetMode ? "" : "flex max-h-[min(24rem,var(--available-height))] flex-col"} data-testid="model-picker-panel">
       {hostSelector && hostSelector.rows.length > 1 ? (
@@ -840,6 +857,25 @@ export function ProviderModelPicker({
             })}
           </div>
           {hostSelector.note ? <div className="mt-1 truncate text-[9px] text-ink-muted">{hostSelector.note}</div> : null}
+        </div>
+      ) : null}
+
+      {onPickHelpers && !effortDrill ? (
+        <div className="flex gap-1 border-b border-subtle p-1.5" role="group" aria-label={tr("Model for")}>
+          {([[false, tr("This chat")], [true, tr("Helpers")]] as const).map(([helpers, label]) => (
+            <button
+              key={String(helpers)}
+              type="button"
+              aria-pressed={forHelpers === helpers}
+              data-model-for={helpers ? "helpers" : "chat"}
+              onClick={() => setForHelpers(helpers)}
+              className={`min-h-10 flex-1 rounded-md px-2 text-[11px] md:min-h-8 ${
+                forHelpers === helpers ? "bg-elevated text-ink-primary" : "text-ink-secondary hover:bg-hover hover:text-ink-primary"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       ) : null}
 
@@ -886,7 +922,7 @@ export function ProviderModelPicker({
               } ${disabled ? "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-ink-secondary" : ""}`}
             >
               <span className="w-3.5 shrink-0 text-center">{!active && <Check className="h-3.5 w-3.5" />}</span>
-              <span className="font-mono text-[12px]">{tr("Auto")}</span>
+              <span className="font-mono text-[12px]">{forHelpers ? tr("Same as this chat") : tr("Auto")}</span>
             </button>
           </div>
         ) : null}

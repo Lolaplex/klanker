@@ -1,5 +1,6 @@
 import type { FieldNode } from "../components/TopicField";
 import type { ChatMessage } from "../types/klanker";
+import { prettifyModelId } from "../providerDisplay";
 import type { MissionJob } from "./missionControl";
 import { jobSessionOf, jobSessionsOrderedByChat } from "./missionControl";
 
@@ -16,7 +17,9 @@ export function jobNode(job: MissionJob): FieldNode {
     : job.status === "done" ? "done"
       : ["failed", "orphaned"].includes(job.status) ? "failed"
         : isOpenJob(job) ? "waiting" : "idle";
-  return { id: job.id, state, label: [job.specialist_id, job.title].filter(Boolean).join(" · ") };
+  const model = String(job.turns?.filter((turn) => turn.kind === "order").at(-1)?.model || "");
+  const label = [job.specialist_id, job.title, model && prettifyModelId(model)].filter(Boolean).join(" · ");
+  return { id: job.id, state, label };
 }
 
 /** Jobs a chat ordered whose results it does not show yet, the finished ones
