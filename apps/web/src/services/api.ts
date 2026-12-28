@@ -3339,12 +3339,14 @@ export const api = {
     inst: KlankerInstance,
     verb: string,
     params: Record<string, unknown>,
-    scope: Record<string, unknown> = {}
+    scope: Record<string, unknown> = {},
+    /** The plugin this call comes from. It gets that plugin's rights only. */
+    pluginId = ""
   ): Promise<T> {
     const res = await authedFetch(inst, `${base(inst)}/v1/abi/call`, {
       method: "POST",
       headers: headers(inst, true),
-      body: JSON.stringify({ schema: "abi/v1", verb, scope, params }),
+      body: JSON.stringify({ schema: "abi/v1", verb, scope, params, ...(pluginId ? { plugin_id: pluginId } : {}) }),
     });
     const body = (await res.json().catch(() => null)) as {
       ok?: boolean;

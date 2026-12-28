@@ -361,6 +361,19 @@ def test_ui_state_delta_and_plugin_delta_streams(tmp_path, monkeypatch):
         sub.close()
 
 
+def test_a_subscriber_hears_only_the_topics_it_asked_for(tmp_path, monkeypatch):
+    kernel = _kernel(_host(tmp_path, monkeypatch))
+    sub = kernel.subscribe(["plugin"], cursor=None)
+    try:
+        assert sub.next_event()["topic"] == "plugin"
+        _ok(_invoke(kernel, "state.set", {"storage_class": "local-ui", "key": "dev:x", "plugin_id": "p", "value": 1}))
+        _ok(_invoke(kernel, "plugin.install", {"manifest": _manifest("plug.heard")}))
+        event = sub.next_event()
+        assert (event["topic"], event["payload"]["plugin_id"]) == ("plugin", "plug.heard")
+    finally:
+        sub.close()
+
+
 # ---------------------------------------------------------------------------
 # plugin lifecycle details
 

@@ -15,9 +15,8 @@ digest, runtime-URL allowlist AcceptanceHook) runs before any side effect
 and the derived artifacts are staged into ``plugins/<id>/dist/``.
 
 What this deliberately does NOT do (P2): L2 bundle provenance/CSP checks,
-render/runtime mediation, and the plugin invocation bridge — a plugin
-provider has no invoker, so invoking one honestly answers
-``missing_capability`` instead of pretending to execute.
+and render/runtime mediation.  Code runs only through ``plugin_server``: a
+plugin without a server answers ``missing_capability`` when invoked.
 """
 from __future__ import annotations
 
@@ -29,6 +28,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from . import plugin_server
+from .callers import is_plugin
 from .capabilities import CapabilityRegistry
 from .compiled_ir import L1_RUNTIME_URL_PREFIXES, verify_compiled_ir
 from .errors import VerbError
@@ -39,17 +40,6 @@ _TRUST_TIERS = {"L0", "L1", "L2"}
 MANIFEST_FILENAME = "plugin.json"
 INSTALL_FILENAME = "install.json"
 DESIGN_FILENAME = "design.json"
-
-
-def _plugin_unavailable_invoker(provider_id: str):
-    def _invoke(_params, _caller, _scope):
-        raise VerbError(
-            "missing_capability",
-            "plugin capability invocation requires the wave A2b/P2 plugin bridge",
-            {"wave": "A2b/P2", "surface": "capability.invoke", "provider_id": provider_id},
-        )
-
-    return _invoke
 
 
 def _plugins_root(workspace) -> Path:
@@ -86,6 +76,47 @@ class PluginManager:
         self._provides_owners: dict[str, dict[str, set[str]]] = {}
 
     # ------------------------------------------------------------------
+    # running
+
+    def caller(self, workspace, plugin_id: str) -> dict[str, Any]:
+        """The plugin itself as a caller: its own functions, nothing else."""
+        record = self._table(workspace).get(plugin_id)
+        if record is None or not record["row"]["enabled"]:
+            raise VerbError("forbidden", "plugin is not switched on here", {"plugin_id": plugin_id})
+        manifest = record["manifest"]
+        # Naming a function of the core as its own gives a plugin no right to it.
+        taken = self.capabilities.reserved()
+        grants = [f"cap:{row['id']}" for row in self._capability_declarations(manifest) if row["id"] not in taken]
+        if "state:synced-store" in (manifest.get("needs") or []):
+            grants.append("state:synced-store")
+        return {
+            "id": plugin_id,
+            "class": "plugin-t2" if manifest["trust_tier"] == "L2" else "plugin-t1",
+            "grants": grants,
+        }
+
+    def _invoker(self, plugin_id: str):
+        """One invoker serves every workspace that has the plugin."""
+
+        def _invoke(params, caller, scope):
+            if is_plugin(caller) and caller["id"] != plugin_id:
+                raise VerbError("forbidden", "this function belongs to another plugin", {"plugin_id": plugin_id})
+            workspace = self.host.workspace(scope["workspace_id"])
+            record = self._table(workspace).get(plugin_id)
+            if record is None or not record["row"]["enabled"]:
+                raise VerbError("missing_capability", "plugin is not switched on here", {"plugin_id": plugin_id})
+            capability_id = scope.get("capability_id")
+            tool = next(
+                (str(row.get("tool") or row["id"]) for row in self._capability_declarations(record["manifest"]) if row["id"] == capability_id),
+                "",
+            )
+            if not tool:
+                raise VerbError("missing_capability", "plugin does not provide this", {"plugin_id": plugin_id, "capability_id": capability_id})
+            return plugin_server.call(workspace, record["manifest"], tool, params, caller)
+
+        return _invoke
+
+    # ------------------------------------------------------------------
     # persistence
 
     @staticmethod
@@ -117,7 +148,8 @@ class PluginManager:
                     "id": manifest["id"],
                     "version": str(manifest.get("version") or ""),
                     "trust_tier": str(manifest.get("trust_tier") or ""),
-                    "enabled": bool(install.get("enabled", False)),
+                    # The folder is writable for agents, the confirmation is not.
+                    "enabled": bool(install.get("enabled", False)) and plugin_server.is_confirmed(workspace, manifest),
                     "origin": "workspace",
                 },
             }
@@ -183,6 +215,7 @@ class PluginManager:
         plugin_id = manifest["id"]
         if not isinstance(plugin_id, str) or not _PLUGIN_ID_RE.match(plugin_id):
             raise VerbError("invalid_request", "plugin manifest id contains unsafe characters")
+        plugin_server.server_spec(manifest)
         return manifest
 
     @staticmethod
@@ -247,7 +280,8 @@ class PluginManager:
                 rank=int(declaration.get("rank", 50) or 50),
                 origin="plugin",
                 affordances=list(declaration.get("affordances") or ["sync"]),
-                invoker=_plugin_unavailable_invoker(f"plugin.{plugin_id}"),
+                invoker=self._invoker(plugin_id),
+                plugin_requires_grant=f"cap:{cap_id}",
                 signature=declaration,
                 enabled=bool(enabled),
                 workspace_id=workspace_id,
@@ -403,7 +437,11 @@ class PluginManager:
         record = self._table(workspace).get(plugin_id)
         if record is None:
             raise VerbError("not_found", "plugin not found", {"plugin_id": plugin_id})
-        return {"plugin": deepcopy_json(record["row"]), "manifest": deepcopy_json(record["manifest"])}
+        result = {"plugin": deepcopy_json(record["row"]), "manifest": deepcopy_json(record["manifest"])}
+        wanted = plugin_server.permissions(workspace, record["manifest"])
+        if wanted is not None:
+            result["permissions"] = wanted
+        return result
 
     def _set_enabled(self, workspace, plugin_id: str, enabled: bool) -> dict[str, Any]:
         record = self._table(workspace).get(plugin_id)
@@ -414,14 +452,19 @@ class PluginManager:
         row = self._read_json(install_path) or {}
         row["enabled"] = enabled
         _atomic_write_json(install_path, row)
-        self.capabilities.set_provider_enabled(f"plugin.{plugin_id}", enabled)
+        self.capabilities.set_provider_enabled(f"plugin.{plugin_id}", enabled, str(getattr(workspace, "id", "") or ""))
         return {"plugin_id": plugin_id, "enabled": enabled}
 
-    def enable(self, workspace, plugin_id: str) -> dict[str, Any]:
+    def enable(self, workspace, plugin_id: str, accept: Any = None, caller_class: str = "cli") -> dict[str, Any]:
+        record = self._table(workspace).get(plugin_id)
+        if record is not None:
+            plugin_server.confirm(workspace, record["manifest"], accept, caller_class)
         return self._set_enabled(workspace, plugin_id, True)
 
     def disable(self, workspace, plugin_id: str) -> dict[str, Any]:
-        return self._set_enabled(workspace, plugin_id, False)
+        result = self._set_enabled(workspace, plugin_id, False)
+        plugin_server.revoke(workspace, plugin_id)
+        return result
 
     def uninstall(self, workspace, plugin_id: str) -> dict[str, Any]:
         table = self._table(workspace)
@@ -429,7 +472,8 @@ class PluginManager:
         if record is None:
             raise VerbError("not_found", "plugin not found", {"plugin_id": plugin_id})
         workspace_id = str(getattr(workspace, "id", "") or "")
-        self.capabilities.unregister_provider(f"plugin.{plugin_id}")
+        plugin_server.revoke(workspace, plugin_id)
+        self.capabilities.unregister_provider(f"plugin.{plugin_id}", workspace_id)
         owners = self._provides_owners.get(workspace_id, {})
         provides = self._provides.get(workspace_id, {})
         for declaration in record["manifest"].get("provides") or []:
@@ -498,6 +542,9 @@ class PluginManager:
         record["manifest"] = deepcopy_json(manifest)
         record["row"]["version"] = str(manifest["version"])
         record["row"]["trust_tier"] = str(manifest["trust_tier"])
+        if record["row"]["enabled"] and not plugin_server.is_confirmed(workspace, manifest):
+            # Another server than the one that was agreed to: ask again.
+            self.disable(workspace, plugin_id)
         self._register_provides(
             workspace,
             plugin_id,
@@ -506,4 +553,4 @@ class PluginManager:
             provides=provides,
             owners=self._provides_owners[workspace_id],
         )
-        return {"plugin_id": plugin_id, "reloaded": True}
+        return {"plugin_id": plugin_id, "reloaded": True, "enabled": record["row"]["enabled"]}

@@ -553,3 +553,52 @@ def test_turn_cancel_over_real_http_produces_terminal_cancelled(abi_server):
         except Exception:
             pass
         reader.join(timeout=3)
+
+
+def test_a_plugin_window_gets_only_the_rights_of_its_plugin(abi_server):
+    def call(verb, params, plugin_id=None):
+        extra = {} if plugin_id is None else {"plugin_id": plugin_id}
+        return _json(abi_server, "POST", "/v1/abi/call", obj=_envelope(verb, params, **extra))[1]
+
+    def code(answer):
+        return (answer.get("error") or {}).get("code")
+
+    manifest = {"schema": "plugin/v1", "id": "win", "version": "1", "trust_tier": "L2", "provides": [{"id": "win.do"}, {"id": "secret.use"}]}
+    assert call("plugin.install", {"manifest": manifest})["ok"]
+    own = {"storage_class": "local-ui", "key": "dev:x", "plugin_id": "win"}
+    # Not before it is switched on.
+    assert code(call("state.set", {**own, "value": 1}, "win")) == "forbidden"
+    assert call("plugin.enable", {"plugin_id": "win"})["ok"]
+    assert call("state.set", {**own, "value": 1}, "win")["ok"]
+    assert call("state.get", own, "win")["result"]["value"] == 1
+
+    assert code(call("state.get", {**own, "plugin_id": "other"}, "win")) == "forbidden"
+    assert code(call("jobs.call", {"verb": "memory.list", "params": {}}, "win")) == "forbidden"
+    assert code(call("plugin.enable", {"plugin_id": "win"}, "win")) == "forbidden"
+    assert code(call("turn.submit", {}, "win")) == "forbidden"
+    # Its own function is found (nothing runs it), one of the core is refused.
+    assert code(call("capability.invoke", {"capability_id": "win.do", "params": {}}, "win")) == "missing_capability"
+    for core, params in (("workshop.hosts", {}), ("secret.mediate", {"key": "A", "purpose": "b"})):
+        assert code(call("capability.invoke", {"capability_id": core, "params": params}, "win")) == "forbidden", core
+
+
+def test_a_plugin_window_loads_its_own_files_from_its_workspace(abi_server, monkeypatch):
+    monkeypatch.setattr(mgmt, "_web_statics_enabled", lambda _h: True)
+    abi_server["host"].create("second", label="second")
+    for ws in ("ws-test", "second"):
+        folder = abi_server["host"].workspace(ws).dir / "plugins" / "win"
+        (folder / "dist").mkdir(parents=True)
+        (folder / "plugin.json").write_text("{}", encoding="utf-8")
+        (folder / "dist" / "app.js").write_text(ws, encoding="utf-8")
+    status, headers, body = _request(abi_server, "GET", "/plugins/win@second/dist/app.js", auth=False)
+    assert (status, body) == (200, b"second")
+    assert "connect-src 'none'" in headers["Content-Security-Policy"]
+    assert _request(abi_server, "GET", "/plugins/win/dist/app.js?workspace=ws-test", auth=False)[2] == b"ws-test"
+    # Once a person agreed to a plugin, only the agreed copy is shown.
+    from klanker.kernel.plugin_server import copy_dir
+
+    agreed = copy_dir(abi_server["host"].workspace("second"), "win")
+    (agreed / "dist").mkdir(parents=True)
+    (agreed / "plugin.json").write_text("{}", encoding="utf-8")
+    (agreed / "dist" / "app.js").write_text("agreed", encoding="utf-8")
+    assert _request(abi_server, "GET", "/plugins/win@second/dist/app.js", auth=False)[2] == b"agreed"

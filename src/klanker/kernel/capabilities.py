@@ -128,8 +128,11 @@ class CapabilityRegistry:
                     )
                 self._signatures[scope_key] = deepcopy_json(signature)
             providers = self._entries.setdefault(capability_id, [])
-            deduped = any(p["provider_id"] == provider_id for p in providers)
-            providers[:] = [p for p in providers if p["provider_id"] != provider_id]
+            def same(p: dict[str, Any]) -> bool:
+                return p["provider_id"] == provider_id and p.get("workspace_id") == workspace_id
+
+            deduped = any(same(p) for p in providers)
+            providers[:] = [p for p in providers if not same(p)]
             providers.append(row)
             self._invokers[provider_id] = invoker
         self._record(
@@ -141,27 +144,33 @@ class CapabilityRegistry:
             outcome="deduped" if deduped else "registered",
         )
 
-    def unregister_provider(self, provider_id: str) -> None:
+    def unregister_provider(self, provider_id: str, workspace_id: str | None = None) -> None:
+        """Remove a provider, everywhere or in one workspace only."""
+
+        def gone(row: dict[str, Any]) -> bool:
+            return row["provider_id"] == provider_id and workspace_id in (None, row.get("workspace_id"))
+
         with self._lock:
             for capability_id in list(self._entries):
-                removed = [p for p in self._entries[capability_id] if p["provider_id"] == provider_id]
-                self._entries[capability_id] = [p for p in self._entries[capability_id] if p["provider_id"] != provider_id]
+                removed = [p for p in self._entries[capability_id] if gone(p)]
+                self._entries[capability_id] = [p for p in self._entries[capability_id] if not gone(p)]
                 for row in removed:
                     scope_key = (row.get("workspace_id"), capability_id)
                     if not any(p.get("workspace_id") == row.get("workspace_id") for p in self._entries[capability_id]):
                         self._signatures.pop(scope_key, None)
                 if not self._entries[capability_id]:
                     del self._entries[capability_id]
-            self._invokers.pop(provider_id, None)
+            if not any(p["provider_id"] == provider_id for rows in self._entries.values() for p in rows):
+                self._invokers.pop(provider_id, None)
             for key, value in list(self._pins.items()):
-                if value == provider_id:
+                if value == provider_id and workspace_id in (None, key[0]):
                     del self._pins[key]
 
-    def set_provider_enabled(self, provider_id: str, enabled: bool) -> None:
+    def set_provider_enabled(self, provider_id: str, enabled: bool, workspace_id: str | None = None) -> None:
         with self._lock:
             for providers in self._entries.values():
                 for provider in providers:
-                    if provider["provider_id"] == provider_id:
+                    if provider["provider_id"] == provider_id and workspace_id in (None, provider.get("workspace_id")):
                         if enabled:
                             provider.pop("enabled", None)
                         else:
@@ -253,6 +262,12 @@ class CapabilityRegistry:
         if invoker is None:
             raise VerbError("missing_capability", "resolved provider has no registered invoker", {"provider_id": provider_id})
         return invoker(params, caller, scope)
+
+    def reserved(self) -> set[str]:
+        """Capability and grant names in use outside of plugins."""
+        with self._lock:
+            rows = [(cap, p) for cap, providers in self._entries.items() for p in providers if p.get("origin") != "plugin"]
+        return {cap for cap, _ in rows} | {str(p.get("plugin_requires_grant") or "").removeprefix("cap:") for _, p in rows}
 
     def provider_ids(self, capability_id: str, workspace_id: str | None = None) -> set[str]:
         with self._lock:

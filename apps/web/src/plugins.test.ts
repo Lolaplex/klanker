@@ -59,7 +59,7 @@ test("tierAllows encodes the allowed-tiers table", () => {
 test("pluginAssetUrl: workspace plugins go through the jailed dist mount", () => {
   const inst = { endpoint: { base_url: "http://127.0.0.1:8787" } } as any;
   const url = pluginAssetUrl(WS_PLUGIN, "./dist/index.html", inst, "ws_1");
-  assert.equal(url, "http://127.0.0.1:8787/plugins/ws.board/dist/index.html?workspace=ws_1");
+  assert.equal(url, "http://127.0.0.1:8787/plugins/ws.board@ws_1/dist/index.html");
   const builtin = BUILTIN_PLUGINS.find((p) => p.manifest.id === "builtin.probe")!;
   assert.equal(pluginAssetUrl(builtin, "./index.js", inst, "ws_1"), "/builtin/builtin.probe/index.js");
 });

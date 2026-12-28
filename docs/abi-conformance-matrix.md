@@ -27,11 +27,11 @@ projection.
 | inproc-fake | 12 | 0 | 2 | 14 | 78 | 6 |
 | http-fake | 12 | 0 | 2 | 14 | 78 | 6 |
 | inproc-real | 12 | 0 | 2 | 16 | 79 | 3 |
-| http-serve | 12 | 0 | 2 | 9 | 11 | 78 |
+| http-serve | 12 | 0 | 2 | 9 | 17 | 72 |
 | cli | 12 | 0 | 2 | 95 | 0 | 3 |
 | desktop-rpc | 7 | 0 | 2 | 9 | 0 | 94 |
 | mcp | 0 | 0 | 0 | 112 | 0 | 0 |
-| TOTAL | 67 | 0 | 12 | 269 | 246 | 190 |
+| TOTAL | 67 | 0 | 12 | 269 | 252 | 184 |
 
 Declared verbs: **112**.  Real-kernel probe:
 32 kernel verbs,
@@ -76,7 +76,7 @@ Declared verbs: **112**.  Real-kernel probe:
 | kernel | `blob.get` | ok | pass (1) | pass (1) | pass (1) |
 | kernel | `blob.put` | ok | pass (1) | pass (1) | pass (1) |
 | kernel | `blob.stat` | ok | pass (1) | pass (1) | pass (1) |
-| kernel | `capability.invoke` | ok | pass (7) | pass (5) | pass (12) |
+| kernel | `capability.invoke` | ok | pass (7) | pass (5) | pass (13) |
 | kernel | `capability.list` | ok | pass (2) | pass (2) | pass (4) |
 | kernel | `capability.pin` | ok | pass (1) | pass (1) | pass (2) |
 | kernel | `capability.resolve` | ok | pass (8) | pass (5) | pass (11) |
@@ -198,14 +198,14 @@ Declared verbs: **112**.  Real-kernel probe:
 | kernel | `capability.pin` | unmeasured | missing | unmeasured | missing |
 | kernel | `capability.resolve` | pass (2) | missing | unmeasured | missing |
 | kernel | `capability.unpin` | unmeasured | missing | unmeasured | missing |
-| kernel | `jobs.call` | unmeasured | missing | unmeasured | missing |
+| kernel | `jobs.call` | pass (1) | missing | unmeasured | missing |
 | kernel | `jobs.cancel` | unmeasured | missing | unmeasured | missing |
 | kernel | `jobs.catalog` | unmeasured | missing | unmeasured | missing |
 | kernel | `jobs.get` | unmeasured | missing | unmeasured | missing |
 | kernel | `plugin.disable` | unmeasured | missing | unmeasured | missing |
-| kernel | `plugin.enable` | unmeasured | missing | unmeasured | missing |
+| kernel | `plugin.enable` | pass (1) | missing | unmeasured | missing |
 | kernel | `plugin.get` | unmeasured | missing | unmeasured | missing |
-| kernel | `plugin.install` | unmeasured | missing | unmeasured | missing |
+| kernel | `plugin.install` | pass (1) | missing | unmeasured | missing |
 | kernel | `plugin.list` | unmeasured | missing | unmeasured | missing |
 | kernel | `plugin.reload` | unmeasured | missing | unmeasured | missing |
 | kernel | `plugin.uninstall` | unmeasured | missing | unmeasured | missing |
@@ -228,7 +228,7 @@ Declared verbs: **112**.  Real-kernel probe:
 | mcp | `mcp.peers` | unmeasured | missing | unmeasured | missing |
 | memory | `memory.add` | unmeasured | missing | unmeasured | missing |
 | memory | `memory.delete` | unmeasured | missing | unmeasured | missing |
-| memory | `memory.list` | unmeasured | missing | unmeasured | missing |
+| memory | `memory.list` | pass (1) | missing | unmeasured | missing |
 | memory | `memory.query` | unmeasured | missing | unmeasured | missing |
 | memory | `memory.read` | unmeasured | missing | unmeasured | missing |
 | memory | `memory.recall.get` | unmeasured | missing | unmeasured | missing |
@@ -240,7 +240,7 @@ Declared verbs: **112**.  Real-kernel probe:
 | secret | `secret.delete` | unmeasured | missing | unmeasured | missing |
 | secret | `secret.detect` | unmeasured | missing | unmeasured | missing |
 | secret | `secret.get` | forbidden | forbidden | forbidden | missing |
-| secret | `secret.mediate` | unmeasured | missing | unmeasured | missing |
+| secret | `secret.mediate` | pass (1) | missing | unmeasured | missing |
 | secret | `secret.mediate.revoke` | unmeasured | missing | unmeasured | missing |
 | secret | `secret.redact` | unmeasured | missing | unmeasured | missing |
 | secret | `secret.set` | unmeasured | missing | unmeasured | missing |
@@ -266,7 +266,7 @@ Declared verbs: **112**.  Real-kernel probe:
 | voice | `voice.status` | unmeasured | missing | unmeasured | missing |
 | voice | `voice.synthesize` | missing | missing | missing | missing |
 | voice | `voice.transcribe` | missing | missing | missing | missing |
-| workshop | `workshop.hosts` | unmeasured | missing | unmeasured | missing |
+| workshop | `workshop.hosts` | pass (1) | missing | unmeasured | missing |
 | workshop | `workshop.map.get` | unmeasured | missing | unmeasured | missing |
 | workshop | `workshop.map.remove` | unmeasured | missing | unmeasured | missing |
 | workshop | `workshop.map.set` | unmeasured | missing | unmeasured | missing |

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Pin, PinOff, Puzzle } from "lucide-react";
 import type { RibbonEntry } from "../plugins/host";
 import type { LoadedPlugin } from "../plugins/types";
@@ -22,6 +22,8 @@ interface PluginGalleryPanelProps {
   /** Mobile More-surface escape hatch for primary modalities outside the
    *  four bottom tabs. */
   onOpenSurface?: (view: "computer-use") => void;
+  /** What the workspace brings itself, with its switches. */
+  children?: ReactNode;
 }
 
 function useMediaQuery(query: string): boolean {
@@ -45,7 +47,7 @@ function useMediaQuery(query: string): boolean {
 /** MAIN-3 Plugins surface — the plugin list that used to squat in the
  *  right-edge ribbon, now an on-demand panel behind the primary rail.
  *  Same entries, same actions (`tab:`/`overlay:`), same ordering. */
-export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinnedKeys, onAction, onTogglePin, onReorder, onOpenSurface }: PluginGalleryPanelProps) {
+export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinnedKeys, onAction, onTogglePin, onReorder, onOpenSurface, children }: PluginGalleryPanelProps) {
   useI18n();
   const [query, setQuery] = useState("");
   const isDesktop = useMediaQuery("(min-width: 768px)");
@@ -187,6 +189,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
             </ul>
           )}
         </SurfaceSection>
+        {children}
       </SurfaceShell>
     </div>
   );

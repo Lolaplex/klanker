@@ -71,7 +71,7 @@ export interface OverlayEntry {
 }
 
 /** Resolve a manifest asset path to a fetchable URL. Workspace plugins serve
- *  through the graft's jailed mount `/plugins/<id>/dist/*?workspace=<ws>`;
+ *  through the graft's jailed mount `/plugins/<id>@<ws>/dist/*`;
  *  first-party builtins ship inside the web bundle at `/builtin/<id>/`. */
 export function pluginAssetUrl(plugin: LoadedPlugin, rel: string, inst: KlankerInstance, workspaceId: string): string {
   // entry paths are manifest-relative ("./dist/index.js"); the wire mount is
@@ -80,7 +80,7 @@ export function pluginAssetUrl(plugin: LoadedPlugin, rel: string, inst: KlankerI
   const clean = rel.replace(/^\.\//, "").replace(/^\/+/, "").replace(/^dist\//, "");
   if (plugin.origin === "first-party") return `/builtin/${plugin.row.id}/${clean}`;
   const base = (inst.endpoint?.base_url || inst.base_url || "").replace(/\/+$/, "");
-  return `${base}/plugins/${plugin.row.id}/dist/${clean}?workspace=${encodeURIComponent(workspaceId)}`;
+  return `${base}/plugins/${plugin.row.id}@${encodeURIComponent(workspaceId)}/dist/${clean}`;
 }
 
 export class PluginHost {

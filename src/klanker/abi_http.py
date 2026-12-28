@@ -192,6 +192,23 @@ def _verb_error_response(h: Any, kernel: Kernel, exc: VerbError) -> None:
     _send_json(h, _status_for_response(response), response)
 
 
+# What the window of a plugin may ask for. Its view runs foreign code, so it
+# never speaks with the rights of the person who has it open. The app names the
+# plugin inside the call, so no proxy can drop it, and a server that does not
+# know the field refuses the call.
+_PLUGIN_VERBS = frozenset({"state.get", "state.set", "capability.list", "capability.resolve", "capability.invoke", "jobs.call"})
+
+
+def _as_plugin(kernel: Kernel, caller: dict[str, Any], plugin_id: Any, envelope: dict[str, Any]) -> dict[str, Any]:
+    """Narrow the caller to the plugin whose window sent the call."""
+    verb = envelope.get("verb")
+    if not isinstance(plugin_id, str) or verb not in _PLUGIN_VERBS:
+        raise VerbError("forbidden", "a plugin may not do this", {"verb": verb})
+    scope = envelope.get("scope")
+    workspace_id = scope.get("workspace_id") if isinstance(scope, dict) else None
+    return kernel.plugins.caller(kernel.require_workspace_access(workspace_id, caller), plugin_id)
+
+
 def _serve_call(h: Any, kernel: Kernel, caller: dict[str, Any]) -> None:
     raw = _read_body(h)
     try:
@@ -199,6 +216,12 @@ def _serve_call(h: Any, kernel: Kernel, caller: dict[str, Any]) -> None:
     except Exception:
         _envelope_error(h, kernel, 400, "invalid_request", "request body is not valid JSON")
         return
+    if isinstance(envelope, dict) and "plugin_id" in envelope:
+        try:
+            caller = _as_plugin(kernel, caller, envelope.pop("plugin_id"), envelope)
+        except VerbError as exc:
+            _verb_error_response(h, kernel, exc)
+            return
     response = kernel.invoke(envelope, transport="http", transport_caller=caller)
     _send_json(h, _status_for_response(response), response)
 

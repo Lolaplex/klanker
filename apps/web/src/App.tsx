@@ -113,6 +113,7 @@ const FirstPersonaCard = lazy(() => import("./components/FirstPersonaCard").then
 const LiveVoiceOverlay = lazy(() => import("./components/LiveVoiceOverlay"));
 const ComputerUsePanel = lazy(() => import("./components/ComputerUsePanel"));
 const PluginGalleryPanel = lazy(() => import("./components/PluginGalleryPanel"));
+const WorkspacePlugins = lazy(() => import("./components/WorkspacePlugins"));
 const SpecialistsTab = lazy(() => import("./components/SpecialistsTab").then((m) => ({ default: m.SpecialistsTab })));
 import type { WorkbenchDetail, WorkbenchTabId } from "./components/workbench/types";
 import type { WorkspaceTab } from "./components/WorkspaceModal";
@@ -3775,7 +3776,9 @@ export function App() {
                         onTogglePin={togglePluginPin}
                         onReorder={reorderPluginEntry}
                         onOpenSurface={shellDebugMode ? selectPrimaryView : undefined}
-                      />
+                      >
+                        {activeInstance && effectiveSelWs ? <WorkspacePlugins inst={activeInstance} workspaceId={effectiveSelWs} /> : null}
+                      </PluginGalleryPanel>
                     </Suspense>
                   ) : primaryView === "chats" ? (
                     <Suspense fallback={null}>

@@ -33,7 +33,7 @@ class StreamSubscription:
         self.expected_seq: dict[str, int] = {}
 
     def accepts(self, event: dict[str, Any]) -> bool:
-        if not self.active:
+        if not self.active or event.get("topic") not in self.topics:
             return False
         if self.operation_id is None:
             return True

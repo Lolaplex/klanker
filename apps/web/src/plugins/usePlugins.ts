@@ -67,6 +67,12 @@ export function saveOverlayPos(instId: string, ws: string, pos: Record<string, {
   try { localStorage.setItem(`${LS_OVERLAY_POS}.${instId}.${ws}`, JSON.stringify(pos)); } catch {}
 }
 
+/** A plugin that did not change stays the same object, so its open window is
+ *  not loaded again when the table is. */
+export function keepUnchanged(prev: LoadedPlugin[], next: LoadedPlugin[]): LoadedPlugin[] {
+  return next.map((row) => prev.find((old) => old.row.id === row.row.id && JSON.stringify(old) === JSON.stringify(row)) ?? row);
+}
+
 /** Loads the workspace plugin table (builtins + ws-installed enabled rows)
  *  and keeps it fresh off the `plugin` stream topic. Exposes the host plus
  *  contribution views for the shell to mount. */
@@ -88,7 +94,7 @@ export function usePlugins(inst: KlankerInstance | null, workspaceId: string) {
     if (!host) { setPlugins([]); return; }
     let cancelled = false;
     void host.load(builtinPlugins).then((rows) => {
-      if (!cancelled) setPlugins(rows);
+      if (!cancelled) setPlugins((prev) => keepUnchanged(prev, rows));
     });
     return () => { cancelled = true; };
   }, [host, reloadTick, builtinPlugins]);

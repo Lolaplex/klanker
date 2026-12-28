@@ -25,7 +25,39 @@
         "provides": {"type": "array", "items": {"type": "object"}, "description": "Capability/job declarations; identical declarations dedupe, same id with different shape is a collision and fails install loud before side effects."},
         "needs": {"type": "array", "items": {"type": "string"}},
         "approved_capabilities": {"type": "array", "items": {"type": "string"}},
-        "ir_sha256": {"type": "string", "description": "Mandatory for L1 compiled-ir verification."}
+        "ir_sha256": {"type": "string", "description": "Mandatory for L1 compiled-ir verification."},
+        "server": {
+          "description": "The plugin's MCP server, the only way it runs code. Started after plugin.enable carried the digest shown in plugin.get permissions. May not point into the workspace.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["command"],
+              "properties": {
+                "command": {"type": "string"},
+                "args": {"type": "array", "items": {"type": "string"}},
+                "env": {"type": "object", "additionalProperties": {"type": "string"}}
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["url"],
+              "properties": {
+                "url": {"type": "string"},
+                "headers": {"type": "object", "additionalProperties": {"type": "string"}}
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "agent_tools": {"type": "boolean", "description": "false: only the plugin's own window uses the server, the agent does not get its tools."},
+        "name": {"type": "string"},
+        "entry": {"type": "string"},
+        "element": {"type": "string"},
+        "icon": {"type": "object"},
+        "contributions": {"type": "object"},
+        "state": {"type": "object"},
+        "csp": {"type": "object"}
       },
       "additionalProperties": false
     },
@@ -47,6 +79,26 @@
         "manifest": {"$ref": "#/$defs/manifest"},
         "source": {"type": "string", "description": "Provenance reference; verified before registration."}
       }
+    },
+    "permissions": {
+      "type": "object",
+      "required": ["digest", "secrets"],
+      "description": "Returned by plugin.get for a plugin with a server, and in the details of the conflict error when plugin.enable lacks the agreement.",
+      "properties": {
+        "runs": {"type": "string"},
+        "connects": {"type": "string"},
+        "secrets": {"type": "array", "items": {"type": "string"}},
+        "digest": {"type": "string"}
+      }
+    },
+    "enable_params": {
+      "type": "object",
+      "required": ["plugin_id"],
+      "properties": {
+        "plugin_id": {"type": "string"},
+        "accept": {"type": "string", "description": "The permissions digest a person agreed to."}
+      },
+      "additionalProperties": false
     },
     "id_params": {
       "type": "object",
