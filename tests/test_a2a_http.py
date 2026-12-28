@@ -61,6 +61,16 @@ def device_key():
     return sodium_secret_bytes(key), did
 
 
+def test_the_threads_say_whether_agents_answer(ws, monkeypatch):
+    import agents_relay.http_adapter as ha
+
+    monkeypatch.setattr(ha, "_check_secret", lambda *a, **k: True)
+    for value, answers in (("1", True), ("0", False)):
+        monkeypatch.setenv("KLANKER_A2A_DISPATCH", value)
+        h = call(H("/v1/workspaces/w1/a2a/threads"), "GET")
+        assert h.json_body[1]["answers"] is answers
+
+
 def test_a2a_http_auth_fail_closed_and_ws_member_gate(ws, monkeypatch):
     import agents_relay.http_adapter as ha
 

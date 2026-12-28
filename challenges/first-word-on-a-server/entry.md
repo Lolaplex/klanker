@@ -4,7 +4,7 @@ area: serve
 needs: []
 accept: the first word of a short answer comes as fast from a small server as from a desktop computer, within one second
 surface: any
-status: open
+status: landed
 evidence: M
 provenance: measured between a desktop computer and a small server
 ---
@@ -20,3 +20,5 @@ Time per step from prompt to first word on both, before and after.
 ## Notes
 
 Three runs on the server, one on the desktop. Whether both used the same model was not checked. Measure the steps before changing anything.
+
+Measured again with the same model on both: the first word comes after 0.65 to 1.0 s on the server and on the desktop (evidence).

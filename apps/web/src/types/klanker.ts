@@ -968,6 +968,8 @@ export interface A2AThreadsResult {
   ok: boolean;
   workspace: string;
   paused: boolean;
+  /** False when this host does not let agents answer on their own. */
+  answers: boolean;
   threads: A2AThread[];
 }
 
