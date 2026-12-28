@@ -48,22 +48,23 @@ def clean_held():
     rd._HELD.clear()
 
 
-def test_active_lease_matches_workspace_wide_uid_lease(clean_held, monkeypatch):
+def test_active_lease_belongs_to_one_chat(clean_held, monkeypatch):
     monkeypatch.setattr(rd, "_hub_lease_snapshot", lambda: [
-        {"ws": "w1", "session": "uidlease:u_owner0001",
+        {"ws": "w1", "session": "ses_one",
          "holder": "dev-exec", "run_id": "run-live", "expires_in": 30},
     ])
     monkeypatch.setattr(rd, "_ws_obj", lambda _ws: None)
 
-    row = rd._active_lease("w1", "ses_random continuum")
+    assert rd._active_lease("w1", "ses_two") == {}
+    row = rd._active_lease("w1", "ses_one")
     assert row["holder"] == "dev-exec"
     assert row["run_id"] == "run-live"
-    assert row["session"] == "uidlease:u_owner0001"
+    assert row["session"] == "ses_one"
 
 
 def test_stream_query_uses_lease_aware_routing(clean_held, monkeypatch):
     monkeypatch.setattr(rd, "_active_lease", lambda ws, session: {
-        "ws": ws, "session": "uidlease:u_owner0001",
+        "ws": ws, "session": session,
         "holder": "dev-exec", "run_id": "run-live",
     })
     monkeypatch.setattr(rd, "_own_device_ids", lambda: {"dev-me"})

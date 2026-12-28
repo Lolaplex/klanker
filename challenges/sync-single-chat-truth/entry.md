@@ -40,3 +40,5 @@ not evidence.
 Progress: plain chat messages no longer use the event lane (klanker#383), every chat has one owner (klanker#384). Left: the copy of all chats in the user store, `union_events`, and the health display.
 Measured: the takeover scenario of `scripts/gate-two-host.py` moves a chat between two real servers, with and without contact.
 Measured between a real desktop computer and a real server: takeover in both directions, prompts typed at either side, live answer and stop across devices, one device offline and back. Chats arrive after about one second.
+
+Order: an older computer may still send the old event frames. The hub keeps taking them in one way (written into the chat rows, never read as a second source) until every paired computer runs a version without them. Only then the lane is deleted. The old copy in the user store stays until then too.

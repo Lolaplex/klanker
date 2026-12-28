@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_ENTRY_MODULE = "klanker.turn"
 IDLE_TTL_SEC = 120.0
-MAX_WORKERS = 2
+MAX_IDLE_WORKERS = 2
 _ORIGINAL_RUN = subprocess.run
 _ORIGINAL_POPEN = subprocess.Popen
 
@@ -462,17 +462,26 @@ def _env_scope(env: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
 
 
 class WarmWorkerPool:
-    """Bounded pool keyed by python executable/workdir/workspace/entry."""
+    """Warm workers keyed by python executable/workdir/workspace/entry.
 
-    def __init__(self, *, max_workers: int = MAX_WORKERS, idle_ttl: float = IDLE_TTL_SEC) -> None:
-        self.max_workers = max(1, int(max_workers))
+    The limit counts resting workers only. A turn never waits for another
+    chat's turn to end: with no free worker it starts one of its own.
+    """
+
+    def __init__(self, *, max_idle: int = MAX_IDLE_WORKERS, idle_ttl: float = IDLE_TTL_SEC) -> None:
+        self.max_idle = max(1, int(max_idle))
         self.idle_ttl = max(1.0, float(idle_ttl))
-        self._cond = threading.Condition()
+        self._lock = threading.RLock()
         self._workers: dict[tuple, list[_Worker]] = {}
         self._starting = 0
 
-    def _count_locked(self) -> int:
-        return self._starting + sum(len(rows) for rows in self._workers.values())
+    def _trim_idle_locked(self) -> None:
+        """Close the longest resting workers beyond the limit."""
+        idle = sorted((worker for rows in self._workers.values() for worker in rows
+                       if not worker.busy), key=lambda worker: worker.last_used)
+        for worker in idle[:max(0, len(idle) - self.max_idle)]:
+            self._remove_locked(worker)
+            worker.close()
 
     def _remove_locked(self, worker: _Worker) -> None:
         rows = self._workers.get(worker.key) or []
@@ -499,56 +508,35 @@ class WarmWorkerPool:
                 self._workers.pop(key, None)
 
     def acquire(self, key: tuple, *, python_exe: str, spawn_env: Mapping[str, str]) -> _Worker:
-        create = False
-        while True:
-            with self._cond:
-                self._prune_locked()
-                for worker in self._workers.get(key) or []:
-                    if not worker.busy and worker.alive():
-                        worker.busy = True
-                        return worker
-                if self._count_locked() < self.max_workers:
-                    self._starting += 1
-                    create = True
-                    break
-                # A bounded multi-workspace pool must not park a third key
-                # behind idle workers until TTL.  Evict the least-recently
-                # used idle worker; busy workers remain untouched and waiting
-                # is reserved for genuine concurrency saturation.
-                idle_rows: list[_Worker] = []
-                for rows in self._workers.values():
-                    idle_rows.extend(worker for worker in rows if not worker.busy)
-                if idle_rows:
-                    victim = min(idle_rows, key=lambda worker: worker.last_used)
-                    self._remove_locked(victim)
-                    victim.close()
-                    continue
-                self._cond.wait(timeout=1.0)
+        with self._lock:
+            self._prune_locked()
+            for worker in self._workers.get(key) or []:
+                if not worker.busy and worker.alive():
+                    worker.busy = True
+                    return worker
+            self._starting += 1
         worker = _Worker(key, python_exe, {str(k): str(v) for k, v in dict(spawn_env).items()})
         try:
             worker.start()
         except BaseException:
-            with self._cond:
+            with self._lock:
                 self._starting -= 1
-                self._cond.notify()
             raise
-        with self._cond:
+        with self._lock:
             self._starting -= 1
             worker.busy = True
             self._workers.setdefault(key, []).append(worker)
-            self._cond.notify()
         return worker
 
     def release(self, worker: _Worker) -> None:
-        with self._cond:
+        with self._lock:
             worker.busy = False
             worker.last_used = time.monotonic()
-            self._cond.notify()
+            self._trim_idle_locked()
 
     def discard(self, worker: _Worker) -> None:
-        with self._cond:
+        with self._lock:
             self._remove_locked(worker)
-            self._cond.notify()
         worker.close()
 
     def execute(
@@ -580,20 +568,19 @@ class WarmWorkerPool:
         raise last_error or WarmWorkerError("warm worker execution failed")
 
     def close_all(self) -> None:
-        with self._cond:
+        with self._lock:
             rows = [worker for bucket in self._workers.values() for worker in bucket]
             self._workers.clear()
-            self._cond.notify_all()
         for worker in rows:
             worker.close()
 
     def stats(self) -> dict:
-        with self._cond:
+        with self._lock:
             return {
                 "workers": sum(len(rows) for rows in self._workers.values()),
                 "keys": len(self._workers),
                 "starting": self._starting,
-                "max_workers": self.max_workers,
+                "max_idle": self.max_idle,
             }
 
 

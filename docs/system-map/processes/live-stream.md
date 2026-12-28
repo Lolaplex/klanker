@@ -38,7 +38,7 @@ Live streaming gives every device the same view of an active run without putting
 
 - Control signals never carry message bodies and never become durable facts.
 - SSE ids are resume cursors within one relay process, not global truth. Replay overlap is deduped; missed durable data is healed through sync, not SSE.
-- `uidlease` visibility means another device can attach or wait, but not start a competing run.
+- A visible lease means another device can attach to that chat or wait, but not start a competing run in it.
 - Server transcript state wins over localStorage. A stale laptop cannot resurrect divergent messages.
 - Only `message`, `tool_call` and `file_edit` rows decide whether a turn is still open; bookkeeping rows such as `route.decided` land after the answer and must not reopen it.
 - Stream failure is distinct from turn failure; reattach/reconcile decides before showing an error.

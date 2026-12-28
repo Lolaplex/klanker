@@ -1,0 +1,11 @@
+  ok  setup: hub ingested ws:announce (owner known)
+  ok  setup: ws:announce provisioned + membered B
+  ok  chat/stream first delta under 1s
+  ok  B run holds the lease of its chat
+  ok  concurrent turn refused 409 lease_held
+  ok  a second chat answers meanwhile on the same computer
+  ok  a second chat answers meanwhile on another computer
+  ok  host switch refused 409 lease_held
+  ok  chat/stop cancels the running turn
+  ok  lease released after stop
+gate-two-host: PASS (60/60 checks, 70s)

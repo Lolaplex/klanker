@@ -5,7 +5,6 @@ repos: [klanker, agents-relay, agents-workspace]
 anchors:
   - klanker:src/klanker/remote_dispatch.py:turn_lease_guard
   - klanker:src/klanker/remote_dispatch.py:turn_lease_release
-  - klanker:src/klanker/remote_dispatch.py:_lease_session_key
   - klanker:src/klanker/warm_worker.py:WarmWorkerPool
   - klanker:src/klanker/warm_worker.py:execute_turn
   - agents-relay:src/agents_relay/leases.py:LeaseBook
@@ -18,7 +17,7 @@ A run lease is the ephemeral execution-host lock that prevents concurrent turns 
 ## Source of Truth
 
 - Relay `LeaseBook` owns in-memory slots keyed by `(ws, session)`, TTL expiry, and monotonically increasing fence tokens.
-- Klanker canonicalizes actor-known execution lanes as `uidlease:<uid>` so one user does not run overlapping continuum sessions; legacy anonymous lanes keep their session key.
+- The slot is the chat. One person may have any number of chats answering at once, on one computer or several.
 - `workspace.json` `execution.lease_sec` chooses the TTL within the validated range; the default is 45 seconds.
 - Only the fence high-water mark persists across hub restart. Live leases die with the hub and holders re-acquire.
 
@@ -27,7 +26,7 @@ A run lease is the ephemeral execution-host lock that prevents concurrent turns 
 - `turn_lease_guard` acquires on the executor before a turn, renews roughly every `lease_sec // 3`, and returns a uniform `lease_held` conflict with holder/run id on contention.
 - `turn_lease_release` and `run_done_release` drop the lease and publish run-boundary control signals.
 - A spoke posts `/v1/hub/lease`; when the hub is unreachable it falls back to a local lockfile in `<ws>/run/`, never to running twice.
-- `WarmWorkerPool` keeps bounded pre-imported Python workers resident and `execute_turn` frames one turn per request, resetting per-process harness latches between logical turns.
+- `WarmWorkerPool` keeps two resting pre-imported Python workers resident, starts as many as there are parallel turns, and `execute_turn` frames one turn per request, resetting per-process harness latches between logical turns.
 
 ## Invariants
 
@@ -39,6 +38,6 @@ A run lease is the ephemeral execution-host lock that prevents concurrent turns 
 
 ## What Breaks If Changed
 
-Persisting heartbeats as datoms creates unbounded write amplification and still cannot represent expiry correctly. Removing uid-wide keys lets one actor execute conflicting turns across sessions. Treating warm-worker state as a fresh process leaks session-gate bindings or provider caches across unrelated turns.
+Persisting heartbeats as datoms creates unbounded write amplification and still cannot represent expiry correctly. A key wider than the chat refuses the second chat of the same person. Shared data (memory, op log) is guarded where it is written, not by this lease. Treating warm-worker state as a fresh process leaks session-gate bindings or provider caches across unrelated turns.
 
 Next: [turn dispatch](../processes/turn-dispatch.md), [live stream](../processes/live-stream.md), [workspace](workspace.md).

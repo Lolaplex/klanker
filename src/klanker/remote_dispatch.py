@@ -537,70 +537,36 @@ def _hub_lease_snapshot() -> list[dict]:
 
 
 def _active_lease(ws_id: str, session_id: str) -> dict:
-    """Live lease row for ``(ws, session)`` across hub/local fallbacks.
-
-    uid-scoped execution leases are workspace-wide mutexes. Discovery must use
-    the same applicability rule as acquisition instead of comparing the lease
-    key with the requested random session id byte-for-byte.
-    """
+    """Live lease row of one chat across hub/local fallbacks."""
     ws_id = str(ws_id or "")
     session_id = str(session_id or "")
 
-    def held_view(rec: dict) -> dict:
+    def view(rec: dict, stamp: str) -> dict:
         ttl = float(rec.get("ttl") or _lease_ttl(ws_id))
-        age = time.time() - float(rec.get("touched") or 0)
+        age = time.time() - float(rec.get(stamp) or 0)
         if age >= ttl:
             return {}
-        lease_session = str(rec.get("lease_session") or session_id)
-        return {"ws": ws_id, "session": lease_session,
+        return {"ws": ws_id, "session": session_id,
                 "holder": str(rec.get("holder") or ""),
                 "run_id": str(rec.get("run_id") or ""),
                 "expires_in": round(ttl - age, 3)}
 
     with _HELD_LOCK:
-        held_rows = [dict(_HELD.get((ws_id, session_id)) or {})]
-        held_rows.extend(dict(rec) for (held_ws, _sid), rec in _HELD.items()
-                         if held_ws == ws_id)
-    for held in held_rows:
-        if held and _lease_applies_to_session(
-                str(held.get("lease_session") or session_id), session_id):
-            out = held_view(held)
-            if out:
-                return out
+        held = dict(_HELD.get((ws_id, session_id)) or {})
+    if held:
+        out = view(held, "touched")
+        if out:
+            return out
     for row in _hub_lease_snapshot():
-        if str(row.get("ws") or "") == ws_id and _lease_applies_to_session(
-                str(row.get("session") or ""), session_id):
+        if str(row.get("ws") or "") == ws_id and str(row.get("session") or "") == session_id:
             return dict(row)
     ws = _ws_obj(ws_id)
     if ws is not None:
-        candidates = [_lockfile(Path(ws.dir), session_id)]
         try:
-            candidates.extend(sorted((Path(ws.dir) / "run").glob("session-*.lock")))
-        except OSError:
+            meta = json.loads(_lockfile(Path(ws.dir), session_id).read_text(encoding="utf-8"))
+            return view(meta, "ts")
+        except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
             pass
-        seen: set[Path] = set()
-        for lockfile in candidates:
-            if lockfile in seen:
-                continue
-            seen.add(lockfile)
-            try:
-                meta = json.loads(lockfile.read_text(encoding="utf-8"))
-                stem = lockfile.stem[len("session-"):] if lockfile.stem.startswith("session-") else ""
-                inferred = stem
-                if stem.startswith("uidlease_"):
-                    inferred = "uidlease:" + stem[len("uidlease_"):]
-                lease_session = str(meta.get("lease_session") or meta.get("session") or inferred or session_id)
-                if not _lease_applies_to_session(lease_session, session_id):
-                    continue
-                ttl = float(meta.get("ttl") or _lease_ttl(ws_id))
-                age = time.time() - float(meta.get("ts") or 0)
-                if age < ttl:
-                    return {"ws": ws_id, "session": lease_session,
-                            "holder": str(meta.get("holder") or ""),
-                            "run_id": str(meta.get("run_id") or ""),
-                            "expires_in": round(ttl - age, 3)}
-            except (OSError, json.JSONDecodeError, TypeError, ValueError):
-                pass
     return {}
 
 
@@ -1459,48 +1425,6 @@ def _is_hub() -> bool:
     return not _hub_rows()
 
 
-def _lease_uid(body: dict | None = None, ctx: dict | None = None) -> str:
-    """Canonical uid scoping turn execution leases; empty means legacy key."""
-    for row in ((ctx or {}).get("actor"), (body or {}).get("actor")):
-        if isinstance(row, dict):
-            for key in ("uid", "user_id"):
-                if str(row.get(key) or "").strip():
-                    return str(row.get(key) or "").strip()
-    if str((body or {}).get("user_id") or "").strip():
-        return str((body or {}).get("user_id") or "").strip()
-    if str((ctx or {}).get("kind") or "") in ("cookie", "device"):
-        return ""
-    try:
-        from agents_workspace import Host
-
-        return str(Host.from_env().owner_user_id(create=False) or "").strip()
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-def _lease_session_key(session: str, uid: str) -> str:
-    """Execution lease key: uid-wide when identity is known, legacy session otherwise."""
-    session = str(session or "")
-    uid = str(uid or "").strip()
-    return f"uidlease:{uid}" if uid else session
-
-
-def _lease_inner_session(key: str) -> str:
-    key = str(key or "")
-    if key.startswith("uid:"):
-        parts = key.split(":", 2)
-        if len(parts) == 3:
-            return parts[2]
-    return key
-
-
-def _lease_applies_to_session(lease_key: str, session: str) -> bool:
-    """A uid lease covers every continuum session of its workspace."""
-    key = str(lease_key or "")
-    session = str(session or "")
-    return key == session or _lease_inner_session(key) == session or key.startswith("uidlease:")
-
-
 def _lease_holder() -> str:
     ids = sorted(_own_device_ids())
     return ids[0] if ids else "__local__"
@@ -1562,7 +1486,6 @@ def _local_lock(ws, session_id: str, holder: str, ttl: float,
         lf.parent.mkdir(parents=True, exist_ok=True)
         lf.write_text(json.dumps(
             {"holder": holder, "run_id": run_id,
-             "lease_session": session_id,
              "ts": time.time(), "ttl": ttl}))
     except OSError as exc:
         return {"ok": False, "error": f"lease_unavailable: {exc}",
@@ -1646,16 +1569,15 @@ def _renew_held() -> None:
                     Path(rec["lock"]).write_text(json.dumps(
                         {"holder": rec["holder"],
                          "run_id": str(rec.get("run_id") or ""),
-                         "lease_session": str(rec.get("lease_session") or session),
                          "ts": time.time(), "ttl": ttl}))
                     rec["touched"] = time.time()
                 except OSError:
                     pass
                 continue
             out = _hub_lease_call(
-                "renew", ws_id, str(rec.get("lease_session") or session), fence=rec.get("fence") or 0) \
+                "renew", ws_id, session, fence=rec.get("fence") or 0) \
                 if not rec.get("hub_book") else rec["hub_book"].renew(
-                    ws_id, str(rec.get("lease_session") or session), rec["holder"],
+                    ws_id, session, rec["holder"],
                     int(rec.get("fence") or 0), ttl=ttl)
             if out.get("granted"):
                 rec["touched"] = time.time()
@@ -1663,6 +1585,8 @@ def _renew_held() -> None:
 
 def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
     """Acquire (ws, session) before the first local turn execution.
+
+    One chat never runs twice; other chats of the same person run beside it.
 
     Returns the conflict payload for a 409/503, None when the lease is
     held (or the request carries no session — nothing to lock).
@@ -1681,8 +1605,6 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
         or f"run-{uuid.uuid4().hex[:12]}"
     holder = _lease_holder()
     ttl = _lease_ttl(ws_id)
-    lease_uid = _lease_uid(body, ctx)
-    lease_session = _lease_session_key(session, lease_uid)
     with _HELD_LOCK:
         held_rec = _HELD.get((ws_id, session))
     if held_rec is not None:
@@ -1700,41 +1622,39 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
         from agents_relay.leases import hub_leases
 
         book = hub_leases()
-        out = book.acquire(ws_id, lease_session, holder, run_id, ttl=ttl)
+        out = book.acquire(ws_id, session, holder, run_id, ttl=ttl)
         if not out.get("granted"):
             return _lease_conflict(out.get("holder"), out.get("run_id"),
                                    expires_in=out.get("expires_in"))
         rec = {"fence": out.get("fence"), "holder": holder,
                "hub_book": book, "ttl": ttl, "touched": time.time(),
-               "run_id": run_id, "lease_session": lease_session}
+               "run_id": run_id}
     elif policy == "local" or (policy == "synced" and sync_hosts and not remote_peers):
         # A local workspace is never a hub resource — pairing this host to
         # a hub must not make every local chat depend on hub admission.
         # Same for a synced workspace whose sync_hosts name only this
         # device: zero remote peers to coordinate with, and asking the hub
         # for a lease can hit an unrelated same-id local workspace there.
-        conflict = _local_lock(ws, lease_session, holder, ttl, run_id)
+        conflict = _local_lock(ws, session, holder, ttl, run_id)
         if conflict is not None:
             return conflict
-        rec = {"lock": str(_lockfile(Path(ws.dir), lease_session)),
+        rec = {"lock": str(_lockfile(Path(ws.dir), session)),
                "holder": holder, "ttl": ttl,
-               "touched": time.time(), "run_id": run_id,
-                   "lease_session": lease_session}
+               "touched": time.time(), "run_id": run_id}
     else:
-        out = _hub_lease_call("acquire", ws_id, lease_session, run_id=run_id)
+        out = _hub_lease_call("acquire", ws_id, session, run_id=run_id)
         status = int(out.get("status") or 0) if out else 0
         if not out or status == 404:
             # Hub offline — or the hub has not provisioned this workspace
             # yet. Both are topology, not denial: degrade to the same
             # ws-local single-runner lockfile. Genuine 401/403 credential
             # refusals on a shared workspace still surface unchanged.
-            conflict = _local_lock(ws, lease_session, holder, ttl, run_id)
+            conflict = _local_lock(ws, session, holder, ttl, run_id)
             if conflict is not None:
                 return conflict
-            rec = {"lock": str(_lockfile(Path(ws.dir), lease_session)),
+            rec = {"lock": str(_lockfile(Path(ws.dir), session)),
                    "holder": holder, "ttl": ttl,
-                   "touched": time.time(), "run_id": run_id,
-                   "lease_session": lease_session}
+                   "touched": time.time(), "run_id": run_id}
         elif not out.get("granted"):
             # upstream 401/403 keeps its status — a revoked credential is
             # not a lease conflict (klanker#155)
@@ -1747,7 +1667,7 @@ def turn_lease_guard(handler, body: dict, ctx: dict) -> dict | None:
         else:
             rec = {"fence": out.get("fence"), "holder": holder,
                    "ttl": ttl, "touched": time.time(),
-                   "run_id": run_id, "lease_session": lease_session}
+                   "run_id": run_id}
     with _HELD_LOCK:
         _HELD[(ws_id, session)] = rec
     global _renew_thread
@@ -1847,15 +1767,15 @@ def _release(ws_id: str, session: str) -> None:
     if rec is None:
         return
     if rec.get("lock") is not None and ws is not None:
-        _local_unlock(ws, str(rec.get("lease_session") or session), rec["holder"])
+        _local_unlock(ws, session, rec["holder"])
     elif rec.get("hub_book") is not None:
         try:
-            rec["hub_book"].release(ws_id, str(rec.get("lease_session") or session), rec["holder"],
+            rec["hub_book"].release(ws_id, session, rec["holder"],
                                     int(rec.get("fence") or 0))
         except Exception:  # noqa: BLE001
             pass
     else:
-        _hub_lease_call("release", ws_id, str(rec.get("lease_session") or session),
+        _hub_lease_call("release", ws_id, session,
                         fence=int(rec.get("fence") or 0))
 
 

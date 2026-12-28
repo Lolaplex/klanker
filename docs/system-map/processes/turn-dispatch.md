@@ -35,7 +35,7 @@ Turn dispatch chooses the execution host for a prompt, forwards only to the auth
 3. If the session is new or owned here, the current serve process executes. If `session:host` names another device, dispatch forwards hub-side through channel RPC or spoke-side through the authenticated `/v1/remote/<id>/...` proxy.
 4. `X-Klanker-Hop` increments per forwarding hop and refuses loops at the cap. Signed dispatch headers bind caller, action, payload digest, expiry, and nonce.
 5. Actor-bound shared-workspace turns obey execution locality: if the actor plane lives on another online device, the request routes there; if offline, the failure is explicit.
-6. Before execution, `turn_lease_guard` acquires the canonical lease key (`uidlease:<uid>` when identity is known). A conflict returns holder/run coordinates for attach rather than starting a second run.
+6. Before execution, `turn_lease_guard` acquires the lease of this chat. A conflict returns holder/run coordinates for attach rather than starting a second run.
 7. The first host-local tool fires the harness session gate. It confirms the owner and, for a turn that starts in a git checkout, adds the session branch and worktree.
 8. Execution uses a warm worker when enabled, otherwise the classic one-shot turn subprocess. stdout/stderr frames become the live turn stream and durable trace events.
 9. Completion releases the lease, wakes sync projection, publishes `run.done`, and lets waiting clients reconcile the server transcript.

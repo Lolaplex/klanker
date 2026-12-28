@@ -20,3 +20,5 @@ Two hosts, one person on Telegram and web.
 ## Notes
 
 Related: delegate runs create alias users of their own.
+
+Measured on a real host: the allowed Telegram sender is another user id than the owner, so memory and profile differ. Direction: a private chat with an allowed sender is the owner; other accounts are linked once through `known_as` in the member registry. `users.json` only maps a handle to that id, it is no second place to link people.
