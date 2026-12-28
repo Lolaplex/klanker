@@ -193,6 +193,42 @@ describe("changes and detail slot", () => {
       fx.restore();
     }
   });
+
+  it("keeps a file at once and discards one only after a second click", async () => {
+    let kept = false;
+    const sent: unknown[] = [];
+    const fx = stubFetch((url, init) => {
+      if (url.includes("/files/decide")) {
+        const body = JSON.parse(String(init?.body)) as { action: string };
+        sent.push(body);
+        kept = body.action === "keep";
+        return { ok: true };
+      }
+      return { ok: true, is_git: true, branch: "feat/x", dirty_files: [{ status: "M", path: "keep-me.ts", kept }], diff: "" };
+    });
+    const r = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "keep", session: "ses_9", onClose: () => {}, notify: () => {} }));
+    const click = async (id: string) => {
+      const el = document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+      assert.ok(el, id);
+      await act(async () => el.click());
+      await flush(60);
+    };
+    try {
+      await flush(60);
+      await click("change-keep");
+      assert.equal(document.querySelector('[data-testid="change-keep"]')?.getAttribute("aria-pressed"), "true");
+      await click("change-discard");
+      assert.equal(sent.length, 1);
+      await click("change-discard-sure");
+      assert.deepEqual(sent, [
+        { session: "ses_9", path: "keep-me.ts", action: "keep" },
+        { session: "ses_9", path: "keep-me.ts", action: "discard" },
+      ]);
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
 });
 
 describe("files tab", () => {

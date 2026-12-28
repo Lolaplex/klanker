@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { AtSign, Copy, ExternalLink, FileText, Folder, GitBranch, MoreHorizontal, Play, RefreshCw, Save, Search, Skull, Trash2 } from "lucide-react";
+import { AtSign, Check, Copy, ExternalLink, FileText, Folder, GitBranch, MoreHorizontal, Play, RefreshCw, Save, Search, Skull, Trash2, Undo2 } from "lucide-react";
 import type { KlankerInstance } from "../../types/klanker";
 import { api } from "../../services/api";
-import { fetchSWR, prefetchSWR, swrKey, useSWR } from "../../services/swrCache";
+import { fetchSWR, invalidateSWR, prefetchSWR, swrKey, useSWR } from "../../services/swrCache";
 import {
+  decideChange,
   deleteApprovalAllowlistPattern,
   deleteMemoryFile,
   deleteSkill,
@@ -25,6 +26,7 @@ import {
   writeMemoryFile,
   writeSkill,
   type BgSession,
+  type ChangeDecision,
   type DoctorCheck,
   type MemoryFileRow,
   type SessionGitStatus,
@@ -41,6 +43,7 @@ import { useContextMenu, type ContextMenuItem } from "../ui/ContextMenu";
 type Props = WorkbenchTabProps & { instance: KlankerInstance; workspace: string; session: string; active?: boolean };
 
 const btn = "inline-flex h-7 items-center gap-1 rounded-md border border-subtle bg-elevated px-2 text-[10px] text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-40";
+const decideBtn = "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary disabled:opacity-40 md:h-8 md:w-8";
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function workbenchRowItems(path: string, open: () => void, notify: (message: string, kind?: "info" | "success" | "error") => void): ContextMenuItem[] {
@@ -94,6 +97,22 @@ export function ChangesTab({ instance, workspace, session, openDetail, notify, a
   const warmFileDiff = useCallback((file: string) => {
     prefetchSWR(diffKey(file), () => gitStatus(file), { ttlMs: 5_000, persist: "session" });
   }, [diffKey, gitStatus]);
+  const [asking, setAsking] = useState("");
+  const [busy, setBusy] = useState("");
+  const decide = async (path: string, action: ChangeDecision) => {
+    setAsking("");
+    setBusy(path);
+    try {
+      await decideChange(instance, workspace, session, path, action);
+      invalidateSWR(diffKey(path));
+      if (action === "discard") notify(tr("Discarded. A copy is kept in git stash."), "success");
+    } catch (e) {
+      notify(errText(e), "error");
+    } finally {
+      await reload();
+      setBusy("");
+    }
+  };
   if (!data) return <StateLine loading={swr.isLoading} error={error} />;
   if (!data.is_git) return <div className="p-4 text-ink-dim">{session ? "session worktree" : "workspace"} is not a git repository</div>;
   return (
@@ -118,7 +137,19 @@ export function ChangesTab({ instance, workspace, session, openDetail, notify, a
               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left"
             >
               <span className="w-7 shrink-0 rounded border border-subtle px-1 text-center text-[9px] uppercase text-ink-muted">{f.status}</span>
-              <span className="min-w-0 flex-1 truncate text-ink-primary">{f.path}</span>
+              <span className={`min-w-0 flex-1 truncate ${f.kept ? "text-ink-muted" : "text-ink-primary"}`}>{f.path}</span>
+            </button>
+            {asking === f.path ? (
+              <button type="button" autoFocus data-testid="change-discard-sure" onClick={() => void decide(f.path, "discard")} onKeyDown={(e) => { if (e.key === "Escape") setAsking(""); }} className={`${btn} mr-1 h-11 border-danger text-danger md:h-7`}>
+                {tr("Really discard?")}
+              </button>
+            ) : (
+              <button type="button" data-testid="change-discard" disabled={busy === f.path} aria-label={tr("Discard {name}", { name: f.path })} title={tr("Discard")} onClick={() => setAsking(f.path)} className={decideBtn}>
+                <Undo2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button type="button" data-testid="change-keep" disabled={busy === f.path} aria-pressed={!!f.kept} aria-label={tr("Keep {name}", { name: f.path })} title={tr("Keep")} onClick={() => void decide(f.path, f.kept ? "unkeep" : "keep")} className={`${decideBtn} ${f.kept ? "text-success" : ""}`}>
+              <Check className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"

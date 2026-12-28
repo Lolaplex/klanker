@@ -72,6 +72,14 @@ export async function forkSession(
 export interface GitDirtyFile {
   status: string;
   path: string;
+  /** Staged for the next commit. */
+  kept?: boolean;
+}
+
+export type ChangeDecision = "keep" | "unkeep" | "discard";
+
+export async function decideChange(inst: KlankerInstance, workspace: string, session: string, path: string, action: ChangeDecision): Promise<void> {
+  await request<WireRow>(inst, `/v1/klanker/files/decide${qs({ workspace })}`, jsonInit("POST", { session, path, action }));
 }
 
 export interface SessionGitStatus {
@@ -92,7 +100,7 @@ function parseGitStatus(r: WireRow): SessionGitStatus {
     repo: wstr(r.repo),
     worktree: wstr(r.worktree),
     dirty_files: Array.isArray(r.dirty_files)
-      ? (r.dirty_files as WireRow[]).map((f) => ({ status: wstr(f.status), path: wstr(f.path) }))
+      ? (r.dirty_files as WireRow[]).map((f) => ({ status: wstr(f.status), path: wstr(f.path), kept: wbool(f.kept) }))
       : [],
     wip_unpushed: wbool(r.wip_unpushed),
     diff: wstr(r.diff),

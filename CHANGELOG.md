@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Voice has one path (`speech.py`): agents-ears listens, agents-voice speaks, for the voice verbs, the setup check, Telegram and the web. The provider chosen in the setup is saved in these packages, so it applies everywhere.
 
 ### Fixed
+- Looking at the changes of a chat no longer locks its repository. The list refreshes every few seconds and could make a git command of an agent fail.
 - The server of a plugin always works in the workspace of its plugin. Calls from a window went to the default workspace.
 - A plugin window acts only with the rights of its plugin, no longer with those of the person who has it open. Switching a plugin on in one workspace no longer switches it on in others. Files a window loads come from its own workspace.
 - Subscribers of the event stream receive only the topics they asked for. The app read the plugin list again at every event and reloaded open plugin windows.
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `klanker doctor` warns when messages to agents are waiting while automatic answers are off (`KLANKER_A2A_DISPATCH`), instead of reporting a pass.
 
 ### Added
+- Changes of a chat can be kept or discarded file by file. Keeping stages the file, discarding puts it into git's stash first. New files now show their content, and names with umlauts or spaces work.
 - Installed packages can bring a plugin (entry point `klanker.plugins`). The plugin page offers it, adds it with one click and says when the package has another version. The first one is the calendar of `agents-calendar`.
 - A plugin window can ask for the language and colours of the app (`ui.context`).
 - A plugin can run code: its manifest names one MCP server (`server`), the plugin page shows what it starts and which stored keys it receives, and after one confirmation agents and the plugin's own window use its tools. Agents cannot confirm, only the files that were confirmed are run and shown, and switching off stops the program. `klanker plugin enable` asks the same, `--yes` agrees.

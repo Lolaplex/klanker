@@ -1275,8 +1275,9 @@ def _git_utf8(repo: Path, *args: str, timeout: float = 15.0) -> tuple[int, str, 
 
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_OPTIONAL_LOCKS"] = "0"  # looking must not get in the way of a working agent
     proc = subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", "-c", "core.quotepath=off", "-c", "diff.autoRefreshIndex=false", "-C", str(repo), *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -1288,16 +1289,24 @@ def _git_utf8(repo: Path, *args: str, timeout: float = 15.0) -> tuple[int, str, 
     return proc.returncode, proc.stdout or "", proc.stderr or ""
 
 
-def _git_diff_bounded(repo: Path, rel_posix: str = "") -> tuple[str, bool]:
-    extra = ["--", rel_posix] if rel_posix else []
+def _git_diff_bounded(repo: Path, rel_posix: str = "", paths: list[str] | None = None, *, new: bool = False) -> tuple[str, bool]:
+    extra = ["--", *(f":(literal){p}" for p in paths)] if paths else ["--", rel_posix] if rel_posix else []
     rc_head, _, _ = _git_utf8(repo, "rev-parse", "--verify", "HEAD")
     cmd = ["diff", "--no-ext-diff", "--no-textconv"]
+    if new and paths:
+        # Git does not know the file yet: compare it with nothing.
+        cmd.append("--no-index")
+        extra = ["--", "/dev/null", paths[-1]]
+        rc_head = 1
     if rc_head == 0:
         cmd.append("HEAD")
     cmd.extend(extra)
     rc, out, _ = _git_utf8(repo, *cmd)
     if rc != 0 and rc_head == 0 and not rel_posix:
         _, out, _ = _git_utf8(repo, "diff", "--no-ext-diff", "--no-textconv")
+    # Files that were only touched come as a bare header, since looking does
+    # not refresh the index.
+    out = re.sub(r"(?m)^diff --git .*\n(?=diff --git |\Z)", "", out)
     raw_bytes = out.encode("utf-8", errors="replace")
     if len(raw_bytes) <= _MAX_GIT_DIFF_BYTES:
         return out, False
@@ -1312,6 +1321,36 @@ def _workspace_git_target(ws: Any) -> Path | None:
     cand = Path(wd).resolve()
     rc_git, _, _ = _git_utf8(cand, "rev-parse", "--is-inside-work-tree")
     return cand if rc_git == 0 else None
+
+
+def _session_git_target(h: Any, session: str, workspace: str) -> tuple[Path | None, dict[str, Any], str] | None:
+    """The folder a chat works in: its own worktree, else the workspace's."""
+    from .session import InvalidSessionId, _bound_workdir, _inside_root, _resolved_root, session_view, validate_session_id
+
+    try:
+        sid = validate_session_id(session)
+    except InvalidSessionId as exc:
+        h.send_error(400, str(exc))
+        return None
+    ws = _resolve_ws(workspace)
+    view: dict[str, Any] = {}
+    bound = ""
+    try:
+        from agents_store import open_db
+
+        if Path(ws.store_db).is_file():
+            conn = open_db(ws.store_db)
+            try:
+                view = session_view(conn, sid)
+                bound = _bound_workdir(conn, ws, sid)
+            finally:
+                conn.close()
+    except Exception:
+        view = {}
+        bound = ""
+    if bound and Path(bound).is_dir() and _inside_root(Path(bound), _resolved_root()):
+        return Path(bound).resolve(), view, bound
+    return _workspace_git_target(ws), view, ""
 
 
 def _git_status_payload(
@@ -1340,8 +1379,11 @@ def _git_status_payload(
             },
             None,
         )
+    from .changes import changed_files, diff_target
+
     rel_posix = ""
-    if rel_file:
+    changed = diff_target(target, rel_file) if rel_file else None
+    if rel_file and changed is None:
         from agents_terminal.readonly import ReadonlyError, resolve_path
 
         try:
@@ -1353,13 +1395,10 @@ def _git_status_payload(
             return None, (403, "path escapes git root")
     rc_b, branch_out, _ = _git_utf8(target, "rev-parse", "--abbrev-ref", "HEAD")
     branch = branch_out.strip() if rc_b == 0 else str(view.get("branch") or "")
-    _, status_out, _ = _git_utf8(target, "status", "--porcelain")
-    dirty_files = [
-        {"status": ln[:2].strip(), "path": ln[3:].strip()}
-        for ln in status_out.splitlines()
-        if len(ln) >= 4
-    ]
-    diff_text, diff_truncated = _git_diff_bounded(target, rel_posix)
+    if changed is not None:
+        diff_text, diff_truncated = _git_diff_bounded(changed[0], paths=changed[1], new=changed[2])
+    else:
+        diff_text, diff_truncated = _git_diff_bounded(target, rel_posix)
     return (
         {
             "ok": True,
@@ -1367,7 +1406,7 @@ def _git_status_payload(
             "branch": branch,
             "repo": str(view.get("repo") or ""),
             "worktree": str(target) if bound else "",
-            "dirty_files": dirty_files,
+            "dirty_files": changed_files(target),
             "wip_unpushed": bool(view.get("wip_unpushed")),
             "diff": diff_text,
             "diff_truncated": diff_truncated,
@@ -2016,37 +2055,10 @@ def _get(h: Any, path: str, q: dict[str, str]) -> None:
         )
         return
     if len(parts) == 6 and parts[1] == "v1" and parts[2] == "klanker" and parts[3] == "sessions" and parts[5] == "git":
-        from .session import InvalidSessionId, _bound_workdir, _inside_root, _resolved_root, session_view, validate_session_id
-
-        sid = parts[4]
-        try:
-            sid = validate_session_id(sid)
-        except InvalidSessionId as exc:
-            h.send_error(400, str(exc))
+        found = _session_git_target(h, parts[4], q.get("workspace", ""))
+        if found is None:
             return
-        ws = _resolve_ws(q.get("workspace", ""))
-        view: dict[str, Any] = {}
-        bound = ""
-        try:
-            from agents_store import open_db
-
-            if Path(ws.store_db).is_file():
-                conn = open_db(ws.store_db)
-                try:
-                    view = session_view(conn, sid)
-                    bound = _bound_workdir(conn, ws, sid)
-                finally:
-                    conn.close()
-        except Exception:
-            view = {}
-            bound = ""
-        target: Path | None = None
-        bound_used = ""
-        if bound and Path(bound).is_dir() and _inside_root(Path(bound), _resolved_root()):
-            target = Path(bound).resolve()
-            bound_used = bound
-        else:
-            target = _workspace_git_target(ws)
+        target, view, bound_used = found
         _write_git_status(
             h,
             target,
@@ -2158,6 +2170,27 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
             h.send_error(404, str(exc).strip("'"))
             return
         h._write_json({"ok": True, "apps": rows}, 200)
+        return
+    if path == f"{_PREFIX}/files/decide":
+        from .changes import ChangeError, decide
+
+        session = str(body.get("session") or "").strip()
+        if session:
+            found = _session_git_target(h, session, q.get("workspace", ""))
+            if found is None:
+                return
+            target = found[0]
+        else:
+            target = _workspace_git_target(_resolve_ws(q.get("workspace", "")))
+        if target is None:
+            h.send_error(400, "this folder is not a git repository")
+            return
+        try:
+            decide(target, str(body.get("action") or ""), str(body.get("path") or ""))
+        except ChangeError as exc:
+            h.send_error(exc.status, str(exc))
+            return
+        h._write_json({"ok": True}, 200)
         return
     if path in (f"{_PREFIX}/sessions/checkpoint",
                 f"{_PREFIX}/sessions/prepare",
