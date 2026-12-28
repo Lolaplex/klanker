@@ -813,7 +813,14 @@ def default_turn(
             env=env,
             **hidden,
         )
-    return int(proc.returncode), extract_reply(proc.stdout or "")
+    reply = extract_reply(proc.stdout or "")
+    if proc.returncode and not reply.strip():
+        # Without this a failed run says nothing but "exit 1".
+        from agents_workspace.redact import redact_secrets
+
+        lines = (proc.stderr or "").strip().splitlines()
+        reply = redact_secrets(lines[-1].strip()).text[:300] if lines else ""
+    return int(proc.returncode), reply
 
 
 def deliver_reply(user: str, text: str, channel: str = "", chat_target: str = "") -> None:
