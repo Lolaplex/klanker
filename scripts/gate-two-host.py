@@ -979,6 +979,7 @@ class Gate:
         time.sleep(0.05)
         turn(node_h, "at the hub")
         trace_msg(node_a, ws, sid, "user", "offline question")
+        time.sleep(0.05)  # the same millisecond would leave the order open
         trace_msg(node_a, ws, sid, "assistant", "offline answer")
         if not self.check("A is back", start_serve(node_a)):
             return
