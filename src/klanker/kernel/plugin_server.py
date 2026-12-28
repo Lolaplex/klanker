@@ -69,6 +69,14 @@ def server_spec(manifest: dict[str, Any]) -> dict[str, Any] | None:
     return spec
 
 
+def _bound(workspace, spec: dict[str, Any]) -> dict[str, Any]:
+    """The server entry, tied to its workspace. One klanker process serves
+    many workspaces, so the process environment names the wrong one."""
+    if "command" not in spec:
+        return spec
+    return {**spec, "env": {**spec.get("env", {}), "AGENTS_WORKSPACE": workspace.id}}
+
+
 def _files(folder: Path) -> dict[str, bytes]:
     """The files of the plugin's window. Links are refused, they could lead
     anywhere."""
@@ -102,6 +110,7 @@ def permissions(workspace, manifest: dict[str, Any]) -> dict[str, Any] | None:
     out: dict[str, Any] = {
         "secrets": sorted(set(_SECRET.findall(text))),
         "digest": _digest(manifest, _files(_source(workspace, manifest["id"]))),
+        "agent_tools": manifest.get("agent_tools") is not False,
     }
     if "command" in spec:
         out["runs"] = " ".join([spec["command"], *spec.get("args", [])])
@@ -202,7 +211,7 @@ def confirm(workspace, manifest: dict[str, Any], accept: Any, caller_class: str)
             (target / name).parent.mkdir(parents=True, exist_ok=True)
             (target / name).write_bytes(content)
         if manifest.get("agent_tools") is not False:
-            data.setdefault("mcpServers", {})[server_name(plugin_id)] = spec
+            data.setdefault("mcpServers", {})[server_name(plugin_id)] = _bound(workspace, spec)
             _write(config, data)
         # Written last: without the manifest there is no agreement.
         _write(target / "plugin.json", manifest)
@@ -230,7 +239,7 @@ def revoke(workspace, plugin_id: str) -> None:
 def _expanded(workspace, spec: dict[str, Any]) -> dict[str, Any]:
     from agents_workspace import expand_secrets
 
-    return expand_secrets(spec, ws=workspace, host=workspace.host, trusted=True)
+    return expand_secrets(_bound(workspace, spec), ws=workspace, host=workspace.host, trusted=True)
 
 
 def call(workspace, manifest: dict[str, Any], tool: str, params: dict[str, Any], caller: dict[str, Any]) -> Any:

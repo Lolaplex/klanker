@@ -83,7 +83,7 @@ Enforced literally (megaplan §4.8, plugin-architecture Rev 4 §7):
 
 - **L0 (`css-only` or first-party bundled `shadow-wc`):** CSS themes/assets, or Svelte-compiled custom elements bundled with klanker/lolaplex-ui (e.g. built-in Chat, `ws.dumbo-prompt`).
 - **L1 (workspace agent-generated `shadow-wc`):** strictly `agents-design` `compiled-ir` with verified `irSha256` (host recomputes the digest and rejects on mismatch — the install gate is an `AcceptanceHook` policy, not trust in the manifest), 5 fail-closed rules passed, and zero **plugin-authored** JS — the IR is data; the only executable code is host-pinned first-party runtime (page/mechanism `runtime` URLs MUST resolve to a host-pinned allowlist, not arbitrary plugin-supplied origins). Caller class `plugin-t1`.
-- **L2 (third-party, MCP app, any custom-JS workspace plugin):** mandatory `<iframe sandbox="allow-scripts">` — opaque `null` origin, NEVER `allow-same-origin` — strict CSP (`default-src 'none'; connect-src 'none'` by default), `AppBridge` `postMessage` JSON-RPC. Caller class `plugin-t2`.
+- **L2 (third-party, MCP app, any custom-JS workspace plugin):** mandatory `<iframe sandbox="allow-scripts">` (so a window cannot submit forms; handle the button instead) — opaque `null` origin, NEVER `allow-same-origin` — strict CSP (`default-src 'none'; connect-src 'none'` by default), `AppBridge` `postMessage` JSON-RPC. Caller class `plugin-t2`.
 
 Hard requirements:
 

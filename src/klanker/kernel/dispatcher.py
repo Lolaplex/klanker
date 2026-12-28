@@ -923,15 +923,19 @@ class Kernel:
             # install raises here, so no plugin-topic delta is ever emitted
             # for a half-lifecycle.  Install is control-plane mediated like
             # the other mutating verbs.
-            self._require_keys(params, ["manifest"], {"manifest", "source", "design"}, "plugin.install")
             self._require_operator_control(caller, "plugin.install")
-            result = self.plugins.install(
-                workspace,
-                params.get("manifest"),
-                audit=self._capability_audit,
-                source=params.get("source"),
-                design=params.get("design"),
-            )
+            if "package" in params:
+                self._require_keys(params, ["package"], {"package"}, "plugin.install")
+                result = self.plugins.install_packaged(workspace, params["package"], audit=self._capability_audit)
+            else:
+                self._require_keys(params, ["manifest"], {"manifest", "source", "design"}, "plugin.install")
+                result = self.plugins.install(
+                    workspace,
+                    params.get("manifest"),
+                    audit=self._capability_audit,
+                    source=params.get("source"),
+                    design=params.get("design"),
+                )
             row = self.plugins.get(workspace, result["plugin_id"])["plugin"]
             self._plugin_delta("insert", workspace_id, result["plugin_id"], row)
             return result

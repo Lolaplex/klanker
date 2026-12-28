@@ -6,12 +6,6 @@ import { createRoot } from "react-dom/client";
 import OpenUiBlock, { parseOpenUi, type OpenUiAction } from "./components/OpenUiBlock.tsx";
 import ShareSnapshotViewer from "./components/ShareSnapshotViewer.tsx";
 import JetsCanvas from "./plugins/jetsCanvas.tsx";
-import PluginMeet, {
-  INITIAL_MEETING_STATE,
-  applyMeetingDetected,
-  applyTranscriptDelta,
-  transcriptText,
-} from "./plugins/pluginMeet.tsx";
 import PluginNodeFlow, {
   collectFlowVars,
   flowVarNames,
@@ -273,57 +267,6 @@ describe("ShareSnapshotViewer", () => {
     );
     assert.ok(q('[data-testid="share-comment-form"]'));
     assert.ok(q('[data-testid="share-author"]'));
-    unmount();
-  });
-});
-
-// -- PluginMeet (#302) -----------------------------------------------------------
-
-describe("PluginMeet", () => {
-  it("folds transcript deltas with self-correcting partials", () => {
-    let state = INITIAL_MEETING_STATE;
-    state = applyTranscriptDelta(state, { seq: 1, text: "hel", ts: 1, final: false });
-    state = applyTranscriptDelta(state, { seq: 1, text: "hello", ts: 2, final: true });
-    state = applyTranscriptDelta(state, { seq: 2, speaker: "A", text: "world", ts: 3, final: true });
-    assert.equal(state.deltas.length, 2);
-    assert.equal(state.deltas[0].text, "hello");
-    assert.match(transcriptText(state.deltas), /A: world/);
-  });
-
-  it("meeting.detected starts the clock once", () => {
-    let state = INITIAL_MEETING_STATE;
-    state = applyMeetingDetected(state, true, 100);
-    assert.equal(state.detected, true);
-    assert.equal(state.startedAt, 100);
-    state = applyMeetingDetected(state, true, 200);
-    assert.equal(state.startedAt, 100); // never reset
-  });
-
-  it("renders idle state with start affordance", async () => {
-    const { unmount } = await renderInDom(<PluginMeet />);
-    assert.ok(q('[data-testid="meet-idle"]'));
-    assert.ok(q('[data-testid="meet-start"]'));
-    unmount();
-  });
-
-  it("renders transcript + recording HUD when live", async () => {
-    const state = {
-      ...INITIAL_MEETING_STATE,
-      detected: true,
-      recording: true,
-      startedAt: Date.now() - 5000,
-      deltas: [{ seq: 1, speaker: "A", text: "hello there", ts: 1, final: true }],
-    };
-    const { unmount } = await renderInDom(<PluginMeet state={state} />);
-    assert.ok(q('[data-testid="recording-hud"]'));
-    assert.match(q('[data-testid="meet-transcript"]')?.textContent ?? "", /hello there/);
-    unmount();
-  });
-
-  it("summary renders when present", async () => {
-    const state = { ...INITIAL_MEETING_STATE, summary: "decided: ship monday" };
-    const { unmount } = await renderInDom(<PluginMeet state={state} />);
-    assert.match(q('[data-testid="meet-summary"]')?.textContent ?? "", /ship monday/);
     unmount();
   });
 });

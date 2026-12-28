@@ -28,7 +28,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import plugin_server
+from . import plugin_packages, plugin_server
 from .callers import is_plugin
 from .capabilities import CapabilityRegistry
 from .compiled_ir import L1_RUNTIME_URL_PREFIXES, verify_compiled_ir
@@ -430,8 +430,37 @@ class PluginManager:
         return result
 
     def list(self, workspace) -> dict[str, Any]:
+        """Installed plugins, and those an installed package offers."""
         table = self._table(workspace)
-        return {"plugins": [deepcopy_json(record["row"]) for record in sorted(table.values(), key=lambda r: r["row"]["id"])]}
+        rows, offered = [], []
+        packaged = plugin_packages.packaged()
+        for plugin_id, record in sorted(table.items()):
+            row = deepcopy_json(record["row"])
+            row["name"] = str(record["manifest"].get("name") or plugin_id)
+            source = packaged.get(plugin_id)
+            if source is not None and str(source["manifest"]["version"]) != row["version"]:
+                row["update"] = str(source["manifest"]["version"])
+            rows.append(row)
+        for plugin_id, source in sorted(packaged.items()):
+            if plugin_id not in table:
+                manifest = source["manifest"]
+                offered.append({"id": plugin_id, "name": str(manifest.get("name") or plugin_id), "version": str(manifest["version"])})
+        return {"plugins": rows, "available": offered}
+
+    def install_packaged(self, workspace, plugin_id: Any, audit=None) -> dict[str, Any]:
+        """Install a plugin from its package, or bring it to the package's
+        version. A newer one that runs something is agreed to again."""
+        source = plugin_packages.packaged().get(plugin_id) if isinstance(plugin_id, str) else None
+        if source is None:
+            raise VerbError("not_found", "no installed package brings this plugin", {"plugin_id": plugin_id})
+        if plugin_id in self._table(workspace):
+            self.disable(workspace, plugin_id)
+            self.uninstall(workspace, plugin_id)
+        result = self.install(workspace, source["manifest"], audit=audit, source="package")
+        dist = source["folder"] / "dist"
+        if dist.is_dir():
+            shutil.copytree(dist, _plugins_root(workspace) / plugin_id / "dist", dirs_exist_ok=True)
+        return result
 
     def get(self, workspace, plugin_id: str) -> dict[str, Any]:
         record = self._table(workspace).get(plugin_id)
