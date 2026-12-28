@@ -71,6 +71,24 @@ def test_synced_user_plane_without_proven_hosts_has_no_executor(tmp_path):
     assert user_execution_owner_allows(local_empty) is True
 
 
+def test_personal_schedules_follow_the_device_of_the_home_workspace(tmp_path):
+    from types import SimpleNamespace
+
+    from klanker.routine import user_execution_owner_allows
+
+    host = Host.from_env()
+    me = host.host_id()
+    home = host.create("home")
+    host.set_home_workspace(home.id)
+    # "0-gone" sorts first and belongs to a device that no longer exists.
+    user = SimpleNamespace(host=host, sync_policy="synced", sync_hosts=("0-gone", me))
+    assert user_execution_owner_allows(user) is False
+    host.update_workspace(home.id, execution={"owner": me})
+    assert user_execution_owner_allows(user) is True
+    host.update_workspace(home.id, execution={"owner": "other-device"})
+    assert user_execution_owner_allows(user) is False
+
+
 
 def test_personal_routine_notification_is_user_wide_not_home_scoped(tmp_path, monkeypatch):
     from klanker.routine import add_routine, perform_routine

@@ -1151,17 +1151,22 @@ def _user_routine_execution_workspace() -> "Workspace | None":
 
 
 def user_execution_owner_allows(user=None) -> bool:
-    """Deterministic owner-fleet election for user-plane schedules.
+    """Whether this host runs the personal schedules.
 
-    The lexicographically first configured sync host executes. Local planes
-    keep single-host behavior; a synced plane with no proven membership stays
-    closed rather than duplicating. No failover is inferred: an offline elected
-    host is preferable to duplicated personal jobs.
+    They run in the home workspace, so the device that runs the schedules of
+    that workspace runs them too. Without such a device the lexicographically
+    first sync host executes. Local planes keep single-host behavior; a synced
+    plane with no proven membership stays closed rather than duplicating. No
+    failover is inferred: an offline host is preferable to duplicated jobs.
     """
     try:
         host = Host.from_env()
         if user is None:
             user = host.ensure_owner_user()
+        if str(getattr(user, "sync_policy", "local") or "local") == "synced":
+            home = _user_routine_execution_workspace()
+            if home is not None and _execution_owner_label(home):
+                return execution_owner_allows(home)
         hosts = sorted(str(x).strip() for x in (getattr(user, "sync_hosts", ()) or ()) if str(x).strip())
         if not hosts:
             # A merely declared synced fleet with no proven membership is not

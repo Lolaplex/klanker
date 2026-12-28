@@ -3797,6 +3797,12 @@ class SyncRuntime:
             workspace=ws_id)
         offered_set = None if offered is None else {
             str(d) for d in offered}
+        # A device that was away still names the previous owner. It has to hear
+        # who owns the workspace now, or both would run the same schedules.
+        claimed = str(payload.get("owner") or "")
+        if claimed and claimed != str((getattr(ws, "execution", None) or {}).get("owner") or ""):
+            self._announce_sent.pop((device_id, ws_id), None)
+            offered_set = None
         sender_exact = offered_set is not None and members == offered_set
         # Never echo a pure owner-originated desired-state frame back to
         # that owner when the hub added nothing. The echo used to carry a
