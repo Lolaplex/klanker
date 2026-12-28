@@ -201,6 +201,10 @@ def install_argv_shim() -> None:
             return named + [part for key, value in arguments.items()
                             if key != "name" and value not in (None, "")
                             for part in (f"--{key}", str(value))]
+        if name.startswith("mcp.mail.") and isinstance(arguments, dict):
+            # One word per value, so a text that begins with "-" stays a text.
+            return [f"--{key.replace('_', '-')}={str(value).lower() if isinstance(value, bool) else value}"
+                    for key, value in arguments.items() if value not in (None, "")]
         return out
 
     wrapped._klanker_shim = True  # type: ignore[attr-defined]

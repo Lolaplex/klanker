@@ -1,0 +1,39 @@
+{
+  "name": "mcp.mail.list",
+  "kind": "mcp",
+  "when": "on_request",
+  "cadence": "on_request",
+  "verb": "python -m klanker mail list",
+  "rests_on": "Mails in the person's inbox, newest first, with id, sender, subject, date, unread; exit 0 = listed",
+  "expected_exit": 0,
+  "timeout_sec": 60,
+  "as_tool": true,
+  "approval_ask": false,
+  "mutates": false,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "search": {
+        "type": "string",
+        "description": "Words anywhere in the mail"
+      },
+      "sender": {
+        "type": "string",
+        "description": "Name or address of the sender"
+      },
+      "unread": {
+        "type": "boolean",
+        "description": "Only unread mails"
+      },
+      "days": {
+        "type": "integer",
+        "description": "Only the last N days"
+      },
+      "limit": {
+        "type": "integer",
+        "description": "At most 50, default 20"
+      }
+    },
+    "required": []
+  }
+}

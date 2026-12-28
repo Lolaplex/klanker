@@ -801,6 +801,7 @@ KNOWN_SUBCOMMANDS = {
     "cron",
     "chat",
     "remind",
+    "mail",
     "audit",
     "doctor",
     "update",
@@ -849,6 +850,9 @@ def main(argv: list[str] | None = None) -> int:
         from . import remind
         install_overlay(generate=False)
         return remind.main(raw[1:])
+    if raw and raw[0] == "mail":
+        from . import mail
+        return mail.main(raw[1:])
     args, direct_prompt = parse_cli_args(argv)
     workspace_error = apply_workspace(getattr(args, "workspace", None))
     if workspace_error is not None:
