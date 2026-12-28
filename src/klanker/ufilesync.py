@@ -464,6 +464,13 @@ def consume_replicated_schedule(conn, rel: str, *, node: str = "",
         raise
 
 
+def delete_replicated_schedule(conn, rel: str) -> bool:
+    """The owner deletes a schedule here that may live on another computer."""
+    current = _current_attrs(conn, ufile_entity("schedules", rel))
+    digest = str(current.get(UFILE_SHA256) or "")
+    return bool(digest) and consume_replicated_schedule(conn, rel, expected_sha256=digest)
+
+
 def project_ufiles(conn, plane_dir: Path, node: str = "",
                    domains: Iterable[UfileDomain] = WORKSPACE_FILE_DOMAINS) -> dict:
     """Incrementally project configured source-file collections into store.db."""

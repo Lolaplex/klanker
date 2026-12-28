@@ -470,22 +470,22 @@ export interface ScheduleRunRow {
   reply_summary?: string;
 }
 
-export interface RoutineRow {
+/** One thing that runs by itself: a reminder, a routine or a watch. */
+export interface PlannedRow {
   name: string;
-  workspace?: string;
-  scope?: "user" | "workspace";
-  prompt?: string;
-  at?: string;
-  cron?: string;
-  watch?: string;
-  paused?: boolean;
-  last_run?: ScheduleRunRow | null;
-  recent_runs?: ScheduleRunRow[];
-}
-
-export interface RoutineActionResult {
-  result?: { status?: string; reply?: string };
-  [key: string]: unknown;
+  type: "reminder" | "routine" | "watch";
+  text: string;
+  scope: "user" | "workspace";
+  workspace: string;
+  workspace_label: string;
+  at: string;
+  cron: string;
+  timezone: string;
+  watch: string;
+  paused: boolean;
+  next_run: string;
+  runs_on: string;
+  last_run: ScheduleRunRow | null;
 }
 
 export interface RelayEvent {

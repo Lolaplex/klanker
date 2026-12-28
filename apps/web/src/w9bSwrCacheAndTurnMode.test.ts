@@ -214,17 +214,14 @@ describe("W9B universal SWR cache kernel", () => {
     assert.ok(raw.includes('"fresh":true'));
   });
 
-  it("cached workspace skills and routines paint synchronously on modal remount", async () => {
+  it("cached workspace skills paint synchronously on modal remount", async () => {
     writeSWR(swrKey(inst.id, "alpha", "skills"), [{ name: "cached-skill", files: 2, bytes: 128 }], { persist: "session" });
-    writeSWR(swrKey(inst.id, "routines"), [{ name: "cached-routine", workspace: "alpha", prompt: "check", cron: "* * * * *" }], { persist: "session" });
     const first = await renderInDom(React.createElement(WsSkillsRoutinesTab, { instance: inst, workspace: "alpha" }));
     first.unmount();
     const second = await renderInDom(React.createElement(WsSkillsRoutinesTab, { instance: inst, workspace: "alpha" }));
     try {
       assert.ok(second.html().includes("cached-skill"), "cached skill missing on first remount paint");
-      assert.ok(second.html().includes("cached-routine"), "cached routine missing on first remount paint");
       assert.ok(!second.html().includes("no skills in this workspace"), "empty state flashed despite cached skills");
-      assert.ok(!second.html().includes("no routines"), "empty state flashed despite cached routines");
     } finally {
       second.unmount();
     }

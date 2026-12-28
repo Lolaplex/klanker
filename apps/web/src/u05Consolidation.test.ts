@@ -8,10 +8,10 @@ import { act } from "react";
 import { Header } from "./components/Header.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
-import { filterRoutinesForWorkspace, WsManageNotes } from "./components/WsManageTabs.tsx";
+import { WsManageNotes } from "./components/WsManageTabs.tsx";
 import { visibleProviderRows } from "./components/ProvidersPanel.tsx";
 import { api } from "./services/api.ts";
-import type { KlankerInstance, ProviderRow, RoutineRow, WorkspaceRow } from "./types/klanker.ts";
+import type { KlankerInstance, ProviderRow, WorkspaceRow } from "./types/klanker.ts";
 
 // U05 topbar trim + workspace/settings consolidation oracle (klanker#160).
 
@@ -53,22 +53,7 @@ describe("Header topbar trim", () => {
   });
 });
 
-describe("routines workspace filter + note split", () => {
-  const rows = [
-    { name: "a", workspace: "alpha", prompt: "x" },
-    { name: "b", workspace: "beta", prompt: "y" },
-    { name: "c", workspace: "", prompt: "z" },
-  ] as unknown as RoutineRow[];
-
-  it("filters to the active workspace by default, unscoped visible", () => {
-    const filtered = filterRoutinesForWorkspace(rows, "alpha", false);
-    assert.deepEqual(filtered.map((r) => r.name), ["a", "c"]);
-  });
-
-  it("show-all returns everything", () => {
-    assert.equal(filterRoutinesForWorkspace(rows, "alpha", true).length, 3);
-  });
-
+describe("workspace notes", () => {
   it("status renders emerald, error renders red — never mixed", () => {
     const html = renderToStaticMarkup(React.createElement(WsManageNotes, { error: "", status: "run a: ok — done" }));
     assert.ok(html.includes("text-emerald-400"), "status must render emerald");

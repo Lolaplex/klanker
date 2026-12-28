@@ -4,34 +4,38 @@ import { Bell } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { NeedsYouQueue, useNeedsYouQueue } from "./NeedsYouPanel";
+import { PlannedList } from "./PlannedList";
 import { NotificationCenterBody, type NotificationCenterProps } from "./NotificationCenter";
 
 const bellBtn =
   "relative inline-flex h-11 min-h-[44px] w-11 min-w-[44px] items-center justify-center gap-1 rounded-full border border-transparent bg-transparent text-[11px] font-mono text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:min-h-0 md:w-8 md:min-w-8 md:rounded-md md:border-subtle md:px-2 md:hover:border-strong";
+
+type AttentionTab = "action" | "activity" | "planned";
 
 export interface AttentionCenterProps extends NotificationCenterProps {
   instance: KlankerInstance;
 }
 
 /** One shell attention entry point: Action Required is the decision queue,
- *  Activity is the passive notification feed. They share this single Bell so
+ *  Activity is the passive notification feed,
+ *  Planned is what will come. They share this single Bell so
  *  the topbar carries one attention mental model instead of two adjacent
  *  badge machines. */
 export function AttentionCenter({ instance, ...notifications }: AttentionCenterProps) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<"action" | "activity">("action");
+  const [tab, setTab] = useState<AttentionTab>("action");
   const queue = useNeedsYouQueue(instance);
   const urgentCount = queue.openItems.length;
   const unreadCount = notifications.unreadCount;
   const totalCount = urgentCount + unreadCount;
 
-  const tabButton = (id: "action" | "activity", label: string, count: number, urgent = false) => (
+  const tabButton = (id: AttentionTab, label: string, count: number, urgent = false) => (
     <button
       key={id}
       type="button"
       role="tab"
       aria-selected={tab === id}
-      data-testid={`attention-tab-${id === "action" ? "action-required" : "activity"}`}
+      data-testid={`attention-tab-${id === "action" ? "action-required" : id}`}
       onClick={() => setTab(id)}
       className={`flex min-h-11 flex-1 items-center justify-center gap-1.5 border-b-2 px-2 text-[10px] font-medium uppercase tracking-wider transition-colors md:min-h-9 ${
         tab === id
@@ -88,10 +92,15 @@ export function AttentionCenter({ instance, ...notifications }: AttentionCenterP
           <div className="flex border-b border-subtle" role="tablist" aria-label="Attention sections">
             {tabButton("action", tr("Action required"), urgentCount, true)}
             {tabButton("activity", tr("Activity"), unreadCount)}
+            {tabButton("planned", tr("Planned"), 0)}
           </div>
           {tab === "action" ? (
             <div role="tabpanel" aria-label="Action Required" data-testid="attention-action-panel">
               <NeedsYouQueue queue={queue} />
+            </div>
+          ) : tab === "planned" ? (
+            <div role="tabpanel" aria-label={tr("Planned")} data-testid="attention-planned-panel">
+              <PlannedList instance={instance} />
             </div>
           ) : (
             <div role="tabpanel" aria-label="Activity" data-testid="attention-activity-panel">

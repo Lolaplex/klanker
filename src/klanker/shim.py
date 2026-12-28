@@ -196,6 +196,11 @@ def install_argv_shim() -> None:
         name = str((mod or {}).get("name") or "") if isinstance(mod, dict) else ""
         if name == "mcp.schedule.add":
             return extend_schedule_argv(out, arguments)
+        if name in ("mcp.schedule.change", "mcp.schedule.remove") and isinstance(arguments, dict):
+            named = [str(arguments.get("name") or "")]
+            return named + [part for key, value in arguments.items()
+                            if key != "name" and value not in (None, "")
+                            for part in (f"--{key}", str(value))]
         return out
 
     wrapped._klanker_shim = True  # type: ignore[attr-defined]

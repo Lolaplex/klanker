@@ -36,8 +36,7 @@ import type {
   ProviderRow,
   RelayCapabilities,
   RelayEvent,
-  RoutineActionResult,
-  RoutineRow,
+  PlannedRow,
   SessionEvent,
   SessionListRow,
   WsRepoPatch,
@@ -501,6 +500,8 @@ async function req<T = unknown>(
     detachUpstream?.();
   }
 }
+
+const plannedPath = (row: PlannedRow) => `/v1/klanker/planned/${encodeURIComponent(row.name)}`;
 
 const jsonReq = <T = unknown>(inst: KlankerInstance, path: string, body: object, options: ApiRequestOptions = {}) =>
   req<T>(inst, path, { method: "POST", headers: headers(inst, true), body: JSON.stringify(body) }, options);
@@ -3106,46 +3107,36 @@ export const api = {
     await req(inst, `/v1/klanker/skills/${encodeURIComponent(name)}${q}`, { method: "DELETE", headers: headers(inst) });
   },
 
-  async listRoutines(inst: KlankerInstance, scope: "all" | "workspace" | "user" = "all"): Promise<RoutineRow[]> {
-    const r = await req<{ routines?: WireRow[] }>(inst, `/v1/klanker/routines?scope=${encodeURIComponent(scope)}`, { headers: headers(inst) });
-    const mapRun = (v: unknown): RoutineRow["last_run"] => {
-      if (!v || typeof v !== "object" || Array.isArray(v)) return null;
-      const row = v as WireRow;
-      return {
-        entity: wstr(row.entity), name: wstr(row.name), status: wstr(row.status),
-        minute: wstr(row.minute), fired_at: wstr(row.fired_at), fired_by: wstr(row.fired_by),
-        one_shot: row.one_shot as string | boolean | undefined,
-        reply_summary: wstr(row.reply_summary),
-      };
-    };
-    return (r.routines || []).map((row) => ({
-      name: wstr(row.name) || "",
-      workspace: wstr(row.workspace),
-      scope: wstr(row.scope) === "user" ? "user" : "workspace",
-      prompt: wstr(row.prompt),
-      at: wstr(row.at),
-      cron: wstr(row.cron),
-      watch: wstr(row.watch),
-      paused: wbool(row.paused),
-      last_run: mapRun(row.last_run),
-      recent_runs: Array.isArray(row.recent_runs) ? row.recent_runs.map(mapRun).filter(Boolean) as NonNullable<RoutineRow["last_run"]>[] : [],
-    }));
+  async listPlanned(inst: KlankerInstance): Promise<PlannedRow[]> {
+    const r = await req<{ planned?: PlannedRow[] }>(inst, "/v1/klanker/planned", { headers: headers(inst) });
+    return r.planned || [];
   },
 
-  async createRoutine(
+  async addPlanned(
     inst: KlankerInstance,
-    body: { name: string; prompt: string; at?: string; cron?: string; timezone?: string; workspace?: string; user?: string; scope?: "user" | "workspace" }
+    body: { type: "remind" | "do" | "watch"; text: string; watch?: string; at?: string; cron?: string; timezone?: string; workspace?: string }
   ): Promise<void> {
-    await jsonReq(inst, "/v1/klanker/routines", body);
+    await jsonReq(inst, "/v1/klanker/planned", body);
   },
 
-  async routineAction(
+  async changePlanned(
     inst: KlankerInstance,
-    name: string,
-    action: "pause" | "resume" | "run" | "remove",
-    opts: { workspace?: string; scope?: "user" | "workspace" } = {}
-  ): Promise<RoutineActionResult> {
-    return jsonReq<RoutineActionResult>(inst, `/v1/klanker/routines/${encodeURIComponent(name)}`, { action, ...opts });
+    row: PlannedRow,
+    fields: { text?: string; watch?: string; at?: string; cron?: string; paused?: boolean }
+  ): Promise<void> {
+    if (Object.keys(fields).length === 0) return;
+    await jsonReq(inst, plannedPath(row), { action: "change", fields, scope: row.scope, workspace: row.workspace });
+  },
+
+  async removePlanned(inst: KlankerInstance, row: PlannedRow): Promise<void> {
+    await jsonReq(inst, plannedPath(row), { action: "remove", scope: row.scope, workspace: row.workspace });
+  },
+
+  /** Runs once on the connected computer and answers when it is done. */
+  async runPlanned(inst: KlankerInstance, row: PlannedRow): Promise<void> {
+    await jsonReq(inst, `/v1/klanker/routines/${encodeURIComponent(row.name)}`, {
+      action: "run", scope: row.scope, workspace: row.workspace || undefined,
+    }, { timeoutMs: 330_000 });
   },
 
   async listMemory(inst: KlankerInstance, workspace: string, q = ""): Promise<{ path: string; bytes: number }[]> {

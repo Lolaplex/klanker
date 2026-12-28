@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- "Planned" in the bell shows every reminder, routine and watch of all workspaces and computers, the next one first. Entries are added, changed, paused and deleted there with normal time controls. The same works in a chat (`mcp.schedule.list`, `.change`, `.remove`), in the terminal (`klanker remind list|change|remove`) and over `/v1/klanker/planned`.
+
+### Fixed
+- An entry can be changed and deleted on every computer of its owner. Before, deleting worked only on the one it was made on.
+
 ### Removed
+- The routines form in the workspace window, which asked for ISO times and cron. It shows the planned entries of that workspace now.
 - The copy of every chat message in the user store. Nothing read it, but it was written and synced a second time with each message. Existing rows stay until they are cleaned up; they no longer count as own content when two computers of one person meet.
 
 ### Changed
