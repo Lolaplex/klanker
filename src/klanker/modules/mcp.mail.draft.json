@@ -1,0 +1,45 @@
+{
+  "name": "mcp.mail.draft",
+  "kind": "mcp",
+  "when": "on_request",
+  "cadence": "on_request",
+  "verb": "python -m klanker mail draft",
+  "rests_on": "Put a draft into the person's mailbox. Never sends: the person checks and sends it in the Mail window; exit 0 = stored",
+  "expected_exit": 0,
+  "timeout_sec": 60,
+  "as_tool": true,
+  "approval_ask": false,
+  "mutates": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string",
+        "description": "The mail text, ready to send"
+      },
+      "reply_to": {
+        "type": "string",
+        "description": "Id from mcp.mail.list when this answers a mail; recipient and subject then follow from it"
+      },
+      "to": {
+        "type": "string",
+        "description": "Recipient addresses, comma separated. Needed without reply_to"
+      },
+      "subject": {
+        "type": "string",
+        "description": "Needed without reply_to"
+      },
+      "cc": {
+        "type": "string",
+        "description": "Further recipients"
+      },
+      "replaces": {
+        "type": "string",
+        "description": "Id of an earlier draft of yours that this one replaces"
+      }
+    },
+    "required": [
+      "text"
+    ]
+  }
+}

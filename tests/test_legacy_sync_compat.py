@@ -317,12 +317,13 @@ def test_hub_reconnect_catchup_drains_without_upstream(tmp_path, monkeypatch):
             frozenset({"dev1"}), str(getattr(live, "label", "") or ""),
             _effective_policy(live), _metadata_fp(_workspace_metadata(live)))
 
-        called = threading.Event()
+        called, finished = threading.Event(), threading.Event()
         real_drain = rt._drain_connected_device
 
         def wrapped_drain(device_id):
             called.set()
             real_drain(device_id)
+            finished.set()
 
         monkeypatch.setattr(rt, "_drain_connected_device", wrapped_drain)
         hub.connect_handler("dev1")
@@ -341,7 +342,9 @@ def test_hub_reconnect_catchup_drains_without_upstream(tmp_path, monkeypatch):
             for datom in env.get("datoms") or [])
 
         # Direct helper invocation is synchronous and deterministic too; the
-        # unacked cursor means the same pending batch is redelivered.
+        # unacked cursor means the same pending batch is redelivered. A drain
+        # skips a worker that is still busy, so the first one has to be over.
+        assert finished.wait(2.0), "catch-up drain never ended"
         hub.published.clear()
         rt._drain_connected_device("dev1")
         assert _op_frames(hub), "direct reconnect drain did not republish pending op"

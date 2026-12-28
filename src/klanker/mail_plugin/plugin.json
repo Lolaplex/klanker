@@ -1,0 +1,60 @@
+{
+  "schema": "plugin/v1",
+  "id": "mail",
+  "name": "Mail",
+  "version": "1.0.0",
+  "trust_tier": "L2",
+  "render": "iframe-mcp",
+  "entry": "./dist/index.html",
+  "server": {
+    "command": "klanker",
+    "args": [
+      "mail",
+      "serve"
+    ]
+  },
+  "agent_tools": false,
+  "provides": [
+    {
+      "id": "mail.window.connected",
+      "tool": "mail_connected"
+    },
+    {
+      "id": "mail.window.connect",
+      "tool": "mail_connect"
+    },
+    {
+      "id": "mail.window.disconnect",
+      "tool": "mail_disconnect"
+    },
+    {
+      "id": "mail.window.inbox",
+      "tool": "mail_inbox"
+    },
+    {
+      "id": "mail.window.read",
+      "tool": "mail_read"
+    },
+    {
+      "id": "mail.window.drafts",
+      "tool": "mail_drafts"
+    },
+    {
+      "id": "mail.window.send",
+      "tool": "mail_send"
+    },
+    {
+      "id": "mail.window.discard",
+      "tool": "mail_discard"
+    }
+  ],
+  "contributions": {
+    "tabs": [
+      {
+        "id": "mail",
+        "title": "Mail",
+        "icon": "mail"
+      }
+    ]
+  }
+}

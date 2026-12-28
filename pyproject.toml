@@ -48,11 +48,14 @@ Repository = "https://github.com/Lolaplex/klanker"
 [project.scripts]
 klanker = "klanker.__main__:main"
 
+[project.entry-points."klanker.plugins"]
+mail = "klanker.mail_plugin"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-klanker = ["modules/*.json", "_web/**/*"]
+klanker = ["modules/*.json", "mail_plugin/**/*", "_web/**/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

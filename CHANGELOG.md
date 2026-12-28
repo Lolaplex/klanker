@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Planned" in the bell shows every reminder, routine and watch of all workspaces and computers, the next one first. Entries are added, changed, paused and deleted there with normal time controls. The same works in a chat (`mcp.schedule.list`, `.change`, `.remove`), in the terminal (`klanker remind list|change|remove`) and over `/v1/klanker/planned`.
 - A server runs the schedules of every workspace its owner makes on another computer (`KLANKER_ALWAYS_ON=1`, set in the image). Before, they stopped whenever that computer was off. Its owner still names, changes and shares the workspace from there.
 - The goal a person names in setup reaches the first chat. It was stored and never read.
+- Mail: connect a mailbox under Plugins (IMAP and SMTP, app password, kept in the vault of this computer). A chat finds and reads mails and writes drafts into the drafts folder. Only the person sends, in the Mail window, after seeing recipients and text. There is no send tool and no send command.
 
 ### Changed
 - Settings → Devices shows each device once, and one table with a tick per workspace and device instead of a list of switches under every device. Ids and connections are in the diagnostics only.
