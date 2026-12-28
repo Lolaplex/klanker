@@ -1,7 +1,9 @@
 import { t as tr } from "./i18n";
+import type { ArtifactRef } from "./types/klanker";
 
-/** The relay refuses more; saying so here saves the upload. */
-export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+/** Up to here the files of a message travel inside it. The rest is sent
+ *  ahead as it is, so size does not matter. */
+export const INLINE_BYTES = 8 * 1024 * 1024;
 // Safari on phones cannot draw larger canvases than about 16 megapixels.
 const MAX_EDGE = 4096;
 
@@ -44,6 +46,48 @@ export async function sendableFile(
       return { problem: `${file.name}: ${tr("This browser cannot open HEIC photos. Send it as JPEG.")}` };
     }
   }
-  if (out.size > MAX_FILE_BYTES) return { problem: `${file.name}: ${tr("Larger than 20 MB.")}` };
   return { file: out };
+}
+
+/** What the composer holds: small files as base64, large ones as the file. */
+export interface OutAttachment {
+  data?: string;
+  file?: File;
+  mime?: string;
+  name?: string;
+}
+
+/** What a message carries: the bytes, or the name of a file sent ahead. */
+export interface SentAttachment {
+  data?: string;
+  artifact?: string;
+  sha256?: string;
+  mime?: string;
+  name?: string;
+}
+
+/** True when `size` more bytes no longer fit into the message itself. */
+export function sendAhead(size: number, held: readonly OutAttachment[]): boolean {
+  const inline = held.reduce((sum, f) => sum + (f.data?.length ?? 0) * 0.75, 0);
+  return inline + size > INLINE_BYTES;
+}
+
+/** A file did not arrive, so the message was not sent. */
+export class UploadError extends Error {}
+
+/** Sends the large files, one after the other, and names them in the message. */
+export async function sendFilesAhead(
+  held: readonly OutAttachment[],
+  upload: (file: File) => Promise<ArtifactRef>,
+): Promise<SentAttachment[]> {
+  const out: SentAttachment[] = [];
+  for (const { file, ...rest } of held) {
+    if (!file) {
+      out.push(rest);
+      continue;
+    }
+    const ref = await upload(file);
+    out.push({ artifact: ref.id, sha256: ref.sha256, name: ref.name, mime: ref.mime });
+  }
+  return out;
 }

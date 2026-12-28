@@ -253,6 +253,8 @@ def _mission_wire_new_artifacts(conn, ws_id: str,
 
         ws = SimpleNamespace(id=str(ws_id))
         for artifact_id, row in new_rows:
+            if row.get("module") == "upload":
+                continue  # what a person sends is input, not a result
             try:
                 session = str(row.get("session") or "").strip()
                 label = str(row.get("name") or row.get("rel_path") or artifact_id)

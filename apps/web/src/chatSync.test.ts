@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { eventsToMessages, mergeMessages, messageKey } from "./chatSync.ts";
+import { attachSessionArtifacts, eventsToMessages, mergeMessages, messageKey } from "./chatSync.ts";
 import { ChatConsole } from "./components/ChatConsole.tsx";
 import type { ChatMessage, KlankerInstance, SessionEvent } from "./types/klanker.ts";
 
@@ -329,5 +329,36 @@ describe("reaction count rendering", () => {
       act(() => root.unmount());
       host.remove();
     }
+  });
+});
+
+describe("files of a message after a reload", () => {
+  const event = (content: string, role = "user") => ({
+    type: "message", ts: "2026-12-28T10:00:00Z", event_id: `evt-${role}`,
+    metadata: { role, content, workspace: "w1" },
+  });
+  const id = "art_0123456789abcdef";
+
+  it("shows the file instead of its path, on Windows too", () => {
+    for (const dir of ["/srv/w/.relay-inbox/", "C:\\w\\.relay-inbox\\"]) {
+      const [m] = eventsToMessages([event(`Look\n[attach] ${dir}${id}_Plan.pdf\n[attach] ${dir}file_ab12.png`)] as never);
+      assert.equal(m.content, "Look");
+      assert.deepEqual(m.artifacts?.map((r) => [r.id, r.name, r.url]), [[id, "Plan.pdf", `/v1/workspaces/w1/artifacts/${id}`]]);
+      assert.deepEqual(m.attachments, ["file_ab12.png"]);
+    }
+  });
+
+  it("completes the message of the person and never the answer", () => {
+    const restored = eventsToMessages([event(`Look\n[attach] /x/${id}_Plan.pdf`), event("ok", "assistant")] as never);
+    const row = { id, name: "Plan März.pdf", size: 7, module: "upload", url: `/v1/workspaces/w1/artifacts/${id}` };
+    const other = { ...row, id: "art_ffffffffffffffff" };
+    const [mine, answer] = attachSessionArtifacts(restored, [row, other]);
+    assert.equal(mine.artifacts?.[0].name, "Plan März.pdf");
+    assert.equal(answer.artifacts, undefined);
+  });
+
+  it("leaves a typed line alone", () => {
+    const text = "[attach] is a word\nand more";
+    assert.equal(eventsToMessages([event(text)] as never)[0].content, text);
   });
 });

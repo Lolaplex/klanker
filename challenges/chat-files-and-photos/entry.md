@@ -11,7 +11,7 @@ provenance: code check klanker@90e1e5c
 
 # chat-files-and-photos
 
-Attachments work for png, jpg, gif, webp, pdf, txt, md, json and csv up to 20 MB. HEIC, the default photo format of iPhones, is refused. Text is extracted from pdf and docx only, so spreadsheets and slides arrive unread. There is no place that lists the files of a chat or workspace.
+Files of any kind and size can be sent, stay with their message on every device and are listed per chat. The run on a real phone is missing.
 
 ## Acceptance
 
@@ -21,6 +21,8 @@ Browser test on a phone viewport: add photo, take photo, add file. The turn quot
 
 External agents get images only when they announce the capability. Files stay blobs of the workspace, never rows in the store.
 
-Done: docx, xlsx and pptx reach the workspace with their ending and can be read; HEIC becomes JPEG in browsers that can decode it (Safari). Open: files over 20 MB, attachments after a reload on another device, a list of the files, and the test on a real phone.
+Done: docx, xlsx and pptx reach the workspace with their ending and can be read; HEIC becomes JPEG in browsers that can decode it (Safari). Up to 8 MB per message travel inside it, larger files are sent ahead and only a nearly full disk refuses them. After a reload the files hang on the message that sent them; the workbench lists them under Files. A 50 MB file was quoted correctly by an external agent and a built-in model on the Mac. Open: the test on a real phone.
+
+A chat that runs on another computer gets files up to 128 MB (`KLANKER_BLOB_MAX_BYTES`), because they pass through memory there; that computer needs this version too.
 
 The person learns about a limit before choosing a file, or there is none. The error names what to do instead.

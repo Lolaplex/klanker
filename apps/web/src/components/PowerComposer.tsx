@@ -13,7 +13,8 @@ import {
   type TurnMode,
 } from "../services/turnMode";
 import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi";
-import type { OutAttachment } from "./ChatConsole";
+import { humanSize } from "../artifacts";
+import type { OutAttachment } from "../pickedFile";
 import type { UsageStats } from "./ToolTimeline";
 import { shouldSubmitOnEnter } from "../chatUi";
 import { t as translate, useI18n } from "../i18n";
@@ -735,6 +736,7 @@ export function PowerComposer(props: {
                 <span key={`${f.name}-${i}`} className="inline-flex items-center gap-1.5 pl-1.5 pr-1 py-1 bg-hover border border-subtle rounded-md text-[11px] text-ink-secondary">
                   {img ? <img src={img} alt={f.name || "image attachment"} className="h-9 w-9 rounded border border-subtle object-cover" /> : <Paperclip className="w-3.5 h-3.5 shrink-0" />}
                   <span className="max-w-[160px] truncate">{f.name || "file"}</span>
+                  {f.file ? <span className="text-ink-dim">{humanSize(f.file.size)}</span> : null}
                   <button type="button" onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))} className="inline-flex h-8 w-8 min-h-0 min-w-0 items-center justify-center rounded-md hover:bg-hover hover:text-ink-primary md:h-5 md:w-5" aria-label={`Remove ${f.name || "attachment"}`}>
                     <X className="w-3.5 h-3.5" />
                   </button>

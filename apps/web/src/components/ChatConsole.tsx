@@ -25,15 +25,9 @@ import { PowerComposer } from "./PowerComposer";
 import type { ModelPickerHostSelector } from "./ProviderModelPicker";
 import { ThinkingAccordion } from "./ThinkingAccordion";
 import { ToolTimeline, applyLiveTurnEvent, groupEventsByTurn, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
-import { sendableFile } from "../pickedFile";
+import { sendableFile, sendAhead, type OutAttachment } from "../pickedFile";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { t as tr, useI18n } from "../i18n";
-
-export interface OutAttachment {
-  data: string;
-  mime?: string;
-  name?: string;
-}
 
 /** Per-chat override: "" fields inherit the instance/host default. */
 export interface ChatPick extends ModelPick {
@@ -480,7 +474,14 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
     if (!picked.length) return;
     const checked = await Promise.all(picked.map((f) => sendableFile(f)));
     setFileProblem(checked.flatMap((c) => ("problem" in c ? [c.problem] : [])).join(" "));
-    const next = await Promise.all(checked.flatMap((c) => ("file" in c ? [readFile(c.file)] : [])));
+    const next: OutAttachment[] = [];
+    for (const c of checked) {
+      if (!("file" in c)) continue;
+      const { file } = c;
+      next.push(sendAhead(file.size, [...files, ...next])
+        ? { file, name: file.name, mime: file.type || undefined }
+        : await readFile(file));
+    }
     setFiles((cur) => [...cur, ...next]);
   };
 
@@ -1207,7 +1208,7 @@ export const MessageBubble = React.memo(function MessageBubble({
                 : message.interrupted === "restart" ? "Interrupted by a restart." : "The answer broke off.")} {message.reason}
             </div>
           ) : null}
-          {!mine && message.artifacts?.length ? (
+          {message.artifacts?.length ? (
             <React.Suspense fallback={null}>
               <LazyArtifactStrip instance={instance} artifacts={message.artifacts} />
             </React.Suspense>

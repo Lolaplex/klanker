@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 import { api } from "./services/api";
 import { mergeArtifacts, normalizeArtifactList } from "./artifacts";
-import type { ChatActor, ChatMessage, ChatMessageReaction, KlankerInstance, SessionEvent } from "./types/klanker";
+import type { ArtifactRef, ChatActor, ChatMessage, ChatMessageReaction, KlankerInstance, SessionEvent } from "./types/klanker";
 
 function actorFrom(metadata: Record<string, unknown> | undefined): ChatActor | undefined {
   const raw = metadata?.actor;
@@ -123,6 +123,39 @@ export function jobBrief(body: string): string {
   }
 }
 
+const IMAGE_ENDING: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+};
+
+/** The server closes a message with one `[attach] <path>` line per file. People
+ *  see the file: by its id when the workspace keeps it, else by its name. */
+export function sentFiles(body: string, workspace: string): { text: string; attachments?: string[]; artifacts: ArtifactRef[] } {
+  const tail = /(?:^|\n)\[attach\] [^\n]+(?:\n\[attach\] [^\n]+)*\s*$/.exec(body);
+  if (!tail) return { text: body, artifacts: [] };
+  const names: string[] = [];
+  const artifacts: ArtifactRef[] = [];
+  for (const line of tail[0].trim().split("\n")) {
+    const file = line.slice("[attach] ".length).trim().split(/[\\/]/).pop() || "file";
+    const kept = /^(art_[0-9a-f]{16})_(.+)$/.exec(file);
+    if (!kept || !workspace) {
+      names.push(file);
+      continue;
+    }
+    artifacts.push({
+      id: kept[1],
+      name: kept[2],
+      mime: IMAGE_ENDING[kept[2].split(".").pop()?.toLowerCase() || ""],
+      url: `/v1/workspaces/${encodeURIComponent(workspace)}/artifacts/${kept[1]}`,
+    });
+  }
+  return {
+    // The note for the model about a picture it cannot see belongs to the files.
+    text: body.slice(0, tail.index).replace(/\n*Image not shown to the model:[\s\S]*$/, ""),
+    attachments: names.length ? names : undefined,
+    artifacts,
+  };
+}
+
 export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   const targetIndex = new Map<string, number>();
@@ -147,11 +180,14 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
         ? metadata.platform as Record<string, unknown>
         : undefined;
       const platformMessageId = String(platform?.message_id ?? "").trim();
+      const sent = metadata.role === "user"
+        ? sentFiles(String(metadata.content), String(metadata.workspace ?? ""))
+        : undefined;
       const artifacts = mergeArtifacts(
         normalizeArtifactList((event as Record<string, unknown>).artifacts),
-        normalizeArtifactList(metadata.binary_refs)
+        [...normalizeArtifactList(metadata.binary_refs), ...(sent?.artifacts ?? [])]
       );
-      const raw = String(metadata.content ?? "");
+      const raw = sent ? sent.text : String(metadata.content ?? "");
       const body = metadata.role === "system" ? t(raw) : raw;
       const interrupted = metadata.role !== "user"
         ? (["stopped", "failed", "restart"] as const).find((state) => state === metadata.interrupted)
@@ -169,6 +205,7 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
         actor,
         reactions: [],
         artifacts: artifacts.length ? artifacts : undefined,
+        attachments: sent?.attachments,
       };
       if (message.routeCard || message.jobResults) message.content = "";
       if (platformMessageId) {
@@ -195,10 +232,18 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
  *  (klanker#219): refs carrying a `run` join the LAST assistant message —
  *  run ids are not part of message events, so exact per-run attribution is
  *  impossible on old traces; refs without a run join the final assistant
- *  message. User messages never receive artifacts. */
+ *  message. A file the person sent only completes the message that names it. */
 export function attachSessionArtifacts(messages: ChatMessage[], artifacts: unknown): ChatMessage[] {
-  const refs = normalizeArtifactList(artifacts);
-  if (!refs.length || !messages.length) return messages;
+  const all = normalizeArtifactList(artifacts);
+  if (!all.length || !messages.length) return messages;
+  const uploads = new Map(all.filter((r) => r.module === "upload").map((r) => [r.id, r]));
+  if (uploads.size) {
+    messages = messages.map((m) => m.role === "user" && m.artifacts?.some((r) => uploads.has(r.id))
+      ? { ...m, artifacts: m.artifacts.map((r) => uploads.get(r.id) ?? r) }
+      : m);
+  }
+  const refs = all.filter((r) => r.module !== "upload");
+  if (!refs.length) return messages;
   let lastAssistant = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role === "klanker") {

@@ -58,7 +58,8 @@ import {
   sendHeld,
 } from "./chatBuckets";
 import { eventsToMessages, mergeMessages, reconcileChat } from "./chatSync";
-import { artifactsFromTurnEvent, mergeArtifacts } from "./artifacts";
+import { artifactsFromTurnEvent, humanSize, mergeArtifacts } from "./artifacts";
+import { sendFilesAhead, UploadError, type OutAttachment } from "./pickedFile";
 import {
   applyPresence,
   checkpointBranch,
@@ -232,7 +233,7 @@ function normalizePickOptions(pick: ChatPick, pickKey: string): ChatPick {
   return { ...pick, options };
 }
 
-type TurnAttachments = { data: string; mime?: string; name?: string }[];
+type TurnAttachments = OutAttachment[];
 /** Cache scope for reads that span every workspace; never a workspace id. */
 const ALL_WORKSPACES = "*";
 /** Input the router could not place: held until the user names a workspace. */
@@ -2256,7 +2257,7 @@ export function App() {
 
   const handleSendMessage = async (
     text: string,
-    attachments?: { data: string; mime?: string; name?: string }[],
+    attachments?: OutAttachment[],
     opts?: { command?: boolean; reuseAssistant?: boolean; workspace?: string; pick?: ChatPick }
   ) => {
     const inst0 = activeInstance;
@@ -2507,6 +2508,12 @@ export function App() {
       const reasoning: "off" | "low" | "medium" | "high" | undefined = options.reasoning === "off" || options.reasoning === "low" || options.reasoning === "medium" || options.reasoning === "high"
         ? options.reasoning
         : undefined;
+      const sending = new AbortController();
+      stopTurnRef.current.set(busy.run, () => sending.abort());
+      const sendFile = (file: File) => {
+        setStreamStatusFor(bk, tr("Sending {name} ({size})…", { name: file.name, size: humanSize(file.size) }));
+        return api.uploadFile(inst0, selWs, session, file, sending.signal);
+      };
       let sendBody = {
         text,
         run: busy.run,
@@ -2522,7 +2529,7 @@ export function App() {
         speed: providerIsAcp ? options.speed || acpProviderRow?.speed || acpProviderRow?.speeds?.[0] || undefined : undefined,
         reasoning: !providerIsAcp ? reasoning : undefined,
         turn_mode: providerIsAcp ? "auto" : readTurnMode(),
-        attachments: attachments && attachments.length ? attachments : undefined,
+        attachments: attachments?.length ? await sendFilesAhead(attachments, sendFile) : undefined,
         // ORCH-2/4 race safety: if the server-side lease is still held for a
         // beat after the client became editable, enqueue instead of surfacing
         // a steer/409 conflict. Deliberate mid-turn input still uses steer.
@@ -2807,7 +2814,8 @@ export function App() {
       const message = e instanceof Error ? e.message : String(e);
       const offline = ownerOfflineOf(e);
       const offlineText = offline ? ownerOfflineText(offline, hostLabelFor(wsHosts, offline.host)) : null;
-      const failure = offlineText ? tr(offlineText.key, offlineText.vars) : `Turn failed: ${message}`;
+      const failure = offlineText ? tr(offlineText.key, offlineText.vars)
+        : e instanceof UploadError ? message : `Turn failed: ${message}`;
       setChats((prev) =>
         mapChat(prev, selKey, chatId, (item) => ({
           ...item,
