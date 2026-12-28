@@ -125,7 +125,7 @@ def test_turn_spawns_strip_infra_and_foreign_llm_secrets(tmp_path, monkeypatch):
          patch("subprocess.run") as mock_run:
         mock_run.return_value.returncode = 0
         mock_run.return_value.stdout = "ok"
-        default_turn({"name": "j1", "prompt": "p", "user": "u"}, workspace=ws)
+        default_turn({"name": "j1", "prompt": "p", "user": "u", "provider": "openai.default"}, workspace=ws)
     r_env = mock_run.call_args.kwargs["env"]
     assert "RELAY_SECRET" not in r_env
     assert "TELEGRAM_BOT_TOKEN" not in r_env

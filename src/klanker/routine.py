@@ -721,6 +721,39 @@ def remove_routine(name: str, ws: "Workspace | None" = None, *, scope: str = "wo
     return True
 
 
+def _turn_model(
+    job: dict[str, Any], ws: "Workspace | None", session: str, specialist: str
+) -> tuple[str, str]:
+    """The model of the chat that asked, else the one a new chat would get."""
+    provider, model = str(job.get("provider") or ""), str(job.get("model") or "")
+    if provider:
+        return provider, model
+    try:
+        from agents_relay.config import RelayConfig
+        from agents_relay.turn import TurnParams, _resolve_provider_and_model
+
+        # In a shared workspace the last choice of one person counts for nobody else.
+        own = ws is not None and not ws.is_shared()
+        params = TurnParams(
+            user=str(job.get("user") or ""), session=session, model=model, persona=specialist,
+            workspace=str(ws.id) if ws is not None else "",
+            user_id=str(ws.host.ensure_owner_user().id) if own else "")
+        return _resolve_provider_and_model(params, RelayConfig.from_env())
+    except Exception:  # noqa: BLE001 - an older relay: the default of this computer
+        log.debug("no chosen model for %s", job.get("name"), exc_info=True)
+        return os.environ.get("LOOP_PROVIDER", "") or "openai.default", model
+
+
+def _turn_outcome(code: int, reply: str, stderr: str | None) -> tuple[int, str]:
+    if code and not reply.strip():
+        # Without this a failed run says nothing but "exit 1".
+        from agents_workspace.redact import redact_secrets
+
+        lines = (stderr or "").strip().splitlines()
+        reply = redact_secrets(lines[-1].strip()).text[:300] if lines else ""
+    return int(code), reply
+
+
 def default_turn(
     job: dict[str, Any], workspace: "Workspace | None" = None
 ) -> tuple[int, str]:
@@ -732,9 +765,21 @@ def default_turn(
     channel = resolve_channel(str(job.get("channel") or ""))
     session = str(job.get("session") or f"routine:{job.get('name')}")
     message = str(job.get("prompt") or "")
-    # The model of the chat that asked, else the default of this computer.
-    provider = str(job.get("provider") or "") or os.environ.get("LOOP_PROVIDER", "") or "openai.default"
+    ws = workspace or _job_workspace(job)
+    specialist_id = str(job.get("specialist_id") or job.get("specialist") or "").strip()
+    target = explicit_routine_target(str(job.get("chat_target") or ""))
+    provider, model = _turn_model(job, ws, session, specialist_id)
     timeout = turn_timeout_sec(job)
+    if provider.startswith("acp."):
+        # runner.loop cannot drive an external agent, the relay can.
+        from agents_relay.turn import run_loop_turn
+
+        done = run_loop_turn(
+            channel=channel, user=user, message=message, session=session,
+            provider=provider, model=model, persona=specialist_id,
+            workspace=str(getattr(ws, "id", "") or ""), chat_target=target,
+            timeout_sec=timeout)
+        return _turn_outcome(done.returncode, done.reply, done.stderr)
     cmd = [
         sys.executable,
         "-m",
@@ -755,17 +800,14 @@ def default_turn(
         "--deliver",
         "buffered",
     ]
-    if job.get("model"):
-        cmd.extend(["--model", str(job["model"])])
+    if model:
+        cmd.extend(["--model", model])
     if loop_supports_detached_session():
         cmd.append("--detached-session")
-    specialist_id = str(job.get("specialist_id") or job.get("specialist") or "").strip()
     if specialist_id:
         cmd.extend(["--persona", specialist_id])
-    target = explicit_routine_target(str(job.get("chat_target") or ""))
     if target:
         cmd.extend(["--chat-target", target])
-    ws = workspace or _job_workspace(job)
     if ws is not None:
         from agents_workspace.runtime import (
             isolation_of,
@@ -813,14 +855,7 @@ def default_turn(
             env=env,
             **hidden,
         )
-    reply = extract_reply(proc.stdout or "")
-    if proc.returncode and not reply.strip():
-        # Without this a failed run says nothing but "exit 1".
-        from agents_workspace.redact import redact_secrets
-
-        lines = (proc.stderr or "").strip().splitlines()
-        reply = redact_secrets(lines[-1].strip()).text[:300] if lines else ""
-    return int(proc.returncode), reply
+    return _turn_outcome(proc.returncode, extract_reply(proc.stdout or ""), getattr(proc, "stderr", ""))
 
 
 def deliver_reply(user: str, text: str, channel: str = "", chat_target: str = "") -> None:

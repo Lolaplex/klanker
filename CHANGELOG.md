@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Voice has one path (`speech.py`): agents-ears listens, agents-voice speaks, for the voice verbs, the setup check, Telegram and the web. The provider chosen in the setup is saved in these packages, so it applies everywhere.
 
 ### Fixed
+- A scheduled run that does not come from a chat uses the model a new chat would get, and an external agent can run it. It always took the default of the computer, even one without a working key.
 - A scheduled run that fails says why, in the notification and in its history. It only said `exit 1`.
 - Personal reminders run on the device that runs the schedules of the home workspace. Before, the first device in the list was chosen, even one that no longer exists, and then none of them ever fired.
 - A computer that was off while the device for the schedules changed learns about it when it comes back. Otherwise both would have run the same schedule.
