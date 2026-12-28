@@ -60,7 +60,9 @@ import type {
   WsInvite,
 } from "../types/klanker";
 import { parseStoreListResponse } from "../relayEvents.ts";
-import { safeArtifactPath } from "../artifacts.ts";
+import { humanSize, normalizeArtifactList, normalizeArtifactRef, safeArtifactPath } from "../artifacts.ts";
+import { t } from "../i18n.ts";
+import { INLINE_BYTES, UploadError, type SentAttachment } from "../pickedFile.ts";
 import { incompatibleRelayDetail } from "../relayCompat.ts";
 import { remoteMountId } from "../hostPicker.ts";
 import { mergeHiddenProviders, readHiddenProviders, setLocalProviderEnvActive, writeHiddenProviders } from "./providerCatalog.ts";
@@ -2719,6 +2721,47 @@ export const api = {
     }
   },
 
+  /** Files of one chat: what the person sent and what the answers made. */
+  async chatFiles(inst: KlankerInstance, ws: string, session: string): Promise<ArtifactRef[]> {
+    const r = await req<{ artifacts?: unknown }>(
+      inst, `/v1/workspaces/${encodeURIComponent(ws)}/artifacts?session=${encodeURIComponent(session)}`);
+    return normalizeArtifactList(r.artifacts);
+  },
+
+  /** Send one file ahead of its message. The body is the file itself, so the
+   *  browser streams it from disk. */
+  async uploadFile(
+    inst: KlankerInstance, ws: string, session: string, file: File, signal?: AbortSignal,
+  ): Promise<ArtifactRef> {
+    const failed = (why: string) => new UploadError(`${file.name}: ${why}`);
+    const auth = { ...headers(inst, true) } as Record<string, string>;
+    let res: Response;
+    try {
+      res = await authedFetch(
+        inst,
+        `${base(inst)}/v1/workspaces/${encodeURIComponent(ws)}/artifacts?session=${encodeURIComponent(session)}`,
+        {
+          method: "POST",
+          headers: {
+            ...auth,
+            "Content-Type": file.type || "application/octet-stream",
+            "X-File-Name": encodeURIComponent(file.name),
+          },
+          body: file,
+          signal,
+        },
+      );
+    } catch {
+      throw failed(signal?.aborted ? t("Stopped before it was sent.") : t("The connection broke off. Send it again."));
+    }
+    if (res.status === 507) throw failed(t("The disk of the server is nearly full. Free some space there, then send it again."));
+    const ref = normalizeArtifactRef((await res.json().catch(() => ({})) as { artifact?: unknown }).artifact);
+    if (!res.ok || !ref) {
+      throw failed(t("The server did not take the file ({status}). Files up to {size} still work.", { status: res.status, size: humanSize(INLINE_BYTES) }));
+    }
+    return ref;
+  },
+
   // --- chat ---------------------------------------------------------------
 
   /**
@@ -2741,7 +2784,7 @@ export const api = {
       speed?: string;
       reasoning?: "off" | "low" | "medium" | "high";
       new_session?: boolean;
-      attachments?: { data: string; mime?: string; name?: string }[];
+      attachments?: SentAttachment[];
       unbounded?: boolean;
       queue_if_busy?: boolean;
       turn_mode: "ask" | "plan" | "auto" | "bypass" | "fast" | "agent" | "deep";

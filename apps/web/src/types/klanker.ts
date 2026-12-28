@@ -237,7 +237,7 @@ export interface ChatMessage {
   content: string;
   timestamp: string;
   elapsed_ms?: number;
-  /** Names of files sent with this message (echo only — blobs are not kept). */
+  /** Names of files sent with this message; those the workspace keeps are in `artifacts`. */
   attachments?: string[];
   /** Reasoning stream captured for this completed assistant turn. */
   thinking?: string;
@@ -268,7 +268,7 @@ export interface ChatMessage {
   actor?: ChatActor;
   /** Folded feedback reactions; never interactive or authoritative. */
   reactions?: ChatMessageReaction[];
-  /** Assistant turn artifacts (images/files), deduped by id. */
+  /** Files of this message (sent by the person or made in the answer), deduped by id. */
   artifacts?: ArtifactRef[];
   /** Latest loop-governor checkpoint for this active assistant turn. */
   checkpoint?: CheckpointTelemetry;

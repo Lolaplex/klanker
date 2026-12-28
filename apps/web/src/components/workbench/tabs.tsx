@@ -32,6 +32,8 @@ import {
   type UsageStats,
   type WorkbenchFileEntry,
 } from "../../services/workbenchApi";
+import { t as tr } from "../../i18n";
+import { FileList } from "../ArtifactStrip";
 import { inputClass } from "../ui/inputClass";
 import type { WorkbenchTabProps } from "./types";
 import { useContextMenu, type ContextMenuItem } from "../ui/ContextMenu";
@@ -138,7 +140,24 @@ export function ChangesTab({ instance, workspace, session, openDetail, notify, a
   );
 }
 
-export function FilesTab({ instance, workspace, openDetail, notify, active = true }: Props) {
+/** Files of the open chat, newest first: sent by the person or made in answers. */
+function ChatFiles({ instance, workspace, session, active }: Pick<Props, "instance" | "workspace" | "session" | "active">) {
+  const files = useSWR(swrKey(instance.id, workspace, `files:chat:${session}`), () => api.chatFiles(instance, workspace, session), {
+    ttlMs: 15_000,
+    enabled: !!active && !!session,
+    revalidateOnFocus: true,
+  });
+  const rows = [...(files.data ?? [])].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+  if (!rows.length) return null;
+  return (
+    <section className="max-h-[40%] shrink-0 overflow-y-auto border-b border-subtle px-3 py-2" data-testid="chat-files">
+      <h3 className="mb-1.5 text-[10px] text-ink-dim">{tr("Files of this chat")}</h3>
+      <FileList instance={instance} files={rows} />
+    </section>
+  );
+}
+
+export function FilesTab({ instance, workspace, session, openDetail, notify, active = true }: Props) {
   const { openMenu } = useContextMenu();
   const [path, setPath] = useState(".");
   const [q, setQ] = useState("");
@@ -181,6 +200,7 @@ export function FilesTab({ instance, workspace, openDetail, notify, active = tru
   const parent = shownPath.includes("/") ? shownPath.split("/").slice(0, -1).join("/") || "." : ".";
   return (
     <div className="flex h-full min-h-0 flex-col">
+      <ChatFiles instance={instance} workspace={workspace} session={session} active={active} />
       <form className="flex gap-1 border-b border-subtle p-2" onSubmit={(e) => {
         e.preventDefault();
         if (!q.trim()) return;

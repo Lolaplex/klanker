@@ -201,6 +201,15 @@ function FileArtifact({ instance, artifactRef }: { instance: KlankerInstance; ar
   );
 }
 
+/** Plain rows, for a list of many files: no picture is loaded. */
+export function FileList({ instance, files }: { instance: KlankerInstance; files: ArtifactRef[] }) {
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      {files.map((ref) => <FileArtifact key={ref.id} instance={instance} artifactRef={ref} />)}
+    </div>
+  );
+}
+
 export function ArtifactStrip({ instance, artifacts }: { instance: KlankerInstance; artifacts: ArtifactRef[] }) {
   const list = (artifacts || []).filter((r) => r && r.id && r.name);
   if (!list.length) return null;
