@@ -76,14 +76,16 @@ def scan_delegation_events(ws_id: str, ws_dir, state: DelegationWatchState) -> i
             if metadata.get("delegation") is not True:
                 continue
             message_id = str(envelope.get("message_id") or "")
+            marker = (str(ws_id), message_id)
             mission_id = str(metadata.get("mission_id") or "")
             task_id = str(metadata.get("task_id") or "")
             specialist = str((envelope.get("to") or {}).get("persona") or "")
             if not (message_id and mission_id and task_id and specialist):
-                log.warning("delegation watcher skipping malformed message in %s: %s", ws_id, message_id)
+                if marker not in state.started:  # say it once, not at every look
+                    state.started.add(marker)
+                    log.warning("delegation watcher skipping malformed message in %s: %s", ws_id, message_id)
                 continue
             seen += 1
-            marker = (str(ws_id), message_id)
             if marker not in state.started:
                 state.started.add(marker)
                 _emit("delegation.started", str(ws_id), mission_id=mission_id,

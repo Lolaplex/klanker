@@ -178,6 +178,29 @@ def test_a_scheduled_run_uses_the_model_of_the_chat_that_asked(ws, monkeypatch, 
     assert "--provider some.provider" in line and "--model some-model" in line and "--session ses_chat" in line
 
 
+def test_a_run_without_a_chat_gets_a_session_the_history_accepts(ws):
+    from agents_traces.identity import IdentityStore
+
+    job = routine.add_routine(name="tea", prompt="tea", user="web", cron="* * * * *", ws=ws)
+    kept = IdentityStore(workspace=ws).resolve(channel="local", user="web", session=job["session"])
+    assert kept.session.id == job["session"]
+
+
+def test_a_failed_run_says_why(ws, monkeypatch):
+    import agents_workspace.runtime as runtime
+
+    class Broken:
+        returncode, stdout = 1, ""
+        stderr = "Traceback (most recent call last):\nValueError: no such model\n"
+
+    monkeypatch.setattr(runtime, "run", lambda *_a, **_kw: Broken())
+    job = routine.add_routine(name="tea", prompt="tea", user="web", cron="* * * * *", ws=ws)
+    result = routine.perform_routine(dict(job), force=True, workspace=ws)
+    assert result["status"] == "failed"
+    assert result["reply"] == "ValueError: no such model"
+    assert "no such model" in open(result["artifact"], encoding="utf-8").read()
+
+
 def test_the_answer_says_when_another_computer_must_be_on(ws, monkeypatch, capsys):
     from klanker import remind
 
