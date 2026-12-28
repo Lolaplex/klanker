@@ -44,12 +44,10 @@ function setInputValue(input: HTMLInputElement, value: string) {
 }
 
 describe("unified shell header", () => {
-  it("renders the workspace context, Klanker identity and host controls slot passed as props", async () => {
+  it("renders the Klanker identity and host controls slot passed as props", async () => {
     const r = await renderInDom(
       React.createElement(Header, {
         activeInstance: inst,
-        selWs: "alpha",
-        workspaceLabel: "Alpha",
         selPersona: "default",
         personaLabel: "Nova",
         chatTitle: "fix the shell navigation",
@@ -63,7 +61,6 @@ describe("unified shell header", () => {
     );
     try {
       const html = r.html();
-      assert.ok(html.includes("Alpha"), "workspace context missing");
       assert.ok(html.includes("Nova"), "Klanker identity missing");
       assert.ok(html.includes("provider"), "host/provider controls slot missing");
     } finally {

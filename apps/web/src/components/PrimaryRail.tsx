@@ -20,7 +20,7 @@ const OrchestratorTopicsList = React.lazy(() =>
 /** Primary navigation surfaces. `herder` is the single user-plane Klanker
  *  stream; voice is deliberately absent because live voice is an overlay,
  *  never a competing surface. */
-export type CorePrimaryView = "herder" | "computer-use" | "missions" | "plugins" | "specialists" | "workspaces";
+export type CorePrimaryView = "herder" | "chats" | "computer-use" | "missions" | "plugins" | "specialists" | "workspaces";
 export type PrimaryView = CorePrimaryView | `plugin:${string}`;
 
 export interface PrimaryRailProps {

@@ -5,10 +5,6 @@ import { BottomSheet } from "./ui/BottomSheet";
 import type { HostBinding, HostRow } from "../hostPicker";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 const HostPicker = React.lazy(() => import("./HostPicker").then((m) => ({ default: m.HostPicker })));
-const WorkspaceSwitcherMenu = React.lazy(() =>
-  import("./WorkspaceSwitcherMenuContent").then((m) => ({ default: m.WorkspaceSwitcherMenu })),
-);
-import type { WorkspaceContextMenuProps } from "./WorkspaceSwitcherMenu";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { t as tr, useI18n } from "../i18n";
@@ -16,8 +12,6 @@ import type { ShellMode } from "../shellMode";
 
 interface HeaderProps {
   activeInstance: KlankerInstance | null;
-  selWs: string;
-  workspaceLabel?: string;
   selPersona?: string;
   personaLabel?: string;
   chatTitle?: string;
@@ -42,8 +36,6 @@ interface HeaderProps {
   pendingApprovals?: number;
   /** Host/provider pickers and turn controls moved out of the chat stream. */
   controls?: React.ReactNode;
-  /** Workspace data/actions shared with the sidebar footer switcher. */
-  workspaceMenu?: WorkspaceContextMenuProps;
   /** Mobile host-switch data behind the desktop host chip — the top bar
    *  gets a dedicated monitor button when a real choice exists. */
   mobileHost?: {
@@ -66,9 +58,6 @@ interface HeaderProps {
   exportMenu?: { disabled?: boolean; chatEmpty?: boolean; onExport: (format: "md" | "diagnostic", action: "download" | "copy") => void };
   shellMode?: ShellMode;
   onChangeShellMode?: (mode: ShellMode) => void;
-  /** When provided, the mobile topbar workspace trigger opens the unified
-   *  workspaces & chats sheet instead of the local workspace switcher. */
-  onOpenMobileWorkspaces?: () => void;
 }
 
 type TauriWindow = {
@@ -176,8 +165,6 @@ function SheetRow({
  *  bar; desktop keeps the dense command-row ergonomics unchanged. */
 const HeaderBase: React.FC<HeaderProps> = ({
   activeInstance,
-  selWs,
-  workspaceLabel,
   selPersona,
   personaLabel,
   status,
@@ -193,14 +180,12 @@ const HeaderBase: React.FC<HeaderProps> = ({
   mainClientName,
   onCustomizeMainClient,
   controls,
-  workspaceMenu,
   mobileHost = null,
   personaMark,
   notificationCenter,
   exportMenu,
   shellMode,
   onChangeShellMode,
-  onOpenMobileWorkspaces,
 }) => {
   useI18n();
   const win = React.useMemo(() => tauriWindow(), []);
@@ -248,11 +233,9 @@ const HeaderBase: React.FC<HeaderProps> = ({
   const degraded = Boolean(activeInstance) && degradedReasons.length > 0;
   const [exportOpen, setExportOpen] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
-  const [mobileWorkspaceOpen, setMobileWorkspaceOpen] = React.useState(false);
   const [mobileExportOpen, setMobileExportOpen] = React.useState(false);
   const { openMenu } = useContextMenu();
 
-  const workspaceText = workspaceLabel || selWs || activeInstance?.name || "workspace";
   const klankerText = mainClientName || personaLabel || selPersona || "Klanker";
   const mobileAction = (fn: () => void) => () => {
     setMobileMenuOpen(false);
@@ -322,60 +305,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
     ));
   };
 
-  const renderWorkspaceContext = () => {
-    if (!workspaceMenu) {
-      return (
-        <span
-          data-testid="workspace-context-label"
-          className="flex min-h-[44px] min-w-0 items-center rounded-lg px-1 py-1"
-        >
-          <span className="min-w-0 truncate text-ink-secondary">{workspaceText}</span>
-        </span>
-      );
-    }
-    if (onOpenMobileWorkspaces) {
-      return (
-        <button
-          type="button"
-          onClick={onOpenMobileWorkspaces}
-          aria-label={tr("Switch workspace")}
-          data-testid="workspace-context-label"
-          data-mobile-workspace-switcher="true"
-          className="inline-flex min-h-[44px] min-w-0 max-w-[160px] items-center gap-1 rounded-md px-1.5 py-1 text-left text-[12px] font-medium transition-colors hover:bg-hover"
-        >
-          <span className="min-w-0 truncate text-ink-secondary">{workspaceText}</span>
-          <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" aria-hidden="true" />
-        </button>
-      );
-    }
-    return (
-      <AdaptivePopover
-        open={mobileWorkspaceOpen}
-        onOpenChange={setMobileWorkspaceOpen}
-        title={tr("Switch workspace")}
-        widthClass="w-64"
-        trigger={
-          <button
-            type="button"
-            aria-label={tr("Switch workspace")}
-            data-testid="workspace-context-label"
-            data-mobile-workspace-switcher="true"
-            className="inline-flex min-h-[44px] min-w-0 max-w-[160px] items-center gap-1 rounded-md px-1.5 py-1 text-left text-[12px] font-medium transition-colors hover:bg-hover"
-          >
-            <span className="min-w-0 truncate text-ink-secondary">{workspaceText}</span>
-            <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" aria-hidden="true" />
-          </button>
-        }
-      >
-        {({ close, isSheet }) => (
-          <React.Suspense fallback={null}>
-            <WorkspaceSwitcherMenu {...workspaceMenu} onClose={close} touch={isSheet} />
-          </React.Suspense>
-        )}
-      </AdaptivePopover>
-    );
-  };
-
   return (
     <header data-tauri-drag-region className="app-header-shell shrink-0 select-none border-b border-subtle bg-main z-30">
       {/* Mobile native app bar: menu, context title, notifications, host
@@ -426,7 +355,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
               })}
             </div>
           ) : null}
-          {renderWorkspaceContext()}
         </div>
 
         <div className="flex h-11 shrink-0 items-center justify-center gap-1" data-testid="mobile-notification-cluster">

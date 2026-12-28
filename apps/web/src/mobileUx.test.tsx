@@ -9,7 +9,7 @@ import { AttentionCenter } from "./components/AttentionCenter.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
 import { shouldUseBottomSheet } from "./components/ui/AdaptivePopover.tsx";
 import type { HostBinding, HostRow } from "./hostPicker.ts";
-import type { KlankerInstance, NotificationItem, WorkspaceRow } from "./types/klanker.ts";
+import type { KlankerInstance, NotificationItem } from "./types/klanker.ts";
 
 const inst = {
   id: "local",
@@ -24,26 +24,6 @@ async function click(el: Element) {
     el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await new Promise((res) => setTimeout(res, 30));
   });
-}
-
-function workspaceRows(): WorkspaceRow[] {
-  return [
-    { id: "ws_0458a6092b45", label: "mainpc" } as WorkspaceRow,
-    { id: "beta", label: "Beta" } as WorkspaceRow,
-  ];
-}
-
-function workspaceMenuProps(rows: WorkspaceRow[], onSwitchWorkspace: (ws: string) => void = () => {}) {
-  return {
-    workspaces: rows,
-    activeWs: rows[0] || null,
-    badgeOf: () => ({ kind: "shared" as const, count: 2, tooltip: "Shared workspace" }),
-    onSwitchWorkspace,
-    onNewWorkspace: () => {},
-    onJoinWorkspace: () => {},
-    onWorkspaceSettings: () => {},
-    onWorkspaceShare: () => {},
-  };
 }
 
 async function renderInDom(el: React.ReactElement) {
@@ -62,13 +42,10 @@ async function renderInDom(el: React.ReactElement) {
 }
 
 describe("mobile native shell regression", () => {
-  it("renders the mobile app bar with interactive workspace context, notifications and overflow", async () => {
-    const rows = workspaceRows().slice(0, 1);
+  it("renders the mobile app bar with identity, notifications and overflow, without a second workspace picker", async () => {
     const r = await renderInDom(
       React.createElement(Header, {
         activeInstance: inst,
-        selWs: rows[0].id,
-        workspaceLabel: "Alpha Workspace",
         selPersona: "default",
         personaLabel: "Nova Klanker",
         chatTitle: "a very long chat title that must not crowd the bar",
@@ -77,7 +54,6 @@ describe("mobile native shell regression", () => {
         onOpenNav: () => {},
         onOpenPalette: () => {},
         onToggleWorkbench: () => {},
-        workspaceMenu: workspaceMenuProps(rows),
         notificationCenter: React.createElement("button", { type: "button", "aria-label": "Attention center" }, "attention"),
       })
     );
@@ -89,9 +65,7 @@ describe("mobile native shell regression", () => {
       assert.ok(html.includes('aria-label="More actions"'), "overflow trigger missing");
       assert.ok(html.includes("Nova Klanker"), "Klanker title missing");
       assert.ok(html.includes('data-testid="main-client-topbar-identity"'), "topbar Klanker identity hook missing");
-      const workspaceTrigger = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
-      assert.ok(workspaceTrigger, "interactive workspace trigger missing");
-      assert.ok(workspaceTrigger.textContent?.includes("Alpha Workspace"), "workspace trigger does not show the active label");
+      assert.equal(document.querySelector('[aria-label="Switch workspace"]'), null, "the workspaces are on the Chats page");
       const cluster = document.querySelector('[data-testid="mobile-notification-cluster"]') as HTMLElement;
       assert.ok(cluster, "notification cluster missing");
     } finally {
@@ -180,7 +154,6 @@ describe("mobile native shell regression", () => {
     const header = await renderInDom(
       React.createElement(Header, {
         activeInstance: inst,
-        selWs: "alpha",
         onOpenSettings: () => {},
         onOpenWorkspace: () => {},
         onOpenNav: () => {},
@@ -232,48 +205,6 @@ describe("mobile native shell regression", () => {
       picker.unmount();
     }
   });
-
-  it("opens the shared workspace switcher from the mobile label and reuses the desktop data path", async () => {
-    const rows = workspaceRows();
-    const switched: string[] = [];
-    const r = await renderInDom(
-      React.createElement(Header, {
-        ...{
-          activeInstance: inst,
-          selWs: rows[0].id,
-          workspaceLabel: "mainpc",
-          onOpenSettings: () => {},
-          onOpenPalette: () => {},
-          onToggleWorkbench: () => {},
-        },
-        workspaceMenu: workspaceMenuProps(rows, (ws) => switched.push(ws)),
-      })
-    );
-    try {
-      const trigger = document.querySelector('button[aria-label="Switch workspace"]') as HTMLButtonElement;
-      assert.ok(trigger, "mobile workspace switcher trigger missing");
-      assert.ok(trigger.textContent?.includes("mainpc"), "trigger must render the workspace label");
-      assert.equal(trigger.textContent?.includes(rows[0].id), false, "trigger leaked the raw workspace id");
-      await click(trigger);
-      const list = await until(() => document.querySelector('[data-testid="workspace-switcher-list"]'), "the workspace menu");
-      assert.ok(list.textContent?.includes("mainpc") && list.textContent.includes("Beta"), "workspace labels missing");
-      assert.equal(list.textContent?.includes("ws_0458a6092b45"), false, "workspace row leaked the raw id when a label exists");
-      const activeRow = document.querySelector(`[data-workspace-id="${rows[0].id}"]`) as HTMLElement;
-      assert.equal(activeRow.getAttribute("data-active"), "true", "active workspace check state missing");
-      assert.ok(document.querySelector('[aria-label="Shared workspace"]'), "workspace sync badge missing");
-      for (const label of ["Workspace settings", "Share / Invite", "New workspace", "Join shared workspace"]) {
-        assert.ok(document.body.textContent?.includes(label), `${label} action missing`);
-      }
-      const beta = document.querySelector('button[aria-label="Switch to workspace Beta"]') as HTMLButtonElement;
-      assert.ok(beta, "Beta workspace row missing");
-      await click(beta);
-      assert.deepEqual(switched, ["beta"], "mobile row did not invoke the shared onSwitchWorkspace callback");
-    } finally {
-      r.unmount();
-    }
-  });
-
-
 
   it("uses bottom sheets on narrow viewports even for mouse/precise pointers", () => {
     const old = Object.getOwnPropertyDescriptor(window, "innerWidth");

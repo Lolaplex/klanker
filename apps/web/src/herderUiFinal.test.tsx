@@ -150,13 +150,11 @@ describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar
     }
   });
 
-  it("Header renders Klanker identity left and passive workspace context", async () => {
+  it("Header renders Klanker identity left and no workspace picker", async () => {
     const { Header } = await import("./components/Header.tsx");
     const r = await renderInDom(
       React.createElement(Header, {
         activeInstance: { id: "local", name: "local", kind: "local" } as never,
-        selWs: "mainpc",
-        workspaceLabel: "mainpc",
         mainClientName: "Klanker",
         status: null as never,
         onOpenDevices: () => {},
@@ -171,9 +169,7 @@ describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar
       assert.equal((document.querySelector('[data-testid="klanker-identity-name"]')?.textContent || "").trim(), "Klanker");
       assert.ok(document.querySelector('[data-testid="main-client-topbar-identity"]'), "mobile Klanker identity entry missing");
       assert.equal(document.querySelector('[data-testid="herder-active-dot"]'), null, "no unexplained dot on the Klanker face");
-      const ctx = document.querySelector('[data-testid="workspace-context-label"]') as HTMLElement;
-      assert.ok(ctx, "passive workspace context missing");
-      assert.ok(ctx.textContent?.includes("mainpc"), "workspace missing in passive context");
+      assert.equal(document.querySelector('[data-testid="workspace-context-label"]'), null, "the workspaces are in the sidebar and on the Chats page");
       assert.equal(document.querySelector('[data-testid="topbar-context-pill"]'), null, "legacy topbar context pill resurrected");
       assert.equal(document.querySelector('[data-testid="workspace-context-pill"]'), null, "legacy workspace switch pill resurrected");
     } finally {

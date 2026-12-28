@@ -19,7 +19,7 @@ const pinned = { key: "x:board", viewId: "plugin:x:board", label: "Board", icon:
 
 async function tabs(shellMode: ShellMode) {
   const r = await render(
-    <MobileTabBar active="herder" onSelect={() => {}} shellMode={shellMode} onOpenChatsSheet={() => {}} onNewChat={() => {}} pluginEntries={[pinned]} />,
+    <MobileTabBar active="herder" onSelect={() => {}} shellMode={shellMode} onNewChat={() => {}} pluginEntries={[pinned]} />,
   );
   const ids = [...r.host.querySelectorAll("button")].map((b) => b.dataset.testid);
   r.unmount();
@@ -27,15 +27,23 @@ async function tabs(shellMode: ShellMode) {
 }
 
 describe("mobile navigation", () => {
-  it("keeps Chats, Chat and More in the same place in both modes, five slots at most", async () => {
-    const chat = await tabs("chat");
-    const orchestrator = await tabs("orchestrator");
-    for (const ids of [chat, orchestrator]) {
-      assert.equal(ids.length, 5);
-      assert.deepEqual([ids[0], ids[1], ids.at(-1)], ["mobile-tab-chats", "mobile-tab-herder", "mobile-tab-plugins"]);
-    }
-    assert.ok(chat.includes("mobile-tab-plugin-x:board"));
-    assert.deepEqual(orchestrator.slice(2, 4), ["mobile-tab-missions", "mobile-tab-specialists"]);
+  it("lists the chats only in chat mode, topics and specialists only for the orchestrator", async () => {
+    assert.deepEqual(await tabs("chat"), [
+      "mobile-tab-chats", "mobile-tab-herder", "mobile-tab-new-chat", "mobile-tab-plugin-x:board", "mobile-tab-plugins",
+    ]);
+    assert.deepEqual(await tabs("orchestrator"), [
+      "mobile-tab-herder", "mobile-tab-missions", "mobile-tab-specialists", "mobile-tab-plugin-x:board", "mobile-tab-plugins",
+    ]);
+  });
+
+  it("opens the chats as a page and marks its tab", async () => {
+    const seen: string[] = [];
+    const r = await render(<MobileTabBar active="chats" onSelect={(view) => seen.push(view)} shellMode="chat" onNewChat={() => {}} />);
+    const tab = r.host.querySelector<HTMLButtonElement>('[data-testid="mobile-tab-chats"]')!;
+    assert.equal(tab.getAttribute("aria-current"), "page");
+    await act(async () => tab.click());
+    r.unmount();
+    assert.deepEqual(seen, ["chats"]);
   });
 
   it("switches the mode from the header with one tap, in both directions", async () => {
