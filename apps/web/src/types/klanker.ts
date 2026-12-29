@@ -253,7 +253,7 @@ export interface ChatMessage {
   /** The send was refused because the computer that owns the chat is off. */
   ownerOffline?: boolean;
   /** The turn ended without a full answer; this row holds what arrived. */
-  interrupted?: "stopped" | "failed" | "restart";
+  interrupted?: "stopped" | "failed" | "restart" | "limit";
   /** Why the turn failed, in the server's words. */
   reason?: string;
   /** Relay-emitted execution tier for this assistant turn. */

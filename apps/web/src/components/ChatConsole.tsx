@@ -787,6 +787,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                 thinkingMark={streamingBubble && m.id === last?.id ? thinkingMark : undefined}
                 imageFor={(name) => imageCacheRef.current.get(name) || null}
                 onRegenerate={originalIndex === lastAssistantIdx && !isLoading ? regenerate : undefined}
+                continueChat={m.id === last?.id && !isLoading && activeSession ? { workspace: wsId, session: activeSession } : undefined}
                 onFork={forkFrom(m)}
                 chatUsageRef={chatUsageRef}
                 metricsFallback={turn ? {
@@ -938,6 +939,55 @@ export function formatMessageMetrics(m: ChatMessage, fallback?: MessageMetricsFa
   return parts.length ? parts.join(" · ") : null;
 }
 
+/** Why an answer broke off. On the last one a button goes on; after a usage
+ *  limit the server does it by itself when the limit is over. */
+function InterruptedNote({ instance, message, chat }: { instance: KlankerInstance; message: ChatMessage; chat?: { workspace?: string; session: string } }) {
+  const [resumeAt, setResumeAt] = useState(0);
+  const limit = message.interrupted === "limit";
+  const session = chat?.session || "";
+  const workspace = chat?.workspace;
+  useEffect(() => {
+    if (!limit || !session) return;
+    let gone = false;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The answer ends in the browser a moment before the server notes the wait.
+    const ask = () => void api.continueAt(instance, { workspace, session }).then((at) => {
+      if (gone) return;
+      setResumeAt(at);
+      if (!at && ++tries < 3) timer = setTimeout(ask, 1500);
+    }).catch(() => {});
+    ask();
+    return () => { gone = true; clearTimeout(timer); };
+  }, [instance, limit, session, workspace]);
+  const button = "flex min-h-8 items-center rounded-md border border-strong px-3 text-ink-primary hover:bg-hover [@media(hover:none)]:min-h-11";
+  return (
+    <div className={`${message.content ? "mt-2 " : ""}text-[11px] text-ink-muted`} data-testid="turn-interrupted">
+      {tr(message.interrupted === "stopped" ? "Stopped."
+        : message.interrupted === "restart" ? "Interrupted by a restart."
+          : limit ? "The usage limit is reached." : "The answer broke off.")}
+      {resumeAt && chat ? (
+        <span data-testid="continues-at"> {tr("Continues by itself at {time}.", { time: new Date(resumeAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}</span>
+      ) : null}
+      {message.reason ? <div className="break-words">{message.reason}</div> : null}
+      {chat ? (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" data-testid="continue-turn" className={`${button} bg-elevated`}
+            onClick={() => window.dispatchEvent(new CustomEvent<string>("klanker:openui-action", { detail: tr("Continue") }))}>
+            {limit ? tr("Continue now") : tr("Continue")}
+          </button>
+          {resumeAt ? (
+            <button type="button" data-testid="continue-not" className={button}
+              onClick={() => void api.continueAt(instance, { workspace, session }, true).then(setResumeAt).catch(() => {})}>
+              {tr("Not by itself")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 interface MessageBubbleProps {
   instance: KlankerInstance;
   message: ChatMessage;
@@ -956,6 +1006,8 @@ interface MessageBubbleProps {
   /** Latest assistant answer only: hover control resends the preceding
    *  user message (klanker#163 U08). */
   onRegenerate?: () => void;
+  /** Last message only: the chat a broken-off answer can go on in. */
+  continueChat?: { workspace?: string; session: string };
   onFork?: () => void;
   /** Turn usage aggregated from session trace events — fills the metrics
    *  line when the message row lost its client-side usage fields. */
@@ -986,6 +1038,8 @@ function messageBubblePropsEqual(prev: MessageBubbleProps, next: MessageBubblePr
     && prev.liveThought === next.liveThought
     && prev.thinkingMark === next.thinkingMark
     && !!prev.onRegenerate === !!next.onRegenerate
+    && prev.continueChat?.session === next.continueChat?.session
+    && prev.continueChat?.workspace === next.continueChat?.workspace
     && !!prev.onFork === !!next.onFork
     && sameMetrics(prev.metricsFallback, next.metricsFallback);
 }
@@ -1006,6 +1060,7 @@ export const MessageBubble = React.memo(function MessageBubble({
   thinkingMark,
   imageFor,
   onRegenerate,
+  continueChat,
   onFork,
   metricsFallback,
   chatUsageRef,
@@ -1247,10 +1302,7 @@ export const MessageBubble = React.memo(function MessageBubble({
             </div>
           )}
           {message.interrupted ? (
-            <div className={`${message.content ? "mt-2 " : ""}text-[11px] text-ink-muted`} data-testid="turn-interrupted">
-              {tr(message.interrupted === "stopped" ? "Stopped. Write “continue” to pick it up again."
-                : message.interrupted === "restart" ? "Interrupted by a restart." : "The answer broke off.")} {message.reason}
-            </div>
+            <InterruptedNote instance={instance} message={message} chat={continueChat} />
           ) : null}
           {message.artifacts?.length ? (
             <React.Suspense fallback={null}>

@@ -2473,6 +2473,7 @@ export function App() {
     let sawTrailer = false;
     let leaseConflict = false;
     let turnFailure = "";
+    let limitText: string | undefined;
     let lastStatus = "";
 
     setStreamStatusFor(bk, null);
@@ -2639,6 +2640,8 @@ export function App() {
                   ),
                 }))
               );
+            } else if (ev.type === "usage_limit") {
+              limitText = ev.text || "";
             } else if (ev.type === "usage") {
               turnTokensIn += ev.tokens_in || 0;
               turnTokensOut += ev.tokens_out || 0;
@@ -2713,6 +2716,7 @@ export function App() {
             turnCostUsd = 0;
             turnModel = "";
             turnFailure = "";
+            limitText = undefined;
             lastEventAt = Date.now();
             setChats((prev) =>
               mapChat(prev, selKey, chatId, (item) => ({
@@ -2813,6 +2817,9 @@ export function App() {
           messages: item.messages.map((m) => {
             if (m.id !== assistantId) return m;
             const thinking = thoughtBuf || undefined;
+            if (limitText !== undefined) {
+              return { ...m, interrupted: "limit" as const, reason: limitText || undefined, thinking, elapsed_ms: Date.now() - started };
+            }
             if (turnFailure) {
               // A nonzero exit with reply text still paints an error — the
               // loop's own "Turn failed:" line reads as an ordinary answer
@@ -2846,9 +2853,11 @@ export function App() {
           // Transport/HTTP send rejection: keep the user's text available as
           // a draft instead of losing it behind the error bubble. A server
           // TurnError already accepted the user turn, so that transcript owns it.
-          input: e instanceof TurnError ? item.input : text,
+          input: e instanceof TurnError || limitText !== undefined ? item.input : text,
           messages: item.messages.map((m) =>
-            m.id === assistantId ? { ...m, content: failure, error: true, ownerOffline: !!offline || undefined, thinking: thoughtBuf || undefined } : m
+            m.id === assistantId ? limitText !== undefined
+              ? { ...m, interrupted: "limit" as const, reason: limitText || undefined, thinking: thoughtBuf || undefined }
+              : { ...m, content: failure, error: true, ownerOffline: !!offline || undefined, thinking: thoughtBuf || undefined } : m
           ),
         }))
       );
