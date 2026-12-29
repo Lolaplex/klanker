@@ -96,6 +96,24 @@ beforeEach(() => {
 });
 
 describe("W36 bounded chat scroll window", () => {
+  it("opens an empty chat at its top and a conversation at its end", async () => {
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: () => 900 });
+    const r = await mount([]);
+    try {
+      const lane = r.host.querySelector<HTMLElement>(".overscroll-y-contain.select-text");
+      assert.ok(lane);
+      assert.equal(lane.scrollTop, 0);
+      await renderProps(r.root, makeMessages(2));
+      assert.equal(lane.scrollTop, 900);
+      await renderProps(r.root, []);
+      assert.equal(lane.scrollTop, 0);
+    } finally {
+      if (height) Object.defineProperty(Element.prototype, "scrollHeight", height);
+      r.unmount();
+    }
+  });
+
   it("mounts a 250-message thread with at most the newest 80 message DOM nodes", async () => {
     const r = await mount(makeMessages(250));
     try {
