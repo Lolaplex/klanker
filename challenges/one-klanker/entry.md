@@ -78,15 +78,16 @@ The parts:
 
 ## Who may read what
 
-| | Klanker chat | chat, agent, team in an own workspace | in a shared workspace |
-| --- | --- | --- | --- |
-| this workspace: files, chats, memory | all own ones | yes | yes |
-| other workspaces | yes | no | no |
-| the person's own memory | yes | yes | no |
+| | Klanker | chat, agent, team |
+| --- | --- | --- |
+| its workspace: files, chats, memory | all own ones | yes |
+| other workspaces | yes | no |
+| the person's own memory | yes | yes |
 
 A chat that needs something from elsewhere gets it in the brief from Klanker.
-A brief for a shared workspace is shown to the person before it is sent,
-because everybody there can read it.
+Chats are always private, so no second set of rules for shared workspaces is
+needed. Nothing personal is written into a shared project folder; that is a
+rule for the agent, not a technical wall, and sharing says so.
 
 ## What waits for you
 
@@ -102,46 +103,56 @@ limit. Approve and reject for everything, as today, say nothing for a question.
 Today the list behind the bell is filled by used-up budgets only, approvals
 are notifications next to it.
 
-## Everybody has an own copy
-
-Every device of every member has the whole workspace. Turns run on the own
-devices only, in the own copy, and the copies are merged as with Git.
+## Files travel with Git
 
 **Measured today:** chats, memory, rules, skills, plugins, calendars and
-schedules travel. Ordinary files in the work folder do not, not even between
-two devices of one person (`ufilesync.WORKSPACE_FILE_DOMAINS`; "code moves by
-Git, never by file sync"). Memory that differs without a common history keeps
-the version of the store and puts the other one aside, it is not merged. So
-this is new work.
+schedules travel between the devices of a person. Ordinary files in the work
+folder do not. Connected repositories give every chat its own branch.
 
-- **Git does it, hidden.** A repository of Klanker outside the folder, one
-  commit per turn, exchange through the server of the workspace. This brings
-  merging, history and undo. Tried with two copies: changes in different places
-  of a file merge by themselves, the same line and the same picture do not.
-- **Same place changed twice.** Text: Klanker combines both, keeps both
-  versions and shows it on the tile, with undo. Pictures and other files: both
-  stay, the person picks. Changed here and deleted there: the change stays.
-- **When.** Fetch before a turn, send after it. Never while a turn is running,
-  so no file changes under an agent.
-- **What not.** Attached folders and repositories keep their own Git. Secrets
-  (`.env`, keys), installed packages and build output stay where they are.
-  Files over 50 MB are listed and fetched when needed.
-- **First time.** Copies that already differ are combined, nothing is replaced.
-- **Offline.** Work goes on and is merged later. The server of the workspace
-  belongs to one member and can read everything in it. Someone who leaves gets
-  nothing new, but keeps the copy they have. Both are said when sharing.
-- **Which device.** The one the person works on if it can run turns, else their
-  server. A member without either can read and write, but not start an agent.
+One mechanism, two meeting places:
 
-Goes away: guest modes, the container for guests, guest rules for providers,
-the badge and settings for them, and the lock switch.
+- **The project has a repository** (GitHub or another server): that is the
+  sync. Every own device gets it, a chat works on its own branch, and finished
+  work goes in as a pull request or directly, as the project is set.
+- **It has none:** Klanker keeps the folder in Git without showing it, and the
+  own hub is the meeting place. Fetch before a turn, send after it, never while
+  one is running. It can be moved to GitHub later without losing history.
 
-**Stays, without a switch:** in a shared workspace a turn stays in the folder.
-An own copy protects the other members, but not the own computer: a text of
-somebody else could make the agent read private files and write them into the
-shared folder. It is the check in the harness and the terminal
-(`AGENTS_WORKDIR_LOCK`), which looks at paths and is no sandbox. So commands in
-a shared workspace also ask first unless the member allows them.
+Tried with two copies: changes in different places of a file merge by
+themselves, the same line and the same picture do not. Then: text is combined
+by Klanker, both versions stay and the tile shows it with undo; of pictures
+both stay and the person picks. Changed here and deleted there: the change
+stays. Secrets (`.env`, keys), installed packages and build output are left
+out. Files over 50 MB are listed and fetched when needed.
+
+## Sharing is for the project, not for the workspace
+
+Shared with another person are **the project folder and what is written in it**:
+files, project notes, decisions, the list "Later". They are files, so they
+travel the same way. **Never shared:** chats, agents, the person's memory,
+permissions, devices. A single chat can be handed over as a copy.
+
+- **From person to person.** One user id invites another. Each side has its own
+  hub, the two hubs exchange the project, and each hub passes it to all devices
+  of its person. Nobody adds devices, and nobody needs an account on the
+  other's computer. At least one of the two hubs must be reachable for the
+  other. With a repository on GitHub the hubs do not have to meet at all.
+- **What the person gets from it.** The tile shows what the other one changed
+  ("Alex: 3 changes since yesterday"), both Klankers know the same decisions,
+  and one common list says what is open. No Git knowledge needed.
+- **Leaving.** The exchange ends, both keep their copy.
+- Turns run on the own devices only, because there is no way to others any more.
+
+Why not more: on the measured computer no workspace was shared with anybody,
+the only real cooperation runs through GitHub, and 53 files in the suite carry
+rules for shared workspaces and guests. Three independent reviews refused
+common chats and live state for this reason.
+
+Goes away: guests and their modes, the container for them, invites for single
+devices, common chats, the second rule set for shared workspaces, and the
+workdir lock with its switch. Texts of other people in the folder are as risky
+as a foreign repository or a web page; the permission level of the chat
+decides, as it does there.
 
 ## Limits of a team
 
@@ -165,7 +176,7 @@ Each step is one pull request that can be used on its own.
 2. **Reading.** Search in the Klanker chat covers all own workspaces, the open
    one first. A chat finds only its own workspace and the person's memory.
    Test: a word that exists only in workspace B is found from Klanker and not
-   from a chat in A; a shared workspace finds nothing personal.
+   from a chat in A.
 3. **One mode.** First the existing data is carried over (see below) and
    checked on a copy of a real host: every topic chat and every note of a
    specialist is still reachable. Then the surface with tiles and one input,
@@ -182,19 +193,20 @@ Each step is one pull request that can be used on its own.
    several people already. `a2a_room` cannot be the base: it knows pairs only
    and keeps the thread in memory. First two agents, with the cost per message
    measured and written down here, then more. Make a team, start it, stop it.
-6. **Own copies.** Files of the work folder between the devices of one person
-   first, then between people. Independent of 2 to 5, so it can be built at the
-   same time.
-7. **Own devices.** Remove running for guests and the lock switch. Needs 6:
-   before it, a member would have no files to work on.
+6. **Files.** Folder without a repository between the devices of one person;
+   a connected repository arrives on every own device. Independent of 2 to 5,
+   can be built at the same time.
+7. **Clearing out.** First a list which of the 53 files serve the own devices
+   and which other people: both use pairing, `sync_hosts` and
+   `remote_dispatch`. Then the part for other people goes, in small steps. An
+   existing share stops with a message, both sides keep all data.
+8. **Sharing a project** from user id to user id, on top of 6.
 
-## Open questions to the owner
+## Decided by the owner
 
-- Chats in a shared workspace: today all members see all of them. Proposal: own
-  chats are private, others see only title and state, and one can be shared.
-  Files, memory and "Later" are common.
-- May Klanker start something from "Later" by itself? Proposal: it proposes on
-  the tile, the person starts it.
+- No agent and no Klanker starts a turn by itself. Something like that may come
+  much later as an option that is off.
+- Chats are private.
 
 ## Existing data
 
@@ -215,8 +227,8 @@ With a real model, on two computers:
 3. The lines under "later" can be opened, started and deleted by hand.
 4. A chat waits for an approval. Row, workspace, bell and phone show it; the
    answer on the phone clears all of them.
-5. A guest starts a turn in a shared workspace: it runs on the guest's
-   computer, and nothing runs on the owner's.
+5. A person invites another one by user id. The project arrives on all devices
+   of that person, and no chat, memory or agent of the first one does.
 6. Two people change one file offline, first in different places, then in the
    same line. Both changes are there afterwards, and the version before too.
 
