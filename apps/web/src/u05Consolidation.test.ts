@@ -216,7 +216,7 @@ describe("WorkspaceModal tab structure", () => {
       } as never)
     );
     try {
-      assert.ok(r.html().includes("Auto-recall memory + repo before each turn"), "auto-recall missing from general");
+      assert.ok(r.html().includes("Auto-recall memory before each turn"), "auto-recall missing from general");
     } finally {
       r.unmount();
     }
