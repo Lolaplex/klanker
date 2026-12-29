@@ -2780,7 +2780,6 @@ export const api = {
       persona?: string;
       provider?: string;
       model?: string;
-      mode?: string;
       acp_mode?: string;
       thought_level?: string;
       speed?: string;
