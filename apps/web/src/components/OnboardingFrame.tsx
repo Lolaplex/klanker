@@ -305,7 +305,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
 
 function SetupHandoffCard({ providers }: { providers: SetupProvider[] }) {
   const { t } = useI18n();
-  const configured = providers.some((provider) => provider.configured === true || provider.key_configured === true);
+  const configured = providers.some((provider) => provider.configured === true);
   return (
     <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-lg border border-subtle bg-surface px-6 py-7 text-center shadow-sm" data-setup-card="true">
       <div className={`flex h-11 w-11 items-center justify-center rounded-full border text-base ${configured ? "border-success/50 text-success" : "border-subtle text-ink-dim"}`} aria-hidden="true">

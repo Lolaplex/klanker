@@ -163,12 +163,25 @@ export interface SetupProvider {
   key_env?: string;
   /** Host reports the provider is ready to use. */
   configured?: boolean;
-  /** Host reports the key is already in env or vault. */
-  key_configured?: boolean;
   /** The provider refuses to run without a key. */
   key_required?: boolean;
   /** Resolved endpoint (for display only — editing lives in Settings). */
   url?: string;
+}
+
+/** Can this provider answer right now? One that needs no key is only there once
+ *  it has shown models, an agent once someone is signed in. */
+export function providerConnected(
+  row: { name: string; kind?: string; key_required?: boolean; key_present?: boolean; key_configured?: boolean; models?: string[] },
+  agents: { providerName?: string; installed: boolean; authenticated?: boolean | null }[] = [],
+): boolean {
+  if (row.kind === "echo" || row.kind === "scripted") return false;
+  if (row.kind === "acp-agent" || row.name.startsWith("acp.")) {
+    return row.key_present === true
+      || agents.some((agent) => agent.providerName === row.name && agent.installed && agent.authenticated === true);
+  }
+  if (row.key_required === false) return (row.models?.length ?? 0) > 0;
+  return row.key_present === true || row.key_configured === true;
 }
 
 /** One ACP agent row on the agents review page. */

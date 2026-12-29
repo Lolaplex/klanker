@@ -141,6 +141,7 @@ import { PersonaActivityAvatar } from "./components/PersonaActivityAvatar";
 import {
   parseSetupGroups,
   parseStartRecord,
+  providerConnected,
   setupSavePlan,
   type QuestionPage,
   type SetupAnswers,
@@ -3347,20 +3348,21 @@ export function App() {
     const inst = activeInstance;
     void api.listProviders(inst).then(async (result) => {
       if (stop) return;
+      const agentRows = await api.listProviderAgents(inst).catch(() => null);
+      if (stop) return;
+      const agents = mergeCodingAgentCatalog(agentRows, agentRows !== null, result.rows);
       setSetupProviders(
         result.rows.map((row) => ({
           id: row.name,
           label: (row.label || row.name).trim() || row.name,
           key_env: row.key_env || "",
-          key_configured: row.key_configured === true || row.key_present === true,
+          configured: providerConnected(row, agents),
           key_required: row.key_required !== false,
           url: row.url || "",
         })),
       );
-      const agentRows = await api.listProviderAgents(inst).catch(() => null);
-      if (stop) return;
       setSetupAgents(
-        mergeCodingAgentCatalog(agentRows, agentRows !== null, result.rows).map((agent) => ({
+        agents.map((agent) => ({
           id: agent.id,
           label: agent.label,
           installed: agent.installed,
@@ -3382,7 +3384,7 @@ export function App() {
     return () => {
       stop = true;
     };
-  }, [startOpen, startRecord?.step, startRecord?.setup_page, startRecord?.user, selWs, activeInstance]);
+  }, [startOpen, startRecord?.step, startRecord?.setup_page, startRecord?.user, selWs, activeInstance, settingsOpen]);
   const onboardingPersonaIds = (onboardingPersonas || []).map((p) => p.id).join(",");
 
   useEffect(() => {
