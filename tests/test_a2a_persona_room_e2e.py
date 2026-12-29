@@ -30,6 +30,7 @@ from agents_traces.identity import SessionStore
 from agents_traces.store import TraceStore
 from agents_workspace import Host
 
+from klanker.a2a_room import resolve_a2a_room_session
 from klanker.a2a_dispatch import dispatch_one, make_loop_turn_executor
 from klanker.a2a_ops import _msg_envelope, create_a2a_message
 from klanker.msgsync import project_traces
@@ -272,4 +273,33 @@ def test_actor_still_forwarded_through_var_keyword_wrapper(monkeypatch):
     make_loop_turn_executor(workspace="w1")(envelope, "hello", {})
     assert seen["conversation"] == "a2a:ada:bob"
     assert seen["session"].startswith("ses_")
-    assert seen["actor"] == {"display_name": "ada", "username": "ada"}
+    assert seen["actor"]["display_name"] == seen["actor"]["username"] == "ada"
+
+    # Personas of one person keep that person's memory; only a delegated
+    # specialist works from the brief alone.
+    assert seen["room_mode"] is False
+
+
+def test_same_pair_in_two_workspaces_has_two_sessions(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    monkeypatch.setenv("AGENTS_KEYRING", "0")
+    host = Host.from_env()
+    one, two = (resolve_a2a_room_session(host.create(n, label=n), "ada", "bob") for n in ("w1", "w2"))
+    assert one[0] == two[0] == "a2a:ada:bob"
+    assert one[1] != two[1]
+    # Without the workspace at hand the name alone gives the same session.
+    assert resolve_a2a_room_session(None, "bob", "ada", workspace_id="w1") == one
+
+
+def test_sender_stays_the_persona_when_the_owner_has_a_profile(a2a_env):
+    memory = a2a_env["ws"].memory
+    memory.mkdir(parents=True, exist_ok=True)
+    (memory / "profile.md").write_text("# Profile\n\n## Who\n\n- Name: Olivia Owner\n", encoding="utf-8")
+    from runner.user_profile import load_user_profile
+
+    assert load_user_profile(a2a_env["ws"])["display"] == "Olivia Owner"
+    _send_and_dispatch(a2a_env, sender="ada", target="bob", text="hello bob")
+    project_traces(a2a_env["conn"], a2a_env["ws"].dir, ws_id="w1")
+    names = {str(v) for (v,) in a2a_env["conn"].execute("SELECT v FROM v_current WHERE a = 'msg:user_name'")}
+    assert "ada" in names
+    assert "Olivia Owner" not in names

@@ -32,13 +32,14 @@ def _session_id_for_key(conversation_key: str) -> str:
     return f"ses_{digest[:24]}"
 
 
-def resolve_a2a_room_session(ws, persona_a: str, persona_b: str) -> tuple[str, str]:
+def resolve_a2a_room_session(ws, persona_a: str, persona_b: str, *, workspace_id: str = "") -> tuple[str, str]:
     """Return ``(conversation_key, session_id)`` for a persona pair in ``ws``.
 
     Reuses any existing ``ses_*`` bound to ``conversation_key`` in the
     workspace SessionStore regardless of which persona spoke first;
-    otherwise returns the canonical ``ses_<hash>`` from ``_session_id_for_key``
-    so turns in both directions always land in one shared room session.
+    otherwise returns the canonical ``ses_<hash>`` of workspace and pair, so
+    turns in both directions always land in one shared room session and the
+    same pair in another workspace gets a session of its own.
     """
     key = a2a_conversation_key(persona_a, persona_b)
     if ws is not None:
@@ -55,7 +56,8 @@ def resolve_a2a_room_session(ws, persona_a: str, persona_b: str) -> tuple[str, s
                 return key, rec.id
         except Exception:
             pass
-    return key, _session_id_for_key(key)
+    owner = workspace_id or str(getattr(ws, "id", "") or "")
+    return key, _session_id_for_key(f"{owner}:{key}")
 
 
 class A2ARoomStore:

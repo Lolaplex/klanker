@@ -6,7 +6,7 @@ Verified against a real running `klanker serve --no-telegram` instance whose liv
 
 - **Shared room session resolver (`src/klanker/a2a_room.py`):** Added `resolve_a2a_room_session(ws, persona_a, persona_b)` reusing `a2a_conversation_key` (`a2a:<A>:<B>`) and `_session_id_for_key` (preferring any existing `ses_*` bound to `a2a:<A>:<B>` in `SessionStore(ws)` regardless of which persona spoke first).
 - **Live A2A dispatch wiring (`src/klanker/a2a_dispatch.py`):**
-  - Updated `make_loop_turn_executor` so non-delegated persona-to-persona turns resolve `(conv_key, session_id)` via `resolve_a2a_room_session`, pass `conversation="a2a:<A>:<B>"`, `session=session_id`, `room_mode=True`, and `actor={"display_name": sender, "username": sender}` to `run_loop_turn`.
+  - Updated `make_loop_turn_executor` so non-delegated persona-to-persona turns resolve `(conv_key, session_id)` via `resolve_a2a_room_session`, pass `conversation="a2a:<A>:<B>"`, `session=session_id` and the sender as `actor` to `run_loop_turn`.
   - Added `_accepts_kwarg(fn, name)` handling `VAR_KEYWORD` (`**kwargs`) wrappers so `actor` and `turn_mode` are preserved even when `loop_governor_compat` wraps `run_loop_turn(*args, **kwargs)` at serve boot.
   - Preserved delegated specialist jobs (`delegation=True`) on their per-job `a2a-<conversation>` session pin.
 

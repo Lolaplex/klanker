@@ -833,8 +833,6 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900, watch=Non
         if delegated:
             session_id = room
             conv_key = f"a2a:{workspace}:{conversation}"
-            actor = None
-            room_mode = True
         else:
             # Persona-to-persona room: one shared ses_* for both directions of
             # the pair, across separate conv-* threads, with sender actor
@@ -847,11 +845,13 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900, watch=Non
                 ws_obj = Host.from_env().workspace(workspace)
             except Exception:  # noqa: BLE001 - room resolution degrades to ws-less
                 ws_obj = None
-            conv_key, session_id = resolve_a2a_room_session(ws_obj, sender, target)
-            actor = {"display_name": sender, "username": sender}
-            room_mode = True
+            conv_key, session_id = resolve_a2a_room_session(
+                ws_obj, sender, target, workspace_id=workspace)
             if _accepts_kwarg(run_loop_turn, "actor"):
-                turn_kwargs["actor"] = actor
+                # A subject of its own: where the name equals the subject, the
+                # harness puts the owner's name in its place.
+                turn_kwargs["actor"] = {
+                    "display_name": sender, "username": sender, "subject": f"persona:{sender}"}
         res = run_loop_turn(
             channel="a2a",
             user=sender,
@@ -865,7 +865,7 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900, watch=Non
             # Delegated specialists receive the explicit fenced brief plus
             # workspace context only. Room mode keeps host-private recall and
             # profile surfaces out even before klanker.turn strips the plane.
-            room_mode=room_mode,
+            room_mode=delegated,
             extra_env={
                 "AGENTS_PERSONA": target,
                 "KLANKER_RUN_MODE": "background" if delegated else "",
