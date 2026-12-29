@@ -282,4 +282,144 @@ describe("W28 ACP install + auth UX", () => {
       stub.restore();
     }
   });
+
+  it("Claude Code manual-code browser sign-in renders login link + code input, submit completes and closes", async () => {
+    const calls: { url: string; method: string; body?: string }[] = [];
+    const orig = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async (input: unknown, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : (input as { url: string }).url;
+      const method = (init?.method || "GET").toUpperCase();
+      calls.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined });
+      if (url.endsWith("/v1/providers/agents/claude/auth/start") && method === "POST") {
+        return jsonRes({
+          ok: true,
+          session: {
+            session_id: "s-claude",
+            agent: "claude",
+            status: "awaiting_code",
+            url: "https://claude.ai/oauth/authorize?z-example",
+            needs_code: true,
+          },
+        });
+      }
+      if (url.endsWith("/v1/providers/agents/claude/auth/submit") && method === "POST") {
+        return jsonRes({ ok: true, session: { session_id: "s-claude", agent: "claude", status: "done", authenticated: true, needs_code: true } });
+      }
+      if (url.includes("/auth/status")) return jsonRes({ ok: true, session: { session_id: "s-claude", agent: "claude", status: "awaiting_code", needs_code: true } });
+      if (url.endsWith("/v1/providers/agents")) {
+        return jsonRes({ agents: [
+          { id: "claude", label: "Claude Code", command: "claude-agent-acp", installed: true, path: "/usr/local/bin/claude-agent-acp", auth_kind: "manual_code", api_key_env: "ANTHROPIC_API_KEY", authenticated: false },
+        ] });
+      }
+      if (url.endsWith("/v1/providers")) return jsonRes({ providers: [], hidden: [] });
+      if (url.includes("/probe")) return jsonRes({ status: "ok", models: [], modes: [] });
+      return jsonRes({ ok: true });
+    };
+    try {
+      const view = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
+      await flush(80);
+      const article = document.querySelector('[data-coding-agent="claude"]');
+      assert.ok(article, "claude row missing");
+      const signIn = [...article.querySelectorAll("button")].find((b) => b.textContent?.includes("Sign in"));
+      assert.ok(signIn, "Sign in button missing");
+      click(signIn);
+      await flush(80);
+      const panel = document.querySelector('[data-testid="inline-agent-auth-claude"]');
+      assert.ok(panel, "inline auth panel missing");
+      const browserBtn = [...panel.querySelectorAll("button")].find((b) => b.textContent?.includes("Sign in with browser"));
+      assert.ok(browserBtn, "browser sign-in button missing");
+      click(browserBtn);
+      await flush(80);
+      const starts = calls.filter((c) => c.method === "POST" && c.url.endsWith("/v1/providers/agents/claude/auth/start"));
+      assert.equal(starts.length, 1, "POST /auth/start must fire");
+      const link = panel.querySelector('a[href*="claude.ai/oauth/authorize"]');
+      assert.ok(link, "login link missing");
+      const input = panel.querySelector('input[aria-label="Claude Code sign-in code"]') as HTMLInputElement | null;
+      assert.ok(input, "code input missing");
+      setInputValue(input, "code-abc#state-1");
+      const submitBtn = [...panel.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Submit");
+      click(submitBtn);
+      await flush(80);
+      const submits = calls.filter((c) => c.method === "POST" && c.url.endsWith("/v1/providers/agents/claude/auth/submit"));
+      assert.equal(submits.length, 1, "POST /auth/submit must fire");
+      assert.ok(submits[0].body?.includes("code-abc#state-1"), "submitted code must reach the relay");
+      assert.ok(!document.querySelector('[data-testid="inline-agent-auth-claude"]'), "panel must close on done");
+      view.unmount();
+    } finally {
+      (globalThis as { fetch: unknown }).fetch = orig;
+    }
+  });
+
+  it("failed/expired code hides the dead input and stale link and re-offers browser sign-in for retry", async () => {
+    const orig = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async (input: unknown, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : (input as { url: string }).url;
+      const method = (init?.method || "GET").toUpperCase();
+      if (url.endsWith("/v1/providers/agents/claude/auth/start") && method === "POST") {
+        return jsonRes({
+          ok: true,
+          session: {
+            session_id: "s-claude",
+            agent: "claude",
+            status: "awaiting_code",
+            url: "https://claude.ai/oauth/authorize?z-example",
+            needs_code: true,
+          },
+        });
+      }
+      if (url.endsWith("/v1/providers/agents/claude/auth/submit") && method === "POST") {
+        return jsonRes({
+          ok: true,
+          session: {
+            session_id: "s-claude",
+            agent: "claude",
+            status: "error",
+            error: "That code wasn't accepted.",
+            needs_code: true,
+            url: "https://claude.ai/oauth/authorize?z-example",
+          },
+        });
+      }
+      if (url.includes("/auth/status")) return jsonRes({ ok: true, session: { session_id: "s-claude", agent: "claude", status: "awaiting_code", needs_code: true } });
+      if (url.endsWith("/v1/providers/agents")) {
+        return jsonRes({ agents: [
+          { id: "claude", label: "Claude Code", command: "claude-agent-acp", installed: true, path: "/usr/local/bin/claude-agent-acp", auth_kind: "manual_code", api_key_env: "ANTHROPIC_API_KEY", authenticated: false },
+        ] });
+      }
+      if (url.endsWith("/v1/providers")) return jsonRes({ providers: [], hidden: [] });
+      if (url.includes("/probe")) return jsonRes({ status: "ok", models: [], modes: [] });
+      return jsonRes({ ok: true });
+    };
+    try {
+      const view = await renderInDom(React.createElement(ProvidersPanel, { instance: inst }));
+      await flush(80);
+      const article = document.querySelector('[data-coding-agent="claude"]');
+      assert.ok(article, "claude row missing");
+      const signIn = [...article.querySelectorAll("button")].find((b) => b.textContent?.includes("Sign in"));
+      assert.ok(signIn, "Sign in button missing");
+      click(signIn);
+      await flush(80);
+      const panel = document.querySelector('[data-testid="inline-agent-auth-claude"]');
+      assert.ok(panel, "inline auth panel missing");
+      const browserBtn = [...panel.querySelectorAll("button")].find((b) => b.textContent?.includes("Sign in with browser"));
+      assert.ok(browserBtn, "browser sign-in button missing");
+      click(browserBtn);
+      await flush(80);
+      const input = panel.querySelector('input[aria-label="Claude Code sign-in code"]') as HTMLInputElement | null;
+      assert.ok(input, "code input missing");
+      setInputValue(input, "code-abc#state-1");
+      const submitBtn = [...panel.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Submit");
+      click(submitBtn);
+      await flush(80);
+      assert.ok(panel.textContent?.includes("That code wasn't accepted."), "error text must render");
+      assert.ok(!panel.querySelector('input[aria-label="Claude Code sign-in code"]'), "dead code input must be hidden");
+      assert.ok(!panel.querySelector('a[href*="claude.ai/oauth/authorize"]'), "stale login link must be hidden");
+      const retryBtn = [...panel.querySelectorAll("button")].find((b) => b.textContent?.includes("Sign in with browser"));
+      assert.ok(retryBtn, "Sign in with browser must re-appear for retry");
+      view.unmount();
+    } finally {
+      (globalThis as { fetch: unknown }).fetch = orig;
+    }
+  });
 });
+
