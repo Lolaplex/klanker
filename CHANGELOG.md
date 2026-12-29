@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Klanker can use the terminal of a Windows computer: folders outside the workspace (when it is not locked), `npm`, PowerShell and `cmd` commands, paths with backslashes, and `pip` in the desktop app. The level "auto" checks a file written outside the workspace before it lets it through.
+- Google Gemini shows its thinking while it works, and long answers no longer time out.
 - The first start says "AI provider already connected" only when one is: a stored key, a local server that showed models, or an agent someone signed in to. On every new computer it counted Ollama, LM Studio and the test provider.
 
 ### Changed
