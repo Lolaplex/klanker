@@ -4,8 +4,8 @@ area: brain
 needs: []
 accept: the same person writing on two channels at two hosts resolves to one member, and no synced session refers to an id that exists on one host only
 surface: any
-status: open
-evidence: V
+status: landed
+evidence: M
 provenance: board agents-harness#48, #49; agents-workspace has upsert_known_as, no adapter calls it
 ---
 

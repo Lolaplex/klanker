@@ -1,0 +1,23 @@
+{
+  "schema": "plugin/v1",
+  "id": "builtin.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "trust_tier": "L0",
+  "render": "iframe",
+  "entry": "dist/index.html",
+  "agent_tools": false,
+  "needs": [
+    "state:synced-store"
+  ],
+  "provides": [],
+  "contributions": {
+    "tabs": [
+      {
+        "id": "notes",
+        "title": "Notes",
+        "icon": "notes"
+      }
+    ]
+  }
+}

@@ -4,8 +4,8 @@ area: serve
 needs: []
 accept: a re-org plan exists in evidence/ listing every user-facing surface, its proposed apps/ home, and no surface left unfiled
 surface: web
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: follow-up session (Cypoe: no real apps/ folder in klanker, everything a bit all over the place — like hermes or backplane repos)
 ---
 

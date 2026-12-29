@@ -1,0 +1,67 @@
+# Klanker one-click self-host template.
+# Usage:
+#   1. copy this file and .env template values below into your environment
+#   2. export or set the KLANKER_* variables (or write them into a .env file)
+#   3. docker compose up -d
+#   4. verify: docker compose exec klanker klanker doctor
+# No personal domains or credentials — replace example.test and secrets
+# before exposing anything beyond localhost.
+
+services:
+  klanker:
+    image: ${KLANKER_IMAGE:-python:3.12-slim}
+    container_name: klanker
+    restart: unless-stopped
+    command: >
+      sh -c "pip install --no-cache-dir klanker[all] &&
+             exec klanker serve"
+    environment:
+      RELAY_WEB_TOKEN: ${KLANKER_RELAY_WEB_TOKEN:?set KLANKER_RELAY_WEB_TOKEN}
+      RELAY_HOST: ${KLANKER_RELAY_HOST:-0.0.0.0}
+      RELAY_PORT: ${KLANKER_RELAY_PORT:-8780}
+      AGENTS_WORKSPACE: ${KLANKER_WORKSPACE:-default}
+      # Optional provider keys — leave unset to disable the provider.
+      OPENAI_API_KEY: ${KLANKER_OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${KLANKER_ANTHROPIC_API_KEY:-}
+    ports:
+      - "${KLANKER_PORT:-8780}:8780"
+    volumes:
+      - klanker-data:/data
+    working_dir: /data
+    healthcheck:
+      # Prefer the CLI doctor; fall back to the HTTP health endpoint.
+      test: ["CMD-SHELL", "klanker doctor >/dev/null 2>&1 || curl -fsS http://localhost:8780/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # Optional reverse proxy — enable by uncommenting if you want TLS in
+  # front of the relay. Replace example.test with your own domain.
+  # proxy:
+  #   image: caddy:2
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy-data:/data
+  #   depends_on:
+  #     klanker:
+  #       condition: service_healthy
+  # Example Caddyfile:
+  #   klanker.example.test {
+  #     reverse_proxy klanker:8780
+  #   }
+
+volumes:
+  klanker-data:
+  # caddy-data:
+
+# --- .env template -----------------------------------------------------
+# KLANKER_RELAY_WEB_TOKEN=change-me-long-random-string
+# KLANKER_PORT=8780
+# KLANKER_WORKSPACE=default
+# KLANKER_OPENAI_API_KEY=
+# KLANKER_ANTHROPIC_API_KEY=

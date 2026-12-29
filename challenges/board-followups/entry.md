@@ -4,8 +4,8 @@ area: docs
 needs: []
 accept: each of the twelve open cards of the agents-board project has one line here saying taken over, done or dropped, with the reason
 surface: any
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: board agents-board#21, #23, #27 to #36
 ---
 
