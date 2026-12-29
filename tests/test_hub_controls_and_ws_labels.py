@@ -267,6 +267,26 @@ def test_disconnect_hub_link_and_self_unpairs_outbound_links(tmp_path, monkeypat
     assert "hub_srv" not in links
 
 
+def test_disconnecting_this_device_keeps_the_links_to_other_peoples_hubs(tmp_path, monkeypatch):
+    _setup_host(tmp_path, monkeypatch)
+    links = {"own": {"owner_link": True}, "old": {}, "friend": {"owner_link": False}}
+    monkeypatch.setattr(mgmt, "_hub_rows", lambda: dict(links))
+    monkeypatch.setattr(mgmt, "hub_disconnect", lambda hid: (links.pop(hid, None), {"ok": True, "hub_id": hid})[1])
+
+    class Handler:
+        relay_secret = ""
+        headers: dict = {}
+
+        def _write_json(self, payload, status):
+            self.out = (status, payload)
+
+    monkeypatch.setattr(mgmt, "_operator_edge_allowed", lambda *a, **k: True)
+    h = Handler()
+    assert mgmt._devices_route_impl(h, "POST", "/v1/devices/self/disconnect", {}) is True
+    assert h.out[0] == 200
+    assert list(links) == ["friend"]
+
+
 def test_synced_workspace_preserves_and_updates_display_label_across_devices(tmp_path, monkeypatch):
     host_a = _setup_host(tmp_path, monkeypatch, "ws-label-device-a")
     owner_a = host_a.ensure_owner_user()

@@ -4725,8 +4725,12 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
         own_hid = str(host.host_id() or "")
         rows = _hub_rows()
         if target_id in ("self", own_hid):
+            from .usersync import owner_link_state
+
             disconnected = []
-            for hid in list(rows.keys()):
+            for hid, row in list(rows.items()):
+                if owner_link_state(row) == "ws_member":
+                    continue  # a workspace someone else shares with us
                 res = hub_disconnect(hid)
                 if res.get("ok"):
                     disconnected.append(hid)
