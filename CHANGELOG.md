@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Negative-cached missing OS keyring lookups in `apps/desktop/src-tauri/src/secrets.rs` to eliminate repeated macOS Keychain prompts on startup.
+- Added automated cold-start delayed-serve regression test (`apps/web/src/coldStartAuth.test.tsx`) proving zero empty-bearer requests.
+- Slimmed first-launch host onboarding (`OnboardingFrame.tsx`) to local-ready vs join-existing-hub with pair code, keeping advanced host config in Settings.
+
 ### Added
 - Plugins belong to a person now: switched on or built once, a plugin is there in all their own workspaces and on their other computers, with what it saved. Plugins from before move along by themselves. In a workspace with other people there is only what somebody put into it ("Add here"), and anybody can take such a plugin for themselves. A program a plugin brings starts on each computer only after a yes given there.
 - Calendar: Klanker has a calendar of its own, there without connecting anything and the same on all computers of a person. A calendar already in use is shown next to it. Phones and other programs can read and write Klanker's as a CalDAV account (`/caldav/`), or look at it through a link. Both are off until the person switches them on in the Calendar window. Events can repeat.

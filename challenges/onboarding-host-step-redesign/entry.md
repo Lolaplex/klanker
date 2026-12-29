@@ -4,8 +4,8 @@ area: cli
 needs: []
 accept: "pnpm --dir apps/web test -- onboarding"
 surface: web
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: klanker@05574c5
 ---
 

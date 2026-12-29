@@ -46,7 +46,7 @@ fn process_stable_account(account: &str) -> bool {
 
 #[derive(Clone)]
 struct KeyringCacheEntry {
-    value: String,
+    value: Option<String>,
     expires_at: Option<Instant>,
 }
 
@@ -55,7 +55,10 @@ fn cache() -> &'static Mutex<HashMap<String, KeyringCacheEntry>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn cache_get(account: &str) -> Option<String> {
+/// `Some(inner)` = cached outcome for this account; `inner == None` is a
+/// negative hit — the key is absent in the OS keyring and must not re-trigger
+/// a backend read (each macOS Keychain read can raise a modal prompt).
+fn cache_get(account: &str) -> Option<Option<String>> {
     let entry = cache().lock().ok()?.get(account)?.clone();
     match entry.expires_at {
         Some(deadline) if Instant::now() >= deadline => {
@@ -66,7 +69,7 @@ fn cache_get(account: &str) -> Option<String> {
     }
 }
 
-fn cache_set(account: &str, secret: &str) {
+fn cache_set(account: &str, secret: Option<String>) {
     if let Ok(mut map) = cache().lock() {
         let expires_at = if process_stable_account(account) {
             None
@@ -76,7 +79,7 @@ fn cache_set(account: &str, secret: &str) {
         map.insert(
             account.to_string(),
             KeyringCacheEntry {
-                value: secret.to_string(),
+                value: secret,
                 expires_at,
             },
         );
@@ -209,15 +212,13 @@ fn test_keyring_read_count(service: &str, account: &str) -> usize {
 }
 
 pub fn get(account: &str) -> Option<String> {
-    if let Some(value) = cache_get(account) {
-        if !value.is_empty() {
-            return Some(value);
-        }
+    if let Some(cached) = cache_get(account) {
+        return cached;
     }
     if let Some(raw) = keyring_password_get(SERVICE, account) {
         let value = raw.trim().to_string();
         if !value.is_empty() {
-            cache_set(account, &value);
+            cache_set(account, Some(value.clone()));
             return Some(value);
         }
     }
@@ -228,13 +229,16 @@ pub fn get(account: &str) -> Option<String> {
             if let Some(raw) = keyring_password_get(legacy_service, account) {
                 let value = raw.trim().to_string();
                 if !value.is_empty() {
-                    cache_set(account, &value);
+                    cache_set(account, Some(value.clone()));
                     let _ = keyring_password_set(SERVICE, account, &value);
                     return Some(value);
                 }
             }
         }
     }
+    // Negative-cache the miss so repeated get() calls for an absent key do
+    // not re-hit the OS keyring (each read can prompt on macOS).
+    cache_set(account, None);
     None
 }
 
@@ -716,6 +720,88 @@ mod tests {
         for &svc in LEGACY_SERVICES {
             test_keyring_reset(svc, &account);
         }
+    }
+
+    #[test]
+    fn missing_key_negative_caches_and_repeated_gets_hit_backend_once() {
+        let account = "device.missing-negative-test".to_string();
+        test_keyring_reset(SERVICE, &account);
+        for &svc in LEGACY_SERVICES {
+            test_keyring_reset(svc, &account);
+        }
+        cache_remove(&account);
+
+        // Absent key: repeated get() must hit the backend exactly once.
+        assert_eq!(get(&account), None);
+        assert_eq!(get(&account), None);
+        assert_eq!(get(&account), None);
+        assert_eq!(test_keyring_read_count(SERVICE, &account), 1);
+        assert!(
+            cache()
+                .lock()
+                .unwrap()
+                .get(&account)
+                .is_some_and(|entry| entry.value.is_none() && entry.expires_at.is_none()),
+            "absent process-stable key must be negative-cached for the process lifetime"
+        );
+
+        // set() invalidates the negative cache — the new value is served.
+        set(&account, "tok-new").unwrap();
+        assert!(
+            cache().lock().unwrap().get(&account).is_none(),
+            "set() must invalidate the negative cache entry"
+        );
+        assert_eq!(get(&account).as_deref(), Some("tok-new"));
+        assert_eq!(test_keyring_read_count(SERVICE, &account), 2);
+        assert_eq!(get(&account).as_deref(), Some("tok-new"));
+        assert_eq!(test_keyring_read_count(SERVICE, &account), 2);
+
+        // delete() invalidates the positive cache; the next get() re-reads
+        // once and negative-caches again.
+        delete(&account);
+        assert!(
+            cache().lock().unwrap().get(&account).is_none(),
+            "delete() must invalidate the cached value"
+        );
+        assert_eq!(get(&account), None);
+        assert_eq!(test_keyring_read_count(SERVICE, &account), 3);
+        assert_eq!(get(&account), None);
+        assert_eq!(test_keyring_read_count(SERVICE, &account), 3);
+
+        delete(&account);
+        test_keyring_reset(SERVICE, &account);
+        for &svc in LEGACY_SERVICES {
+            test_keyring_reset(svc, &account);
+        }
+        cache_remove(&account);
+    }
+
+    #[test]
+    fn non_process_stable_miss_is_negative_cached_with_ttl() {
+        let account = relay_account("ttl-negative-test");
+        test_keyring_reset(SERVICE, &account);
+        for &svc in LEGACY_SERVICES {
+            test_keyring_reset(svc, &account);
+        }
+        cache_remove(&account);
+
+        assert_eq!(get(&account), None);
+        assert_eq!(get(&account), None);
+        assert_eq!(test_keyring_read_count(SERVICE, &account), 1);
+        assert!(
+            cache()
+                .lock()
+                .unwrap()
+                .get(&account)
+                .is_some_and(|entry| entry.value.is_none() && entry.expires_at.is_some()),
+            "non-process-stable miss must be negative-cached with a TTL"
+        );
+
+        test_keyring_reset(SERVICE, &account);
+        for &svc in LEGACY_SERVICES {
+            test_keyring_reset(svc, &account);
+        }
+        cache_remove(&account);
     }
 
     #[test]

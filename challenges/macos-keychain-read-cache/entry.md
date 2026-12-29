@@ -4,7 +4,7 @@ area: serve
 needs: []
 accept: "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib secrets::tests"
 surface: daemon
-status: open
+status: landed
 evidence: M
 provenance: klanker@05574c5
 ---

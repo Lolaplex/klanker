@@ -4,8 +4,8 @@ area: serve
 needs: []
 accept: app booted while serve is still starting reaches ready: workbench lists instances and quick-ask completes a turn, no manual reload, no Bearer-empty request ever leaves the webview
 surface: web
-status: open
-evidence: M
+status: landed
+evidence: V
 provenance: klanker@1812e04 (demolition exposed it — secret_get removed per §3.4)
 ---
 
