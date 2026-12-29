@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An empty chat fits a phone without scrolling: the starters stand two by two as on the desktop, and the view starts at the top instead of the end.
 
 ### Removed
+- Modules that were never connected: canvas jets, flow v1, lifecycle bus, narrator, frozen share export, wake word and webhook triggers. Wake word and webhook stay open in the challenges.
 - The embedding choice of the setup (`vectordb_*`). The search does not need it.
 
 ### Added

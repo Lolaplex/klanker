@@ -1,4 +1,4 @@
-"""Shareable plugin bundles: export, inspect, install.
+"""Shareable plugin bundles: inspect and install.
 
 A bundle is a deterministic zip with a ``BUNDLE.json`` manifest naming
 who made the plugin (author, author DID, license) and pinning every
@@ -14,11 +14,6 @@ from pathlib import Path
 
 FORMAT = "klanker-plugin-bundle/1"
 MANIFEST = "BUNDLE.json"
-PLUGIN_MANIFEST = "plugin.json"
-
-_EXCLUDE_NAMES = {".DS_Store", "state.json", "install.json"}
-_EXCLUDE_DIRS = {"__pycache__"}
-_EXCLUDE_PARTS = {"secrets", "secret", ".secrets", "keys", ".keys"}
 
 
 class BundleIntegrityError(Exception):
@@ -27,69 +22,6 @@ class BundleIntegrityError(Exception):
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def _is_excluded(rel: str) -> bool:
-    parts = Path(rel).parts
-    name = parts[-1] if parts else rel
-    if name in _EXCLUDE_NAMES or name.endswith(".pyc"):
-        return True
-    if any(part in _EXCLUDE_DIRS or part in _EXCLUDE_PARTS for part in parts[:-1] or parts):
-        return True
-    return False
-
-
-def export_plugin_bundle(
-    plugin_dir: Path,
-    out_zip: Path,
-    *,
-    author: str,
-    author_did: str = "",
-    license_id: str = "MIT",
-) -> dict:
-    """Package a plugin folder into a deterministic zip with a manifest."""
-    plugin_dir = Path(plugin_dir)
-    manifest_path = plugin_dir / PLUGIN_MANIFEST
-    if not manifest_path.is_file():
-        raise FileNotFoundError(f"plugin manifest missing: {manifest_path}")
-    plugin_meta = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not author:
-        raise ValueError("author is required")
-
-    files: dict[str, bytes] = {}
-    for path in sorted(plugin_dir.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(plugin_dir).as_posix()
-        if _is_excluded(rel):
-            continue
-        files[rel] = path.read_bytes()
-
-    if PLUGIN_MANIFEST not in files:
-        raise FileNotFoundError(f"plugin manifest excluded or missing: {manifest_path}")
-
-    bundle_manifest = {
-        "format": FORMAT,
-        "id": plugin_meta.get("id") or plugin_dir.name,
-        "version": plugin_meta.get("version", ""),
-        "author": author,
-        "author_did": author_did,
-        "license": license_id,
-        "files": {rel: _sha256(data) for rel, data in files.items()},
-    }
-    manifest_bytes = json.dumps(bundle_manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
-
-    out_zip = Path(out_zip)
-    out_zip.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        info = zipfile.ZipInfo(MANIFEST, date_time=(1980, 1, 1, 0, 0, 0))
-        info.compress_type = zipfile.ZIP_DEFLATED
-        zf.writestr(info, manifest_bytes)
-        for rel in sorted(files):
-            info = zipfile.ZipInfo(rel, date_time=(1980, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            zf.writestr(info, files[rel])
-    return bundle_manifest
 
 
 def _read_verified(bundle_zip: Path) -> tuple[dict, dict[str, bytes]]:

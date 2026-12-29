@@ -1,27 +1,38 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
-from klanker.staged_topics import (
-    inspect_staged_topics,
-    scaffold_staged_topic,
-    trigger_stage_needs_you,
-)
+from klanker.staged_topics import inspect_staged_topics
 from klanker.surface import WORKSPACE_SURFACE, check_surface
+
+
+def _write_staged_topic(root: Path, topic_id: str = "rate-limits", title: str = "Rate limits") -> Path:
+    topic = Path(root) / "topics" / topic_id
+    topic.mkdir(parents=True)
+    (topic / "README.md").write_text(f"# {title}\n", encoding="utf-8")
+    for stage, summary in (
+        ("01_research", "Gather inputs and constraints"),
+        ("02_build", "Produce stage outputs"),
+        ("03_verify", "Verify outputs against checks"),
+    ):
+        stage_dir = topic / stage
+        stage_dir.mkdir()
+        (stage_dir / "CONTEXT.md").write_text(
+            f"# {stage}\n\n"
+            f"## Inputs\n- {summary}\n\n"
+            "## Process\n- Execute stage work and record artifacts under out/.\n\n"
+            "## Outputs\n- out/summary.md\n\n"
+            "## Check\n- Write 'pass' or 'fail: <reason>' in check.md.\n",
+            encoding="utf-8",
+        )
+    return topic
 
 
 def test_zero_overhead_without_topics(tmp_path):
     assert inspect_staged_topics(tmp_path) == []
 
 
-def test_scaffold_staged_topic_is_valid_surface(tmp_path):
-    scaffold_staged_topic(
-        tmp_path,
-        "rate-limits",
-        title="Rate limits",
-        goal="Understand provider rate limits.",
-    )
+def test_staged_topic_surface_is_valid(tmp_path):
+    _write_staged_topic(tmp_path)
 
     report = check_surface(tmp_path, WORKSPACE_SURFACE)
     assert report["ok"] is True
@@ -38,8 +49,8 @@ def test_scaffold_staged_topic_is_valid_surface(tmp_path):
     assert snapshots[0].current_stage == "01_research"
 
 
-def test_stage_lifecycle_and_needs_you_bridge(tmp_path):
-    scaffold_staged_topic(tmp_path, "rate-limits", title="Rate limits")
+def test_stage_lifecycle(tmp_path):
+    _write_staged_topic(tmp_path)
     check1 = tmp_path / "topics/rate-limits/01_research/check.md"
     check2 = tmp_path / "topics/rate-limits/02_build/check.md"
 
@@ -58,31 +69,11 @@ def test_stage_lifecycle_and_needs_you_bridge(tmp_path):
     assert snap.current_stage == "02_build"
     assert snap.needs_you_reason == "missing API schema"
 
-    item = trigger_stage_needs_you(tmp_path, "rate-limits", "02_build")
-    assert item is not None
-    assert item["type"] == "blocker"
-    assert item["title"] == "Stage check failed: rate-limits / 02_build"
-    assert item["recommended_action"] == "missing API schema"
-    assert item["evidence_ref"] == "topics/rate-limits/02_build/check.md"
-    assert item["blocking_mission_id"] == "rate-limits"
-    assert item["status"] == "open"
-
-    again = trigger_stage_needs_you(tmp_path, "rate-limits", "02_build")
-    assert again == item
-
-    check2.write_text("pass\n", encoding="utf-8")
-    assert trigger_stage_needs_you(tmp_path, "rate-limits", "02_build") is None
-
-
-def test_invalid_topic_id_is_refused(tmp_path):
-    with pytest.raises(ValueError):
-        scaffold_staged_topic(tmp_path, "../escape")
-
 
 def test_cold_specialist_walk_reads_at_most_three_files(tmp_path, monkeypatch):
     from klanker.router import render_workspace_router
 
-    scaffold_staged_topic(tmp_path, "rate-limits", title="Rate limits")
+    _write_staged_topic(tmp_path)
     (tmp_path / "topics/rate-limits/01_research/check.md").write_text(
         "pass\n", encoding="utf-8")
     (tmp_path / "topics/rate-limits/02_build/check.md").write_text(

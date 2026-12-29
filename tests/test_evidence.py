@@ -21,9 +21,7 @@ from klanker.evidence import (
     flag_unbacked_side_effects,
     investigate,
     iter_days,
-    read_source,
     record_routine_run,
-    recover_truncated,
     render_report,
     review_turn,
     routine_runs_path,
@@ -187,8 +185,7 @@ def test_fourteen_day_tree_and_clipped_turn(monkeypatch, tmp_path):
     focus = next(row for row in report["days"] if row["day"] == FOCUS.isoformat())
     assert len(focus["records"]) == 1
     focus_path = Path(focus["records"][0]["path"])
-    body, gap = read_source(focus_path)
-    assert gap is None
+    body = focus_path.read_text(encoding="utf-8")
     assert "rotate the deploy key" in body
     assert "11 critical" not in body
     assert "reboot" not in body.lower()
@@ -217,19 +214,10 @@ def test_fourteen_day_tree_and_clipped_turn(monkeypatch, tmp_path):
     assert any("number 11" in item for item in issues)
     assert any("reboot" in item for item in issues)
 
-    recovered, missing = recover_truncated(CLIPPED, [runs, work])
-    assert missing is None
+    recovered = body
     assert "rotate the deploy key" in recovered
     assert "11 critical" not in recovered
     assert "reboot" not in recovered.lower()
-
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    nothing, missing = recover_truncated(CLIPPED, [empty])
-    assert nothing == ""
-    assert missing is not None and missing.startswith("missing:")
-    assert "11" not in missing
-    assert "reboot" not in missing
 
     reply = render_report(report) + "\nRetrieved text:\n" + recovered
     evidence = recovered + "\n" + weekly.read_text(encoding="utf-8")
@@ -271,25 +259,6 @@ def test_search_miss_does_not_hide_files_on_disk(tmp_path):
         evidence="Next step: from disk.\n",
     )
     assert any(item.startswith("absence:") and "records" in item for item in issues)
-
-
-def test_ambiguous_truncated_prefix_names_the_gap(tmp_path):
-    root = tmp_path / "copies"
-    for name in ("a", "b"):
-        folder = root / name
-        folder.mkdir(parents=True)
-        (folder / "note.md").write_text("Next step: rotate the deploy key.\n", encoding="utf-8")
-    text, gap = recover_truncated(CLIPPED, [root])
-    assert text == ""
-    assert gap is not None and "not choosing" in gap
-    assert "11 critical" not in gap
-
-
-def test_unreadable_source_names_the_path(tmp_path):
-    missing = tmp_path / "gone.md"
-    text, gap = read_source(missing)
-    assert text == ""
-    assert gap == f"missing: {missing} (not readable)"
 
 
 def test_head_preview_does_not_clear_truncation():

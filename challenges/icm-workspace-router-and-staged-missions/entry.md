@@ -25,3 +25,5 @@ Adopt the two highest-leverage ICM (Interpretable Context Methodology) primitive
    - Any Specialist or subagent entering a stage passes the ICM Walk Test cold in ≤ 3 file reads.
 
 Reopened 2026-12-29: `render_workspace_router_card`, `sync_workspace_router_card`, and `scaffold_staged_topic` have zero non-test callers; `prompt.py` does not inject `WORKSPACE.md` first.
+
+2026-12-29 status note: the unconnected `scaffold_staged_topic` and `trigger_stage_needs_you` helpers were removed; read-only staged-topic inspection remains.

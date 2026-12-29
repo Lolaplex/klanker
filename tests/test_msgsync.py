@@ -6,9 +6,11 @@ import pytest
 from agents_store.db import connect
 from agents_store.ingest import ingest, ops_since
 
+from session_projection import project_session
+
 from klanker.msgsync import (
-    ensure_domain, list_sessions, message_entity, next_seq,
-    project_session, project_traces, session_messages)
+    ensure_domain, message_entity, next_seq,
+    project_traces, session_messages)
 
 
 @dataclass
@@ -57,7 +59,7 @@ def test_projects_user_and_assistant(ws):
     assert view["msg:text"] == "hi"
     assert view["msg:session"] == "s1"
     assert view["msg:host"] == "hostA"
-    assert list_sessions(conn) == ["s1"]
+    assert [m["text"] for m in session_messages(conn, "s1")] == ["hi", "hello"]
 
 
 def test_idempotent_replay(ws):
@@ -211,7 +213,7 @@ def test_undo_frame_marks_covered_turn_deleted(ws):
                "2026-11-22T10:01:00Z", "2026-11-22T10:01:05Z")], node="h")
     msgs = session_messages(conn, "s1")
     assert [m["text"] for m in msgs] == ["turn one", "answer one"]
-    assert list_sessions(conn) == ["s1"]
+    assert msgs
     view = _view(conn, "session:s1")
     assert view["session:title"] == "turn one"
     assert view["session:last_active"] == "2026-11-22T10:00:05Z"
@@ -225,7 +227,6 @@ def test_all_msgs_covered_drops_session(ws):
         _frame("2026-11-22T10:00:00Z",
                "2026-11-22T10:00:00Z", "2026-11-22T10:00:00Z")], node="h")
     assert session_messages(conn, "s1") == []
-    assert list_sessions(conn) == []
 
 
 def test_covering_frame_retires_earlier_frame(ws):
@@ -299,8 +300,6 @@ def test_room_actor_projects_user_name_and_conversation(ws):
     # the session is marked as a room — one durable record per channel
     sess = _view(conn, "session:s1")
     assert sess["session:conversation"] == "discord:g1:c1"
-    from klanker.msgsync import session_summary
-    assert session_summary(conn, "s1")["user_name"] == "Ada"
 
 
 def test_host_local_paths_redacted_from_synced_text(ws):
@@ -349,17 +348,22 @@ def test_memory_context_projects_portable_session_and_message_rows(ws):
                 metadata={"memory_context": ctx})
     stats = project_session(conn, ws_dir, "s1", [ev, ctx_ev], node="h")
     assert stats["projected"] == 2
-    from klanker.msgsync import query_memory_context
-
-    out = query_memory_context(conn, "s1")
-    assert out["session"] == {
+    row = conn.execute(
+        "SELECT v FROM v_current WHERE e = ? AND a = 'session:memory_context'",
+        ("session:s1",)).fetchone()
+    session_ctx = json.loads(row[0])
+    assert session_ctx == {
         "uid": "u_guest0000001",
         "plane_dir": "users/u_guest0000001",
         "source": "local",
         "declared_planeless": False,
     }
-    assert list(out["messages"].values()) == [out["session"]]
-    assert "C:/host" not in json.dumps(out)
+    rows = conn.execute(
+        "SELECT v FROM v_current WHERE a = 'msg:memory_context'"
+        " AND e IN (SELECT e FROM v_current WHERE a = 'msg:session' AND v = ?)",
+        ("s1",)).fetchall()
+    assert [json.loads(v) for (v,) in rows] == [session_ctx]
+    assert "C:/host" not in json.dumps(session_ctx) + json.dumps(rows)
 
 
 def test_project_traces_ws_id_wires_mission_grouping(ws):

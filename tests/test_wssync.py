@@ -553,7 +553,9 @@ def _local_origins_supported() -> bool:
     reason="agents-store without ops_since(local_origins) "
            "(feat/ingest-local-origins)")
 def test_msgs_project_and_sync(link, tmp_path):
-    from klanker.msgsync import message_entity, project_session
+    from session_projection import project_session
+
+    from klanker.msgsync import message_entity
 
     class Ev:
         def __init__(self, ts, role, content):
@@ -582,7 +584,7 @@ def test_msgs_project_and_sync(link, tmp_path):
 def test_peer_projection_not_echoed_by_spoke(link, tmp_path):
     """Hub-side projection (proj@nodeB) reaches spoke A; A's origin_only
     drain must not treat it as local and echo it back."""
-    from klanker.msgsync import project_session
+    from session_projection import project_session
 
     class Ev:
         def __init__(self, ts, role, content):
@@ -1017,7 +1019,7 @@ def test_on_op_msg_batch_emits_session_and_store_changed(link, tmp_path, open_bu
     UIs re-render instead of waiting for Ctrl+R (klanker#184)."""
     from agents_relay import events as relay_events
 
-    from klanker.msgsync import project_session
+    from session_projection import project_session
 
     class Ev:
         def __init__(self, ts, role, content):

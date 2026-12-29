@@ -2,37 +2,23 @@
 
 A staged topic is plain workspace-surface evidence under ``topics/``: a
 small README, one context contract per stage, stage outputs, and an explicit
-check verdict. This module only interprets that surface and bridges failed
-checks into the Needs You queue; it does not import harness internals or
-invent a second orchestration substrate.
+check verdict. This module only interprets that surface; it does not
+import harness internals or invent a second orchestration substrate.
 """
 
 from __future__ import annotations
 
-import re
-import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import Any
 
 from . import surface as _surface
-if TYPE_CHECKING:
-    from .surface import PatchResult
-
 from .surface import (
     WORKSPACE_SURFACE,
     quarantined_paths,
     read_surface,
     validate_surface,
 )
-
-DEFAULT_STAGES: tuple[tuple[str, str], ...] = (
-    ("01_research", "Gather inputs and constraints"),
-    ("02_build", "Produce stage outputs"),
-    ("03_verify", "Verify outputs against checks"),
-)
-
-_TOPIC_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -69,56 +55,6 @@ def _parse_check_md(content: str) -> tuple[str, str]:
     if lowered == "fail":
         return "fail", ""
     return "invalid", "check.md must contain 'pass' or 'fail: <reason>'"
-
-
-def scaffold_staged_topic(
-    ws_dir: Path,
-    topic_id: str,
-    *,
-    title: str = "",
-    goal: str = "",
-    stages: Sequence[tuple[str, str] | str] = DEFAULT_STAGES,
-    dry_run: bool = False,
-) -> "PatchResult":
-    """Scaffold one staged topic atomically on the workspace surface."""
-
-    if not _TOPIC_ID_RE.fullmatch(topic_id):
-        raise ValueError(
-            "topic_id must match ^[a-z0-9][a-z0-9_-]{0,63}$")
-
-    normalized: list[tuple[str, str]] = []
-    for stage in stages:
-        if isinstance(stage, str):
-            normalized.append((stage, stage))
-        else:
-            stage_dir, summary = stage
-            normalized.append((str(stage_dir), str(summary)))
-
-    stage_lines = "\n".join(
-        f"- `{stage_dir}` — {summary}" for stage_dir, summary in normalized)
-    changes: dict[str, str | None] = {
-        f"topics/{topic_id}/README.md": (
-            f"# {title or topic_id}\n\n"
-            f"{goal or 'Staged topic workflow.'}\n\n"
-            f"## Stages\n{stage_lines}\n"
-        )
-    }
-    for stage_dir, summary in normalized:
-        changes[f"topics/{topic_id}/{stage_dir}/CONTEXT.md"] = (
-            f"# {stage_dir}\n\n"
-            f"## Inputs\n- {summary}\n\n"
-            f"## Process\n"
-            f"- Execute stage work and record artifacts under out/.\n\n"
-            f"## Outputs\n- out/summary.md\n\n"
-            f"## Check\n"
-            f"- Write 'pass' or 'fail: <reason>' in check.md.\n"
-        )
-
-    apply_patch = getattr(_surface, "apply_patch", None)
-    if apply_patch is None:
-        raise RuntimeError("klanker.surface.apply_patch is required")
-    return apply_patch(
-        Path(ws_dir), WORKSPACE_SURFACE, changes, dry_run=dry_run)
 
 
 def _first_heading(markdown: str) -> str:
@@ -220,55 +156,3 @@ def inspect_staged_topics(ws_dir: Path) -> list[TopicWorkflowSnapshot]:
             needs_you_reason=needs_reason,
         ))
     return snapshots
-
-
-def trigger_stage_needs_you(
-    ws_dir: Path,
-    topic_id: str,
-    stage: str,
-    *,
-    store_conn: Any = None,
-) -> dict[str, Any] | None:
-    """Bridge one failed stage check into Needs You, idempotently."""
-
-    tree = read_surface(Path(ws_dir), WORKSPACE_SURFACE)
-    key = f"topics/{topic_id}/{stage}/check.md"
-    entry = tree.entries.get(key)
-    if entry is None:
-        return None
-    status, reason = _parse_check_md(entry.content)
-    if status != "fail":
-        return None
-
-    from agents_store import needsyou_store
-    from agents_store.db import connect
-    from agents_store.store import Store
-
-    from .store_domains import ensure_domains
-
-    opened = None
-    if store_conn is None:
-        opened = connect(Path(ws_dir) / "store.db")
-        ensure_domains(opened)
-        store = Store(opened, "staged-topics")
-    elif isinstance(store_conn, sqlite3.Connection):
-        store = Store(store_conn, "staged-topics")
-    else:
-        store = store_conn
-
-    try:
-        for item in needsyou_store.list_items(store, status="open"):
-            if item.get("evidence_ref") == key:
-                return item
-        return needsyou_store.create_item(
-            store,
-            type="blocker",
-            title=f"Stage check failed: {topic_id} / {stage}",
-            recommended_action=reason,
-            evidence_ref=key,
-            blocking_mission_id=topic_id,
-            actor="staged-topics",
-        )
-    finally:
-        if opened is not None:
-            opened.close()

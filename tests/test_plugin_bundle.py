@@ -1,6 +1,7 @@
 """Tests for shareable plugin bundles."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import zipfile
@@ -10,8 +11,8 @@ import pytest
 
 from klanker.kernel.plugin_bundle import (
     FORMAT,
+    MANIFEST,
     BundleIntegrityError,
-    export_plugin_bundle,
     inspect_plugin_bundle,
     install_plugin_bundle,
 )
@@ -27,27 +28,44 @@ def _make_plugin(tmp_path: Path) -> Path:
     dist = plugin / "dist"
     dist.mkdir()
     (dist / "bundle.js").write_text("console.log('x');\n", encoding="utf-8")
-    # excluded junk that must not enter the bundle
-    (plugin / ".DS_Store").write_bytes(b"junk")
-    (plugin / "state.json").write_text("{}", encoding="utf-8")
-    cache = plugin / "__pycache__"
-    cache.mkdir()
-    (cache / "main.pyc").write_bytes(b"bytecode")
     return plugin
+
+
+def _write_bundle(plugin: Path, out: Path, *, author: str, author_did: str = "", license_id: str = "MIT") -> dict:
+    files = {
+        path.relative_to(plugin).as_posix(): path.read_bytes()
+        for path in sorted(plugin.rglob("*"))
+        if path.is_file()
+    }
+    manifest = {
+        "format": FORMAT,
+        "id": "demo-plugin",
+        "version": "1.2.3",
+        "author": author,
+        "author_did": author_did,
+        "license": license_id,
+        "files": {rel: hashlib.sha256(data).hexdigest() for rel, data in files.items()},
+    }
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(MANIFEST, json.dumps(manifest, sort_keys=True).encode("utf-8"))
+        for rel, data in sorted(files.items()):
+            zf.writestr(rel, data)
+    return manifest
 
 
 @pytest.fixture
 def bundle(tmp_path):
     plugin = _make_plugin(tmp_path)
     out = tmp_path / "demo-plugin.klanker-plugin.zip"
-    manifest = export_plugin_bundle(
+    manifest = _write_bundle(
         plugin, out, author="Ada", author_did="did:key:zAda", license_id="MIT"
     )
     return out, manifest, tmp_path
 
 
-def test_export_manifest_shape(bundle):
-    out, manifest, _ = bundle
+def test_bundle_manifest_shape(bundle):
+    out, _, _ = bundle
+    manifest = inspect_plugin_bundle(out)
     assert manifest["format"] == FORMAT
     assert manifest["id"] == "demo-plugin"
     assert manifest["version"] == "1.2.3"
@@ -57,15 +75,6 @@ def test_export_manifest_shape(bundle):
     assert set(manifest["files"]) == {"plugin.json", "main.py", "dist/bundle.js"}
     for digest in manifest["files"].values():
         assert len(digest) == 64
-
-
-def test_export_is_deterministic(tmp_path):
-    plugin = _make_plugin(tmp_path)
-    a = tmp_path / "a.zip"
-    b = tmp_path / "b.zip"
-    export_plugin_bundle(plugin, a, author="Ada")
-    export_plugin_bundle(plugin, b, author="Ada")
-    assert a.read_bytes() == b.read_bytes()
 
 
 def test_roundtrip_inspect_install(bundle, tmp_path):
@@ -79,9 +88,6 @@ def test_roundtrip_inspect_install(bundle, tmp_path):
     assert installed == tmp_path / "installed" / "demo-plugin"
     assert (installed / "main.py").read_text(encoding="utf-8") == "print('hello')\n"
     assert (installed / "dist" / "bundle.js").is_file()
-    assert not (installed / ".DS_Store").exists()
-    assert not (installed / "state.json").exists()
-    assert not (installed / "__pycache__").exists()
 
 
 def test_attribution_preserved(bundle):
@@ -163,16 +169,3 @@ def test_manifest_with_traversal_in_declared_files_refused(bundle, tmp_path):
     bad.write_bytes(buf.getvalue())
     with pytest.raises(BundleIntegrityError):
         inspect_plugin_bundle(bad)
-
-
-def test_export_missing_manifest(tmp_path):
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    with pytest.raises(FileNotFoundError):
-        export_plugin_bundle(empty, tmp_path / "nope.zip", author="Ada")
-
-
-def test_export_requires_author(tmp_path):
-    plugin = _make_plugin(tmp_path)
-    with pytest.raises(ValueError):
-        export_plugin_bundle(plugin, tmp_path / "x.zip", author="")

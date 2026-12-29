@@ -1,4 +1,4 @@
-"""Phase 6 capability instructions, provider choice, secrets, and lifecycle hooks."""
+"""Phase 6 capability instructions, provider choice, and secrets."""
 from __future__ import annotations
 
 import sys
@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from klanker.helpjson import build_manifests, command_agent_instructions
-from klanker.lifecycle_bus import LifecycleBus
 from klanker.onboarding import OnboardingError, apply_action, fresh_record
 from klanker.secret_prompts import (
     SecretReferenceError,
@@ -141,57 +140,6 @@ def test_detect_unsaved_secrets_returns_safe_save_flow_shape():
     assert "[redacted]" in str(out["redacted_preview"])
     empty = detect_unsaved_secrets("ordinary prompt text")
     assert empty == {"found": False, "count": 0, "suggested_names": [], "redacted_preview": "ordinary prompt text"}
-
-
-def test_lifecycle_bus_ordering_wildcards_unsubscribe_and_ring():
-    bus = LifecycleBus(buffer_size=3)
-    calls: list[tuple[str, str]] = []
-    bus.subscribe("turn.start", lambda event, payload: calls.append(("exact", event)))
-    bus.subscribe("turn.*", lambda event, payload: calls.append(("family", event)))
-    bus.subscribe("*", lambda event, payload: calls.append(("all", event)))
-    assert bus.emit("turn.start", {"session": "s1"}) == 3
-    assert calls == [("exact", "turn.start"), ("family", "turn.start"), ("all", "turn.start")]
-    sub = bus.subscribe("turn.start", lambda event, payload: calls.append(("late", event)))
-    assert bus.emit("turn.start") == 4
-    assert calls[3:] == [("exact", "turn.start"), ("late", "turn.start"), ("family", "turn.start"), ("all", "turn.start")]
-    assert sub.unsubscribe() is True
-    assert sub.unsubscribe() is False
-    assert bus.emit("turn.start") == 3
-    bus.emit("turn.end")
-    bus.emit("session.open")
-    bus.emit("session.close")
-    rows = bus.recent()
-    assert [row["event"] for row in rows] == ["turn.end", "session.open", "session.close"]
-    assert rows[0]["payload"]["event"] == "turn.end"
-    assert [row["event"] for row in bus.recent(event="session.close")] == ["session.close"]
-
-
-def test_lifecycle_bus_error_isolation_and_strict_mode(caplog):
-    bus = LifecycleBus()
-    seen: list[str] = []
-
-    def bad(_event, _payload):
-        raise RuntimeError("subscriber exploded")
-
-    def good(_event, payload):
-        seen.append(payload["marker"])
-
-    bus.subscribe("turn.error", bad)
-    bus.subscribe("turn.error", good)
-    with caplog.at_level("ERROR", logger="klanker.lifecycle"):
-        assert bus.emit("turn.error", marker="kept-going") == 2
-    assert seen == ["kept-going"]
-    assert "subscriber exploded" in caplog.text
-
-    strict = LifecycleBus(strict=True)
-    strict.subscribe("turn.error", bad)
-    strict.subscribe("turn.error", good)
-    with pytest.raises(RuntimeError, match="subscriber exploded"):
-        strict.emit("turn.error", marker="strict")
-    with pytest.raises(ValueError, match="unknown lifecycle event"):
-        bus.emit("turn.unknown")
-    with pytest.raises(ValueError, match="unknown lifecycle event"):
-        bus.subscribe("turn.unknown", good)
 
 
 def test_abi_voice_pack_is_provider_aware_and_secret_wire_verbs_are_safe():
