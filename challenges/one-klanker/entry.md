@@ -50,10 +50,10 @@ Klanker is a surface, not a chat. It fills the window, the sidebar folds away.
 - **Answers.** Results land on the tile. Klanker's own short answers stand
   above the input. The history can be opened and is never deleted.
 - **Klanker hands out, it does not work itself.** It answers small questions,
-  everything longer becomes a chat, in "General" when it fits nowhere. So it is
-  free again after seconds and several workspaces work at the same time. It
-  asks "a new workspace or in this one?" when it is unsure. No router in front:
-  the model decides with tools and gets the state of all workspaces each time.
+  everything longer becomes a chat. So it is free again after seconds and
+  several workspaces work at the same time. It asks "a new workspace or in this
+  one?" when it is unsure. No router in front: the model decides with tools and
+  gets the state of all workspaces each time.
 - **Private.** Klanker belongs to no workspace. Today its chat is stored in the
   home workspace, or in the first of the list, and sharing or deleting that one
   would take it along. It moves to a place that cannot be shared.
@@ -61,6 +61,23 @@ Klanker is a surface, not a chat. It fills the window, the sidebar folds away.
   instead of lines, movement that starts where the finger is, light and dark.
   Own CSS, no library. The first load is 4 KB below its limit, so the surface
   is loaded separately. Reduced motion and slow computers get it without blur.
+
+### One surface for both kinds of people
+
+There is no second mode and nobody is forced to hand out work.
+
+- **Empty means simple.** With one workspace and nothing running there are no
+  tiles, only the input in the middle, like any chat program. Tiles appear with
+  the second workspace or the first running work. The surface grows with use.
+- **A chat of your own.** "New chat" (or `to: new chat`) opens an ordinary chat
+  over the whole window. It belongs to the open tile, else to "General", and
+  can be moved. Nothing has to be chosen first.
+- **From Klanker into a chat.** When an answer becomes a conversation, it opens
+  as a chat and goes on there.
+- **The sidebar stays short.** It lists the workspaces, folded, and in them only
+  chats the person wrote in, the newest five. Chats that Klanker started for a
+  piece of work are on the tile; they come into the list when the person writes
+  in them. Everything older is found by search. Nothing is deleted.
 
 The parts:
 
@@ -85,9 +102,9 @@ The parts:
 | the person's own memory | yes | yes |
 
 A chat that needs something from elsewhere gets it in the brief from Klanker.
-Chats are always private, so no second set of rules for shared workspaces is
-needed. Nothing personal is written into a shared project folder; that is a
-rule for the agent, not a technical wall, and sharing says so.
+Chats are always private, so a chat in a shared workspace reads the same. What
+it writes into the common memory or a task is visible to the others; that it
+writes nothing personal there is a rule for the agent, not a technical wall.
 
 ## What waits for you
 
@@ -103,56 +120,41 @@ limit. Approve and reject for everything, as today, say nothing for a question.
 Today the list behind the bell is filled by used-up budgets only, approvals
 are notifications next to it.
 
-## Files travel with Git
+## Shared workspaces
 
-**Measured today:** chats, memory, rules, skills, plugins, calendars and
-schedules travel between the devices of a person. Ordinary files in the work
-folder do not. Connected repositories give every chat its own branch.
+A workspace is the project. Sharing it gives the other person a copy of their
+own, on their own devices, and both copies stay the same in what belongs to the
+project.
 
-One mechanism, two meeting places:
+| common | private |
+| --- | --- |
+| project memory and decisions | chats |
+| goals, tasks, "Later" with state and who does it | agents, teams, models, permissions |
+| which repositories belong to it | the person's memory and devices |
 
-- **The project has a repository** (GitHub or another server): that is the
-  sync. Every own device gets it, a chat works on its own branch, and finished
-  work goes in as a pull request or directly, as the project is set.
-- **It has none:** Klanker keeps the folder in Git without showing it, and the
-  own hub is the meeting place. Fetch before a turn, send after it, never while
-  one is running. It can be moved to GitHub later without losing history.
-
-Tried with two copies: changes in different places of a file merge by
-themselves, the same line and the same picture do not. Then: text is combined
-by Klanker, both versions stay and the tile shows it with undo; of pictures
-both stay and the person picks. Changed here and deleted there: the change
-stays. Secrets (`.env`, keys), installed packages and build output are left
-out. Files over 50 MB are listed and fetched when needed.
-
-## Sharing is for the project, not for the workspace
-
-Shared with another person are **the project folder and what is written in it**:
-files, project notes, decisions, the list "Later". They are files, so they
-travel the same way. **Never shared:** chats, agents, the person's memory,
-permissions, devices. A single chat can be handed over as a copy.
-
+- **No own sync for files.** Code travels through its repository, as today. An
+  ordinary file in the work folder stays on its computer. Files put into a chat
+  or made by one are fetched on demand between own devices, as today; attached
+  to a task they are common.
+- **Tasks are entries, not a text.** Two people can change different tasks at
+  the same time without a conflict. For memory files that both changed, Klanker
+  combines the text and keeps both versions.
 - **From person to person.** One user id invites another. Each side has its own
-  hub, the two hubs exchange the project, and each hub passes it to all devices
-  of its person. Nobody adds devices, and nobody needs an account on the
-  other's computer. At least one of the two hubs must be reachable for the
-  other. With a repository on GitHub the hubs do not have to meet at all.
-- **What the person gets from it.** The tile shows what the other one changed
-  ("Alex: 3 changes since yesterday"), both Klankers know the same decisions,
-  and one common list says what is open. No Git knowledge needed.
+  hub, the two hubs exchange the common part, and each hub passes it to all
+  devices of its person. Nobody adds devices. One of the hubs must be reachable
+  for the other.
+- **What it is good for.** Both Klankers know the same goals and decisions, the
+  tile shows what the other one did, and nobody does a task twice.
+- Turns run on the own devices only, because there is no way to others.
 - **Leaving.** The exchange ends, both keep their copy.
-- Turns run on the own devices only, because there is no way to others any more.
 
-Why not more: on the measured computer no workspace was shared with anybody,
-the only real cooperation runs through GitHub, and 53 files in the suite carry
-rules for shared workspaces and guests. Three independent reviews refused
-common chats and live state for this reason.
+Today everything of a shared workspace goes to all members, chats included. The
+common part must therefore be a list of what may leave, not of what may not.
 
 Goes away: guests and their modes, the container for them, invites for single
-devices, common chats, the second rule set for shared workspaces, and the
-workdir lock with its switch. Texts of other people in the folder are as risky
-as a foreign repository or a web page; the permission level of the chat
-decides, as it does there.
+devices, common chats, and the workdir lock with its switch. The permission
+level of the chat decides. On the measured computer nothing was shared with
+anybody, while 53 files carry rules for it.
 
 ## Limits of a team
 
@@ -193,20 +195,18 @@ Each step is one pull request that can be used on its own.
    several people already. `a2a_room` cannot be the base: it knows pairs only
    and keeps the thread in memory. First two agents, with the cost per message
    measured and written down here, then more. Make a team, start it, stop it.
-6. **Files.** Folder without a repository between the devices of one person;
-   a connected repository arrives on every own device. Independent of 2 to 5,
-   can be built at the same time.
-7. **Clearing out.** First a list which of the 53 files serve the own devices
+6. **Clearing out.** First a list which of the 53 files serve the own devices
    and which other people: both use pairing, `sync_hosts` and
    `remote_dispatch`. Then the part for other people goes, in small steps. An
    existing share stops with a message, both sides keep all data.
-8. **Sharing a project** from user id to user id, on top of 6.
+7. **Sharing** from user id to user id: memory, goals and tasks. After 6.
 
 ## Decided by the owner
 
 - No agent and no Klanker starts a turn by itself. Something like that may come
   much later as an option that is off.
-- Chats are private.
+- Chats are private. Common are memory, goals and tasks.
+- Code is not synced, repositories do that.
 
 ## Existing data
 
@@ -227,10 +227,12 @@ With a real model, on two computers:
 3. The lines under "later" can be opened, started and deleted by hand.
 4. A chat waits for an approval. Row, workspace, bell and phone show it; the
    answer on the phone clears all of them.
-5. A person invites another one by user id. The project arrives on all devices
-   of that person, and no chat, memory or agent of the first one does.
-6. Two people change one file offline, first in different places, then in the
-   same line. Both changes are there afterwards, and the version before too.
+5. A person invites another one by user id. Memory and tasks arrive on all
+   devices of that person, and no chat and no personal memory does.
+6. Two people change two tasks offline and the same memory file. Both changes
+   are there afterwards, and the versions before too.
+7. A new user with one workspace sees an input and no tile, asks a question and
+   goes on in a chat without having chosen anything.
 
 It fails if work lands in the wrong workspace without a question, if a team
 runs on without a limit, or if any place still shows a cleared entry.
