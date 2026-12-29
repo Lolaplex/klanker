@@ -17,7 +17,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | agent-identity-github-app | wire | — | any | open | D |
 | agent-native-extras | relay | — | any | open | V |
 | agent-switch-mid-chat | relay | — | any | landed | V |
-| agent-teams | brain | — | any | open | M |
+| agent-teams | brain | — | any | landed | V |
 | agents-ears | cli | — | daemon | landed | M |
 | apps-reorg | serve | — | web | landed | M |
 | board-followups | docs | — | any | landed | M |
@@ -125,7 +125,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```a2a-persona-room, agent-identity-github-app, agent-native-extras, agent-teams, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, compiled-core, critic-loop, deepseek-chat-demo-harvest, exec-backends, generative-spaces, goblin-harvest, image-generation, intent-ui, jarvis-continuum-threads, mail-and-connectors, monorepo-one-release, onboarding-interview, pair-without-server, pairing-challenge-response, parallel-chats, permission-levels, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-scope, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-way, plugin-world-map, pull-request-tool, sandboxed-desktop-stream, scanned-documents, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, ws-signing-keys
+```a2a-persona-room, agent-identity-github-app, agent-native-extras, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, compiled-core, critic-loop, deepseek-chat-demo-harvest, exec-backends, generative-spaces, goblin-harvest, image-generation, intent-ui, jarvis-continuum-threads, mail-and-connectors, monorepo-one-release, onboarding-interview, pair-without-server, pairing-challenge-response, parallel-chats, permission-levels, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-scope, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-way, plugin-world-map, pull-request-tool, sandboxed-desktop-stream, scanned-documents, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, ws-signing-keys
 ```
 
 <!-- board:end -->
