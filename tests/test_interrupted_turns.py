@@ -113,3 +113,63 @@ def test_own_api_is_called_with_the_relay_secret(tmp_path, monkeypatch):
     assert local_api(8787) == {"base_url": "http://127.0.0.1:8787", "token": "for-the-api"}
     monkeypatch.delenv("RELAY_SECRET")
     assert local_api(8787)["token"] == "for-the-browser"
+
+
+def _hit_limit(env, resets_in, text="Limit reached"):
+    env.journal.append("r1", "usage_limit", {
+        "type": "usage_limit", "text": text, "resets_at": time.time() + resets_in if resets_in else 0})
+    it.settle("r1", env.entry, status="done")
+
+
+def _again(env, text):
+    it.remember("r1", env.entry, SimpleNamespace(message=text), {})
+
+
+def test_a_limit_is_kept_and_the_chat_goes_on_when_it_is_over(run_env, monkeypatch):
+    _say(run_env, "halb")
+    _hit_limit(run_env, 600)
+    assert run_env.messages()[-1] == ("assistant", "halb\n\n[interrupted]", "limit")
+    due = it.waiting_until(run_env.ws, "s1")
+    assert 600 <= due - time.time() <= 660
+    sent = []
+    send = lambda request, text: sent.append((request["session"], request["turn_mode"], text)) or 409
+    assert it.continue_due(run_env.host, send) == 0 and sent == []
+    monkeypatch.setattr(it.time, "time", lambda now=due + 1: now)
+    assert it.continue_due(run_env.host, send) == 0, "a busy chat is asked again"
+    assert it.continue_due(run_env.host, lambda *a: (send(*a), _again(run_env, it.LIMIT_TEXT), 200)[2]) == 1
+    assert sent[-1] == ("s1", "ask", it.LIMIT_TEXT)
+    assert it.continue_due(run_env.host, send) == 0, "once is enough"
+
+
+@pytest.mark.parametrize("resets_in", [0, 3 * 24 * 3600])
+def test_without_a_near_end_only_the_person_goes_on(run_env, resets_in):
+    _hit_limit(run_env, resets_in)
+    assert run_env.messages()[-1][2] == "limit"
+    assert it.waiting_until(run_env.ws, "s1") == 0
+
+
+def test_a_new_message_or_a_no_ends_the_waiting(run_env):
+    for end in (lambda: _again(run_env, "etwas anderes"), lambda: it.stop_waiting(run_env.ws, "s1")):
+        _again(run_env, "bau das")
+        _hit_limit(run_env, 600)
+        assert it.waiting_until(run_env.ws, "s1")
+        end()
+        assert it.waiting_until(run_env.ws, "s1") == 0
+
+
+def test_a_limit_that_never_ends_is_not_asked_forever(run_env):
+    text, rounds = "bau das", 0
+    while rounds < 20:
+        _again(run_env, text)
+        _hit_limit(run_env, 60)
+        if not it.waiting_until(run_env.ws, "s1"):
+            break
+        text, rounds = it.LIMIT_TEXT, rounds + 1
+    assert rounds == it.LIMIT_TRIES
+
+
+def test_a_limit_that_another_model_took_over_is_none(run_env):
+    run_env.journal.append("r1", "usage_limit", {"type": "usage_limit", "resets_at": time.time() + 60})
+    _say(run_env, "fertig")
+    it.settle("r1", run_env.entry, status="done")
+    assert run_env.messages() == [] and not it.waiting_until(run_env.ws, "s1")

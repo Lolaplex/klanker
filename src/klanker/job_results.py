@@ -257,3 +257,9 @@ class ResultDelivery:
                 deliver_ready(self._host, self._paced_send)
             except Exception:  # noqa: BLE001 - one bad round never ends delivery
                 log.exception("job result delivery failed")
+            try:
+                from .interrupted_turns import continue_due
+
+                continue_due(self._host, self._paced_send)
+            except Exception:  # noqa: BLE001
+                log.exception("continuing after a limit failed")

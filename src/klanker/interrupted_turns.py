@@ -9,9 +9,13 @@ partial answer and its tool calls vanished on the next reload.
 - ``recover_on_boot`` handles requests left behind by a crash or restart: it
   records the partial answer and lets the turn continue once. A turn the user
   stopped is settled while the server lives, so it is never continued.
+- A turn that ran into a usage limit waits in ``waiting/``, one file per chat.
+  ``continue_due`` goes on when the limit is over. A new message, "not by
+  itself" or too many tries in a row end the waiting.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -28,7 +32,16 @@ RESUME_TEXT = (
     "[resume] Klanker restarted while you were working on this. Check what is "
     "already done, do not repeat it, and finish the open request."
 )
+LIMIT_TEXT = (
+    "[resume] The usage limit is over. Check what is already done, do not "
+    "repeat it, and finish the open request."
+)
 RESUME_WINDOW_SEC = 30 * 60
+# A weekly limit ends when nobody expects an answer any more.
+LIMIT_WAIT_SEC = 6 * 3600
+LIMIT_TRIES = 5
+LIMIT_SLACK_SEC = 20
+_wait_lock = threading.Lock()
 _REQUEST_FILE = "request.json"
 _REQUEST_KEYS = (
     "text", "session", "workspace", "persona", "user_id", "provider", "model",
@@ -65,6 +78,7 @@ def remember(run: str, entry: dict[str, Any], params: Any, body: Any) -> None:
         "user": str(meta.get("user") or ""),
         "started_at": time.time(),
     })
+    row["limit_tries"] = _stop_waiting(run_dir.parent.parent, row["session"], text=row["text"])
     try:
         run_dir.mkdir(parents=True, exist_ok=True)
         tmp = run_dir / (_REQUEST_FILE + ".tmp")
@@ -72,6 +86,92 @@ def remember(run: str, entry: dict[str, Any], params: Any, body: Any) -> None:
         os.replace(tmp, run_dir / _REQUEST_FILE)
     except OSError as exc:
         log.warning("turn request not stored for %s: %s", run, exc)
+
+
+def _wait_file(relay_state: Path, session: str) -> Path:
+    return Path(relay_state) / "waiting" / (hashlib.sha256(session.encode()).hexdigest()[:32] + ".json")
+
+
+def _stop_waiting(relay_state: Path, session: str, *, text: str = "") -> int:
+    """A new turn ends the waiting. How often this request already waited."""
+    path = _wait_file(relay_state, session)
+    try:
+        with _wait_lock:
+            tries = int(json.loads(path.read_text("utf-8")).get("tries") or 0)
+            path.unlink()
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return tries if text == LIMIT_TEXT else 0
+
+
+def _wait(run_dir: Path, request: dict[str, Any], resets_at: float) -> float:
+    """Remember to go on at the reset. The time, or 0 when nothing will happen."""
+    tries = int(request.get("limit_tries") or 0) + 1
+    if not 0 < resets_at <= time.time() + LIMIT_WAIT_SEC or tries > LIMIT_TRIES:
+        return 0.0
+    # The same limit again right after the reset: ask less and less often.
+    due = max(resets_at + LIMIT_SLACK_SEC, time.time() + 60 * (tries - 1) ** 2)
+    _write_wait(_wait_file(run_dir.parent.parent, str(request["session"])),
+                {**request, "resume_at": due, "tries": tries})
+    return due
+
+
+def _write_wait(path: Path, row: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(row, ensure_ascii=False), "utf-8")
+    os.replace(tmp, path)
+
+
+def waiting_until(ws: Any, session: str) -> float:
+    try:
+        return float(json.loads(_wait_file(ws.relay_state, session).read_text("utf-8"))["resume_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.0
+
+
+def stop_waiting(ws: Any, session: str) -> None:
+    _stop_waiting(ws.relay_state, session)
+
+
+def continue_due(host: Any, send: Any) -> int:
+    """Go on with every request whose limit is over; ``send`` gives the HTTP status."""
+    started = 0
+    for ws in host.list_workspaces():
+        for path in sorted((Path(ws.relay_state) / "waiting").glob("*.json")):
+            try:
+                request = json.loads(path.read_text("utf-8"))
+                due, session = float(request["resume_at"]), str(request["session"])
+            except (OSError, ValueError, KeyError, TypeError):
+                log.warning("unreadable waiting request dropped: %s", path)
+                path.unlink(missing_ok=True)
+                continue
+            if time.time() < due:
+                continue
+            if time.time() > due + LIMIT_WAIT_SEC:
+                path.unlink(missing_ok=True)  # the computer was off; nobody waits for this now
+                continue
+            status = send(request, LIMIT_TEXT)
+            if status == 200:
+                started += 1
+            elif status not in (0, 409, 503):
+                log.error("request after a limit refused in %s: HTTP %s", session, status)
+                path.unlink(missing_ok=True)
+    return started
+
+
+def _limit(run: str, runs_dir: Path) -> dict[str, Any] | None:
+    """The usage limit this run ended with. One that work went on after is none."""
+    from agents_relay.run_journal import RunJournal
+
+    found = None
+    for row in RunJournal(runs_dir).read_after(run):
+        data = row.get("data") if isinstance(row.get("data"), dict) else {}
+        if data.get("type") == "usage_limit":
+            found = data
+        elif data.get("type") in ("delta", "tool_start", "turn_reset"):
+            found = None
+    return found
 
 
 def _partial_text(run: str, runs_dir: Path) -> str:
@@ -102,7 +202,8 @@ def _workspace(ref: str):
     return next((ws for ws in host.list_workspaces() if str(ws.id) == ref), None) or host.select_workspace()
 
 
-def _record(run: str, runs_dir: Path, request: dict[str, Any], reason: str) -> bool:
+def _record(run: str, runs_dir: Path, request: dict[str, Any], reason: str,
+            limit: dict[str, Any] | None = None) -> bool:
     """Close the turn in the trace; False when it already has its answer."""
     from agents_traces.assemble import record_message
     from agents_traces.store import TraceStore
@@ -130,7 +231,7 @@ def _record(run: str, runs_dir: Path, request: dict[str, Any], reason: str) -> b
     if "user" not in roles and asked and not asked.startswith("/"):
         record_message(session, "user", asked, **common)
     text = _partial_text(run, runs_dir)
-    why = _error_text(run, runs_dir) if reason == "failed" else ""
+    why = str((limit or {}).get("text") or "")[:500] or (_error_text(run, runs_dir) if reason == "failed" else "")
     record_message(
         session, "assistant", f"{text}\n\n{MARK}".strip(),
         metadata_extra={"interrupted": reason, **({"error": why} if why else {})}, **common,
@@ -146,9 +247,13 @@ def settle(run: str, entry: dict[str, Any], *, status: str) -> None:
     if path is None or not path.is_file():
         return
     try:
-        if status != "done":
-            _record(run, run_dir.parent, json.loads(path.read_text("utf-8")),
-                    "stopped" if status == "canceled" else "failed")
+        request = json.loads(path.read_text("utf-8"))
+        limit = _limit(run, run_dir.parent) if status != "canceled" else None
+        if limit is not None:
+            _record(run, run_dir.parent, request, "limit", limit)
+            _wait(run_dir, request, float(limit.get("resets_at") or 0))
+        elif status != "done":
+            _record(run, run_dir.parent, request, "stopped" if status == "canceled" else "failed")
     except Exception as exc:  # noqa: BLE001 - the turn itself is already over
         log.warning("interrupted turn %s not recorded: %s", run, exc)
     path.unlink(missing_ok=True)
