@@ -6,6 +6,7 @@ __pycache__/
 *.env
 dist/
 !src/klanker/mail_plugin/dist/
+!src/klanker/plugin_kit/dist/
 build/
 VISION.md
 vision/

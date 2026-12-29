@@ -1,0 +1,26 @@
+{
+  "name": "mcp.plugin.save",
+  "kind": "mcp",
+  "when": "on_request",
+  "cadence": "on_request",
+  "verb": "python -m klanker plugin save",
+  "rests_on": "Check the plugin in your working folder and put it into the person's Workshop. Lists what is wrong instead, if anything; exit 0 = saved",
+  "expected_exit": 0,
+  "timeout_sec": 30,
+  "as_tool": true,
+  "approval_ask": false,
+  "mutates": true,
+  "host_local": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "Short id: small letters, digits, hyphens"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  }
+}

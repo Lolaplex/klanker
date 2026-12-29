@@ -67,6 +67,19 @@ export interface ModelPickerHostSelector {
   onSwitch: (deviceId: string) => void;
 }
 
+/** The thinking level where there is no room for its word. */
+function EffortBars({ effort }: { effort: string }) {
+  const level = { minimal: 1, low: 1, medium: 2, high: 3, xhigh: 4, max: 4 }[effort.toLowerCase()] ?? 0;
+  if (!level) return null;
+  return (
+    <svg viewBox="0 0 14 10" className="cq-only h-2.5 w-3.5" aria-hidden="true" data-testid="trigger-effort-bars" data-level={level}>
+      {[1, 2, 3, 4].map((bar) => (
+        <rect key={bar} x={(bar - 1) * 4} y={10 - bar * 2.5} width="2" height={bar * 2.5} fill="currentColor" opacity={bar <= level ? 1 : 0.3} />
+      ))}
+    </svg>
+  );
+}
+
 /**
  * The one model/agent picker. Klanker LLM models stay in MODELS; external
  * ACP coding agents get their own section with expandable agent-owned models.
@@ -770,7 +783,7 @@ export function ProviderModelPicker({
       title={disabled ? tr("Host offline — {label} (read-only)", { label: fullLabel }) : fullLabel}
       className={`inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] outline-none transition-colors ${
         placement === "composer"
-          ? "h-10 min-w-0 max-w-[140px] sm:max-w-[220px] shrink md:h-8"
+          ? "h-10 min-w-0 max-w-[180px] sm:max-w-[220px] shrink md:h-8"
           : "h-8 max-w-[220px]"
       } ${
         disabled
@@ -785,7 +798,7 @@ export function ProviderModelPicker({
       {isAcpPick && pick?.model ? (
         // The agent prefix and bot icon drop below ~480px of strip room
         // (container query, not viewport); the model name ellipsizes and
-        // the effort tag stays pinned. Plain spaces keep the trigger's
+        // the effort word becomes bars, so the name keeps the room. Plain spaces keep the trigger's
         // textContent literal ("Devin · Swe 2-1") for tests and copy.
         <>
           <span className="shrink-0 font-mono cq-hide">{acpAgentLabel}{" · "}</span>
@@ -794,7 +807,12 @@ export function ProviderModelPicker({
       ) : (
         <span className="min-w-0 truncate font-mono">{shortLabel}</span>
       )}
-      {effortTag ? <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">{" "}{effortTag}</span> : null}
+      {effortTag ? (
+        <span className="shrink-0 font-mono text-ink-dim" data-testid="trigger-effort-tag">
+          <span className="cq-hide">{" "}{effortTag}</span>
+          <EffortBars effort={effortTag} />
+        </span>
+      ) : null}
       {speedBadge ? (
         <span
           className="shrink-0 rounded border border-strong px-1 font-mono text-[9px] font-medium text-ink-primary"

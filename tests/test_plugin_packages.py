@@ -50,7 +50,7 @@ def _offered(manager, workspace):
 def test_offered_added_and_updated(package, workspace):
     folder, write = package
     manager = PluginManager(workspace.host, CapabilityRegistry())
-    assert _offered(manager, workspace) == [{"id": "demo", "name": "Demo", "version": "1"}]
+    assert _offered(manager, workspace) == [{"id": "demo", "name": "Demo", "version": "1", "icon": ""}]
     manager.install_packaged(workspace, "demo")
     listed = manager.list(workspace)
     assert _offered(manager, workspace) == []
@@ -71,3 +71,10 @@ def test_only_plugins_of_packages(workspace):
     for name in ("nope", None, 3):
         with pytest.raises(VerbError):
             manager.install_packaged(workspace, name)
+
+
+def test_an_offered_plugin_names_its_symbol(package, workspace):
+    folder, _write = package
+    manifest = json.loads((folder / "plugin.json").read_text())
+    (folder / "plugin.json").write_text(json.dumps({**manifest, "contributions": {"tabs": [{"id": "t", "icon": "mail"}]}}))
+    assert _offered(PluginManager(workspace.host, CapabilityRegistry()), workspace)[0]["icon"] == "mail"

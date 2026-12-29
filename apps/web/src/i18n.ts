@@ -26,7 +26,6 @@ export const enTranslations = {
   navMissions: "Topics",
   navSpecialists: "Specialists",
   navPlugins: "Plugins",
-  navMore: "More",
   wsRename: "Rename",
   wsSettings: "Workspace settings",
   wsShareInvite: "Share / Invite",

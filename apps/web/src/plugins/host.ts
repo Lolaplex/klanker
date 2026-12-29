@@ -145,7 +145,7 @@ export class PluginHost {
             pluginId: p.manifest.id,
             contributionId: tab.id,
             label: tab.title || name,
-            icon,
+            icon: icon ?? (tab.icon ? { kind: "symbol", value: tab.icon } : undefined),
             action: `tab:${tab.id}`,
           });
         }
@@ -168,7 +168,7 @@ export class PluginHost {
    *  from the same contribution rows as the gallery inventory — one action,
    *  one icon, one label — then narrowed to actions the shell can actually
    *  navigate to. Pinned entries feed both desktop rail and mobile bottom
-   *  bar; unpinned entries remain available in the Plugins/More manager. */
+   *  bar; unpinned entries remain available in the Plugins page. */
   navEntries(plugins: LoadedPlugin[]): NavEntry[] {
     return this.ribbonEntries(plugins)
       .filter((entry) => entry.action.startsWith("tab:") || entry.action.startsWith("overlay:"))

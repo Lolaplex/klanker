@@ -630,6 +630,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     plugin_p = sub.add_parser("plugin", help="Validate, list, install, enable plugins in a workspace")
     plugin_sub = plugin_p.add_subparsers(dest="plugin_cmd")
+    for _sub, _help in (("new", "Start a plugin from a working example"), ("open", "Fetch an own plugin to change it"), ("save", "Put a finished plugin in the workshop")):
+        sp = plugin_sub.add_parser(_sub, help=_help)
+        sp.add_argument("--id", required=True)
+        if _sub == "new":
+            sp.add_argument("--name", default="", help="Name people see")
+            sp.add_argument("--program", default="false", choices=("true", "false"), help="With a program for files, programs or the network")
     plugin_validate = plugin_sub.add_parser("validate", help="Validate a plugin dir (plugin.json + dist contract)")
     plugin_validate.add_argument("dir", help="Plugin directory containing plugin.json")
     plugin_sub.add_parser("list", help="List plugins in the workspace")

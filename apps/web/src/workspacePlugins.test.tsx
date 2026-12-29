@@ -1,9 +1,10 @@
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { act } from "react";
+import { act, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
-import { WorkspacePlugins } from "./components/WorkspacePlugins.tsx";
+import { PluginGalleryPanel } from "./components/PluginGalleryPanel.tsx";
+import { Workshop } from "./components/workshop/Workshop.tsx";
 import { createBridge } from "./plugins/bridge.ts";
 import { keepUnchanged } from "./plugins/usePlugins.ts";
 import type { LoadedPlugin } from "./plugins/types.ts";
@@ -15,7 +16,7 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 type Call = { verb: string; params: Record<string, unknown>; plugin_id?: string };
 
-function server(permissions?: unknown, offered = false) {
+function server(permissions?: unknown, offered = false, extra: Record<string, unknown> = {}) {
   const calls: Call[] = [];
   let enabled = false;
   let installed = !offered;
@@ -26,23 +27,30 @@ function server(permissions?: unknown, offered = false) {
     if (call.verb === "plugin.disable") enabled = false;
     if (call.verb === "plugin.install") installed = true;
     const result = call.verb === "plugin.list"
-      ? { plugins: installed ? [{ id: "demo", version: "1", trust_tier: "L2", enabled }] : [], available: installed ? [] : [{ id: "demo", name: "Demo", version: "1" }] }
+      ? { plugins: installed ? [{ id: "demo", version: "1", trust_tier: "L2", enabled, icon: "mail", ...extra }] : [], available: installed ? [] : [{ id: "demo", name: "Demo", version: "1", icon: "mail" }] }
       : call.verb === "plugin.get" ? { plugin: {}, manifest: {}, permissions } : {};
     return new Response(JSON.stringify({ ok: true, result }), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
   return calls;
 }
 
-async function mount() {
+const demoEntry = { key: "demo:main", pluginId: "demo", contributionId: "main", label: "Demo", action: "tab:main" };
+
+function gallery(entries: (typeof demoEntry)[] = []) {
+  return <PluginGalleryPanel entries={entries} order={[]} plugins={[]} onAction={() => {}} inst={inst} workspaceId="w" />;
+}
+
+async function mount(element: ReactElement = gallery()) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
   const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-  await act(async () => { root.render(<WorkspacePlugins inst={inst} workspaceId="w" />); });
+  await act(async () => { root.render(element); });
   await settle();
   const el = (id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
   return {
     el,
+    host,
     click: async (id: string) => { await act(async () => el(id)?.click()); await settle(); },
     done: () => { act(() => root.unmount()); host.remove(); },
   };
@@ -106,9 +114,53 @@ test("an open plugin window stays when the list is read again", () => {
 test("a plugin from a package is added and then asks what it may do", async () => {
   const calls = server({ runs: "demo mcp", secrets: [], digest: "abc" }, true);
   const page = await mount();
-  await page.click("plugin-add-demo");
+  await page.click("plugin-switch-demo");
   assert.deepEqual(calls.find((c) => c.verb === "plugin.install")?.params, { package: "demo" });
   assert.ok(page.el("plugin-permissions"));
   assert.ok(!calls.some((c) => c.verb === "plugin.enable"));
   page.done();
+});
+
+test("every plugin is listed once, with its icon, whether it is on or not", async () => {
+  for (const offered of [true, false]) {
+    server(undefined, offered);
+    const page = await mount();
+    assert.equal(page.host.querySelectorAll('[role="switch"]').length, 1);
+    assert.ok(page.host.querySelector(".lucide-mail"));
+    page.done();
+  }
+  server(undefined, false, { enabled: true });
+  const two = [demoEntry, { ...demoEntry, key: "demo:second", contributionId: "second" }];
+  const page = await mount(gallery(two));
+  assert.equal(page.host.querySelectorAll('[role="switch"]').length, 1);
+  assert.equal(page.el("plugin-row-demo"), null);
+  page.done();
+});
+
+test("changed files of a running plugin are agreed to again", async () => {
+  const calls = server({ runs: "demo", secrets: [], digest: "new" }, false, { enabled: true, changed: true });
+  const page = await mount(gallery([demoEntry]));
+  await page.click("plugin-update-demo");
+  await page.click("plugin-allow");
+  assert.deepEqual(calls.find((c) => c.verb === "plugin.enable")?.params, { plugin_id: "demo", accept: "new" });
+  assert.ok(!calls.some((c) => c.verb === "plugin.install" || c.verb === "plugin.disable"));
+  page.done();
+});
+
+test("the workshop hands the wish over and lists only what the person built", async () => {
+  for (const packaged of [true, false]) {
+    server(undefined, false, { packaged });
+    const built: string[] = [];
+    const page = await mount(<Workshop inst={inst} workspaceId="w" entries={[]} onOpen={() => {}} onBuild={(text) => built.push(text)} />);
+    assert.equal(Boolean(page.el("workshop-plugin-demo")), !packaged);
+    const field = page.host.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(field, "a water counter");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.click("workshop-build");
+    assert.equal(built.length, 1);
+    assert.ok(built[0].includes("a water counter"));
+    page.done();
+  }
 });

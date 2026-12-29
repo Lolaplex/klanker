@@ -28,6 +28,7 @@ import {
 } from "./plugins/usePlugins";
 import { wsSyncBadge } from "./wsTree";
 import { PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries } from "./plugins/mounts";
+import { MAP_TAB_KEY } from "./plugins/builtinMap";
 import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
 import { MISSIONS_TAB_KEY } from "./plugins/builtinMissions";
 import { MEET_TAB_KEY } from "./plugins/builtinMeet";
@@ -113,7 +114,6 @@ const FirstPersonaCard = lazy(() => import("./components/FirstPersonaCard").then
 const LiveVoiceOverlay = lazy(() => import("./components/LiveVoiceOverlay"));
 const ComputerUsePanel = lazy(() => import("./components/ComputerUsePanel"));
 const PluginGalleryPanel = lazy(() => import("./components/PluginGalleryPanel"));
-const WorkspacePlugins = lazy(() => import("./components/WorkspacePlugins"));
 const SpecialistsTab = lazy(() => import("./components/SpecialistsTab").then((m) => ({ default: m.SpecialistsTab })));
 import type { WorkbenchDetail, WorkbenchTabId } from "./components/workbench/types";
 import type { WorkspaceTab } from "./components/WorkspaceModal";
@@ -937,11 +937,11 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selWs, selPersona, tree.treePersonas, tree.workspaces]);
 
-  // Workshop shows every workspace's plate — persona faces must hydrate for
+  // The map shows every workspace's plate — persona faces must hydrate for
   // all of them, not just the selected/expanded ones (else plates fall back
   // to generated blobs until the sidebar happens to load that workspace).
   useEffect(() => {
-    if (activePluginTab === WORKSHOP_TAB_KEY) tree.refreshPersonas();
+    if (activePluginTab === MAP_TAB_KEY) tree.refreshPersonas();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePluginTab]);
 
@@ -1555,10 +1555,10 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot launch draft; selectPersona is not memoized
   }, [tree.treePersonas, tree.workspaces]);
 
-  // Workshop map data — hub links are the remote docks. Fetched on entry
+  // Map data — hub links are the remote docks. Fetched on entry
   // and polled while the map is open (links are rare and cheap).
   useEffect(() => {
-    if (activePluginTab !== WORKSHOP_TAB_KEY) return;
+    if (activePluginTab !== MAP_TAB_KEY) return;
     let live = true;
     const pull = () => {
       api.fetchHubLinks()
@@ -2880,6 +2880,15 @@ export function App() {
   const sendMessageRef = useRef(handleSendMessage);
   sendMessageRef.current = handleSendMessage;
 
+  // What was asked for in the workshop goes out once its new chat is open.
+  const [pluginOrder, setPluginOrder] = useState("");
+  useEffect(() => {
+    if (!pluginOrder || activeTopic || selWs !== effectiveSelWs || !openChat?.draft) return;
+    setPluginOrder("");
+    // The plugin belongs to this workspace, so nothing is routed elsewhere.
+    void sendMessageRef.current(pluginOrder, undefined, { workspace: effectiveSelWs });
+  }, [pluginOrder, activeTopic, selWs, effectiveSelWs, openChat?.draft]);
+
   const setOpenChatInput = useCallback((v: string, targetChatId?: string) => {
     if (!selKey) return;
     setChats((prev) => {
@@ -3143,7 +3152,7 @@ export function App() {
       { id: "export-diagnostic", section: tr("Actions"), label: tr("Diagnostic export"), keywords: "download diagnostics json debug", run: () => exportOpenChat("diagnostic") },
       { id: "copy-md", section: tr("Actions"), label: tr("Copy chat as Markdown"), keywords: "clipboard transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md", "copy") },
       { id: "stop-turn", section: tr("Actions"), label: tr("Stop current turn"), shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
-      { id: "toggle-workshop", section: tr("App"), label: workshopOpen ? tr("Back to chat") : tr("Open workshop"), keywords: "map room floor", run: toggleWorkshop },
+      { id: "toggle-workshop", section: tr("App"), label: workshopOpen ? tr("Back to chat") : tr("Open workshop"), keywords: "build plugin app extension", run: toggleWorkshop },
       { id: "toggle-workbench", section: tr("App"), label: workbenchOpen ? tr("Hide workbench") : tr("Show workbench"), shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
       { id: "toggle-theme", section: tr("App"), label: tr("Toggle dark / white theme"), keywords: "light inverted mode", run: toggleTheme },
       { id: "settings", section: tr("App"), label: tr("Open app settings"), run: () => openSettings() },
@@ -3471,11 +3480,24 @@ export function App() {
   );
 
   // Native-mount prop bundles, keyed by plugin tab key — the host.* surface
-  // for first-party plugins. builtin.workshop gets exactly the props the
+  // for first-party plugins. builtin.map gets exactly the props the
   // in-tree view had; future builtin tabs register here, never via a
   // mainView-style special case.
   const pluginNativeProps: Record<string, Record<string, unknown>> = {
     [WORKSHOP_TAB_KEY]: {
+      inst: activeInstance,
+      workspaceId: effectiveSelWs,
+      entries: plugins.ribbon,
+      onOpen: onRibbonAction,
+      onBuild: (text: string) => {
+        setActivePluginTab(null);
+        setActiveTopic(null);
+        setPrimaryView("herder");
+        newChat(effectiveSelWs, selPersona || "default");
+        setPluginOrder(text);
+      },
+    },
+    [MAP_TAB_KEY]: {
       workspaces: tree.workspaces,
       hubLinks,
       personaCounts: tree.personaCounts,
@@ -3800,9 +3822,9 @@ export function App() {
                         onTogglePin={togglePluginPin}
                         onReorder={reorderPluginEntry}
                         onOpenSurface={shellDebugMode ? selectPrimaryView : undefined}
-                      >
-                        {activeInstance && effectiveSelWs ? <WorkspacePlugins inst={activeInstance} workspaceId={effectiveSelWs} /> : null}
-                      </PluginGalleryPanel>
+                        inst={activeInstance}
+                        workspaceId={effectiveSelWs}
+                      />
                     </Suspense>
                   ) : primaryView === "chats" ? (
                     <Suspense fallback={null}>
