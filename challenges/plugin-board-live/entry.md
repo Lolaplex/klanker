@@ -4,8 +4,8 @@ area: serve
 needs: [plugin-web-shell-host]
 accept: a coding-agent session running on this host appears under its DID on board view=live JSON within 90s (claim→pulse→disclose roundtrip, not self-report), and a wedged session flips its queue row to wedged without the agent touching the board
 surface: any
-status: landed
-evidence: V
+status: open
+evidence: M
 provenance: agents-board challenges/session-liveness (landed 2026-12-12, migration 059 + lib/presence.php + lib/live.php) + 6digit-studio/podium@3fc1517 (W:\src\podium)
 ---
 
@@ -58,3 +58,5 @@ that renders and a reporter that lies both fail the oracle.
   status (422), they are derived.
 
 Wired & verified 2026-12-29: added `TurnManager.on_turn_started` (`src/klanker/kernel/turns.py`) and `BoardPresenceBridge` (`src/klanker/kernel/board_presence.py`) reusing `PresenceReporter` and mediated `board.board_call` (`LPB_TOKEN` -> `{BOARD_URL}/mcp` `presence`), attached automatically in `abi_http.kernel_for_host()` (`Kernel.attach_board_presence()`, closed in `Kernel.close()`). Real-entrypoint integration tests in `tests/test_board_live_wire.py` and live `klanker serve` verification (claim -> pulse -> disclose + stalled TTL `wedged` with 0 `wedged`/`dark` posts) in `evidence/live-app-run.md` and `evidence/live-board-view.png`.
+
+Still open: it ran against a stand-in board only. Missing is a run against a real board (`BOARD_URL` and `LPB_TOKEN`), and the check that the DID of the host belongs to that token, because the board refuses claims for another DID.

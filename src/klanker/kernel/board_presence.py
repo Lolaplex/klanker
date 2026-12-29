@@ -21,6 +21,7 @@ Discipline inherited from the board contract:
 from __future__ import annotations
 
 import logging
+import queue
 import threading
 import time
 from typing import Any, Callable
@@ -218,6 +219,8 @@ class BoardPresenceBridge:
         self._lock = threading.Lock()
         # turn_id/operation_id -> (session_id, workspace_id); both keys index the same row
         self._turns: dict[str, tuple[str, str]] = {}
+        # starts wait here for the pump: a slow board must never hold up a turn
+        self._starts: queue.SimpleQueue[tuple[str, str, str]] = queue.SimpleQueue()
         self._stop = threading.Event()
         self._sub = None
         self._unsub_start = None
@@ -242,7 +245,18 @@ class BoardPresenceBridge:
             for key in (str(info.get("turn_id") or ""), str(info.get("operation_id") or "")):
                 if key:
                     self._turns[key] = row
-        self.reporter.note_event("turn.start", session_id=session_id, workspace_id=workspace_id, summary="running")
+        self._starts.put((str(info.get("turn_id") or ""), session_id, workspace_id))
+
+    def _report_starts(self) -> None:
+        while True:
+            try:
+                turn_id, session_id, workspace_id = self._starts.get_nowait()
+            except queue.Empty:
+                return
+            record = self._kernel.turns.peek(turn_id)
+            if record is not None and record.get("status") != "running":
+                continue  # over before its start was reported: its end is all there is to say
+            self.reporter.note_event("turn.start", session_id=session_id, workspace_id=workspace_id, summary="running")
 
     def _lookup_turn(self, turn_id: str = "", operation_id: str = "") -> tuple[str, str]:
         with self._lock:
@@ -300,16 +314,19 @@ class BoardPresenceBridge:
 
     def _pump(self) -> None:
         while not self._stop.is_set():
+            event = None
             try:
                 event = self._sub.next_event(timeout_ms=250)
             except TimeoutError:
-                continue
+                pass
             except RuntimeError:
                 break
             except Exception:  # noqa: BLE001 - pump must survive odd frames
                 continue
             try:
-                self._handle_event(event)
+                self._report_starts()
+                if event is not None:
+                    self._handle_event(event)
             except Exception:  # noqa: BLE001 - one bad event never kills the pump
                 log.warning("board presence bridge dropped event", exc_info=True)
 

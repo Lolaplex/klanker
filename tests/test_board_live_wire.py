@@ -50,6 +50,8 @@ class _MockBoard:
         self._srv: _ThreadingHTTPServer | None = None
         self.port: int = 0
 
+    delay_s = 0.0
+
     def advance(self, seconds: float) -> None:
         with self.lock:
             self.now += float(seconds)
@@ -103,6 +105,7 @@ class _MockBoard:
                 if auth != f"Bearer {board.expected_token}":
                     self._send(401, {"error": "unauthorized"})
                     return
+                time.sleep(board.delay_s)
                 length = int(self.headers.get("Content-Length") or 0)
                 msg = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
                 method = str(msg.get("method") or "")
@@ -343,3 +346,55 @@ def test_unconfigured_board_url_stays_honestly_absent(env):
     cfg = SimpleNamespace(board_url="", board_project="")
     kernel = kernel_for_host(env["host"], relay_config=cfg)
     assert kernel.board_presence is None
+
+
+def _submit(kernel, session_id: str) -> None:
+    res = kernel.invoke(
+        {
+            "schema": "abi/v1",
+            "verb": "turn.submit",
+            "scope": {"workspace_id": "w1"},
+            "params": {"session_id": session_id, "input": {"text": "go"}},
+            "caller": OPERATOR,
+        },
+        transport="inproc",
+    )
+    assert res["ok"], res
+
+
+def test_slow_board_does_not_hold_up_a_turn(env):
+    board: _MockBoard = env["board"]
+    board.delay_s = 1.0
+    kernel = kernel_for_host(
+        env["host"], relay_config=SimpleNamespace(board_url=f"http://127.0.0.1:{board.port}", board_project=""))
+
+    class StalledProvider:
+        def start(self, request, sink):
+            return SimpleNamespace(cancel=lambda: None)
+
+    kernel.turns.register_provider(StalledProvider())
+    began = time.monotonic()
+    _submit(kernel, "ses_slow_board")
+    assert time.monotonic() - began < 0.8
+    _wait_until(
+        lambda: any(e["session_id"] == "ses_slow_board" for e in board.events),
+        timeout=10.0, desc="claim in the background",
+    )
+
+
+def test_turn_that_ends_at_once_does_not_stay_working(env):
+    board: _MockBoard = env["board"]
+    kernel = kernel_for_host(
+        env["host"], relay_config=SimpleNamespace(board_url=f"http://127.0.0.1:{board.port}", board_project=""))
+
+    class InstantProvider:
+        def start(self, request, sink):
+            sink.complete(result={"reply": "done"})
+            time.sleep(0.4)
+            return SimpleNamespace(cancel=lambda: None)
+
+    kernel.turns.register_provider(InstantProvider())
+    _submit(kernel, "ses_instant")
+    _wait_until(lambda: any(e["session_id"] == "ses_instant" for e in board.events), desc="report of the turn")
+    time.sleep(0.6)
+    assert [e["state"] for e in board.events if e["session_id"] == "ses_instant"][-1] == "idle"
