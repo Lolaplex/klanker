@@ -34,9 +34,9 @@ export const WsManageNotes: import("react").FC<{ error: string; status: string }
 function Metric({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
     <div className="rounded-md border border-subtle bg-main p-2">
-      <div className="text-[9px] uppercase tracking-wider text-ink-dim">{label}</div>
+      <div className="text-[11px] text-ink-secondary">{label}</div>
       <div className="mt-1 text-sm font-semibold text-ink-primary">{value}</div>
-      <div className="truncate text-[9px] text-ink-dim">{detail}</div>
+      <div className="truncate text-[11px] text-ink-secondary">{detail}</div>
     </div>
   );
 }
@@ -44,7 +44,7 @@ function Metric({ label, value, detail }: { label: string; value: string; detail
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-2 rounded-md border border-subtle bg-main p-2">
-      <h3 className="mb-1 text-[10px] uppercase tracking-wider text-ink-dim">{title}</h3>
+      <h3 className="mb-1 text-[12px] font-semibold text-ink-primary">{title}</h3>
       {children}
     </section>
   );
@@ -72,7 +72,7 @@ function UsageBody({ instance, workspace }: PanelProps) {
     return (
       <div className="mt-2 flex flex-col gap-2">
         <WsManageNotes error={error} status="" />
-        {!error && <div className="text-ink-dim">{t("loading…")}</div>}
+        {!error && <div className="text-ink-secondary">{t("loading…")}</div>}
       </div>
     );
   }
@@ -95,30 +95,30 @@ function UsageBody({ instance, workspace }: PanelProps) {
         {s.top_tools.slice(0, 8).map((tool) => (
           <div key={tool.tool} className="flex justify-between border-b border-subtle py-1">
             <span className="truncate text-ink-primary">{tool.tool}</span>
-            <span className="text-ink-dim">{t("{count} · {errors} err", { count: tool.count, errors: tool.errors })}</span>
+            <span className="text-ink-secondary">{t("{count} · {errors} err", { count: tool.count, errors: tool.errors })}</span>
           </div>
         ))}
-        {s.top_tools.length === 0 && <div className="text-ink-dim">{t("no tool calls")}</div>}
+        {s.top_tools.length === 0 && <div className="text-ink-secondary">{t("no tool calls")}</div>}
       </Section>
       <Section title={t("doctor · {failed} fail · {warned} warn", { failed: doctor.failed, warned: doctor.warned })}>
         {doctor.checks.map((check) => (
           <div key={check.name} className="border-b border-subtle py-1.5">
             <div className="flex items-center justify-between">
               <span className="text-ink-primary">{check.name}</span>
-              <span className={check.status === "fail" ? "text-red-500" : check.status === "warn" ? "text-amber-500" : "text-ink-dim"}>{check.status}</span>
+              <span className={check.status === "fail" ? "text-red-500" : check.status === "warn" ? "text-amber-500" : "text-ink-secondary"}>{check.status}</span>
             </div>
-            {check.detail && <div className="text-[10px] text-ink-dim">{check.detail}</div>}
-            {check.hint && check.status !== "pass" && <div className="text-[10px] text-ink-muted">{t("hint: {hint}", { hint: check.hint })}</div>}
+            {check.detail && <div className="text-[11px] text-ink-secondary">{check.detail}</div>}
+            {check.hint && check.status !== "pass" && <div className="text-[11px] text-ink-secondary">{t("hint: {hint}", { hint: check.hint })}</div>}
           </div>
         ))}
       </Section>
       <Section title={t("top errors")}>
         {s.top_errors.slice(0, 5).map((item) => (
-          <div key={item.error} className="border-b border-subtle py-1 text-[10px]">
+          <div key={item.error} className="border-b border-subtle py-1 text-[11px]">
             <span className="text-red-500">{item.count}×</span> <span className="text-ink-secondary">{item.error}</span>
           </div>
         ))}
-        {s.top_errors.length === 0 && <div className="text-ink-dim">{t("no errors in window")}</div>}
+        {s.top_errors.length === 0 && <div className="text-ink-secondary">{t("no errors in window")}</div>}
       </Section>
     </div>
   );
@@ -131,7 +131,7 @@ export function WsUsagePanel(props: PanelProps) {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-ink-dim hover:text-ink-secondary"
+        className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-ink-primary hover:text-ink-secondary"
       >
         <RefreshCw className="w-3 h-3" />
         {open ? t("− hide usage & diagnostics") : t("+ usage & diagnostics")}
@@ -185,7 +185,7 @@ export function WsRecordsPanel({ instance, workspace }: PanelProps) {
             </button>
           </div>
           {preview.loading ? (
-            <div className="text-ink-dim">{t("loading…")}</div>
+            <div className="text-ink-secondary">{t("loading…")}</div>
           ) : (
             <pre className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-subtle p-2.5 text-ink-secondary">{preview.content || t("(empty)")}</pre>
           )}
@@ -193,7 +193,7 @@ export function WsRecordsPanel({ instance, workspace }: PanelProps) {
       ) : (
         <>
           <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-[10px] uppercase tracking-wider text-ink-dim">{t("workspace data · {kind}", { kind: storeKind })}</span>
+            <span className="text-[12px] font-semibold text-ink-primary">{t("workspace data · {kind}", { kind: storeKind })}</span>
             <button type="button" className={btnClass} onClick={reload} aria-label={t("refresh records")}>
               <RefreshCw className="h-3 w-3" />
             </button>
@@ -247,11 +247,11 @@ export function WsRecordsPanel({ instance, workspace }: PanelProps) {
               return (
                 <button key={item.id} type="button" className="block w-full border-b border-subtle py-1.5 text-left hover:bg-hover" onClick={() => openItem(item)}>
                   <span className="block truncate text-ink-primary">{label}</span>
-                  <span className="block truncate text-[9px] text-ink-dim">{String(item.attrs?.when || item.attrs?.status || item.ts || "")}</span>
+                  <span className="block truncate text-[11px] text-ink-secondary">{String(item.attrs?.when || item.attrs?.status || item.ts || "")}</span>
                 </button>
               );
             })}
-            {storeItems.length === 0 && <div className="text-ink-dim">{t("no {kind} records or store unsupported", { kind: storeKind })}</div>}
+            {storeItems.length === 0 && <div className="text-ink-secondary">{t("no {kind} records or store unsupported", { kind: storeKind })}</div>}
           </div>
         </>
       )}
@@ -276,7 +276,7 @@ export function WsAllowlistPanel({ instance, workspace }: PanelProps) {
   return (
     <section className={sectionClass} aria-label={t("remembered approvals")} data-testid="ws-allowlist-panel">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-[10px] uppercase tracking-wider text-ink-dim">{t("remembered approvals")}</span>
+        <span className="text-[12px] font-semibold text-ink-primary">{t("remembered approvals")}</span>
         <button type="button" className={btnClass} onClick={() => void allowlistSwr.refresh().catch(() => {})} aria-label={t("refresh approvals")}>
           <RefreshCw className="h-3 w-3" />
         </button>
@@ -290,7 +290,7 @@ export function WsAllowlistPanel({ instance, workspace }: PanelProps) {
           </button>
         </div>
       ))}
-      {allowlist.length === 0 && <div className="text-ink-dim">{t("no remembered approvals")}</div>}
+      {allowlist.length === 0 && <div className="text-ink-secondary">{t("no remembered approvals")}</div>}
     </section>
   );
 }

@@ -29,8 +29,8 @@ import { useContextMenu, type ContextMenuItem } from "../ui/ContextMenu";
 
 type Props = WorkbenchTabProps & { instance: KlankerInstance; workspace: string; session: string; active?: boolean };
 
-const btn = "inline-flex h-7 items-center gap-1 rounded-md border border-subtle bg-elevated px-2 text-[10px] text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-40";
-const decideBtn = "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary disabled:opacity-40 md:h-8 md:w-8";
+const btn = "inline-flex h-7 items-center gap-1 rounded-md border border-subtle bg-elevated px-2 text-[11px] text-ink-secondary hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-40";
+const decideBtn = "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-40 md:h-8 md:w-8";
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function workbenchRowItems(path: string, open: () => void, notify: (message: string, kind?: "info" | "success" | "error") => void): ContextMenuItem[] {
@@ -52,8 +52,8 @@ function RevalidatingPulse({ show }: { show: boolean }) {
 
 function StateLine({ loading, error, empty }: { loading: boolean; error: string; empty?: boolean }) {
   if (error) return <div className="border-b border-subtle px-3 py-2 text-red-500">{error}</div>;
-  if (loading) return <div className="p-4 text-ink-dim">loading…</div>;
-  if (empty) return <div className="p-4 text-ink-dim">nothing here yet</div>;
+  if (loading) return <div className="p-4 text-ink-secondary">loading…</div>;
+  if (empty) return <div className="p-4 text-ink-secondary">nothing here yet</div>;
   return null;
 }
 
@@ -76,7 +76,7 @@ function PullRequestRow({ instance, workspace, session, branch, active, openDeta
   const details = pullRequestText(data);
   return (
     <div className="flex items-center gap-2 border-b border-subtle px-3 py-2" data-testid="pull-request">
-      <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
+      <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-ink-secondary" />
       <a href={data.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-ink-primary hover:underline">#{data.number} {data.title}</a>
       <span className="shrink-0 tabular-nums text-ink-secondary" title={tr("Checks: {passed} passed, {failed} failed, {running} running", { passed, failed, running })}>
         <span className="text-success">✓{passed}</span>
@@ -132,13 +132,13 @@ export function ChangesTab({ instance, workspace, session, openDetail, notify, a
     }
   };
   if (!data) return <StateLine loading={swr.isLoading} error={error} />;
-  if (!data.is_git) return <div className="p-4 text-ink-dim">{session ? "session worktree" : "workspace"} is not a git repository</div>;
+  if (!data.is_git) return <div className="p-4 text-ink-secondary">{session ? "session worktree" : "workspace"} is not a git repository</div>;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 border-b border-subtle px-3 py-2">
-        <GitBranch className="h-3.5 w-3.5 text-ink-dim" />
+        <GitBranch className="h-3.5 w-3.5 text-ink-secondary" />
         <span className="min-w-0 flex-1 truncate text-ink-primary">{data.branch || "detached"}</span>
-        {data.wip_unpushed && <span className="rounded-full bg-accent px-1.5 py-0.5 text-[9px] uppercase text-accent-ink">wip unpushed</span>}
+        {data.wip_unpushed && <span className="rounded-full bg-accent px-1.5 py-0.5 text-[11px] uppercase text-accent-ink">wip unpushed</span>}
         <RevalidatingPulse show={swr.isRevalidating} />
         <button type="button" className={btn} onClick={() => void reload()}><RefreshCw className="h-3 w-3" />refresh</button>
       </div>
@@ -155,8 +155,8 @@ export function ChangesTab({ instance, workspace, session, openDetail, notify, a
               onContextMenu={(e) => openMenu(e, workbenchRowItems(f.path, () => openFileDiff(f.path), notify))}
               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left"
             >
-              <span className="w-7 shrink-0 rounded border border-subtle px-1 text-center text-[9px] uppercase text-ink-muted">{f.status}</span>
-              <span className={`min-w-0 flex-1 truncate ${f.kept ? "text-ink-muted" : "text-ink-primary"}`}>{f.path}</span>
+              <span className="w-7 shrink-0 rounded border border-subtle px-1 text-center text-[11px] uppercase text-ink-secondary">{f.status}</span>
+              <span className={`min-w-0 flex-1 truncate ${f.kept ? "text-ink-secondary" : "text-ink-primary"}`}>{f.path}</span>
             </button>
             {asking === f.path ? (
               <button type="button" autoFocus data-testid="change-discard-sure" onClick={() => void decide(f.path, "discard")} onKeyDown={(e) => { if (e.key === "Escape") setAsking(""); }} className={`${btn} mr-1 h-11 border-danger text-danger md:h-7`}>
@@ -174,7 +174,7 @@ export function ChangesTab({ instance, workspace, session, openDetail, notify, a
               type="button"
               aria-label={`Actions for ${f.path}`}
               onClick={(e) => openMenu(e, workbenchRowItems(f.path, () => openFileDiff(f.path), notify))}
-              className="mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-dim opacity-100 hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 md:opacity-0 md:group-hover/row:opacity-100"
+              className="mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-secondary opacity-100 hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 md:opacity-0 md:group-hover/row:opacity-100"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
@@ -201,7 +201,7 @@ function ChatFiles({ instance, workspace, session, active }: Pick<Props, "instan
   if (!rows.length) return null;
   return (
     <section className="max-h-[40%] shrink-0 overflow-y-auto border-b border-subtle px-3 py-2" data-testid="chat-files">
-      <h3 className="mb-1.5 text-[10px] text-ink-dim">{tr("Files of this chat")}</h3>
+      <h3 className="mb-1.5 text-[11px] text-ink-secondary">{tr("Files of this chat")}</h3>
       <FileList instance={instance} files={rows} />
     </section>
   );
@@ -259,12 +259,12 @@ export function FilesTab({ instance, workspace, session, openDetail, notify, act
           .catch((e2) => setGrepError(errText(e2)));
       }}>
         <div className="relative min-w-0 flex-1">
-          <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-ink-dim" />
+          <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-ink-secondary" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`grep ${shownPath}`} className={`${inputClass} pl-7 text-[11px]`} aria-label="Search files" />
         </div>
         <button className={btn} type="submit">grep</button>
       </form>
-      <div className="flex items-center gap-1 border-b border-subtle px-3 py-1.5 text-[10px] text-ink-dim">
+      <div className="flex items-center gap-1 border-b border-subtle px-3 py-1.5 text-[11px] text-ink-secondary">
         <button type="button" onClick={() => navigate(".")} className="hover:text-ink-primary">root</button>
         <span>/</span><span className="truncate">{shownPath}</span>
         <RevalidatingPulse show={tree.isRevalidating} />
@@ -277,7 +277,7 @@ export function FilesTab({ instance, workspace, session, openDetail, notify, act
           matches.map((m) => (
             <button key={`${m.path}:${m.line}`} type="button" className="block w-full border-b border-subtle px-3 py-2 text-left hover:bg-hover" onClick={() => openMatch(m)} onPointerEnter={() => prefetchSWR(fileKey(m.path), () => readWorkbenchFile(instance, workspace, m.path), { ttlMs: 15_000, persist: "session" })} onContextMenu={(e) => openMenu(e, workbenchRowItems(m.path, () => openMatch(m), notify))}>
               <span className="text-ink-primary">{m.path}:{m.line}</span>
-              <span className="block truncate text-[10px] text-ink-dim">{m.text}</span>
+              <span className="block truncate text-[11px] text-ink-secondary">{m.text}</span>
             </button>
           ))
         ) : (
@@ -292,15 +292,15 @@ export function FilesTab({ instance, workspace, session, openDetail, notify, act
               return (
                 <div key={e.name} className="group/row flex items-center border-b border-subtle hover:bg-hover">
                   <button type="button" className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left" onClick={openRow} onPointerEnter={() => warmEntry(e)} onFocus={() => warmEntry(e)} onContextMenu={(ev) => openMenu(ev, workbenchRowItems(rowPath, openRow, notify))}>
-                    {e.type === "dir" ? <Folder className="h-3.5 w-3.5 text-ink-dim" /> : <FileText className="h-3.5 w-3.5 text-ink-dim" />}
+                    {e.type === "dir" ? <Folder className="h-3.5 w-3.5 text-ink-secondary" /> : <FileText className="h-3.5 w-3.5 text-ink-secondary" />}
                     <span className="min-w-0 flex-1 truncate text-ink-primary">{e.name}</span>
-                    <span className="text-[9px] text-ink-dim">{e.type === "dir" ? "dir" : `${e.size}b`}</span>
+                    <span className="text-[11px] text-ink-secondary">{e.type === "dir" ? "dir" : `${e.size}b`}</span>
                   </button>
                   <button
                     type="button"
                     aria-label={`Actions for ${e.name}`}
                     onClick={(ev) => openMenu(ev, workbenchRowItems(rowPath, openRow, notify))}
-                    className="mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-dim opacity-100 hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 md:opacity-0 md:group-hover/row:opacity-100"
+                    className="mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-secondary opacity-100 hover:bg-hover hover:text-ink-primary md:h-8 md:w-8 md:opacity-0 md:group-hover/row:opacity-100"
                   >
                     <MoreHorizontal className="h-3.5 w-3.5" />
                   </button>
@@ -342,7 +342,7 @@ export function BgTab({ instance, workspace, openDetail, notify, active = true }
             <div className="flex items-center gap-2">
               <button type="button" className="min-w-0 flex-1 text-left hover:text-ink-primary" onClick={() => openLogs(b.id)} onPointerEnter={() => prefetchSWR(swrKey(instance.id, workspace, `bg:logs:${b.id}`), () => getBgLogs(instance, b.id), { ttlMs: 5_000, persist: "session" })}>
                 <div className="truncate text-ink-primary">{b.task || b.id}</div>
-                <div className="truncate text-[10px] text-ink-dim">{b.id} · {b.status} · pid {b.pid}</div>
+                <div className="truncate text-[11px] text-ink-secondary">{b.id} · {b.status} · pid {b.pid}</div>
               </button>
               <button type="button" className={btn} onClick={() => openLogs(b.id)}><Play className="h-3 w-3" />logs</button>
               {(b.status === "running" || b.status === "started") && <button type="button" className={btn} onClick={() => void killBgSession(instance, b.id).then(() => { notify(`killed ${b.id}`, "success"); void reload(); }).catch((e) => notify(`kill: ${errText(e)}`, "error"))}><Skull className="h-3 w-3" />kill</button>}

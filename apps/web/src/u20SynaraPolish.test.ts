@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { ChatConsole } from "./components/ChatConsole.tsx";
 import { isEditableTarget } from "./components/ShortcutsModal.tsx";
-import { WorkbenchRail } from "./components/workbench/WorkbenchRail.tsx";
+import { WorkspacePanel } from "./components/workspace/WorkspacePanel.tsx";
 import { TURN_EVENT_NAME } from "./turnStream.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
 
@@ -128,7 +128,7 @@ describe("U20 keyboard shortcuts sheet", () => {
 });
 
 describe("U20 workbench git fallback and session label", () => {
-  it("uses workspace git without a session and shortens raw session ids in the rail header", async () => {
+  it("uses workspace git without a session and shows no raw session id in the panel", async () => {
     const fx = stubFetch(() => ({
       ok: true,
       is_git: true,
@@ -140,8 +140,9 @@ describe("U20 workbench git fallback and session label", () => {
       diff: "diff --git a/app.py b/app.py\n",
       diff_truncated: false,
     }));
-    const r = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "alpha", session: "", onClose: () => {}, notify: () => {} }));
+    const r = await renderInDom(React.createElement(WorkspacePanel, { instance: inst, workspace: { id: "alpha" }, session: "", onClose: () => {}, notify: () => {} }));
     try {
+      await act(async () => (document.querySelector('[data-testid="ws-open-changes"]') as HTMLElement).click());
       await flush(70);
       assert.ok(fx.calls.some((c) => c.url.includes("/v1/klanker/git?workspace=alpha")), "workspace git endpoint not called");
       assert.ok(!fx.calls.some((c) => c.url.includes("/v1/klanker/sessions/")), "session git endpoint called without a session");
@@ -152,12 +153,10 @@ describe("U20 workbench git fallback and session label", () => {
     }
 
     const longSession = "ses_01M8FJ3C1T27WTWK3VC238H2KC";
-    const r2 = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "alpha", session: longSession, onClose: () => {}, notify: () => {} }));
+    const r2 = await renderInDom(React.createElement(WorkspacePanel, { instance: inst, workspace: { id: "alpha" }, session: longSession, onClose: () => {}, notify: () => {} }));
     try {
       await flush(30);
-      assert.ok(r2.html().includes("ses_01M8…"), "short session id missing");
-      assert.ok(r2.html().includes(`title="${longSession}"`), "full session id tooltip missing");
-      assert.ok(!r2.html().includes(`alpha · ${longSession}`), "raw session ULID still displayed");
+      assert.ok(!r2.html().includes(longSession), "raw session ULID still displayed");
     } finally {
       r2.unmount();
       fx.restore();

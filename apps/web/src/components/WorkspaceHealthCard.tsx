@@ -50,34 +50,34 @@ export const WorkspaceHealthCard: React.FC<{ instance: KlankerInstance; workspac
     ? { text: t("Needs attention"), className: "border-danger/60 text-danger" }
     : (data.warning_count || 0) > 0
       ? { text: `${data.warning_count} ${t("warnings")}`, className: "border-amber-500/60 text-amber-500" }
-      : { text: t("Healthy"), className: "border-subtle text-ink-muted" };
+      : { text: t("Healthy"), className: "border-subtle text-ink-secondary" };
 
   return (
     <section className="flex flex-col gap-2 border border-subtle rounded-md p-3" data-testid="workspace-health-card" aria-label={t("Workspace health")}>
       <div className="flex items-center gap-2">
-        <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Workspace health")}</div>
-        <span className={`ml-auto rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${badge.className}`}>
+        <div className="text-[13px] font-semibold text-ink-primary">{t("Workspace health")}</div>
+        <span className={`ml-auto rounded-full border px-1.5 py-0.5 text-[11px] ${badge.className}`}>
           {badge.text}
         </span>
       </div>
       {data.rules_budget && (
-        <div className="text-[10px] text-ink-dim" data-testid="health-rules-budget">
+        <div className="text-[11px] text-ink-secondary" data-testid="health-rules-budget">
           <span className="text-ink-secondary">{t("Rules budget")}</span>: {data.rules_budget.lines}/{data.rules_budget.max_lines} lines · {data.rules_budget.chars}/{data.rules_budget.max_chars} chars
           {data.rules_budget.truncated && <span className="text-amber-500"> · {t("Rules truncated in fast turns")}</span>}
         </div>
       )}
       {quarantined.length > 0 && (
         <div className="flex flex-col gap-1" data-testid="health-quarantined-list">
-          <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Quarantined")}</div>
-          <div className="flex flex-col gap-0.5 font-mono text-[10px] text-ink-dim">
+          <div className="text-[13px] font-semibold text-ink-primary">{t("Quarantined")}</div>
+          <div className="flex flex-col gap-0.5 font-mono text-[11px] text-ink-secondary">
             {quarantined.map((path) => <div key={path}>{path}</div>)}
           </div>
         </div>
       )}
       {skillWarnings.length > 0 && (
         <div className="flex flex-col gap-1" data-testid="health-skill-warnings">
-          <div className="text-[10px] uppercase tracking-wider text-ink-muted">{t("Skill warnings")}</div>
-          <div className="flex flex-col gap-0.5 text-[10px] text-ink-dim">
+          <div className="text-[13px] font-semibold text-ink-primary">{t("Skill warnings")}</div>
+          <div className="flex flex-col gap-0.5 text-[11px] text-ink-secondary">
             {skillWarnings.map((warning, index) => (
               <div key={`${warning.path}:${warning.code}:${index}`}>
                 <span className="font-mono">{warning.path}</span>: {warning.message}

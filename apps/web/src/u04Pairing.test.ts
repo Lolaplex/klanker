@@ -26,7 +26,7 @@ async function renderInDom(el: React.ReactElement): Promise<{ html: () => string
 }
 import { ConnectDeviceModal } from "./components/ConnectDeviceModal.tsx";
 import { Header } from "./components/Header.tsx";
-import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
+import { WorkspaceSettings } from "./components/workspace/WorkspaceSettings.tsx";
 import { fullInviteUrl, pairLinkView, relayMountError, deviceConnectLabel, parsePairInput } from "./pairLink.ts";
 import { api } from "./services/api.ts";
 import { clearSWRCache } from "./services/swrCache.ts";
@@ -192,7 +192,7 @@ describe("Header devices pill", () => {
   });
 });
 
-describe("WorkspaceModal sharing tab layer-2 gating", () => {
+describe("WorkspaceSettings sharing tab layer-2 gating", () => {
   const ws = (policy: string): WorkspaceRow =>
     ({
       id: "alpha",
@@ -205,12 +205,11 @@ describe("WorkspaceModal sharing tab layer-2 gating", () => {
 
   const renderSettings = (policy: string) =>
     renderInDom(
-      React.createElement(WorkspaceModal, {
+      React.createElement(WorkspaceSettings, {
         instance: inst,
         workspace: ws(policy),
-        initialTab: "sharing",
+        section: "sharing",
         onSaved: () => {},
-        onClose: () => {},
       } as never)
     );
 
@@ -243,7 +242,7 @@ describe("WorkspaceModal sharing tab layer-2 gating", () => {
 // klanker#187 (W15-05): honest 2-tier sync policy, hub-row clarity and
 // external-only guest invite copy. The backend enforces `shared`
 // identically to `synced` — the UI must not invent a third tier.
-describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
+describe("WorkspaceSettings honest sync tiers (klanker#187)", () => {
   const ws = (policy: string): WorkspaceRow =>
     ({
       id: "alpha",
@@ -286,12 +285,11 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
 
   const renderSharing = async (policy: string) => {
     const r = await renderInDom(
-      React.createElement(WorkspaceModal, {
+      React.createElement(WorkspaceSettings, {
         instance: inst,
         workspace: ws(policy),
-        initialTab: "sharing",
+        section: "sharing",
         onSaved: () => {},
-        onClose: () => {},
       } as never)
     );
     return r;
@@ -372,7 +370,7 @@ describe("WorkspaceModal honest sync tiers (klanker#187)", () => {
 
 });
 
-describe("WorkspaceModal collision adopt action", () => {
+describe("WorkspaceSettings collision adopt action", () => {
   const adoptInst = { ...inst, endpoint: { base_url: "" } } as KlankerInstance;
   const row = (policy = "synced"): WorkspaceRow =>
     ({
@@ -445,12 +443,11 @@ describe("WorkspaceModal collision adopt action", () => {
 
   async function renderSharing(onSaved: (row: WorkspaceRow) => void = () => {}, policy = "synced") {
     const rendered = await renderInDom(
-      React.createElement(WorkspaceModal, {
+      React.createElement(WorkspaceSettings, {
         instance: adoptInst,
         workspace: row(policy),
-        initialTab: "sharing",
+        section: "sharing",
         onSaved,
-        onClose: () => {},
       } as never)
     );
     return rendered;

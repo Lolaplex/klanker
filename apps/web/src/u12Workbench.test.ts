@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
-import { WorkbenchRail } from "./components/workbench/WorkbenchRail.tsx";
+import { WorkspacePanel } from "./components/workspace/WorkspacePanel.tsx";
 import {
   deleteApprovalAllowlistPattern,
   deleteMemoryFile,
@@ -149,26 +149,50 @@ describe("U14 workbench wire contracts", () => {
 });
 
 describe("workbench rail shell", () => {
-  it("renders the four rail tabs and the workspace-level empty changes state", async () => {
-    const fx = stubFetch(() => ({ ok: true }));
-    const r = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "alpha", session: "", onClose: () => {}, notify: () => {} }));
+  it("starts with the overview, opens a part in place and leads back", async () => {
+    const fx = stubFetch((url) => url.includes("/memory") ? { ok: true, files: [{ path: "notes/a.md", bytes: 13 }] } : { ok: true });
+    const r = await renderInDom(React.createElement(WorkspacePanel, { instance: inst, workspace: { id: "alpha", label: "Shop", workdir_lock: true }, session: "", onClose: () => {}, notify: () => {} }));
+    const find = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement;
     try {
       await flush(40);
-      const html = r.html();
-      for (const label of ["Changes", "Files", "Terminal", "Detail"]) {
-        assert.ok(html.includes(label) || html.includes(label.replace("&", "&amp;")), `${label} tab missing`);
-      }
-      const tabLabels = [...document.querySelectorAll('[role="tab"]')].map((el) => el.textContent);
-      assert.deepEqual(tabLabels, ["Changes", "Files", "Terminal", "Detail"]);
-      assert.ok(!tabLabels.includes("Memory"), "Memory tab still exists");
-      assert.ok(!tabLabels.includes("Traces"), "Traces tab still exists");
-      assert.ok(html.includes("workspace is not a git repository"), "workspace git fallback missing");
+      assert.ok(find("workspace-overview"));
+      assert.ok(r.html().includes("Shop"));
+      assert.ok(find("ws-fact-access").textContent?.includes("Own folders"));
+      await act(async () => find("ws-open-changes").click());
+      await flush(40);
+      assert.equal(find("workspace-overview"), null);
+      assert.ok(r.html().includes("workspace is not a git repository"), "workspace git fallback missing");
+      await act(async () => find("workspace-panel-back").click());
+      assert.ok(find("workspace-overview"));
     } finally {
       r.unmount();
       fx.restore();
     }
   });
 
+  it("back from a file leads to the list, and another workspace than the chat's is marked", async () => {
+    const fx = stubFetch((url) => url.includes("/files/read")
+      ? { ok: true, path: "a.ts", content: "x = 1", line_count: 1, truncated: false }
+      : url.includes("/files") ? { ok: true, path: ".", entries: [{ name: "a.ts", type: "file", size: 1 }] } : { ok: true });
+    const switched: string[] = [];
+    const r = await renderInDom(React.createElement(WorkspacePanel, { instance: inst, workspace: { id: "beta" }, activeWorkspaceId: "alpha", onSwitchChat: (id: string) => switched.push(id), session: "", onClose: () => {}, notify: () => {} }));
+    const find = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+    try {
+      await act(async () => find("workspace-panel-elsewhere").querySelector("button")!.click());
+      assert.deepEqual(switched, ["beta"]);
+      await act(async () => find("ws-open-files").click());
+      await flush(60);
+      await act(async () => ([...document.querySelectorAll("button")].find((b) => b.textContent?.includes("a.ts")) as HTMLElement).click());
+      await flush(60);
+      assert.equal(find("workspace-pane-detail").hidden, false);
+      await act(async () => find("workspace-panel-back").click());
+      assert.equal(find("workspace-pane-files").hidden, false);
+      assert.equal(find("workspace-pane-detail").hidden, true);
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
 });
 
 describe("changes and detail slot", () => {
@@ -178,7 +202,8 @@ describe("changes and detail slot", () => {
       if (url.includes("file=")) return { ok: true, is_git: true, branch: "feat/x", repo: "repo", worktree: "wt", dirty_files: [], wip_unpushed: false, diff: patch, diff_truncated: false };
       return { ok: true, is_git: true, branch: "feat/x", repo: "repo", worktree: "wt", dirty_files: [{ status: "M", path: "src/a.ts" }], wip_unpushed: true, diff: patch, diff_truncated: false };
     });
-    const r = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "alpha", session: "ses_1", onClose: () => {}, notify: () => {} }));
+    const r = await renderInDom(React.createElement(WorkspacePanel, { instance: inst, workspace: { id: "alpha" }, session: "ses_1", onClose: () => {}, notify: () => {} }));
+    await act(async () => (document.querySelector('[data-testid="ws-open-changes"]') as HTMLElement).click());
     try {
       await flush(60);
       assert.ok(r.html().includes("feat/x"), "branch missing");
@@ -202,7 +227,8 @@ describe("changes and detail slot", () => {
     const fx = stubFetch((url) => url.includes("/files/pull-request")
       ? { ok: true, pull_request: { number: 7, title: "Better", url: "https://example.test/7", state: "OPEN", checks: { passed: 2, failed: 1, running: 0 }, not_passed: [{ name: "tests", state: "failed", log: "assert 1 == 2" }], comments: [] } }
       : { ok: true, is_git: true, branch: "feat/x", dirty_files: [], diff: "" });
-    const r = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "pr", session: "ses_pr", onClose: () => {}, notify: () => {} }));
+    const r = await renderInDom(React.createElement(WorkspacePanel, { instance: inst, workspace: { id: "pr" }, session: "ses_pr", onClose: () => {}, notify: () => {} }));
+    await act(async () => (document.querySelector('[data-testid="ws-open-changes"]') as HTMLElement).click());
     try {
       await flush(80);
       const row = document.querySelector('[data-testid="pull-request"]');
@@ -228,7 +254,8 @@ describe("changes and detail slot", () => {
       }
       return { ok: true, is_git: true, branch: "feat/x", dirty_files: [{ status: "M", path: "keep-me.ts", kept }], diff: "" };
     });
-    const r = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "keep", session: "ses_9", onClose: () => {}, notify: () => {} }));
+    const r = await renderInDom(React.createElement(WorkspacePanel, { instance: inst, workspace: { id: "keep" }, session: "ses_9", onClose: () => {}, notify: () => {} }));
+    await act(async () => (document.querySelector('[data-testid="ws-open-changes"]') as HTMLElement).click());
     const click = async (id: string) => {
       const el = document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
       assert.ok(el, id);
@@ -259,10 +286,9 @@ describe("files tab", () => {
       if (url.includes("/files/read")) return { ok: true, path: "src/a.ts", content: "const answer = 42;", line_count: 1, truncated: false };
       return { ok: true, path: ".", entries: [{ name: "src", type: "dir", size: 0 }, { name: "a.ts", type: "file", size: 20 }] };
     });
-    const r = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "alpha", session: "", onClose: () => {}, notify: () => {} }));
+    const r = await renderInDom(React.createElement(WorkspacePanel, { instance: inst, workspace: { id: "alpha" }, session: "", onClose: () => {}, notify: () => {} }));
     try {
-      const filesTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Files") as HTMLElement;
-      await act(async () => filesTab.click());
+      await act(async () => (document.querySelector('[data-testid="ws-open-files"]') as HTMLElement).click());
       await flush(60);
       assert.ok(r.html().includes("a.ts"), "file row missing");
       assert.ok(r.html().includes("grep"), "grep affordance missing");

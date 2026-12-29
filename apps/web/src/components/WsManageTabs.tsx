@@ -76,7 +76,7 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
 
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] uppercase tracking-wider text-ink-dim">skills</span>
+          <span className="text-[12px] font-semibold text-ink-primary">skills</span>
           <span className="flex items-center gap-1">
             <button
               type="button"
@@ -90,7 +90,7 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
               onClick={() => void load()}
               title="Refresh skills"
               aria-label="Refresh skills"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-subtle text-ink-secondary hover:border-strong hover:text-ink-primary"
             >
               <RefreshCw className="w-3 h-3" />
             </button>
@@ -99,7 +99,7 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
         {skillOpen ? (
           <div className="flex flex-col gap-2 border border-subtle rounded-md p-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] uppercase tracking-wider text-ink-dim">{t("edit skill")}</span>
+              <span className="text-[12px] font-semibold text-ink-primary">{t("edit skill")}</span>
               <span className="flex items-center gap-1">
                 <button type="button" onClick={() => void saveSkill()} className={btnClass}>
                   {t("save")}
@@ -124,13 +124,13 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
           </div>
         ) : (
           <ul className="space-y-1.5">
-            {skills.length === 0 && <li className="text-ink-dim">no skills in this workspace</li>}
+            {skills.length === 0 && <li className="text-ink-secondary">no skills in this workspace</li>}
             {skills.map((skill) => (
               <li key={skill.name} className="flex items-center justify-between gap-2 border border-subtle rounded-md px-2.5 py-1.5">
                 <button type="button" onClick={() => void openSkill(skill.name)} className="min-w-0 flex-1 truncate text-left text-ink-primary hover:underline">
                   {skill.name}
                 </button>
-                <span className="shrink-0 flex items-center gap-2 text-ink-muted">
+                <span className="shrink-0 flex items-center gap-2 text-ink-secondary">
                   {skill.files}f · {(skill.bytes / 1024).toFixed(1)}k
                   <button onClick={() => void delSkill(skill.name)} className={btnClass} aria-label={`delete ${skill.name}`}>
                     <Trash2 className="w-3 h-3" />
@@ -143,7 +143,7 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
       </div>
 
       <div className="flex flex-col gap-1 border-t border-subtle pt-3">
-        <span className="text-[10px] uppercase tracking-wider text-ink-dim">{t("Planned")}</span>
+        <span className="text-[12px] font-semibold text-ink-primary">{t("Planned")}</span>
         <div className="overflow-hidden rounded-md border border-subtle">
           <PlannedList instance={instance} workspace={workspace} />
         </div>
@@ -235,19 +235,19 @@ export const WsMemoryTab: React.FC<{ instance: KlankerInstance; workspace: strin
                 onClick={() => void memSwr.refresh().catch((e) => setNote(e instanceof Error ? e.message : String(e)))}
                 title={t("Refresh memory")}
                 aria-label={t("Refresh memory")}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-subtle text-ink-secondary hover:border-strong hover:text-ink-primary"
               >
                 <RefreshCw className="w-3 h-3" />
               </button>
             </div>
             <ul className="space-y-1.5">
-              {memFiles.length === 0 && <li className="text-ink-dim">no memory files</li>}
+              {memFiles.length === 0 && <li className="text-ink-secondary">no memory files</li>}
               {memFiles.map((f) => (
                 <li key={f.path} className="flex items-center justify-between gap-2 border border-subtle rounded-md px-2.5 py-1.5">
                   <button onClick={() => void openMem(f.path)} className="text-ink-primary truncate text-left hover:underline">
                     {f.path}
                   </button>
-                  <span className="shrink-0 flex items-center gap-2 text-ink-muted">
+                  <span className="shrink-0 flex items-center gap-2 text-ink-secondary">
                     {(f.bytes / 1024).toFixed(1)}k
                     <button onClick={() => void delMem(f.path)} className={btnClass} aria-label={`delete ${f.path}`}>
                       <Trash2 className="w-3 h-3" />
@@ -260,7 +260,7 @@ export const WsMemoryTab: React.FC<{ instance: KlankerInstance; workspace: strin
         ) : (
           <div className="flex flex-col gap-2 border border-subtle rounded-md p-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] uppercase tracking-wider text-ink-dim">{t("edit memory")}</span>
+              <span className="text-[12px] font-semibold text-ink-primary">{t("edit memory")}</span>
               <span className="flex items-center gap-1">
                 <button type="button" onClick={() => void saveMem()} className={btnClass}>
                   {t("save")}
@@ -345,7 +345,7 @@ export const WsJobsTracesTab: React.FC<{
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
-          <label className="text-[10px] text-ink-muted uppercase tracking-wider block mb-1">Klanker</label>
+          <label className="text-[11px] text-ink-secondary block mb-1">Klanker</label>
           <Select
             value={jobPersonaEff}
             onChange={setJobPersona}
@@ -381,7 +381,7 @@ export const WsJobsTracesTab: React.FC<{
         )}
       </div>
       <div>
-        <label className="text-[10px] text-ink-muted uppercase tracking-wider block mb-1">Goal</label>
+        <label className="text-[11px] text-ink-secondary block mb-1">Goal</label>
         <textarea
           rows={3}
           value={jobGoal}
@@ -397,11 +397,11 @@ export const WsJobsTracesTab: React.FC<{
         >
           {jobBusy ? "queueing…" : "Run job"}
         </button>
-        {(jobNote || personasSwr.error || jobsSwr.error) && <p className="mt-1 text-[11px] text-ink-muted">{jobNote || personasSwr.error || jobsSwr.error}</p>}
+        {(jobNote || personasSwr.error || jobsSwr.error) && <p className="mt-1 text-[11px] text-ink-secondary">{jobNote || personasSwr.error || jobsSwr.error}</p>}
       </div>
       <div className="border-t border-subtle pt-3 space-y-2">
         {jobList.length === 0 ? (
-          <p className="text-ink-dim">no jobs in this workspace</p>
+          <p className="text-ink-secondary">no jobs in this workspace</p>
         ) : (
           jobList.map((j) => (
             <button
@@ -416,7 +416,7 @@ export const WsJobsTracesTab: React.FC<{
               <div className="flex items-start justify-between gap-2">
                 <span className="text-ink-primary text-[11px] leading-snug break-words min-w-0">{j.goal || j.id}</span>
                 <span
-                  className={`shrink-0 px-2 py-0.5 rounded-full border text-[10px] ${
+                  className={`shrink-0 px-2 py-0.5 rounded-full border text-[11px] ${
                     j.status === "done"
                       ? "border-accent text-ink-primary"
                       : j.status === "failed" || j.status === "stopped"
@@ -427,8 +427,8 @@ export const WsJobsTracesTab: React.FC<{
                   {j.status || "?"}
                 </span>
               </div>
-              {j.result && <div className="mt-1.5 text-[11px] text-ink-muted line-clamp-3">{j.result}</div>}
-              <div className="mt-1.5 text-[10px] text-ink-dim truncate">{j.id}</div>
+              {j.result && <div className="mt-1.5 text-[11px] text-ink-secondary line-clamp-3">{j.result}</div>}
+              <div className="mt-1.5 text-[11px] text-ink-secondary truncate">{j.id}</div>
             </button>
           ))
         )}
@@ -438,7 +438,7 @@ export const WsJobsTracesTab: React.FC<{
         <button
           type="button"
           onClick={() => setTracesOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-ink-dim hover:text-ink-secondary"
+          className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-ink-primary hover:text-ink-secondary"
         >
           <RefreshCw className="w-3 h-3" />
           {tracesOpen ? "− hide traces" : "+ traces"}

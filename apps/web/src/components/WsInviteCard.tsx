@@ -155,7 +155,7 @@ export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 86400 }
 
           {view.link && (
             <div className="flex items-center justify-between gap-2 bg-elevated border border-strong rounded-md px-3 py-2">
-              <span className="text-ink-muted truncate text-[11px]">{view.link}</span>
+              <span className="text-ink-secondary truncate text-[11px]">{view.link}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -171,19 +171,19 @@ export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 86400 }
             </div>
           )}
           {view.link && invite.loopback_substituted === true && (
-            <p className="text-[10px] text-ink-muted" data-testid="loopback-substituted-note">
+            <p className="text-[11px] text-ink-secondary" data-testid="loopback-substituted-note">
               Reachable network address selected automatically
             </p>
           )}
           {showLoopbackWarning && (
-            <p className="text-[10px] text-ink-secondary" data-testid="loopback-warning">
+            <p className="text-[11px] text-ink-secondary" data-testid="loopback-warning">
               invite link resolves to 127.0.0.1 — only this device can reach it. Enable hub mode (LAN bind) or share a
               tailnet/LAN URL so the other device can redeem it.
             </p>
           )}
 
           <div className="flex flex-col gap-1">
-            <div className="flex justify-between text-[11px] text-ink-muted">
+            <div className="flex justify-between text-[11px] text-ink-secondary">
               <span>single-use invite expires</span>
               <span data-testid="invite-countdown">{formatInviteCountdown(secondsLeft)}</span>
             </div>
@@ -193,7 +193,7 @@ export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 86400 }
           </div>
         </>
       ) : (
-        <div className="py-4 text-center text-ink-muted">
+        <div className="py-4 text-center text-ink-secondary">
           {busy ? "creating ws invite…" : "invite expired — mint a new one below"}
         </div>
       )}
@@ -210,10 +210,10 @@ export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 86400 }
                 setTtl(opt.sec);
                 void mint(opt.sec);
               }}
-              className={`px-2 py-1 rounded-full border text-[10px] uppercase tracking-wider transition-colors disabled:opacity-50 ${
+              className={`px-2 py-1 rounded-full border text-[11px] transition-colors disabled:opacity-50 ${
                 ttl === opt.sec
                   ? "border-accent text-ink-primary"
-                  : "border-strong text-ink-muted hover:text-ink-secondary"
+                  : "border-strong text-ink-secondary hover:text-ink-secondary"
               }`}
             >
               {opt.label}

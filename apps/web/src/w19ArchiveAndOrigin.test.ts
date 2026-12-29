@@ -5,7 +5,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { ArchivePanel } from "./components/ArchivePanel.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
-import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
+import { WorkspaceSettings } from "./components/workspace/WorkspaceSettings.tsx";
 import { api } from "./services/api.ts";
 import { clearSWRCache } from "./services/swrCache.ts";
 import { currentDialog, pendingDialogCount, resolveDialog } from "./services/dialogs.ts";
@@ -344,7 +344,7 @@ describe("Settings archive tab", () => {
   });
 });
 
-describe("WorkspaceModal origin provenance", () => {
+describe("WorkspaceSettings origin provenance", () => {
   it("renders workspace id and a friendly origin host, never the raw host id", async () => {
     const rawHost = "host_abcdef1234567890abcdef1234567890";
     const ws = {
@@ -357,12 +357,11 @@ describe("WorkspaceModal origin provenance", () => {
     } as unknown as WorkspaceRow;
     const fx = stubFetch(archivePayload);
     const r = await renderInDom(
-      React.createElement(WorkspaceModal, {
+      React.createElement(WorkspaceSettings, {
         instance: inst,
         workspace: ws,
-        initialTab: "general",
+        section: "general",
         onSaved: () => {},
-        onClose: () => {},
       } as never)
     );
     try {

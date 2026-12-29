@@ -15,13 +15,13 @@ const STATUS_STYLE: Record<string, string> = {
   open: "border-accent text-ink-primary",
   pending: "border-accent text-ink-primary",
   running: "border-amber-500 text-amber-500",
-  done: "border-strong text-ink-muted",
+  done: "border-strong text-ink-secondary",
   failed: "border-red-500 text-red-500",
 };
 
 export function statusPill(status: string): { text: string; cls: string } {
   const key = (status || "open").toLowerCase();
-  return { text: key, cls: STATUS_STYLE[key] || "border-strong text-ink-muted" };
+  return { text: key, cls: STATUS_STYLE[key] || "border-strong text-ink-secondary" };
 }
 
 /**
@@ -168,7 +168,7 @@ export function WsInboxTab({
       <PullToRefreshIndicator distance={pull.distance} armed={pull.armed} refreshing={pull.refreshing} />
       <AgentThreadsPanel instance={instance} workspace={workspace} personas={personas} />
       <div className="flex items-center justify-between gap-2 border-t border-subtle pt-3">
-        <span className="text-[10px] uppercase tracking-wider text-ink-dim">
+        <span className="text-[12px] font-semibold text-ink-primary">
           {totalOpen > 0 ? `${totalOpen} open handoff${totalOpen === 1 ? "" : "s"}` : "team inbox"}
         </span>
         <div className="flex items-center gap-1.5">
@@ -177,7 +177,7 @@ export function WsInboxTab({
             onClick={() => void load()}
             title="Refresh inbox"
             aria-label="Refresh inbox"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-strong text-ink-muted hover:text-ink-primary"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-strong text-ink-secondary hover:text-ink-primary"
           >
             <RefreshCw className="w-3 h-3" />
           </button>
@@ -235,10 +235,10 @@ export function WsInboxTab({
       )}
 
       {(note || inboxSwr.error) && <div className="text-red-500 text-[11px] break-words">{note || inboxSwr.error}</div>}
-      {loading && <p className="text-[10px] text-ink-dim">loading inbox…</p>}
+      {loading && <p className="text-[11px] text-ink-secondary">loading inbox…</p>}
 
       {!loading && rows.length === 0 && (
-        <p className="text-[11px] text-ink-dim">
+        <p className="text-[11px] text-ink-secondary">
           no handoffs yet — Klankers pass work to each other here.
         </p>
       )}
@@ -256,21 +256,21 @@ export function WsInboxTab({
                 <span className="text-ink-primary truncate flex-1 text-[12px]">{row.title || task?.title || "(untitled)"}</span>
                 {running && wsLeased && (
                   <span
-                    className="shrink-0 px-1.5 py-0.5 rounded-full border border-amber-500 text-[9px] uppercase tracking-wider text-amber-500"
+                    className="shrink-0 px-1.5 py-0.5 rounded-full border border-amber-500 text-[11px] text-amber-500"
                     title={`active execution lease${leases[0] ? ` — ${leases[0].holder}` : ""}`}
                   >
                     lease
                   </span>
                 )}
-                <span className={`shrink-0 px-1.5 py-0.5 rounded-full border text-[9px] uppercase tracking-wider ${pill.cls}`}>
+                <span className={`shrink-0 px-1.5 py-0.5 rounded-full border text-[11px] ${pill.cls}`}>
                   {pill.text}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5 text-[10px] text-ink-muted min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] text-ink-secondary min-w-0">
                 <span className="truncate">{personaName(row.from || "?")}</span>
                 <ArrowRight className="w-3 h-3 shrink-0" />
                 <span className="truncate">{personaName(target || "?")}</span>
-                {row.at && <span className="shrink-0 text-ink-dim">· {row.at.slice(0, 16).replace("T", " ")}</span>}
+                {row.at && <span className="shrink-0 text-ink-secondary">· {row.at.slice(0, 16).replace("T", " ")}</span>}
               </div>
               {reply && (
                 <p className="text-[11px] text-ink-secondary whitespace-pre-wrap break-words line-clamp-2">
@@ -282,7 +282,7 @@ export function WsInboxTab({
                   <button
                     type="button"
                     onClick={() => onOpenChat(workspace, target)}
-                    className="px-2 py-1 border border-strong rounded-md text-[10px] text-ink-secondary hover:text-ink-primary hover:bg-elevated"
+                    className="px-2 py-1 border border-strong rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-elevated"
                     aria-label={`Open chat with ${personaName(target)}`}
                   >
                     open chat
@@ -296,7 +296,7 @@ export function WsInboxTab({
                       setHandoffPeer(personas.find((p) => p.id !== target)?.id || "");
                       setHandoffTaskNote("");
                     }}
-                    className="px-2 py-1 border border-strong rounded-md text-[10px] text-ink-secondary hover:text-ink-primary hover:bg-elevated"
+                    className="px-2 py-1 border border-strong rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-elevated"
                     aria-label={`Handoff task ${row.title || row.task} to a peer`}
                   >
                     handoff &amp; wake
@@ -330,7 +330,7 @@ export function WsInboxTab({
                     type="button"
                     disabled={busy || !handoffPeer}
                     onClick={() => void wakeHandoff(row.task as string, target || row.from || "")}
-                    className="shrink-0 px-2.5 py-1.5 border border-accent rounded-md bg-accent text-accent-ink hover:bg-accent-hover disabled:opacity-50 text-[10px]"
+                    className="shrink-0 px-2.5 py-1.5 border border-accent rounded-md bg-accent text-accent-ink hover:bg-accent-hover disabled:opacity-50 text-[11px]"
                     aria-label="Send handoff and wake the peer"
                   >
                     {busy ? "waking…" : "wake"}

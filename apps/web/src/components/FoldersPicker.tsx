@@ -65,7 +65,7 @@ export const FoldersPicker: React.FC<FoldersPickerProps> = ({ folders, onChange,
   return (
     <div className="flex flex-col gap-1.5" data-testid="folders-picker">
       {folders.length === 0 && (
-        <p className="text-[10px] text-ink-dim border border-dashed border-subtle rounded-md px-2.5 py-2">
+        <p className="text-[11px] text-ink-secondary border border-dashed border-subtle rounded-md px-2.5 py-2">
           {tr("No folders attached yet — add a project or repo folder.")}
         </p>
       )}
@@ -76,14 +76,14 @@ export const FoldersPicker: React.FC<FoldersPickerProps> = ({ folders, onChange,
               <Folder className="w-3.5 h-3.5 shrink-0 text-ink-secondary" />
               <span className="min-w-0 flex-1 truncate">
                 <span className="text-ink-primary font-semibold">{folderBaseName(f)}/</span>
-                <span className="block truncate text-[10px] text-ink-dim" title={f}>{f}</span>
+                <span className="block truncate text-[11px] text-ink-secondary" title={f}>{f}</span>
               </span>
               <button
                 type="button"
                 disabled={disabled}
                 onClick={() => onChange(folders.filter((x) => x !== f))}
                 aria-label={tr("remove folder {name}", { name: folderBaseName(f) })}
-                className="shrink-0 inline-flex h-6 w-6 items-center justify-center text-ink-dim hover:text-ink-primary disabled:opacity-50"
+                className="shrink-0 inline-flex h-6 w-6 items-center justify-center text-ink-secondary hover:text-ink-primary disabled:opacity-50"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -113,7 +113,7 @@ export const FoldersPicker: React.FC<FoldersPickerProps> = ({ folders, onChange,
             onClick={addManual}
             disabled={disabled || !manualPath.trim()}
             aria-label={tr("add folder path")}
-            className="shrink-0 inline-flex min-h-8 items-center px-2.5 py-1 border border-subtle rounded-md text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated disabled:opacity-50"
+            className="shrink-0 inline-flex min-h-8 items-center px-2.5 py-1 border border-subtle rounded-md text-[11px] text-ink-secondary hover:border-strong hover:text-ink-primary hover:bg-elevated disabled:opacity-50"
           >
             {tr("add")}
           </button>
@@ -128,7 +128,7 @@ export const FoldersPicker: React.FC<FoldersPickerProps> = ({ folders, onChange,
           else setManualOpen((v) => !v);
         }}
         data-testid="add-folder"
-        className="inline-flex w-full items-center justify-center gap-1.5 min-h-9 px-3 py-1.5 border border-dashed border-subtle rounded-md text-ink-muted hover:text-ink-primary hover:border-strong disabled:opacity-50"
+        className="inline-flex w-full items-center justify-center gap-1.5 min-h-9 px-3 py-1.5 border border-dashed border-subtle rounded-md text-ink-secondary hover:text-ink-primary hover:border-strong disabled:opacity-50"
       >
         <Plus className="w-3 h-3" /> {tr("add folder")}
       </button>
@@ -136,7 +136,7 @@ export const FoldersPicker: React.FC<FoldersPickerProps> = ({ folders, onChange,
         <button
           type="button"
           onClick={() => setManualOpen(true)}
-          className="self-start text-[10px] text-ink-dim hover:text-ink-secondary underline underline-offset-2"
+          className="self-start text-[11px] text-ink-secondary hover:text-ink-secondary underline underline-offset-2"
         >
           {tr("enter path manually")}
         </button>
