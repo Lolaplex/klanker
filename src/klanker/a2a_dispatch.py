@@ -888,11 +888,7 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900, watch=Non
             lines = str(getattr(res, "stderr", "") or "").splitlines()
             detail = "\n".join(x for x in lines if x.strip() and not x.startswith("__KLANKER_EVT__"))
             raise RuntimeError(f"a2a persona turn exit {rc}: {detail[-300:]}")
-        return {
-            "reply_text": str(getattr(res, "reply", "") or "").strip(),
-            "session_id": str(getattr(res, "session", "") or session_id),
-            "conversation_key": conv_key,
-        }
+        return {"reply_text": str(getattr(res, "reply", "") or "").strip()}
 
     return _execute
 
