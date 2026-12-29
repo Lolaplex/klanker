@@ -57,6 +57,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | monorepo-one-release | docs | — | any | open | D |
 | onboarding-host-step-redesign | cli | — | web | open | D |
 | onboarding-interview | cli | — | web | open | D |
+| one-search | brain | — | any | open | M |
 | oplog-frame-signing | wire | pairing-challenge-response | any | landed | M |
 | pair-without-server | wire | — | any | open | M |
 | pairing-challenge-response | wire | — | any | open | M |
@@ -94,6 +95,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | pull-request-tool | brain | — | any | open | D |
 | room-conversation-context | relay | — | relay | landed | M |
 | sandboxed-desktop-stream | serve | — | web | open | D |
+| scanned-documents | brain | — | any | open | D |
 | scrub-tombstone-metadata | cli | — | any | open | D |
 | self-host-templates | cli | — | any | open | D |
 | share-remote-role-lookup | cli | — | cli | landed | D |
@@ -123,7 +125,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```a2a-persona-room, agent-identity-github-app, agent-native-extras, agent-teams, apps-reorg, board-followups, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, compiled-core, critic-loop, deepseek-chat-demo-harvest, exec-backends, generative-spaces, goblin-harvest, icm-workspace-router-and-staged-missions, image-generation, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, mail-and-connectors, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, pair-without-server, pairing-challenge-response, parallel-chats, permission-levels, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-scope, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-way, plugin-world-map, portable-actor-identity, pull-request-tool, sandboxed-desktop-stream, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, ws-signing-keys
+```a2a-persona-room, agent-identity-github-app, agent-native-extras, agent-teams, apps-reorg, board-followups, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, compiled-core, critic-loop, deepseek-chat-demo-harvest, exec-backends, generative-spaces, goblin-harvest, icm-workspace-router-and-staged-missions, image-generation, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, mail-and-connectors, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, one-search, pair-without-server, pairing-challenge-response, parallel-chats, permission-levels, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-scope, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-way, plugin-world-map, portable-actor-identity, pull-request-tool, sandboxed-desktop-stream, scanned-documents, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, ws-signing-keys
 ```
 
 <!-- board:end -->

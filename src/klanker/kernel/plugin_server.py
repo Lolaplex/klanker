@@ -1,10 +1,11 @@
 """The one way a plugin runs code: an MCP server of its own.
 
 A manifest may name a ``server`` (a program on this computer, or a URL). What
-it runs is shown before the plugin is switched on. The plugin folder lies in
-the workspace, where agents may write, so nothing in it is run or shown after
-that: agreeing copies the manifest and the files of its window to
-``<host>/mcp/plugins/ws-<id>/<plugin>``, and only this copy counts. A changed
+it runs is shown before the plugin is switched on. The plugin lies where agents
+may write and other computers send files to, so nothing there is run or shown
+after that: agreeing copies the manifest and the files of its window to
+``<host>/mcp/plugins/user/<plugin>`` (or ``ws-<id>`` for a shared workspace),
+and only this copy counts. It never leaves this computer. A changed
 manifest has to be agreed to again, and a server may not point into the
 workspace.
 
@@ -13,7 +14,8 @@ the arguments stands for the agreed copy, so an agent that edits the file later
 changes nothing until a person agreed again.
 
 The server also goes into the host's MCP file for the workspace
-(``<host>/mcp/ws-<id>.json``). From there the agent gets the tools like those
+(``<host>/mcp/ws-<id>.json``), for a plugin of the person into those of all
+their own workspaces. From there the agent gets the tools like those
 of any other MCP server, approvals included. ``"agent_tools": false`` leaves
 that out, for a window on tools the agent already has.
 """
@@ -29,6 +31,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from . import plugin_home
 from .errors import VerbError
 
 _SECRET = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)")
@@ -105,9 +108,14 @@ def _digest(manifest: dict[str, Any], files: dict[str, bytes]) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def digest(manifest: dict[str, Any], folder: Path) -> str:
-    """What an agreement is tied to, for a plugin that lies in ``folder``."""
-    return _digest(manifest, _files(folder))
+def _own_files(workspace, plugin_id: str) -> dict[str, bytes]:
+    """The same files where the plugin lies, agreed to or not."""
+    found = plugin_home.find(workspace, plugin_id)
+    if found is None:
+        return {}
+    home, files = found
+    _files(home.root / plugin_id)  # refuses links
+    return {name: path.read_bytes() for name, path in files.items() if name.startswith(("dist/", "server/"))}
 
 
 def permissions(workspace, manifest: dict[str, Any]) -> dict[str, Any] | None:
@@ -120,7 +128,7 @@ def permissions(workspace, manifest: dict[str, Any]) -> dict[str, Any] | None:
     text = json.dumps(spec)
     out: dict[str, Any] = {
         "secrets": sorted(set(_SECRET.findall(text))),
-        "digest": _digest(manifest, _files(_source(workspace, manifest["id"]))),
+        "digest": _digest(manifest, _own_files(workspace, manifest["id"])),
         "agent_tools": manifest.get("agent_tools") is not False,
     }
     if "command" in spec:
@@ -145,10 +153,10 @@ def _check_target(workspace, spec: dict[str, Any]) -> None:
     for part in spec.get("args", []):
         if HERE in part and (not part.startswith(f"{HERE}/server/") or ".." in Path(part).parts):
             raise _invalid(f"a plugin's own program lies in {HERE}/server/", path=part)
-    root = Path(workspace.dir).resolve()
+    roots = [Path(workspace.dir).resolve(), *(home.root.resolve() for home in plugin_home.homes(workspace))]
     for part in [command, *spec.get("args", [])]:
         path = Path(part.split("=", 1)[-1]).expanduser()
-        if path.is_absolute() and path.resolve().is_relative_to(root):
+        if path.is_absolute() and any(path.resolve().is_relative_to(root) for root in roots):
             raise VerbError(
                 "forbidden",
                 "a plugin server may not run files from the workspace, install it as a program",
@@ -180,17 +188,24 @@ def _write(path: Path, data: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def _source(workspace, plugin_id: str) -> Path:
-    from .plugins import _plugins_root
-
-    return _plugins_root(workspace) / plugin_id
+def agreed_dir(workspace, scope: str, plugin_id: str) -> Path:
+    owner = "user" if scope == "user" else f"ws-{workspace.id}"
+    return Path(workspace.host.dir) / "mcp" / "plugins" / owner / plugin_id
 
 
 def copy_dir(workspace, plugin_id: str) -> Path:
     """Where the agreed copy of a plugin lies.
 
     Agents reach nothing below ``mcp`` (``agents_workspace.denied_paths``)."""
-    return Path(workspace.host.dir) / "mcp" / "plugins" / f"ws-{workspace.id}" / plugin_id
+    return agreed_dir(workspace, plugin_home.scope(workspace, plugin_id), plugin_id)
+
+
+def _reach(workspace, plugin_id: str) -> list[Any]:
+    """The workspaces whose agents have the tools of this plugin."""
+    if plugin_home.scope(workspace, plugin_id) != "user":
+        return [workspace]
+    own = [ws for ws in workspace.host.list_workspaces() if not plugin_home.is_shared(ws)]
+    return own or [workspace]
 
 
 def is_confirmed(workspace, manifest: dict[str, Any]) -> bool:
@@ -208,7 +223,8 @@ def is_changed(workspace, manifest: dict[str, Any]) -> bool:
     """The plugin runs something, and its files are not those agreed to."""
     if server_spec(manifest) is None:
         return False
-    return digest(manifest, _source(workspace, manifest["id"])) != digest(manifest, copy_dir(workspace, manifest["id"]))
+    plugin_id = manifest["id"]
+    return _own_files(workspace, plugin_id) != _files(copy_dir(workspace, plugin_id))
 
 
 def confirm(workspace, manifest: dict[str, Any], accept: Any, caller_class: str) -> None:
@@ -220,43 +236,81 @@ def confirm(workspace, manifest: dict[str, Any], accept: Any, caller_class: str)
     if caller_class == "mcp-agent":
         raise VerbError("forbidden", "only a person may let a plugin run a program")
     plugin_id = manifest["id"]
-    files = _files(_source(workspace, plugin_id))
+    files = _own_files(workspace, plugin_id)
     if accept != _digest(manifest, files):
         raise VerbError("conflict", "confirm what this plugin may do first", {"permissions": permissions(workspace, manifest)})
     target = copy_dir(workspace, plugin_id)
-    config = _config_path(workspace)
     with _FILE_LOCK:
         # Stops the program of an earlier version.
         revoke(workspace, plugin_id)
-        data = _read(config)
         shutil.rmtree(target, ignore_errors=True)
         for name, content in files.items():
             (target / name).parent.mkdir(parents=True, exist_ok=True)
             (target / name).write_bytes(content)
         if manifest.get("agent_tools") is not False:
-            data.setdefault("mcpServers", {})[server_name(plugin_id)] = _bound(workspace, spec, plugin_id)
-            _write(config, data)
+            for ws in _reach(workspace, plugin_id):
+                _set_entry(ws, plugin_id, _bound(ws, spec, plugin_id))
         # Written last: without the manifest there is no agreement.
         _write(target / "plugin.json", manifest)
+
+
+def _set_entry(workspace, plugin_id: str, entry: dict[str, Any] | None) -> None:
+    """Give the agents of a workspace the tools of a plugin, or take them."""
+    config, name = _config_path(workspace), server_name(plugin_id)
+    with _FILE_LOCK:
+        data = _read(config)
+        servers = data.get("mcpServers", {})
+        if servers.get(name) == entry:
+            return
+        if entry is None:
+            servers.pop(name)
+        else:
+            data.setdefault("mcpServers", {})[name] = entry
+        _write(config, data)
+
+
+def refresh(workspace) -> None:
+    """Before a turn: the agent has the tools of exactly those plugins that are
+    on here. They change without anybody touching this workspace, on another
+    computer or because other people joined."""
+    plugin_home.adopt(workspace)
+    on: dict[str, dict[str, Any]] = {}
+    for home in reversed(plugin_home.homes(workspace)):
+        for plugin_id, files in plugin_home.listing(home).items():
+            on.pop(plugin_id, None)
+            try:
+                manifest = json.loads(files["plugin.json"].read_text(encoding="utf-8"))
+                install = json.loads(files["install.json"].read_text(encoding="utf-8")) if "install.json" in files else {}
+                spec = server_spec(manifest)
+                if spec and manifest["id"] == plugin_id and install.get("enabled") and manifest.get("agent_tools") is not False and is_confirmed(workspace, manifest):
+                    on[plugin_id] = _bound(workspace, spec, plugin_id)
+            except (OSError, ValueError, KeyError, AttributeError, TypeError, VerbError):
+                continue
+    prefix = server_name("")
+    for name in list(_read(_config_path(workspace)).get("mcpServers", {})):
+        if name.startswith(prefix) and name[len(prefix):] not in on:
+            _set_entry(workspace, name[len(prefix):], None)
+    for plugin_id, entry in on.items():
+        _set_entry(workspace, plugin_id, entry)
 
 
 def revoke(workspace, plugin_id: str) -> None:
     """Take the agreement away again and stop the server."""
     target = copy_dir(workspace, plugin_id)
-    config = _config_path(workspace)
+    reach = _reach(workspace, plugin_id)
     with _FILE_LOCK:
         try:
             spec = server_spec(json.loads((target / "plugin.json").read_text(encoding="utf-8")))
         except (OSError, ValueError, VerbError):
             spec = None
         shutil.rmtree(target, ignore_errors=True)
-        data = _read(config)
-        if data.get("mcpServers", {}).pop(server_name(plugin_id), None) is not None:
-            _write(config, data)
+        for ws in reach:
+            _set_entry(ws, plugin_id, None)
     if spec is not None:
         from runner import mcp_client
 
-        mcp_client.close_mcp_wire(_expanded(workspace, spec, plugin_id))
+        for ws in reach:
+            mcp_client.close_mcp_wire(_expanded(ws, spec, plugin_id))
 
 
 def _expanded(workspace, spec: dict[str, Any], plugin_id: str) -> dict[str, Any]:

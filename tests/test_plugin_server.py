@@ -8,6 +8,7 @@ import pytest
 from agents_workspace import Host, denied_paths
 
 from klanker.kernel import Kernel
+from klanker.kernel.plugin_home import person
 
 OPERATOR = {"id": "operator", "class": "operator-ui", "grants": ["*"]}
 AGENT = {"id": "agent", "class": "mcp-agent", "grants": ["*"]}
@@ -146,31 +147,28 @@ def test_switching_off_stops_the_server_and_asks_again(host, manifest):
     assert _code(_invoke(kernel, "plugin.enable", {"plugin_id": "demo"})) == "conflict"
 
 
-def test_one_workspace_does_not_switch_on_another(host, manifest):
-    kernel = _kernel(host)
-    _ok(_invoke(kernel, "plugin.install", {"manifest": manifest}, ws="other"))
-    _switch_on(kernel, manifest)
-    assert _text(_sum(kernel)) == "5"
-    assert _code(_sum(kernel, ws="other")) == "missing_capability"
-    _ok(_invoke(kernel, "plugin.uninstall", {"plugin_id": "demo"}, ws="other"))
-    assert _text(_sum(kernel)) == "5"
-
-
-def test_the_server_works_in_the_workspace_of_its_plugin(host, manifest, monkeypatch):
+def test_one_yes_counts_in_all_own_workspaces_and_in_no_shared_one(host, manifest, monkeypatch):
     """One process serves many workspaces, its own environment names only one."""
     monkeypatch.setenv("AGENTS_WORKSPACE", WS)
+    host.create("team", label="team", sync_policy="shared")
     kernel = _kernel(host)
-    for name in (WS, "other"):
-        _switch_on(kernel, manifest, ws=name)
+    for name in ("other", "team"):
+        _ok(_invoke(kernel, "plugin.list", {}, ws=name))
+    _switch_on(kernel, manifest)
     for name in (WS, "other"):
         assert _text(_invoke(kernel, "capability.invoke", {"capability_id": "demo.where", "params": {}}, ws=name)) == name
         assert _config(host, name)["plugin-demo"]["env"]["AGENTS_WORKSPACE"] == name
+    assert _code(_sum(kernel, ws="team")) == "missing_capability"
+    assert _config(host, "team") == {}
+    _ok(_invoke(kernel, "plugin.disable", {"plugin_id": "demo"}, ws="other"))
+    assert _code(_sum(kernel)) == "missing_capability"
+    assert _config(host) == {}
 
 
 def test_a_changed_server_is_never_run(host, manifest):
     kernel = _kernel(host)
     _switch_on(kernel, manifest)
-    path = host.workspace(WS).dir / "plugins" / "demo" / "plugin.json"
+    path = person(host).root / "demo" / "plugin.json"
     path.write_text(json.dumps({**manifest, "server": {"command": "/bin/echo"}}), encoding="utf-8")
     # After a restart the plugin is off, whatever its folder says.
     again = _kernel(host)
@@ -186,8 +184,8 @@ def test_only_the_files_a_person_agreed_to_are_used(host, manifest):
     from klanker.kernel.plugin_server import copy_dir
 
     kernel, ws = _kernel(host), host.workspace(WS)
-    source = ws.dir / "plugins" / "demo" / "dist" / "app.js"
     _ok(_invoke(kernel, "plugin.install", {"manifest": manifest}))
+    source = person(host).root / "demo" / "dist" / "app.js"
     source.parent.mkdir()
     source.write_text("seen", encoding="utf-8")
     digest = _ok(_invoke(kernel, "plugin.get", {"plugin_id": "demo"}))["permissions"]["digest"]
@@ -198,7 +196,7 @@ def test_only_the_files_a_person_agreed_to_are_used(host, manifest):
     _ok(_invoke(kernel, "plugin.enable", {"plugin_id": "demo", "accept": digest}))
     source.write_text("swapped", encoding="utf-8")
     assert (copy_dir(ws, "demo") / "dist" / "app.js").read_text() == "seen"
-    # Agents may write to the workspace, not to the copy.
+    # Agents may write where the plugin lies, not to the copy.
     assert any(copy_dir(ws, "demo").is_relative_to(path) for path in denied_paths(ws))
     _ok(_invoke(kernel, "plugin.disable", {"plugin_id": "demo"}))
     assert not copy_dir(ws, "demo").exists()

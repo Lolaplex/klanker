@@ -49,7 +49,8 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
   const rest = switches.rows.filter((row) => !shown.has(row.id) && `${tr(row.name || row.id)} ${row.id}`.toLowerCase().includes(q));
   const count = visible.length + rest.length;
   const total = ordered.length + switches.rows.filter((row) => !shown.has(row.id)).length;
-  const origin = (row?: SwitchablePlugin) => tr(!row || row.packaged ? "Comes with Klanker" : "Self-made");
+  const origin = (row?: SwitchablePlugin) => tr(row?.waiting ? "Needs your OK on this computer" : !row || row.packaged ? "Comes with Klanker" : "Self-made");
+  const mine = switches.exchange.mine.filter((row) => `${tr(row.name || row.id)} ${row.id}`.toLowerCase().includes(q));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="plugin-gallery">
@@ -236,6 +237,24 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
           )}
           {switches.error ? <p role="alert" className="text-[11px] text-danger">{switches.error}</p> : null}
         </SurfaceSection>
+        {mine.length ? (
+          <SurfaceSection label={tr("Yours, for all here")} count={mine.length}>
+            <p className="mb-2 text-[11px] text-ink-secondary">{tr("Only you see these. Add one and everybody in this workspace can use it. What you saved in it stays with you.")}</p>
+            <ul className="flex flex-col gap-1.5" data-testid="plugin-gallery-mine">
+              {mine.map((row) => (
+                <li key={row.id} className="flex min-h-9 items-center gap-3 rounded-lg border border-subtle bg-surface/60 px-3 py-2">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-main text-ink-secondary">
+                    <RibbonGlyph icon={row.icon ? { kind: "symbol", value: row.icon } : undefined} />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink-primary">{tr(row.name || row.id)}</span>
+                  <button type="button" data-testid={`plugin-share-${row.id}`} disabled={switches.busy === row.id} onClick={() => switches.share(row.id, "workspace")} className={surfaceBtnClass}>
+                    {tr(row.changed ? "Update here" : "Add here")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </SurfaceSection>
+        ) : null}
       </SurfaceShell>
     </div>
   );

@@ -268,6 +268,64 @@ def synced_scope_rows(conn: sqlite3.Connection) -> dict[str, dict[str, dict[str,
     return out
 
 
+def _scope_rows_of(db: Path) -> dict[str, dict[str, dict[str, Any]]]:
+    """Rows of one store file. An unreadable one has none."""
+    if not db.is_file():
+        return {}
+    try:
+        from agents_store.db import connect as store_connect
+
+        conn = store_connect(db)
+        try:
+            return synced_scope_rows(conn)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - an unreadable store loses its synced rows, never the baseline
+        return {}
+
+
+def _personal_rows(workspace) -> dict[str, dict[str, dict[str, Any]]]:
+    """What the plugins of the person saved, for a workspace of their own."""
+    from . import plugin_home
+
+    home = plugin_home.homes(workspace)[0]
+    if home.scope != "user":
+        return {}
+    mine = plugin_home.listing(home)
+    return {scope: keys for scope, keys in _scope_rows_of(home.base / "store.db").items() if scope in mine}
+
+
+def copy_scope(source: Path, target: Path, scope: str) -> None:
+    """Take along what a plugin saved. What is there already stays."""
+    rows = _scope_rows_of(source).get(scope) or {}
+    if not rows:
+        return
+    from agents_store import ingest as store_ingest
+    from agents_store.db import connect as store_connect
+
+    from ..msgsync import _fresh_ord, actor, local_node_id, next_seq
+    from ..store_domains import ensure_domains
+
+    conn = store_connect(target)
+    try:
+        ensure_domains(conn)
+        node = local_node_id()
+        for key, row in rows.items():
+            entity = synced_entity(scope, key)
+            if synced_entity_row(conn, entity) is not None:
+                continue
+            origin = actor("state", node, f"{scope}/{key}")
+            store_ingest.ingest(conn, origin, next_seq(conn, origin), _fresh_ord(conn, node), [
+                (entity, "state:scope", scope, True),
+                (entity, "state:key", key, True),
+                (entity, "state:value", json.dumps(row["value"], separators=(",", ":"), sort_keys=True), True),
+                (entity, "state:rev", "1", True),
+            ])
+        conn.commit()
+    finally:
+        conn.close()
+
+
 class StateStore:
     def __init__(self, host, on_write: Callable[..., None] | None = None):
         self.host = host
@@ -374,11 +432,18 @@ class StateStore:
     # (same ingest op-log lane as map:*/session:* — ops drain to share
     # peers verbatim and merge LWW on the datom ord).
 
-    def _synced_db_path(self, workspace) -> Path:
+    def _synced_db_path(self, workspace, plugin_id: str | None = None) -> Path:
+        """What a plugin saves lies with the plugin: with the person, or in
+        the workspace it was put into."""
+        if plugin_id:
+            from . import plugin_home
+
+            found = plugin_home.find(workspace, plugin_id)
+            if found is not None and found[0].scope == "user":
+                return found[0].base / "store.db"
         return Path(workspace.dir) / "store.db"
 
-    def _synced_conn(self, workspace) -> sqlite3.Connection:
-        db = self._synced_db_path(workspace)
+    def _synced_conn(self, db: Path) -> sqlite3.Connection:
         key = db.resolve(strict=False)
         conn = self._store_conns.get(key)
         if conn is None:
@@ -399,8 +464,9 @@ class StateStore:
 
     def _synced_read(self, workspace, key: str, plugin_id: str | None) -> dict[str, Any]:
         scope = _synced_scope(plugin_id)
-        conn = self._synced_conn(workspace)
-        with self._lock(self._synced_db_path(workspace)):
+        db = self._synced_db_path(workspace, plugin_id)
+        conn = self._synced_conn(db)
+        with self._lock(db):
             row = self._synced_get_row(conn, scope, key)
         if row is None:
             raise VerbError("not_found", "state key not found", {"key": key, "storage_class": "synced-store"})
@@ -428,8 +494,9 @@ class StateStore:
 
         scope = _synced_scope(plugin_id)
         entity = synced_entity(scope, key)
-        conn = self._synced_conn(workspace)
-        with self._lock(self._synced_db_path(workspace)):
+        db = self._synced_db_path(workspace, plugin_id)
+        conn = self._synced_conn(db)
+        with self._lock(db):
             conn.execute("BEGIN IMMEDIATE")
             row: dict[str, Any] | None = None
             try:
@@ -558,19 +625,10 @@ class StateStore:
             # synced-store rows override local-ui rows on a (scope, key)
             # collision: the datom log is the per-user truth; the file pile
             # is the per-device residue.
-            db_path = self._synced_db_path(workspace)
-            if db_path.is_file():
-                try:
-                    from agents_store.db import connect as store_connect
-
-                    conn = store_connect(db_path)
-                    try:
-                        for scope, keys in synced_scope_rows(conn).items():
-                            scopes.setdefault(scope, {}).update(keys)
-                    finally:
-                        conn.close()
-                except Exception:  # noqa: BLE001 - an unreadable store loses its synced rows, never the baseline
-                    pass
+            for scope, keys in _scope_rows_of(self._synced_db_path(workspace)).items():
+                scopes.setdefault(scope, {}).update(keys)
+            for scope, keys in _personal_rows(workspace).items():
+                scopes[scope] = keys
             if scopes:
                 snapshot[workspace_id] = scopes
         return snapshot
@@ -592,8 +650,9 @@ class StateStore:
     def current_rev(self, workspace, storage_class: str, key: str, plugin_id: str | None) -> int:
         if storage_class == "synced-store":
             scope = _synced_scope(plugin_id)
-            conn = self._synced_conn(workspace)
-            with self._lock(self._synced_db_path(workspace)):
+            db = self._synced_db_path(workspace, plugin_id)
+            conn = self._synced_conn(db)
+            with self._lock(db):
                 row = self._synced_get_row(conn, scope, key)
             return int(row["rev"]) if row is not None else 0
         path = self.path_for(workspace, storage_class, plugin_id)

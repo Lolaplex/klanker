@@ -15,6 +15,7 @@ import pytest
 from agents_workspace import Host, domain_storage_class
 
 from klanker.kernel import Kernel
+from klanker.kernel.plugin_home import person
 from klanker.kernel.capabilities import CapabilityRegistry
 from klanker.kernel.errors import VerbError
 from klanker.kernel.state import (
@@ -183,7 +184,7 @@ def test_disabled_provider_is_invisible(tmp_path, monkeypatch):
 
 def test_workspace_scoped_provider_isolation(tmp_path, monkeypatch):
     host = _host(tmp_path, monkeypatch)
-    host.create("ws-other", label="other")
+    host.create("ws-other", label="other", sync_policy="shared")
     kernel = _kernel(host)
     _ok(_invoke(kernel, "plugin.install", {"manifest": _manifest("plug.a", provides=[_provides("t.ws")])}))
     _ok(_invoke(kernel, "plugin.enable", {"plugin_id": "plug.a"}))
@@ -329,7 +330,7 @@ def test_plugin_baseline_hydrates_from_durable_state(tmp_path, monkeypatch):
     baseline = kernel2.hub.baseline_event("plugin")
     rows = baseline["data"]["plugins"][WS]
     assert rows["plug.durable"]["enabled"] is True
-    assert rows["plug.durable"]["origin"] == "workspace"
+    assert rows["plug.durable"]["origin"] == "user"
     # And the enabled provider is resolvable after restart.
     resolution = _ok(_invoke(kernel2, "capability.resolve", {"capability_id": "t.d"}))
     assert resolution["status"] == "ok"
@@ -381,9 +382,8 @@ def test_a_subscriber_hears_only_the_topics_it_asked_for(tmp_path, monkeypatch):
 def test_plugin_install_writes_durable_rows_and_uninstall_reverses(tmp_path, monkeypatch):
     host = _host(tmp_path, monkeypatch)
     kernel = _kernel(host)
-    ws = host.workspace(WS)
     _ok(_invoke(kernel, "plugin.install", {"manifest": _manifest("plug.files", provides=[_provides("t.f")])}))
-    plugin_dir = ws.dir / "plugins" / "plug.files"
+    plugin_dir = person(host).root / "plug.files"
     assert (plugin_dir / "plugin.json").is_file()
     assert json.loads((plugin_dir / "install.json").read_text())["enabled"] is False
 
@@ -398,12 +398,11 @@ def test_plugin_install_writes_durable_rows_and_uninstall_reverses(tmp_path, mon
 def test_plugin_reload_replaces_manifest_and_keeps_enabled(tmp_path, monkeypatch):
     host = _host(tmp_path, monkeypatch)
     kernel = _kernel(host)
-    ws = host.workspace(WS)
     _ok(_invoke(kernel, "plugin.install", {"manifest": _manifest("plug.reload", provides=[_provides("t.r", shape="a")])}))
     _ok(_invoke(kernel, "plugin.enable", {"plugin_id": "plug.reload"}))
     # Rewrite the on-disk manifest with a version bump + identical provides.
     manifest = _manifest("plug.reload", provides=[_provides("t.r", shape="a")], version="1.0.1")
-    (ws.dir / "plugins" / "plug.reload" / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (person(host).root / "plug.reload" / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
     result = _ok(_invoke(kernel, "plugin.reload", {"plugin_id": "plug.reload"}))
     assert result["reloaded"] is True
     row = _ok(_invoke(kernel, "plugin.get", {"plugin_id": "plug.reload"}))["plugin"]

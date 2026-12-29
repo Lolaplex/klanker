@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import http_pool
+from . import calendar_http, http_pool
 from .outbound import outbound_headers
 
 log = logging.getLogger(__name__)
@@ -2932,7 +2932,7 @@ def _handle_token_query(h: Any, token: str) -> bool:
 
 
 def _serve_plugin_dist(h: Any, path: str, query: dict[str, str]) -> bool:
-    """``/plugins/<id>@<ws>/dist/*`` -> ``<ws>/plugins/<id>/dist/``.
+    """``/plugins/<id>@<ws>/dist/*`` -> the plugin as that workspace has it.
 
     The workspace is part of the path, so files a page loads by a relative
     address come from the same workspace. Without it the request maps like the
@@ -2946,8 +2946,11 @@ def _serve_plugin_dist(h: Any, path: str, query: dict[str, str]) -> bool:
     if tail != "dist" and not tail.startswith("dist/"):
         h.send_error(404)
         return True
+    from agents_workspace.fileoverlay import projection_root
+
+    from .kernel import plugin_home
     from .kernel.plugin_server import copy_dir
-    from .kernel.plugins import MANIFEST_FILENAME, _PLUGIN_ID_RE, _plugins_root
+    from .kernel.plugins import MANIFEST_FILENAME, _PLUGIN_ID_RE
 
     if not _PLUGIN_ID_RE.match(plugin_id):
         h.send_error(400, f"invalid plugin id: {plugin_id!r}")
@@ -2957,17 +2960,19 @@ def _serve_plugin_dist(h: Any, path: str, query: dict[str, str]) -> bool:
     except Exception:  # noqa: BLE001 - unresolvable selector is a 404
         h.send_error(404, "unknown workspace")
         return True
-    plugin_dir = _plugins_root(ws) / plugin_id
-    # An "installed" plugin is a manifest-bearing dir, matching
-    # PluginManager._scan_workspace — a bare/stray dir is not servable.
-    if not plugin_dir.is_dir() \
-            or not (plugin_dir / MANIFEST_FILENAME).is_file():
+    found = plugin_home.find(ws, plugin_id)
+    if found is None:
         h.send_error(404, "unknown plugin")
         return True
     # A plugin that may run something shows only the files that were agreed to.
-    agreed = copy_dir(ws, plugin_id)
-    if (agreed / MANIFEST_FILENAME).is_file():
-        plugin_dir = agreed
+    plugin_dir = copy_dir(ws, plugin_id)
+    if not (plugin_dir / MANIFEST_FILENAME).is_file():
+        # Its files may be split between this computer and what others sent.
+        home, files = found
+        plugin_dir = home.root / plugin_id
+        path = files.get(f"dist/{tail[len('dist'):].strip('/') or 'index.html'}")
+        if path is not None and not path.is_relative_to(plugin_dir):
+            plugin_dir = projection_root(home.root) / plugin_id
     _serve_jailed(h, plugin_dir / "dist", tail[len("dist"):],
                   csp=_plugin_csp(h, folder))
     return True
@@ -4771,8 +4776,18 @@ def handler_class(base: type) -> type:
                 return super()._run_turn(turn_kwargs)
             return legacy_turns.run_unary_turn(self, turn_kwargs)
 
+        def _calendar(self) -> None:
+            if not calendar_http.handle(self):
+                fn = getattr(super(), f"do_{self.command}", None)
+                if fn is not None:
+                    fn()
+                else:
+                    self.send_error(501)
+
+        do_OPTIONS = do_PROPFIND = do_PROPPATCH = do_REPORT = do_HEAD = _calendar
+
         def do_GET(self) -> None:
-            if not _dispatch(self, "GET"):
+            if not calendar_http.handle(self) and not _dispatch(self, "GET"):
                 super().do_GET()
 
         def do_POST(self) -> None:
@@ -4780,7 +4795,7 @@ def handler_class(base: type) -> type:
                 super().do_POST()
 
         def do_PUT(self) -> None:
-            if not _dispatch(self, "PUT"):
+            if not calendar_http.handle(self) and not _dispatch(self, "PUT"):
                 fn = getattr(super(), "do_PUT", None)
                 if fn is not None:
                     fn()
@@ -4796,7 +4811,7 @@ def handler_class(base: type) -> type:
                     self.send_error(501)
 
         def do_DELETE(self) -> None:
-            if not _dispatch(self, "DELETE"):
+            if not calendar_http.handle(self) and not _dispatch(self, "DELETE"):
                 super().do_DELETE()
 
     return KlankerMgmtHandler

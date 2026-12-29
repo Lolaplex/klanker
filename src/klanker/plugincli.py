@@ -15,9 +15,10 @@ import shutil
 import sys
 from pathlib import Path
 
-from .kernel import plugin_packages, plugin_server
+from .kernel import plugin_home, plugin_packages, plugin_server
 from .kernel.errors import VerbError
 from .kernel.plugins import INSTALL_FILENAME, MANIFEST_FILENAME, PluginManager
+from .ufilesync import travels
 
 KIT = Path(__file__).with_name("plugin_kit")
 # Where agents write, below their working folder.
@@ -66,6 +67,9 @@ def validate_dir(plugin_dir: Path) -> list[str]:
         if plugin_server.HERE in arg and not Path(arg.replace(plugin_server.HERE, str(plugin_dir))).is_file():
             problems.append(f"server file {arg} not found")
     problems += _window_problems(plugin_dir)
+    for name, data in plugin_server._files(plugin_dir).items():
+        if not travels("plugins", f"{plugin_dir.name}/{name}", len(data)):
+            problems.append(f"{name}: this file would not reach the person's other computers, make it smaller than 1 MB or give it another name")
     kind = _render_kind(manifest)
     contributions = manifest.get("contributions") or {}
     if contributions and not isinstance(contributions, dict):
@@ -117,7 +121,7 @@ def _build(ws, step: str, args) -> int:
 
     workdir = Path(Workspace.from_env().workdir)
     draft = workdir / DRAFTS / args.id
-    kept = Path(ws.plugins) / args.id
+    kept = plugin_home.find(ws, args.id)
     if step == "save":
         if not draft.is_dir():
             raise VerbError("not_found", f"no draft in {DRAFTS}/{args.id}, start with new or open")
@@ -128,16 +132,19 @@ def _build(ws, step: str, args) -> int:
             # An agent gets to see only stderr of a failed call.
             print("\n".join(["Not saved. Fix this and save again:", *problems]), file=sys.stderr)
             return 1
-        save_draft(draft, kept)
+        save_draft(draft, kept[0] if kept else plugin_home.write_home(ws))
         print("Saved. The person switches it on in the Workshop. To change it again, open it first.")
         return 0
     if step == "open":
-        if not (kept / MANIFEST_FILENAME).is_file():
-            raise VerbError("not_found", f"there is no plugin {args.id} in this workspace")
+        if kept is None:
+            raise VerbError("not_found", f"there is no plugin {args.id} here")
         if not draft.exists():
-            shutil.copytree(kept, draft, ignore=shutil.ignore_patterns(INSTALL_FILENAME, "state.json", "__pycache__"))
+            for name, path in kept[1].items():
+                if name != INSTALL_FILENAME:
+                    (draft / name).parent.mkdir(parents=True, exist_ok=True)
+                    (draft / name).write_bytes(path.read_bytes())
     else:
-        if (kept / MANIFEST_FILENAME).is_file():
+        if kept is not None:
             raise VerbError("conflict", f"{args.id} exists already, open it to change it")
         new_dir(draft, args.name, args.program == "true")
     print((KIT / "GUIDE.md").read_text(encoding="utf-8"))
@@ -148,25 +155,13 @@ def _build(ws, step: str, args) -> int:
     return 0
 
 
-def save_draft(draft: Path, kept: Path) -> None:
+def save_draft(draft: Path, home: plugin_home.Home) -> None:
     """Swap the draft in as a whole. Whether it is on stays as it was."""
-    from .kernel.plugin_server import _files
-
-    files = {**_files(draft), MANIFEST_FILENAME: (draft / MANIFEST_FILENAME).read_bytes()}
-    for name in (INSTALL_FILENAME, "state.json"):
-        if (kept / name).is_file():
-            files[name] = (kept / name).read_bytes()
-    fresh, old = (kept.with_name(f".{part}-{kept.name}-{os.getpid()}") for part in ("staging", "residue"))
-    try:
-        for name, data in files.items():
-            (fresh / name).parent.mkdir(parents=True, exist_ok=True)
-            (fresh / name).write_bytes(data)
-        if kept.exists():
-            os.replace(kept, old)
-        os.replace(fresh, kept)
-    finally:
-        shutil.rmtree(fresh, ignore_errors=True)
-        shutil.rmtree(old, ignore_errors=True)
+    files = {**plugin_server._files(draft), MANIFEST_FILENAME: (draft / MANIFEST_FILENAME).read_bytes()}
+    before = plugin_home.listing(home).get(draft.name) or {}
+    if INSTALL_FILENAME in before:
+        files[INSTALL_FILENAME] = before[INSTALL_FILENAME].read_bytes()
+    plugin_home.save(home, draft.name, files)
     shutil.rmtree(draft)
 
 
@@ -267,16 +262,7 @@ def main(args) -> int:
                     print(f"  FAIL {p}", file=sys.stderr)
                 return 1
             manifest = json.loads((plugin_dir / MANIFEST_FILENAME).read_text(encoding="utf-8"))
-            result = mgr.install(ws, manifest, source="local")
-            plugin_id = result["plugin_id"]
-            # The manifest lands via install(); the bundle payload follows —
-            # dist/ is data, not part of the validated manifest write.
-            dist_src = plugin_dir / "dist"
-            if dist_src.is_dir():
-                dist_dst = ws.dir / "plugins" / plugin_id / "dist"
-                if dist_dst.exists():
-                    shutil.rmtree(dist_dst)
-                shutil.copytree(dist_src, dist_dst)
+            result = mgr.install(ws, manifest, source="local", files=plugin_server._files(plugin_dir))
             print(json.dumps(result, indent=2))
             return 0
         if sub == "enable":

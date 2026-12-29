@@ -137,6 +137,22 @@ test("every plugin is listed once, with its icon, whether it is on or not", asyn
   page.done();
 });
 
+test("in a shared workspace a person adds their plugin for all, or takes one", async () => {
+  const calls = server();
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const res = await answer(url, init);
+    if ((JSON.parse(String(init?.body)) as Call).verb !== "plugin.list") return res;
+    const body = await res.json() as { result: object };
+    return new Response(JSON.stringify({ ...body, result: { ...body.result, mine: [{ id: "water", name: "Water", version: "1", trust_tier: "L2", enabled: true }], theirs: ["demo"] } }), { status: 200 });
+  }) as typeof fetch;
+  const page = await mount();
+  await page.click("plugin-share-water");
+  await page.click("plugin-take-demo");
+  assert.deepEqual(calls.filter((c) => c.verb === "plugin.share").map((c) => c.params), [{ plugin_id: "water", to: "workspace" }, { plugin_id: "demo", to: "user" }]);
+  page.done();
+});
+
 test("changed files of a running plugin are agreed to again", async () => {
   const calls = server({ runs: "demo", secrets: [], digest: "new" }, false, { enabled: true, changed: true });
   const page = await mount(gallery([demoEntry]));

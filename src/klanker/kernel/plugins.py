@@ -1,8 +1,8 @@
-"""Workspace plugin lifecycle for abi/v1 ``plugin.*`` verbs.
+"""Plugin lifecycle for abi/v1 ``plugin.*`` verbs.
 
 Implements the storage half of abi/v1 §5.8: ``plugin/v1`` manifest
-validation, atomic install into the ``plugins`` workspace domain
-(``<ws>/plugins/<id>/plugin.json``), ``provides`` rows registered into the
+validation, atomic install into the collection of the person or a shared
+workspace (``plugin_home``), ``provides`` rows registered into the
 capability registry, and collision-before-side-effects — an identical
 capability declaration dedupes while a same-id different-shape declaration
 fails the install loud, before anything is written or registered.
@@ -22,41 +22,36 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
-import shutil
 import threading
 from pathlib import Path
 from typing import Any
 
-from . import plugin_packages, plugin_server
+from . import plugin_home, plugin_packages, plugin_server
 from .callers import is_plugin
 from .capabilities import CapabilityRegistry
 from .compiled_ir import L1_RUNTIME_URL_PREFIXES, verify_compiled_ir
 from .errors import VerbError
 from .events import deepcopy_json
+from .plugin_home import INSTALL_FILENAME, MANIFEST_FILENAME
 
 log = logging.getLogger(__name__)
 
 _PLUGIN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _TRUST_TIERS = {"L0", "L1", "L2"}
-MANIFEST_FILENAME = "plugin.json"
-INSTALL_FILENAME = "install.json"
 DESIGN_FILENAME = "design.json"
 
 
-def _plugins_root(workspace) -> Path:
-    plugins = getattr(workspace, "plugins", None)
-    if plugins is not None:
-        return Path(plugins)
-    return Path(workspace.dir) / "plugins"
+def _json_bytes(obj: dict[str, Any]) -> bytes:
+    return json.dumps(obj, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
 
-def _atomic_write_json(path: Path, obj: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp-{os.getpid()}-{threading.get_ident()}")
-    tmp.write_bytes(json.dumps(obj, separators=(",", ":"), sort_keys=True).encode("utf-8"))
-    os.replace(tmp, path)
+def _newer(version: str, than: str) -> bool:
+    """Two computers may have different packages, the older one does not win."""
+    def parts(text: str) -> list[int]:
+        return [int(n) for n in re.findall(r"\d+", text)]
+
+    return parts(version) > parts(than)
 
 
 def _icon(manifest: dict[str, Any]) -> str:
@@ -142,31 +137,27 @@ class PluginManager:
         return obj if isinstance(obj, dict) else None
 
     def _scan_workspace(self, workspace) -> dict[str, dict[str, Any]]:
-        root = _plugins_root(workspace)
         found: dict[str, dict[str, Any]] = {}
-        if not root.is_dir():
-            return found
-        for entry in sorted(root.iterdir()):
-            # Dot-prefixed entries are staging/residue dirs from the atomic
-            # install swap — never loadable plugins (manifest ids start
-            # [A-Za-z0-9]).
-            if not entry.is_dir() or entry.name.startswith("."):
-                continue
-            manifest = self._read_json(entry / MANIFEST_FILENAME)
-            if manifest is None or not isinstance(manifest.get("id"), str):
-                continue
-            install = self._read_json(entry / INSTALL_FILENAME) or {}
-            found[manifest["id"]] = {
-                "manifest": manifest,
-                "row": {
-                    "id": manifest["id"],
+        for home in plugin_home.homes(workspace):
+            for folder, files in plugin_home.listing(home).items():
+                manifest = self._read_json(files[MANIFEST_FILENAME])
+                if manifest is None or manifest.get("id") != folder or folder in found:
+                    continue
+                install = (self._read_json(files[INSTALL_FILENAME]) if INSTALL_FILENAME in files else None) or {}
+                on = bool(install.get("enabled", False))
+                # "On" travels to other computers, the agreement does not. And
+                # agents may write there, but they cannot agree.
+                agreed = plugin_server.is_confirmed(workspace, manifest)
+                row = {
+                    "id": folder,
                     "version": str(manifest.get("version") or ""),
                     "trust_tier": str(manifest.get("trust_tier") or ""),
-                    # The folder is writable for agents, the confirmation is not.
-                    "enabled": bool(install.get("enabled", False)) and plugin_server.is_confirmed(workspace, manifest),
-                    "origin": "workspace",
-                },
-            }
+                    "enabled": on and agreed,
+                    "origin": home.scope,
+                }
+                if on and not agreed:
+                    row["waiting"] = True
+                found[folder] = {"manifest": manifest, "row": row}
         return found
 
     def ensure_workspace(self, workspace) -> dict[str, dict[str, Any]]:
@@ -175,6 +166,7 @@ class PluginManager:
         with self._lock:
             if workspace_id in self._loaded:
                 return self._loaded[workspace_id]
+            plugin_home.adopt(workspace)
             table = self._scan_workspace(workspace)
             self._loaded[workspace_id] = table
             self._provides.setdefault(workspace_id, {})
@@ -314,7 +306,7 @@ class PluginManager:
             )
         return verify_compiled_ir(manifest, design, runtime_url_prefixes=self.runtime_url_prefixes)
 
-    def _reverify_l1(self, plugin_dir: Path, manifest: dict[str, Any]) -> None:
+    def _reverify_l1(self, files: dict[str, Path], manifest: dict[str, Any]) -> None:
         """Re-run the L1 gate against the persisted IR and on-disk artifacts.
 
         ``plugin.reload`` trusts nothing: the manifest's ``ir_sha256`` must
@@ -322,14 +314,13 @@ class PluginManager:
         under ``dist/`` must byte-equal the freshly derived output — a
         tampered manifest or a doctored artifact refuses loud.
         """
-        design_path = plugin_dir / DESIGN_FILENAME
         try:
-            design_bytes = design_path.read_bytes()
-        except OSError as exc:
+            design_bytes = files[DESIGN_FILENAME].read_bytes()
+        except (KeyError, OSError) as exc:
             raise VerbError(
                 "internal",
                 "installed L1 plugin is missing its canonical IR (design.json)",
-                {"check": "design.missing", "plugin_dir": str(plugin_dir)},
+                {"check": "design.missing", "plugin_id": manifest.get("id")},
             ) from exc
         try:
             design = json.loads(design_bytes.decode("utf-8"))
@@ -340,12 +331,7 @@ class PluginManager:
                 {"check": "design.parse", "error": str(exc)[:200]},
             ) from exc
         expected_files, _provenance, _ir = self._verify_l1(manifest, source="compiled-ir", design=design)
-        dist = plugin_dir / "dist"
-        actual = {
-            str(path.relative_to(dist)).replace("\\", "/"): path
-            for path in dist.rglob("*")
-            if path.is_file()
-        } if dist.is_dir() else {}
+        actual = {name[len("dist/"):]: path for name, path in files.items() if name.startswith("dist/")}
         missing = sorted(set(expected_files) - set(actual))
         extra = sorted(set(actual) - set(expected_files))
         mismatched = sorted(
@@ -364,7 +350,7 @@ class PluginManager:
                 },
             )
 
-    def install(self, workspace, manifest: Any, audit=None, source: Any = None, design: Any = None) -> dict[str, Any]:
+    def install(self, workspace, manifest: Any, audit=None, source: Any = None, design: Any = None, files: dict[str, bytes] | None = None) -> dict[str, Any]:
         manifest = self.validate_manifest(manifest)
         plugin_id = manifest["id"]
         workspace_id = str(getattr(workspace, "id", "") or "")
@@ -386,48 +372,25 @@ class PluginManager:
                 {"check": "provenance.source", "trust_tier": manifest["trust_tier"]},
             )
         self._check_provides_collisions(workspace_id, declarations, audit=audit)
-        plugin_dir = _plugins_root(workspace) / plugin_id
-        staging = plugin_dir.with_name(f".staging-{plugin_id}-{os.getpid()}-{threading.get_ident()}")
-        residue: Path | None = None
-        try:
-            install_row: dict[str, Any] = {"enabled": False}
-            if provenance is not None:
-                install_row["provenance"] = provenance
-            _atomic_write_json(staging / MANIFEST_FILENAME, manifest)
-            _atomic_write_json(staging / INSTALL_FILENAME, install_row)
-            if ir_bytes is not None:
-                (staging / DESIGN_FILENAME).write_bytes(ir_bytes)
-            if derived_files is not None:
-                for rel_path, data in sorted(derived_files.items()):
-                    target = staging / "dist" / rel_path
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(data)
-            # Stage-then-swap: an uninstall may have left a residue dir (the
-            # reversible teardown keeps dist assets); move it aside, swap the
-            # complete new tree in, then drop the residue.
-            if plugin_dir.exists():
-                residue = plugin_dir.with_name(f".residue-{plugin_id}-{os.getpid()}-{threading.get_ident()}")
-                os.replace(plugin_dir, residue)
-            try:
-                os.replace(staging, plugin_dir)
-            except BaseException:
-                if residue is not None:
-                    try:
-                        os.replace(residue, plugin_dir)
-                    except OSError:
-                        pass
-                raise
-        except BaseException:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
-        if residue is not None:
-            shutil.rmtree(residue, ignore_errors=True)
+        install_row: dict[str, Any] = {"enabled": False}
+        if provenance is not None:
+            install_row["provenance"] = provenance
+        home = plugin_home.write_home(workspace)
+        content = {
+            **(files or {}),
+            MANIFEST_FILENAME: _json_bytes(manifest),
+            INSTALL_FILENAME: _json_bytes(install_row),
+            **{f"dist/{name}": data for name, data in (derived_files or {}).items()},
+        }
+        if ir_bytes is not None:
+            content[DESIGN_FILENAME] = ir_bytes
+        plugin_home.save(home, plugin_id, content)
         row = {
             "id": plugin_id,
             "version": str(manifest["version"]),
             "trust_tier": str(manifest["trust_tier"]),
             "enabled": False,
-            "origin": "workspace",
+            "origin": home.scope,
         }
         table[plugin_id] = {"manifest": deepcopy_json(manifest), "row": row}
         self._register_provides(
@@ -438,6 +401,7 @@ class PluginManager:
             provides=self._provides[workspace_id],
             owners=self._provides_owners[workspace_id],
         )
+        self._spread(workspace, plugin_id)
         result: dict[str, Any] = {"installed": True, "plugin_id": plugin_id, "enabled": False}
         if provenance is not None:
             result["provenance"] = deepcopy_json(provenance)
@@ -460,7 +424,7 @@ class PluginManager:
                     row["changed"] = plugin_server.is_changed(workspace, record["manifest"])
                 except (VerbError, OSError):
                     row["changed"] = True
-            if source is not None and str(source["manifest"]["version"]) != row["version"]:
+            if source is not None and _newer(str(source["manifest"]["version"]), row["version"]):
                 row["update"] = str(source["manifest"]["version"])
             rows.append(row)
         for plugin_id, source in sorted(packaged.items()):
@@ -470,33 +434,39 @@ class PluginManager:
         return {"plugins": rows, "available": offered}
 
     def _sync(self, workspace) -> None:
-        """Take in what an agent built or changed in the plugins folder."""
+        """Take in what an agent built or another computer sent."""
+        plugin_home.adopt(workspace)
         table = self._table(workspace)
-        for plugin_id, found in self._scan_workspace(workspace).items():
+        workspace_id = str(getattr(workspace, "id", "") or "")
+        found = self._scan_workspace(workspace)
+        for plugin_id in [known for known in table if known not in found]:
+            self._forget(workspace, plugin_id)
+        for plugin_id, record in found.items():
             known = table.get(plugin_id)
-            if known is not None and known["manifest"] == found["manifest"]:
+            if known is not None and known["manifest"] == record["manifest"]:
+                if known["row"] != record["row"]:
+                    known["row"].clear()
+                    known["row"].update(record["row"])
+                    self.capabilities.set_provider_enabled(f"plugin.{plugin_id}", record["row"]["enabled"], workspace_id)
                 continue
             try:
                 if known is not None:
                     self.reload(workspace, plugin_id)
                     continue
-                manifest = self.validate_manifest(found["manifest"])
+                manifest = self.validate_manifest(record["manifest"])
                 declarations = self._capability_declarations(manifest)
-                if not (_plugins_root(workspace) / plugin_id / MANIFEST_FILENAME).is_file():
-                    continue  # the folder has another name than the plugin
                 if manifest["trust_tier"] == "L1":
-                    self._reverify_l1(_plugins_root(workspace) / plugin_id, manifest)
-                workspace_id = str(getattr(workspace, "id", "") or "")
+                    self._reverify_l1(plugin_home.find(workspace, plugin_id)[1], manifest)
                 self._check_provides_collisions(workspace_id, declarations)
             except VerbError as exc:
                 log.warning("plugin %s in workspace %s ignored: %s", plugin_id, workspace.id, exc)
                 continue
-            table[plugin_id] = found
+            table[plugin_id] = record
             self._register_provides(
                 workspace,
                 plugin_id,
                 declarations,
-                enabled=found["row"]["enabled"],
+                enabled=record["row"]["enabled"],
                 provides=self._provides[workspace_id],
                 owners=self._provides_owners[workspace_id],
             )
@@ -510,11 +480,61 @@ class PluginManager:
         if plugin_id in self._table(workspace):
             self.disable(workspace, plugin_id)
             self.uninstall(workspace, plugin_id)
-        result = self.install(workspace, source["manifest"], audit=audit, source="package")
-        dist = source["folder"] / "dist"
-        if dist.is_dir():
-            shutil.copytree(dist, _plugins_root(workspace) / plugin_id / "dist", dirs_exist_ok=True)
-        return result
+        files = plugin_server._files(source["folder"])
+        return self.install(workspace, source["manifest"], audit=audit, source="package", files=files)
+
+    # ------------------------------------------------------------------
+    # between a person and a shared workspace
+
+    def exchange(self, workspace) -> dict[str, Any]:
+        """``mine``: plugins of the person that this shared workspace does not
+        have, or has in another state. ``theirs``: those only it has."""
+        if not plugin_home.is_shared(workspace):
+            return {}
+        home = plugin_home.person(self.host)
+        mine = plugin_home.listing(home) if home else {}
+        here = plugin_home.listing(plugin_home.of_workspace(workspace))
+        out = []
+        for plugin_id, files in mine.items():
+            manifest = self._read_json(files[MANIFEST_FILENAME])
+            if manifest is None or manifest.get("id") != plugin_id:
+                continue
+            if plugin_id in here and self._content(files) == self._content(here[plugin_id]):
+                continue
+            out.append({
+                "id": plugin_id,
+                "name": str(manifest.get("name") or plugin_id),
+                "version": str(manifest.get("version") or ""),
+                "icon": _icon(manifest),
+                "changed": plugin_id in here,
+            })
+        return {"mine": out, "theirs": sorted(set(here) - set(mine))}
+
+    @staticmethod
+    def _content(files: dict[str, Path]) -> dict[str, bytes]:
+        return {name: path.read_bytes() for name, path in files.items() if name != INSTALL_FILENAME}
+
+    def share(self, workspace, plugin_id: str, to: Any) -> dict[str, Any]:
+        """Copy a plugin from the person into a shared workspace, or back.
+
+        What it saved stays where it is. Everybody who runs a program with it
+        agrees to that on their own computer."""
+        if to not in ("workspace", "user"):
+            raise VerbError("invalid_request", "share a plugin to workspace or user")
+        if not plugin_home.is_shared(workspace):
+            raise VerbError("invalid_request", "this workspace has nobody to share with")
+        mine, here = plugin_home.person(self.host, create=True), plugin_home.of_workspace(workspace)
+        if mine is None:
+            raise VerbError("missing_capability", "this computer has no owner")
+        source, target = (mine, here) if to == "workspace" else (here, mine)
+        files = plugin_home.listing(source).get(plugin_id)
+        if files is None:
+            raise VerbError("not_found", "plugin not found", {"plugin_id": plugin_id})
+        plugin_server._files(source.root / plugin_id)  # refuses links
+        content = {**self._content(files), INSTALL_FILENAME: _json_bytes({"enabled": True})}
+        plugin_home.save(target, plugin_id, content)
+        self._sync(workspace)
+        return {"plugin_id": plugin_id, "to": to}
 
     def get(self, workspace, plugin_id: str) -> dict[str, Any]:
         record = self._table(workspace).get(plugin_id)
@@ -531,11 +551,16 @@ class PluginManager:
         if record is None:
             raise VerbError("not_found", "plugin not found", {"plugin_id": plugin_id})
         record["row"]["enabled"] = enabled
-        install_path = _plugins_root(workspace) / plugin_id / INSTALL_FILENAME
-        row = self._read_json(install_path) or {}
+        record["row"].pop("waiting", None)
+        found = plugin_home.find(workspace, plugin_id)
+        if found is None:
+            raise VerbError("not_found", "plugin not found", {"plugin_id": plugin_id})
+        home, files = found
+        row = (self._read_json(files[INSTALL_FILENAME]) if INSTALL_FILENAME in files else None) or {}
         row["enabled"] = enabled
-        _atomic_write_json(install_path, row)
+        plugin_home.write(home, plugin_id, INSTALL_FILENAME, _json_bytes(row))
         self.capabilities.set_provider_enabled(f"plugin.{plugin_id}", enabled, str(getattr(workspace, "id", "") or ""))
+        self._spread(workspace, plugin_id)
         return {"plugin_id": plugin_id, "enabled": enabled}
 
     def enable(self, workspace, plugin_id: str, accept: Any = None, caller_class: str = "cli") -> dict[str, Any]:
@@ -554,8 +579,30 @@ class PluginManager:
         record = table.get(plugin_id)
         if record is None:
             raise VerbError("not_found", "plugin not found", {"plugin_id": plugin_id})
-        workspace_id = str(getattr(workspace, "id", "") or "")
         plugin_server.revoke(workspace, plugin_id)
+        # Reversible teardown: registration + manifest disappear.  What the
+        # plugin saved and its dist assets stay on disk — deleting plugin data
+        # on uninstall is a separate destructive op.
+        found = plugin_home.find(workspace, plugin_id)
+        if found is not None:
+            plugin_home.drop(found[0], plugin_id, {MANIFEST_FILENAME, INSTALL_FILENAME})
+        self._forget(workspace, plugin_id)
+        self._spread(workspace, plugin_id)
+        return {"plugin_id": plugin_id, "uninstalled": True}
+
+    def _spread(self, workspace, plugin_id: str) -> None:
+        """A plugin of the person changed: their other workspaces show it too."""
+        if plugin_home.is_shared(workspace):
+            return
+        for other in [known for known in self._loaded if known != str(getattr(workspace, "id", "") or "")]:
+            try:
+                self._sync(self.host.workspace(other))
+            except Exception:  # noqa: BLE001 - a workspace that is gone is no reason to fail here
+                log.debug("workspace %s does not show plugin %s yet", other, plugin_id, exc_info=True)
+
+    def _forget(self, workspace, plugin_id: str) -> None:
+        record = self._table(workspace).pop(plugin_id)
+        workspace_id = str(getattr(workspace, "id", "") or "")
         self.capabilities.unregister_provider(f"plugin.{plugin_id}", workspace_id)
         owners = self._provides_owners.get(workspace_id, {})
         provides = self._provides.get(workspace_id, {})
@@ -570,30 +617,20 @@ class PluginManager:
             else:
                 owners.pop(cap_id, None)
                 provides.pop(cap_id, None)
-        # Reversible teardown: registration + manifest disappear.  The
-        # plugin's local-ui state.json and any dist assets stay on disk —
-        # deleting plugin data on uninstall is a separate destructive op.
-        for name in (MANIFEST_FILENAME, INSTALL_FILENAME):
-            try:
-                (_plugins_root(workspace) / plugin_id / name).unlink()
-            except OSError:
-                pass
-        del table[plugin_id]
-        return {"plugin_id": plugin_id, "uninstalled": True}
 
     def reload(self, workspace, plugin_id: str, audit=None) -> dict[str, Any]:
         record = self._table(workspace).get(plugin_id)
         if record is None:
             raise VerbError("not_found", "plugin not found", {"plugin_id": plugin_id})
-        manifest = self._read_json(_plugins_root(workspace) / plugin_id / MANIFEST_FILENAME)
+        found = plugin_home.find(workspace, plugin_id)
+        manifest = self._read_json(found[1][MANIFEST_FILENAME]) if found else None
         if manifest is None:
             raise VerbError("internal", "installed plugin manifest is unreadable", {"plugin_id": plugin_id})
         manifest = self.validate_manifest(manifest)
         if manifest["id"] != plugin_id:
             raise VerbError("invalid_request", "on-disk plugin manifest id changed", {"plugin_id": plugin_id})
-        plugin_dir = _plugins_root(workspace) / plugin_id
         if manifest["trust_tier"] == "L1":
-            self._reverify_l1(plugin_dir, manifest)
+            self._reverify_l1(found[1], manifest)
         declarations = self._capability_declarations(manifest)
         # Re-registration dedupes identical declarations; a drifted shape is a
         # collision surfaced loud rather than silently re-declared.
@@ -626,8 +663,11 @@ class PluginManager:
         record["row"]["version"] = str(manifest["version"])
         record["row"]["trust_tier"] = str(manifest["trust_tier"])
         if record["row"]["enabled"] and not plugin_server.is_confirmed(workspace, manifest):
-            # Another server than the one that was agreed to: ask again.
-            self.disable(workspace, plugin_id)
+            # Another server than the one that was agreed to: ask again. It
+            # stays on for the computers where the person agreed to this one.
+            record["row"]["enabled"] = False
+            record["row"]["waiting"] = True
+            plugin_server.revoke(workspace, plugin_id)
         self._register_provides(
             workspace,
             plugin_id,
