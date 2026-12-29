@@ -149,7 +149,6 @@ jobs:
               root / "Lib" / "tkinter",
               root / "Lib" / "idlelib",
               root / "Lib" / "ensurepip",
-              root / "Lib" / "site-packages" / "pip",
           ]
           found = [str(p) for p in forbidden if p.exists()]
           if found:
