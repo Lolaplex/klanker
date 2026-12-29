@@ -31,7 +31,7 @@ Klanker is a surface, not a chat. It fills the window, the sidebar folds away.
 | done: PR is open     |  | nothing open          |
 +----------------------+  +-----------------------+
  -> Website: started    -> Taxes: written down
-[ Tell Klanker anything                    to: auto v ]
+[ Tell Klanker anything                              ]
 ```
 
 - **Tile.** One per workspace: what runs, what waits for the person with its
@@ -43,7 +43,7 @@ Klanker is a surface, not a chat. It fills the window, the sidebar folds away.
 - **One input for everything.** One message may hold orders for several
   workspaces. Klanker splits it, and chips show at once what went where. A tap
   on a chip moves it to another workspace: the work stops there and starts in
-  the right one. `to:` sets the target before sending.
+  the right one. `@workspace` sets the target before sending.
 - **Open a tile.** It grows on the same page and shows its chats, helpers,
   agents and "Later". Several can be open side by side on a wide screen, one on
   a phone. The input then goes to the one last touched, and says so.
@@ -69,7 +69,7 @@ There is no second mode and nobody is forced to hand out work.
 - **Empty means simple.** With one workspace and nothing running there are no
   tiles, only the input in the middle, like any chat program. Tiles appear with
   the second workspace or the first running work. The surface grows with use.
-- **A chat of your own.** "New chat" (or `to: new chat`) opens an ordinary chat
+- **A chat of your own.** "New chat" opens an ordinary chat
   over the whole window. It belongs to the open tile, else to "General", and
   can be moved. Nothing has to be chosen first.
 - **From Klanker into a chat.** When an answer becomes a conversation, it opens
@@ -167,8 +167,11 @@ anybody, while 53 files carry rules for it.
 
 ## Stacks of cards
 
-A tile is a small stack of paper. Every card holds one point, the edges of the
-next two show what else is there. A click or a swipe turns to the next card,
+A tile is a small stack of paper. Every card holds one point. Names and front
+cards stand at fixed heights, whatever a stack holds: up to two thin edges
+below the front card and a small number next to the name say that there is
+more. The stacks stay small and flat, with room around them, so the page reads
+as an overview and not as a wall. A click or a swipe turns to the next card,
 opening the workspace lays all cards out side by side. A stack has as many
 cards as there are points, often just one.
 
@@ -207,7 +210,10 @@ or is named here as replaced. Existing parts are moved, not written again.
   add workspace, plugins.
 - Chat bar: permissions, model with effort and speed, helper model, favourites,
   files by button, paste and drop, `/` and `@`, dictation, live voice, steering,
-  stop, kept drafts. New is only the choice of the target.
+  stop, kept drafts. Only the model
+  picker carries text, everything else is an icon. No field for the target:
+  Klanker decides. To say it beforehand, write `@workspace` or open its stack;
+  only then the workspace icon stands in the bar, a tap on it lets go again.
 - Chat: everything, with thinking, tool steps, approvals with differences,
   forking, reading aloud, reactions, costs, continuing after a limit.
 - The empty chat with its four suggestions and the temporary chat, bell with
