@@ -326,7 +326,7 @@ def test_sync_status_and_workspace_annotations(host_env, authed):
     assert payload["phase"] in {"local", "bootstrapping", "syncing", "synced", "offline", "error"}
     assert set(payload["user_plane"]) == {"state", "pending_ops", "last_synced_at", "error"}
     assert "team" in payload["workspaces"]
-    assert payload["workspaces"]["team"]["state"] == "offline"
+    assert payload["workspaces"]["team"]["state"] == "local"  # no hub, no second device
 
     list_h = call(HttpDouble("/v1/workspaces?refresh=1"), "GET")
     assert list_h.error is None

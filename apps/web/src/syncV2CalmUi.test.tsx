@@ -79,6 +79,7 @@ describe("sync v2 calm workspace badges", () => {
     assert.equal(syncProgressActive({ ...base, phase: "synced" }), false, "synced phase did not disappear automatically");
     assert.equal(syncProgressActive({ ...base, phase: "waiting", synced_count: 3 }), false, "waiting on offline peer must stay calm without spinner");
     assert.equal(syncProgressActive({ ...base, phase: "stalled", synced_count: 3 }), false, "stalled sync without active transfer stays quiet");
+    assert.equal(wsSyncBadge({ id: "mainpc", sync_policy: "synced", sync_state: "offline" }, null, { ...base, phase: "local", workspaces: {} }).kind, "none", "a lone device showed a red symbol");
     assert.equal(wsSyncBadge({ id: "mainpc", sync_policy: "synced" }, null, { ...base, phase: "waiting", workspaces: { mainpc: { state: "waiting", pending_ops: 2 } } }).kind, "none");
     assert.equal(wsSyncBadge({ id: "mainpc", sync_policy: "synced" }, null, { ...base, phase: "stalled", workspaces: { mainpc: { state: "stalled", pending_ops: 2, error: "stalled" } } }).kind, "none");
     assert.equal(wsSyncBadge({ id: "mainpc", sync_policy: "synced" }, { workspace: "mainpc", sync_policy: "synced", owner: "", default_host: "", hub_offline: false, hosts: [{ device_id: "peer-1", label: "Peer", self: false, online: true, role: "member", via: "hub", last_seen: 0, status: "online", leases: [] }] }, { ...base, phase: "stalled", workspaces: { mainpc: { state: "stalled", pending_ops: 2, error: "stalled" } } }).kind, "stalled");

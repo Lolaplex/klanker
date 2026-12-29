@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Workspaces show no red sync symbol on a device that has no hub and no second device.
 - The workdir lock can be switched off again. A second computer of the owner counted as another person, which forced the lock on and saved it.
 - Klanker can use the terminal of a Windows computer: folders outside the workspace (when it is not locked), `npm`, PowerShell and `cmd` commands, paths with backslashes, and `pip` in the desktop app. The level "auto" checks a file written outside the workspace before it lets it through.
 - Google Gemini shows its thinking while it works, and long answers no longer time out.
