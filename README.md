@@ -187,7 +187,7 @@ and the overlay. The full workspace/store/sync/relay contract:
 | PWA: streaming chat, workspace tree, export MD/JSON | `apps/web/` on `klanker serve` | landed |
 | Management UI: skills, routines, memory | `apps/web/` Manage panel | landed |
 | Approval gate (`ask`/`strict`) | harness + relay channel | landed |
-| Auto-recall memory + repo per turn | `recall.enabled` / `AGENTS_RECALL`, Settings toggle (`/v1/klanker/recall`) | landed |
+| Auto-recall memory per turn | `recall.enabled` / `AGENTS_RECALL`, Settings toggle (`/v1/klanker/recall`) | landed |
 | Self-equipping feelers | on demand via `mcp.terminal` | landed |
 | Windows desktop app + tray | `apps/desktop/` thin shell over `apps/web/` | in progress |
 | Cross-device live turn streaming | `GET /v1/runs/stream` fan-out | landed |

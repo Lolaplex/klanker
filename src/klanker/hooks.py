@@ -187,22 +187,6 @@ def register_final_check() -> bool:
     return True
 
 
-def memory_recall_provider(request):
-    """agents-memory search → harness RecallHit-shaped dicts."""
-    from agents_memory.store import search_memory
-
-    rows = search_memory(request.query, project=request.project, limit=request.limit)
-    return [
-        {
-            "source": "memory",
-            "title": str(row.get("file") or ""),
-            "text": str(row.get("snippet") or row.get("text") or ""),
-        }
-        for row in rows
-        if str(row.get("text") or "").strip()
-    ]
-
-
 def register_recall() -> bool:
     """Register the memory recall provider when both packages import."""
     try:
@@ -213,7 +197,9 @@ def register_recall() -> bool:
         import agents_memory.store  # noqa: F401
     except ImportError:
         return False
-    register(memory_recall_provider)
+    from .recall import remember
+
+    register(remember)
     return True
 
 

@@ -10,16 +10,13 @@ into anything. Without a clear answer the step is asked about.
 from __future__ import annotations
 
 import json
-import logging
 import os
-import queue
 import re
 import shlex
-import threading
-import time
 from pathlib import Path
 
-log = logging.getLogger(__name__)
+from . import side_model
+
 
 _LOOKS = frozenset(
     "ls dir cat head tail wc grep egrep fgrep echo printf pwd date whoami stat file du df which uname "
@@ -177,22 +174,7 @@ def _scripts(argv: list[str], line: str) -> dict[str, str]:
 
 
 def _ask_model(prompt: str) -> str:
-    from runner.providers import CompletionRequest, get_provider
-
-    model = os.environ.get("AGENTS_TURN_MODEL", "")
-    started = time.perf_counter()
-    result = get_provider(os.environ.get("AGENTS_TURN_PROVIDER", "")).complete(CompletionRequest(
-        messages=[{"role": "system", "content": _JUDGE}, {"role": "user", "content": prompt}],
-        model=model,
-    ))
-    try:
-        from runner.loop import _record_llm_usage
-
-        _record_llm_usage(os.environ.get("AGENTS_SESSION", ""), result.usage, model=model,
-                          duration_ms=round((time.perf_counter() - started) * 1000, 1))
-    except Exception:  # noqa: BLE001 - counting tokens must not decide about safety
-        log.warning("the tokens of a safety check were not counted", exc_info=True)
-    return result.text or ""
+    return side_model.ask(_JUDGE, prompt)
 
 
 def judged_safe(step: dict[str, object]) -> bool | None:
@@ -202,20 +184,7 @@ def judged_safe(step: dict[str, object]) -> bool | None:
         return False
     if prompt in _known:
         return _known[prompt]
-    answers: queue.Queue[str | None] = queue.Queue()
-
-    def work() -> None:
-        try:
-            answers.put(_ask_model(prompt))
-        except Exception:  # noqa: BLE001 - any failure means "no judgement"
-            log.warning("the safety check of a step failed", exc_info=True)
-            answers.put(None)
-
-    threading.Thread(target=work, daemon=True).start()
-    try:
-        answer = answers.get(timeout=_WAIT_S)
-    except queue.Empty:
-        answer = None
+    answer = side_model.within(_WAIT_S, lambda: _ask_model(prompt))
     if answer is None:
         return None
     _known[prompt] = answer.strip().strip("*.`\"' ").upper() == "RUN"

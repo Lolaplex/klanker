@@ -410,7 +410,7 @@ export const WorkspaceModal: React.FC<Props> = ({
                     onCheckedChange={toggleRecall}
                     ariaLabel="auto-recall memory"
                   />
-                  <span className={labelClass}>{t("Auto-recall memory + repo before each turn")}</span>
+                  <span className={labelClass}>{t("Auto-recall memory before each turn")}</span>
                 </label>
                 {recallNote && <p className="text-[10px] text-ink-dim">{recallNote}</p>}
               </section>
