@@ -299,6 +299,8 @@
   async function openNote(id) {
     if (current && current !== id && (dirtySince || inFlightSave || saveTimer)) {
       await flushSave();
+      // Could not be saved: stay on the note instead of dropping its text.
+      if (dirtySince) return;
     }
     const entry = notes.get(id);
     if (!entry || isTombstone(entry.value)) return;
@@ -413,6 +415,7 @@
         }
       } catch (err) {
         flashStatus(`${t.saveFailed}: ${err.message || err}`);
+        scheduleSave(5000);
       } finally {
         writing = false;
         inFlightSave = null;
@@ -449,9 +452,9 @@
     }
   }
 
-  function scheduleSave() {
+  function scheduleSave(delay = 800) {
     if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(saveCurrent, 800);
+    saveTimer = setTimeout(saveCurrent, delay);
   }
 
   editor.addEventListener("input", () => {
@@ -465,6 +468,7 @@
   // create / delete
   newBtn.addEventListener("click", async () => {
     await flushSave();
+    if (dirtySince) return;
     const id = newId();
     const record = { id, title: null, text: "", updated_at: now() };
     try {

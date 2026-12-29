@@ -548,6 +548,7 @@ async function bootNotesApp(opts: {
   lang?: string;
   initialRows?: Record<string, { rev: number; value: any }>;
   deferSet?: () => { promise: Promise<void>; release: () => void } | null;
+  offline?: () => boolean;
 } = {}) {
   const fs = await import("node:fs");
   const url = await import("node:url");
@@ -620,6 +621,7 @@ async function bootNotesApp(opts: {
     }
     if (msg.method === "synced.set") {
       setCalls.push(msg.params);
+      if (opts.offline?.()) return reply(undefined, "network down");
       const run = () => {
         const cur = rows.get(msg.params.key);
         const curRev = cur?.rev ?? 0;
@@ -653,7 +655,7 @@ async function bootNotesApp(opts: {
     document: doc,
     addEventListener: (t: string, fn: (ev: any) => void) => { (winListeners[t] ??= []).push(fn); },
     setTimeout: (fn: () => void, ms: number) => {
-      if (ms === 800) {
+      if (ms === 800 || ms === 5000) {
         const id = nextTimerId++;
         timers.set(id, fn);
         return id;
@@ -764,6 +766,24 @@ test("notes_plugin: switching note or creating new note within 800ms flushes uns
   for (const fn of app.els["new-note"].listeners.click ?? []) fn();
   await waitFor(() => (app.rows.get("note:b")?.rev ?? 0) === 2, "note B flushed before creating new note");
   assert.equal(app.rows.get("note:b")!.value.text, "beta unsaved before new");
+});
+
+test("notes_plugin: text that could not be saved survives switching notes and is saved later", async () => {
+  let offline = true;
+  const app = await bootNotesApp({
+    offline: () => offline,
+    initialRows: {
+      "note:a": { rev: 1, value: { id: "a", text: "alpha", updated_at: "2026-12-29T12:02:00Z" } },
+      "note:b": { rev: 1, value: { id: "b", text: "beta", updated_at: "2026-12-29T12:01:00Z" } },
+    },
+  });
+  app.type("alpha written offline");
+  for (const fn of app.els["note-list"].children[1].listeners.click ?? []) fn();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(app.els.editor.value, "alpha written offline");
+  offline = false;
+  for (const fn of [...app.timers.values()]) fn();
+  await waitFor(() => app.rows.get("note:a")!.value.text === "alpha written offline", "saved once the network is back");
 });
 
 test("notes_plugin: closing or hiding tab within 800ms flushes unsaved edits", async () => {
