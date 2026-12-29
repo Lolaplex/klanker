@@ -294,7 +294,9 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
     setCoachmark(false);
   };
 
-  const Plate: React.FC<{ ws: WorkspaceRow; mat?: boolean }> = ({ ws, mat }) => {
+  // Plain functions, not components: a component made anew on every draw would
+  // be mounted anew too, and the faces on it would report that without end.
+  const renderPlate = (ws: WorkspaceRow, mat = false) => {
     const p = positions[ws.id];
     const c = countsOf(ws.id);
     const isDrag = drag?.ws === ws.id;
@@ -357,7 +359,7 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
     );
   };
 
-  const Region: React.FC<{ def: RegionDef; wide?: boolean }> = ({ def }) => {
+  const renderRegion = (def: RegionDef) => {
     const bucket = placed.get(def.id) ?? { set: [], mat: [] };
     const isDrop = dropRegion === def.id && drag && regionOf(workspaces.find((w) => w.id === drag.ws)!) !== def.id;
     return (
@@ -382,7 +384,7 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
         </div>
         <div className="workshop-floor relative min-h-[180px]">
           {bucket.set.map((ws) => (
-            <Plate key={ws.id} ws={ws} />
+            <React.Fragment key={ws.id}>{renderPlate(ws)}</React.Fragment>
           ))}
           {/* plates being dragged render inside their CURRENT region */}
           {drag && regionOf(workspaces.find((w) => w.id === drag.ws)!) === def.id && (
@@ -396,7 +398,7 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
             </div>
             <div className="flex flex-wrap gap-3 p-1 pb-3">
               {bucket.mat.map((ws) => (
-                <Plate key={ws.id} ws={ws} mat />
+                <React.Fragment key={ws.id}>{renderPlate(ws, true)}</React.Fragment>
               ))}
               {def.id === SELF_REGION && (
                 <>
@@ -427,7 +429,7 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
     <div className="flex-1 flex flex-col min-h-0 bg-main">
       <div className="shrink-0 flex items-center gap-2 border-b border-subtle px-4 py-2">
         <LayoutGrid className="h-4 w-4 text-ink-dim" />
-        <span className="font-mono text-[11px] uppercase tracking-widest text-ink-dim">{tr("Map")}</span>
+        <span className="font-mono text-[11px] uppercase tracking-widest text-ink-dim">{tr("Workshop")}</span>
         {coachmark && (
           <div className="ml-3 flex items-center gap-2 rounded-md border border-subtle bg-elevated px-2.5 py-1 font-mono text-[11px] text-ink-muted">
             Drag a workspace onto a machine to move where it runs — click a plate for its actions.
@@ -446,11 +448,11 @@ export const WorkshopMap: React.FC<WorkshopMapProps> = ({
       </div>
       <div className="flex-1 flex min-h-0 flex-col overflow-y-auto md:flex-row md:overflow-visible" data-testid="workshop-regions">
         <div className="flex w-full min-w-0 shrink-0 flex-col border-b border-subtle md:flex-1 md:shrink md:border-b-0 md:border-r" data-testid="workshop-self-pane">
-          <Region def={regions[0]} wide />
+          {renderRegion(regions[0])}
         </div>
         <div className="flex w-full shrink-0 flex-col divide-y divide-subtle overflow-y-visible md:w-[300px] md:overflow-y-auto" data-testid="workshop-machine-dock">
           {regions.slice(1).map((def) => (
-            <Region key={def.id} def={def} />
+            <React.Fragment key={def.id}>{renderRegion(def)}</React.Fragment>
           ))}
           {regions.length === 1 && (
             <div className="p-4 font-mono text-[11px] leading-relaxed text-ink-dim">

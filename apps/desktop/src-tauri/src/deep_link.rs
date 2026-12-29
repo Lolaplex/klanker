@@ -15,7 +15,7 @@
 //!
 //! Routing contract (React workbench `launchDeepLink.ts`): `klanker://`
 //! URLs map onto the app's launch params — `?ws`, `?session`, `?persona`,
-//! `?view=inbox|workshop` — consumed once at mount and stripped. Chat is
+//! `?view=inbox|workshop|workbench` — consumed once at mount and stripped. Chat is
 //! the workbench's default view, so `klanker://chat?session=<id>` needs no
 //! view param. Examples: `klanker://chat?session=<id>`,
 //! `klanker://workshop`, `klanker://inbox`.
@@ -26,10 +26,10 @@ use tauri_plugin_deep_link::DeepLinkExt;
 pub(crate) const SCHEME: &str = "klanker";
 
 /// Surface ids that `klanker://<surface>` may name — the workbench views
-/// `launchDeepLink.ts` honors (`inbox`, `workshop`) plus `chat`, its
+/// `launchDeepLink.ts` honors (`inbox`, `workshop`, `workbench`) plus `chat`, its
 /// default view. Anything else is dropped loudly-quiet rather than
 /// navigating the window to a dead route.
-const SURFACES: &[&str] = &["workshop", "inbox", "chat"];
+const SURFACES: &[&str] = &["workshop", "workbench", "inbox", "chat"];
 
 /// `klanker://<surface>?<params>` → `/<prefix>?<params>#/<surface>` — the
 /// path is relative so it lands under whichever origin the main window is

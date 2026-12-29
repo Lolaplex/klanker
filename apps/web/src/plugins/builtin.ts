@@ -7,6 +7,9 @@ import "./builtinMissions";
  *  a shadow-wc tab exercising state.set/get, synced state, and
  *  stream.subscribe — the end-to-end proof the mount path works before
  *  real plugins land on it. */
+/*  Shown names and ids differ on purpose: `builtin.workshop` is the Workbench
+ *  (build plugins), `builtin.map` is the Workshop (all workspaces). The ids stay
+ *  because pins, order and plate positions are saved under them. */
 export const BUILTIN_PLUGINS: LoadedPlugin[] = [
   {
     origin: "first-party",
@@ -14,11 +17,11 @@ export const BUILTIN_PLUGINS: LoadedPlugin[] = [
     manifest: {
       schema: "plugin/v1",
       id: "builtin.workshop",
-      name: "Workshop",
+      name: "Workbench",
       version: "0.1.0",
       trust_tier: "L0",
       icon: { kind: "symbol", value: "hammer" },
-      contributions: { tabs: [{ id: "workshop", title: "Workshop" }] },
+      contributions: { tabs: [{ id: "workshop", title: "Workbench" }] },
     },
   },
   {
@@ -27,12 +30,12 @@ export const BUILTIN_PLUGINS: LoadedPlugin[] = [
     manifest: {
       schema: "plugin/v1",
       id: "builtin.map",
-      name: "Map",
+      name: "Workshop",
       version: "0.1.0",
       trust_tier: "L0",
       icon: { kind: "symbol", value: "map" },
       contributions: {
-        tabs: [{ id: "map", title: "Map", retainWhenHidden: true }],
+        tabs: [{ id: "map", title: "Workshop", retainWhenHidden: true }],
       },
       state: { persist: true, maxBytes: 65536, schemaVersion: 1 },
     },

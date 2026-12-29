@@ -325,7 +325,6 @@ export function App() {
   const startGen = useRef(0);
   const personaHandoffAdvanceRef = useRef(false);
   const [namingPersona, setNamingPersona] = useState<PersonaNameTarget | null>(null);
-  const [storeSupported, setStoreSupported] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [sttConfigured, setSttConfigured] = useState<boolean | null>(null);
   const [sttReason, setSttReason] = useState<string | null>(null);
@@ -501,7 +500,6 @@ export function App() {
   useEffect(() => {
     const inst0 = activeInstance;
     if (!inst0 || herdStatus?.state !== "running") {
-      setStoreSupported(false);
       setVoiceSupported(false);
       setSttConfigured(null);
       setSttReason(null);
@@ -510,7 +508,6 @@ export function App() {
     let stop = false;
     void api.getCapabilities(inst0).then((c) => {
       if (stop) return;
-      setStoreSupported(c.store);
       setVoiceSupported(c.voice);
       setSttConfigured(c.sttConfigured);
       setSttReason(c.sttReason);
@@ -1518,6 +1515,8 @@ export function App() {
           const inboxWs = link.ws || selWsRef.current;
           if (inboxWs) setWsModal({ id: inboxWs, tab: "inbox" });
         } else if (link.view === "workshop") {
+          setActivePluginTab(MAP_TAB_KEY);
+        } else if (link.view === "workbench") {
           openWorkshopTab();
         }
       }
@@ -3161,8 +3160,9 @@ export function App() {
       { id: "export-diagnostic", section: tr("Actions"), label: tr("Diagnostic export"), keywords: "download diagnostics json debug", run: () => exportOpenChat("diagnostic") },
       { id: "copy-md", section: tr("Actions"), label: tr("Copy chat as Markdown"), keywords: "clipboard transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md", "copy") },
       { id: "stop-turn", section: tr("Actions"), label: tr("Stop current turn"), shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
-      { id: "toggle-workshop", section: tr("App"), label: workshopOpen ? tr("Back to chat") : tr("Open workshop"), keywords: "build plugin app extension", run: toggleWorkshop },
-      { id: "toggle-workbench", section: tr("App"), label: workbenchOpen ? tr("Hide workbench") : tr("Show workbench"), shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
+      { id: "toggle-workshop", section: tr("App"), label: workshopOpen ? tr("Back to chat") : tr("Open workbench"), keywords: "build plugin app extension", run: toggleWorkshop },
+      { id: "open-workspace-map", section: tr("App"), label: tr("Open workshop"), keywords: "map workspaces devices", run: () => setActivePluginTab(MAP_TAB_KEY) },
+      { id: "toggle-workbench", section: tr("App"), label: workbenchOpen ? tr("Hide files panel") : tr("Show files panel"), shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
       { id: "toggle-theme", section: tr("App"), label: tr("Toggle dark / white theme"), keywords: "light inverted mode", run: toggleTheme },
       { id: "settings", section: tr("App"), label: tr("Open app settings"), run: () => openSettings() },
       { id: "devices", section: tr("App"), label: tr("Open devices and presence"), run: () => openSettings("devices") },
@@ -4226,7 +4226,6 @@ export function App() {
             instance={activeInstance}
             workspace={tree.workspaces.find((w) => w.id === wsModal.id) ?? { id: wsModal.id }}
             initialTab={wsModal.tab}
-            onOpenStoreInspector={storeSupported ? () => { setWsModal(null); setWorkbenchOpen(true); } : undefined}
             onOpenSession={(ws, persona, session) => {
               setWsModal(null);
               selectChat(ws, persona, session, true);

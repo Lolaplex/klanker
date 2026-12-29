@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- The view of all workspaces (Workshop, before: Map) opens again. It turned the whole window black.
+- "New memory" opens today's note when there is one instead of starting an empty note under the same name.
 - The web app loads over a plain HTTP address in the local network. It stayed black after the login because browsers offer `crypto.randomUUID` only over HTTPS.
 - Deleting a workspace on Windows works while Klanker runs: it closes its own database handles and resting turn processes first and waits a few seconds for a running sync round, instead of answering "in use".
 - The workdir lock can be switched off when nobody else takes part, even if old pairings of your own devices are listed.
@@ -18,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The first start says "AI provider already connected" only when one is: a stored key, a local server that showed models, or an agent someone signed in to. On every new computer it counted Ollama, LM Studio and the test provider.
 
 ### Changed
+- One name per thing: the Workbench is where you build plugins, the Workshop shows all workspaces on your devices (it was called Map), and the panel on the right is called Files. That panel keeps changes, files, terminal and details. Memory, skills, records, remembered approvals, usage and diagnostics are in the workspace settings.
 - Auto-recall finds notes that use other words or another language: a small model names the search terms, in all projects, and small talk searches nothing. `recall.provider` and `recall.model` in the workspace config choose that model, else the model of the chat is asked. Shared rooms get no recall. After 2.5 seconds the turn goes on without it.
 
 ### Added

@@ -96,7 +96,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
               <RibbonGlyph icon={workshop.icon} className="h-5 w-5" />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-[13px] font-semibold text-ink-primary">{tr("Workshop")}</span>
+              <span className="block text-[13px] font-semibold text-ink-primary">{tr("Workbench")}</span>
               <span className="block text-[11px] text-ink-secondary">{tr("Build your own apps and extensions for Klanker")}</span>
             </span>
             <ChevronRight className="h-4 w-4 shrink-0 text-ink-dim" />

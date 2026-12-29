@@ -5,7 +5,7 @@ export interface LaunchDeepLink {
   ws: string;
   persona: string;
   session: string;
-  view: "" | "inbox" | "workshop";
+  view: "" | "inbox" | "workshop" | "workbench";
   /** Composer draft carried by the OS share sheet or web+klanker prompt. */
   draft?: string;
   /** True only when the link explicitly named a Klanker/persona. */
@@ -16,7 +16,7 @@ export interface KlankerProtocolLink {
   ws: string;
   persona: string;
   session: string;
-  view: "" | "inbox" | "workshop";
+  view: "" | "inbox" | "workshop" | "workbench";
   prompt: string;
   personaExplicit: boolean;
 }
@@ -145,13 +145,13 @@ export function parseKlankerProtocol(raw: string | null | undefined): KlankerPro
   const host = url.hostname.trim().toLowerCase();
   const path = url.pathname.replace(/^\/+|\/+$/gu, "").trim().toLowerCase();
   const action = host || path || "chat";
-  if (action !== "chat" && action !== "inbox" && action !== "workshop") return null;
+  if (action !== "chat" && action !== "inbox" && action !== "workshop" && action !== "workbench") return null;
   const q = url.searchParams;
   const ws = cleanId(firstParam(q, "workspace", "ws"));
   const personaValue = cleanId(firstParam(q, "klanker", "persona"));
   const session = cleanPart(q.get("session"));
   const prompt = cleanExternal(firstParam(q, "prompt", "text"));
-  const view = action === "inbox" || action === "workshop" ? action : "";
+  const view = action === "inbox" || action === "workshop" || action === "workbench" ? action : "";
   if (!ws && !session && !prompt && !view) return null;
   return {
     ws,
@@ -185,7 +185,7 @@ export function parseLaunchDeepLink(search: string): LaunchDeepLink | null {
   let persona = outerPersona || "default";
   let personaExplicit = Boolean(outerPersona);
   const v = cleanPart(params.get("view"));
-  let view: "" | "inbox" | "workshop" = v === "inbox" || v === "workshop" ? v : "";
+  let view: "" | "inbox" | "workshop" | "workbench" = v === "inbox" || v === "workshop" || v === "workbench" ? v : "";
   let draft = parseShareTarget(search)?.draft || "";
 
   const canonical = parseKlankerProtocolUri(params.get("klanker_uri"));

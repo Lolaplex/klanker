@@ -630,7 +630,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     plugin_p = sub.add_parser("plugin", help="Validate, list, install, enable plugins in a workspace")
     plugin_sub = plugin_p.add_subparsers(dest="plugin_cmd")
-    for _sub, _help in (("new", "Start a plugin from a working example"), ("open", "Fetch an own plugin to change it"), ("save", "Put a finished plugin in the workshop")):
+    for _sub, _help in (("new", "Start a plugin from a working example"), ("open", "Fetch an own plugin to change it"), ("save", "Put a finished plugin in the workbench")):
         sp = plugin_sub.add_parser(_sub, help=_help)
         sp.add_argument("--id", required=True)
         if _sub == "new":

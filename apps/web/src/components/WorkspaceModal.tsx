@@ -18,6 +18,7 @@ import { Tabs } from "./ui/Tabs";
 import { Switch } from "./ui/Switch";
 
 const WorkspaceHealthCard = React.lazy(() => import("./WorkspaceHealthCard").then((m) => ({ default: m.WorkspaceHealthCard })));
+const WsAllowlistPanel = React.lazy(() => import("./WsDataPanels").then((m) => ({ default: m.WsAllowlistPanel })));
 
 export type WorkspaceTab = "general" | "sharing" | "skills" | "memory" | "jobs" | "inbox";
 
@@ -38,8 +39,6 @@ interface Props {
   treePersonas?: { id: string; name?: string }[];
   /** Inbox "open chat" — selects the contact in the sidebar. */
   onOpenInboxChat?: (ws: string, persona: string) => void;
-  /** Open the raw datom inspector (advanced, desktop side-pane). */
-  onOpenStoreInspector?: () => void;
   /** Job id is its goal-session id — open it as a chat. */
   onOpenSession?: (ws: string, persona: string, session: string) => void;
   onSaved: (row: WorkspaceRow) => void;
@@ -62,7 +61,6 @@ export const WorkspaceModal: React.FC<Props> = ({
   initialTab = "general",
   treePersonas = [],
   onOpenInboxChat,
-  onOpenStoreInspector,
   onOpenSession,
   onSaved,
   onClose,
@@ -103,6 +101,7 @@ export const WorkspaceModal: React.FC<Props> = ({
     }))
   );
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   // klanker#175: host-local attached folders (operator-only — guests never
   // receive this list) + klanker#176 guest execution mode.
   const [folders, setFolders] = useState<string[]>(() => [...(workspace.folders || [])]);
@@ -442,20 +441,13 @@ export const WorkspaceModal: React.FC<Props> = ({
                 <WorkspaceHealthCard instance={instance} workspace={workspace.id} />
               </React.Suspense>
 
-              <details className="border border-subtle rounded-md p-3 flex flex-col gap-3" data-testid="general-advanced">
+              <details className="border border-subtle rounded-md p-3 flex flex-col gap-3" data-testid="general-advanced" open={advancedOpen} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}>
                 <summary className="text-[10px] uppercase tracking-wider text-ink-muted cursor-pointer select-none">{t("Advanced")}</summary>
                 <div className="flex flex-col gap-3 pt-2">
-                  {onOpenStoreInspector && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenStoreInspector();
-                      }}
-                      className="self-start text-[10px] text-ink-dim hover:text-ink-secondary underline underline-offset-2"
-                    >
-                      {t("Raw Data Inspector")}
-                    </button>
+                  {advancedOpen && (
+                    <React.Suspense fallback={null}>
+                      <WsAllowlistPanel instance={instance} workspace={workspace.id} />
+                    </React.Suspense>
                   )}
                   <div className="pt-1 text-[10px] text-ink-dim font-mono space-y-0.5" aria-label="Workspace provenance">
                     <div>{t("workspace id: {id}", { id: workspace.id })}</div>

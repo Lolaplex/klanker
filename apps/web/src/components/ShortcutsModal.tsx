@@ -8,7 +8,7 @@ export const SHORTCUT_GROUPS: { title: string; rows: { action: string; keys: str
     rows: [
       { action: "Command palette", keys: ["⌘/Ctrl", "K"] },
       { action: "Toggle sidebar", keys: ["⌘/Ctrl", "B"] },
-      { action: "Toggle workbench", keys: ["⌘/Ctrl", "J"] },
+      { action: "Toggle files panel", keys: ["⌘/Ctrl", "J"] },
       { action: "Keyboard shortcuts", keys: ["?"] },
     ],
   },

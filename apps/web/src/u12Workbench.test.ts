@@ -149,15 +149,19 @@ describe("U14 workbench wire contracts", () => {
 });
 
 describe("workbench rail shell", () => {
-  it("renders all six areas and the workspace-level empty changes state", async () => {
+  it("renders the four rail tabs and the workspace-level empty changes state", async () => {
     const fx = stubFetch(() => ({ ok: true }));
     const r = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "alpha", session: "", onClose: () => {}, notify: () => {} }));
     try {
       await flush(40);
       const html = r.html();
-      for (const label of ["Changes", "Files", "Traces", "Terminal", "Memory", "Detail"]) {
+      for (const label of ["Changes", "Files", "Terminal", "Detail"]) {
         assert.ok(html.includes(label) || html.includes(label.replace("&", "&amp;")), `${label} tab missing`);
       }
+      const tabLabels = [...document.querySelectorAll('[role="tab"]')].map((el) => el.textContent);
+      assert.deepEqual(tabLabels, ["Changes", "Files", "Terminal", "Detail"]);
+      assert.ok(!tabLabels.includes("Memory"), "Memory tab still exists");
+      assert.ok(!tabLabels.includes("Traces"), "Traces tab still exists");
       assert.ok(html.includes("workspace is not a git repository"), "workspace git fallback missing");
     } finally {
       r.unmount();
@@ -272,34 +276,3 @@ describe("files tab", () => {
     }
   });
 });
-
-describe("data and memory tab", () => {
-  it("loads memory, skills and allowlist; memory rows open the editor", async () => {
-    const fx = stubFetch((url) => {
-      if (url.includes("/memory/file")) return { ok: true, path: "notes/a.md", content: "remember this" };
-      if (url.includes("/memory")) return { ok: true, files: [{ path: "notes/a.md", bytes: 13 }] };
-      if (url.includes("/skills")) return { ok: true, skills: [{ name: "review", files: 1, bytes: 30 }] };
-      if (url.includes("/approvals/allowlist")) return { ok: true, patterns: ["git status"], workspace: "alpha" };
-      return { ok: true };
-    });
-    const r = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "alpha", session: "", onClose: () => {}, notify: () => {} }));
-    try {
-      const dataTab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Memory") as HTMLElement;
-      await act(async () => dataTab.click());
-      await flush(60);
-      const html = r.html();
-      assert.ok(html.includes("notes/a.md"), "memory row missing");
-      assert.ok(html.includes("review"), "skill row missing");
-      assert.ok(html.includes("git status"), "allowlist row missing");
-      assert.ok(html.includes("new memory") && html.includes("new skill"), "create affordances missing");
-      const row = [...document.querySelectorAll("button")].find((b) => b.textContent === "notes/a.md") as HTMLButtonElement;
-      await act(async () => row.click());
-      await flush(60);
-      assert.ok((document.querySelector('textarea[aria-label="Edit memory"]') as HTMLTextAreaElement)?.value.includes("remember this"), "memory editor did not load content");
-    } finally {
-      r.unmount();
-      fx.restore();
-    }
-  });
-});
-
