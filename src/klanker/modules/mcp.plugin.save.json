@@ -4,7 +4,7 @@
   "when": "on_request",
   "cadence": "on_request",
   "verb": "python -m klanker plugin save",
-  "rests_on": "Check the plugin in your working folder and put it into the person's Workshop. Lists what is wrong instead, if anything; exit 0 = saved",
+  "rests_on": "Check the plugin in your working folder and put it into the person's Workbench. Lists what is wrong instead, if anything; exit 0 = saved",
   "expected_exit": 0,
   "timeout_sec": 30,
   "as_tool": true,

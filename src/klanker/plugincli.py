@@ -111,7 +111,7 @@ def _window_problems(plugin_dir: Path) -> list[str]:
 
 def _build(ws, step: str, args) -> int:
     """How an agent builds: it writes a draft in its own folder, and saving
-    puts the draft into the workshop. Only a person switches it on."""
+    puts the draft into the workbench. Only a person switches it on."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.id):
         raise VerbError("invalid_request", "the id may have small letters, digits and hyphens")
     if args.id in plugin_packages.packaged():
@@ -133,7 +133,7 @@ def _build(ws, step: str, args) -> int:
             print("\n".join(["Not saved. Fix this and save again:", *problems]), file=sys.stderr)
             return 1
         save_draft(draft, kept[0] if kept else plugin_home.write_home(ws))
-        print("Saved. The person switches it on in the Workshop. To change it again, open it first.")
+        print("Saved. The person switches it on in the Workbench. To change it again, open it first.")
         return 0
     if step == "open":
         if kept is None:

@@ -4,24 +4,18 @@ import { RefreshCw, Trash2 } from "lucide-react";
 import { t } from "../i18n";
 import type { KlankerInstance } from "../types/klanker";
 import { api, serializePersonaRowsForStorage } from "../services/api";
-import { invalidateSWRPrefix, swrKey, useSWR } from "../services/swrCache";
+import { invalidateSWR, invalidateSWRPrefix, swrKey, useSWR } from "../services/swrCache";
 import { dialogs } from "../services/dialogs";
 import { PlannedList } from "./PlannedList";
 import { TracesPanel } from "./TracesPanel";
 import { inputClass } from "./ui/inputClass";
+import { readSkill, writeMemoryFile, writeSkill } from "../services/workbenchApi";
+import { WsManageNotes as WsManageNotesImpl, WsRecordsPanel, WsUsagePanel } from "./WsDataPanels";
 
 const btnClass =
   "inline-flex items-center gap-1 px-2 py-1 border border-strong rounded-md text-ink-secondary hover:text-ink-primary hover:bg-elevated transition-colors";
 
-/** Note split (klanker#160 U05): failures render red, run output is a
- *  status and renders emerald — a routine reply must never look like an
- *  error. */
-export const WsManageNotes: React.FC<{ error: string; status: string }> = ({ error, status }) => (
-  <>
-    {error && <div className="text-[11px] text-red-400 break-words">{error}</div>}
-    {status && <div className="text-[11px] text-emerald-400 break-words">{status}</div>}
-  </>
-);
+export const WsManageNotes = WsManageNotesImpl;
 
 /** Skills of the workspace and what is planned in it. */
 export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspace: string }> = ({
@@ -29,8 +23,10 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
   workspace,
 }) => {
   const [errorNote, setErrorNote] = useState("");
+  const [skillOpen, setSkillOpen] = useState<{ name: string; content: string } | null>(null);
+  const skillsKey = swrKey(instance.id, workspace, "skills");
   const skillsSwr = useSWR(
-    swrKey(instance.id, workspace, "skills"),
+    skillsKey,
     () => api.listSkills(instance, workspace),
     { ttlMs: 30_000, persist: "session" }
   );
@@ -46,6 +42,29 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
     }
   }, [refreshSkills]);
 
+  const openSkill = async (name: string) => {
+    setErrorNote("");
+    try {
+      const content = await readSkill(instance, workspace, name);
+      setSkillOpen({ name, content });
+    } catch (e) {
+      setErrorNote(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const saveSkill = async () => {
+    if (!skillOpen) return;
+    setErrorNote("");
+    try {
+      await writeSkill(instance, workspace, skillOpen.name, skillOpen.content);
+      invalidateSWR(skillsKey);
+      await refreshSkills();
+      setSkillOpen(null);
+    } catch (e) {
+      setErrorNote(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const delSkill = async (name: string) => {
     if (!(await dialogs.confirm(`Delete skill "${name}"?`, { danger: true }))) return;
     await api.deleteSkill(instance, workspace, name).then(load).catch((e) => setErrorNote(String(e)));
@@ -58,30 +77,69 @@ export const WsSkillsRoutinesTab: React.FC<{ instance: KlankerInstance; workspac
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10px] uppercase tracking-wider text-ink-dim">skills</span>
-          <button
-            type="button"
-            onClick={() => void load()}
-            title="Refresh skills"
-            aria-label="Refresh skills"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
-          >
-            <RefreshCw className="w-3 h-3" />
-          </button>
+          <span className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setSkillOpen({ name: "new-skill", content: "# Skill\n\n" })}
+              className={btnClass}
+            >
+              {t("new skill")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void load()}
+              title="Refresh skills"
+              aria-label="Refresh skills"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
+            >
+              <RefreshCw className="w-3 h-3" />
+            </button>
+          </span>
         </div>
-        <ul className="space-y-1.5">
-          {skills.length === 0 && <li className="text-ink-dim">no skills in this workspace</li>}
-          {skills.map((s) => (
-            <li key={s.name} className="flex items-center justify-between gap-2 border border-subtle rounded-md px-2.5 py-1.5">
-              <span className="text-ink-primary truncate">{s.name}</span>
-              <span className="shrink-0 flex items-center gap-2 text-ink-muted">
-                {s.files}f · {(s.bytes / 1024).toFixed(1)}k
-                <button onClick={() => void delSkill(s.name)} className={btnClass} aria-label={`delete ${s.name}`}>
-                  <Trash2 className="w-3 h-3" />
+        {skillOpen ? (
+          <div className="flex flex-col gap-2 border border-subtle rounded-md p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] uppercase tracking-wider text-ink-dim">{t("edit skill")}</span>
+              <span className="flex items-center gap-1">
+                <button type="button" onClick={() => void saveSkill()} className={btnClass}>
+                  {t("save")}
+                </button>
+                <button type="button" onClick={() => setSkillOpen(null)} className={btnClass}>
+                  {t("back")}
                 </button>
               </span>
-            </li>
-          ))}
-        </ul>
+            </div>
+            <input
+              value={skillOpen.name}
+              onChange={(e) => setSkillOpen({ ...skillOpen, name: e.target.value })}
+              aria-label="skill name"
+              className={`${inputClass} font-mono text-[11px]`}
+            />
+            <textarea
+              value={skillOpen.content}
+              onChange={(e) => setSkillOpen({ ...skillOpen, content: e.target.value })}
+              aria-label="Edit skill"
+              className={`${inputClass} h-56 resize-y font-mono text-[11px]`}
+            />
+          </div>
+        ) : (
+          <ul className="space-y-1.5">
+            {skills.length === 0 && <li className="text-ink-dim">no skills in this workspace</li>}
+            {skills.map((skill) => (
+              <li key={skill.name} className="flex items-center justify-between gap-2 border border-subtle rounded-md px-2.5 py-1.5">
+                <button type="button" onClick={() => void openSkill(skill.name)} className="min-w-0 flex-1 truncate text-left text-ink-primary hover:underline">
+                  {skill.name}
+                </button>
+                <span className="shrink-0 flex items-center gap-2 text-ink-muted">
+                  {skill.files}f · {(skill.bytes / 1024).toFixed(1)}k
+                  <button onClick={() => void delSkill(skill.name)} className={btnClass} aria-label={`delete ${skill.name}`}>
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="flex flex-col gap-1 border-t border-subtle pt-3">
@@ -109,9 +167,37 @@ export const WsMemoryTab: React.FC<{ instance: KlankerInstance; workspace: strin
   const memFiles = memSwr.data ?? [];
 
   const openMem = async (path: string) => {
+    setNote("");
     try {
       const content = await api.readMemory(instance, workspace, path);
       setMemOpen({ path, content });
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // Today's note may exist already (even outside the filter): then open it,
+  // because saving an empty new one under that name would replace it.
+  const newMem = async () => {
+    setNote("");
+    const path = `notes/${new Date().toISOString().slice(0, 10)}.md`;
+    try {
+      const all = await api.listMemory(instance, workspace, "");
+      if (all.some((f) => f.path === path)) await openMem(path);
+      else setMemOpen({ path, content: "" });
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const saveMem = async () => {
+    if (!memOpen) return;
+    setNote("");
+    try {
+      await writeMemoryFile(instance, workspace, memOpen.path, memOpen.content);
+      invalidateSWRPrefix(swrKey(instance.id, workspace, "memory"));
+      await memSwr.refresh();
+      setMemOpen(null);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     }
@@ -130,41 +216,76 @@ export const WsMemoryTab: React.FC<{ instance: KlankerInstance; workspace: strin
   };
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       {(note || memSwr.error) && <div className="text-[11px] text-red-400 break-words">{note || memSwr.error}</div>}
-      {!memOpen ? (
-        <>
-          <input className={inputClass} placeholder="filter…" value={memQuery} onChange={(e) => setMemQuery(e.target.value)} />
-          <ul className="space-y-1.5">
-            {memFiles.length === 0 && <li className="text-ink-dim">no memory files</li>}
-            {memFiles.map((f) => (
-              <li key={f.path} className="flex items-center justify-between gap-2 border border-subtle rounded-md px-2.5 py-1.5">
-                <button onClick={() => void openMem(f.path)} className="text-ink-primary truncate text-left hover:underline">
-                  {f.path}
-                </button>
-                <span className="shrink-0 flex items-center gap-2 text-ink-muted">
-                  {(f.bytes / 1024).toFixed(1)}k
-                  <button onClick={() => void delMem(f.path)} className={btnClass} aria-label={`delete ${f.path}`}>
-                    <Trash2 className="w-3 h-3" />
+      <div className="flex flex-col gap-2">
+        {!memOpen ? (
+          <>
+            <div className="flex gap-1">
+              <input className={inputClass} placeholder="filter…" value={memQuery} onChange={(e) => setMemQuery(e.target.value)} />
+              <button
+                type="button"
+                onClick={() => void newMem()}
+                className={`${btnClass} shrink-0`}
+              >
+                {t("new memory")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void memSwr.refresh().catch((e) => setNote(e instanceof Error ? e.message : String(e)))}
+                title={t("Refresh memory")}
+                aria-label={t("Refresh memory")}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-subtle text-ink-dim hover:border-strong hover:text-ink-primary"
+              >
+                <RefreshCw className="w-3 h-3" />
+              </button>
+            </div>
+            <ul className="space-y-1.5">
+              {memFiles.length === 0 && <li className="text-ink-dim">no memory files</li>}
+              {memFiles.map((f) => (
+                <li key={f.path} className="flex items-center justify-between gap-2 border border-subtle rounded-md px-2.5 py-1.5">
+                  <button onClick={() => void openMem(f.path)} className="text-ink-primary truncate text-left hover:underline">
+                    {f.path}
                   </button>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : (
-        <>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-ink-primary truncate">{memOpen.path}</span>
-            <button onClick={() => setMemOpen(null)} className={btnClass}>
-              back
-            </button>
+                  <span className="shrink-0 flex items-center gap-2 text-ink-muted">
+                    {(f.bytes / 1024).toFixed(1)}k
+                    <button onClick={() => void delMem(f.path)} className={btnClass} aria-label={`delete ${f.path}`}>
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <div className="flex flex-col gap-2 border border-subtle rounded-md p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] uppercase tracking-wider text-ink-dim">{t("edit memory")}</span>
+              <span className="flex items-center gap-1">
+                <button type="button" onClick={() => void saveMem()} className={btnClass}>
+                  {t("save")}
+                </button>
+                <button onClick={() => setMemOpen(null)} className={btnClass}>
+                  {t("back")}
+                </button>
+              </span>
+            </div>
+            <input
+              value={memOpen.path}
+              onChange={(e) => setMemOpen({ ...memOpen, path: e.target.value })}
+              aria-label="memory path"
+              className={`${inputClass} font-mono text-[11px]`}
+            />
+            <textarea
+              value={memOpen.content}
+              onChange={(e) => setMemOpen({ ...memOpen, content: e.target.value })}
+              aria-label="Edit memory"
+              className={`${inputClass} h-56 resize-y font-mono text-[11px]`}
+            />
           </div>
-          <pre className="whitespace-pre-wrap break-words text-ink-secondary border border-subtle rounded-md p-2.5 max-h-80 overflow-y-auto">
-            {memOpen.content}
-          </pre>
-        </>
-      )}
+        )}
+      </div>
+      <WsRecordsPanel instance={instance} workspace={workspace} />
     </div>
   );
 };
@@ -327,6 +448,9 @@ export const WsJobsTracesTab: React.FC<{
             <TracesPanel instance={instance} workspace={workspace} />
           </div>
         )}
+        <div className="mt-2">
+          <WsUsagePanel instance={instance} workspace={workspace} />
+        </div>
       </div>
     </div>
   );

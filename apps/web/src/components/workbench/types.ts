@@ -5,7 +5,7 @@ export interface WorkbenchDetail {
   truncated?: boolean;
 }
 
-export type WorkbenchTabId = "changes" | "files" | "traces" | "bg" | "data" | "detail";
+export type WorkbenchTabId = "changes" | "files" | "bg" | "detail";
 
 export interface WorkbenchTabProps {
   openDetail: (detail: WorkbenchDetail, activate?: boolean) => void;

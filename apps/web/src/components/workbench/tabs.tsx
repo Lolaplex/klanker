@@ -1,39 +1,23 @@
-import { useCallback, useEffect, useState } from "react";
-import { AtSign, Check, Copy, ExternalLink, FileText, Folder, GitBranch, GitPullRequest, MoreHorizontal, Play, RefreshCw, Save, Search, Skull, Trash2, Undo2 } from "lucide-react";
+import { useCallback, useState } from "react";
+import { AtSign, Check, Copy, ExternalLink, FileText, Folder, GitBranch, GitPullRequest, MoreHorizontal, Play, RefreshCw, Search, Skull, Undo2 } from "lucide-react";
 import type { KlankerInstance } from "../../types/klanker";
 import { api } from "../../services/api";
 import { fetchSWR, invalidateSWR, prefetchSWR, swrKey, useSWR } from "../../services/swrCache";
 import {
   decideChange,
-  deleteApprovalAllowlistPattern,
-  deleteMemoryFile,
-  deleteSkill,
   getBgLogs,
-  getDoctorReport,
   getPullRequest,
   getSessionGit,
-  getUsageStats,
   getWorkspaceGit,
   grepWorkbenchFiles,
   killBgSession,
-  listApprovalAllowlist,
   listBgSessions,
-  listMemoryFiles,
-  listSkills,
   listWorkbenchFiles,
-  readMemoryFile,
-  readSkill,
   readWorkbenchFile,
-  writeMemoryFile,
-  writeSkill,
   type BgSession,
   type ChangeDecision,
-  type DoctorCheck,
-  type MemoryFileRow,
   type PullRequest,
   type SessionGitStatus,
-  type SkillRow,
-  type UsageStats,
   type WorkbenchFileEntry,
 } from "../../services/workbenchApi";
 import { t as tr } from "../../i18n";
@@ -330,67 +314,6 @@ export function FilesTab({ instance, workspace, session, openDetail, notify, act
   );
 }
 
-export function TracesTab({ instance, workspace, session, active = true }: Props) {
-  const statsKey = swrKey(instance.id, workspace, `traces:usage:${session || "workspace"}`);
-  const doctorKey = swrKey(instance.id, workspace, "doctor");
-  const statsSwr = useSWR<UsageStats>(statsKey, () => getUsageStats(instance, workspace, session, 7), {
-    ttlMs: 30_000,
-    persist: "session",
-    enabled: active,
-    revalidateOnFocus: true,
-  });
-  const doctorSwr = useSWR<{ checks: DoctorCheck[]; failed: number; warned: number }>(doctorKey, () => getDoctorReport(instance), {
-    ttlMs: 60_000,
-    persist: "session",
-    enabled: active,
-    revalidateOnFocus: true,
-  });
-  const s = statsSwr.data;
-  const doctor = doctorSwr.data;
-  const error = statsSwr.error || doctorSwr.error;
-  const reload = () => {
-    void statsSwr.refresh().catch(() => {});
-    void doctorSwr.refresh().catch(() => {});
-  };
-  if (!s || !doctor) return <StateLine loading={statsSwr.isLoading || doctorSwr.isLoading} error={error} />;
-  return (
-    <div className="h-full overflow-y-auto p-3">
-      <div className="mb-2 flex items-center justify-end gap-2"><RevalidatingPulse show={statsSwr.isRevalidating || doctorSwr.isRevalidating} /><button type="button" className={btn} onClick={reload}><RefreshCw className="h-3 w-3" />refresh</button></div>
-      {error && <div className="mb-2 rounded border border-subtle px-2 py-1 text-red-500">{error}</div>}
-      <div className="grid grid-cols-2 gap-2">
-        <Metric label="tokens" value={String(s.total_tokens)} detail={`in ${s.tokens_in} · out ${s.tokens_out}`} />
-        <Metric label="cost" value={`$${s.est_cost_usd.toFixed(4)}`} detail={`${s.sessions_count} sessions`} />
-        <Metric label="tools" value={String(s.tool_calls_total)} detail={`${Math.round(s.tool_success_rate)}% ok`} />
-        <Metric label="edits" value={String(s.file_edits_count)} detail={`+${s.lines_added} −${s.lines_removed}`} />
-      </div>
-      <Section title="top tools">
-        {s.top_tools.slice(0, 8).map((t) => <div key={t.tool} className="flex justify-between border-b border-subtle py-1"><span className="truncate text-ink-primary">{t.tool}</span><span className="text-ink-dim">{t.count} · {t.errors} err</span></div>)}
-        {s.top_tools.length === 0 && <div className="text-ink-dim">no tool calls</div>}
-      </Section>
-      <Section title={`doctor · ${doctor.failed} fail · ${doctor.warned} warn`}>
-        {doctor.checks.map((c) => (
-          <div key={c.name} className="border-b border-subtle py-1.5">
-            <div className="flex items-center justify-between"><span className="text-ink-primary">{c.name}</span><span className={c.status === "fail" ? "text-red-500" : c.status === "warn" ? "text-amber-500" : "text-ink-dim"}>{c.status}</span></div>
-            {c.detail && <div className="text-[10px] text-ink-dim">{c.detail}</div>}
-            {c.hint && c.status !== "pass" && <div className="text-[10px] text-ink-muted">hint: {c.hint}</div>}
-          </div>
-        ))}
-      </Section>
-      <Section title="top errors">
-        {s.top_errors.slice(0, 5).map((e) => <div key={e.error} className="border-b border-subtle py-1 text-[10px]"><span className="text-red-500">{e.count}×</span> <span className="text-ink-secondary">{e.error}</span></div>)}
-        {s.top_errors.length === 0 && <div className="text-ink-dim">no errors in window</div>}
-      </Section>
-    </div>
-  );
-}
-
-function Metric({ label, value, detail }: { label: string; value: string; detail: string }) {
-  return <div className="rounded-md border border-subtle bg-main p-2"><div className="text-[9px] uppercase tracking-wider text-ink-dim">{label}</div><div className="mt-1 text-sm font-semibold text-ink-primary">{value}</div><div className="truncate text-[9px] text-ink-dim">{detail}</div></div>;
-}
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return <section className="mt-3 rounded-md border border-subtle bg-main p-2"><h3 className="mb-1 text-[10px] uppercase tracking-wider text-ink-dim">{title}</h3>{children}</section>;
-}
-
 export function BgTab({ instance, workspace, openDetail, notify, active = true }: Props) {
   const key = swrKey(instance.id, workspace, "bg");
   const swr = useSWR<BgSession[]>(key, () => listBgSessions(instance, workspace), {
@@ -426,143 +349,6 @@ export function BgTab({ instance, workspace, openDetail, notify, active = true }
             </div>
           </div>
         ))}
-      </div>
-    </div>
-  );
-}
-
-export function DataTab({ instance, workspace, openDetail, notify, active = true }: Props) {
-  const [storeKind, setStoreKind] = useState<"event" | "task" | "note" | "decision">("task");
-  const [storeTitle, setStoreTitle] = useState("");
-  const [q, setQ] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
-  const [edit, setEdit] = useState<{ kind: "memory" | "skill"; path: string; content: string } | null>(null);
-  useEffect(() => {
-    const t = window.setTimeout(() => setDebouncedQ(q.trim()), q.trim() ? 250 : 0);
-    return () => window.clearTimeout(t);
-  }, [q]);
-  const memorySwr = useSWR<MemoryFileRow[]>(
-    swrKey(instance.id, workspace, `memory:${debouncedQ}`),
-    () => listMemoryFiles(instance, workspace, debouncedQ),
-    { ttlMs: 30_000, persist: "session", enabled: active, revalidateOnFocus: true }
-  );
-  const skillsSwr = useSWR<SkillRow[]>(
-    swrKey(instance.id, workspace, "skills"),
-    () => listSkills(instance, workspace),
-    { ttlMs: 30_000, persist: "session", enabled: active, revalidateOnFocus: true }
-  );
-  const allowlistSwr = useSWR<string[]>(
-    swrKey(instance.id, workspace, "approval-allowlist"),
-    () => listApprovalAllowlist(instance, workspace),
-    { ttlMs: 30_000, persist: "session", enabled: active, revalidateOnFocus: true }
-  );
-  const storeSwr = useSWR(
-    swrKey(instance.id, workspace, `store:${storeKind}`),
-    async () => {
-      const r = await api.listStoreItems(instance, workspace, storeKind);
-      return r.supported ? r.items : [];
-    },
-    { ttlMs: 30_000, persist: "session", enabled: active, revalidateOnFocus: true }
-  );
-  const memory = memorySwr.data ?? [];
-  const skills = skillsSwr.data ?? [];
-  const allowlist = allowlistSwr.data ?? [];
-  const storeItems = storeSwr.data ?? [];
-  const error = memorySwr.error || skillsSwr.error || allowlistSwr.error || storeSwr.error;
-  const reload = useCallback(() => {
-    void memorySwr.refresh().catch(() => {});
-    void skillsSwr.refresh().catch(() => {});
-    void allowlistSwr.refresh().catch(() => {});
-    void storeSwr.refresh().catch(() => {});
-  }, [memorySwr, skillsSwr, allowlistSwr, storeSwr]);
-  const memoryContentKey = useCallback((path: string) => swrKey(instance.id, workspace, `memory:content:${path}`), [instance.id, workspace]);
-  const skillContentKey = useCallback((name: string) => swrKey(instance.id, workspace, `skills:content:${name}`), [instance.id, workspace]);
-  const saveEdit = () => {
-    if (!edit) return;
-    const run = edit.kind === "memory" ? writeMemoryFile(instance, workspace, edit.path, edit.content) : writeSkill(instance, workspace, edit.path, edit.content);
-    void run.then(() => { notify(`${edit.kind} saved`, "success"); setEdit(null); reload(); }).catch((e) => notify(`save: ${errText(e)}`, "error"));
-  };
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex gap-1 border-b border-subtle p-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="filter memory" aria-label="Filter memory" className={`${inputClass} text-[11px]`} />
-        <RevalidatingPulse show={memorySwr.isRevalidating || skillsSwr.isRevalidating || allowlistSwr.isRevalidating || storeSwr.isRevalidating} />
-        <button type="button" className={btn} onClick={reload}><RefreshCw className="h-3 w-3" /></button>
-      </div>
-      {error && <div className="border-b border-subtle px-3 py-2 text-red-500">{error}</div>}
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        {edit && (
-          <div className="mb-3 rounded-md border border-subtle bg-main p-2">
-            <div className="mb-1 flex items-center justify-between"><span className="truncate text-ink-primary">{edit.kind}: {edit.path}</span><button type="button" className={btn} onClick={saveEdit}><Save className="h-3 w-3" />save</button></div>
-            <input value={edit.path} onChange={(e) => setEdit({ ...edit, path: e.target.value })} aria-label={`${edit.kind} path`} className="mb-1 w-full rounded-md border border-subtle hover:border-strong focus:border-strong bg-elevated px-2 py-1 font-mono text-[11px] text-ink-primary outline-none" />
-            <textarea value={edit.content} onChange={(e) => setEdit({ ...edit, content: e.target.value })} aria-label={`Edit ${edit.kind}`} className="h-48 w-full resize-y rounded-md border border-subtle hover:border-strong focus:border-strong bg-elevated p-2 font-mono text-[11px] text-ink-primary outline-none" />
-          </div>
-        )}
-        <Section title={`workspace data · ${storeKind}`}>
-          <div className="mb-1 flex flex-wrap gap-1">
-            {(["event", "task", "note", "decision"] as const).map((k) => (
-              <button key={k} type="button" className={`${btn} ${storeKind === k ? "bg-accent text-accent-ink" : ""}`} onClick={() => setStoreKind(k)}>{k}</button>
-            ))}
-          </div>
-          {storeKind !== "decision" && (
-            <form className="mb-1 flex gap-1" onSubmit={(e) => {
-              e.preventDefault();
-              const title = storeTitle.trim();
-              if (!title) return;
-              const payload: Record<string, unknown> = { kind: storeKind, title };
-              if (storeKind === "event") payload.when = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-              if (storeKind === "task") payload.status = "open";
-              if (storeKind === "note") payload.body = title;
-              void api.appendStoreItem(instance, workspace, "records", payload)
-                .then(() => { setStoreTitle(""); reload(); })
-                .catch((err) => notify(`store: ${errText(err)}`, "error"));
-            }}>
-              <input value={storeTitle} onChange={(e) => setStoreTitle(e.target.value)} placeholder={`new ${storeKind}`} aria-label={`New ${storeKind}`} className="min-w-0 flex-1 rounded-md border border-subtle hover:border-strong focus:border-strong bg-elevated px-2 py-1 text-[11px] text-ink-primary outline-none" />
-              <button type="submit" className={btn}>add</button>
-            </form>
-          )}
-          {storeItems.slice(0, 12).map((item) => {
-            const label = String(item.attrs?.title || item.attrs?.name || item.attrs?.body || item.id);
-            return (
-              <button key={item.id} type="button" className="block w-full border-b border-subtle py-1 text-left hover:bg-hover" onClick={() => void api.renderStorePane(instance, workspace, item.id, storeKind === "event" || storeKind === "task" ? "ical" : "markdown").then((r) => openDetail({ title: label, body: r.content })).catch((err) => notify(`store preview: ${errText(err)}`, "error"))}>
-                <span className="block truncate text-ink-primary">{label}</span>
-                <span className="block truncate text-[9px] text-ink-dim">{String(item.attrs?.when || item.attrs?.status || item.ts || "")}</span>
-              </button>
-            );
-          })}
-          {storeItems.length === 0 && <div className="text-ink-dim">no {storeKind} records or store unsupported</div>}
-        </Section>
-        <Section title="memory">
-          <div className="mb-1 flex justify-end"><button type="button" className={btn} onClick={() => setEdit({ kind: "memory", path: `notes/${new Date().toISOString().slice(0, 10)}.md`, content: "" })}>new memory</button></div>
-          {memory.map((m) => (
-            <div key={m.path} className="flex items-center gap-1 border-b border-subtle py-1" onPointerEnter={() => prefetchSWR(memoryContentKey(m.path), () => readMemoryFile(instance, workspace, m.path), { ttlMs: 30_000, persist: "session" })}>
-              <button type="button" className="min-w-0 flex-1 truncate text-left text-ink-primary hover:underline" onClick={() => void fetchSWR(memoryContentKey(m.path), () => readMemoryFile(instance, workspace, m.path), { ttlMs: 30_000, persist: "session" }).then((content) => setEdit({ kind: "memory", path: m.path, content })).catch((e) => notify(`memory: ${errText(e)}`, "error"))}>{m.path}</button>
-              <button type="button" aria-label={`Preview ${m.path}`} className={btn} onClick={() => void fetchSWR(memoryContentKey(m.path), () => readMemoryFile(instance, workspace, m.path), { ttlMs: 30_000, persist: "session" }).then((content) => openDetail({ title: m.path, body: content }))}>view</button>
-              <button type="button" aria-label={`Delete ${m.path}`} className={btn} onClick={() => void deleteMemoryFile(instance, workspace, m.path).then(reload).catch((e) => notify(`delete: ${errText(e)}`, "error"))}><Trash2 className="h-3 w-3" /></button>
-            </div>
-          ))}
-          {memory.length === 0 && <div className="text-ink-dim">no memory files</div>}
-        </Section>
-        <Section title="skills">
-          <div className="mb-1 flex justify-end"><button type="button" className={btn} onClick={() => setEdit({ kind: "skill", path: "new-skill", content: "# Skill" + String.fromCharCode(10, 10) })}>new skill</button></div>
-          {skills.map((s) => (
-            <div key={s.name} className="flex items-center gap-1 border-b border-subtle py-1" onPointerEnter={() => prefetchSWR(skillContentKey(s.name), () => readSkill(instance, workspace, s.name), { ttlMs: 30_000, persist: "session" })}>
-              <button type="button" className="min-w-0 flex-1 truncate text-left text-ink-primary hover:underline" onClick={() => void fetchSWR(skillContentKey(s.name), () => readSkill(instance, workspace, s.name), { ttlMs: 30_000, persist: "session" }).then((content) => setEdit({ kind: "skill", path: s.name, content })).catch((e) => notify(`skill: ${errText(e)}`, "error"))}>{s.name}</button>
-              <span className="text-[9px] text-ink-dim">{s.files} files</span>
-              <button type="button" aria-label={`Delete skill ${s.name}`} className={btn} onClick={() => void deleteSkill(instance, workspace, s.name).then(reload).catch((e) => notify(`delete skill: ${errText(e)}`, "error"))}><Trash2 className="h-3 w-3" /></button>
-            </div>
-          ))}
-          {skills.length === 0 && <div className="text-ink-dim">no workspace skills</div>}
-        </Section>
-        <Section title="approval allowlist">
-          {allowlist.map((p) => (
-            <div key={p} className="flex items-center gap-1 border-b border-subtle py-1">
-              <code className="min-w-0 flex-1 truncate text-ink-primary">{p}</code>
-              <button type="button" className={btn} onClick={() => void deleteApprovalAllowlistPattern(instance, workspace, p).then(() => { void allowlistSwr.refresh().catch(() => {}); }).catch((e) => notify(`allowlist: ${errText(e)}`, "error"))}>remove</button>
-            </div>
-          ))}
-          {allowlist.length === 0 && <div className="text-ink-dim">no remembered approvals</div>}
-        </Section>
       </div>
     </div>
   );

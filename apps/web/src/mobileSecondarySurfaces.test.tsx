@@ -137,6 +137,24 @@ describe("mobile workshop geometry", () => {
     }
   });
 
+  it("keeps the same plates when it draws again, so their faces do not sign on anew", async () => {
+    setViewport(1200, 800);
+    const r = await renderWorkshop();
+    try {
+      const floor = () => document.querySelector(".workshop-floor");
+      const join = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Join workspace"));
+      const before = [floor(), join()];
+      await act(async () => {
+        setViewport(1100, 800);
+        window.dispatchEvent(new Event("resize"));
+      });
+      assert.ok(before[0] && before[1]);
+      assert.equal(floor() === before[0] && join() === before[1], true);
+    } finally {
+      r.unmount();
+    }
+  });
+
   it("keeps create/join and plate tap actions reachable at 360px", async () => {
     setViewport(360, 640);
     window.localStorage.setItem("klanker.workshop.map.mobile-test", JSON.stringify({ alpha: { x: 900, y: 40 } }));

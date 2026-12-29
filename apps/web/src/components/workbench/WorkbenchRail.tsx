@@ -6,14 +6,12 @@ import { shortId } from "../../wsShare";
 import { Tabs } from "../ui/Tabs";
 import { UnifiedDiffView } from "../UnifiedDiffView";
 import type { WorkbenchDetail, WorkbenchTabId } from "./types";
-import { BgTab, ChangesTab, DataTab, FilesTab, TracesTab } from "./tabs";
+import { BgTab, ChangesTab, FilesTab } from "./tabs";
 
 const TABS: { value: WorkbenchTabId; label: string }[] = [
   { value: "changes", label: "Changes" },
   { value: "files", label: "Files" },
-  { value: "traces", label: "Traces" },
   { value: "bg", label: "Terminal" },
-  { value: "data", label: "Memory" },
   { value: "detail", label: "Detail" },
 ];
 
@@ -141,7 +139,7 @@ export function WorkbenchRail({
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize workbench"
+        aria-label="Resize files panel"
         onPointerDown={(e) => {
           drag.current = { x: e.clientX, width: railWidth };
           setDragging(true);
@@ -151,14 +149,14 @@ export function WorkbenchRail({
       />
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-subtle px-3">
         <div className="min-w-0">
-          <div className="text-[10px] uppercase tracking-[0.2em] text-ink-dim">workbench</div>
+          <div className="text-[10px] uppercase tracking-[0.2em] text-ink-dim">{tr("Files")}</div>
           <div className="truncate text-[11px] text-ink-primary" title={session || undefined}>{workspace || "default"}{sessionLabel ? ` · ${sessionLabel}` : ""}</div>
         </div>
-        <button type="button" onClick={onClose} aria-label={tr("Close workbench")} className="inline-flex h-8 w-8 max-md:h-11 max-md:w-11 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary">
+        <button type="button" onClick={onClose} aria-label={tr("Close files panel")} className="inline-flex h-8 w-8 max-md:h-11 max-md:w-11 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary">
           <X className="h-4 w-4" />
         </button>
       </div>
-      <Tabs value={tab} onValueChange={(v) => setTab(v as WorkbenchTabId)} ariaLabel="Workbench sections" tabs={TABS.map((item) => ({ ...item, label: tr(item.label) }))} tabClassName="px-2.5 py-2 max-md:min-h-11 text-[11px] shrink-0 whitespace-nowrap text-ink-muted hover:text-ink-primary data-[active]:text-ink-primary border-b-2 border-transparent data-[active]:border-accent transition-colors cursor-pointer outline-none focus-visible:text-ink-primary -mb-px" />
+      <Tabs value={tab} onValueChange={(v) => setTab(v as WorkbenchTabId)} ariaLabel="Files sections" tabs={TABS.map((item) => ({ ...item, label: tr(item.label) }))} tabClassName="px-2.5 py-2 max-md:min-h-11 text-[11px] shrink-0 whitespace-nowrap text-ink-muted hover:text-ink-primary data-[active]:text-ink-primary border-b-2 border-transparent data-[active]:border-accent transition-colors cursor-pointer outline-none focus-visible:text-ink-primary -mb-px" />
       <div key={`${instance.id}:${workspace}`} className="min-h-0 flex-1 overflow-hidden">
         {(visitedTabs.has("changes") || tab === "changes") && (
           <div hidden={tab !== "changes"} className="h-full min-h-0 overflow-hidden" data-testid="workbench-pane-changes">
@@ -170,19 +168,9 @@ export function WorkbenchRail({
             <FilesTab {...tabProps} active={tab === "files"} openDetail={openDetail} notify={notify} />
           </div>
         )}
-        {(visitedTabs.has("traces") || tab === "traces") && (
-          <div hidden={tab !== "traces"} className="h-full min-h-0 overflow-hidden" data-testid="workbench-pane-traces">
-            <TracesTab {...tabProps} active={tab === "traces"} openDetail={openDetail} notify={notify} />
-          </div>
-        )}
         {(visitedTabs.has("bg") || tab === "bg") && (
           <div hidden={tab !== "bg"} className="h-full min-h-0 overflow-hidden" data-testid="workbench-pane-bg">
             <BgTab {...tabProps} active={tab === "bg"} openDetail={openDetail} notify={notify} />
-          </div>
-        )}
-        {(visitedTabs.has("data") || tab === "data") && (
-          <div hidden={tab !== "data"} className="h-full min-h-0 overflow-hidden" data-testid="workbench-pane-data">
-            <DataTab {...tabProps} active={tab === "data"} openDetail={openDetail} notify={notify} />
           </div>
         )}
         {(visitedTabs.has("detail") || tab === "detail") && (
@@ -196,7 +184,7 @@ export function WorkbenchRail({
 }
 
 function DetailTab({ detail }: { detail: WorkbenchDetail | null }) {
-  if (!detail) return <div className="p-4 text-ink-dim">select a file, diff, log, memory document or skill to inspect it here</div>;
+  if (!detail) return <div className="p-4 text-ink-dim">select a file or diff to inspect it here</div>;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="border-b border-subtle px-3 py-2">

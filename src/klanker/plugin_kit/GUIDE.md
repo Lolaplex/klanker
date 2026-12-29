@@ -37,5 +37,5 @@ plugin.json
 When it is done
 1. Call mcp.plugin.save. If it names problems, fix them and save again.
 2. Tell the person in one or two sentences what it does, and that they switch it
-   on in the Workshop. You cannot switch it on yourself.
+   on in the Workbench. You cannot switch it on yourself.
 Saving clears the draft folder. mcp.plugin.open brings it back for a change.

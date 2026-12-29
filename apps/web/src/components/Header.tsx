@@ -473,9 +473,9 @@ const HeaderBase: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onToggleWorkbench}
-            aria-label={tr("Toggle workbench")}
+            aria-label={tr("Toggle files panel")}
             aria-pressed={workbenchOpen}
-            title={tr("Workbench (Ctrl/⌘ J)")}
+            title={tr("Files (Ctrl/⌘ J)")}
             className={`${ghostBtn} ${workbenchOpen ? "border-subtle bg-elevated text-ink-primary" : ""}`}
           >
             <PanelRight className="h-3.5 w-3.5" />
@@ -538,8 +538,8 @@ const HeaderBase: React.FC<HeaderProps> = ({
           ) : null}
           <SheetRow
             icon={<PanelRight className="h-4 w-4" />}
-            label={tr("Workbench")}
-            detail={tr(workbenchOpen ? "currently open" : "changes, artifacts, traces")}
+            label={tr("Files")}
+            detail={tr(workbenchOpen ? "currently open" : "changes, files, terminal")}
             onClick={mobileAction(onToggleWorkbench)}
             testId="mobile-action-workbench"
           />

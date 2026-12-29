@@ -31,6 +31,10 @@ describe("parseLaunchDeepLink", () => {
     assert.equal(link?.view, "inbox");
   });
 
+  it("view=workbench opens the plugin builder", () => {
+    assert.equal(parseLaunchDeepLink("?view=workbench")?.view, "workbench");
+    assert.equal(parseKlankerProtocol("web+klanker:workbench")?.view, "workbench");
+  });
   it("view=workshop opens the map surface standalone", () => {
     assert.deepEqual(parseLaunchDeepLink("?view=workshop"), { ws: "", persona: "default", session: "", view: "workshop" });
   });
