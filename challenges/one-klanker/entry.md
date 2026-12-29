@@ -165,6 +165,73 @@ anybody, while 53 files carry rules for it.
 - Two agents of a team never write to the same files at once; writing goes through the
   lead or through separate work folders, as with chats on a repository.
 
+## Stacks of cards
+
+A tile is a small stack of paper. Every card holds one point, the edges of the
+next two show what else is there. A click or a swipe turns to the next card,
+opening the workspace lays all cards out side by side. A stack has as many
+cards as there are points, often just one.
+
+**Cards cost no tokens.** Klanker's own code builds them from what is stored
+anyway. No model is asked, not when the page opens and not when it refreshes.
+
+| Card | Shown when | Taken from |
+| --- | --- | --- |
+| Question or approval | something waits for the person | the waiting entry with its choices |
+| Work | a chat or helper runs | its list of steps, else the current tool |
+| Result | a turn ended and was not seen yet | first lines of the answer, changed files, tests |
+| Pictures and files | a turn made some | the files of that turn |
+| Answer | a plain answer without changes | first lines of the answer |
+| Goal | the workspace has one | goal and tasks |
+| Date | something is planned | the planned entries |
+| Team | a team is talking | last messages, count to twelve |
+| Later | ideas are waiting | the list "later" |
+
+- Order: waits for the person, new result, work, date, goal, later. A card that
+  was seen moves to the back. Nothing turns by itself while a pointer or a
+  finger is on the stack.
+- Unknown content falls back to the answer card, so a card is never empty.
+- An agent that is already answering may add a card of its own through the
+  blocks the chat can draw today (figure, table, chart). That is part of the
+  answer, never an extra call.
+
+## Keep, optional, replace
+
+The full list of what the interface does today is in
+`evidence/interface-today.md`. Step 3 is done when every line there still works
+or is named here as replaced. Existing parts are moved, not written again.
+
+**Keep as it is**
+- Sidebar: animated face, folding with its motion and shortcut, search, new
+  chat, plus and gear on hover, renaming, own order, all menus, sync display,
+  add workspace, plugins.
+- Chat bar: permissions, model with effort and speed, helper model, favourites,
+  files by button, paste and drop, `/` and `@`, dictation, live voice, steering,
+  stop, kept drafts. New is only the choice of the target.
+- Chat: everything, with thinking, tool steps, approvals with differences,
+  forking, reading aloud, reactions, costs, continuing after a limit.
+- The empty chat with its four suggestions and the temporary chat, bell with
+  its three tabs, planned entries, command search, export, start animation.
+
+**Optional**
+- Start with the overview or with the last chat.
+- Stacked or laid out, remembered per person.
+- The field of lights as background of a work card with several helpers.
+
+**Replace**
+- The switch Chat / Orchestrator: one row "Overview" in the same place.
+- Orchestrator page, list of recent dispatches and topic cards: stacks and the
+  short notes above the chat bar.
+- Topics with their page: goal, decisions, next action and chats move to the
+  goal card. Merging, splitting and locking topics goes away.
+- The page of workspaces: stacks, settings stay behind the gear.
+- Specialists: agents (step 4).
+
+**Folded sidebar.** It keeps its narrow form and gets a purpose: below search
+and new chat stand the workspaces as short signs with their state (working,
+waits for you, new result). So the state is visible from inside any chat. The
+face stays at the top of the sidebar only, the chat bar gets no second one.
+
 ## Steps
 
 Each step is one pull request that can be used on its own.
