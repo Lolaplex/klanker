@@ -85,10 +85,9 @@ import { refreshProviders as forceHostProviderRefresh } from "./services/streamE
 import { Kicker, TurnError, applyTurnTelemetry, publishTurnEvent, runResumableTurn } from "./turnStream";
 import { MIN_RELAY } from "./relayCompat";
 const AuthGate = lazy(() => import("./components/AuthGate").then((m) => ({ default: m.AuthGate })));
-const WorkbenchRail = lazy(() => import("./components/workbench/WorkbenchRail").then((m) => ({ default: m.WorkbenchRail })));
+const WorkspacePanel = lazy(() => import("./components/workspace/WorkspacePanel").then((m) => ({ default: m.WorkspacePanel })));
 const AttentionCenter = lazy(() => import("./components/AttentionCenter").then((m) => ({ default: m.AttentionCenter })));
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
-const WorkspaceModal = lazy(() => import("./components/WorkspaceModal").then((m) => ({ default: m.WorkspaceModal })));
 const PersonaEditorModal = lazy(() => import("./components/PersonaEditorModal").then((m) => ({ default: m.PersonaEditorModal })));
 const InstanceSheet = lazy(() => import("./components/InstanceSheet").then((m) => ({ default: m.InstanceSheet })));
 const AddWorkspaceModal = lazy(() => import("./components/AddWorkspaceModal").then((m) => ({ default: m.AddWorkspaceModal })));
@@ -116,8 +115,8 @@ const LiveVoiceOverlay = lazy(() => import("./components/LiveVoiceOverlay"));
 const ComputerUsePanel = lazy(() => import("./components/ComputerUsePanel"));
 const PluginGalleryPanel = lazy(() => import("./components/PluginGalleryPanel"));
 const SpecialistsTab = lazy(() => import("./components/SpecialistsTab").then((m) => ({ default: m.SpecialistsTab })));
-import type { WorkbenchDetail, WorkbenchTabId } from "./components/workbench/types";
-import type { WorkspaceTab } from "./components/WorkspaceModal";
+import type { WorkbenchDetail, WorkspacePanelSection } from "./components/workspace/types";
+import { WorkspaceChip } from "./components/workspace/WorkspaceChip";
 import { useKeyboardViewport } from "./hooks/useKeyboardViewport";
 import { useInstances } from "./hooks/useInstances";
 import { usePersistChats } from "./hooks/usePersistChats";
@@ -303,7 +302,6 @@ export function App() {
       return next;
     });
   }, []);
-  const [wsModal, setWsModal] = useState<{ id: string; tab?: WorkspaceTab } | null>(null);
   const [addWorkspace, setAddWorkspace] = useState<"create" | "join" | null>(null);
   const [sseHealthy, setSseHealthy] = useState(false);
   const [personaEditor, setPersonaEditor] = useState<{ ws: string; persona: string; specialistScope?: "workspace" | "personal" } | null>(null);
@@ -336,7 +334,15 @@ export function App() {
   const [hubLinks, setHubLinks] = useState<HubLink[]>([]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
-  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTabId>("changes");
+  const [panelSection, setPanelSection] = useState<WorkspacePanelSection>("overview");
+  /** Set while the panel shows another workspace than the open chat's. */
+  const [panelWs, setPanelWs] = useState<string | null>(null);
+  const toggleWorkspacePanelRef = useRef<() => void>(() => {});
+  const openWorkspacePanel = useCallback((ws: string, section: WorkspacePanelSection = "overview") => {
+    setPanelWs(ws || null);
+    setPanelSection(section);
+    setWorkbenchOpen(true);
+  }, []);
   const [workbenchDetail, setWorkbenchDetail] = useState<WorkbenchDetail | null>(null);
   const [workbenchWidth, setWorkbenchWidth] = useState(() => {
     const n = Number(localStorage.getItem("klanker.workbench.width") || 420);
@@ -1513,7 +1519,7 @@ export function App() {
         }
         if (link.view === "inbox") {
           const inboxWs = link.ws || selWsRef.current;
-          if (inboxWs) setWsModal({ id: inboxWs, tab: "inbox" });
+          if (inboxWs) openWorkspacePanel(inboxWs, "inbox");
         } else if (link.view === "workshop") {
           setActivePluginTab(MAP_TAB_KEY);
         } else if (link.view === "workbench") {
@@ -3025,7 +3031,8 @@ export function App() {
         diff: typeof d.diff === "string" && d.diff ? d.diff : undefined,
         truncated: d.truncated === true,
       });
-      setWorkbenchTab("detail");
+      setPanelWs(null);
+      setPanelSection("detail");
       setWorkbenchOpen(true);
     };
     const fork = (event: Event) => {
@@ -3101,7 +3108,7 @@ export function App() {
         setSidebarCollapsed((v) => !v);
       } else if (key === "j") {
         e.preventDefault();
-        setWorkbenchOpen((v) => !v);
+        toggleWorkspacePanelRef.current();
       } else if (key === "n") {
         e.preventDefault();
         if (selWsRef.current) newChat(selWsRef.current, selPersonaRef.current || "default");
@@ -3162,7 +3169,7 @@ export function App() {
       { id: "stop-turn", section: tr("Actions"), label: tr("Stop current turn"), shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
       { id: "toggle-workshop", section: tr("App"), label: workshopOpen ? tr("Back to chat") : tr("Open workbench"), keywords: "build plugin app extension", run: toggleWorkshop },
       { id: "open-workspace-map", section: tr("App"), label: tr("Open workshop"), keywords: "map workspaces devices", run: () => setActivePluginTab(MAP_TAB_KEY) },
-      { id: "toggle-workbench", section: tr("App"), label: workbenchOpen ? tr("Hide files panel") : tr("Show files panel"), shortcut: "⌘J", run: () => setWorkbenchOpen((v) => !v) },
+      { id: "toggle-workbench", section: tr("App"), label: workbenchOpen ? tr("Hide workspace panel") : tr("Show workspace panel"), shortcut: "⌘J", run: () => toggleWorkspacePanelRef.current() },
       { id: "toggle-theme", section: tr("App"), label: tr("Toggle dark / white theme"), keywords: "light inverted mode", run: toggleTheme },
       { id: "settings", section: tr("App"), label: tr("Open app settings"), run: () => openSettings() },
       { id: "devices", section: tr("App"), label: tr("Open devices and presence"), run: () => openSettings("devices") },
@@ -3193,6 +3200,15 @@ export function App() {
     setSelWs(ws);
     setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
   };
+  const panelRow: WorkspaceRow = tree.workspaces.find((w) => w.id === (panelWs || effectiveSelWs)) ?? { id: effectiveSelWs };
+  const chatWorkspace = tree.workspaces.find((w) => w.id === effectiveSelWs);
+  const closePanelOnPhone = () => { if (window.innerWidth < MOBILE_BREAKPOINT_WIDTH) setWorkbenchOpen(false); };
+  // The chip and the shortcut always open the workspace of the chat.
+  const toggleWorkspacePanel = () => {
+    if (workbenchOpen) return setWorkbenchOpen(false);
+    openWorkspacePanel("");
+  };
+  toggleWorkspacePanelRef.current = toggleWorkspacePanel;
   const wsBadgeOf = (w: WorkspaceRow) => wsSyncBadge(w, tree.wsHostsOf(w.id), syncStatus);
   const modelPickerHostSelector = activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? {
     rows: hostPickerRows(wsHosts),
@@ -3340,7 +3356,7 @@ export function App() {
     };
     setSelWs(ws);
     setNamingPersona(target);
-    setWsModal(null);
+    if (window.innerWidth < MOBILE_BREAKPOINT_WIDTH) setWorkbenchOpen(false);
   };
 
   const onboardingWs = tree.workspaces.length === 1 ? tree.workspaces[0] : null;
@@ -3517,9 +3533,9 @@ export function App() {
         newChat(ws, tree.personasOf(ws)?.[0]?.id || "default");
         setActivePluginTab(null);
       },
-      onInbox: (ws: string) => setWsModal({ id: ws, tab: "inbox" }),
-      onShare: (ws: string) => setWsModal({ id: ws, tab: "sharing" }),
-      onSettings: (ws: string) => setWsModal({ id: ws }),
+      onInbox: (ws: string) => openWorkspacePanel(ws, "inbox"),
+      onShare: (ws: string) => openWorkspacePanel(ws, "sharing"),
+      onSettings: (ws: string) => openWorkspacePanel(ws),
       onArchive: handleArchiveWorkspace,
       onNewWorkspace: () => setAddWorkspace("create"),
       onJoinWorkspace: () => setAddWorkspace("join"),
@@ -3534,7 +3550,7 @@ export function App() {
       sessions: railSessions,
       onOpenSession: openRoutedSession,
       onOpenTopicChat: openTopicMission,
-      onOpenInbox: (ws: string) => setWsModal({ id: ws, tab: "inbox" }),
+      onOpenInbox: (ws: string) => openWorkspacePanel(ws, "inbox"),
       onEditSpecialist: (id: string, scope?: "workspace" | "personal") => setPersonaEditor({ ws: effectiveSelWs, persona: id, specialistScope: scope }),
       onNewSpecialist: () => openPersonaNameStep(effectiveSelWs),
       focusMissionId: missionFocusId,
@@ -3607,8 +3623,8 @@ export function App() {
     },
     onNewWorkspace: () => setAddWorkspace("create"),
     onJoinWorkspace: () => setAddWorkspace("join"),
-    onWorkspaceSettings: (ws: string) => setWsModal({ id: ws }),
-    onWorkspaceShare: (ws: string) => setWsModal({ id: ws, tab: "sharing" }),
+    onWorkspaceSettings: (ws: string) => openWorkspacePanel(ws),
+    onWorkspaceShare: (ws: string) => openWorkspacePanel(ws, "sharing"),
     onWorkspaceRename: (ws: string) => void handleRenameWorkspace(ws),
     onWorkspaceDelete: (ws: string) => void handleArchiveWorkspace(ws),
     onOpenSync: () => openSettings("devices"),
@@ -3704,8 +3720,12 @@ export function App() {
           mainClientName={mainClient.name}
           onCustomizeMainClient={() => setMainClientEditorOpen(true)}
           onOpenPalette={() => setPaletteOpen(true)}
-          onToggleWorkbench={() => setWorkbenchOpen((v) => !v)}
+          onToggleWorkbench={toggleWorkspacePanel}
           workbenchOpen={workbenchOpen}
+          workspaceName={chatWorkspace?.label || chatWorkspace?.id}
+          workspaceChip={chatWorkspace ? (compact) => (
+            <WorkspaceChip workspace={chatWorkspace} hosts={tree.wsHostsOf(chatWorkspace.id)} open={workbenchOpen} onClick={toggleWorkspacePanel} compact={compact} />
+          ) : undefined}
           pendingApprovals={approvals.pendingCount}
           shellMode={shellMode}
           onChangeShellMode={handleShellModeChange}
@@ -3856,7 +3876,7 @@ export function App() {
                         onNewChatInWorkspace={handleRailNewChatInWorkspace}
                         onSwitchWorkspace={switchWorkspaceContext}
                         onExpandWorkspace={(wsId) => tree.expandWs(wsId)}
-                        onWorkspaceSettings={(wsId) => setWsModal({ id: wsId, tab: "general" })}
+                        onWorkspaceSettings={(wsId) => openWorkspacePanel(wsId)}
                         onNewWorkspace={() => setAddWorkspace("create")}
                       />
                     </Suspense>
@@ -3867,8 +3887,8 @@ export function App() {
                         activeWsId={effectiveSelWs}
                         badgeOf={wsBadgeOf}
                         onSwitchWorkspace={switchWorkspaceContext}
-                        onOpenSettings={(wsId) => setWsModal({ id: wsId, tab: "general" })}
-                        onShareWorkspace={(wsId) => setWsModal({ id: wsId, tab: "sharing" })}
+                        onOpenSettings={(wsId) => openWorkspacePanel(wsId)}
+                        onShareWorkspace={(wsId) => openWorkspacePanel(wsId, "sharing")}
                         onDeleteWorkspace={(wsId) => void handleArchiveWorkspace(wsId)}
                         onNewWorkspace={() => setAddWorkspace("create")}
                       />
@@ -4020,7 +4040,7 @@ export function App() {
                           onNewWorkspace={() => tree.workspaces.length === 0 && setAddWorkspace("create")}
                           onOpenInbox={() => {
                             if (!selWs) return;
-                            setWsModal({ id: selWs, tab: "inbox" });
+                            openWorkspacePanel(selWs, "inbox");
                           }}
                         />
                         </Suspense>
@@ -4037,20 +4057,48 @@ export function App() {
                 </div>
                 {railMounted && (
                   <Suspense fallback={null}>
-                    <WorkbenchRail
+                    <WorkspacePanel
                       instance={activeInstance}
-                      workspace={effectiveSelWs}
-                      session={openChat?.session || ""}
-                      sessionTitle={headerChatTitle}
+                      workspace={panelRow}
+                      workspaces={tree.workspaces}
+                      activeWorkspaceId={effectiveSelWs}
+                      hosts={tree.wsHostsOf(panelRow.id)}
+                      unread={tree.workspaceInboxCounts[panelRow.id] ?? 0}
+                      session={panelRow.id === effectiveSelWs ? openChat?.session || "" : ""}
                       notify={pushToast}
                       width={workbenchWidth}
                       onResize={(n) => setWorkbenchWidth(Math.max(320, Math.min(640, n)))}
                       open={workbenchOpen}
-                      tab={workbenchTab}
-                      onTabChange={setWorkbenchTab}
+                      section={panelSection}
+                      onSectionChange={setPanelSection}
                       detail={workbenchDetail}
                       onDetailChange={setWorkbenchDetail}
                       onClose={() => setWorkbenchOpen(false)}
+                      onSelectWorkspace={(id) => openWorkspacePanel(id)}
+                      onSwitchChat={switchWorkspaceContext}
+                      onNewWorkspace={() => setAddWorkspace("create")}
+                      onJoinWorkspace={() => setAddWorkspace("join")}
+                      settings={{
+                        treePersonas: (tree.treePersonas[panelRow.id] || []).map((p) => ({ id: p.id, name: p.name })),
+                        onOpenSession: (ws, persona, session) => {
+                          closePanelOnPhone();
+                          selectChat(ws, persona, session, true);
+                        },
+                        onOpenInboxChat: (ws, persona) => {
+                          closePanelOnPhone();
+                          const newest = (tree.sessionRowsOf(ws, persona) || []).find((r) => r.session)?.session;
+                          if (newest) selectChat(ws, persona, newest, true);
+                          else newChat(ws, persona);
+                        },
+                        onSaved: (row) => {
+                          tree.setWorkspaces(applySavedWorkspaceRow(tree.workspaces || [], row));
+                          // Policy/default_host may have changed — refresh the hosts
+                          // payload instead of waiting for workspace.changed.
+                          tree.refreshHosts(row.id);
+                        },
+                        onDeleteWorkspace: (wsId) => void handleArchiveWorkspace(wsId),
+                        onNamePersona: (workspaceId, suggestedName) => openPersonaNameStep(workspaceId, suggestedName),
+                      }}
                     />
                   </Suspense>
                 )}
@@ -4218,35 +4266,6 @@ export function App() {
           onProvidersChanged={refreshProviders}
           onMainClientNamed={(name) => setMainClient((cur) => ({ ...cur, name }))}
         />
-        </Suspense>
-      )}
-      {wsModal && activeInstance && (
-        <Suspense fallback={null}>
-          <WorkspaceModal
-            instance={activeInstance}
-            workspace={tree.workspaces.find((w) => w.id === wsModal.id) ?? { id: wsModal.id }}
-            initialTab={wsModal.tab}
-            onOpenSession={(ws, persona, session) => {
-              setWsModal(null);
-              selectChat(ws, persona, session, true);
-            }}
-            treePersonas={(tree.treePersonas[wsModal.id] || []).map((p) => ({ id: p.id, name: p.name }))}
-            onOpenInboxChat={(ws, persona) => {
-              const sessions = tree.sessionRowsOf(ws, persona) || [];
-              const newest = sessions.find((r) => r.session)?.session;
-              if (newest) selectChat(ws, persona, newest, true);
-              else newChat(ws, persona);
-            }}
-            onSaved={(row) => {
-              tree.setWorkspaces(applySavedWorkspaceRow(tree.workspaces || [], row));
-              // Policy/default_host may have changed — refresh the hosts
-              // payload instead of waiting for workspace.changed.
-              tree.refreshHosts(row.id);
-            }}
-            onClose={() => setWsModal(null)}
-            onDeleteWorkspace={(wsId) => { setWsModal(null); window.setTimeout(() => void handleArchiveWorkspace(wsId), 0); }}
-            onNamePersona={(workspaceId, suggestedName) => openPersonaNameStep(workspaceId, suggestedName)}
-          />
         </Suspense>
       )}
       {personaEditor && activeInstance && (

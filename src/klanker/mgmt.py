@@ -4423,6 +4423,19 @@ def _annotate_workspace_row(host, row: dict) -> dict:
     return out
 
 
+def _shares_with_others(ws_ids) -> bool:
+    """True when another person takes part in one of these workspaces."""
+    try:
+        from agents_workspace import Host
+
+        host = Host.from_env()
+        rows = {str(ws.id): ws for ws in host.list_workspaces()}
+        return any(_workspace_share_meta(host, rows[ws_id]).get("shared_externally")
+                   for ws_id in ws_ids if ws_id in rows)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _sync_status_payload() -> dict:
     """Compose the honest live sync state across user + workspace planes."""
     ws_rt = _runtime()
@@ -4512,11 +4525,14 @@ def _sync_status_payload() -> dict:
         user_plane = {"state": "local", "pending_ops": 0,
                       "last_synced_at": 0.0, "error": ""}
     hub_connected = False
+    elsewhere = False  # connected to a hub on another machine
     for rt in (ws_rt, user_rt):
         if rt is None:
             continue
         try:
-            hub_connected = hub_connected or bool(rt.hub_connected())
+            connected = bool(rt.hub_connected())
+            hub_connected = hub_connected or connected
+            elsewhere = elsewhere or (connected and getattr(rt, "_hub", None) is None)
         except Exception:  # noqa: BLE001
             pass
     synced_count = sum(1 for row in countable.values()
@@ -4547,7 +4563,9 @@ def _sync_status_payload() -> dict:
         except Exception:  # noqa: BLE001
             has_other_devices = False
     # A workspace set to "synced" is a wish, not a peer: alone it stays quiet.
-    has_sync_configured = hub_connected or has_hubs or has_other_devices
+    # Neither is a hub this device offers itself, as long as nobody uses it.
+    has_sync_configured = (elsewhere or has_hubs or has_other_devices
+                           or (hub_connected and _shares_with_others(countable)))
     if not has_sync_configured:
         live_states = {"synced", "syncing", "bootstrapping"}
         ws_quiet = all(

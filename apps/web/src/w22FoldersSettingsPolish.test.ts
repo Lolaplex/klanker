@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
+import { until } from "./testing/until.ts";
 import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
 import { DevicesSyncTab } from "./components/DevicesSyncTab.tsx";
 import { FoldersPicker, folderBaseName, mergeFolder } from "./components/FoldersPicker.tsx";
-import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
+import { WorkspaceSettings } from "./components/workspace/WorkspaceSettings.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { clearSWRCache } from "./services/swrCache.ts";
 import type { KlankerInstance, WorkspaceRow } from "./types/klanker.ts";
@@ -318,7 +319,7 @@ describe("FoldersPicker", () => {
   });
 });
 
-// --- 4+5. WorkspaceModal workdir lock + guest execution -------------------------
+// --- 4+5. WorkspaceSettings workdir lock + guest execution -------------------------
 
 const wsRow = (over: Record<string, unknown> = {}): WorkspaceRow =>
   ({
@@ -346,7 +347,9 @@ function modalFetchHandler(captured: { patch?: Record<string, unknown> }) {
         ],
       };
     }
-    if (url.includes("/v1/hub/devices")) return { devices: [] };
+    if (url.includes("/v1/hub/devices")) {
+      return { devices: [{ id: "dev-other", label: "laptop", role: "host", created_at: 1, last_seen: 2, has_token: true, connected: true, workspaces: [] }] };
+    }
     if (url.includes("/v1/host")) return { ok: true, host_id: "host-me", host_label: "devbox", docker_ready: false };
     if (url.includes("/v1/workspaces/alpha") && (init?.method || "").toUpperCase() === "PATCH") {
       captured.patch = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
@@ -356,14 +359,13 @@ function modalFetchHandler(captured: { patch?: Record<string, unknown> }) {
   };
 }
 
-async function renderModal(ws: WorkspaceRow, initialTab: "general" | "sharing" = "general") {
+async function renderModal(ws: WorkspaceRow, section: "general" | "sharing" = "general") {
   const r = await renderInDom(
-    React.createElement(WorkspaceModal, {
+    React.createElement(WorkspaceSettings, {
       instance: localInst,
       workspace: ws,
-      initialTab,
+      section,
       onSaved: () => {},
-      onClose: () => {},
     } as never)
   );
   await flush(30);
@@ -371,13 +373,27 @@ async function renderModal(ws: WorkspaceRow, initialTab: "general" | "sharing" =
 }
 
 async function clickSave() {
-  const btn = [...document.querySelectorAll("button")].find((b) => b.textContent === "save") as HTMLButtonElement;
+  const btn = [...document.querySelectorAll("button")].find((b) => b.textContent === "Save") as HTMLButtonElement;
   assert.ok(btn, "save button missing");
   await click(btn);
   await flush(30);
 }
 
-describe("WorkspaceModal workdir lock boundary", () => {
+async function toggleWorkdirLock() {
+  const sw = document.querySelector('[aria-label="workdir lock"]') as HTMLElement | null;
+  assert.ok(sw, "workdir lock switch missing");
+  await click(sw);
+}
+
+async function checkAdditionalDevice() {
+  const box = await until(
+    () => [...document.querySelectorAll('input[aria-label^="sync member"]')].find((el) => !(el as HTMLInputElement).disabled),
+    "an additional sync-member checkbox"
+  );
+  await click(box);
+}
+
+describe("WorkspaceSettings workdir lock boundary", () => {
   it("is forced on + disabled for multi-user shared workspaces with the sandbox caption, and stays toggleable on single-user legacy shared workspaces", async () => {
     const fx = stubFetch(modalFetchHandler({}));
     const r = await renderModal(wsRow({ sync_policy: "shared", shared_member_count: 2 }));
@@ -461,6 +477,7 @@ describe("WorkspaceModal workdir lock boundary", () => {
     const r = await renderModal(wsRow({ sync_policy: "local", folders: ["C:\\proj\\alpha-app"] }));
     try {
       assert.ok(r.html().includes("alpha-app/"), "folder row missing in general tab");
+      await toggleWorkdirLock();
       await clickSave();
       assert.deepEqual(captured.patch?.folders, ["C:\\proj\\alpha-app"], "folders not patched");
       assert.equal(typeof captured.patch?.workdir_lock, "boolean", "workdir_lock missing");
@@ -471,7 +488,7 @@ describe("WorkspaceModal workdir lock boundary", () => {
   });
 });
 
-describe("WorkspaceModal guest execution selector", () => {
+describe("WorkspaceSettings guest execution selector", () => {
   it("renders the three honest modes with the sandbox badge on synced", async () => {
     const fx = stubFetch(modalFetchHandler({}));
     const r = await renderModal(wsRow({ sync_policy: "synced" }), "sharing");
@@ -494,6 +511,7 @@ describe("WorkspaceModal guest execution selector", () => {
       "sharing"
     );
     try {
+      await checkAdditionalDevice();
       await clickSave();
       const execution = (captured.patch?.execution || {}) as Record<string, unknown>;
       assert.equal(execution.guest_mode, "local_strict");
@@ -513,6 +531,7 @@ describe("WorkspaceModal guest execution selector", () => {
       "sharing"
     );
     try {
+      await checkAdditionalDevice();
       await clickSave();
       const execution = (captured.patch?.execution || {}) as Record<string, unknown>;
       assert.equal(execution.guest_mode, "container");
@@ -532,6 +551,7 @@ describe("WorkspaceModal guest execution selector", () => {
       "sharing"
     );
     try {
+      await checkAdditionalDevice();
       await clickSave();
       const execution = (captured.patch?.execution || {}) as Record<string, unknown>;
       assert.equal(execution.guest_mode, "sync_only");

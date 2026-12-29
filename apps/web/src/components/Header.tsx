@@ -28,8 +28,11 @@ interface HeaderProps {
   /** Legacy compatibility prop retained for older shell tests; no navigation chrome consumes it. */
   onOpenNav?: () => void;
   onOpenPalette: () => void;
+  /** Opens the workspace panel; the chip of the open chat's workspace. */
   onToggleWorkbench: () => void;
   workbenchOpen?: boolean;
+  workspaceChip?: (compact: boolean) => React.ReactNode;
+  workspaceName?: string;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
   workspaceUnread?: number;
@@ -174,6 +177,8 @@ const HeaderBase: React.FC<HeaderProps> = ({
   onOpenPalette,
   onToggleWorkbench,
   workbenchOpen = false,
+  workspaceChip,
+  workspaceName,
   sidebarCollapsed = false,
   onToggleSidebar,
   pendingApprovals = 0,
@@ -358,6 +363,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
         </div>
 
         <div className="flex h-11 shrink-0 items-center justify-center gap-1" data-testid="mobile-notification-cluster">
+          {workspaceChip?.(true)}
           {pendingApprovals > 0 && (
             <span
               data-testid="mobile-pending-approvals"
@@ -429,7 +435,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
           </button>
         </div>
         <nav aria-label={tr("Current context")} className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden font-mono text-[11px]" data-tauri-drag-region>
-          {!activeInstance ? <span className="text-ink-dim">{tr("no relay connected")}</span> : null}
+          {!activeInstance ? <span className="text-ink-dim">{tr("no relay connected")}</span> : workspaceChip?.(false)}
         </nav>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -470,16 +476,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
               <WifiOff className="h-3.5 w-3.5" />
             </button>
           )}
-          <button
-            type="button"
-            onClick={onToggleWorkbench}
-            aria-label={tr("Toggle files panel")}
-            aria-pressed={workbenchOpen}
-            title={tr("Files (Ctrl/⌘ J)")}
-            className={`${ghostBtn} ${workbenchOpen ? "border-subtle bg-elevated text-ink-primary" : ""}`}
-          >
-            <PanelRight className="h-3.5 w-3.5" />
-          </button>
           <button type="button" onClick={onOpenSettings} aria-label={tr("App settings")} title={tr("App settings")} className={ghostBtn}>
             <Settings className="h-3.5 w-3.5" />
           </button>
@@ -538,8 +534,8 @@ const HeaderBase: React.FC<HeaderProps> = ({
           ) : null}
           <SheetRow
             icon={<PanelRight className="h-4 w-4" />}
-            label={tr("Files")}
-            detail={tr(workbenchOpen ? "currently open" : "changes, files, terminal")}
+            label={workspaceName ? tr("Workspace: {name}", { name: workspaceName }) : tr("Workspace")}
+            detail={tr(workbenchOpen ? "currently open" : "files, memory, access, devices")}
             onClick={mobileAction(onToggleWorkbench)}
             testId="mobile-action-workbench"
           />

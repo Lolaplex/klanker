@@ -1,5 +1,6 @@
 import React from "react";
 import { Container, TriangleAlert } from "lucide-react";
+import { t as tr } from "../i18n";
 
 /** Wave 21A (klanker#169): sandbox-readiness status row for the workspace
  *  Sharing tab. `dockerReady` mirrors `GET /v1/host` `docker_ready`:
@@ -17,12 +18,8 @@ export const SandboxBadge: React.FC<{ dockerReady?: boolean }> = ({ dockerReady 
       >
         <Container size={13} className="mt-0.5 shrink-0 text-ink-primary" aria-hidden />
         <div className="flex flex-col gap-0.5">
-          <span className="text-[10px] uppercase tracking-wider text-ink-primary">
-            Container sandbox ready
-          </span>
-          <span className="text-[10px] text-ink-dim">
-            Shared guest turns run in isolated per-workspace containers.
-          </span>
+          <span className="text-[11px] text-ink-primary">{tr("Container sandbox ready")}</span>
+          <span className="text-[11px] text-ink-secondary">{tr("Shared guest turns run in isolated per-workspace containers.")}</span>
         </div>
       </div>
     );
@@ -34,13 +31,8 @@ export const SandboxBadge: React.FC<{ dockerReady?: boolean }> = ({ dockerReady 
     >
       <TriangleAlert size={13} className="mt-0.5 shrink-0 text-amber-500" aria-hidden />
       <div className="flex flex-col gap-0.5">
-        <span className="text-[10px] uppercase tracking-wider text-amber-500">
-          Docker unavailable — guest execution blocked until opted in
-        </span>
-        <span className="text-[10px] text-ink-dim">
-          Shared guest turns need the container sandbox. Start the docker-socket
-          sidecar, or opt into local guest execution explicitly.
-        </span>
+        <span className="text-[11px] text-amber-500">{tr("Docker unavailable — guest execution blocked until opted in")}</span>
+        <span className="text-[11px] text-ink-secondary">{tr("Shared guest turns need the container sandbox. Start the docker-socket sidecar, or opt into local guest execution explicitly.")}</span>
       </div>
     </div>
   );

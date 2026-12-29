@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { Header } from "./components/Header.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
-import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
+import { WorkspaceSettings } from "./components/workspace/WorkspaceSettings.tsx";
 import { WsManageNotes } from "./components/WsManageTabs.tsx";
 import { visibleProviderRows } from "./components/ProvidersPanel.tsx";
 import { api } from "./services/api.ts";
@@ -183,36 +183,44 @@ describe("api.setProviderSecret", () => {
   });
 });
 
-describe("WorkspaceModal tab structure", () => {
+describe("WorkspaceSettings section body", () => {
   const ws = { id: "alpha", label: "alpha", sync_policy: "local", sync_hosts: [], repos: [] } as unknown as WorkspaceRow;
 
-  it("renders the five tabs", async () => {
-    const r = await renderInDom(
-      React.createElement(WorkspaceModal, {
-        instance: inst,
-        workspace: ws,
-        onSaved: () => {},
-        onClose: () => {},
-      } as never)
-    );
-    try {
-      const html = r.html();
-      for (const label of ["General", "Sharing", "Skills &amp; Routines", "Memory", "Jobs &amp; Traces"]) {
-        assert.ok(html.includes(label), `tab ${label} missing`);
+  it("renders every controlled section without tabs", async () => {
+    const cases: Array<[string, string]> = [
+      ["general", "Auto-recall memory before each turn"],
+      ["sharing", "sync policy"],
+      ["skills", "new skill"],
+      ["memory", "new memory"],
+      ["jobs", "Run job"],
+      ["inbox", "team inbox"],
+    ];
+    for (const [section, marker] of cases) {
+      const r = await renderInDom(
+        React.createElement(WorkspaceSettings, {
+          instance: inst,
+          workspace: ws,
+          section,
+          onSaved: () => {},
+        } as never)
+      );
+      try {
+        const html = r.html();
+        assert.equal(document.querySelector('[role="tab"]'), null, `settings body rendered tabs for ${section}`);
+        assert.ok(html.includes(marker), `${section} section marker missing`);
+      } finally {
+        r.unmount();
       }
-    } finally {
-      r.unmount();
     }
   });
 
-  it("general tab carries the auto-recall workspace toggle", async () => {
+  it("general section carries the auto-recall workspace toggle", async () => {
     const r = await renderInDom(
-      React.createElement(WorkspaceModal, {
+      React.createElement(WorkspaceSettings, {
         instance: inst,
         workspace: ws,
-        initialTab: "general",
+        section: "general",
         onSaved: () => {},
-        onClose: () => {},
       } as never)
     );
     try {

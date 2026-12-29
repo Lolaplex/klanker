@@ -77,7 +77,8 @@ export default defineConfig({
             pkg.startsWith("mdast") || pkg.startsWith("hast") || pkg.startsWith("unist") ||
             pkg.startsWith("prism") || pkg.startsWith("refractor")
           ) return "markdown";
-          if (/[\/]src[\/]components[\/]workbench[\/]/.test(id)) return "workbench";
+          // The chip and its facts are in the header, so they belong to the entry.
+          if (/[\/]src[\/]components[\/]workspace[\/](?!WorkspaceChip|facts)/.test(id)) return "workspace";
         },
       },
     },

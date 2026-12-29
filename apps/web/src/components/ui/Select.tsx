@@ -49,8 +49,8 @@ export function Select({
       ? `${pillBase} justify-between px-2.5 cq-icon-circle`
       : `${pillBase} justify-between px-2.5`
     : variant === "compact"
-      ? `${hasWidth ? "" : "w-full "}h-8 min-h-0 bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2 py-1 text-[11px] text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`
-      : `${hasWidth ? "" : "w-full "}bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`;
+      ? `${hasWidth ? "" : "w-full "}h-8 min-h-0 bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2 py-1 text-[11px] text-left text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`
+      : `${hasWidth ? "" : "w-full "}bg-elevated border border-subtle hover:border-strong focus:border-strong rounded-md px-2.5 py-1.5 text-left text-ink-primary outline-none flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`;
   return (
     <BaseSelect.Root
       value={value}

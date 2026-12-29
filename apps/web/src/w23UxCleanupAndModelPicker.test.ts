@@ -5,7 +5,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { cleanDisplayLabel, ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
-import { WorkspaceModal } from "./components/WorkspaceModal.tsx";
+import { WorkspaceSettings } from "./components/workspace/WorkspaceSettings.tsx";
 import { UpdaterSection } from "./components/UpdaterSection.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { clearSWRCache } from "./services/swrCache.ts";
@@ -969,14 +969,14 @@ describe("workspace modal advanced cleanup", () => {
   const modalProps = {
     instance: localInst,
     workspace: ws,
+    section: "general",
     onSaved: () => {},
-    onClose: () => {},
     onOpenStoreInspector: () => {},
   } as never;
 
   it("drops workdir, browser profile and approval mode inputs from Advanced", async () => {
     const fx = stubFetch(() => ({ ok: true }));
-    const r = await renderInDom(React.createElement(WorkspaceModal, modalProps));
+    const r = await renderInDom(React.createElement(WorkspaceSettings, modalProps));
     try {
       await flush(60);
       const advanced = document.querySelector('[data-testid="general-advanced"]');

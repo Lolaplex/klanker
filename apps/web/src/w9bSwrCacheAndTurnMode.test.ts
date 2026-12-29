@@ -26,7 +26,7 @@ import {
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ChatConsole } from "./components/ChatConsole.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
-import { WorkbenchRail } from "./components/workbench/WorkbenchRail.tsx";
+import { WorkspacePanel } from "./components/workspace/WorkspacePanel.tsx";
 import { WsSkillsRoutinesTab } from "./components/WsManageTabs.tsx";
 import type { KlankerInstance } from "./types/klanker.ts";
 
@@ -269,11 +269,16 @@ describe("W9B keep-alive workbench panes", () => {
       if (url.includes("/store")) return { ok: true, supported: false, items: [] };
       return { ok: true };
     });
-    const r = await renderInDom(React.createElement(WorkbenchRail, { instance: inst, workspace: "alpha", session: "", onClose: () => {}, notify: () => {} }));
+    const r = await renderInDom(React.createElement(WorkspacePanel, { instance: inst, workspace: { id: "alpha" }, session: "", onClose: () => {}, notify: () => {} }));
     try {
       await flush(50);
-      const tabByText = (text: string) => Array.from(document.querySelectorAll("[role='tab']")).find((el) => el.textContent === text) || null;
-      click(tabByText("Files"));
+      const open = async (id: string) => {
+        const back = document.querySelector("[data-testid='workspace-panel-back']");
+        if (back) click(back);
+        await flush(5);
+        click(document.querySelector(`[data-testid='ws-open-${id}']`));
+      };
+      await open("files");
       await flush(60);
       const filesCalls = () => fx.calls.filter((c) => c.url.includes("/files?") || c.url.includes("/files?workspace")).length;
       const baseline = filesCalls();
@@ -283,9 +288,9 @@ describe("W9B keep-alive workbench panes", () => {
       act(() => setInputValue(input, "needle"));
       await flush(5);
 
-      click(tabByText("Changes"));
+      await open("changes");
       await flush(30);
-      const filesPane = document.querySelector("[data-testid='workbench-pane-files']") as HTMLElement | null;
+      const filesPane = document.querySelector("[data-testid='workspace-pane-files']") as HTMLElement | null;
       assert.ok(filesPane, "visited files pane was unmounted");
       assert.equal(filesPane.hidden, true, "inactive files pane is not hidden");
       assert.equal((document.querySelector("input[aria-label='Search files']") as HTMLInputElement | null)?.value, "needle", "grep query was not preserved while hidden");
@@ -294,11 +299,11 @@ describe("W9B keep-alive workbench panes", () => {
       await flush(50);
       assert.equal(filesCalls(), baseline, "hidden pane revalidated while inactive");
 
-      click(tabByText("Files"));
+      await open("files");
       await flush(60);
       assert.equal((document.querySelector("input[aria-label='Search files']") as HTMLInputElement | null)?.value, "needle", "grep query lost on reactivation");
       assert.ok(filesCalls() > baseline, "reactivated stale pane did not revalidate exactly once awake");
-      assert.equal((document.querySelector("[data-testid='workbench-pane-files']") as HTMLElement | null)?.hidden, false);
+      assert.equal((document.querySelector("[data-testid='workspace-pane-files']") as HTMLElement | null)?.hidden, false);
     } finally {
       r.unmount();
       fx.restore();
