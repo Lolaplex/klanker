@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Docker image has `poppler-utils`, so scanned PDFs reach models that see images.
 
 ### Fixed
+- A data folder from before workspaces is moved to the new layout at the start. The server refused to start and asked for a command instead.
 - Chats with an external agent work again when a permission level was picked; they failed with `invalid mode`. The level on screen is the one the agent gets, also when it is its default.
 - Codex shows the same three levels as everything else (strict, smart, allow all).
 - On a phone the orchestrator's start screen sits as high as an empty chat. Active topics fold and unfold; on a phone they start folded. The labels of the tab bar are no longer cut off in the installed iPhone app.

@@ -295,12 +295,22 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
 
     host = Host.from_env()
     if host.has_legacy_layout():
-        print(
-            "Error: legacy host layout detected. Run "
-            "`agents-workspace migrate` first (explicit, one-shot).",
-            file=sys.stderr,
-        )
-        return 1
+        # Only moves files, and logs every move, so it can be undone.
+        from agents_workspace.migrate import run_cli as move_to_workspaces
+
+        print("moving the old data folder into the layout with workspaces", flush=True)
+        try:
+            failed = move_to_workspaces(host, yes=True) != 0 or host.has_legacy_layout()
+        except OSError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            failed = True
+        if failed:
+            print(
+                "Error: the old data folder could not be moved, nothing was changed. "
+                "Close other programs that use it and start again.",
+                file=sys.stderr,
+            )
+            return 1
 
     install_relay_turn_mode_compat()
     install_relay_loop_governor_compat()
