@@ -65,7 +65,7 @@ export function MobileTabBar({
             </span>
           ) : null}
         </span>
-        <span className="max-w-full truncate text-[10px] font-medium leading-none">{label}</span>
+        <span className="max-w-full truncate text-[10px] font-medium leading-tight">{label}</span>
       </button>
     );
   };

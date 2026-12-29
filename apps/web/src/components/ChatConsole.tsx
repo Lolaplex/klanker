@@ -213,9 +213,12 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   const [renderLimit, setRenderLimit] = useState(windowSize);
   const expandAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
 
+  // A start screen is read from the top; only a conversation follows its end.
+  const emptyRef = useRef(true);
+  emptyRef.current = messages.length === 0;
   const scrollToBottom = () => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) el.scrollTop = emptyRef.current ? 0 : el.scrollHeight;
   };
 
   useEffect(() => {
@@ -231,7 +234,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       const delta = prevH - nextH;
       prevH = nextH;
       if (stickRef.current) {
-        el.scrollTop = el.scrollHeight;
+        scrollToBottom();
       } else if (delta > 0) {
         el.scrollTop += delta;
       }
@@ -712,7 +715,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
           if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) stickRef.current = true;
           else if (el.scrollTop < lastTopRef.current) stickRef.current = false;
           lastTopRef.current = el.scrollTop;
-          setShowJump(!stickRef.current);
+          setShowJump(!stickRef.current && !emptyRef.current);
           if (el.scrollTop < 48 && hiddenCount > 0) expandEarlier();
         }}
         className="flex-1 overflow-y-auto overscroll-y-contain p-4 space-y-6 select-text"

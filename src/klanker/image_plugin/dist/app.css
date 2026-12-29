@@ -1,0 +1,35 @@
+:root { color-scheme: dark; }
+body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #eee; padding: 1rem; }
+h1 { font-size: 1.1rem; margin: 0 0 1rem; }
+h2 { font-size: .9rem; margin: 1rem 0 .5rem; color: #aaa; text-transform: uppercase; letter-spacing: .05em; }
+
+.gen-form { display: flex; gap: .5rem; margin-bottom: 1rem; flex-wrap: wrap; }
+.gen-prompt { flex: 1; min-width: 12rem; padding: .45rem .6rem; border-radius: 6px; border: 1px solid #333; background: #1c1c1c; color: #eee; }
+select, button { padding: .45rem .7rem; border-radius: 6px; border: 1px solid #333; background: #1c1c1c; color: #eee; cursor: pointer; }
+button:hover { border-color: #555; }
+button:disabled { opacity: .5; cursor: default; }
+select { cursor: pointer; }
+
+.providers { display: flex; gap: .5rem; flex-wrap: wrap; }
+.provider { padding: .35rem .7rem; border-radius: 999px; font-size: .8rem; border: 1px solid #444; }
+.provider.on { border-color: #4caf50; color: #8fd694; }
+.provider.off { border-color: #663; color: #998; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .8rem; }
+.card { background: #1c1c1c; border: 1px solid #2a2a2a; border-radius: 8px; overflow: hidden; }
+.card img { width: 100%; display: block; background: #161616; }
+.card .meta { padding: .5rem .6rem; font-size: .72rem; color: #999; word-break: break-word; }
+.card .meta .prompt { color: #ddd; display: block; margin-bottom: .3rem; }
+.badges { display: flex; gap: .3rem; flex-wrap: wrap; margin-bottom: .4rem; }
+.badge { padding: .1rem .45rem; border-radius: 999px; border: 1px solid #3a3a3a; font-size: .65rem; }
+.provider-badge { border-color: #35507a; color: #9fc0ee; }
+.id-badge { color: #888; }
+.lineage-badge { border-color: #6a4a8a; color: #c0a0e0; }
+
+.edit-toggle { font-size: .7rem; padding: .25rem .55rem; }
+.edit-form { display: flex; flex-direction: column; gap: .35rem; margin-top: .45rem; }
+.edit-form[hidden] { display: none; }
+.edit-prompt { padding: .35rem .5rem; border-radius: 6px; border: 1px solid #333; background: #151515; color: #eee; font-size: .75rem; }
+
+.empty { color: #777; font-size: .85rem; }
+.error { color: #e57373; font-size: .8rem; margin-top: .5rem; }
