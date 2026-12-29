@@ -2571,3 +2571,59 @@ def test_acks_reach_the_worker_created_after_a_retire(tmp_path, monkeypatch):
     rt._client_workers["hub1"].append(NewWorker())
     client.on_ack({"ws": "w1", "cursor": 5})
     assert acked == [5]
+
+
+@_POLICY
+def test_ws_announce_hub_forged_sender_rejected(tmp_path, monkeypatch):
+    """Hub-forge falsifier: with strict control verification on, a
+    ws:announce claiming an owner device sender but carrying no auth — or
+    an auth object signed by the wrong key — is refused and the member
+    set never changes, while a validly signed announce applies."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    monkeypatch.setenv("KLANKER_REQUIRE_SIGNED_WS_CONTROL", "1")
+    from nacl.signing import SigningKey
+
+    from agents_keys.store import did_key_from_signing_key
+    from agents_wire.control import build_control_auth
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    key = SigningKey.generate()
+    did = did_key_from_signing_key(key)
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    _write_devices(host, {"dev-a": {"role": "host", "pubkey_did": did}})
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+
+    def sign(payload, signing_key=key):
+        out = dict(payload)
+        out["auth"] = build_control_auth(
+            out, signer_did=did,
+            sign_fn=lambda data: bytes(signing_key.sign(bytes(data)).signature))
+        return out
+
+    frame = {"ws": "w1", "label": "shared-ws",
+             "sync_hosts": ["dev-a"], "seq": 1}
+    hub.ws_handler("dev-a", "ws:announce", sign(frame))
+    assert host.workspace_exists("w1")
+    assert set(host.workspace("w1").sync_hosts) == {"dev-a"}
+
+    # forged by the hub: claims the owner device, no auth object at all
+    hub.ws_handler("dev-a", "ws:announce", {
+        **frame, "sync_hosts": ["dev-a", "evil"], "seq": 2})
+    assert set(host.workspace("w1").sync_hosts) == {"dev-a"}
+
+    # forged with an invalid signature (wrong key under the owner's did)
+    evil_key = SigningKey.generate()
+    forged = sign({**frame, "sync_hosts": ["dev-a", "evil"], "seq": 3},
+                  signing_key=evil_key)
+    hub.ws_handler("dev-a", "ws:announce", forged)
+    assert set(host.workspace("w1").sync_hosts) == {"dev-a"}
+
+    # validly signed desired state applies
+    hub.ws_handler("dev-a", "ws:announce", sign(
+        {**frame, "sync_hosts": ["dev-a", "dev-b"], "seq": 4}))
+    assert set(host.workspace("w1").sync_hosts) == {"dev-a", "dev-b"}
+    _close_runtime(rt)

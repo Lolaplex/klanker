@@ -4,8 +4,8 @@ area: wire
 needs: []
 accept: a hub that adds a member on its own is rejected by every other device
 surface: any
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: board agents-keys#3
 ---
 

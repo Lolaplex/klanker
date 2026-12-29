@@ -39,6 +39,12 @@ from agents_sync.opdist import (
 from .msgsync import local_origin_prefixes
 from .wsprivacy import announced_policy
 
+try:
+    from agents_wire.control import build_control_auth, verify_control_auth
+except ImportError:  # agents-wire without the control profile
+    build_control_auth = None
+    verify_control_auth = None
+
 log = logging.getLogger(__name__)
 
 TICK_SEC = max(1.0, float(
@@ -304,6 +310,115 @@ def _device_role(device_id: str) -> str:
         return str(meta.get("role") or "")
     except Exception:  # noqa: BLE001 - registry unreadable = unknown
         return ""
+
+
+def _ws_control_strict() -> bool:
+    """KLANKER_REQUIRE_SIGNED_WS_CONTROL truthy: unsigned ws control
+    frames are refused, not just unsigned-but-present signatures."""
+    return os.environ.get(
+        "KLANKER_REQUIRE_SIGNED_WS_CONTROL", "").strip().lower() in (
+        "1", "true", "yes")
+
+
+def _local_control_signer():
+    """This host's device key as ``(did, sign_fn)`` for control frames,
+    or None on keyless hosts. Key custody never leaves agents-keys."""
+    try:
+        from agents_keys.store import load
+
+        key, did, _path = load("device")
+    except Exception:  # noqa: BLE001 - keyless host signs nothing
+        return None
+    did = str(did or "").strip()
+    if not did.startswith("did:key:z"):
+        return None
+
+    def sign_fn(data: bytes) -> bytes:
+        return bytes(key.sign(bytes(data)).signature)
+
+    return did, sign_fn
+
+
+def _sign_ws_control_payload(payload: dict) -> dict:
+    """Attach a ``ws-control-ed25519/1`` auth object to one ws:announce /
+    ws:revoke payload when this host holds a device signing key. Keyless
+    hosts publish unsigned exactly as before — verification policy lives
+    on the receiving side, never in the publisher."""
+    if build_control_auth is None or not isinstance(payload, dict):
+        return payload
+    if isinstance(payload.get("auth"), dict):
+        return payload
+    signer = _local_control_signer()
+    if signer is None:
+        return payload
+    did, sign_fn = signer
+    try:
+        payload["auth"] = build_control_auth(
+            payload, signer_did=did, sign_fn=sign_fn)
+    except Exception:  # noqa: BLE001 - a signing failure never blocks sync
+        log.debug("ws control signing skipped", exc_info=True)
+    return payload
+
+
+def _ws_control_auth_ok(sender: str, ws_id: str, kind: str,
+                        payload: dict) -> bool:
+    """Fail-closed verification gate for inbound ws control frames.
+
+    A hostile or compromised hub can forge routing metadata, so any frame
+    carrying an ``auth`` object — and EVERY frame once
+    KLANKER_REQUIRE_SIGNED_WS_CONTROL is set — must verify against the
+    sender device's registered pubkey DID. Missing, mismatched or invalid
+    signatures are rejected and the workspace member set stays unchanged.
+    """
+    has_auth = isinstance(payload, Mapping) and \
+        isinstance(payload.get("auth"), dict)
+    if not has_auth and not _ws_control_strict():
+        return True
+    if verify_control_auth is None:
+        log.warning(
+            "ws %s: %s from %s rejected — agents-wire control profile "
+            "unavailable on this host", ws_id, kind, sender)
+        return False
+    expected = ""
+    try:
+        from .oplog_auth import device_pubkey
+
+        expected = str(device_pubkey(str(sender or "")) or "").strip()
+    except Exception:  # noqa: BLE001 - registry unreadable closes the gate
+        expected = ""
+    if not expected.startswith("did:key:z"):
+        if not _ws_control_strict():
+            signer = str((payload.get("auth") or {}).get("signer") or "").strip()
+            if signer.startswith("did:key:z"):
+                expected = signer
+            else:
+                return False
+        else:
+            log.warning(
+                "ws %s: %s from %s rejected — no registered pubkey for the "
+                "claimed sender device", ws_id, kind, sender)
+            return False
+
+    def verify_fn(sig: bytes, preimage: bytes) -> bool:
+        import base64 as _b64
+
+        try:
+            from agents_keys.store import verify_did
+
+            sig_b64 = _b64.urlsafe_b64encode(
+                bytes(sig)).decode("ascii").rstrip("=")
+            verify_did(expected, bytes(preimage), sig_b64)
+            return True
+        except Exception:  # noqa: BLE001 - a bad proof is False, never a crash
+            return False
+
+    ok, reason = verify_control_auth(
+        payload, expected_signer_did=expected, verify_fn=verify_fn)
+    if not ok:
+        log.warning(
+            "ws %s: %s from %s rejected — control signature check failed: "
+            "%s", ws_id, kind, sender, reason)
+    return bool(ok)
 
 
 def _sender_scrub_authorizer(device_id: str):
@@ -3223,6 +3338,8 @@ class SyncRuntime:
         from agents_workspace import Host
 
         sender = str(getattr(client, "hub_id", "") or "hub")
+        if not _ws_control_auth_ok(sender, ws_id, kind, payload):
+            return
         if self._policy_stale(sender, ws_id, payload):
             # replayed/offline-queued policy frame — applying it would
             # roll membership back to an older member set (klanker#155)
@@ -3492,6 +3609,8 @@ class SyncRuntime:
                 ws_id = str(payload.get("ws") or "")
                 if not ws_id:
                     return
+                if not _ws_control_auth_ok(device_id, ws_id, kind, payload):
+                    return
                 if kind == "ws:announce":
                     with _MEMBERS_LOCK:
                         self._hub_announce(hub, device_id, ws_id, payload)
@@ -3591,7 +3710,9 @@ class SyncRuntime:
         remembered in _pending_revokes and retried on the device's next
         contact — a missed revoke is a silent ACL hole (klanker#155)."""
         rc = hub.publish(device_id, "ws:revoke",
-                         {"ws": ws_id, "seq": self._next_policy_seq(ws_id)})
+                         _sign_ws_control_payload(
+                             {"ws": ws_id,
+                              "seq": self._next_policy_seq(ws_id)}))
         key = (device_id, ws_id)
         if rc is not None and rc < 0:
             self._pending_revokes.add(key)
@@ -3652,6 +3773,7 @@ class SyncRuntime:
             "seq": self._next_policy_seq(ws_id)}
         if origin:
             payload["origin_host_id"] = origin
+        _sign_ws_control_payload(payload)
         rc = hub.publish(device_id, "ws:announce", payload)
         if rc is not None and rc < 0:
             return False  # offline: stays unmarked, connect handler retries
@@ -4193,9 +4315,9 @@ class SyncRuntime:
                         pass
                     continue
                 try:
-                    client.send("ws:revoke", {
+                    client.send("ws:revoke", _sign_ws_control_payload({
                         "ws": w.ws_id,
-                        "seq": self._next_policy_seq(w.ws_id)})
+                        "seq": self._next_policy_seq(w.ws_id)}))
                 except Exception as exc:  # noqa: BLE001
                     log.warning(
                         "ws %s: revoke send failed: %s", w.ws_id, exc)
@@ -4238,7 +4360,8 @@ class SyncRuntime:
                         origin = str(entry.get("origin_host_id") or "")
                         if origin:
                             payload["origin_host_id"] = origin
-                        client.send("ws:announce", payload)
+                        client.send(
+                            "ws:announce", _sign_ws_control_payload(payload))
                     except Exception as exc:  # noqa: BLE001
                         log.warning(
                             "ws %s: announce send failed: %s", ws_id, exc)
@@ -4341,6 +4464,7 @@ class SyncRuntime:
             live = self._ws_live(ws_id)
             if live is not None:
                 _payload_with_origin(payload, live)
+            _sign_ws_control_payload(payload)
             for dev in sorted(new):
                 self._announce_sent.pop((dev, ws_id), None)
                 rc = hub.publish(dev, "ws:announce", payload)

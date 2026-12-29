@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Slimmed first-launch host onboarding (`OnboardingFrame.tsx`) to local-ready vs join-existing-hub with pair code, keeping advanced host config in Settings.
 
 ### Added
+- Signed `ws:announce` and `ws:revoke` control frames with Ed25519 (`agents_wire.control`) and verified fail-closed in `wssync.py`.
+- Added auto-maintained <=60-line `WORKSPACE.md` router card (`render_workspace_router_card`, `sync_workspace_router_card`) with Walk Test coverage.
+- Added authenticated incoming webhook trigger engine (`webhook_triggers.py`) with bearer/HMAC verification and Planned-list projection.
 - Plugins belong to a person now: switched on or built once, a plugin is there in all their own workspaces and on their other computers, with what it saved. Plugins from before move along by themselves. In a workspace with other people there is only what somebody put into it ("Add here"), and anybody can take such a plugin for themselves. A program a plugin brings starts on each computer only after a yes given there.
 - Calendar: Klanker has a calendar of its own, there without connecting anything and the same on all computers of a person. A calendar already in use is shown next to it. Phones and other programs can read and write Klanker's as a CalDAV account (`/caldav/`), or look at it through a link. Both are off until the person switches them on in the Calendar window. Events can repeat.
 - Workshop: say what you need, and an agent builds it as an app inside Klanker (`mcp.plugin.new`, `open`, `save`, with a working example and a guide). The person switches it on, and agrees first when it brings a program. A changed program runs only after a new yes.
