@@ -8,6 +8,7 @@ dist/
 !src/klanker/mail_plugin/dist/
 !src/klanker/plugin_kit/dist/
 !src/klanker/notes_plugin/dist/
+!src/klanker/image_plugin/dist/
 build/
 VISION.md
 vision/

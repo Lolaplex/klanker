@@ -4,7 +4,7 @@ area: cli
 needs: []
 accept: "pnpm --dir apps/web test -- onboarding"
 surface: web
-status: landed
+status: open
 evidence: M
 provenance: klanker@05574c5
 ---
@@ -25,3 +25,5 @@ The `SET UP THIS HOST` onboarding step (screenshot verified on `klanker@05574c5`
 - Observed during macOS first-run testing on `klanker@05574c5` alongside `macos-keychain-read-cache`.
 - Related architecture docs: `docs/ARCHITECTURE.md` (workspace/user-plane separation).
 - Coordinate with parallel `dev` work before changing shared onboarding components.
+
+Reopened 2026-12-29: `host_pair_code` from `HostChoiceCard` has zero handlers in `src/klanker/onboarding.py` (remote join via pair code is unwired on backend) and no live-app first-run verification exists.

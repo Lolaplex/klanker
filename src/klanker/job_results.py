@@ -172,7 +172,7 @@ def deliver_ready(host, send) -> int:
             key = (str(origin.get("workspace") or ""), str(origin["session"]))
             chats.setdefault(key, []).append((ws, origin, job))
     woken = 0
-    for (_ws_id, session), rows in chats.items():
+    for (origin_ws_id, session), rows in chats.items():
         if any(str(job.get("status") or "") not in TERMINAL_JOB_STATUSES for _w, _o, job in rows):
             continue
         rows.sort(key=lambda row: float(row[1].get("created_at") or 0))
@@ -189,6 +189,30 @@ def deliver_ready(host, send) -> int:
                 log.error("job results for %s dropped after a day", session)
             else:
                 woken += 1
+                origin_ws = (
+                    host.workspace(origin_ws_id)
+                    if origin_ws_id and host.workspace_exists(origin_ws_id)
+                    else rows[0][0]
+                )
+                handoffs = [
+                    {
+                        "ws": ws,
+                        "child_session_id": str(job.get("session_id") or f"a2a-{row_origin['task_id']}"),
+                        "task_id": str(job.get("run_id") or row_origin["task_id"]),
+                        "mission_id": str(job.get("mission_id") or ""),
+                        "specialist": str(job.get("specialist_id") or ""),
+                        "status": str(job.get("status") or ""),
+                        "result": result_text(job).strip()[:1000],
+                    }
+                    for ws, row_origin, job in rows
+                    if job.get("status") != "canceled" and result_text(job).strip()
+                ]
+                try:
+                    from .a2a_room import record_team_join
+
+                    record_team_join(origin_ws, parent_session_id=session, handoffs=handoffs, wave=wave)
+                except Exception as exc:  # noqa: BLE001 - tracing must never break delivery
+                    log.debug("team join recording failed for %s: %s", session, exc)
         for ws, _origin, job in rows:
             forget_origin(ws, str(_origin["task_id"]))
     return woken

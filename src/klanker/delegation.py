@@ -544,6 +544,19 @@ def delegate_task(
     progress_job(ws, task_id, turn_entry={
         "kind": "order", "session": origin_session, "round": rounds, "text": brief, "ts": time.time(),
         "model": choice.get("model") or choice.get("provider") or ""})
+    if origin_session:
+        from .a2a_room import record_team_spawn
+
+        record_team_spawn(
+            ws,
+            parent_session_id=origin_session,
+            child_session_id=f"a2a-{conversation}",
+            task=brief[:500],
+            task_id=task_id,
+            mission_id=mission_id,
+            specialist=specialist,
+            origin_ws=origin_ws or ws,
+        )
 
     def _job_blocked(summary: str) -> None:
         progress_job(ws, task_id, status="blocked", step_summary=summary,
@@ -822,6 +835,7 @@ def delegate_route(h: Any, method: str, path: str, query: dict[str, str]) -> boo
             model=str(body.get("model") or ""),
             reasoning=str(body.get("reasoning") or ""),
             continue_task=str(body.get("continue_task") or ""),
+            origin_session=str(body.get("origin_session") or body.get("session") or ""),
         )
     except DelegationError as exc:
         h.send_error(exc.status, exc.message)
