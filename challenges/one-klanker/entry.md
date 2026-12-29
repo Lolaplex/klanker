@@ -212,7 +212,11 @@ Each step is one pull request that can be used on its own.
 
 Nothing is deleted. The chat of a topic stays where it is, its goal and
 decisions are kept as its summary. A topic without a chat becomes a line under
-"later". Specialists the person made become agents with their notes; the three
+"later". The first workspace is
+shown as "General". Only its label changes, and only where nobody renamed it:
+the id `default` is a folder name that devices and links already use. Progress
+is shown as a bar only when a chat works through a list of steps, else just as
+running. Specialists the person made become agents with their notes; the three
 built-in ones disappear from view. A device with an older version keeps
 working on the same data until it is updated.
 
