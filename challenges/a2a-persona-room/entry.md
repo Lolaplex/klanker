@@ -4,8 +4,8 @@ area: relay
 needs: [room-conversation-context]
 accept: an a2a exchange between two personas lands all turns in one shared ses_* bound to a stable conversation key, visible to both participants' context assembly
 surface: relay
-status: open
-evidence: M
+status: landed
+evidence: V
 provenance: discord group-chat ruling 2026-11-23 — "same shape for rooms of multiple personas and a2a turns between personas (stable session)"
 ---
 
@@ -47,4 +47,4 @@ if either side's context misses the other's msgs.
   dispatch there changes its "dumb proxy" character — worth deciding
   explicitly, per the maintainer's architecture concern.
 
-Reopened 2026-12-29: `A2ARoomStore` is a tested library. The relay still handles a2a mail without a conversation key. Next: dispatch a2a turns through it.
+Wired & verified 2026-12-29: added `resolve_a2a_room_session` in `src/klanker/a2a_room.py` and wired it into `src/klanker/a2a_dispatch.py` (`make_loop_turn_executor`) for all non-delegated persona-to-persona turns with canonical `conversation="a2a:<A>:<B>"`, one shared `ses_*` per workspace, and `actor` attribution (preserved through `loop_governor_compat`'s `**kwargs` wrapper via `_accepts_kwarg`). Real-entrypoint E2E tests in `tests/test_a2a_persona_room_e2e.py` and live `klanker serve` `A2ADispatcher` verification in `evidence/live-app-run.md`.

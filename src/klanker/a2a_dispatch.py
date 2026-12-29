@@ -790,6 +790,17 @@ def _owner_model(workspace: str, persona: str) -> dict:
     return {key: str(pick[key]) for key in ("provider", "model") if pick.get(key)}
 
 
+def _accepts_kwarg(fn: Callable, name: str) -> bool:
+    """True when ``fn`` accepts keyword ``name`` (explicitly or via ``**kwargs``)."""
+    import inspect as _inspect
+
+    try:
+        params = _inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return True
+    return name in params or any(p.kind is _inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
 def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900, watch=None) -> Callable:
     """Build the production executor over agents-relay's loop client."""
 
@@ -817,20 +828,39 @@ def make_loop_turn_executor(*, workspace: str, timeout_sec: int = 900, watch=Non
             turn_kwargs.update(_owner_model(workspace, target))
         if watch is not None:
             turn_kwargs.update(on_status=watch.on_status, on_pid=watch.on_pid)
-        if turn_mode:
-            import inspect as _inspect
+        if turn_mode and _accepts_kwarg(run_loop_turn, "turn_mode"):
+            turn_kwargs["turn_mode"] = turn_mode
+        if delegated:
+            session_id = room
+            conv_key = f"a2a:{workspace}:{conversation}"
+        else:
+            # Persona-to-persona room: one shared ses_* for both directions of
+            # the pair, across separate conv-* threads, with sender actor
+            # attribution on every turn.
+            from .a2a_room import resolve_a2a_room_session
 
-            if "turn_mode" in _inspect.signature(run_loop_turn).parameters:
-                turn_kwargs["turn_mode"] = turn_mode
+            try:
+                from agents_workspace import Host
+
+                ws_obj = Host.from_env().workspace(workspace)
+            except Exception:  # noqa: BLE001 - room resolution degrades to ws-less
+                ws_obj = None
+            conv_key, session_id = resolve_a2a_room_session(
+                ws_obj, sender, target, workspace_id=workspace)
+            if _accepts_kwarg(run_loop_turn, "actor"):
+                # A subject of its own: where the name equals the subject, the
+                # harness puts the owner's name in its place.
+                turn_kwargs["actor"] = {
+                    "display_name": sender, "username": sender, "subject": f"persona:{sender}"}
         res = run_loop_turn(
             channel="a2a",
             user=sender,
             message=prompt_text,
             persona=target,
             workspace=workspace,
-            session=room,
+            session=session_id,
             # platform:space:channel — the harness refuses any shorter key.
-            conversation=f"a2a:{workspace}:{conversation}",
+            conversation=conv_key,
             timeout_sec=timeout_sec,
             # Delegated specialists receive the explicit fenced brief plus
             # workspace context only. Room mode keeps host-private recall and
