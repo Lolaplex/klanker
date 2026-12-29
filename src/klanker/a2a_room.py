@@ -32,6 +32,32 @@ def _session_id_for_key(conversation_key: str) -> str:
     return f"ses_{digest[:24]}"
 
 
+def resolve_a2a_room_session(ws, persona_a: str, persona_b: str) -> tuple[str, str]:
+    """Return ``(conversation_key, session_id)`` for a persona pair in ``ws``.
+
+    Reuses any existing ``ses_*`` bound to ``conversation_key`` in the
+    workspace SessionStore regardless of which persona spoke first;
+    otherwise returns the canonical ``ses_<hash>`` from ``_session_id_for_key``
+    so turns in both directions always land in one shared room session.
+    """
+    key = a2a_conversation_key(persona_a, persona_b)
+    if ws is not None:
+        try:
+            from agents_traces.identity import SessionStore
+
+            existing = [
+                rec
+                for rec in SessionStore(ws).list()
+                if rec.conversation == key and str(rec.id or "").startswith("ses_")
+            ]
+            if existing:
+                rec = max(existing, key=lambda r: (r.last_active or r.created_at, r.id))
+                return key, rec.id
+        except Exception:
+            pass
+    return key, _session_id_for_key(key)
+
+
 class A2ARoomStore:
     """Maps a conversation key to one stable session id and its shared thread."""
 
