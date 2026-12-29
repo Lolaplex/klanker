@@ -684,7 +684,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
             ) : null}
             <div className="w-full">{composerNode}</div>
             {(isLoading || (remoteActive && last?.role === "user")) ? (
-              <div className="w-full rounded-xl border border-subtle bg-surface px-4 py-3">
+              <div className="w-full px-1">
                 <TurnStatusInline status={streamStatus} mark={thinkingMark} />
               </div>
             ) : null}
@@ -834,7 +834,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
               <span>•</span>
               <span className="animate-pulse text-ink-primary">{tr("thinking...")}</span>
             </div>
-            <div className="w-full rounded-xl border border-strong/50 border-l-2 border-l-ink-primary/70 bg-surface px-4 py-3.5 text-ink-muted">
+            <div className="w-full px-1 text-ink-muted">
               <TurnStatusInline status={streamStatus} mark={thinkingMark} />
             </div>
           </div>
@@ -1258,7 +1258,7 @@ export const MessageBubble = React.memo(function MessageBubble({
           className={`min-w-0 leading-relaxed select-text ${
             mine
               ? "max-w-full rounded-2xl border border-subtle bg-elevated px-3.5 py-2.5 text-ink-primary"
-              : `w-full rounded-xl border ${message.error ? "border-danger/50" : "border-strong/50"} border-l-2 border-l-ink-primary/70 bg-surface px-4 py-3.5 text-ink-primary`
+              : "w-full px-1 text-ink-primary"
           }`}
         >
           {message.attachments?.length ? (

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The first start says "AI provider already connected" only when one is: a stored key, a local server that showed models, or an agent someone signed in to. On every new computer it counted Ollama, LM Studio and the test provider.
 
 ### Changed
+- Answers are plain text on the background. Only your own messages are in a bubble.
 - One name per thing: the Workbench is where you build plugins, the Workshop shows all workspaces on your devices (it was called Map), and the panel on the right shows everything about one workspace: who and what has access, changes, files, terminal, memory, skills, sharing, jobs. It replaces the settings window, and a button above the chat always names the workspace and opens it.
 - Auto-recall finds notes that use other words or another language: a small model names the search terms, in all projects, and small talk searches nothing. `recall.provider` and `recall.model` in the workspace config choose that model, else the model of the chat is asked. Shared rooms get no recall. After 2.5 seconds the turn goes on without it.
 
